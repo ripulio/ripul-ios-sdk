@@ -29,6 +29,24 @@
       "sha": "ebaec549b40bd3be6b236864dae91c86e7aa85a4",
       "subject": "chore(ota): publish iOS dev build 202612071515 (3.1.0 / 3.2.0 with ripul-ios-sdk 0.7.184)",
       "timestamp": "2026-12-07T15:57:16.000Z"
+    },
+    {
+      "repo": "view-context-wysiwyg",
+      "sha": "60df89129d69c6f3cfa13f7c3702aaef88169424",
+      "subject": "feat(view-contexts): wire native chat/composer levers and add iOS WYSIWYG editor",
+      "timestamp": "2026-12-07T16:36:39.000Z"
+    },
+    {
+      "repo": "ripul",
+      "sha": "c68f60eb1b03992e260ee6757d17206c04db9fd6",
+      "subject": "chore(sdk): stamp ripulSDKVersion 0.7.185",
+      "timestamp": "2026-12-07T16:37:02.000Z"
+    },
+    {
+      "repo": "ripul-ios-sdk",
+      "sha": "0c4ffb1118581d52d21c064e47d2e5ea7886668e",
+      "subject": "Release v0.7.185 — sync from monorepo RipulAgent SDK",
+      "timestamp": "2026-12-07T16:37:04.000Z"
     }
   ],
   "composerGoal": "Building WYSIWYG View Context editor",
@@ -108,5 +126,5 @@
     }
   ],
   "tags": [],
-  "updatedAt": "2026-12-07T16:36:48.653Z"
+  "updatedAt": "2026-12-07T16:37:11.882Z"
 }
