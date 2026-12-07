@@ -386,6 +386,7 @@ public struct AgentView<TopBar: View>: View {
                     .equatable()
                     .background(nativeScrollerBackground)
                     #if os(iOS)
+                    .ignoresSafeArea(.container, edges: configuration.respectsContainerSafeArea ? [] : .vertical)
                     .ignoresSafeArea(.keyboard)
                     #endif
             }
@@ -400,6 +401,7 @@ public struct AgentView<TopBar: View>: View {
                     .padding(.horizontal, 12)
                     .topChromeExclusion(configuration.respectsContainerSafeArea ? WindowTopChromeClearance() : nativeScrollerTopChrome)
                     .padding(.top, (configuration.respectsContainerSafeArea ? 0 : nativeScrollerTopChrome.top) + (config.topOffset ?? 4))
+                    .ignoresSafeArea(.container, edges: configuration.respectsContainerSafeArea ? [] : .vertical)
                     .transition(.opacity.combined(with: .move(edge: .top)))
             }
             #endif
@@ -785,13 +787,15 @@ public struct AgentView<TopBar: View>: View {
     /// message under the bar on every iPhone.
     private var nativeScrollerTopInset: CGFloat {
         #if os(iOS)
-        guard !configuration.hostRendersMasthead else { return 0 }
-        let masthead = bridge.mastheadConfig.map { ($0.height ?? 48) + 12 } ?? 0
-        if configuration.respectsContainerSafeArea {
-            return masthead
-        }
-        let barHeight: CGFloat = topBar != nil ? GlassTopBarLayout.outerBarHeight : 0
-        return nativeScrollerTopChrome.contentClearance(below: barHeight) + masthead
+        return AgentViewTopClearance.scrollerTopInset(
+            hostRendersMasthead: configuration.hostRendersMasthead,
+            respectsContainerSafeArea: configuration.respectsContainerSafeArea,
+            hasTopBar: topBar != nil,
+            topChromeTop: nativeScrollerTopChrome.top,
+            topChromeSafeTop: nativeScrollerTopChrome.safeTop,
+            topBarOuterHeight: GlassTopBarLayout.outerBarHeight,
+            masthead: bridge.mastheadConfig
+        )
         #else
         return topBar != nil ? GlassTopBarLayout.compactHeight : 0
         #endif
@@ -916,6 +920,35 @@ public extension AgentView where TopBar == EmptyView {
         self.topBar = nil
         self._bridgeOwner = StateObject(wrappedValue: UnobservedOwner(bridge))
         self.skipBridgeSetup = true
+    }
+}
+
+// MARK: - Top clearance helper
+
+enum AgentViewTopClearance {
+    /// Top inset for the native chat scroller and welcome view so the first
+    /// message clears any floating top bar and/or `GlassMastheadView`
+    /// (including a custom `mastheadTopOffset`).
+    static func scrollerTopInset(
+        hostRendersMasthead: Bool,
+        respectsContainerSafeArea: Bool,
+        hasTopBar: Bool,
+        topChromeTop: CGFloat,
+        topChromeSafeTop: CGFloat,
+        topBarOuterHeight: CGFloat,
+        masthead: MastheadConfig?
+    ) -> CGFloat {
+        guard !hostRendersMasthead else { return 0 }
+        let mastheadSpan = masthead.map { ($0.topOffset ?? 4) + ($0.height ?? 48) + 12 } ?? 0
+        if respectsContainerSafeArea {
+            return mastheadSpan
+        }
+        let barHeight: CGFloat = hasTopBar ? topBarOuterHeight : 0
+        let baseClearance = max(topChromeTop + barHeight, topChromeSafeTop)
+        if hasTopBar {
+            return baseClearance + mastheadSpan
+        }
+        return max(baseClearance, topChromeTop + mastheadSpan)
     }
 }
 

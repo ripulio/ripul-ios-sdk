@@ -315,4 +315,79 @@ final class NativeChatPresentationTests: XCTestCase {
         NativeChatRowStateRegistry.syncToolStripStore(store, with: group, summaryMode: "list")
         XCTAssertEqual(store.display?.tools.map(\.id), ["t1", "t2", "t3"])
     }
+
+    func testAgentViewTopClearanceIncludesMastheadTopOffset() {
+        let wacMasthead = MastheadConfig(text: nil, imageUrl: "https://example.com/logo.png", height: 56, topOffset: 40)
+
+        // Regular iPhone (safeTop = 47) without top bar: masthead occupies 47+40..47+40+56 (87..143) -> 155pt
+        XCTAssertEqual(
+            AgentViewTopClearance.scrollerTopInset(
+                hostRendersMasthead: false,
+                respectsContainerSafeArea: false,
+                hasTopBar: false,
+                topChromeTop: 47,
+                topChromeSafeTop: 47,
+                topBarOuterHeight: 52,
+                masthead: wacMasthead
+            ),
+            155
+        )
+
+        // iPhone Duo cover screen (safeTop = 0): masthead occupies 40..96 -> 108pt
+        XCTAssertEqual(
+            AgentViewTopClearance.scrollerTopInset(
+                hostRendersMasthead: false,
+                respectsContainerSafeArea: false,
+                hasTopBar: false,
+                topChromeTop: 0,
+                topChromeSafeTop: 0,
+                topBarOuterHeight: 52,
+                masthead: wacMasthead
+            ),
+            108
+        )
+
+        // iPhone Duo open (top pulled beside corner camera: top = 22, safeTop = 82) with small masthead
+        let smallMasthead = MastheadConfig(text: "Ask", height: 48, topOffset: 4)
+        XCTAssertEqual(
+            AgentViewTopClearance.scrollerTopInset(
+                hostRendersMasthead: false,
+                respectsContainerSafeArea: false,
+                hasTopBar: false,
+                topChromeTop: 22,
+                topChromeSafeTop: 82,
+                topBarOuterHeight: 52,
+                masthead: smallMasthead
+            ),
+            86
+        )
+
+        // Host renders masthead -> 0
+        XCTAssertEqual(
+            AgentViewTopClearance.scrollerTopInset(
+                hostRendersMasthead: true,
+                respectsContainerSafeArea: false,
+                hasTopBar: true,
+                topChromeTop: 47,
+                topChromeSafeTop: 47,
+                topBarOuterHeight: 52,
+                masthead: wacMasthead
+            ),
+            0
+        )
+
+        // Contained mode (respectsContainerSafeArea = true): only masthead span
+        XCTAssertEqual(
+            AgentViewTopClearance.scrollerTopInset(
+                hostRendersMasthead: false,
+                respectsContainerSafeArea: true,
+                hasTopBar: false,
+                topChromeTop: 47,
+                topChromeSafeTop: 47,
+                topBarOuterHeight: 52,
+                masthead: wacMasthead
+            ),
+            108
+        )
+    }
 }
