@@ -23,9 +23,15 @@
       "sha": "f9fca85fd184a5fc7c298bc3e84027f25b1cfd8e",
       "subject": "chore(sdk): bump ripul-ios-sdk pin to 0.7.184 (native embedded AgentView default)",
       "timestamp": "2026-12-07T13:59:11.000Z"
+    },
+    {
+      "repo": "wac-sdk-07184",
+      "sha": "ebaec549b40bd3be6b236864dae91c86e7aa85a4",
+      "subject": "chore(ota): publish iOS dev build 202612071515 (3.1.0 / 3.2.0 with ripul-ios-sdk 0.7.184)",
+      "timestamp": "2026-12-07T15:57:16.000Z"
     }
   ],
-  "composerGoal": "Shipping wac Dev with SDK 0.7.184",
+  "composerGoal": "Building WYSIWYG View Context editor",
   "contributors": [
     {
       "clientId": "web-user_3AONWcmlO5RS8dj3lRzQZtYXFxA",
@@ -38,7 +44,7 @@
   "createdAt": "2026-12-07T13:05:58.790Z",
   "deployments": [],
   "filesEdited": [],
-  "goal": "Build and ship wac Dev (com.dev.WAC) with ripul-ios-sdk 0.7.184 to Peter's iPhone or OTA, then verify.",
+  "goal": "Plug all native chat & composer View Context gaps (web + SDK) and build the native iOS WYSIWYG View Context editor.",
   "id": "cli_9df6f45d-a91d-477b-9188-febf1cf8ff65",
   "milestones": [
     {
@@ -62,11 +68,11 @@
       "at": "2026-12-07T15:08:56.207Z",
       "author": "agent",
       "createdAt": "2026-12-07T15:08:56.308Z",
-      "detail": "Full Release build of WAC (generic/platform=iOS) succeeded with ripul-ios-sdk 0.7.184 (5ee6d48a, verified in WAC.app/WAC binary). Fast-forwarded origin/release/3.1.0 and origin/release/3.2.0 to f9fca85fd1.",
+      "detail": "Built & shipped wac Dev v3.1.0 (202612071515, com.dev.WAC) with ripul-ios-sdk 0.7.184 (5ee6d48a): installed and relaunched on iPhone Duo and iPhone 17 Pro Max, published to Dev OTA, and pushed to origin/release/3.1.0 & origin/release/3.2.0 (ebaec549b4).",
       "id": "ms_mxdeob2q_3txt",
       "kind": "delivered",
-      "title": "SDK 0.7.184 compiled and pushed to wac 3.1.0 & 3.2.0",
-      "updatedAt": "2026-12-07T15:08:56.308Z"
+      "title": "SDK 0.7.184 shipped in wac Dev 3.1.0 & 3.2.0 (202612071515)",
+      "updatedAt": "2026-12-07T15:57:52.238Z"
     }
   ],
   "modelHistory": [],
@@ -78,7 +84,7 @@
       "group": "Local · Antigravity CLI",
       "id": "antigravity-cli-raw-default",
       "kind": "agent",
-      "lastSeenAt": "2026-12-07T14:47:13.447Z"
+      "lastSeenAt": "2026-12-07T15:59:32.004Z"
     },
     {
       "displayName": "Peter Maude",
@@ -89,7 +95,18 @@
       "lastSeenAt": "2026-12-07T15:08:22.032Z"
     }
   ],
-  "shortcuts": [],
+  "shortcuts": [
+    {
+      "author": "agent",
+      "createdAt": "2026-12-07T15:57:52.061Z",
+      "id": "sc_mxdgf8d3_2wy5",
+      "key": true,
+      "kind": "url",
+      "title": "wac OTA install page",
+      "updatedAt": "2026-12-07T15:57:52.061Z",
+      "url": "https://wac-ota.osintsupport.workers.dev/install.html"
+    }
+  ],
   "tags": [],
-  "updatedAt": "2026-12-07T15:57:25.733Z"
+  "updatedAt": "2026-12-07T16:36:48.653Z"
 }
