@@ -17,24 +17,58 @@
       "sha": "5ee6d48aad4304cba3a4e362280a2e4e43c95696",
       "subject": "Release v0.7.184 — sync from monorepo RipulAgent SDK",
       "timestamp": "2026-12-07T13:55:16.000Z"
+    },
+    {
+      "repo": "wac-native-agent-chat",
+      "sha": "f9fca85fd184a5fc7c298bc3e84027f25b1cfd8e",
+      "subject": "chore(sdk): bump ripul-ios-sdk pin to 0.7.184 (native embedded AgentView default)",
+      "timestamp": "2026-12-07T13:59:11.000Z"
     }
   ],
-  "composerGoal": "Native embedded AgentView parity",
+  "composerGoal": "Shipping wac Dev with SDK 0.7.184",
   "contributors": [
     {
       "clientId": "web-user_3AONWcmlO5RS8dj3lRzQZtYXFxA",
       "clientType": "web",
       "displayName": "Peter Maude",
       "firstSeenAt": "2026-12-07T13:05:58.885Z",
-      "lastSeenAt": "2026-12-07T13:57:47.690Z"
+      "lastSeenAt": "2026-12-07T15:08:21.848Z"
     }
   ],
   "createdAt": "2026-12-07T13:05:58.790Z",
   "deployments": [],
   "filesEdited": [],
-  "goal": "Close all 5 embedded native-chat gaps across web and ripul-ios-sdk, make standalone AgentView native by default, and update wac.",
+  "goal": "Build and ship wac Dev (com.dev.WAC) with ripul-ios-sdk 0.7.184 to Peter's iPhone or OTA, then verify.",
   "id": "cli_9df6f45d-a91d-477b-9188-febf1cf8ff65",
-  "milestones": [],
+  "milestones": [
+    {
+      "anchor": {
+        "ts": 1796652003086
+      },
+      "at": "2026-12-07T14:00:03.086Z",
+      "author": "agent",
+      "createdAt": "2026-12-07T14:00:03.122Z",
+      "detail": "Closed all 5 embedded native-chat gaps in ripul (01ff30d3c), shipped web via train_10156, published ripul-ios-sdk v0.7.184 (5ee6d48), and bumped WAC_ios_final on feature/3.2-native-agent-chat (f9fca85fd1). On-device visual check in wac still owed.",
+      "id": "ms_mxdc7pxr_royi",
+      "kind": "delivered",
+      "title": "SDK 0.7.184 & web shipped for native embedded AgentView",
+      "updatedAt": "2026-12-07T14:00:03.122Z"
+    },
+    {
+      "anchor": {
+        "correlationId": "user_msg_1796654831387_s7rtutqap",
+        "ts": 1796654831387
+      },
+      "at": "2026-12-07T15:08:56.207Z",
+      "author": "agent",
+      "createdAt": "2026-12-07T15:08:56.308Z",
+      "detail": "Full Release build of WAC (generic/platform=iOS) succeeded with ripul-ios-sdk 0.7.184 (5ee6d48a, verified in WAC.app/WAC binary). Fast-forwarded origin/release/3.1.0 and origin/release/3.2.0 to f9fca85fd1.",
+      "id": "ms_mxdeob2q_3txt",
+      "kind": "delivered",
+      "title": "SDK 0.7.184 compiled and pushed to wac 3.1.0 & 3.2.0",
+      "updatedAt": "2026-12-07T15:08:56.308Z"
+    }
+  ],
   "modelHistory": [],
   "notes": [],
   "participants": [
@@ -44,7 +78,7 @@
       "group": "Local · Antigravity CLI",
       "id": "antigravity-cli-raw-default",
       "kind": "agent",
-      "lastSeenAt": "2026-12-07T13:29:07.823Z"
+      "lastSeenAt": "2026-12-07T14:47:13.447Z"
     },
     {
       "displayName": "Peter Maude",
@@ -52,10 +86,10 @@
       "group": "web",
       "id": "human-user_3AONWcmlO5RS8dj3lRzQZtYXFxA",
       "kind": "human",
-      "lastSeenAt": "2026-12-07T13:57:47.774Z"
+      "lastSeenAt": "2026-12-07T15:08:22.032Z"
     }
   ],
   "shortcuts": [],
   "tags": [],
-  "updatedAt": "2026-12-07T13:59:17.961Z"
+  "updatedAt": "2026-12-07T15:57:25.733Z"
 }
