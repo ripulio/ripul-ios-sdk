@@ -49,20 +49,20 @@
       "timestamp": "2026-12-07T16:37:04.000Z"
     }
   ],
-  "composerGoal": "Building WYSIWYG View Context editor",
+  "composerGoal": "Rebuilding wac Dev with SDK 0.7.185",
   "contributors": [
     {
       "clientId": "web-user_3AONWcmlO5RS8dj3lRzQZtYXFxA",
       "clientType": "web",
       "displayName": "Peter Maude",
       "firstSeenAt": "2026-12-07T13:05:58.885Z",
-      "lastSeenAt": "2026-12-07T15:08:21.848Z"
+      "lastSeenAt": "2026-12-07T16:49:07.558Z"
     }
   ],
   "createdAt": "2026-12-07T13:05:58.790Z",
   "deployments": [],
   "filesEdited": [],
-  "goal": "Plug all native chat & composer View Context gaps (web + SDK) and build the native iOS WYSIWYG View Context editor.",
+  "goal": "Bump WAC_ios_final release/3.1.0 and release/3.2.0 to ripul-ios-sdk 0.7.185, install wac Dev on iPhone Duo & 17 Pro Max, and publish Dev OTA.",
   "id": "cli_9df6f45d-a91d-477b-9188-febf1cf8ff65",
   "milestones": [
     {
@@ -91,6 +91,20 @@
       "kind": "delivered",
       "title": "SDK 0.7.184 shipped in wac Dev 3.1.0 & 3.2.0 (202612071515)",
       "updatedAt": "2026-12-07T15:57:52.238Z"
+    },
+    {
+      "anchor": {
+        "correlationId": "user_msg_1796660230828_uo0cjcb50",
+        "ts": 1796660230828
+      },
+      "at": "2026-12-07T16:37:36.977Z",
+      "author": "agent",
+      "createdAt": "2026-12-07T16:37:37.004Z",
+      "detail": "Shipped web (train_10162) and Ripul iOS (train_10163) at c68f60eb1, plus public ripul-ios-sdk v0.7.185 (0c4ffb1). Includes all native chat/composer View Context levers and the native iOS WYSIWYG View Context studio.",
+      "id": "ms_mxdhuclt_oe5n",
+      "kind": "delivered",
+      "title": "WYSIWYG View Context editor & SDK 0.7.185 shipped (web + Ripul iOS)",
+      "updatedAt": "2026-12-07T16:42:34.130Z"
     }
   ],
   "modelHistory": [],
@@ -102,7 +116,7 @@
       "group": "Local · Antigravity CLI",
       "id": "antigravity-cli-raw-default",
       "kind": "agent",
-      "lastSeenAt": "2026-12-07T15:59:32.004Z"
+      "lastSeenAt": "2026-12-07T16:49:07.434Z"
     },
     {
       "displayName": "Peter Maude",
@@ -110,7 +124,7 @@
       "group": "web",
       "id": "human-user_3AONWcmlO5RS8dj3lRzQZtYXFxA",
       "kind": "human",
-      "lastSeenAt": "2026-12-07T15:08:22.032Z"
+      "lastSeenAt": "2026-12-07T16:49:07.693Z"
     }
   ],
   "shortcuts": [
@@ -126,5 +140,5 @@
     }
   ],
   "tags": [],
-  "updatedAt": "2026-12-07T16:37:11.882Z"
+  "updatedAt": "2026-12-07T16:54:55.466Z"
 }
