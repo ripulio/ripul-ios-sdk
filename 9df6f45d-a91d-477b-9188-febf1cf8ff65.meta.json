@@ -77,6 +77,12 @@
       "sha": "0e5cfe274a8d0b0e32295f89693ffa0219b9f19a",
       "subject": "Release v0.7.186 — sync from monorepo RipulAgent SDK",
       "timestamp": "2026-12-07T18:22:01.000Z"
+    },
+    {
+      "repo": "wac-sim-repro",
+      "sha": "0d921573a544e0db9978836b03f87e19c6bf45fe",
+      "subject": "fix(agent): host AI helper inside HomeVC and bump ripul-ios-sdk to 0.7.186",
+      "timestamp": "2026-12-07T18:35:24.000Z"
     }
   ],
   "contributors": [
@@ -168,5 +174,5 @@
     }
   ],
   "tags": [],
-  "updatedAt": "2026-12-07T18:35:32.971Z"
+  "updatedAt": "2026-12-07T18:37:31.664Z"
 }
