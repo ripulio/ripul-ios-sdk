@@ -47,7 +47,7 @@ public struct RipulViewContextsScreen: View {
             ToolbarItem(placement: .topBarTrailing) {
                 Button {
                     creating = true
-                    editing = try? RipulViewContext(json: ["id": "", "name": "", "tabIds": [String]()])
+                    editing = try? RipulViewContext(json: ["id": "", "name": "", "tabIds": ["simple-console-tab"]])
                 } label: { Image(systemName: "plus") }
                 .uiKitIdentifier("RipulViewContexts.add")
             }
@@ -73,17 +73,39 @@ public struct RipulViewContextsScreen: View {
 
 @available(iOS 16.0, *)
 private struct RipulViewContextEditor: View {
+    enum Mode: String, CaseIterable {
+        case chat = "Chat"
+        case welcome = "Welcome"
+        case settings = "All Settings"
+    }
+
     @Environment(\.dismiss) private var dismiss
     @State var context: RipulViewContext
     let creating: Bool
     let client: RipulViewContextsClient
     let onSaved: () async -> Void
+    @State private var mode: Mode
+    @State private var isDesignMode = true
+    @State private var inspectedTarget: RipulViewContextWYSIWYGTarget?
     @State private var busy = false
     @State private var error: String?
     @State private var deleting = false
     @State private var discarding = false
     @State private var initialPayload: Data?
     @State private var invalidNumbers: Set<String> = []
+
+    init(
+        context: RipulViewContext,
+        creating: Bool,
+        client: RipulViewContextsClient,
+        onSaved: @escaping () async -> Void
+    ) {
+        self._context = State(initialValue: context)
+        self.creating = creating
+        self.client = client
+        self.onSaved = onSaved
+        self._mode = State(initialValue: creating ? .settings : .chat)
+    }
 
     private var serialized: Data? { try? JSONSerialization.data(withJSONObject: context.payload, options: .sortedKeys) }
     private var changed: Bool { serialized != initialPayload }
@@ -95,8 +117,140 @@ private struct RipulViewContextEditor: View {
     }
 
     var body: some View {
+        VStack(spacing: 0) {
+            modeBar
+            if let error {
+                HStack(spacing: 8) {
+                    Image(systemName: "exclamationmark.triangle.fill")
+                        .font(.ripulIcon(size: 13))
+                    Text(error)
+                        .font(.ripul(.caption))
+                        .lineLimit(3)
+                    Spacer()
+                }
+                .foregroundStyle(.ripul(.danger))
+                .padding(.horizontal, 14)
+                .padding(.vertical, 8)
+                .background(Color.ripul(.danger).opacity(0.08))
+            }
+
+            switch mode {
+            case .chat:
+                RipulViewContextWYSIWYGCanvas(
+                    stage: .chat,
+                    isDesignMode: isDesignMode,
+                    isReadOnly: context.isSystem || busy,
+                    features: $context.features
+                ) { target in
+                    inspectedTarget = target
+                }
+            case .welcome:
+                RipulViewContextWYSIWYGCanvas(
+                    stage: .welcome,
+                    isDesignMode: isDesignMode,
+                    isReadOnly: context.isSystem || busy,
+                    features: $context.features
+                ) { target in
+                    inspectedTarget = target
+                }
+            case .settings:
+                allSettingsForm
+            }
+        }
+        .navigationTitle(creating ? "New View Context" : context.name)
+        .navigationBarTitleDisplayMode(.inline)
+        .uiKitIdentifier("RipulViewContexts.editor")
+        .interactiveDismissDisabled(busy || changed)
+        .onAppear { if initialPayload == nil { initialPayload = serialized } }
+        .toolbar {
+            ToolbarItem(placement: .cancellationAction) {
+                Button("Close") { if changed { discarding = true } else { dismiss() } }.disabled(busy)
+            }
+            ToolbarItemGroup(placement: .topBarTrailing) {
+                if mode != .settings {
+                    Button {
+                        withAnimation(.easeInOut(duration: 0.18)) {
+                            isDesignMode.toggle()
+                        }
+                    } label: {
+                        Image(systemName: isDesignMode ? "eye" : "pencil.and.outline")
+                    }
+                    .accessibilityLabel(isDesignMode ? "Preview without edit guides" : "Return to Design mode")
+                    .uiKitIdentifier("RipulViewContexts.togglePreview")
+                }
+                if !context.isSystem {
+                    RipulMenu {
+                        Button {
+                            withAnimation(.easeInOut(duration: 0.18)) {
+                                RipulViewContextFeaturesMutator.applyCleanEndUserPreset(to: &context.features)
+                            }
+                        } label: {
+                            Label("Clean End-User Preset", systemImage: "sparkles")
+                        }
+                        Button {
+                            withAnimation(.easeInOut(duration: 0.18)) {
+                                RipulViewContextFeaturesMutator.applyDeveloperPreset(to: &context.features)
+                            }
+                        } label: {
+                            Label("Full Developer Preset", systemImage: "hammer")
+                        }
+                        Divider()
+                        Button(role: .destructive) {
+                            withAnimation(.easeInOut(duration: 0.18)) {
+                                RipulViewContextFeaturesMutator.clearVisualOverrides(in: &context.features)
+                            }
+                        } label: {
+                            Label("Reset Colours & Radius", systemImage: "arrow.counterclockwise")
+                        }
+                    } label: {
+                        Image(systemName: "wand.and.stars")
+                    }
+                    .disabled(busy)
+                    .accessibilityLabel("Presets")
+                    .uiKitIdentifier("RipulViewContexts.presets")
+                }
+                if busy {
+                    ProgressView()
+                } else if !context.isSystem {
+                    Button("Save") { Task { await save() } }
+                        .disabled(!valid || (!creating && !changed))
+                        .uiKitIdentifier("RipulViewContexts.save")
+                }
+            }
+        }
+        .ripulSheet(item: $inspectedTarget, size: .form) { target in
+            RipulViewContextInspectorSheet(
+                target: target,
+                isReadOnly: context.isSystem || busy,
+                features: $context.features
+            )
+        }
+        .ripulConfirmationDialog("Discard changes?", isPresented: $discarding, titleVisibility: .visible) {
+            Button("Discard Changes", role: .destructive) { dismiss() }
+        }
+        .ripulConfirmationDialog("Delete \(context.name)?", isPresented: $deleting, titleVisibility: .visible) {
+            Button("Delete", role: .destructive) { Task { await save(delete: true) } }
+        } message: { Text("Site keys using this view context will lose its configuration.") }
+    }
+
+    private var modeBar: some View {
+        Picker("Editor Mode", selection: $mode) {
+            ForEach(Mode.allCases, id: \.self) { m in
+                Text(m.rawValue).tag(m)
+            }
+        }
+        .pickerStyle(.segmented)
+        .padding(.horizontal, 12)
+        .padding(.vertical, 8)
+        .background(Color.ripul(.surface))
+        .overlay(alignment: .bottom) {
+            Rectangle().fill(Color.ripul(.separator)).frame(height: 0.5)
+        }
+        .uiKitIdentifier("RipulViewContexts.modePicker")
+    }
+
+    private var allSettingsForm: some View {
         Form {
-            if let error { Section { Text(error).foregroundStyle(.ripul(.danger)) }.ripulThemedListRows() }
             if context.isSystem { Section { Label("System contexts are read-only.", systemImage: "lock") }.ripulThemedListRows() }
             Group {
                 identitySection
@@ -114,7 +268,7 @@ private struct RipulViewContextEditor: View {
                     }.ripulThemedListRows()
                 }
                 Section {
-                    NavigationLink("Chat action buttons") {
+                    NavigationLink("Chat action buttons (web)") {
                         RipulViewActionButtons(features: $context.features)
                             .disabled(context.isSystem || busy)
                     }
@@ -124,30 +278,6 @@ private struct RipulViewContextEditor: View {
                 }
             }.disabled(busy)
         }.ripulThemedList()
-        .navigationTitle(creating ? "New View Context" : context.name)
-        .navigationBarTitleDisplayMode(.inline)
-        .uiKitIdentifier("RipulViewContexts.editor")
-        .interactiveDismissDisabled(busy || changed)
-        .onAppear { if initialPayload == nil { initialPayload = serialized } }
-        .toolbar {
-            ToolbarItem(placement: .cancellationAction) {
-                Button("Close") { if changed { discarding = true } else { dismiss() } }.disabled(busy)
-            }
-            ToolbarItem(placement: .confirmationAction) {
-                if busy { ProgressView() }
-                else if !context.isSystem {
-                    Button("Save") { Task { await save() } }
-                        .disabled(!valid || (!creating && !changed))
-                        .uiKitIdentifier("RipulViewContexts.save")
-                }
-            }
-        }
-        .ripulConfirmationDialog("Discard changes?", isPresented: $discarding, titleVisibility: .visible) {
-            Button("Discard Changes", role: .destructive) { dismiss() }
-        }
-        .ripulConfirmationDialog("Delete \(context.name)?", isPresented: $deleting, titleVisibility: .visible) {
-            Button("Delete", role: .destructive) { Task { await save(delete: true) } }
-        } message: { Text("Site keys using this view context will lose its configuration.") }
     }
 
     private var identitySection: some View {
@@ -180,7 +310,7 @@ private struct RipulViewContextEditor: View {
             else {
                 context.name = context.name.trimmingCharacters(in: .whitespacesAndNewlines)
                 context.tabIds = Array(NSOrderedSet(array: context.tabIds.filter { !$0.isEmpty })) as? [String] ?? context.tabIds
-                for key in ["slashCommands", "atCommands", "bubbleActions"] {
+                for key in ["slashCommands", "atCommands", "bubbleActions", "plusMenuItems"] {
                     if let entries = context.features[key] as? [String] {
                         context.features[key] = entries.map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }.filter { !$0.isEmpty }
                     }
@@ -215,6 +345,7 @@ private struct RipulViewFeatureControl: View {
             values[field.key] = $0.isEmpty ? nil : $0
         })
     }
+
     var body: some View {
         Section {
             switch field.kind {
@@ -233,6 +364,8 @@ private struct RipulViewFeatureControl: View {
             case .text:
                 TextField(field.title, text: text, axis: .vertical)
                     .textInputAutocapitalization(.never).autocorrectionDisabled()
+            case .color:
+                RipulCSSColorField(title: field.title, key: field.key, features: $values)
             case .number:
                 TextField(field.title, text: $numberText)
                     .keyboardType(.decimalPad)
@@ -244,26 +377,30 @@ private struct RipulViewFeatureControl: View {
                         } else { invalidNumbers.insert(field.key) }
                     }
                 if invalidNumbers.contains(field.key) { Text("Enter a non-negative number.").foregroundStyle(.ripul(.danger)) }
-            case .allowlist:
-                RipulPicker(field.title, selection: Binding(
-                    get: { values[field.key] is [String] ? "custom" : (values[field.key] as? Bool).map { $0 ? "all" : "none" } ?? "default" },
-                    set: {
-                        switch $0 {
-                        case "custom": values[field.key] = [String]()
-                        case "all": values[field.key] = true
-                        case "none": values[field.key] = false
-                        default: values[field.key] = nil
+            case .allowlist(let options):
+                if !options.isEmpty {
+                    RipulAllowlistToggleList(key: field.key, options: options, features: $values)
+                } else {
+                    RipulPicker(field.title, selection: Binding(
+                        get: { values[field.key] is [String] ? "custom" : (values[field.key] as? Bool).map { $0 ? "all" : "none" } ?? "default" },
+                        set: {
+                            switch $0 {
+                            case "custom": values[field.key] = [String]()
+                            case "all": values[field.key] = true
+                            case "none": values[field.key] = false
+                            default: values[field.key] = nil
+                            }
                         }
+                    )) {
+                        Text("Default").tag("default"); Text("All").tag("all")
+                        Text("None").tag("none"); Text("Custom").tag("custom")
                     }
-                )) {
-                    Text("Default").tag("default"); Text("All").tag("all")
-                    Text("None").tag("none"); Text("Custom").tag("custom")
-                }
-                if values[field.key] is [String] {
-                    TextField("Allowed IDs (comma separated)", text: Binding(
-                        get: { (values[field.key] as? [String] ?? []).joined(separator: ",") },
-                        set: { values[field.key] = $0.components(separatedBy: ",") }
-                    )).textInputAutocapitalization(.never).autocorrectionDisabled()
+                    if values[field.key] is [String] {
+                        TextField("Allowed IDs (comma separated)", text: Binding(
+                            get: { (values[field.key] as? [String] ?? []).joined(separator: ",") },
+                            set: { values[field.key] = $0.components(separatedBy: ",") }
+                        )).textInputAutocapitalization(.never).autocorrectionDisabled()
+                    }
                 }
             }
         } header: { RipulSectionHeader { Text(field.title) } }.ripulThemedListRows()
@@ -345,7 +482,9 @@ private struct RipulViewActionButtons: View {
     }
     private func move(_ index: Int, by offset: Int) {
         var rows = buttons
-        rows.swapAt(index, index + offset)
+        let target = index + offset
+        guard rows.indices.contains(index), rows.indices.contains(target) else { return }
+        rows.swapAt(index, target)
         for i in rows.indices { rows[i]["order"] = (i + 1) * 10 }
         features["chatActionButtons"] = rows
     }

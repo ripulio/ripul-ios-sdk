@@ -1720,8 +1720,12 @@ struct NativeToolGroupRowView: View {
         let stripStore = activeStripStore
         return VStack(alignment: .leading, spacing: 6) {
             if !group.tools.isEmpty {
-                NativeToolStripContent(store: stripStore)
-                    .frame(minHeight: 44)
+                if presentation.toolCallSummaryLayout == "list" {
+                    verticalToolListView
+                } else {
+                    NativeToolStripContent(store: stripStore)
+                        .frame(minHeight: 44)
+                }
             }
 
             ForEach(group.taskRuns) { item in
@@ -1770,17 +1774,114 @@ struct NativeToolGroupRowView: View {
                 || oldGroup.updatedAt != newGroup.updatedAt
                 || oldGroup.id != newGroup.id
                 || oldGroup.chatId != newGroup.chatId {
-                NativeChatRowStateRegistry.syncToolStripStore(store, with: newGroup)
+                NativeChatRowStateRegistry.syncToolStripStore(
+                    store,
+                    with: newGroup,
+                    summaryMode: presentation.toolCallSummaryMode
+                )
             } else {
                 store.latestGroup = newGroup
             }
             bindStripHandler(to: store, group: newGroup, presentIfNeeded: false)
         }
+        .onChange(of: presentation.toolCallSummaryMode) { _, _ in
+            syncStripStore(for: group)
+        }
         .accessibilityIdentifier("NativeChat.toolGroup.\(group.id)")
     }
 
+    private var visibleToolsForList: [NativeToolStripItem] {
+        if presentation.toolCallSummaryMode == "latest", group.tools.count > 1 {
+            if let running = group.tools.last(where: {
+                let s = ($0.status ?? "").lowercased()
+                return s == "running" || s == "pending" || s == "in_progress"
+            }) {
+                return [running]
+            }
+            if let last = group.tools.last { return [last] }
+        }
+        return group.tools
+    }
+
+    private var verticalToolListView: some View {
+        let total = group.tools.count
+        let pending = group.tools.filter {
+            let s = ($0.status ?? "").lowercased()
+            return s == "running" || s == "pending" || s == "in_progress"
+        }.count
+        let completed = max(0, total - pending)
+        let headerText = pending > 0
+            ? presentation.formattedWorkingLabel(total: total, completed: completed, pending: pending)
+            : presentation.formattedCompleteToolsLabel(count: total)
+        let radius = presentation.resolvedCornerRadius ?? 12
+
+        return VStack(alignment: .leading, spacing: 6) {
+            HStack(spacing: 6) {
+                if pending > 0 {
+                    RenderServerSpinner(size: 12)
+                } else {
+                    Image(systemName: "wrench.and.screwdriver")
+                        .font(.ripulIcon(size: 11, weight: .semibold))
+                        .foregroundStyle(.ripul(.textSecondary))
+                }
+                Text(headerText)
+                    .font(.ripul(.caption, weight: .semibold))
+                    .foregroundStyle(.ripul(.textSecondary))
+            }
+            ForEach(visibleToolsForList) { item in
+                let isRunning: Bool = {
+                    let s = (item.status ?? "").lowercased()
+                    return s == "running" || s == "pending" || s == "in_progress"
+                }()
+                Button {
+                    guard presentation.toolCallExpandable else { return }
+                    let matchingIds = group.callIdsByToolId[item.id] ?? [item.id]
+                    Self.openToolDetails(for: group, initialCallId: matchingIds.last ?? item.id, bridge: bridge)
+                } label: {
+                    HStack(spacing: 8) {
+                        if isRunning {
+                            RenderServerSpinner(size: 11)
+                        } else {
+                            Image(systemName: item.symbol ?? "checkmark.circle")
+                                .font(.ripulIcon(size: 12))
+                                .foregroundStyle(.ripul(.textSecondary))
+                        }
+                        Text(item.label)
+                            .font(.ripul(.footnote))
+                            .foregroundStyle(.ripul(.text))
+                            .lineLimit(1)
+                        Spacer(minLength: 4)
+                        if item.count > 1 {
+                            Text("×\(item.count)")
+                                .font(.ripul(.caption2, weight: .medium))
+                                .foregroundStyle(.ripul(.textTertiary))
+                        }
+                    }
+                    .padding(.vertical, 2)
+                }
+                .buttonStyle(.plain)
+                .disabled(!presentation.toolCallExpandable)
+            }
+        }
+        .padding(.horizontal, 12)
+        .padding(.vertical, 8)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(
+            RoundedRectangle(cornerRadius: radius, style: .continuous)
+                .fill(Color.ripul(.text).opacity(0.04))
+        )
+        .overlay(
+            RoundedRectangle(cornerRadius: radius, style: .continuous)
+                .strokeBorder(Color.ripul(.separator), lineWidth: 1)
+        )
+    }
+
     private func syncStripStore(for targetGroup: NativeChatToolGroup) {
-        NativeChatRowStateRegistry.syncToolStripStore(activeStripStore, with: targetGroup)
+        NativeChatRowStateRegistry.syncToolStripStore(
+            activeStripStore,
+            with: targetGroup,
+            summaryMode: presentation.toolCallSummaryMode
+        )
     }
 
     private func bindStripHandler(
@@ -2302,6 +2403,7 @@ private struct NativeUserMessageRowView: View {
     /// A tap on the bubble opens or closes its pills; one that opens them is the
     /// point they grow from, as the edit menu grows from its selection.
     private func toggleToolbar(at location: CGPoint) {
+        guard isToolbarOpen || presentation.hasAnyUserBubbleAction else { return }
         pills.set(!isToolbarOpen, from: location.x)
         onToggleToolbar()
     }
@@ -2600,7 +2702,7 @@ private struct NativeUserMessageRowView: View {
 
     @ViewBuilder
     private var edgeTime: some View {
-        if pills.shown && message.timestamp > 0 {
+        if pills.shown && message.timestamp > 0 && presentation.allowsBubbleAction("time") {
             NativeEdgeTime(timestamp: message.timestamp, ground: Color.ripul(.surface),
                            tint: showsBubbleAccentTint ? Color.ripul(.accent).opacity(0.08) : .clear,
                            outline: bubbleStroke)
@@ -2784,9 +2886,15 @@ private struct NativeUserMessageRowView: View {
     @ViewBuilder
     private var userActions: some View {
         // A part's actions are its whole message's (`splitTallMessages`).
-        NativeMessageActions(message: message.wholeMessage, bridge: bridge, includesSpeech: message.senderAgent != nil, onReply: onReply)
+        NativeMessageActions(
+            message: message.wholeMessage,
+            bridge: bridge,
+            includesSpeech: message.senderAgent != nil,
+            presentation: presentation,
+            onReply: onReply
+        )
 
-        if message.senderAgent == nil {
+        if message.senderAgent == nil && presentation.userMessageNavigation {
             NativeBubbleActionLozenge(
                 title: nil,
                 systemImage: "chevron.up",
@@ -2949,6 +3057,7 @@ private struct NativeAssistantMessageRowView: View {
     /// A tap on the card opens or closes its pills; one that opens them is the point
     /// they grow from, as the edit menu grows from its selection.
     private func toggleToolbar(at location: CGPoint) {
+        guard isToolbarOpen || presentation.hasAnyAssistantBubbleAction || canRevealRespondentMeta else { return }
         pills.set(!isToolbarOpen, from: location.x)
         onToggleToolbar()
     }
@@ -3111,7 +3220,7 @@ private struct NativeAssistantMessageRowView: View {
                 .accessibilityIdentifier("NativeChat.assistantToolbar.\(message.id)")
             }
             .overlay(alignment: .bottomTrailing) {
-                if pills.shown && message.timestamp > 0 {
+                if pills.shown && message.timestamp > 0 && presentation.allowsBubbleAction("time") {
                     NativeEdgeTime(timestamp: message.timestamp, ground: canvasGround,
                                    tint: resolvedCardGround, outline: cardStroke)
                 }
@@ -3120,7 +3229,7 @@ private struct NativeAssistantMessageRowView: View {
             .contentShape(RoundedRectangle(cornerRadius: cardRadius, style: .continuous))
             .nativeRowTap { toggleToolbar(at: $0) }
         }
-        .modifier(NativeSwipeToReplyModifier(onTrigger: onReply))
+        .modifier(NativeSwipeToReplyModifier(onTrigger: presentation.allowsBubbleAction("reply") ? onReply : nil))
         .edgePills(pills, follow: isToolbarOpen)
         .onAppear {
             if let answered = message.askUser?.selectedValues, !answered.isEmpty {
@@ -3682,7 +3791,13 @@ private struct NativeAssistantMessageRowView: View {
     /// What a tap on the card reveals on its top edge, beside the respondent pill.
     @ViewBuilder
     private var assistantActions: some View {
-        NativeMessageActions(message: message, bridge: bridge, includesSpeech: true, onReply: onReply)
+        NativeMessageActions(
+            message: message,
+            bridge: bridge,
+            includesSpeech: true,
+            presentation: presentation,
+            onReply: onReply
+        )
     }
 
     private func severityColor(_ severity: String?) -> Color {
@@ -6079,12 +6194,13 @@ private struct NativeMessageActions: View {
     let message: NativeChatMessage
     let bridge: AgentBridge?
     let includesSpeech: Bool
+    var presentation: NativeChatPresentationConfig = .default
     let onReply: (() -> Void)?
     @State private var copiedFeedback = false
 
     var body: some View {
         let copyText = message.askUser?.question.isEmpty == false ? (message.askUser?.question ?? "") : message.content
-        if let onReply {
+        if let onReply, presentation.allowsBubbleAction("reply") {
             NativeBubbleActionLozenge(
                 title: "Reply",
                 systemImage: "arrowshape.turn.up.left",
@@ -6092,22 +6208,30 @@ private struct NativeMessageActions: View {
             )
         }
 
-        NativeBubbleActionLozenge(
-            title: copiedFeedback ? "Copied" : "Copy",
-            systemImage: copiedFeedback ? "checkmark" : "doc.on.doc",
-            isActive: copiedFeedback
-        ) {
-            copyToClipboard(copyText)
-            copiedFeedback = true
-            Task { @MainActor in
-                try? await Task.sleep(nanoseconds: 1_200_000_000)
-                copiedFeedback = false
+        if presentation.allowsBubbleAction("copy") {
+            NativeBubbleActionLozenge(
+                title: copiedFeedback ? "Copied" : "Copy",
+                systemImage: copiedFeedback ? "checkmark" : "doc.on.doc",
+                isActive: copiedFeedback
+            ) {
+                copyToClipboard(copyText)
+                copiedFeedback = true
+                Task { @MainActor in
+                    try? await Task.sleep(nanoseconds: 1_200_000_000)
+                    copiedFeedback = false
+                }
             }
         }
 
-        if includesSpeech, SpeechPreferences.readAloudEnabled,
+        if includesSpeech,
+           SpeechPreferences.readAloudEnabled,
+           presentation.allowsBubbleAction("readAloud"),
            !NativeChatReadAloudController.panelText(for: message).isEmpty {
-            NativeMessageSpeakLozenge(message: message, bridge: bridge)
+            NativeMessageSpeakLozenge(
+                message: message,
+                bridge: bridge,
+                readAloudMode: presentation.readAloudMode
+            )
         }
     }
 }
@@ -6116,31 +6240,49 @@ private struct NativeMessageActions: View {
 private struct NativeMessageSpeakLozenge: View {
     let message: NativeChatMessage
     let bridge: AgentBridge?
+    var readAloudMode: NativeReadAloudMode = .menu
     @ObservedObject private var readAloud = NativeChatReadAloudController.shared
 
     var body: some View {
         let phase = readAloud.state(for: message.id)
         if phase == .idle {
-            RipulMenu {
-                Button {
-                    readAloud.play(message: message, mode: .quick, bridge: bridge)
-                } label: {
-                    Label("Quick overview", systemImage: "text.quote")
-                }
-                Button {
-                    readAloud.play(message: message, mode: .detailed, bridge: bridge)
-                } label: {
-                    Label("Detailed summary", systemImage: "text.alignleft")
-                }
-            } label: {
-                NativeBubbleActionLozengeLabel(
+            switch readAloudMode {
+            case .quick:
+                NativeBubbleActionLozenge(
                     title: "Speak",
-                    systemImage: "speaker.wave.2",
-                    isActive: false
-                )
+                    systemImage: "speaker.wave.2"
+                ) {
+                    readAloud.play(message: message, mode: .quick, bridge: bridge)
+                }
+            case .detailed:
+                NativeBubbleActionLozenge(
+                    title: "Speak",
+                    systemImage: "speaker.wave.2"
+                ) {
+                    readAloud.play(message: message, mode: .detailed, bridge: bridge)
+                }
+            case .menu:
+                RipulMenu {
+                    Button {
+                        readAloud.play(message: message, mode: .quick, bridge: bridge)
+                    } label: {
+                        Label("Quick overview", systemImage: "text.quote")
+                    }
+                    Button {
+                        readAloud.play(message: message, mode: .detailed, bridge: bridge)
+                    } label: {
+                        Label("Detailed summary", systemImage: "text.alignleft")
+                    }
+                } label: {
+                    NativeBubbleActionLozengeLabel(
+                        title: "Speak",
+                        systemImage: "speaker.wave.2",
+                        isActive: false
+                    )
+                }
+                .buttonStyle(NativeEdgePillButtonStyle())
+                .accessibilityLabel("Speak")
             }
-            .buttonStyle(NativeEdgePillButtonStyle())
-            .accessibilityLabel("Speak")
         } else {
             NativeBubbleActionLozenge(
                 title: phase == .loading ? "…" : "Stop",

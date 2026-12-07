@@ -1180,6 +1180,8 @@ public final class AgentBridge: NSObject {
     public var chatInputGlassStyle: String?
     /// Layout mode for the native chat input: nil/"twoRow" (default, buttons below text area) or "single".
     public var chatInputLayout: String? = "twoRow"
+    /// Full resolved composer visibility, `+` menu allowlist, and colour config.
+    public var chatInputConfig: NativeChatInputConfig = .default
     public private(set) var conversationModeSwitchers: [String: Bool] = [:]
     public private(set) var conversationModes: [String: String] = [:]
     /// A room's pinned chats, naming its Agent mode ("Release", "Release +1"); none in other chats.
@@ -2316,9 +2318,11 @@ public final class AgentBridge: NSObject {
             }
         case "chatInput:config":
             // Sent on every chat activation, i.e. mid-slide; almost always unchanged.
-            setIfChanged(\.chatInputGlassStyle, dict["glassStyle"] as? String)
-            setIfChanged(\.chatInputLayout, (dict["layout"] as? String) ?? "twoRow")
-            setIfChanged(\.chatInputShowQuickCommands, dict["showQuickCommands"] as? Bool ?? true)
+            let parsedInput = NativeChatInputConfig.parse(dict)
+            setIfChanged(\.chatInputConfig, parsedInput)
+            setIfChanged(\.chatInputGlassStyle, parsedInput.glassStyle)
+            setIfChanged(\.chatInputLayout, parsedInput.layout)
+            setIfChanged(\.chatInputShowQuickCommands, parsedInput.showQuickCommands)
         case "sessions:list:response":
             handleSessionsListResponse(dict)
         case "chat:new:ack":

@@ -188,4 +188,131 @@ final class NativeChatPresentationTests: XCTestCase {
         XCTAssertEqual(NativeChatWelcomeView.sfSymbol(forFontAwesome: "fa-receipt"), "doc.text")
         XCTAssertEqual(NativeChatWelcomeView.sfSymbol(forFontAwesome: "fa-unknown-icon"), "sparkles")
     }
+
+    func testBubbleActionsAndReadAloudModeParsing() {
+        let restricted = NativeChatPresentationConfig.parse([
+            "bubbleActions": ["copy", "time"],
+            "userMessageNavigation": false,
+            "readAloudMode": "quick",
+            "showAgentAvatar": false,
+            "toolCallSummaryLayout": "list",
+            "toolCallSummaryLabel": "{count} Task{s} Completed",
+        ])
+        XCTAssertTrue(restricted.allowsBubbleAction("copy"))
+        XCTAssertTrue(restricted.allowsBubbleAction("TIME"))
+        XCTAssertFalse(restricted.allowsBubbleAction("readAloud"))
+        XCTAssertFalse(restricted.allowsBubbleAction("reply"))
+        XCTAssertFalse(restricted.userMessageNavigation)
+        XCTAssertEqual(restricted.readAloudMode, .quick)
+        XCTAssertFalse(restricted.showAgentAvatar)
+        XCTAssertEqual(restricted.toolCallSummaryLayout, "list")
+        XCTAssertEqual(restricted.formattedCompleteToolsLabel(count: 1), "1 Task Completed")
+        XCTAssertEqual(restricted.formattedCompleteToolsLabel(count: 3), "3 Tasks Completed")
+
+        let none = NativeChatPresentationConfig.parse([
+            "bubbleActions": false,
+            "userMessageNavigation": false,
+        ])
+        XCTAssertFalse(none.hasAnyAssistantBubbleAction)
+        XCTAssertFalse(none.hasAnyUserBubbleAction)
+    }
+
+    func testChatInputConfigParsingAndPlusMenuFiltering() {
+        let config = NativeChatInputConfig.parse([
+            "glassStyle": "clear",
+            "layout": "single",
+            "showQuickCommands": false,
+            "hideAddButton": false,
+            "hidePromptHistoryButton": true,
+            "hideMicButton": true,
+            "hideSendButton": false,
+            "hideContextPickerButton": true,
+            "hideNoteButton": true,
+            "imageAttachments": false,
+            "plusMenuItems": ["camera", "photos", "files", "newChat"],
+            "backgroundColor": "#ffffff",
+            "borderColor": "#75358a",
+            "buttonColor": "#75358a",
+            "buttonBackgroundColor": "#f5f3ff",
+        ])
+        XCTAssertEqual(config.layout, "single")
+        XCTAssertEqual(config.glassStyle, "clear")
+        XCTAssertTrue(config.hidePromptHistoryButton)
+        XCTAssertTrue(config.hideMicButton)
+        XCTAssertTrue(config.hideContextPickerButton)
+        XCTAssertTrue(config.hideNoteButton)
+        // imageAttachments=false gates camera & photos even if listed in plusMenuItems
+        XCTAssertFalse(config.allowsPlusItem("camera"))
+        XCTAssertFalse(config.allowsPlusItem("photos"))
+        XCTAssertTrue(config.allowsPlusItem("files"))
+        XCTAssertTrue(config.allowsPlusItem("newChat"))
+        XCTAssertFalse(config.allowsPlusItem("artefact"))
+        XCTAssertTrue(config.hasAnyPlusItem)
+
+        // Legacy web chat:send replacement keeps native send button visible
+        let wacLegacy = NativeChatInputConfig.fromViewContextFeatures([
+            "hideSendButton": true,
+            "chatActionButtons": [
+                ["id": "send", "label": "Send", "eventName": "chat:send"]
+            ],
+        ])
+        XCTAssertFalse(wacLegacy.hideSendButton)
+    }
+
+    func testViewContextMutatorBubbleActionsPlusMenuAndPresets() {
+        var features: [String: Any] = [:]
+
+        // Start default (all on) -> disable Speak ("readAloud")
+        XCTAssertTrue(RipulViewContextFeaturesMutator.isBubbleActionEnabled("readAloud", in: features))
+        RipulViewContextFeaturesMutator.setBubbleAction("readAloud", enabled: false, in: &features)
+        XCTAssertFalse(RipulViewContextFeaturesMutator.isBubbleActionEnabled("readAloud", in: features))
+        XCTAssertTrue(RipulViewContextFeaturesMutator.isBubbleActionEnabled("copy", in: features))
+
+        // Re-enable Speak -> collapses back to `true` (all enabled)
+        RipulViewContextFeaturesMutator.setBubbleAction("readAloud", enabled: true, in: &features)
+        XCTAssertEqual(features["bubbleActions"] as? Bool, true)
+
+        // Turning off Quick Commands in + menu also sets chatInputShowQuickCommands = false
+        RipulViewContextFeaturesMutator.setPlusMenuItem("quickCommands", enabled: false, in: &features)
+        XCTAssertEqual(features["chatInputShowQuickCommands"] as? Bool, false)
+        XCTAssertFalse(RipulViewContextFeaturesMutator.isPlusMenuItemEnabled("quickCommands", in: features))
+
+        // Clean end-user preset configures end-user stream + trimmed composer
+        RipulViewContextFeaturesMutator.applyCleanEndUserPreset(to: &features)
+        XCTAssertEqual(features["hideToolCalls"] as? Bool, true)
+        XCTAssertEqual(features["showThinkingPanels"] as? Bool, false)
+        XCTAssertEqual(features["hideNoteButton"] as? Bool, true)
+        XCTAssertEqual(features["hideContextPickerButton"] as? Bool, true)
+        XCTAssertTrue(RipulViewContextFeaturesMutator.isBubbleActionEnabled("copy", in: features))
+        XCTAssertFalse(RipulViewContextFeaturesMutator.isBubbleActionEnabled("readAloud", in: features))
+
+        // CSS hex formatting
+        XCTAssertEqual(RipulViewContextFeaturesMutator.cssHexString(red: 1, green: 0, blue: 0.5), "#ff0080")
+        XCTAssertEqual(RipulViewContextFeaturesMutator.cssHexString(red: 1, green: 0, blue: 0, alpha: 0.5), "#ff000080")
+    }
+
+    @MainActor
+    func testSyncToolStripStoreRespectsLatestSummaryMode() {
+        let store = NativeToolStripStore()
+        let group = NativeChatToolGroup(
+            id: "grp-1",
+            chatId: "chat-1",
+            updatedAt: 100,
+            tools: [
+                NativeToolStripItem(id: "t1", label: "List workplaces", count: 1, rendererName: nil, symbol: nil, status: "completed"),
+                NativeToolStripItem(id: "t2", label: "Fetch shifts", count: 2, rendererName: nil, symbol: nil, status: "running"),
+                NativeToolStripItem(id: "t3", label: "Done later", count: 1, rendererName: nil, symbol: nil, status: "completed"),
+            ],
+            callIdsByToolId: [:],
+            taskRuns: [],
+            agentComms: [],
+            calls: [],
+            allCallIds: ["t1", "t2", "t3"]
+        )
+        NativeChatRowStateRegistry.syncToolStripStore(store, with: group, summaryMode: "latest")
+        XCTAssertEqual(store.display?.tools.map(\.id), ["t2"])
+
+        NativeChatRowStateRegistry.syncToolStripStore(store, with: group, summaryMode: "list")
+        XCTAssertEqual(store.display?.tools.map(\.id), ["t1", "t2", "t3"])
+    }
 }

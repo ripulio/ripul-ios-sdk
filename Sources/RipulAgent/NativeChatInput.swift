@@ -423,6 +423,8 @@ public struct NativeChatInput: View {
     var showsContextPicker: Bool = true
     /// Whether recent `@` mention shortcut pills show inside the composer bar.
     var showsRecentAtShortcuts: Bool = true
+    /// Resolved composer visibility, `+` menu allowlist, and colour config.
+    var inputConfig: NativeChatInputConfig = .default
     @State private var isDictating = false
     /// `NativeChatPerformance.composerOneGlass`, taken again when a switch changes.
     @State private var oneGlass = NativeChatPerformance.isEnabled(.composerOneGlass)
@@ -569,6 +571,7 @@ public struct NativeChatInput: View {
         allowsAttachments: Bool = true,
         showsContextPicker: Bool = true,
         showsRecentAtShortcuts: Bool = true,
+        inputConfig: NativeChatInputConfig = .default,
         contextStore: RipulComposerContextStore? = nil,
         contextSessionID: String? = nil,
         contextOptions: [RipulComposerContext] = RipulComposerContext.standard,
@@ -622,6 +625,7 @@ public struct NativeChatInput: View {
         self.allowsAttachments = allowsAttachments
         self.showsContextPicker = showsContextPicker
         self.showsRecentAtShortcuts = showsRecentAtShortcuts
+        self.inputConfig = inputConfig
         self.contextStore = contextStore ?? RipulComposerContextStore()
         self.contextSessionID = contextSessionID
         self.contextOptions = contextOptions
@@ -679,11 +683,27 @@ public struct NativeChatInput: View {
 
     private var dictationAvailable: Bool {
         guard #available(iOS 26.0, *) else { return false }
-        // The site key's profile can switch speech off wholesale. Checked here
-        // rather than at the mic's gestures: with voice off the button should
-        // be absent, not present and inert.
-        guard SpeechPreferences.voiceEnabled else { return false }
+        // The site key's profile or view context can switch dictation/mic off.
+        // Checked here rather than at the mic's gestures: with mic off the
+        // button should be absent, not present and inert.
+        guard SpeechPreferences.voiceEnabled, !inputConfig.hideMicButton else { return false }
         return speechProvider is (any NativeSpeechProviding)
+    }
+
+    private var showsPlusButton: Bool {
+        !BundledAgentRuntime.isEnabled && allowsAttachments && !inputConfig.hideAddButton && inputConfig.hasAnyPlusItem
+    }
+
+    private var showsEffectiveContextPicker: Bool {
+        showsContextPicker && !inputConfig.hideContextPickerButton
+    }
+
+    private var customButtonIconColor: Color? {
+        Color(cssColor: inputConfig.buttonColor)
+    }
+
+    private var customButtonFillColor: Color? {
+        Color(cssColor: inputConfig.buttonBackgroundColor)
     }
 
     /// Streams live transcription into the text binding: the in-flight
@@ -767,10 +787,16 @@ public struct NativeChatInput: View {
             }
         }
         let style = mainButtonGlass
+        let baseMicColor = isDictating ? Color.ripul(.danger) : (customButtonIconColor ?? Color.accentColor)
         return Image(systemName: isDictating ? "mic.fill" : "mic")
             .font(.ripulIcon(size: size == 40 ? 18 : 16, weight: .bold))
-            .foregroundStyle(ComposerButtonLook.mainGlyph(isDictating ? Color.ripul(.danger) : Color.accentColor, style: style))
+            .foregroundStyle(ComposerButtonLook.mainGlyph(baseMicColor, style: style))
             .frame(width: size, height: size)
+            .background {
+                if !isDictating, let fill = customButtonFillColor {
+                    Circle().fill(fill)
+                }
+            }
             .contentShape(Circle())
             .modifier(GlassCircleModifier(glassStyle: style ?? "clear"))
             .gesture(longPress.exclusively(before: doubleTap.exclusively(before: singleTap)))
@@ -2035,7 +2061,7 @@ public struct NativeChatInput: View {
     private var singleRowBody: some View {
         ChatInputGlassGroup {
             ComposerFoldHStack(alignment: .bottom, spacing: 8) {
-                if !BundledAgentRuntime.isEnabled && allowsAttachments { plusMenuButton.modifier(ComposerFold(horizontal: true)) }
+                if showsPlusButton { plusMenuButton.modifier(ComposerFold(horizontal: true)) }
 
                 // Group adjacent glass surfaces so they share the same sampling region.
                 VStack(spacing: 0) {
@@ -2061,7 +2087,7 @@ public struct NativeChatInput: View {
                             .modifier(ComposerFold(horizontal: true))
                         }
                         .composerToolbarRole(.shortcuts)
-                        if !BundledAgentRuntime.isEnabled && showsContextPicker {
+                        if !BundledAgentRuntime.isEnabled && showsEffectiveContextPicker {
                             ComposerContextButton(store: contextStore, session: contextSessionID, options: contextOptions, size: 36)
                                 .modifier(ComposerFold(horizontal: true))
                                 .composerToolbarRole(.leading)
@@ -2096,7 +2122,13 @@ public struct NativeChatInput: View {
                     }
                 }
                 .modifier(ComposerFoldPadding(edges: .vertical, length: 6))
-                .modifier(GlassChatInputBackground(glassStyle: resolvedChatInputGlassStyle, oneGlass: oneGlass, plain: plainComposer))
+                .modifier(GlassChatInputBackground(
+                    glassStyle: resolvedChatInputGlassStyle,
+                    oneGlass: oneGlass,
+                    plain: plainComposer,
+                    backgroundColor: inputConfig.backgroundColor,
+                    borderColor: inputConfig.borderColor
+                ))
                 .modifier(WaitingGlowModifier(isActive: agentWaiting))
 
                 historyMenuButton.modifier(ComposerFold(horizontal: true))
@@ -2124,12 +2156,12 @@ public struct NativeChatInput: View {
 
                 // Buttons row below (inside the shared glass bounding box)
                 ComposerTwoRowButtonBarLayout(shortcutClearance: twoRowShortcutClearance, spacing: 8) {
-                    if !BundledAgentRuntime.isEnabled && allowsAttachments {
+                    if showsPlusButton {
                         plusMenuButton.composerToolbarRole(.leading)
                     }
                     historyMenuButton.composerToolbarRole(.leading)
 
-                    if showsContextPicker {
+                    if showsEffectiveContextPicker {
                         ComposerContextButton(store: contextStore, session: contextSessionID, options: contextOptions, size: 40,
                                               glassStyle: innerButtonGlass ?? "clear")
                             .composerToolbarRole(.leading)
@@ -2181,32 +2213,38 @@ public struct NativeChatInput: View {
 
     private var plusMenuButton: some View {
         RipulMenu { MenuIcons {
-            Button {
-                showCamera = true
-            } label: {
-                Label("Camera", systemImage: "camera")
+            if inputConfig.allowsPlusItem("camera") {
+                Button {
+                    showCamera = true
+                } label: {
+                    Label("Camera", systemImage: "camera")
+                }
             }
-            Button {
-                showPhotoPicker = true
-            } label: {
-                Label("Photos", systemImage: "photo")
+            if inputConfig.allowsPlusItem("photos") {
+                Button {
+                    showPhotoPicker = true
+                } label: {
+                    Label("Photos", systemImage: "photo")
+                }
             }
             // PDFs, Word, PowerPoint, spreadsheets, code and other text, and
             // images kept as files (FileAttachmentHelper).
-            Button {
-                dismissKeyboard()
-                showFilePicker = true
-            } label: {
-                #if targetEnvironment(macCatalyst)
-                Label("Choose Files…", systemImage: "doc")
-                #else
-                Label("Files", systemImage: "doc")
-                #endif
+            if inputConfig.allowsPlusItem("files") {
+                Button {
+                    dismissKeyboard()
+                    showFilePicker = true
+                } label: {
+                    #if targetEnvironment(macCatalyst)
+                    Label("Choose Files…", systemImage: "doc")
+                    #else
+                    Label("Files", systemImage: "doc")
+                    #endif
+                }
             }
-            if let onAddArtefact {
+            if let onAddArtefact, inputConfig.allowsPlusItem("artefact") {
                 Button(action: onAddArtefact) { Label("Artefact", systemImage: "square.stack.3d.up") }
             }
-            if let onSendLater {
+            if let onSendLater, inputConfig.allowsPlusItem("sendLater") {
                 Button {
                     dismissKeyboard()
                     onSendLater()
@@ -2215,7 +2253,7 @@ public struct NativeChatInput: View {
                 }
                 .disabled(text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
             }
-            if onQuickCommands != nil {
+            if onQuickCommands != nil, inputConfig.allowsPlusItem("quickCommands") {
                 Button {
                     dismissKeyboard()
                     onQuickCommands?()
@@ -2223,17 +2261,24 @@ public struct NativeChatInput: View {
                     Label("Quick Commands", systemImage: "bolt.fill")
                 }
             }
-            Button {
-                dismissKeyboard()
-                onNewChat?()
-            } label: {
-                Label("New Chat", systemImage: "plus.bubble")
+            if inputConfig.allowsPlusItem("newChat") {
+                Button {
+                    dismissKeyboard()
+                    onNewChat?()
+                } label: {
+                    Label("New Chat", systemImage: "plus.bubble")
+                }
             }
         }} label: {
             Image(systemName: "plus")
                 .font(.ripulIcon(size: 20, weight: .medium))
-                .foregroundStyle(.ripul(.text))
+                .foregroundStyle(customButtonIconColor ?? Color.ripul(.text))
                 .frame(width: 40, height: 40)
+                .background {
+                    if let fill = customButtonFillColor {
+                        Circle().fill(fill)
+                    }
+                }
                 .contentShape(Circle())
                 .modifier(GlassCircleModifier(glassStyle: isTwoRow ? innerButtonGlass : resolvedChatInputGlassStyle))
         }
@@ -2410,10 +2455,10 @@ public struct NativeChatInput: View {
                 if hasContent {
                     ComposerActionButtons(actions: composerActions, pending: composerActionPending, onAction: onComposerAction)
                 }
-                if hasContent, let onSubmitNote {
+                if hasContent, !inputConfig.hideNoteButton, let onSubmitNote {
                     noteButton(size: 36, onTap: onSubmitNote, glassStyle: "clear")
                 }
-                if hasContent {
+                if hasContent, !inputConfig.hideSendButton {
                     sendButton(size: 36, glassStyle: "clear")
                 }
                 if let onPause {
@@ -2466,20 +2511,27 @@ public struct NativeChatInput: View {
             .padding(.trailing, 4)
         } else if isAgentPaused || hasContent {
             HStack(spacing: 4) {
-                if let onSubmitNote {
+                if !inputConfig.hideNoteButton, let onSubmitNote {
                     noteButton(size: 36, onTap: onSubmitNote, glassStyle: "clear")
                 }
-                Button {
-                    dismissKeyboard()
-                    submitMessage()
-                } label: {
-                    Image(systemName: "arrow.up")
-                        .accessibilityLabel("Send message")
-                        .font(.ripulIcon(size: 16, weight: .bold))
-                        .foregroundStyle(Color.accentColor)
-                        .frame(width: 36, height: 36)
-                        .contentShape(Circle())
-                        .modifier(GlassCircleModifier(glassStyle: "clear"))
+                if !inputConfig.hideSendButton {
+                    Button {
+                        dismissKeyboard()
+                        submitMessage()
+                    } label: {
+                        Image(systemName: "arrow.up")
+                            .accessibilityLabel("Send message")
+                            .font(.ripulIcon(size: 16, weight: .bold))
+                            .foregroundStyle(customButtonIconColor ?? Color.accentColor)
+                            .frame(width: 36, height: 36)
+                            .background {
+                                if let fill = customButtonFillColor {
+                                    Circle().fill(fill)
+                                }
+                            }
+                            .contentShape(Circle())
+                            .modifier(GlassCircleModifier(glassStyle: "clear"))
+                    }
                 }
             }
             .padding(.trailing, 4)
@@ -2570,11 +2622,11 @@ public struct NativeChatInput: View {
                     ComposerActionButtons(actions: composerActions, pending: composerActionPending, onAction: onComposerAction,
                                           glassStyle: innerButtonGlass ?? "clear")
                 }
-                if hasContent, let onSubmitNote {
+                if hasContent, !inputConfig.hideNoteButton, let onSubmitNote {
                     noteButton(size: 40, onTap: onSubmitNote, glassStyle: innerButtonGlass)
                         .transition(.scale.combined(with: .opacity))
                 }
-                if hasContent {
+                if hasContent, !inputConfig.hideSendButton {
                     sendButton(size: 40, glassStyle: innerButtonGlass)
                         .transition(.scale.combined(with: .opacity))
                 }
@@ -2629,37 +2681,49 @@ public struct NativeChatInput: View {
             }
         } else if isAgentPaused || hasContent {
             HStack(spacing: 4) {
-                if let onSubmitNote {
+                if !inputConfig.hideNoteButton, let onSubmitNote {
                     noteButton(size: 40, onTap: onSubmitNote, glassStyle: innerButtonGlass)
                         .transition(.scale.combined(with: .opacity))
                 }
-                Button {
-                    dismissKeyboard()
-                    submitMessage()
-                } label: {
-                    Image(systemName: "arrow.up")
-                        .accessibilityLabel("Send message")
-                        .font(.ripulIcon(size: 18, weight: .bold))
-                        .foregroundStyle(Color.accentColor)
-                        .frame(width: 40, height: 40)
-                        .contentShape(Circle())
-                        .modifier(GlassCircleModifier(glassStyle: innerButtonGlass))
+                if !inputConfig.hideSendButton {
+                    Button {
+                        dismissKeyboard()
+                        submitMessage()
+                    } label: {
+                        Image(systemName: "arrow.up")
+                            .accessibilityLabel("Send message")
+                            .font(.ripulIcon(size: 18, weight: .bold))
+                            .foregroundStyle(customButtonIconColor ?? Color.accentColor)
+                            .frame(width: 40, height: 40)
+                            .background {
+                                if let fill = customButtonFillColor {
+                                    Circle().fill(fill)
+                                }
+                            }
+                            .contentShape(Circle())
+                            .modifier(GlassCircleModifier(glassStyle: innerButtonGlass))
+                    }
+                    .transition(.scale.combined(with: .opacity))
                 }
-                .transition(.scale.combined(with: .opacity))
             }
         }
     }
 
     @ViewBuilder
     private var historyMenuButton: some View {
-        if let history = messageHistory, history.hasMessages {
+        if !inputConfig.hidePromptHistoryButton, let history = messageHistory, history.hasMessages {
             Button {
                 showHistorySheet = true
             } label: {
                 Image(systemName: "clock.arrow.circlepath")
                     .font(.ripulIcon(size: 18, weight: .medium))
-                    .foregroundStyle(.ripul(.text))
+                    .foregroundStyle(customButtonIconColor ?? Color.ripul(.text))
                     .frame(width: 40, height: 40)
+                    .background {
+                        if let fill = customButtonFillColor {
+                            Circle().fill(fill)
+                        }
+                    }
                     .contentShape(Circle())
                     .modifier(GlassCircleModifier(glassStyle: isTwoRow ? innerButtonGlass : resolvedChatInputGlassStyle))
             }
@@ -2813,6 +2877,8 @@ public struct NativeChatInput: View {
     var showsContextPicker: Bool = true
     /// Whether recent `@` mention shortcut pills show inside the composer bar.
     var showsRecentAtShortcuts: Bool = true
+    /// Resolved composer visibility, `+` menu allowlist, and colour config.
+    var inputConfig: NativeChatInputConfig = .default
     @State private var isDictating = false
     @State private var dictationBase = ""
     @State private var microphoneWarning: String?
@@ -2892,6 +2958,7 @@ public struct NativeChatInput: View {
         allowsAttachments: Bool = true,
         showsContextPicker: Bool = true,
         showsRecentAtShortcuts: Bool = true,
+        inputConfig: NativeChatInputConfig = .default,
         contextStore: RipulComposerContextStore? = nil,
         contextSessionID: String? = nil,
         contextOptions: [RipulComposerContext] = RipulComposerContext.standard,
@@ -2939,6 +3006,7 @@ public struct NativeChatInput: View {
         self.allowsAttachments = allowsAttachments
         self.showsContextPicker = showsContextPicker
         self.showsRecentAtShortcuts = showsRecentAtShortcuts
+        self.inputConfig = inputConfig
         self.contextStore = contextStore ?? RipulComposerContextStore()
         self.contextSessionID = contextSessionID
         self.contextOptions = contextOptions
@@ -3748,8 +3816,16 @@ public struct NativeChatInput: View {
         guard #available(macOS 26.0, *) else { return false }
         // See the iOS variant: voice off removes the button rather than
         // leaving it there to do nothing.
-        guard SpeechPreferences.voiceEnabled else { return false }
+        guard SpeechPreferences.voiceEnabled, !inputConfig.hideMicButton else { return false }
         return speechProvider is (any NativeSpeechProviding)
+    }
+
+    private var showsPlusButton: Bool {
+        !BundledAgentRuntime.isEnabled && allowsAttachments && !inputConfig.hideAddButton && inputConfig.hasAnyPlusItem
+    }
+
+    private var showsEffectiveContextPicker: Bool {
+        showsContextPicker && !inputConfig.hideContextPickerButton
     }
 
     private func toggleDictation() {
@@ -3870,7 +3946,7 @@ public struct NativeChatInput: View {
     private var singleRowBody: some View {
         ChatInputGlassGroup {
             HStack(alignment: .bottom, spacing: 8) {
-                if !BundledAgentRuntime.isEnabled && allowsAttachments { plusMenuButton }
+                if showsPlusButton { plusMenuButton }
 
                 VStack(spacing: 0) {
                     ComposerContextChips(store: contextStore, session: contextSessionID)
@@ -3894,7 +3970,7 @@ public struct NativeChatInput: View {
                             )
                         }
                         .composerToolbarRole(.shortcuts)
-                        if !BundledAgentRuntime.isEnabled && showsContextPicker {
+                        if !BundledAgentRuntime.isEnabled && showsEffectiveContextPicker {
                             ComposerContextButton(store: contextStore, session: contextSessionID, options: contextOptions, size: 36)
                                 .composerToolbarRole(.leading)
                         }
@@ -3924,7 +4000,11 @@ public struct NativeChatInput: View {
                     }
                 }
                 .frame(minHeight: 40)
-                .modifier(GlassChatInputBackground(glassStyle: resolvedChatInputGlassStyle))
+                .modifier(GlassChatInputBackground(
+                    glassStyle: resolvedChatInputGlassStyle,
+                    backgroundColor: inputConfig.backgroundColor,
+                    borderColor: inputConfig.borderColor
+                ))
                 .modifier(WaitingGlowModifier(isActive: agentWaiting))
 
                 historyMenuButton
@@ -3952,12 +4032,12 @@ public struct NativeChatInput: View {
 
                 // Buttons row below (inside the shared glass bounding box)
                 ComposerTwoRowButtonBarLayout(shortcutClearance: twoRowShortcutClearance, spacing: 8) {
-                    if !BundledAgentRuntime.isEnabled && allowsAttachments {
+                    if showsPlusButton {
                         plusMenuButton.composerToolbarRole(.leading)
                     }
                     historyMenuButton.composerToolbarRole(.leading)
 
-                    if showsContextPicker {
+                    if showsEffectiveContextPicker {
                         ComposerContextButton(store: contextStore, session: contextSessionID, options: contextOptions, size: 40)
                             .composerToolbarRole(.leading)
                     }
@@ -4006,25 +4086,29 @@ public struct NativeChatInput: View {
 
     private var plusMenuButton: some View {
         RipulMenu { MenuIcons {
-            Button {
-                showPhotoPicker = true
-            } label: {
-                Label("Photos", systemImage: "photo")
+            if inputConfig.allowsPlusItem("photos") {
+                Button {
+                    showPhotoPicker = true
+                } label: {
+                    Label("Photos", systemImage: "photo")
+                }
             }
-            if let onAddArtefact {
+            if let onAddArtefact, inputConfig.allowsPlusItem("artefact") {
                 Button(action: onAddArtefact) { Label("Artefact", systemImage: "square.stack.3d.up") }
             }
-            if onQuickCommands != nil {
+            if onQuickCommands != nil, inputConfig.allowsPlusItem("quickCommands") {
                 Button {
                     onQuickCommands?()
                 } label: {
                     Label("Quick Commands", systemImage: "bolt.fill")
                 }
             }
-            Button {
-                onNewChat?()
-            } label: {
-                Label("New Chat", systemImage: "plus.bubble")
+            if inputConfig.allowsPlusItem("newChat") {
+                Button {
+                    onNewChat?()
+                } label: {
+                    Label("New Chat", systemImage: "plus.bubble")
+                }
             }
         }} label: {
             Image(systemName: "plus")
@@ -4442,7 +4526,7 @@ public struct NativeChatInput: View {
 
     @ViewBuilder
     private var historyMenuButton: some View {
-        if let history = messageHistory, history.hasMessages {
+        if !inputConfig.hidePromptHistoryButton, let history = messageHistory, history.hasMessages {
             Button {
                 showHistorySheet = true
             } label: {
@@ -4678,22 +4762,53 @@ public struct GlassChatInputBackground: ViewModifier {
     public var oneGlass: Bool
     /// `NativeChatPerformance.composerPlain`: a solid card, no glass, for measuring.
     public var plain: Bool
+    /// Optional view-context / site-key background tint (CSS colour).
+    public var backgroundColor: String?
+    /// Optional view-context / site-key border colour (CSS colour).
+    public var borderColor: String?
     /// Read here, so a change in UX Settings reaches every composer at once.
     @StoredDefault(ComposerFrost.defaultsKey) private var frost = ComposerFrost.standard
 
-    public init(glassStyle: String? = nil, oneGlass: Bool = false, plain: Bool = false) {
+    public init(
+        glassStyle: String? = nil,
+        oneGlass: Bool = false,
+        plain: Bool = false,
+        backgroundColor: String? = nil,
+        borderColor: String? = nil
+    ) {
         self.glassStyle = glassStyle
         self.oneGlass = oneGlass
         self.plain = plain
+        self.backgroundColor = backgroundColor
+        self.borderColor = borderColor
     }
 
+    private var resolvedBackground: Color? { Color(cssColor: backgroundColor) }
+    private var resolvedBorder: Color? { Color(cssColor: borderColor) }
+
     public func body(content: Content) -> some View {
+        baseSurface(content)
+            .overlay {
+                if let border = resolvedBorder {
+                    RoundedRectangle(cornerRadius: 22, style: .continuous)
+                        .strokeBorder(border.opacity(0.75), lineWidth: 1.5)
+                        .allowsHitTesting(false)
+                }
+            }
+    }
+
+    @ViewBuilder
+    private func baseSurface(_ content: Content) -> some View {
         #if os(iOS)
         if #available(iOS 26.0, *) {
             if glassStyle == "identity" {
-                content
+                content.background {
+                    if let bg = resolvedBackground {
+                        RoundedRectangle(cornerRadius: 22, style: .continuous).fill(bg)
+                    }
+                }
             } else if plain {
-                content.background(RoundedRectangle(cornerRadius: 22).fill(.ripul(.surface)))
+                content.background(RoundedRectangle(cornerRadius: 22).fill(resolvedBackground ?? Color.ripul(.surface)))
             } else {
                 // With one glass, a frosted composer is regular glass, which frosts by
                 // itself, rather than clear glass over a material of its own.
@@ -4703,7 +4818,11 @@ public struct GlassChatInputBackground: ViewModifier {
                     // Keep the readability blur inside the same shape as the
                     // composer glass, never across the surrounding chat lane.
                     .background {
-                        if glassStyle != "regular" { frosting(material: !frostedByGlass) }
+                        if let bg = resolvedBackground {
+                            RoundedRectangle(cornerRadius: 22, style: .continuous).fill(bg.opacity(0.82))
+                        } else if glassStyle != "regular" {
+                            frosting(material: !frostedByGlass)
+                        }
                     }
                     .ripulGlassEffect(style, in: .rect(cornerRadius: 22), site: "composer")
                     // For measuring (`opaqueGlassSites=composerBacked`): the chat's own ground under
@@ -4716,11 +4835,23 @@ public struct GlassChatInputBackground: ViewModifier {
             }
         } else {
             content
-                .background(.ultraThinMaterial, in: RoundedRectangle(cornerRadius: 22))
+                .background {
+                    if let bg = resolvedBackground {
+                        RoundedRectangle(cornerRadius: 22, style: .continuous).fill(bg)
+                    } else {
+                        RoundedRectangle(cornerRadius: 22, style: .continuous).fill(.ultraThinMaterial)
+                    }
+                }
         }
         #else
         content
-            .background(.ultraThinMaterial, in: RoundedRectangle(cornerRadius: 22))
+            .background {
+                if let bg = resolvedBackground {
+                    RoundedRectangle(cornerRadius: 22, style: .continuous).fill(bg)
+                } else {
+                    RoundedRectangle(cornerRadius: 22, style: .continuous).fill(.ultraThinMaterial)
+                }
+            }
         #endif
     }
 

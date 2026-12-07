@@ -229,15 +229,34 @@ public final class NativeChatRowStateRegistry {
             }
     }
 
-    static func syncToolStripStore(_ store: NativeToolStripStore, with group: NativeChatToolGroup) {
+    static func syncToolStripStore(
+        _ store: NativeToolStripStore,
+        with group: NativeChatToolGroup,
+        summaryMode: String = "list"
+    ) {
         store.latestGroup = group
+        let visibleTools: [NativeToolStripItem]
+        if summaryMode == "latest", group.tools.count > 1 {
+            if let running = group.tools.last(where: {
+                let s = ($0.status ?? "").lowercased()
+                return s == "running" || s == "pending" || s == "in_progress"
+            }) {
+                visibleTools = [running]
+            } else if let last = group.tools.last {
+                visibleTools = [last]
+            } else {
+                visibleTools = group.tools
+            }
+        } else {
+            visibleTools = group.tools
+        }
         store.receive(
             NativeToolStripSnapshot(
                 ownerId: "native-chat",
                 chatId: group.chatId,
                 groupId: group.id,
                 updatedAt: group.updatedAt,
-                tools: group.tools
+                tools: visibleTools
             )
         )
     }

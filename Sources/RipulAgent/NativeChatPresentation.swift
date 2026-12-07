@@ -13,6 +13,154 @@ public enum NativeWelcomePromptStyle: String, Equatable, Sendable {
     case compact
 }
 
+public enum NativeReadAloudMode: String, Equatable, Sendable {
+    case menu
+    case quick
+    case detailed
+}
+
+/// Shared allowlist semantics matching web `bubbleActions` and `plusMenuItems`:
+/// `true` / absent → `.all`, `false` → `.none`, `[String]` → `.only([...])`.
+public enum NativeAllowlist: Equatable, Sendable {
+    case all
+    case none
+    case only([String])
+
+    public func allows(_ id: String) -> Bool {
+        switch self {
+        case .all:
+            return true
+        case .none:
+            return false
+        case .only(let list):
+            return list.contains { $0.caseInsensitiveCompare(id) == .orderedSame }
+        }
+    }
+
+    public var allowsAny: Bool {
+        switch self {
+        case .all: return true
+        case .none: return false
+        case .only(let list): return !list.isEmpty
+        }
+    }
+
+    public static func parse(_ raw: Any?) -> NativeAllowlist {
+        if let flag = raw as? Bool {
+            return flag ? .all : .none
+        }
+        if let list = raw as? [String] {
+            let cleaned = list
+                .map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
+                .filter { !$0.isEmpty }
+            return .only(cleaned)
+        }
+        return .all
+    }
+}
+
+/// Resolved composer configuration forwarded from the web app via
+/// `agent-framework:chatInput:config` (and built directly from `ViewContext.features`
+/// inside the native WYSIWYG View Context editor).
+public struct NativeChatInputConfig: Equatable, Sendable {
+    public static let `default` = NativeChatInputConfig()
+
+    public static let allPlusMenuItemIDs: [String] = [
+        "camera", "photos", "files", "artefact", "sendLater", "quickCommands", "newChat"
+    ]
+
+    public var glassStyle: String? = nil
+    public var layout: String = "twoRow"
+    public var showQuickCommands: Bool = true
+    public var hideAddButton: Bool = false
+    public var hidePromptHistoryButton: Bool = false
+    public var hideMicButton: Bool = false
+    public var hideSendButton: Bool = false
+    public var hideContextPickerButton: Bool = false
+    public var hideNoteButton: Bool = false
+    public var imageAttachments: Bool = true
+    public var plusMenuItems: NativeAllowlist = .all
+    public var conversationModes: Bool = false
+    public var backgroundColor: String? = nil
+    public var borderColor: String? = nil
+    public var buttonColor: String? = nil
+    public var buttonBackgroundColor: String? = nil
+
+    public init() {}
+
+    public func allowsPlusItem(_ id: String) -> Bool {
+        guard plusMenuItems.allows(id) else { return false }
+        switch id.lowercased() {
+        case "camera", "photos":
+            return imageAttachments
+        case "quickcommands":
+            return showQuickCommands
+        default:
+            return true
+        }
+    }
+
+    public var hasAnyPlusItem: Bool {
+        Self.allPlusMenuItemIDs.contains { allowsPlusItem($0) }
+    }
+
+    public static func parse(_ dict: [String: Any]) -> NativeChatInputConfig {
+        func str(_ key: String) -> String? {
+            guard let raw = dict[key] as? String else { return nil }
+            let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+            return trimmed.isEmpty ? nil : trimmed
+        }
+        var config = NativeChatInputConfig()
+        config.glassStyle = str("glassStyle")
+        config.layout = str("layout") ?? "twoRow"
+        config.showQuickCommands = dict["showQuickCommands"] as? Bool ?? true
+        config.hideAddButton = dict["hideAddButton"] as? Bool ?? false
+        config.hidePromptHistoryButton = dict["hidePromptHistoryButton"] as? Bool ?? false
+        config.hideMicButton = dict["hideMicButton"] as? Bool ?? false
+        config.hideSendButton = dict["hideSendButton"] as? Bool ?? false
+        config.hideContextPickerButton = dict["hideContextPickerButton"] as? Bool ?? false
+        config.hideNoteButton = dict["hideNoteButton"] as? Bool ?? false
+        config.imageAttachments = dict["imageAttachments"] as? Bool ?? true
+        config.plusMenuItems = NativeAllowlist.parse(dict["plusMenuItems"])
+        config.conversationModes = dict["conversationModes"] as? Bool ?? false
+        config.backgroundColor = str("backgroundColor")
+        config.borderColor = str("borderColor")
+        config.buttonColor = str("buttonColor")
+        config.buttonBackgroundColor = str("buttonBackgroundColor")
+        return config
+    }
+
+    /// Builds a live `NativeChatInputConfig` directly from a `ViewContext.features`
+    /// dictionary (used by the native WYSIWYG View Context editor).
+    public static func fromViewContextFeatures(_ features: [String: Any]) -> NativeChatInputConfig {
+        func str(_ key: String) -> String? {
+            guard let raw = features[key] as? String else { return nil }
+            let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+            return trimmed.isEmpty ? nil : trimmed
+        }
+        let buttons = features["chatActionButtons"] as? [[String: Any]] ?? []
+        let hasWebSendReplacement = buttons.contains { ($0["eventName"] as? String) == "chat:send" }
+        var config = NativeChatInputConfig()
+        config.glassStyle = str("chatInputGlassStyle")
+        config.layout = str("chatInputLayout") ?? "twoRow"
+        config.showQuickCommands = features["chatInputShowQuickCommands"] as? Bool ?? true
+        config.hideAddButton = features["hideAddButton"] as? Bool ?? false
+        config.hidePromptHistoryButton = features["hidePromptHistoryButton"] as? Bool ?? false
+        config.hideMicButton = features["hideMicButton"] as? Bool ?? false
+        config.hideSendButton = (features["hideSendButton"] as? Bool ?? false) && !hasWebSendReplacement
+        config.hideContextPickerButton = features["hideContextPickerButton"] as? Bool ?? false
+        config.hideNoteButton = features["hideNoteButton"] as? Bool ?? false
+        config.imageAttachments = features["imageAttachments"] as? Bool ?? true
+        config.plusMenuItems = NativeAllowlist.parse(features["plusMenuItems"])
+        config.conversationModes = features["conversationModes"] as? Bool ?? false
+        config.backgroundColor = str("chatInputBackgroundColor")
+        config.borderColor = str("chatInputBorderColor")
+        config.buttonColor = str("chatButtonColor")
+        config.buttonBackgroundColor = str("chatButtonBackgroundColor")
+        return config
+    }
+}
+
 public struct NativeChatWelcomePrompt: Equatable, Identifiable, Sendable {
     public let id: String
     public let icon: String
@@ -55,9 +203,15 @@ public struct NativeChatPresentationConfig: Equatable, Sendable {
     public var hideToolCalls: Bool = false
     public var toolCallExpandable: Bool = true
     public var toolCallSummaryMode: String = "list"
+    public var toolCallSummaryLayout: String = "chips"
+    public var toolCallDefaultExpanded: Bool = false
     public var toolCallSummaryLabel: String? = nil
     public var toolCallSummaryPendingLabel: String? = nil
     public var showThinkingPanels: Bool = true
+    public var showAgentAvatar: Bool = true
+    public var bubbleActions: NativeAllowlist = .all
+    public var userMessageNavigation: Bool = true
+    public var readAloudMode: NativeReadAloudMode = .menu
 
     public var respondentLabelMode: NativeRespondentLabelMode = .model
     public var respondentLabelText: String? = nil
@@ -89,6 +243,35 @@ public struct NativeChatPresentationConfig: Equatable, Sendable {
 
     public var hidesThinking: Bool {
         hideToolCalls || !showThinkingPanels
+    }
+
+    public func allowsBubbleAction(_ id: String) -> Bool {
+        bubbleActions.allows(id)
+    }
+
+    public var hasAnyAssistantBubbleAction: Bool {
+        bubbleActions.allows("copy")
+            || bubbleActions.allows("reply")
+            || bubbleActions.allows("readAloud")
+            || bubbleActions.allows("time")
+    }
+
+    public var hasAnyUserBubbleAction: Bool {
+        bubbleActions.allows("copy")
+            || bubbleActions.allows("reply")
+            || bubbleActions.allows("time")
+            || userMessageNavigation
+    }
+
+    /// Formats `toolCallSummaryLabel` with `{count}` and `{s}`.
+    public func formattedCompleteToolsLabel(count: Int) -> String {
+        let effectiveCount = max(count, 1)
+        guard let template = toolCallSummaryLabel, !template.isEmpty else {
+            return "\(effectiveCount) tool call\(effectiveCount == 1 ? "" : "s")"
+        }
+        return template
+            .replacingOccurrences(of: "{count}", with: "\(effectiveCount)")
+            .replacingOccurrences(of: "{s}", with: effectiveCount == 1 ? "" : "s")
     }
 
     public var effectiveCanvasBackgroundHex: String? {
@@ -143,9 +326,17 @@ public struct NativeChatPresentationConfig: Equatable, Sendable {
         config.hideToolCalls = dict["hideToolCalls"] as? Bool ?? false
         config.toolCallExpandable = dict["toolCallExpandable"] as? Bool ?? true
         config.toolCallSummaryMode = str("toolCallSummaryMode") ?? "list"
+        config.toolCallSummaryLayout = str("toolCallSummaryLayout") ?? "chips"
+        config.toolCallDefaultExpanded = dict["toolCallDefaultExpanded"] as? Bool ?? false
         config.toolCallSummaryLabel = str("toolCallSummaryLabel")
         config.toolCallSummaryPendingLabel = str("toolCallSummaryPendingLabel")
         config.showThinkingPanels = dict["showThinkingPanels"] as? Bool ?? true
+        config.showAgentAvatar = dict["showAgentAvatar"] as? Bool ?? true
+        config.bubbleActions = NativeAllowlist.parse(dict["bubbleActions"])
+        config.userMessageNavigation = dict["userMessageNavigation"] as? Bool ?? true
+        if let rawAloud = str("readAloudMode"), let parsed = NativeReadAloudMode(rawValue: rawAloud) {
+            config.readAloudMode = parsed
+        }
 
         if let rawMode = str("respondentLabelMode"), let parsed = NativeRespondentLabelMode(rawValue: rawMode) {
             config.respondentLabelMode = parsed
@@ -197,6 +388,43 @@ public struct NativeChatPresentationConfig: Equatable, Sendable {
             }
         }
         return config
+    }
+
+    /// Builds a live `NativeChatPresentationConfig` directly from a `ViewContext.features`
+    /// dictionary (used by the native WYSIWYG View Context editor).
+    public static func fromViewContextFeatures(_ features: [String: Any]) -> NativeChatPresentationConfig {
+        var normalized = features
+        if normalized["mode"] == nil { normalized["mode"] = "siteKey" }
+        if normalized["welcomeReady"] == nil { normalized["welcomeReady"] = true }
+        if normalized["welcomePrompts"] == nil, let suggested = features["suggestedPrompts"] as? [[String: Any]] {
+            normalized["welcomePrompts"] = suggested
+        }
+        return parse(normalized)
+    }
+}
+
+extension MastheadConfig {
+    /// Builds a `MastheadConfig` directly from a `ViewContext.features` dictionary.
+    public static func fromViewContextFeatures(_ features: [String: Any]) -> MastheadConfig? {
+        func str(_ key: String) -> String? {
+            guard let raw = features[key] as? String else { return nil }
+            let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+            return trimmed.isEmpty ? nil : trimmed
+        }
+        let text = str("mastheadText")
+        let imageUrl = str("mastheadImageUrl")
+        guard text != nil || imageUrl != nil else { return nil }
+        return MastheadConfig(
+            text: text,
+            imageUrl: imageUrl,
+            backgroundColor: str("mastheadBackgroundColor"),
+            textColor: str("mastheadTextColor"),
+            height: (features["mastheadHeight"] as? NSNumber).map { CGFloat($0.doubleValue) },
+            imageWidth: str("mastheadImageWidth"),
+            fontSize: (features["mastheadFontSize"] as? NSNumber).map { CGFloat($0.doubleValue) },
+            topOffset: (features["mastheadTopOffset"] as? NSNumber).map { CGFloat($0.doubleValue) },
+            glassStyle: str("mastheadGlassStyle")
+        )
     }
 }
 
