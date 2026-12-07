@@ -1,0 +1,61 @@
+{
+  "commits": [
+    {
+      "repo": "embedded-native-chat",
+      "sha": "01ff30d3cb977fcc043313ef36e590f5549179aa",
+      "subject": "feat(sdk,web): default standalone AgentView to native chat with site-key parity",
+      "timestamp": "2026-12-07T13:54:32.000Z"
+    },
+    {
+      "repo": "ripul",
+      "sha": "4650dbb6a0dbe143a85463422ea3bf9f5f23dd59",
+      "subject": "chore(sdk): stamp ripulSDKVersion 0.7.184",
+      "timestamp": "2026-12-07T13:55:13.000Z"
+    },
+    {
+      "repo": "ripul-ios-sdk",
+      "sha": "5ee6d48aad4304cba3a4e362280a2e4e43c95696",
+      "subject": "Release v0.7.184 — sync from monorepo RipulAgent SDK",
+      "timestamp": "2026-12-07T13:55:16.000Z"
+    }
+  ],
+  "composerGoal": "Native embedded AgentView parity",
+  "contributors": [
+    {
+      "clientId": "web-user_3AONWcmlO5RS8dj3lRzQZtYXFxA",
+      "clientType": "web",
+      "displayName": "Peter Maude",
+      "firstSeenAt": "2026-12-07T13:05:58.885Z",
+      "lastSeenAt": "2026-12-07T13:29:07.909Z"
+    }
+  ],
+  "createdAt": "2026-12-07T13:05:58.790Z",
+  "deployments": [],
+  "filesEdited": [],
+  "goal": "Close all 5 embedded native-chat gaps across web and ripul-ios-sdk, make standalone AgentView native by default, and update wac.",
+  "id": "cli_9df6f45d-a91d-477b-9188-febf1cf8ff65",
+  "milestones": [],
+  "modelHistory": [],
+  "notes": [],
+  "participants": [
+    {
+      "displayName": "Antigravity",
+      "firstSeenAt": "2026-12-07T13:05:58.782Z",
+      "group": "Local · Antigravity CLI",
+      "id": "antigravity-cli-raw-default",
+      "kind": "agent",
+      "lastSeenAt": "2026-12-07T13:29:07.823Z"
+    },
+    {
+      "displayName": "Peter Maude",
+      "firstSeenAt": "2026-12-07T13:05:58.978Z",
+      "group": "web",
+      "id": "human-user_3AONWcmlO5RS8dj3lRzQZtYXFxA",
+      "kind": "human",
+      "lastSeenAt": "2026-12-07T13:29:08.011Z"
+    }
+  ],
+  "shortcuts": [],
+  "tags": [],
+  "updatedAt": "2026-12-07T13:55:22.805Z"
+}
