@@ -6,13 +6,15 @@ struct ComposerContextButton: View {
     let session: String?
     let options: [RipulComposerContext]
     let size: CGFloat
+    /// "identity" inside the two-row composer's one glass (`composerOneGlass`).
+    var glassStyle = "clear"
     @State private var preview: ComposerContextAttachmentDraft?
     @State private var error: String?
     @State private var loading = false
     @State private var captureTask: Task<Void, Never>?
 
     var body: some View {
-        Menu { MenuIcons {
+        RipulMenu { MenuIcons {
             Section("App context") {
                 ForEach(options.filter { $0.kind != .instruction }) { option in
                     Button { capture(option) } label: { Label(option.title, systemImage: option.systemImage) }
@@ -31,7 +33,7 @@ struct ComposerContextButton: View {
                 .foregroundStyle(.ripul(.text))
                 .frame(width: size, height: size)
                 .contentShape(Circle())
-                .modifier(GlassCircleModifier(glassStyle: "clear"))
+                .modifier(GlassCircleModifier(glassStyle: glassStyle))
         }
         .menuStyle(.borderlessButton)
         .disabled(loading || options.isEmpty || session == nil)
@@ -41,7 +43,7 @@ struct ComposerContextButton: View {
         .ripulSheet(item: $preview) { draft in
             ComposerContextPreview(item: draft.item) { draft.attach($0) }
         }
-        .alert("Context unavailable", isPresented: Binding(get: { error != nil }, set: { if !$0 { error = nil } })) {
+        .ripulAlert("Context unavailable", isPresented: Binding(get: { error != nil }, set: { if !$0 { error = nil } })) {
             Button("OK") { error = nil }
         } message: { Text(error ?? "") }
         .onChange(of: session) { _ in captureTask?.cancel(); loading = false; preview = nil; error = nil }
@@ -126,7 +128,7 @@ struct ComposerContextPreview: View {
                 Text("Review what will be attached. Nothing is sent until you send a message.")
                     .font(.ripul(.subheadline)).foregroundStyle(.ripul(.textSecondary))
                 if item.isInstruction {
-                    Picker("Include with", selection: $item.duration) {
+                    RipulPicker("Include with", selection: $item.duration) {
                         ForEach(RipulContextAttachment.Duration.allCases, id: \.self) { Text($0.rawValue).tag($0) }
                     }
                 } else {
@@ -134,7 +136,7 @@ struct ComposerContextPreview: View {
                         .font(.ripul(.caption)).foregroundStyle(.ripul(.textSecondary))
                 }
                 ScrollView {
-                    VStack(alignment: .leading, spacing: 16) {
+                    LazyVStack(alignment: .leading, spacing: 16) {
                         if let screen = item.screen {
                             Text(screen.appDescription).ripulText().font(.ripul(.subheadline))
                             ForEach(RipulScreenContextComponent.allCases.filter { screen.available.contains($0) }, id: \.self) { component in

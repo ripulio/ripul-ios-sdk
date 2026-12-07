@@ -90,7 +90,7 @@ struct CmsRowActionRunnerPresenter: ViewModifier {
 
     func body(content: Content) -> some View {
         content
-            .alert(runner.confirm?.label ?? "", isPresented: Binding(get: { runner.confirm != nil }, set: { if !$0 { runner.confirm = nil } })) {
+            .ripulAlert(runner.confirm?.label ?? "", isPresented: Binding(get: { runner.confirm != nil }, set: { if !$0 { runner.confirm = nil } })) {
                 Button("Cancel", role: .cancel) {}
                 Button(runner.confirm?.label ?? "OK", role: runner.confirm?.destructive == true ? .destructive : nil) {
                     if let c = runner.confirm { Task { await runner.execute(c.slug, params: c.params, runtime: runtime) } }
@@ -120,7 +120,7 @@ struct CmsRowActionRunnerPresenter: ViewModifier {
                     }
                 }
             }
-            .alert("Couldn't run that", isPresented: Binding(get: { runner.failure != nil }, set: { if !$0 { runner.failure = nil } })) {
+            .ripulAlert("Couldn't run that", isPresented: Binding(get: { runner.failure != nil }, set: { if !$0 { runner.failure = nil } })) {
                 Button("OK", role: .cancel) {}
             } message: {
                 Text(runner.failure ?? "")

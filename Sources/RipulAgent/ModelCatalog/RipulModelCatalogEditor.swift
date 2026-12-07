@@ -81,14 +81,14 @@ struct RipulModelCatalogEditorSheet: View {
                     TextField("Description", text: $descriptionText, axis: .vertical)
                 }.ripulThemedListRows()
                 Section(themed: "Type") {
-                    Picker("Provider", selection: $provider) {
+                    RipulPicker("Provider", selection: $provider) {
                         ForEach(Self.providers, id: \.self) { Text($0.capitalized).tag($0) }
                         if !Self.providers.contains(provider) {
                             Text(provider).tag(provider)
                         }
                     }
                     if provider == "backend" {
-                        Picker("API format", selection: $apiFormat) {
+                        RipulPicker("API format", selection: $apiFormat) {
                             ForEach(Self.apiFormats, id: \.self) { Text($0.capitalized).tag($0) }
                         }
                         TextField("Gateway provider (e.g. google-ai-studio)", text: $gatewayProvider)
@@ -105,12 +105,12 @@ struct RipulModelCatalogEditorSheet: View {
                             .autocorrectionDisabled()
                             .textInputAutocapitalization(.never)
                         Toggle("Raw mode", isOn: $cliRawMode)
-                        Picker("Effort", selection: $cliEffort) {
+                        RipulPicker("Effort", selection: $cliEffort) {
                             ForEach(Self.efforts, id: \.self) {
                                 Text($0.isEmpty ? "Default" : $0.capitalized).tag($0)
                             }
                         }
-                        Picker("History mode", selection: $cliMode) {
+                        RipulPicker("History mode", selection: $cliMode) {
                             Text("Session").tag("session")
                             Text("Stateless").tag("stateless")
                         }
@@ -141,7 +141,7 @@ struct RipulModelCatalogEditorSheet: View {
                         .keyboardType(.decimalPad)
                     TextField("$ per M output tokens", text: $perMOutputText)
                         .keyboardType(.decimalPad)
-                    Picker("Tier", selection: $tier) {
+                    RipulPicker("Tier", selection: $tier) {
                         Text("Standard").tag("standard")
                         Text("Premium").tag("premium")
                     }

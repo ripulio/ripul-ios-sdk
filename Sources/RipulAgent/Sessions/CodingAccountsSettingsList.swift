@@ -19,7 +19,11 @@ struct CodingAccountsSettingsList: View {
         var signIn: CodingAccountEntry?
         var addAccount = false
         var accountToAdd: CodingAccountGroup?
-        var id: String { "\(machine.id)/\(signIn?.localId ?? accountToAdd?.id ?? (addAccount ? "add" : "manage"))" }
+        var rateLimitFollowUp: ClaudeRateLimitFollowUpRequest?
+        var id: String {
+            if let followUp = rateLimitFollowUp { return "\(machine.id)/rateLimit/\(followUp.id.uuidString)" }
+            return "\(machine.id)/\(signIn?.localId ?? accountToAdd?.id ?? (addAccount ? "add" : "manage"))"
+        }
     }
 
     init(provider: CodingAccountProvider, bridge: AgentBridge, machines: [RemoteMachine]? = nil) {
@@ -77,7 +81,6 @@ struct CodingAccountsSettingsList: View {
         }
         .ripulThemedList()
         #if os(iOS)
-        .listStyle(.insetGrouped)
         .listSectionSpacing(16)
         #endif
         .ripulBottomBarScrollClearance(gap: 16)
@@ -108,7 +111,7 @@ struct CodingAccountsSettingsList: View {
         .ripulSheet(item: $presentation, onDismiss: { refreshToken = UUID() }) { request in
             managementSheet(request)
         }
-        .alert("Rename Account", isPresented: Binding(get: { renaming != nil }, set: { if !$0 { renaming = nil } })) {
+        .ripulAlert("Rename Account", isPresented: Binding(get: { renaming != nil }, set: { if !$0 { renaming = nil } })) {
             TextField("Name", text: $newName)
                 .uiKitIdentifier("CodingAccounts.rename.name")
             Button("Cancel", role: .cancel) {}
@@ -121,7 +124,7 @@ struct CodingAccountsSettingsList: View {
         } message: {
             Text("Every computer signed in to \(renaming?.email ?? "this account") uses this name.")
         }
-        .alert("Rename Account", isPresented: Binding(get: { renameNotice != nil }, set: { if !$0 { renameNotice = nil } })) {
+        .ripulAlert("Rename Account", isPresented: Binding(get: { renameNotice != nil }, set: { if !$0 { renameNotice = nil } })) {
             Button("OK", role: .cancel) {}
         } message: {
             Text(renameNotice ?? "")
@@ -161,7 +164,7 @@ struct CodingAccountsSettingsList: View {
     }
 
     private var addAccountMenu: some View {
-        Menu {
+        RipulMenu {
             ForEach(model.machines) { machine in
                 Button { presentation = Presentation(machine: machine, addAccount: true) } label: {
                     Label(machine.displayName, systemImage: icon(machine))
@@ -240,7 +243,7 @@ struct CodingAccountsSettingsList: View {
             let snapshot = model.snapshots[machine.id]
             let busy = snapshot?.requesting == true || snapshot?.operation?.isPending == true
             let status = !machine.isOnline ? "Offline" : busy ? "Working" : needsLogin ? "Sign in needed" : active ? "Active" : "Available"
-            Menu {
+            RipulMenu {
                 Section(machine.displayName) {
                     if !machine.isOnline {
                         Text("Offline")
@@ -257,7 +260,11 @@ struct CodingAccountsSettingsList: View {
                                 Label(entries.count > 1 ? "\(entry.name) is active" : "Active on this machine", systemImage: "checkmark")
                             } else {
                                 Button(entries.count > 1 ? "Use \(entry.name)" : "Use this account") {
-                                    Task { await model.switchAccount(entry, on: machine) }
+                                    Task {
+                                        if let followUp = await model.switchAccount(entry, on: machine), presentation == nil {
+                                            presentation = Presentation(machine: machine, rateLimitFollowUp: followUp)
+                                        }
+                                    }
                                 }.disabled(snapshot?.busy == true)
                             }
                         }
@@ -310,7 +317,7 @@ struct CodingAccountsSettingsList: View {
     @ViewBuilder private func addComputerButton(_ account: CodingAccountGroup) -> some View {
         let candidates = model.machines.filter { !account.machineIds.contains($0.id) }
         if !candidates.isEmpty {
-            Menu {
+            RipulMenu {
                 ForEach(candidates) { machine in
                     Button {
                         guard canAddAccount(on: machine) else { return }
@@ -412,39 +419,45 @@ struct CodingAccountsSettingsList: View {
     }
 
     @ViewBuilder private func managementSheet(_ request: Presentation) -> some View {
-        switch model.provider {
-        case .claude:
-            if let account = request.signIn {
-                // The account this profile had, or the one Add Computer chose for it.
-                HostSignInSheet(machine: request.machine, bridge: model.bridge,
-                                profile: account.localId, profileName: account.name, startSignInImmediately: true,
-                                expectedEmail: account.email ?? account.pendingLink?.email)
-            } else {
-                ClaudeAccountSwitcherSheet(machine: request.machine, bridge: model.bridge, startsAddingAccount: request.addAccount,
-                                           suggestedAccountName: request.accountToAdd?.name, suggestedAccountEmail: request.accountToAdd?.email,
-                                           onAccountAdded: { profile in
-                                               if let account = request.accountToAdd {
-                                                   model.rememberAddition(account, machineId: request.machine.id, localId: profile.slug)
-                                               }
-                                           })
-            }
-        case .codex:
-            CodexAccountSwitcherSheet(machineId: request.machine.id, machineName: request.machine.displayName,
-                                      direct: request.machine.meta?["connection"] == "direct", bridge: model.bridge,
-                                      signInAccountId: request.signIn?.localId, startsAddingAccount: request.addAccount,
-                                      suggestedAccountName: request.accountToAdd?.name, suggestedAccountEmail: request.accountToAdd?.email)
-        case .antigravity:
-            if let account = request.signIn {
-                AntigravitySignInSheet(machine: request.machine, bridge: model.bridge,
-                                      profile: account.localId, profileName: account.name, startSignInImmediately: true)
-            } else {
-                AntigravityAccountSwitcherSheet(machine: request.machine, bridge: model.bridge, startsAddingAccount: request.addAccount,
-                                                suggestedAccountName: request.accountToAdd?.name, suggestedAccountEmail: request.accountToAdd?.email,
-                                                onAccountAdded: { profile in
-                                                    if let account = request.accountToAdd {
-                                                        model.rememberAddition(account, machineId: request.machine.id, localId: profile.slug)
-                                                    }
-                                                })
+        if let followUp = request.rateLimitFollowUp {
+            ClaudeRateLimitFollowUpSheet(request: followUp, bridge: model.bridge)
+        } else {
+            switch model.provider {
+            case .claude:
+                if let account = request.signIn {
+                    // The account this profile had, or the one Add Computer chose for it.
+                    HostSignInSheet(machine: request.machine, bridge: model.bridge,
+                                    profile: account.localId, profileName: account.name, startSignInImmediately: true,
+                                    expectedEmail: account.email ?? account.pendingLink?.email)
+                } else {
+                    ClaudeAccountSwitcherSheet(machine: request.machine, bridge: model.bridge, startsAddingAccount: request.addAccount,
+                                               suggestedAccountName: request.accountToAdd?.name, suggestedAccountEmail: request.accountToAdd?.email,
+                                               onAccountAdded: { profile in
+                                                   if let account = request.accountToAdd {
+                                                       model.rememberAddition(account, machineId: request.machine.id, localId: profile.slug)
+                                                   }
+                                               })
+                }
+            case .codex:
+                CodexAccountSwitcherSheet(machineId: request.machine.id, machineName: request.machine.displayName,
+                                          direct: request.machine.meta?["connection"] == "direct", bridge: model.bridge,
+                                          signInAccountId: request.signIn?.localId, startsAddingAccount: request.addAccount,
+                                          suggestedAccountName: request.accountToAdd?.name, suggestedAccountEmail: request.accountToAdd?.email)
+            case .antigravity:
+                if let account = request.signIn {
+                    AntigravitySignInSheet(machine: request.machine, bridge: model.bridge,
+                                          profile: account.localId, profileName: account.name, startSignInImmediately: true)
+                } else {
+                    AntigravityAccountSwitcherSheet(machine: request.machine, bridge: model.bridge, startsAddingAccount: request.addAccount,
+                                                    suggestedAccountName: request.accountToAdd?.name, suggestedAccountEmail: request.accountToAdd?.email,
+                                                    onAccountAdded: { profile in
+                                                        if let account = request.accountToAdd {
+                                                            model.rememberAddition(account, machineId: request.machine.id, localId: profile.slug)
+                                                        }
+                                                    })
+                }
+            case .openrouter:
+                OpenRouterConnectSheet(machine: request.machine, bridge: model.bridge)
             }
         }
     }

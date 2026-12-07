@@ -323,7 +323,7 @@ private struct ColumnRow: View {
     @ViewBuilder private var detailForm: some View {
         VStack(alignment: .leading, spacing: 12) {
             if schema.count > 1 {
-                Picker("Source column", selection: Binding<String>(
+                RipulPicker("Source column", selection: Binding<String>(
                     get: { column.valueFrom },
                     set: { next in
                         var c = column
@@ -370,7 +370,7 @@ private struct ColumnRow: View {
             }
             .pickerStyle(.segmented)
 
-            Picker("Aggregate", selection: Binding<String>(
+            RipulPicker("Aggregate", selection: Binding<String>(
                 get: { column.aggFunc ?? "" },
                 set: { next in
                     var c = column
@@ -515,7 +515,7 @@ private struct CmsFormatPatternField: View {
             VStack(alignment: .leading, spacing: 4) {
                 Text("Transform")
                     .font(.subheadline)
-                Picker("Transform", selection: Binding(
+                RipulPicker("Transform", selection: Binding(
                     get: { transform ?? "" },
                     set: { onTransformChange($0.isEmpty ? nil : $0) }
                 )) {

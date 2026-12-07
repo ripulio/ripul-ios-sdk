@@ -194,8 +194,7 @@ struct CmsRecordCardsBlockView: View {
         let selected = isSelected(row)
         return cardBody(row: row, fields: fields)
         .frame(maxWidth: .infinity, alignment: .leading)
-        .background(cardBackground)
-        .clipShape(RoundedRectangle(cornerRadius: cardCornerRadius, style: .continuous))
+        .background(cardBackground, in: RoundedRectangle(cornerRadius: cardCornerRadius, style: .continuous))
         .overlay(
             RoundedRectangle(cornerRadius: cardCornerRadius, style: .continuous)
                 .strokeBorder(
@@ -225,7 +224,15 @@ struct CmsRecordCardsBlockView: View {
                 }
                 .frame(height: imageHeight)
                 .frame(maxWidth: .infinity)
-                .clipped()
+                .clipShape(
+                    UnevenRoundedRectangle(
+                        topLeadingRadius: cardCornerRadius,
+                        bottomLeadingRadius: 0,
+                        bottomTrailingRadius: 0,
+                        topTrailingRadius: cardCornerRadius,
+                        style: .continuous
+                    )
+                )
             }
             VStack(alignment: .leading, spacing: 10) {
                 cardHeader(row: row)
@@ -347,6 +354,7 @@ struct CmsRecordCardsBlockView: View {
             CmsChainImage(candidates: CmsCalendarDecorations.imageCandidates(row, chain), fit: fit)
                 .frame(width: shape == "circle" ? 120 : nil, height: 120)
                 .frame(maxWidth: shape == "circle" ? nil : .infinity)
+                // scroll-ok: single image field thumbnail
                 .clipShape(RoundedRectangle(cornerRadius: shape == "circle" ? 60 : shape == "square" ? 0 : 8, style: .continuous))
         } else if shape == "circle" {
             imageFieldContent(urlString: urlString, fit: fit)
@@ -357,6 +365,7 @@ struct CmsRecordCardsBlockView: View {
             imageFieldContent(urlString: urlString, fit: fit)
                 .frame(maxWidth: .infinity)
                 .frame(height: 120)
+                // scroll-ok: single image field thumbnail
                 .clipShape(RoundedRectangle(cornerRadius: shape == "square" ? 0 : 8, style: .continuous))
                 .overlay(
                     RoundedRectangle(cornerRadius: shape == "square" ? 0 : 8, style: .continuous)
@@ -398,16 +407,15 @@ struct CmsRecordCardsBlockView: View {
     /// (the web's `Paper` `background.paper`) so cards read as cards; `flat`
     /// is transparent (web: `bgcolor: transparent`); an authored
     /// `cardFrame.background` (token-aware) overrides.
-    @ViewBuilder
-    private var cardBackground: some View {
+    private var cardBackground: AnyShapeStyle {
         if let frameBg = runtime.fill(block.props.object("cardFrame")?.string("background")) {
-            Rectangle().fill(frameBg)
+            return frameBg
         } else if let styled {
-            styled.fill
+            return AnyShapeStyle(styled.fill)
         } else if cardVariant == "flat" {
-            Color.clear
+            return AnyShapeStyle(Color.clear)
         } else {
-            runtime.theme.paper
+            return AnyShapeStyle(runtime.theme.paper)
         }
     }
 

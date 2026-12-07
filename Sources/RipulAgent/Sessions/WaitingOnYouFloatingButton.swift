@@ -33,9 +33,14 @@ enum WaitingOnYouFloatingButtonWindow {
     }
 
     static func hide() {
+        (window?.rootViewController as? ButtonController)?.removeButton()
         window?.relinquishKey()
         window?.isHidden = true
         window = nil
+    }
+
+    static func toolbarChanged() {
+        window?.rootViewController?.viewIfLoaded?.setNeedsLayout()
     }
 
     private static func restorePosition() {
@@ -80,9 +85,12 @@ enum WaitingOnYouFloatingButtonWindow {
         private var dragStart: CGPoint?
         private var suppressTapUntil: TimeInterval = 0
         private var keyboardFrame = CGRect.null
-        private let button = UIHostingController(rootView: AnyView(EmptyView()))
+        private var docked = false
+        private let button = UIButton(type: .custom)
+        private lazy var face = configuration().makeContentView()
+        private lazy var pan = ThresholdPanGesture(target: self, action: #selector(dragged(_:)))
 
-        var buttonFrame: CGRect { button.view.isHidden ? .null : button.view.convert(button.view.bounds, to: view.window) }
+        var buttonFrame: CGRect { docked || button.isHidden ? .null : button.convert(button.bounds, to: view.window) }
 
         init(count: Int, position: CGPoint?) {
             self.count = count
@@ -95,15 +103,18 @@ enum WaitingOnYouFloatingButtonWindow {
         override func viewDidLoad() {
             super.viewDidLoad()
             view.backgroundColor = .clear
-            addChild(button)
-            button.view.backgroundColor = .clear
-            button.safeAreaRegions = []
-            view.addSubview(button.view)
-            button.didMove(toParent: self)
-            let pan = ThresholdPanGesture(target: self, action: #selector(dragged(_:)))
+            view.addSubview(button)
+            face.isUserInteractionEnabled = false
+            face.accessibilityElementsHidden = true
+            face.backgroundColor = .clear
+            face.frame = button.bounds
+            face.autoresizingMask = [.flexibleWidth, .flexibleHeight]
+            button.addSubview(face)
+            button.addTarget(self, action: #selector(openQuestions), for: .primaryActionTriggered)
+            button.accessibilityLabel = "Waiting on You"
+            updateAccessibility()
             pan.maximumNumberOfTouches = 1
-            button.view.addGestureRecognizer(pan)
-            render()
+            button.addGestureRecognizer(pan)
             NotificationCenter.default.addObserver(self, selector: #selector(keyboardChanged),
                 name: UIResponder.keyboardWillChangeFrameNotification, object: nil)
             NotificationCenter.default.addObserver(self, selector: #selector(keyboardChanged),
@@ -115,27 +126,56 @@ enum WaitingOnYouFloatingButtonWindow {
         func update(count: Int) {
             guard self.count != count else { return }
             self.count = count
-            if isViewLoaded { render() }
+            if isViewLoaded {
+                face.configuration = configuration()
+                updateAccessibility()
+            }
         }
 
-        private func render() {
-            button.rootView = AnyView(WaitingOnYouFloatingButton(count: count, open: { [weak self] in
-                guard let self, self.dragStart == nil, CACurrentMediaTime() >= self.suppressTapUntil else { return }
-                let centre = WaitingOnYouCentre.shared
-                centre.open(focusing: centre.focusId)
-            }).ripulThemeRoot())
+        func removeButton() {
+            if isViewLoaded { button.removeFromSuperview() }
+        }
+
+        @objc private func openQuestions() {
+            guard dragStart == nil, CACurrentMediaTime() >= suppressTapUntil else { return }
+            let centre = WaitingOnYouCentre.shared
+            centre.open(focusing: centre.focusId)
+        }
+
+        private func updateAccessibility() {
+            button.accessibilityIdentifier = docked ? "WaitingOnYou.toolbarButton" : "WaitingOnYou.floatingButton"
+            button.accessibilityValue = "\(count) items waiting"
+            button.accessibilityHint = docked ? "Opens the questions and permission requests waiting for your answer."
+                : "Opens the questions and permission requests waiting for your answer. Drag to move the button."
+        }
+
+        private func configuration() -> some UIContentConfiguration {
+            UIHostingConfiguration {
+                WaitingOnYouButtonFace(count: count, docked: docked).ripulThemeRoot().ignoresSafeArea()
+            }.margins(.all, 0)
         }
 
         override func viewDidLayoutSubviews() {
             super.viewDidLayoutSubviews()
             guard dragStart == nil else { return }
-            place(WaitingOnYouButtonPlacement.frame(position: position,
-                in: view.safeAreaLayoutGuide.layoutFrame, keyboard: keyboard, composers: ComposerAvoidance.frames(in: view)))
+            let composers = ComposerAvoidance.frames(in: view)
+            let keyboard = self.keyboard
+            let slot = WaitingOnYouToolbarHost.available(for: view, avoiding: composers + [keyboard])
+            let parent: UIView = slot ?? view
+            if button.superview !== parent {
+                docked = slot != nil
+                pan.isEnabled = !docked
+                parent.addSubview(button)
+                face.configuration = configuration()
+                updateAccessibility()
+            }
+            place(slot?.bounds ?? WaitingOnYouButtonPlacement.frame(position: position,
+                in: view.bounds, defaultSafe: view.safeAreaLayoutGuide.layoutFrame))
         }
 
         private func place(_ frame: CGRect) {
-            button.view.isHidden = frame.isNull
-            if !frame.isNull { button.view.frame = frame }
+            button.isHidden = frame.isNull
+            if !frame.isNull, button.frame != frame { button.frame = frame }
         }
 
         @objc private func composerChanged() { view.setNeedsLayout() }
@@ -159,18 +199,17 @@ enum WaitingOnYouFloatingButtonWindow {
         }
 
         @objc private func dragged(_ gesture: UIPanGestureRecognizer) {
-            if gesture.state == .began { dragStart = button.view.frame.origin }
+            if gesture.state == .began { dragStart = button.frame.origin }
             guard let start = dragStart else { return }
-            let safe = view.safeAreaLayoutGuide.layoutFrame
+            let bounds = view.bounds
             // Measure in the stationary window, not the button under the finger.
             let translation = gesture.translation(in: view)
             let frame = WaitingOnYouButtonPlacement.frame(
-                origin: CGPoint(x: start.x + translation.x, y: start.y + translation.y), in: safe,
-                keyboard: keyboard, composers: ComposerAvoidance.frames(in: view))
+                origin: CGPoint(x: start.x + translation.x, y: start.y + translation.y), in: bounds)
             place(frame)
             if gesture.state == .ended || gesture.state == .cancelled || gesture.state == .failed {
                 if !frame.isNull {
-                    position = WaitingOnYouButtonPlacement.position(of: frame, in: safe)
+                    position = WaitingOnYouButtonPlacement.position(of: frame, in: bounds)
                     if let position { WaitingOnYouFloatingButtonWindow.remember(position: position) }
                 }
                 dragStart = nil
@@ -188,9 +227,9 @@ enum WaitingOnYouFloatingButtonWindow {
     }
 }
 
-private struct WaitingOnYouFloatingButton: View {
+private struct WaitingOnYouButtonFace: View {
     let count: Int
-    let open: () -> Void
+    let docked: Bool
 
     var body: some View {
         styledButton
@@ -199,32 +238,24 @@ private struct WaitingOnYouFloatingButton: View {
                     .font(.ripul(.caption2, weight: .bold))
                     .foregroundStyle(.ripul(.onAccent))
                     .padding(.horizontal, 5)
-                    .frame(minWidth: 22, minHeight: 22)
+                    .frame(minWidth: docked ? 18 : 22, minHeight: docked ? 18 : 22)
                     .background(.ripul(.accent), in: Capsule())
                     .allowsHitTesting(false)
                     .accessibilityHidden(true)
             }
-            .padding(4)
-            .accessibilityLabel("Waiting on You")
-            .accessibilityValue("\(count) items waiting")
-            .accessibilityHint("Opens the questions and permission requests waiting for your answer. Drag to move the button.")
-            .uiKitIdentifier("WaitingOnYou.floatingButton")
+            .padding(docked ? 2 : 4)
     }
 
     private var button: some View {
-        Button(action: open) {
-            Image(systemName: "questionmark.bubble.fill")
-                .font(.ripul(.title2, weight: .semibold))
-                .frame(width: 56, height: 56)
-                .contentShape(Circle())
-        }
-        .buttonStyle(.plain)
-        .foregroundStyle(.ripul(.accent))
+        Image(systemName: "questionmark.bubble.fill")
+            .font(.ripul(docked ? .headline : .title2, weight: .semibold))
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
+            .foregroundStyle(.ripul(.accent))
     }
 
     @ViewBuilder private var styledButton: some View {
         if #available(iOS 26.0, *) {
-            button.glassEffect(.regular.interactive(), in: .circle)
+            button.ripulGlassEffect(.regular.interactive(), in: .circle, site: "button")
         } else {
             button.background(.regularMaterial, in: Circle())
         }

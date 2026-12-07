@@ -185,14 +185,21 @@ public final class NativeChatRowStateRegistry {
             clock &+= 1
             existing.access = clock
             existing.store.latestGroup = group
-            // If the group updated while the row was unmounted (`!isPresented`),
-            // synchronize before returning so pass-1 layout sees the latest tools
-            // without publishing on an actively mounted view body.
+            // If the group updated while the row was unmounted or detached (`!isPresented`),
+            // replace with a pre-seeded store so pass-1 layout sees the latest tools
+            // without firing `ObservableObject.objectWillChange` during `body` evaluation
+            // on a detached `UIHostingController` still subscribed to `existing.store`.
             if existing.signature != signature && !existing.store.isPresented {
+                stripSubscriptions.removeValue(forKey: key)?.cancel()
+                let updatedStore = NativeToolStripStore()
                 isSyncingStrip = true
-                Self.syncToolStripStore(existing.store, with: group)
+                Self.syncToolStripStore(updatedStore, with: group)
                 isSyncingStrip = false
+                existing.store = updatedStore
                 existing.signature = signature
+                stripStores[key] = existing
+                stripSubscriptions[key] = subscribeToStripCollapse(updatedStore, rowId: targetRowId)
+                return updatedStore
             }
             stripStores[key] = existing
             return existing.store
@@ -205,17 +212,21 @@ public final class NativeChatRowStateRegistry {
         isSyncingStrip = false
         clock &+= 1
         stripStores[key] = StripCacheEntry(store: store, signature: signature, access: clock)
-        stripSubscriptions[key] = store.$collapsed
+        stripSubscriptions[key] = subscribeToStripCollapse(store, rowId: targetRowId)
+        evictStripStoresIfNeeded()
+        evictRevisionsIfNeeded()
+        return store
+    }
+
+    private func subscribeToStripCollapse(_ store: NativeToolStripStore, rowId: String) -> AnyCancellable {
+        store.$collapsed
             .removeDuplicates()
             .dropFirst()
             .sink { [weak self] _ in
                 guard let self, !self.isSyncingStrip else { return }
-                self.bumpRevision(forRow: targetRowId)
+                self.bumpRevision(forRow: rowId)
                 self.evictRevisionsIfNeeded()
             }
-        evictStripStoresIfNeeded()
-        evictRevisionsIfNeeded()
-        return store
     }
 
     static func syncToolStripStore(_ store: NativeToolStripStore, with group: NativeChatToolGroup) {
@@ -381,6 +392,28 @@ extension View {
 
     func nativeChatRowStateScope(_ scope: String) -> some View {
         modifier(NativeChatRowStateScopeModifier(scope: scope))
+    }
+}
+
+/// Whether a chat row is on show. False while the list keeps it hidden far from the
+/// screen (`NativeChatListRowMarkerView.hideFar`), where SwiftUI's `onDisappear` does
+/// not run as it did for a row taken out of the window. Read only by what must stop
+/// out of sight: a tool strip's presentation and a playing video. Rows that read
+/// nothing of it do no work when it changes.
+@MainActor @Observable
+final class NativeChatRowPresence {
+    var isShown = true
+}
+
+private struct NativeChatRowPresenceKey: EnvironmentKey {
+    static let defaultValue: NativeChatRowPresence? = nil
+}
+
+extension EnvironmentValues {
+    /// The row's own `NativeChatRowPresence`, set by the owned list; nil elsewhere.
+    var nativeChatRowPresence: NativeChatRowPresence? {
+        get { self[NativeChatRowPresenceKey.self] }
+        set { self[NativeChatRowPresenceKey.self] = newValue }
     }
 }
 

@@ -501,7 +501,7 @@ struct AntigravityAccountSection: View {
             } while !Task.isCancelled
         }
         .onChange(of: scenePhase) { phase in if phase == .active { Task { await refresh() } } }
-        .confirmationDialog(
+        .ripulConfirmationDialog(
             "Remove \(deleteCandidate?.displayName ?? "account")?",
             isPresented: Binding(
                 get: { deleteCandidate != nil },
@@ -710,6 +710,7 @@ public struct AntigravitySignInSheet: View {
                 .padding()
                 .frame(maxWidth: .infinity, alignment: .leading)
             }
+            .ripulHideScrollEdgeEffects()
             .navigationTitle(profile.map { "\(profileName ?? $0) on \(machine.displayName)" } ?? "Antigravity on \(machine.displayName)")
             #if os(iOS)
             .navigationBarTitleDisplayMode(.inline)

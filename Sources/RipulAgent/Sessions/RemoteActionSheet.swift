@@ -43,7 +43,7 @@ public struct RemoteActionSheet: View {
     public var body: some View {
         NavigationStack {
             ScrollView {
-                VStack(alignment: .leading, spacing: 16) {
+                LazyVStack(alignment: .leading, spacing: 16) {
                     // Description
                     if !action.description.isEmpty {
                         Text(action.description)
@@ -89,6 +89,7 @@ public struct RemoteActionSheet: View {
                 }
                 .padding()
             }
+            .ripulHideScrollEdgeEffects()
             .navigationTitle(action.displayName)
             #if os(iOS)
             .navigationBarTitleDisplayMode(.inline)
@@ -189,6 +190,7 @@ public struct RemoteActionSheet: View {
             // Priority 1: HTML in result
             WebResultView(html: html)
                 .frame(minHeight: 120, maxHeight: 400)
+                // scroll-ok: single embedded WebResultView frame
                 .clipShape(RoundedRectangle(cornerRadius: 8))
         } else if let resultSchema = OutputSchema.fromResult(result) {
             // Priority 2: Per-result output schema override
@@ -212,8 +214,7 @@ public struct RemoteActionSheet: View {
             .foregroundStyle(.ripul(.textSecondary))
             .frame(maxWidth: .infinity, alignment: .leading)
             .padding(10)
-            .background(.ultraThinMaterial)
-            .clipShape(RoundedRectangle(cornerRadius: 8))
+            .background(.ultraThinMaterial, in: RoundedRectangle(cornerRadius: 8))
             .textSelection(.enabled)
     }
 
@@ -260,8 +261,7 @@ public struct RemoteActionSheet: View {
             }
         }
         .padding(12)
-        .background(.ultraThinMaterial)
-        .clipShape(RoundedRectangle(cornerRadius: 8))
+        .background(.ultraThinMaterial, in: RoundedRectangle(cornerRadius: 8))
     }
 
     @ViewBuilder
@@ -287,8 +287,7 @@ public struct RemoteActionSheet: View {
             }
         }
         .padding(12)
-        .background(.ultraThinMaterial)
-        .clipShape(RoundedRectangle(cornerRadius: 8))
+        .background(.ultraThinMaterial, in: RoundedRectangle(cornerRadius: 8))
     }
 
     @ViewBuilder
@@ -521,8 +520,7 @@ public struct RemoteActionSheet: View {
                 .foregroundStyle(.ripul(.textSecondary))
                 .frame(maxWidth: .infinity, alignment: .leading)
                 .padding(10)
-                .background(.ultraThinMaterial)
-                .clipShape(RoundedRectangle(cornerRadius: 8))
+                .background(.ultraThinMaterial, in: RoundedRectangle(cornerRadius: 8))
                 .textSelection(.enabled)
         } else {
             // Multiple fields: show as labeled rows
@@ -532,8 +530,7 @@ public struct RemoteActionSheet: View {
                 }
             }
             .padding(10)
-            .background(.ultraThinMaterial)
-            .clipShape(RoundedRectangle(cornerRadius: 8))
+            .background(.ultraThinMaterial, in: RoundedRectangle(cornerRadius: 8))
         }
     }
 
@@ -638,8 +635,7 @@ public struct RemoteActionSheet: View {
                     .padding(.top, 4)
             }
         }
-        .background(.ultraThinMaterial)
-        .clipShape(RoundedRectangle(cornerRadius: 8))
+        .background(.ultraThinMaterial, in: RoundedRectangle(cornerRadius: 8))
     }
 
     @ViewBuilder

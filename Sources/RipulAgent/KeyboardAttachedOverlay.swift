@@ -21,22 +21,24 @@ enum ComposerKeyboardLayout {
 }
 
 /// Where the composer rests with the keyboard down. Normally 8pt above the
-/// container's bottom safe inset, which on a phone with rounded corners also
-/// keeps its ends inside the corners' curve. Where the system's tab bar stands
-/// at the side as a rail (iPhone Duo), so nothing runs along the bottom, and
-/// neither end of the composer reaches a rounded corner of the display, it
-/// rests just clear of the home indicator instead: on the Duo's cover the
-/// bottom is square, and the 34pt home-indicator inset plus 8 left a band of
-/// empty glass beneath it (Peter, 31 October 2026). Level with the rail's
-/// glass, 24pt up, still read as a big margin: the rail keeps that distance
-/// for its rounded corner, and the composer's corner is square.
+/// container's bottom safe inset, which on a phone with a bottom tab bar keeps
+/// it clear of the bar and the home indicator. Where the system's tab bar
+/// stands at the side as a rail (all iPhone Duo side-rail poses: closed in
+/// portrait or landscape, open in landscape split, or open in landscape docked
+/// left or right), nothing runs along the bottom, so both the composer and the
+/// sessions list align flush with the system tab rail's 24pt resting bottom
+/// edge (`bottomGap`, 24pt) to eliminate bottom-edge stepping across columns
+/// (Peter, 24 November 2026). Standard iPhones, iPads and the open Duo held
+/// upright have `besideRail == false` and keep their usual place.
 enum ComposerRestingLayout {
     /// A display corner this round or less counts as square (the Duo cover's
     /// hinge-side corners read 8pt; an iPhone's read 55 to 62).
     static let squareCorner: CGFloat = 12
-    /// How far above the window's bottom edge the composer rests there: the
-    /// home indicator sits in the 8 to 13pt below it.
-    static let bottomGap: CGFloat = 16
+    /// How far above the window's bottom edge the composer rests beside the
+    /// iPhone Duo's vertical tab rail: matches the system rail's 24pt resting
+    /// bottom edge so the sessions list, composer, and tab rail share one flat
+    /// baseline across all Duo side-rail poses.
+    static let bottomGap: CGFloat = 24
 
     /// How far below its usual resting place the composer rests, in points (0
     /// for the usual place). Window coordinates throughout.
@@ -44,15 +46,12 @@ enum ComposerRestingLayout {
     /// - windowMaxY: the window's bottom edge.
     /// - composerMinX, composerMaxX: the composer's ends.
     /// - windowWidth, bottomLeftRadius, bottomRightRadius: the window and its
-    ///   bottom corners, as UIKit's container-concentric corners resolve them.
+    ///   bottom corners, retained for callers/tests.
     /// - besideRail: the tab bar stands at the side, not along the bottom.
     static func drop(usualBottom: CGFloat, windowMaxY: CGFloat,
                      composerMinX: CGFloat, composerMaxX: CGFloat, windowWidth: CGFloat,
                      bottomLeftRadius: CGFloat, bottomRightRadius: CGFloat, besideRail: Bool) -> CGFloat {
         guard besideRail else { return 0 }
-        let reachesLeft = bottomLeftRadius > squareCorner && composerMinX < bottomLeftRadius
-        let reachesRight = bottomRightRadius > squareCorner && composerMaxX > windowWidth - bottomRightRadius
-        guard !reachesLeft, !reachesRight else { return 0 }
         return max(0, windowMaxY - bottomGap - usualBottom)
     }
 }
@@ -173,8 +172,147 @@ struct KeyboardAttachedOverlay<Content: View>: UIViewControllerRepresentable {
     }
 }
 
+/// Composers that run past a side of their window. Peter's Duo turned from landscape to upright
+/// with the chat's cover in place left one at 753 in a 669 window, the landscape rail's 84 past
+/// the right edge, for minutes (23 November 2026). For the chat layer's repair and the layout
+/// check, in any build.
+@available(iOS 16.0, *)
+@MainActor
+public enum ComposerOverflow {
+    /// Each composer overlay under `root` whose container straddles a side of `window`, as
+    /// "composer <frame> container <frame>". A container wholly off the window (a chat slid
+    /// away) is not counted.
+    public static func outside(under root: UIViewController, in window: UIWindow) -> [String] {
+        KeyboardAttachedOverlayController.overflowing(under: root, in: window)
+    }
+
+    /// For the first composer past a side (or with `onlyPast` false, the first one shown): its
+    /// container and each view above it up to `root`'s view, as "Type x+width safe=t,l,b,r", to
+    /// find the first one wider than the window or holding a horizontal inset it shouldn't.
+    public static func ancestry(under root: UIViewController, in window: UIWindow, onlyPast: Bool = true) -> String? {
+        KeyboardAttachedOverlayController.overflowingAncestry(under: root, in: window, onlyPast: onlyPast)
+    }
+}
+
+#if DEBUG
+/// The composers' frames against their window, for the host's rotation test.
+@available(iOS 16.0, *)
+@MainActor
+public enum ComposerFrames {
+    public static func describe(in window: UIWindow) -> [String] {
+        KeyboardAttachedOverlayController.debugFrames(in: window)
+    }
+
+    /// Focuses the first visible chat composer in any of the app's windows, for a test that
+    /// needs the keyboard up (a device tool's tap does not reach the composer's overlay).
+    @discardableResult
+    public static func focusComposer() -> Bool {
+        // Only a composer a person could see: the shell stays in the window, hidden, under a
+        // chat's cover, and its composer took the focus with no keyboard coming up. Of those
+        // seen, the frontmost (the last in drawing order).
+        func shown(_ view: UIView) -> Bool {
+            var next: UIView? = view
+            while let current = next {
+                if current.isHidden || current.alpha < 0.01 { return false }
+                next = current.superview
+            }
+            return true
+        }
+        var found: ChatTextView?
+        func find(_ view: UIView) {
+            if let text = view as? ChatTextView, text.window != nil, shown(text) { found = text }
+            view.subviews.forEach(find)
+        }
+        let windows = UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }
+            .flatMap(\.windows).filter { !$0.isHidden }
+        windows.forEach(find)
+        return found?.becomeFirstResponder() ?? false
+    }
+}
+#endif
+
 @available(iOS 16.0, *)
 final class KeyboardAttachedOverlayController: UIViewController {
+    #if DEBUG
+    /// Every composer overlay in `window`, its frame and its container's, against the window:
+    /// for a rotation test (`ripul://perf?rotate=`, through `ComposerFrames`).
+    static func debugFrames(in window: UIWindow) -> [String] {
+        var found: [String] = []
+        func visit(_ controller: UIViewController) {
+            if let overlay = controller as? KeyboardAttachedOverlayController, overlay.view.window === window {
+                let composer = overlay.host.view.convert(overlay.host.view.bounds, to: window)
+                let container = overlay.view.convert(overlay.view.bounds, to: window)
+                let outside = composer.maxX > window.bounds.maxX + 0.5 || composer.minX < -0.5
+                found.append("composer \(NSCoder.string(for: composer)) container \(NSCoder.string(for: container))\(overlay.view.isHidden ? " hidden" : "")\(outside ? " OUTSIDE" : "")")
+            }
+            controller.children.forEach(visit)
+            if let presented = controller.presentedViewController, presented.presentingViewController === controller { visit(presented) }
+        }
+        if let root = window.rootViewController { visit(root) }
+        return found
+    }
+    #endif
+
+    /// `ComposerOverflow.outside`: overlays under `root`, in `window` and shown, whose container
+    /// straddles the window's left or right edge.
+    static func overflowing(under root: UIViewController, in window: UIWindow) -> [String] {
+        var found: [String] = []
+        let edges = window.bounds
+        func visit(_ controller: UIViewController) {
+            if let overlay = controller as? KeyboardAttachedOverlayController, overlay.view.window === window,
+               !overlay.view.isHidden {
+                let container = overlay.view.convert(overlay.view.bounds, to: window)
+                let pastRight = container.minX < edges.maxX - 0.5 && container.maxX > edges.maxX + 0.5
+                let pastLeft = container.maxX > edges.minX + 0.5 && container.minX < edges.minX - 0.5
+                if pastRight || pastLeft {
+                    let composer = overlay.host.view.convert(overlay.host.view.bounds, to: window)
+                    found.append("composer \(NSCoder.string(for: composer)) container \(NSCoder.string(for: container))")
+                }
+            }
+            controller.children.forEach(visit)
+            if let presented = controller.presentedViewController, presented.presentingViewController === controller {
+                visit(presented)
+            }
+        }
+        visit(root)
+        return found
+    }
+
+    /// `ComposerOverflow.ancestry`.
+    static func overflowingAncestry(under root: UIViewController, in window: UIWindow, onlyPast: Bool) -> String? {
+        let edges = window.bounds
+        var first: KeyboardAttachedOverlayController?
+        func visit(_ controller: UIViewController) {
+            guard first == nil else { return }
+            if let overlay = controller as? KeyboardAttachedOverlayController, overlay.view.window === window,
+               !overlay.view.isHidden {
+                let container = overlay.view.convert(overlay.view.bounds, to: window)
+                if !onlyPast || (container.minX < edges.maxX - 0.5 && container.maxX > edges.maxX + 0.5)
+                    || (container.maxX > edges.minX + 0.5 && container.minX < edges.minX - 0.5) {
+                    first = overlay
+                    return
+                }
+            }
+            controller.children.forEach(visit)
+            if let presented = controller.presentedViewController, presented.presentingViewController === controller {
+                visit(presented)
+            }
+        }
+        visit(root)
+        guard let overlay = first else { return nil }
+        var chain: [String] = []
+        var view: UIView? = overlay.view
+        while let current = view {
+            let frame = current.convert(current.bounds, to: window)
+            let name = String(describing: type(of: current)).prefix(28)
+            let safe = current.safeAreaInsets
+            chain.append("\(name) \(Int(frame.minX))+\(Int(frame.width)) safe=\(Int(safe.top)),\(Int(safe.left)),\(Int(safe.bottom)),\(Int(safe.right))")
+            if current === root.viewIfLoaded { break }
+            view = current.superview
+        }
+        return chain.joined(separator: " < ")
+    }
+
     let host: UIHostingController<AnyView>
     private var bottomConstraint: NSLayoutConstraint?
     private var keyboardFrame: CGRect?
@@ -205,11 +343,24 @@ final class KeyboardAttachedOverlayController: UIViewController {
     /// The slide carrying the chat, if any: the composer rests where the chat
     /// rests, not where a swipe has it.
     private var slide: SlideDisplacement?
+    /// The chrome resting under the list, when the host keeps it (`ComposerChromeRest`).
+    private var rest: ComposerChromeRest?
+    /// Watches the window's system `UITabBar` so the composer re-measures when
+    /// the Duo rail appears or hides at an unchanged window size/safe area
+    /// (on the cover screen the camera strip already reserves the 84pt inset).
+    private weak var watchedTabController: UITabBarController?
+    private weak var watchedTabBar: UITabBar?
+    private var tabBarProbe: TabBarLayoutProbe?
+    private var tabBarHiddenWatch: NSKeyValueObservation?
+    private var tabControllerHiddenWatch: NSKeyValueObservation?
+    private var tabBarRecheckScheduled = false
 
     init(content: AnyView, chrome: RipulComposerChrome?, environment: EnvironmentValues,
          onHeightChange: ((CGFloat) -> Void)? = nil, onRestingDropChange: ((CGFloat) -> Void)? = nil,
          onRestingLiftChange: ((CGFloat) -> Void)? = nil) {
-        host = UIHostingController(rootView: content)
+        let host = TimedHostingController(rootView: content)
+        host.timerName = "composer"
+        self.host = host
         super.init(nibName: nil, bundle: nil)
         update(content: content, chrome: chrome, environment: environment, onHeightChange: onHeightChange,
                onRestingDropChange: onRestingDropChange, onRestingLiftChange: onRestingLiftChange)
@@ -222,6 +373,22 @@ final class KeyboardAttachedOverlayController: UIViewController {
         self.onRestingDropChange = onRestingDropChange
         self.onRestingLiftChange = onRestingLiftChange
         slide = environment.ripulSlideDisplacement
+        #if DEBUG
+        // Each update replaces the composer's root and so re-renders it: counted into an
+        // open's `[HOSTBODIES]` line.
+        HostLayoutTimer.noteBody("ComposerOverlay.update") { "" }
+        HostLayoutTimer.step("composer root replaced")
+        #endif
+        // Kept under the list (`keepComposerChrome`): the fold isn't followed while it rests,
+        // and the composer is placed again as it wakes.
+        if rest !== environment.composerChromeRest {
+            rest?.forget(self)
+            rest = environment.composerChromeRest
+            rest?.onWake(self) { [weak self] in
+                guard let self, self.isViewLoaded else { return }
+                if self.updateBottomConstraint() { self.view.setNeedsLayout() }
+            }
+        }
         // This wrapper is always present; enabling chrome cannot replace the editor.
         // Copy the parent environment OUTSIDE the frame observer. Copying it
         // onto content itself would override the observer's collapse value.
@@ -231,7 +398,19 @@ final class KeyboardAttachedOverlayController: UIViewController {
         self.chrome = chrome
         chromeSubscription = nil
         if let chrome {
-            chromeSubscription = chrome.$frame.combineLatest(chrome.$navigationFrame).sink { [weak self] _, _ in
+            chromeSubscription = chrome.$frame.combineLatest(chrome.$navigationFrame).sink { [weak self] fold, navigationFrame in
+                guard let self, self.rest?.isResting != true else { return }
+                // Mid-fold: placed now, from the values being published, so the composer
+                // moves in the frame its content folds in. Sent to the next turn of the run
+                // loop, it moved a frame behind, measured the window again and forced a
+                // layout in every frame of the fold (13 November 2026).
+                if !Self.isSettled(fold) {
+                    guard self.isViewLoaded, NativeChatPerformance.foldPartFollows("overlay") else { return }
+                    let start = CACurrentMediaTime()
+                    if self.updateBottomConstraint(fold: fold, navigationFrame: navigationFrame) { self.view.setNeedsLayout() }
+                    ChatSlideProbe.mark(String(format: "composer.follow %.1fms", (CACurrentMediaTime() - start) * 1000))
+                    return
+                }
                 // @Published delivers before storage changes. Read after this update.
                 DispatchQueue.main.async { [weak self] in
                     guard let self, self.isViewLoaded else { return }
@@ -301,11 +480,13 @@ final class KeyboardAttachedOverlayController: UIViewController {
 
     override func viewDidAppear(_ animated: Bool) {
         super.viewDidAppear(animated)
+        if updateBottomConstraint() { view.setNeedsLayout() }
         ComposerAvoidance.update(host.view)
     }
 
     override func viewDidDisappear(_ animated: Bool) {
         super.viewDidDisappear(animated)
+        clearTabBarWatch()
         ComposerAvoidance.remove(host.view)
     }
 
@@ -335,13 +516,14 @@ final class KeyboardAttachedOverlayController: UIViewController {
         updateBottomConstraint()
     }
 
-    /// Measured in UIKit's callbacks, and only when the window's geometry
-    /// changes: the rail and the display's corners move only with it. Where
-    /// the composer rests: the chat's back swipe carries it over the Duo's
-    /// rounded corner, and a drop measured there lifted it under the finger.
+    /// Measured in UIKit's callbacks and whenever the system tab bar changes
+    /// visibility or geometry. Beside a vertical rail nothing runs along the
+    /// bottom edge, so the composer rests `ComposerRestingLayout.bottomGap`
+    /// above the window bottom.
     private func measureRestingDrop() {
         #if !targetEnvironment(macCatalyst)
         guard let window = view.window else { return }
+        watchTabBar(in: window)
         let shift = slide?.total ?? 0
         let container = view.convert(view.bounds, to: window).offsetBy(dx: -shift, dy: 0)
         let composer = host.view.convert(host.view.bounds, to: window).offsetBy(dx: -shift, dy: 0)
@@ -352,7 +534,7 @@ final class KeyboardAttachedOverlayController: UIViewController {
                    composer.minX.rounded(), composer.maxX.rounded(), rail?.minX ?? -1, rail?.maxY ?? -1]
         guard key != restingDropKey else { return }
         restingDropKey = key
-        guard rail != nil, let corners = WindowCornerRadii.bottom(of: window) else {
+        guard rail != nil else {
             restingDrop = 0
             appliedRestingDrop = 0
             return
@@ -361,13 +543,93 @@ final class KeyboardAttachedOverlayController: UIViewController {
         restingDrop = ComposerRestingLayout.drop(
             usualBottom: usualBottom, windowMaxY: window.bounds.maxY,
             composerMinX: composer.minX, composerMaxX: composer.maxX, windowWidth: window.bounds.width,
-            bottomLeftRadius: corners.left, bottomRightRadius: corners.right, besideRail: true)
+            bottomLeftRadius: 0, bottomRightRadius: 0, besideRail: true)
         // SwiftUI lays this container out above the bottom safe area until the
         // chat, told of the drop, lets it reach the bottom edge. Until then the
         // composer keeps its place rather than hang below its container, where
         // no touch would reach it.
         appliedRestingDrop = usualBottom + restingDrop <= container.maxY + 0.5 ? restingDrop : 0
         #endif
+    }
+
+    private func watchTabBar(in window: UIWindow) {
+        #if !targetEnvironment(macCatalyst)
+        guard let controller = SystemTabRail.controller(in: window) else {
+            clearTabBarWatch()
+            return
+        }
+        let bar = controller.tabBar
+        guard controller !== watchedTabController || bar !== watchedTabBar || tabBarProbe?.superview !== bar else { return }
+        clearTabBarWatch()
+        watchedTabController = controller
+        watchedTabBar = bar
+        let probe = TabBarLayoutProbe(frame: bar.bounds) { [weak self] in
+            self?.scheduleTabBarRecheck()
+        }
+        probe.autoresizingMask = [.flexibleWidth, .flexibleHeight]
+        probe.isUserInteractionEnabled = false
+        probe.alpha = 0
+        probe.accessibilityElementsHidden = true
+        bar.insertSubview(probe, at: 0)
+        tabBarProbe = probe
+        tabBarHiddenWatch = bar.observe(\.isHidden, options: []) { [weak self] _, _ in
+            MainActor.assumeIsolated { self?.scheduleTabBarRecheck() }
+        }
+        if #available(iOS 18.0, *) {
+            tabControllerHiddenWatch = controller.observe(\.isTabBarHidden, options: []) { [weak self] _, _ in
+                MainActor.assumeIsolated { self?.scheduleTabBarRecheck() }
+            }
+        }
+        #endif
+    }
+
+    private func clearTabBarWatch() {
+        tabControllerHiddenWatch = nil
+        tabBarHiddenWatch = nil
+        tabBarProbe?.removeFromSuperview()
+        tabBarProbe = nil
+        watchedTabBar = nil
+        watchedTabController = nil
+    }
+
+    private func scheduleTabBarRecheck() {
+        guard !tabBarRecheckScheduled else { return }
+        tabBarRecheckScheduled = true
+        DispatchQueue.main.async { [weak self] in
+            guard let self else { return }
+            self.tabBarRecheckScheduled = false
+            guard self.isViewLoaded, self.view.window != nil, self.rest?.isResting != true else { return }
+            if self.updateBottomConstraint() {
+                self.view.setNeedsLayout()
+            }
+        }
+    }
+
+    private final class TabBarLayoutProbe: UIView {
+        private let onChange: () -> Void
+        private var lastSize: CGSize?
+
+        init(frame: CGRect, onChange: @escaping () -> Void) {
+            self.onChange = onChange
+            super.init(frame: frame)
+        }
+
+        @available(*, unavailable)
+        required init?(coder: NSCoder) { fatalError("init(coder:) has not been implemented") }
+
+        override func layoutSubviews() {
+            super.layoutSubviews()
+            guard bounds.size != lastSize else { return }
+            let first = lastSize == nil
+            lastSize = bounds.size
+            if !first { onChange() }
+        }
+
+        override func didMoveToWindow() {
+            super.didMoveToWindow()
+            guard lastSize != nil else { return }
+            onChange()
+        }
     }
 
     /// The side safe area as it is where this view rests: read at rest, and
@@ -408,11 +670,22 @@ final class KeyboardAttachedOverlayController: UIViewController {
         DispatchQueue.main.async { onRestingDropChange(drop) }
     }
 
+    /// Open or compact, at rest: not part way through a fold, nor in its spring's overshoot.
+    private static func isSettled(_ fold: RipulComposerChrome.Frame) -> Bool {
+        fold.bounce == 0 && (fold.progress <= 0 || fold.progress >= 1)
+    }
+
+    /// `fold` and `navigationFrame` are the values being published, when called from
+    /// their publisher (which delivers before they are stored); otherwise the chrome's.
     @discardableResult
-    private func updateBottomConstraint() -> Bool {
+    private func updateBottomConstraint(fold: RipulComposerChrome.Frame? = nil, navigationFrame: CGRect? = nil) -> Bool {
         guard let bottomConstraint else { return false }
-        measureRestingDrop()
-        defer { reportRestingDrop() }
+        let fold = fold ?? chrome?.frame ?? RipulComposerChrome.Frame()
+        // Mid-fold the window is as it was: its rail and corners are measured, and the
+        // resting drop reported, at the fold's ends.
+        let settled = Self.isSettled(fold)
+        if settled { measureRestingDrop() }
+        defer { if settled { reportRestingDrop() } }
         var localKeyboard: CGRect?
         var docked = false
         if let window = view.window, let keyboardFrame {
@@ -435,15 +708,16 @@ final class KeyboardAttachedOverlayController: UIViewController {
         // the window's own safe area leaves out: the chat measured its gap from the
         // window's, and its last message sat on the composer (Peter, 5 November 2026).
         restingLift = (view.window.map { max(0, view.safeAreaInsets.bottom - $0.safeAreaInsets.bottom) } ?? 0).rounded()
-        if let chrome, let window = view.window, chrome.navigationFrame.height > 0 {
+        if let chrome, let window = view.window, (navigationFrame ?? chrome.navigationFrame).height > 0 {
             restingLift = 0
             // The bar stays put while a slide carries this view: placed
             // against it where the view rests.
-            let navigation = view.convert(chrome.navigationFrame, from: window).offsetBy(dx: slide?.total ?? 0, dy: 0)
+            let navigation = view.convert(navigationFrame ?? chrome.navigationFrame, from: window)
+                .offsetBy(dx: slide?.total ?? 0, dy: 0)
             let placement = ComposerChromeLayout.placement(
                 bounds: view.bounds, safeBottom: view.safeAreaInsets.bottom,
                 safeLeading: sides.left, safeTrailing: sides.right, navigation: navigation,
-                progress: chrome.frame.progress, bounce: chrome.frame.bounce, keyboardInset: inset)
+                progress: fold.progress, bounce: fold.bounce, keyboardInset: inset)
             nextLeading = safeLeading + placement.leading
             nextTrailing = -(safeTrailing + placement.trailing)
             next = placement.bottom
@@ -496,7 +770,8 @@ private final class KeyboardOverlayPassthroughView: UIView {
         // only over the visible button's actual bounds.
         if localPoint.y < ComposerContentLayout.scrollButtonHeight,
            !overflowHitRegions.allObjects.contains(where: {
-               $0.window === window && $0.bounds.insetBy(dx: -4, dy: -4).contains(convert(point, to: $0))
+               ($0 as? KeyboardOverlayHitRegionView)?.isActive != false
+                   && $0.window === window && $0.bounds.insetBy(dx: -4, dy: -4).contains(convert(point, to: $0))
            }) {
             return nil
         }
@@ -508,28 +783,50 @@ private final class KeyboardOverlayPassthroughView: UIView {
 
 /// Marks the jump button's bounds without publishing per-frame SwiftUI geometry.
 struct KeyboardOverlayHitRegion: UIViewRepresentable {
-    func makeUIView(context: Context) -> UIView { KeyboardOverlayHitRegionView() }
-    func updateUIView(_ view: UIView, context: Context) {}
+    /// Whether the button can be pressed now. It stays built while hidden, and its
+    /// place lets touches through to the chat then.
+    var isActive = true
+    func makeUIView(context: Context) -> UIView {
+        let view = KeyboardOverlayHitRegionView()
+        view.isActive = isActive
+        return view
+    }
+    func updateUIView(_ view: UIView, context: Context) {
+        (view as? KeyboardOverlayHitRegionView)?.isActive = isActive
+    }
 }
 
 private final class KeyboardOverlayHitRegionView: UIView {
+    var isActive = true
     private weak var overlay: KeyboardOverlayPassthroughView?
+
+    override func didMoveToSuperview() {
+        super.didMoveToSuperview()
+        syncOverlayRegistration()
+    }
 
     override func didMoveToWindow() {
         super.didMoveToWindow()
+        syncOverlayRegistration()
+    }
+
+    private func syncOverlayRegistration() {
         isUserInteractionEnabled = false
-        overlay?.overflowHitRegions.remove(self)
-        overlay = nil
-        guard window != nil else { return }
-        var ancestor = superview
-        while let view = ancestor {
-            if let container = view as? KeyboardOverlayPassthroughView {
-                overlay = container
-                container.overflowHitRegions.add(self)
-                break
+        var found: KeyboardOverlayPassthroughView?
+        if window != nil {
+            var ancestor = superview
+            while let view = ancestor {
+                if let container = view as? KeyboardOverlayPassthroughView {
+                    found = container
+                    break
+                }
+                ancestor = view.superview
             }
-            ancestor = view.superview
         }
+        guard found !== overlay else { return }
+        overlay?.overflowHitRegions.remove(self)
+        overlay = found
+        found?.overflowHitRegions.add(self)
     }
 }
 #endif

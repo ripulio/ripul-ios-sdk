@@ -276,6 +276,9 @@ public final class AgentBridge: NSObject {
     // app main thread mid-scroll stalls the web view's scroll (proven by isolating
     // this exact post). Only the small button overlay observes scrollButton.
     public let scrollButton = ScrollButtonModel()
+    /// The page's console lines held while a chat list moves (`consoleLogsWaitForRest`).
+    private var waitingConsoleLines: [String] = []
+    private var consoleRestWatch: AnyCancellable?
     /// Text to prefill in the native chat input (set by welcome card / prompt suggestion clicks).
     public var pendingInputText: String?
     /// Text to append to the native chat input without replacing existing content.
@@ -304,6 +307,10 @@ public final class AgentBridge: NSObject {
     /// A read of the server's icons leaves these chats as they are.
     @ObservationIgnored var unsavedSessionIcons: [String: String] = [:]
     @ObservationIgnored var sessionIconSaves: Set<String> = []
+    /// Pin changes made on this device not yet confirmed by the server, by
+    /// metadata key, and the ones currently in flight.
+    @ObservationIgnored var unsavedSessionPins: [String: Bool] = [:]
+    @ObservationIgnored var sessionPinSaves: Set<String> = []
 
     /// Whether the app is frontmost, as reported by the host's scene phase.
     ///
@@ -616,11 +623,20 @@ public final class AgentBridge: NSObject {
     /// high-frequency message/streaming writes re-render only the native scroller,
     /// not the WKWebView host. Same rationale as `sessionList` / `chatStatus`.
     public let nativeChat = NativeChatMessageStore()
+    /// Leaf store for the active chat's cumulative monetary cost & token totals.
+    /// Kept off `AgentBridge`'s `@Published` properties so turn-end cost updates
+    /// never re-render `AgentWebView` or the chat scroller.
+    public let chatCost = NativeChatCostStore()
 
     /// Debug: render the chat natively (NativeChatView over the web view) instead of
     /// the web-rendered scroller. The existing ChatComposer + top bar are reused.
     /// Flipped rarely (a settings toggle), so plain @Published is fine.
     public var nativeChatScrollerEnabled = false
+
+    /// Resolved view-context / site-key presentation rules forwarded from the
+    /// web app (`agent-framework:chatPresentation:config`). Drives native canvas
+    /// background, tool visibility, respondent metadata gating, and welcome screen.
+    public var chatPresentation: NativeChatPresentationConfig = .default
 
     /// The chat's page is out of sight while its web view stays in the window:
     /// the session list slid over it. WebKit goes on drawing a page there, so
@@ -640,6 +656,10 @@ public final class AgentBridge: NSObject {
     /// Sequences are per-chat monotonic counters on the web side — they must
     /// never be compared across chats.
     @ObservationIgnored private var sessionLifecycleSequences: [String: Int] = [:]
+    /// Bounded in-memory cache of loaded human chat anchors so reopening the
+    /// metadata panel shows messages immediately.
+    @ObservationIgnored var humanAnchorsCache: [String: (anchors: [HumanChatAnchor], nextCursor: String?, complete: Bool)] = [:]
+    @ObservationIgnored var humanAnchorsCacheOrder: [String] = []
     /// Tracks whether we've logged the first stateSnapshot batch for startup diagnostics.
     @ObservationIgnored private var hasLoggedFirstSnapshotBatch = false
     /// High-frequency publisher for todo state changes. Sends `(chatId, newState?)`
@@ -660,6 +680,9 @@ public final class AgentBridge: NSObject {
     public let composerActions = RipulComposerActionStore()
     /// Short "working toward" phrase per chat, shown in the composer shimmer while the agent works.
     public let composerGoals = RipulComposerGoalStore()
+    /// Each room's composer status: the agents of the person's last message one still has
+    /// (`agent-framework:room:composer`, RoomComposer.swift).
+    public let roomComposer = RipulRoomComposerStore()
 
     /// Whether the agent is currently running (processing) for the active session.
     /// Derived from `chatTurnPhases[activeSourceChatId]` — never set directly.
@@ -675,12 +698,32 @@ public final class AgentBridge: NSObject {
         get { turnState.isPaused }
         set { turnState.isPaused = newValue }
     }
+    /// Whether the active session is waiting on a question or permission card
+    /// (distinct from a user-initiated pause). Derived from `chatTurnPhases` +
+    /// `chatAwaitingInputReasons[activeSourceChatId]`.
+    public var isAwaitingQuestion: Bool {
+        get { turnState.isAwaitingQuestion }
+        set { turnState.isAwaitingQuestion = newValue }
+    }
     /// Raw (uncollapsed) turn phase per chat, keyed by sourceChatId. This is the
     /// single source of truth for the chat-box pause/play buttons; the collapsed
     /// `sessionList.sessionPhases` variant (completed/failed → awaitingInput) is
     /// for list-side "is this session mid-flight" reads. Entries are removed
     /// on `.idle`.
     @ObservationIgnored var chatTurnPhases: [String: AgentTurnPhase] = [:]
+    /// The `reason` string accompanying `.awaitingInput` per chat (e.g. `"Paused"`
+    /// vs `"Waiting for your answer"` / `"Waiting for permission"`), so the composer
+    /// can separate a manual pause from an open question card.
+    @ObservationIgnored var chatAwaitingInputReasons: [String: String] = [:]
+
+    /// Whether an `awaiting_input` reason represents a question or permission card
+    /// waiting for an answer rather than a user-initiated pause.
+    static func isQuestionWaitReason(_ reason: String?) -> Bool {
+        guard let trimmed = reason?.trimmingCharacters(in: .whitespacesAndNewlines), !trimmed.isEmpty else {
+            return false
+        }
+        return trimmed == "Waiting for your answer" || trimmed == "Waiting for permission"
+    }
     /// sourceChatId of a just-created chat that isn't in `sessions` yet. Bridges
     /// the gap between `__ripulCreateChat` returning and the sessions push
     /// landing, so `activeSourceChatId` (and therefore the pause button) points
@@ -731,6 +774,7 @@ public final class AgentBridge: NSObject {
         conversationTypingLabels = [:]
         stopStatusPolling()
         chatTurnPhases = [:]
+        chatAwaitingInputReasons = [:]
         sessionList.sessionPhases = [:]
         sessionLifecycleSequences = [:]
         refreshActiveAgentFlags()
@@ -756,16 +800,19 @@ public final class AgentBridge: NSObject {
         } else {
             phase = .idle
         }
+        let awaitingReason = activeSourceChatId.flatMap { chatAwaitingInputReasons[$0] }
+        let awaitingQuestion = phase == .awaitingInput && Self.isQuestionWaitReason(awaitingReason)
         let running: Bool
         let paused: Bool
         switch phase {
         case .running:       running = true;  paused = false
-        case .awaitingInput: running = true;  paused = true
+        case .awaitingInput: running = true;  paused = !awaitingQuestion
         case .idle, .completed, .failed: running = false; paused = false
         }
         if agentTurnPhase != phase { agentTurnPhase = phase }
         if isAgentRunning != running { isAgentRunning = running }
         if isAgentPaused != paused { isAgentPaused = paused }
+        if isAwaitingQuestion != awaitingQuestion { isAwaitingQuestion = awaitingQuestion }
         if phase == .running && !pushStatusChats.contains(activeSourceChatId ?? "") {
             if statusPollingTask == nil { startLegacyStatusPolling() }
         } else {
@@ -804,6 +851,18 @@ public final class AgentBridge: NSObject {
     /// a feature that could reassign it would desynchronise the pause buttons.
     public var currentSourceChatId: String? { activeSourceChatId }
 
+    /// Resolves the canonical host chatId for a displayed chat (preferring `hostChatId`
+    /// on paired remote sessions so server APIs keyed by host chatId match).
+    public func canonicalHostChatId(for chatId: String?) -> String? {
+        guard let chatId, !chatId.isEmpty else { return nil }
+        if let match = sessions.first(where: {
+            $0.id == chatId || $0.sourceChatId == chatId || $0.hostChatId == chatId
+        }), let hostId = match.hostChatId, !hostId.isEmpty {
+            return hostId
+        }
+        return chatId
+    }
+
     /// Update the per-session phase map for a single chat. Drops out-of-order
     /// events via per-chat sequence tracking.
     ///
@@ -822,7 +881,8 @@ public final class AgentBridge: NSObject {
         _ phase: AgentTurnPhase,
         chatId: String?,
         sequence: Int?,
-        timestamp: Any? = nil
+        timestamp: Any? = nil,
+        reason: String? = nil
     ) -> Bool {
         guard let chatId, !chatId.isEmpty else { return false }
         if let sequence, let last = sessionLifecycleSequences[chatId], sequence < last {
@@ -865,8 +925,18 @@ public final class AgentBridge: NSObject {
         // NOT show the paused/play state for a finished turn.
         if phase == .idle {
             chatTurnPhases.removeValue(forKey: chatId)
+            chatAwaitingInputReasons.removeValue(forKey: chatId)
         } else {
             chatTurnPhases[chatId] = phase
+            if phase == .awaitingInput {
+                if let reason {
+                    chatAwaitingInputReasons[chatId] = reason
+                } else if previousPhase != .awaitingInput {
+                    chatAwaitingInputReasons.removeValue(forKey: chatId)
+                }
+            } else {
+                chatAwaitingInputReasons.removeValue(forKey: chatId)
+            }
         }
         // Drop any stale per-chat tool-call subtitle when the session
         // goes idle OR the turn completes/fails. We keep the label across
@@ -925,7 +995,14 @@ public final class AgentBridge: NSObject {
         // event that isn't carried by the Swift enum, so read it here.
         if let toolName = eventDict["toolName"] as? String, toolName == "Edit",
            let filePath = eventDict["toolFilePath"] as? String, !filePath.isEmpty {
-            sessionList.recordRecentlyEditedFile(filePath)
+            let chatId = dict["chatId"] as? String
+            let session = chatId.flatMap { id in sessions.first(where: { $0.id == id || $0.sourceChatId == id }) }
+            sessionList.recordRecentlyEditedFile(
+                filePath,
+                machineId: session?.remoteMachineId,
+                chatId: chatId,
+                chatTitle: session?.displayName
+            )
         }
         guard let chatId = dict["chatId"] as? String, !chatId.isEmpty else { return }
 
@@ -1001,7 +1078,13 @@ public final class AgentBridge: NSObject {
             return
         }
         let sequence = dict["sequence"] as? Int
-        let accepted = applySessionPhase(phase, chatId: chatId, sequence: sequence, timestamp: dict["timestamp"])
+        let accepted = applySessionPhase(
+            phase,
+            chatId: chatId,
+            sequence: sequence,
+            timestamp: dict["timestamp"],
+            reason: dict["reason"] as? String
+        )
         if accepted && (phase == .completed || phase == .failed) {
             // Only explicit lifecycle state settles rows, not a legacy
             // not-running status or an optimistic interrupt acknowledgement.
@@ -1043,8 +1126,7 @@ public final class AgentBridge: NSObject {
             timestamp = Date()
             if let existing = sessionList.lastActiveTimeByChatId[chatId], existing >= timestamp { return }
         }
-        guard sessionList.lastActiveTimeByChatId[chatId] != timestamp else { return }
-        sessionList.lastActiveTimeByChatId[chatId] = timestamp
+        sessionList.setLastActive(timestamp, for: chatId)
     }
 
     private func handleLifecycleSnapshot(_ dict: [String: Any]) {
@@ -1100,6 +1182,8 @@ public final class AgentBridge: NSObject {
     public var chatInputLayout: String? = "twoRow"
     public private(set) var conversationModeSwitchers: [String: Bool] = [:]
     public private(set) var conversationModes: [String: String] = [:]
+    /// A room's pinned chats, naming its Agent mode ("Release", "Release +1"); none in other chats.
+    public private(set) var conversationAgentLabels: [String: String] = [:]
     /// A projection of the room's expiring activity, never persisted in native.
     public private(set) var conversationTypingLabels: [String: String] = [:]
 
@@ -1180,6 +1264,17 @@ public final class AgentBridge: NSObject {
         return conversationModes[chatId] ?? "agent"
     }
 
+    public func conversationAgentLabel(for chatId: String?) -> String? {
+        guard let chatId else { return nil }
+        return conversationAgentLabels[chatId]
+    }
+
+    /// The page says what a room's pins are called each time it says the mode; no label is none pinned.
+    private func receiveConversationAgentLabel(_ dict: [String: Any], chatId: String) {
+        let label = (dict["agentLabel"] as? String).flatMap { $0.isEmpty ? nil : $0 }
+        if conversationAgentLabels[chatId] != label { conversationAgentLabels[chatId] = label }
+    }
+
     public func refreshConversationMode(chatId: String) async {
         let reply = await callPage("__ripulGetConversationMode", [chatId], .orElse("{mode:'agent'}"), log: .none)
         guard let dict = reply.dictionary, let mode = dict["mode"] as? String else { return }
@@ -1187,6 +1282,7 @@ public final class AgentBridge: NSObject {
         if let visible = dict["showModeSwitcher"] as? Bool, conversationModeSwitchers[chatId] != visible {
             conversationModeSwitchers[chatId] = visible
         }
+        receiveConversationAgentLabel(dict, chatId: chatId)
     }
 
     public func setConversationMode(chatId: String, mode: String) async -> String? {
@@ -1209,12 +1305,13 @@ public final class AgentBridge: NSObject {
         let conversationFeatures = BundledAgentRuntime.isEnabled ? [] : ["nativeConversationTyping"]
         #if os(iOS)
         // claudeAccountLink: the app opens `ripul://claude-account` (a chat that could not sign in).
-        var features = ["toolCallDetails", "nativeToolStrip", "claudeAccountLink"] + defaultToolActions.features + conversationFeatures
+        // stateSnapshotBatch: `agent:stateSnapshots` is read (one message for many chats).
+        var features = ["toolCallDetails", "nativeToolStrip", "claudeAccountLink", "stateSnapshotBatch"] + defaultToolActions.features + conversationFeatures
         // The agent reaching for a simulator opens its picture here (showSimulatorPreview).
         if #available(iOS 26.0, *) { features.append("simulatorPreview:auto") }
         return features + (toolStripAnchor == nil ? [] : ["nativeToolStripAnchor", "nativeToolStripRows"]) + (nativeEmbeds == nil ? [] : nativeEmbedRenderers.features)
         #else
-        return ["toolCallDetails", "nativeToolStrip"] + conversationFeatures
+        return ["toolCallDetails", "nativeToolStrip", "stateSnapshotBatch"] + conversationFeatures
         #endif
     }
     public let toolCallDetails = ToolCallDetailsStore()
@@ -1248,6 +1345,45 @@ public final class AgentBridge: NSObject {
         state.closeDismisses = true
         return state
     }()
+
+    /// Handles hardware/clipboard/playback actions when a real device is previewed
+    /// in floating PiP, wide-window dock, or full screen (`kind != .simulator`).
+    public var onFloatingDeviceControl: ((String, String, String) -> Void)?
+
+    /// Floats any device (simulator, Whole-Screen runner phone, or SDK Live View app)
+    /// into the shared Picture-in-Picture panel over every screen.
+    @available(iOS 26.0, *)
+    public func floatDevice(
+        id: String,
+        machineId: String,
+        title: String,
+        kind: PreviewDeviceKind,
+        screenSize: CGSize,
+        foldable: Bool = false
+    ) {
+        guard !id.isEmpty, !machineId.isEmpty else { return }
+        let state = floatedSimulatorPreview
+        if let current = state.selection, current.machineId != machineId { state.close() }
+        state.onHostControl = onFloatingDeviceControl
+        state.open(
+            SimulatorTarget(udid: id, kind: kind),
+            machineId: machineId,
+            chatId: SimulatorPreviewState.floatedChatId,
+            title: title,
+            screenSize: screenSize,
+            foldable: foldable
+        )
+    }
+
+    /// Dismisses a floated or docked preview if it currently displays `id`.
+    public func closeFloatedDevice(id: String) {
+        if let current = floatedSimulatorPreview.selection, current.target.udid == id {
+            floatedSimulatorPreview.close()
+        }
+        if let dock = previewDock, case .simulator(let docked) = dock.surface, docked.udid == id {
+            dock.close()
+        }
+    }
 
     /// Floats a simulator on a Mac into a picture-in-picture panel that shows
     /// over every screen until its Close, as a video floats out of its app
@@ -1336,6 +1472,12 @@ public final class AgentBridge: NSObject {
     /// (`setSimulatorPreviewButtonHost`): minimised, the panel then floats no
     /// round button of its own.
     public var simulatorPreviewButtonHosted: Bool { simulatorPreview.buttonHosted }
+    /// Sends true while the panel is flying to or from its hosted toolbar
+    /// button, and false once it has landed: the button's icon steps aside for
+    /// the flight and comes back as the picture lands.
+    public var simulatorPreviewButtonInFlightPublisher: AnyPublisher<Bool, Never> {
+        simulatorPreview.buttonInFlight.eraseToAnyPublisher()
+    }
     @ObservationIgnored private var simulatorPreviewButtonHosts: Set<String> = []
 
     /// One of the host's places for the panel's button holds it, or lets it
@@ -1343,6 +1485,7 @@ public final class AgentBridge: NSObject {
     /// a bottom tab bar. The panel floats its own button while none holds it.
     public func setSimulatorPreviewButtonHost(_ place: String, holds: Bool) {
         if holds { simulatorPreviewButtonHosts.insert(place) } else { simulatorPreviewButtonHosts.remove(place) }
+        simulatorPreview.buttonDestination.places = simulatorPreviewButtonHosts
         let hosted = !simulatorPreviewButtonHosts.isEmpty
         if simulatorPreview.buttonHosted != hosted { simulatorPreview.buttonHosted = hosted }
     }
@@ -1483,6 +1626,16 @@ public final class AgentBridge: NSObject {
     public var currentPageContext: PageContext = .default
 
     @ObservationIgnored private weak var webView: WKWebView?
+    /// The canonical app URL last loaded into `webView`, without `_cb`.
+    /// Used when `reload()` / `clearCacheAndReload()` must recover a web view
+    /// whose initial provisional navigation failed or hung (`backForwardList.currentItem == nil`),
+    /// where WebKit silently ignores `webView.reload()` and `reloadFromOrigin()`.
+    @ObservationIgnored var initialURL: URL?
+    /// Incremented when `reload()` or `clearCacheAndReload()` is invoked before
+    /// any `WKWebView` has attached (`attachedWebView == nil`), so `AgentView`
+    /// cancels any stuck startup preparation (`SiteKeyValidator` / standalone
+    /// runtime start) and retries it.
+    public internal(set) var startupPreparationGeneration: Int = 0
     /// The page this bridge is attached to now. A host that keeps its own
     /// channels on the page (the Mac's CLI bridges) routes to this one, never to
     /// a page SwiftUI has taken down but WebKit has not yet released.
@@ -1774,7 +1927,17 @@ public final class AgentBridge: NSObject {
     }
 
     public func attach(to webView: WKWebView) {
+        let replacedWebView = self.webView !== webView
         self.webView = webView
+        if replacedWebView {
+            // A retired page (e.g. page 1 during launch) may have stamped a
+            // load error right before its replacement attached. Clear stale
+            // errors so the new page starts clean.
+            setIfChanged(\.loadError, nil)
+            setIfChanged(\.loadErrorDetails, nil)
+            jsErrorMessages = []
+            jsErrorDebounce?.cancel()
+        }
         #if os(iOS)
         detachToolStripAnchor()
         toolStripAnchor = webView is FullBleedWebView ? NativeToolStripAnchorController(webView: webView, store: toolStrip) : nil
@@ -1869,6 +2032,16 @@ public final class AgentBridge: NSObject {
     public func setSessionStartInstrumentation(_ on: Bool) {
         AgentBridge.sessionStartInstrumentation = on
         evaluateJavaScript("window.__ripulSessionStartTimer = \(on)")
+    }
+
+    /// Wake chats' server objects ahead of an open (the page's `__ripulPrewarmSessions`,
+    /// which takes at most 5 and sends each chat at most once every 2 minutes). Returns at
+    /// once; nothing waits on the page's answer.
+    public func prewarmSessions(_ ids: [String]) {
+        guard !ids.isEmpty, let webView else { return }
+        webView.callAsyncJavaScript(
+            "if (window.__ripulPrewarmSessions) window.__ripulPrewarmSessions(ids);",
+            arguments: ["ids": Array(ids.prefix(5))], in: nil, in: .page, completionHandler: nil)
     }
 
     // MARK: - Native chat input height
@@ -1980,6 +2153,7 @@ public final class AgentBridge: NSObject {
         }
 
         let messageType = String(type.dropFirst(messagePrefix.count))
+        ScrollChromeCounts.noteMessage(messageType)
         if AgentBridge.verboseBridgeLog {
             NSLog("[AgentBridge] ← Received: %@", messageType)
         }
@@ -1989,11 +2163,15 @@ public final class AgentBridge: NSObject {
         // to cost a frame. While agents worked, a frame of 30-40 ms came every
         // couple of seconds under a finger on Home with nothing else to name
         // (Peter's Duo, 5 November 2026).
-        let handlingStarted = CACurrentMediaTime()
+        let handlingStarted = DebugProbes.off ? nil : CACurrentMediaTime()
         defer {
-            let ms = (CACurrentMediaTime() - handlingStarted) * 1000
-            MainThreadSampler.record("handle.\(messageType)", ms: ms)
-            if ms >= 4 { ChatSlideProbe.mark(String(format: "handle.%@ %.1fms", messageType, ms)) }
+            if let handlingStarted {
+                let ms = (CACurrentMediaTime() - handlingStarted) * 1000
+                MainThreadSampler.record("handle.\(messageType)", ms: ms)
+                // Every message while a scroll or slide is measured (the mark is inert
+                // otherwise): what a message sets off later in its frame is not in its own time.
+                ChatSlideProbe.mark(String(format: "handle.%@ %.1fms", messageType, ms))
+            }
         }
         #endif
 
@@ -2024,6 +2202,7 @@ public final class AgentBridge: NSObject {
             }
         case "sessions:ready":
             NSLog("[AgentBridge] Sessions ready received")
+            PerfJournal.append("[AgentPage] sessions:ready (already ready: \(isSessionsReady ? "yes" : "no"))")
             setIfChanged(\.isSessionsReady, true)
             // The web's stores have just hydrated. Any pull that ran before
             // this answered empty and was kept on the cached list; pull again
@@ -2051,6 +2230,8 @@ public final class AgentBridge: NSObject {
             handleMastheadConfig(dict)
         case "voice:config":
             handleVoiceConfig(dict)
+        case "chatPresentation:config":
+            handleChatPresentationConfig(dict)
         case "conversation:mode":
             if let chatId = dict["chatId"] as? String, let visible = dict["showModeSwitcher"] as? Bool,
                conversationModeSwitchers[chatId] != visible {
@@ -2060,6 +2241,7 @@ public final class AgentBridge: NSObject {
                mode == "agent" || mode == "group", conversationModes[chatId] != mode {
                 conversationModes[chatId] = mode
             }
+            if let chatId = dict["chatId"] as? String { receiveConversationAgentLabel(dict, chatId: chatId) }
         case "conversation:typing":
             if let chatId = dict["chatId"] as? String, let label = dict["label"] as? String,
                conversationTypingLabel(for: chatId) != label {
@@ -2076,6 +2258,52 @@ public final class AgentBridge: NSObject {
         case "composer:goal":
             if let chatId = dict["chatId"] as? String {
                 composerGoals.update(chatId: chatId, goal: dict["goal"] as? String)
+            }
+        case "room:composer":
+            if let chatId = dict["chatId"] as? String {
+                roomComposer.update(chatId: chatId, status: (dict["status"] as? [String: Any]).flatMap(NativeRoomComposerStatus.init))
+            }
+        case "questionThread:open":
+            #if os(iOS)
+            if let chatId = dict["chatId"] as? String, !chatId.isEmpty,
+               let questionId = dict["questionId"] as? String, !questionId.isEmpty {
+                let request = QuestionThreadOpenRequest(
+                    chatId: chatId,
+                    questionId: questionId,
+                    title: (dict["title"] as? String).flatMap { $0.isEmpty ? nil : $0 } ?? "Question discussion",
+                    question: (dict["question"] as? String) ?? "",
+                    machineId: (dict["machineId"] as? String).flatMap { $0.isEmpty ? nil : $0 }
+                )
+                QuestionThreadWindow.show(bridge: self, request: request)
+            }
+            #endif
+        case "thread:event":
+            if let chatId = dict["chatId"] as? String, !chatId.isEmpty,
+               let threadId = dict["threadId"] as? String, !threadId.isEmpty {
+                let event = ThreadLivePushEvent(
+                    chatId: chatId,
+                    threadId: threadId,
+                    anchorKind: dict["anchorKind"] as? String,
+                    anchorId: dict["anchorId"] as? String,
+                    kind: (dict["kind"] as? String) ?? "message",
+                    messageId: dict["messageId"] as? String,
+                    messageCount: (dict["messageCount"] as? NSNumber)?.intValue,
+                    seq: (dict["seq"] as? NSNumber)?.intValue,
+                    deliveryState: dict["deliveryState"] as? String,
+                    deliveryGoal: dict["deliveryGoal"] as? String
+                )
+                NotificationCenter.default.post(name: .ripulThreadEvent, object: event)
+                #if os(iOS)
+                if event.anchorKind == "question" {
+                    Task { await PendingQuestionStore.shared.refresh() }
+                }
+                #endif
+            }
+        case "thread:stream":
+            if let threadId = dict["threadId"] as? String, !threadId.isEmpty,
+               let rawMessages = dict["messages"] as? [[String: Any]] {
+                let parsed = rawMessages.compactMap { NativeChatMessageStore.parseMessage($0) }
+                ThreadLiveStreamBus.shared.publish(threadId: threadId, messages: parsed)
             }
         case "readingList:changed":
             NotificationCenter.default.post(name: Self.readingListChangedNotification, object: self,
@@ -2115,6 +2343,10 @@ public final class AgentBridge: NSObject {
             handleLifecycleEvent(.failed, dict: dict)
         case "agent:stateSnapshot":
             handleLifecycleSnapshot(dict)
+        case "agent:stateSnapshots":
+            // Many chats' snapshots in one message (`stateSnapshotBatch`): a page
+            // load sends every open chat's at once.
+            for snapshot in dict["snapshots"] as? [[String: Any]] ?? [] { handleLifecycleSnapshot(snapshot) }
         case "agent:status":
             handleAgentStatusPush(dict)
         case "agent:activity":
@@ -2129,7 +2361,7 @@ public final class AgentBridge: NSObject {
             if let chatId = dict["chatId"] as? String,
                let patch = dict["patch"] as? [String: Any],
                let raw = patch["phase"] as? String, let phase = AgentTurnPhase(rawValue: raw) {
-                applySessionPhase(phase, chatId: chatId, sequence: nil, timestamp: dict["timestamp"])
+                applySessionPhase(phase, chatId: chatId, sequence: nil, timestamp: dict["timestamp"], reason: patch["reason"] as? String)
             }
             NotificationCenter.default.post(name: Self.remoteSessionsChangedNotification, object: self, userInfo: dict)
         case "session:archived":
@@ -2191,7 +2423,9 @@ public final class AgentBridge: NSObject {
                 NSLog("[AgentBridge] Link open — url: %@", urlString)
                 // App screens the page asks for by link: a chat, or a chat's Claude
                 // account sheet (ClaudeSignInCard, `claudeAccountLink`).
-                if url.scheme == "ripul", url.host == "open-chat" || url.host == "claude-account" {
+                if let chatLink = RipulChatLink.parse(url) {
+                    NotificationCenter.default.post(name: .ripulOpenAppURL, object: chatLink.openChatURL)
+                } else if url.scheme == "ripul", url.host == "claude-account" {
                     NotificationCenter.default.post(name: .ripulOpenAppURL, object: url)
                 } else if let linkOpenDelegate {
                     linkOpenDelegate.agentBridge(self, didRequestOpenLink: url)
@@ -2397,6 +2631,27 @@ public final class AgentBridge: NSObject {
     /// The consoleLogs array is what device_console_logs exposes — it is a single
     /// unified stream of both web and native log output.
     public func handleConsoleLog(_ message: String) {
+        // `consoleLogsWaitForRest`: while a chat list moves, the page's lines wait and are
+        // handled in order once it rests (`flushWaitingConsoleLines`).
+        if scrollButton.isScrolling, NativeChatPerformance.isEnabled(.consoleLogsWaitForRest) {
+            waitForConsoleRest()
+            if waitingConsoleLines.count < 500 { waitingConsoleLines.append(message) }
+            return
+        }
+        #if DEBUG
+        // An open's steps, native and the page's, into the perf journal: where the 2.4-2.7 s
+        // between a tap and the slide goes (docs/plans/chat-open-at-once.md, step 1).
+        // With the page's build (`[RIPUL]`), which path delivered a chat's first window
+        // (`[session] … first window over HTTP`), a dead socket's catch-up read
+        // (`caught up over HTTP`) and the catch-up's timing (`[BOUNCE]`).
+        if !DebugProbes.off, message.contains("[SESSION-START]") || message.contains("[chat-entry]")
+            || message.contains("[RIPUL]") || message.contains("first window over HTTP")
+            || message.contains("caught up over HTTP")
+            || message.contains("[BOUNCE][CATCHUP-TIMING]") || message.contains("ws.subscribe_sent")
+            || message.contains("http.snapshot_recv") || message.contains("ws.subscribe_held") {
+            PerfJournal.append(String(message.prefix(600)))
+        }
+        #endif
         // Intercept the curtainLowered signal emitted by V2ChatScroller when the
         // new chat's pre-warm sweep finishes. Restore wkWebView.alpha to reveal
         // the new chat cleanly. This message is posted via agentLog so it shares
@@ -2428,6 +2683,26 @@ public final class AgentBridge: NSObject {
             jsErrorDebounce = item
             DispatchQueue.main.asyncAfter(deadline: .now() + 8, execute: item)
         }
+    }
+
+    /// Starts watching for the chat list to rest, once.
+    private func waitForConsoleRest() {
+        guard consoleRestWatch == nil else { return }
+        consoleRestWatch = scrollButton.$isScrolling
+            .removeDuplicates()
+            .filter { !$0 }
+            .sink { [weak self] _ in
+                // After the published change, so `isScrolling` reads false when the lines run.
+                DispatchQueue.main.async { self?.flushWaitingConsoleLines() }
+            }
+    }
+
+    /// The lines that waited while a list moved, handled in the order they came.
+    private func flushWaitingConsoleLines() {
+        guard !waitingConsoleLines.isEmpty, !scrollButton.isScrolling else { return }
+        let lines = waitingConsoleLines
+        waitingConsoleLines.removeAll()
+        for line in lines { handleConsoleLog(line) }
     }
 
     public func clearChatStatusLog() {
@@ -2586,7 +2861,7 @@ public final class AgentBridge: NSObject {
             // (pausingATask.md); marking it finished here is how the pause
             // button went for good on 3 November 2026 while the Mac ran four
             // more messages. The Mac's own state replaces this when it arrives.
-            applySessionPhase(.awaitingInput, chatId: target, sequence: nil)
+            applySessionPhase(.awaitingInput, chatId: target, sequence: nil, reason: "Paused")
         }
         return success
     }
@@ -2604,6 +2879,16 @@ public final class AgentBridge: NSObject {
             applySessionPhase(.completed, chatId: target, sequence: nil)
         }
         return success
+    }
+
+    /// Pause, carry on or stop one of a room's agents (`mode`: pause, resume, stop). Anyone
+    /// in the room may; the agent's Mac does it as its owner's own button would. Nil when
+    /// done, else why not, in words for a person.
+    public func controlRoomAgent(chatId: String, agentKey: String, mode: String) async -> String? {
+        let reply = await callPage("__ripulControlRoomAgent", [chatId, agentKey, mode],
+                                   .orElse("{ success: false, message: 'The room could not be reached.' }"))
+        guard let dict = reply.dictionary else { return "The room could not be reached." }
+        return dict["success"] as? Bool == true ? nil : (dict["message"] as? String ?? "It was not done.")
     }
 
     /// Fetch the current show-thinking mode from the web app.
@@ -2689,7 +2974,13 @@ public final class AgentBridge: NSObject {
             if let rawPhase = dict["phase"] as? String,
                let phase = AgentTurnPhase(rawValue: rawPhase) {
                 if let respChatId, !respChatId.isEmpty {
-                    applySessionPhase(phase, chatId: respChatId, sequence: dict["sequence"] as? Int, timestamp: dict["timestamp"])
+                    applySessionPhase(
+                        phase,
+                        chatId: respChatId,
+                        sequence: dict["sequence"] as? Int,
+                        timestamp: dict["timestamp"],
+                        reason: dict["reason"] as? String
+                    )
                 }
                 return (isAgentRunning, isAgentPaused)
             }
@@ -3488,7 +3779,7 @@ public final class AgentBridge: NSObject {
     /// `icons` is each chat's chosen icon ("" for one cleared), nil when the
     /// server sent none (one from before 7 November 2026), so nothing is
     /// cleared or sent on its say.
-    public func getSessionListFacts() async -> (tags: [String: [String]], placedUnder: [String: String], icons: [String: String]?)? {
+    public func getSessionListFacts() async -> (tags: [String: [String]], placedUnder: [String: String], icons: [String: String]?, pins: [String: Bool]?)? {
         let reply = await callPage("__ripulGetSessionListFacts", [], .ifMissing("null"))
         guard let dict = reply.dictionary else { return nil }
         var tags: [String: [String]] = [:]
@@ -3500,7 +3791,8 @@ public final class AgentBridge: NSObject {
             if let under = value as? String { placedUnder[key] = under }
         }
         let icons = (dict["icons"] as? [String: Any])?.compactMapValues { $0 as? String }
-        return (tags, placedUnder, icons)
+        let pins = (dict["pins"] as? [String: Any])?.compactMapValues { $0 as? Bool }
+        return (tags, placedUnder, icons, pins)
     }
 
     /// Keep the icon chosen for a chat's row with the chat on the server, under
@@ -3509,12 +3801,19 @@ public final class AgentBridge: NSObject {
         await callPage("__ripulSetSessionIcon", [sessionId, icon], .ifMissing("{ok:false}")).dictionary?["ok"] as? Bool ?? false
     }
 
+    /// Keep a chat's pinned state on the server under its metadata key so every
+    /// device shares the same pins and Mac hosts preserve pinned chats past the
+    /// newest-list cutoff.
+    func saveSessionPin(sessionId: String, pinned: Bool) async -> Bool {
+        await callPage("__ripulSetSessionPinned", [sessionId, pinned], .ifMissing("{ok:false}")).dictionary?["ok"] as? Bool ?? false
+    }
+
     /// Keep a chat under another in the session list. `under` is that chat's
     /// metadata id, "" for by itself, nil to forget the choice. Returns true on success.
     @discardableResult
-    public func setSessionPlacement(sessionId: String, under: String?) async -> Bool {
+    public func setSessionPlacement(sessionId: String, under: String?, notify: Bool = true) async -> Bool {
         let ok = await callPage("__ripulSetSessionPlacement", [sessionId, under], .ifMissing("{ok:false}")).dictionary?["ok"] as? Bool ?? false
-        if ok { NotificationCenter.default.post(name: .ripulSessionListFactsChanged, object: self) }
+        if ok && notify { NotificationCenter.default.post(name: .ripulSessionListFactsChanged, object: self) }
         return ok
     }
 
@@ -3888,6 +4187,14 @@ public final class AgentBridge: NSObject {
         try SecureInputProtection.check()
         guard let tool = tool(named: name) else { throw ToolError.invalidArgs("Tool not found: \(name)") }
         try Task.checkCancellation()
+        #if os(iOS)
+        // Element lookups read `.uiKitIdentifier` markers, which a lazy build makes only on demand.
+        // Tools that never look an element up leave them as they are, so a measurement driven by
+        // them (links, the journal, synthesized touches) runs without markers.
+        if !UIKitIdentifierStamps.toolsThatNeverLookUp.contains(name) {
+            await UIKitIdentifierStamps.ready()
+        }
+        #endif
         let result = try await tool.execute(args: args)
         try SecureInputProtection.check(since: epoch)
         return result
@@ -4177,17 +4484,9 @@ public final class AgentBridge: NSObject {
     private func handleScrollState(_ message: [String: Any]) {
         guard !nativeChatScrollerEnabled else { return }
         let isScrolling = message["isScrolling"] as? Bool ?? false
-        if scrollButton.isScrolling != isScrolling {
-            scrollButton.isScrolling = isScrolling
-        }
         let show = message["showButton"] as? Bool ?? false
-        if scrollButton.show != show {
-            scrollButton.show = show
-        }
         let count = message["unreadCount"] as? Int ?? 0
-        if scrollButton.unreadCount != count {
-            scrollButton.unreadCount = count
-        }
+        scrollButton.set(show: show, isScrolling: isScrolling, unreadCount: count, reason: "webScrollState")
     }
 
     /// Native chat scroller pipe.
@@ -4198,12 +4497,20 @@ public final class AgentBridge: NSObject {
     /// at lifecycle boundaries; streaming chunks must not fill the console.
     /// Enable from the web side via `window.__ripulSetNativeChatForwarding(true)`.
     private func handleNativeChatMessage(_ message: [String: Any]) {
+        // A debug fixture holds the chat (`NativeChatFixture`): the page's rows wait.
+        if NativeChatFixture.isActive { return }
         let kind = message["kind"] as? String ?? "?"
         // In a frame trace's marks: which forwarded message took the main thread, and for how long.
         let markStarted = CACurrentMediaTime()
         defer {
             ChatSlideProbe.mark(String(format: "nativeChat.%@ n=%d %.1fms", kind,
-                (message["messages"] as? [Any])?.count ?? 1, (CACurrentMediaTime() - markStarted) * 1000))
+                (message["messages"] as? [Any])?.count ?? 1, (CACurrentMediaTime() - markStarted) * 1000)
+                + (kind == "patch" ? String(format: " parse=%.1f merge=%.1f rows=%.1f", nativeChat.lastPatchTimings.parseMs,
+                                            nativeChat.lastPatchTimings.mergeMs, nativeChat.lastPatchTimings.rowsMs) : ""))
+        }
+        if kind == "cost" {
+            chatCost.apply(wire: message["chatCost"] as? [String: Any], chatId: message["chatId"] as? String)
+            return
         }
         if kind == "loading", let chatId = message["chatId"] as? String,
            let wire = message["loading"] as? [String: Any], let state = NativeChatLoadingState(wire: wire) {
@@ -4215,16 +4522,22 @@ public final class AgentBridge: NSObject {
             let chatId = message["chatId"] as? String
             let scrollPosition = message["scrollPosition"] as? [String: Any]
             let loading = (message["loading"] as? [String: Any]).flatMap { NativeChatLoadingState(wire: $0) } ?? .ready
+            chatCost.apply(wire: message["chatCost"] as? [String: Any], chatId: chatId)
             nativeChat.applyBackfill(messages, truncatedCount: truncatedCount, chatId: chatId, scrollPosition: scrollPosition, loadingState: loading)
             return
         }
         if kind == "patch", let messages = message["messages"] as? [[String: Any]] {
             let removedIds = message["removedIds"] as? [String] ?? []
             let truncatedCount = (message["truncatedCount"] as? NSNumber)?.intValue ?? nativeChat.truncatedCount
-            nativeChat.applyPatch(messages, removedIds: removedIds, truncatedCount: truncatedCount, chatId: message["chatId"] as? String)
+            let patchChatId = message["chatId"] as? String
+            if message["chatCost"] != nil {
+                chatCost.apply(wire: message["chatCost"] as? [String: Any], chatId: patchChatId)
+            }
+            nativeChat.applyPatch(messages, removedIds: removedIds, truncatedCount: truncatedCount, chatId: patchChatId)
             return
         }
         if kind == "reset" {
+            chatCost.clear()
             nativeChat.clear()
             handleConsoleLog("LOG: [NativeChat] reset (backfill starting)")
             return
@@ -4298,6 +4611,13 @@ public final class AgentBridge: NSObject {
             + "locked=\(!profile.allowUserOverride) voice=\(profile.voiceId ?? "auto") "
             + "lang=\(profile.language ?? "-")"
         )
+    }
+
+    /// Adopt view-context / site-key presentation rules for the native chat renderer.
+    private func handleChatPresentationConfig(_ message: [String: Any]) {
+        let config = NativeChatPresentationConfig.parse(message)
+        setIfChanged(\.chatPresentation, config)
+        nativeChat.applyPresentation(config)
     }
 
     /// The native bar's row moved (a pose change) — recompute the web
@@ -4878,6 +5198,33 @@ public final class AgentBridge: NSObject {
                 NSLog("[AgentBridge] Fallback JS eval error: %@", error.localizedDescription)
             }
         }
+    }
+
+    /// Subscribe the embedded web view's SessionChannel + live action forwarder to
+    /// stream tool calls, thinking, and tokens for an open sidebar conversation thread.
+    public func subscribeThreadStream(chatId: String, threadId: String, inFlightMessageId: String? = nil) {
+        guard !chatId.isEmpty, !threadId.isEmpty, let webView else { return }
+        let msgArg = inFlightMessageId.map(Self.jsStringLiteral) ?? "null"
+        let js = "window.__ripulSubscribeThreadStream?.(\(Self.jsStringLiteral(chatId)), \(Self.jsStringLiteral(threadId)), \(msgArg))"
+        webView.evaluateJavaScript(js, completionHandler: nil)
+    }
+
+    /// Release live streaming for a closed sidebar conversation thread.
+    public func unsubscribeThreadStream(threadId: String) {
+        guard !threadId.isEmpty, let webView else { return }
+        let js = "window.__ripulUnsubscribeThreadStream?.(\(Self.jsStringLiteral(threadId)))"
+        webView.evaluateJavaScript(js, completionHandler: nil)
+    }
+
+    private static func jsStringLiteral(_ value: String) -> String {
+        let escaped = value
+            .replacingOccurrences(of: "\\", with: "\\\\")
+            .replacingOccurrences(of: "\"", with: "\\\"")
+            .replacingOccurrences(of: "\n", with: "\\n")
+            .replacingOccurrences(of: "\r", with: "\\r")
+            .replacingOccurrences(of: "\u{2028}", with: "\\u2028")
+            .replacingOccurrences(of: "\u{2029}", with: "\\u2029")
+        return "\"\(escaped)\""
     }
 
     private func currentTimestamp() -> Int {

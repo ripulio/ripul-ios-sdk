@@ -134,7 +134,7 @@ public struct MachinePageActions: View {
                 await bridge.executeRemoteAction(machineId: machine.machineId, actionId: request.action.id, params: params)
             }
         }
-        .confirmationDialog(confirmation?.displayName ?? "Run action", isPresented: Binding(
+        .ripulConfirmationDialog(confirmation?.displayName ?? "Run action", isPresented: Binding(
             get: { confirmation != nil }, set: { if !$0 { confirmation = nil } }
         ), titleVisibility: .visible, presenting: confirmation) { action in
             Button("Continue", role: .destructive) { request = ActionRequest(action: action); confirmation = nil }
@@ -198,7 +198,7 @@ public struct MachinePagePreferences: View {
                 RemoteMachine.setIcon(selected, for: machine.machineId, cache: cache)
             }
         }
-        .confirmationDialog("Restart \(machine.displayName)?", isPresented: $confirmingRestart, titleVisibility: .visible) {
+        .ripulConfirmationDialog("Restart \(machine.displayName)?", isPresented: $confirmingRestart, titleVisibility: .visible) {
             Button("Restart host", role: .destructive) {
                 Task {
                     model.connectError = nil
@@ -208,7 +208,7 @@ public struct MachinePagePreferences: View {
                 }
             }
         } message: { Text("Active connections will be interrupted while the host restarts.") }
-        .alert("Could not restart host", isPresented: Binding(
+        .ripulAlert("Could not restart host", isPresented: Binding(
             get: { restartError != nil }, set: { if !$0 { restartError = nil } }
         )) { Button("OK") { restartError = nil } } message: { Text(restartError ?? "") }
     }

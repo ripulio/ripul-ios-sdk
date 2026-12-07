@@ -17,6 +17,7 @@ extension RipulTheme {
     /// Main thread only.
     private static var systemTextIsThemed = false
     private static var textSizeObserver: NSObjectProtocol?
+    private static var pendingRestyleRoots: Set<ObjectIdentifier> = []
 
     /// Called on the main thread whenever the theme changes.
     /// True when a theme names a text family or a text colour: either changes what the
@@ -57,11 +58,25 @@ extension RipulTheme {
         }
     }
 
-    /// Set the bars already in one window, for a window that appears under a themed
-    /// family. Main thread only.
-    static func restyleSystemText(in window: UIWindow) {
+    /// Coalesces next-turn system-text restyling per root view so multiple island
+    /// mounts in one frame do not walk the same subtree repeatedly. Main thread only.
+    static func scheduleRestyleSystemText(in root: UIView) {
+        let id = ObjectIdentifier(root)
+        guard pendingRestyleRoots.insert(id).inserted else { return }
+        DispatchQueue.main.async { [weak root] in
+            pendingRestyleRoots.remove(id)
+            if let root, root.window != nil {
+                restyleSystemText(in: root)
+            }
+        }
+    }
+
+    /// Set the bars already in a root view or window, for a hierarchy that appears
+    /// under a themed family. Main thread only; walks every subtree just as window
+    /// appearance updates do, without pruning `UITabBar`, `UITextView` or `WK*`.
+    static func restyleSystemText(in root: UIView) {
         guard hasThemedSystemText else { return }
-        restyle(window, SystemTextFonts())
+        restyle(root, SystemTextFonts())
     }
 
     private static func restyle(_ view: UIView, _ fonts: SystemTextFonts?) {

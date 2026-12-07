@@ -172,10 +172,10 @@ struct CodexAccountSection: View {
             }
         }
         .onChange(of: scenePhase) { phase in if phase == .active { Task { await refresh() } } }
-        .confirmationDialog("Remove \(removal?.name ?? "account")?", isPresented: Binding(get: { removal != nil }, set: { if !$0 { removal = nil } })) {
+        .ripulConfirmationDialog("Remove \(removal?.name ?? "account")?", isPresented: Binding(get: { removal != nil }, set: { if !$0 { removal = nil } })) {
             Button("Remove saved sign-in", role: .destructive) { if let account = removal { Task { await perform("delete", accountId: account.id) } }; removal = nil }
         } message: { Text("Your conversations will stay on the Mac.") }
-        .alert("Account name", isPresented: Binding(get: { renaming != nil }, set: { if !$0 { renaming = nil } })) {
+        .ripulAlert("Account name", isPresented: Binding(get: { renaming != nil }, set: { if !$0 { renaming = nil } })) {
             TextField("Name", text: $newName)
             Button("Save") { if let account = renaming { Task { await perform("rename", accountId: account.id, name: newName) } }; renaming = nil }
             Button("Cancel", role: .cancel) { renaming = nil }

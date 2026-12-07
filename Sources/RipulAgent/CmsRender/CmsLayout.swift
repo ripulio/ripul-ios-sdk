@@ -283,6 +283,7 @@ struct CmsClipWhenRounded: ViewModifier {
     let radius: CGFloat
     func body(content: Content) -> some View {
         if radius > 0 {
+            // scroll-ok: clips CMS block content when frame sets borderRadius
             content.clipShape(RoundedRectangle(cornerRadius: radius, style: .continuous))
         } else {
             content

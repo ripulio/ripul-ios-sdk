@@ -100,7 +100,18 @@ extension AgentBridge {
         if let status { filter["status"] = status == "all" ? "all" : status.split(separator: ",").map(String.init) }
         let reply = await callPage("__ripulListObservations", [filter], .ifMissing("{ error: 'not ready' }"))
         guard let dict = reply.dictionary, dict["error"] == nil else { return nil }
-        return (dict["repoKey"] as? String, Self.parseObservations(dict["observations"]))
+        // Timed into the minute's journal line (`observations.parse`).
+        let observations = MainThreadSampler.time("observations.parse") { Self.parseObservations(dict["observations"]) }
+        return (dict["repoKey"] as? String, observations)
+    }
+
+    /// A project's open observations (tangents and loose ends) and those in hand, most severe first. Nil when the page could not
+    /// answer, or is a build that does not filter by project yet (it would list every repository's).
+    public func listObservations(project projectId: String) async -> [RepoObservation]? {
+        let filter: [String: Any] = ["project": projectId, "limit": 100]
+        let reply = await callPage("__ripulListObservations", [filter], .ifMissing("{ error: 'not ready' }"))
+        guard let dict = reply.dictionary, dict["error"] == nil, dict["project"] as? String == projectId else { return nil }
+        return MainThreadSampler.time("observations.parse") { Self.parseObservations(dict["observations"]) }
     }
 
     public struct ObservationRepoCount: Identifiable, Equatable {
@@ -161,6 +172,60 @@ extension AgentBridge {
         return f
     }()
 
+    /// An observation's date. The page sends JavaScript's `toISOString()`
+    /// (`2026-11-18T22:56:21.123Z`, always UTC), read here by hand; anything else goes to
+    /// `isoParser`. Parsing a list of 300 observations' dates through ICU on the main thread
+    /// was a 71 ms stall on Peter's 17 Pro Max (18 November 2026).
+    /// `NativeChatPerformance.fastObservationDates`, on by default.
+    static func observationDate(_ text: String) -> Date? {
+        if NativeChatPerformance.isEnabled(.fastObservationDates), let date = fastISODate(text) { return date }
+        return isoParser.date(from: text)
+    }
+
+    /// `YYYY-MM-DDTHH:MM:SS(.fff)Z` read by hand, or nil for any other shape.
+    static func fastISODate(_ text: String) -> Date? {
+        let b = Array(text.utf8)
+        guard b.count >= 20, b[4] == 45, b[7] == 45, b[10] == 84, b[13] == 58, b[16] == 58,
+              b.last == 90 else { return nil }
+        func number(_ from: Int, _ to: Int) -> Int? {
+            var value = 0
+            for i in from..<to {
+                let digit = Int(b[i]) - 48
+                guard (0...9).contains(digit) else { return nil }
+                value = value * 10 + digit
+            }
+            return value
+        }
+        guard let year = number(0, 4), let month = number(5, 7), let day = number(8, 10),
+              let hour = number(11, 13), let minute = number(14, 16), let second = number(17, 19),
+              (1...12).contains(month), (1...31).contains(day), hour < 24, minute < 60, second < 61
+        else { return nil }
+        var fraction = 0.0
+        if b.count > 20 {
+            // ".fff…Z" and nothing else.
+            guard b[19] == 46, b.count > 21 else { return nil }
+            var scale = 0.1
+            for i in 20..<(b.count - 1) {
+                let digit = Int(b[i]) - 48
+                guard (0...9).contains(digit) else { return nil }
+                fraction += Double(digit) * scale
+                scale /= 10
+            }
+        } else if b[19] != 90 {
+            return nil
+        }
+        // Days from 1970-01-01 to the civil date (Howard Hinnant's days_from_civil).
+        let y = month <= 2 ? year - 1 : year
+        let era = (y >= 0 ? y : y - 399) / 400
+        let yoe = y - era * 400
+        let mp = (month + 9) % 12
+        let doy = (153 * mp + 2) / 5 + day - 1
+        let doe = yoe * 365 + yoe / 4 - yoe / 100 + doy
+        let days = era * 146_097 + doe - 719_468
+        let seconds = Double(days * 86_400 + hour * 3_600 + minute * 60 + second) + fraction
+        return Date(timeIntervalSince1970: seconds)
+    }
+
     static func parseObservation(_ raw: Any?) -> RepoObservation? {
         guard let d = raw as? [String: Any],
               let id = d["id"] as? String,
@@ -200,10 +265,10 @@ extension AgentBridge {
                 let by = move["by"] as? [String: Any] ?? [:]
                 return RepoObservation.RepositoryMove(fromRepoKey: from, toRepoKey: to,
                     chatTitle: by["chatTitle"] as? String ?? by["chatId"] as? String ?? "another chat",
-                    note: move["note"] as? String ?? "", at: (move["at"] as? String).flatMap(isoParser.date(from:)))
+                    note: move["note"] as? String ?? "", at: (move["at"] as? String).flatMap(observationDate))
             },
-            createdAt: (d["createdAt"] as? String).flatMap(isoParser.date(from:)),
-            updatedAt: (d["updatedAt"] as? String).flatMap(isoParser.date(from:))
+            createdAt: (d["createdAt"] as? String).flatMap(observationDate),
+            updatedAt: (d["updatedAt"] as? String).flatMap(observationDate)
         )
     }
 }

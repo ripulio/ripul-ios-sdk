@@ -129,7 +129,7 @@ struct CmsWorkspaceCard: View {
             Group {
                 if switchable, let source {
                     let current = runtime.selectedRow(source)
-                    Menu { MenuIcons {
+                    RipulMenu { MenuIcons {
                         ForEach(Array(rows.enumerated()), id: \.offset) { _, row in
                             Button {
                                 runtime.setSelectedRows(source, rows: [row])

@@ -24,6 +24,14 @@ enum TouchPath {
     static func steps(for duration: TimeInterval) -> Int {
         max(2, Int((duration * 60).rounded()))
     }
+
+    /// Evenly centred lateral offsets across a line of travel for `count`
+    /// simultaneous fingers spaced `spread` points apart.
+    static func spreadOffsets(count: Int, spread: CGFloat) -> [CGFloat] {
+        let clamped = max(1, count)
+        let mid = CGFloat(clamped - 1) / 2
+        return (0..<clamped).map { (CGFloat($0) - mid) * spread }
+    }
 }
 
 #if canImport(UIKit)
@@ -93,15 +101,67 @@ enum TouchSynthesizer {
 
     /// Touch down at `start`, move to `end` over `duration`, lift. Short
     /// durations fling a scroll view; long ones drag.
-    static func drag(from start: CGPoint, to end: CGPoint, in window: UIWindow, duration: TimeInterval) async throws {
-        let moves = TouchPath.moves(from: start, to: end, steps: TouchPath.steps(for: duration))
-        let interval = duration / Double(moves.count)
+    ///
+    /// One move each frame of the screen, to where the finger is at that
+    /// frame's time, as a finger's touches reach an app (UIKit hands them over
+    /// once a frame). Moves on a timer 60 times a second left every other frame
+    /// of a 120 Hz screen with nothing new to show, so an injected drag scrolled
+    /// at 60 Hz whatever the app did (Antigravity, 16 November 2026).
+    static func drag(from start: CGPoint, to end: CGPoint, in window: UIWindow, duration: TimeInterval,
+                     hold: TimeInterval = 0, accelerates: Bool = false, onMoving: (() -> Void)? = nil) async throws {
         try send(.down, at: start, in: window)
-        for point in moves {
-            try await pause(interval)
-            try send(.moved, at: point, in: window)
+        // A finger rests a moment on the glass before it moves, and starts slowly: a drag at a
+        // steady speed from its first frame starts a pan almost at once.
+        if hold > 0 { try await Task.sleep(nanoseconds: UInt64(hold * 1_000_000_000)) }
+        onMoving?()
+        let began = CACurrentMediaTime()
+        try await FrameClock.each { time in
+            let linear = duration > 0 ? min(1, max(0, (time - began) / duration)) : 1
+            let t = accelerates ? linear * linear : linear
+            try send(.moved, at: CGPoint(x: start.x + (end.x - start.x) * t, y: start.y + (end.y - start.y) * t),
+                     in: window)
+            return linear < 1
         }
         try send(.up, at: end, in: window)
+    }
+
+    /// Runs `body` once a frame of the screen, with the frame's time, until it
+    /// returns false or throws.
+    private final class FrameClock: NSObject {
+        private let body: (CFTimeInterval) throws -> Bool
+        private var continuation: CheckedContinuation<Void, Error>?
+        private var link: CADisplayLink?
+
+        private init(_ body: @escaping (CFTimeInterval) throws -> Bool) { self.body = body }
+
+        static func each(_ body: @escaping (CFTimeInterval) throws -> Bool) async throws {
+            let clock = FrameClock(body)
+            try await withCheckedThrowingContinuation { (continuation: CheckedContinuation<Void, Error>) in
+                clock.continuation = continuation
+                // The display link holds the clock until `finish` lets it go.
+                let link = CADisplayLink(target: clock, selector: #selector(tick(_:)))
+                link.preferredFrameRateRange = CAFrameRateRange(minimum: 60, maximum: 120, preferred: 120)
+                link.add(to: .main, forMode: .common)
+                clock.link = link
+            }
+        }
+
+        @objc private func tick(_ link: CADisplayLink) {
+            do {
+                if try body(link.timestamp) { return }
+                finish(nil)
+            } catch {
+                finish(error)
+            }
+        }
+
+        private func finish(_ error: Error?) {
+            link?.invalidate()
+            link = nil
+            guard let continuation else { return }
+            self.continuation = nil
+            if let error { continuation.resume(throwing: error) } else { continuation.resume() }
+        }
     }
 
     private static func pause(_ seconds: TimeInterval) async throws {
@@ -138,11 +198,12 @@ enum TouchSynthesizer {
     static let mostFingers = 5
 
     /// One moment of a hand driven from outside (Live View's live touches,
-    /// `pinch`): every finger that is down, each with what it is doing now.
+    /// `pinch`, multi-finger swipes): every finger that is down, each with what it is doing now.
     static func hand(_ fingers: [Finger], in window: UIWindow, time: UInt64? = nil) throws {
         #if DEBUG || RIPUL_DEVELOPER_BUILD
         guard let hid = HID.shared else { throw Failure(description: unavailableReason ?? "unavailable") }
         guard !fingers.isEmpty else { return }
+        SynthesizedTouchOverlay.shared.record(fingers, in: window)
         try hid.send(fingers.map { finger in
             (index: UInt32(2 + min(max(finger.slot, 0), mostFingers - 1)),
              screenPoint: window.convert(finger.point, to: window.screen.coordinateSpace), phase: finger.phase,
@@ -182,16 +243,29 @@ enum TouchSynthesizer {
     /// `duration`: a two-finger swipe.
     static func twoFingerDrag(from start: CGPoint, to end: CGPoint, spread: CGFloat = 60, in window: UIWindow,
                               duration: TimeInterval) async throws {
+        try await multiFingerDrag(count: 2, from: start, to: end, spread: spread, in: window, duration: duration)
+    }
+
+    /// `count` fingers (2…`mostFingers`) side by side, spaced `spread` points
+    /// apart across the line of travel, moving from `start` to `end` over `duration`.
+    static func multiFingerDrag(count: Int, from start: CGPoint, to end: CGPoint, spread: CGFloat = 60,
+                                in window: UIWindow, duration: TimeInterval) async throws {
+        let clamped = min(max(count, 2), mostFingers)
         let bounds = window.bounds.insetBy(dx: 1, dy: 1)
         let length = max(hypot(end.x - start.x, end.y - start.y), 1)
-        // Across the travel, so the pair moves together rather than in line.
-        let across = CGPoint(x: -(end.y - start.y) / length * spread / 2, y: (end.x - start.x) / length * spread / 2)
+        // Unit perpendicular vector across the travel direction so fingers move abreast.
+        let perpX = -(end.y - start.y) / length
+        let perpY = (end.x - start.x) / length
+        let offsets = TouchPath.spreadOffsets(count: clamped, spread: spread)
         func fingers(_ center: CGPoint, _ phase: Phase) -> [Finger] {
             func inside(_ point: CGPoint) -> CGPoint {
                 CGPoint(x: min(max(point.x, bounds.minX), bounds.maxX), y: min(max(point.y, bounds.minY), bounds.maxY))
             }
-            return [Finger(slot: 0, point: inside(CGPoint(x: center.x - across.x, y: center.y - across.y)), phase: phase),
-                    Finger(slot: 1, point: inside(CGPoint(x: center.x + across.x, y: center.y + across.y)), phase: phase)]
+            return offsets.enumerated().map { slot, offset in
+                Finger(slot: slot,
+                       point: inside(CGPoint(x: center.x + perpX * offset, y: center.y + perpY * offset)),
+                       phase: phase)
+            }
         }
         let moves = TouchPath.moves(from: start, to: end, steps: TouchPath.steps(for: duration))
         let interval = duration / Double(moves.count)
@@ -222,6 +296,7 @@ enum TouchSynthesizer {
         #if DEBUG || RIPUL_DEVELOPER_BUILD
         guard let hid = HID.shared else { throw Failure(description: unavailableReason ?? "unavailable") }
         if phase == .down { fingerIsFromEdge = isAtEdge(point, of: window) }
+        SynthesizedTouchOverlay.shared.record([Finger(slot: 0, point: point, phase: phase)], in: window)
         try hid.send([(index: 2, screenPoint: window.convert(point, to: window.screen.coordinateSpace), phase: phase,
                        fromEdge: fingerIsFromEdge)], window: window, time: time)
         #else
@@ -229,6 +304,128 @@ enum TouchSynthesizer {
         #endif
     }
 }
+
+#if DEBUG || RIPUL_DEVELOPER_BUILD
+/// Optional dark fingertip circles rendered over active synthesized touches when
+/// `UserDefaults.standard.bool(forKey: "ripul.debug.showTouches")` is enabled
+/// (for demo captures and gesture debugging; completely inert by default).
+@MainActor
+private final class SynthesizedTouchOverlay {
+    static let shared = SynthesizedTouchOverlay()
+    static let defaultsKey = "ripul.debug.showTouches"
+    static let diameter: CGFloat = 46
+
+    private var window: SynthesizedTouchOverlayWindow?
+    private var dots: [Int: CAShapeLayer] = [:]
+    private var fadeTasks: [Int: Task<Void, Never>] = [:]
+
+    func record(_ fingers: [TouchSynthesizer.Finger], in appWindow: UIWindow) {
+        guard UserDefaults.standard.bool(forKey: Self.defaultsKey) else {
+            if window != nil { clear() }
+            return
+        }
+        guard let overlay = ensureWindow(over: appWindow) else { return }
+        for finger in fingers {
+            let slot = finger.slot
+            let pt = overlay.convert(finger.point, from: appWindow)
+            switch finger.phase {
+            case .down, .moved, .held:
+                fadeTasks[slot]?.cancel()
+                fadeTasks[slot] = nil
+                let layer = dotLayer(for: slot, in: overlay)
+                CATransaction.begin()
+                CATransaction.setDisableActions(true)
+                layer.position = pt
+                layer.opacity = 1
+                CATransaction.commit()
+                if finger.phase == .down {
+                    let pop = CABasicAnimation(keyPath: "transform.scale")
+                    pop.fromValue = 1.24
+                    pop.toValue = 1.0
+                    pop.duration = 0.10
+                    pop.timingFunction = CAMediaTimingFunction(name: .easeOut)
+                    layer.add(pop, forKey: "pop")
+                }
+            case .up, .cancelled:
+                guard let layer = dots[slot] else { continue }
+                CATransaction.begin()
+                CATransaction.setDisableActions(true)
+                layer.position = pt
+                CATransaction.commit()
+                let fade = CABasicAnimation(keyPath: "opacity")
+                fade.fromValue = layer.presentation()?.opacity ?? layer.opacity
+                fade.toValue = 0
+                fade.duration = 0.18
+                fade.timingFunction = CAMediaTimingFunction(name: .easeOut)
+                layer.add(fade, forKey: "fade")
+                layer.opacity = 0
+                fadeTasks[slot]?.cancel()
+                fadeTasks[slot] = Task { [weak self] in
+                    try? await Task.sleep(nanoseconds: 210_000_000)
+                    guard !Task.isCancelled else { return }
+                    self?.removeDot(slot: slot)
+                }
+            }
+        }
+    }
+
+    private func dotLayer(for slot: Int, in overlay: UIWindow) -> CAShapeLayer {
+        if let existing = dots[slot] { return existing }
+        let layer = CAShapeLayer()
+        let size = Self.diameter
+        layer.bounds = CGRect(x: 0, y: 0, width: size, height: size)
+        layer.path = UIBezierPath(ovalIn: layer.bounds.insetBy(dx: 1.5, dy: 1.5)).cgPath
+        layer.fillColor = UIColor.ripul(system: .black).withAlphaComponent(0.36).cgColor
+        layer.strokeColor = UIColor.ripul(system: .black).withAlphaComponent(0.62).cgColor
+        layer.lineWidth = 2.0
+        layer.shadowColor = UIColor.ripul(system: .black).cgColor
+        layer.shadowOpacity = 0.22
+        layer.shadowRadius = 4
+        layer.shadowOffset = CGSize(width: 0, height: 1)
+        layer.opacity = 0
+        overlay.rootViewController?.view.layer.addSublayer(layer)
+        dots[slot] = layer
+        return layer
+    }
+
+    private func removeDot(slot: Int) {
+        dots.removeValue(forKey: slot)?.removeFromSuperlayer()
+        fadeTasks.removeValue(forKey: slot)
+        if dots.isEmpty { clear() }
+    }
+
+    private func ensureWindow(over appWindow: UIWindow) -> UIWindow? {
+        if let window, window.windowScene === appWindow.windowScene { return window }
+        clear()
+        guard let scene = appWindow.windowScene else { return nil }
+        let created = SynthesizedTouchOverlayWindow(windowScene: scene)
+        created.windowLevel = UIWindow.Level(rawValue: UIWindow.Level.alert.rawValue + 5)
+        created.backgroundColor = .clear
+        created.isUserInteractionEnabled = false
+        let root = UIViewController()
+        root.view.backgroundColor = .clear
+        root.view.isUserInteractionEnabled = false
+        created.installRoot(root)
+        created.isHidden = false
+        window = created
+        return created
+    }
+
+    private func clear() {
+        for task in fadeTasks.values { task.cancel() }
+        fadeTasks.removeAll()
+        for layer in dots.values { layer.removeFromSuperlayer() }
+        dots.removeAll()
+        window?.isHidden = true
+        window = nil
+    }
+}
+
+private final class SynthesizedTouchOverlayWindow: RipulChromeWindow {
+    override var acceptsPresentation: Bool { false }
+    override func hitTest(_ point: CGPoint, with event: UIEvent?) -> UIView? { nil }
+}
+#endif
 
 #if DEBUG || RIPUL_DEVELOPER_BUILD
 /// The private functions, resolved once. nil if any is missing.

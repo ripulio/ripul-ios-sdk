@@ -38,10 +38,15 @@ public struct GlassCircleModifier: ViewModifier {
         if #available(iOS 26.0, *) {
             if glassStyle == "identity" {
                 shaped
+            } else if glassStyle == "filled" || glassStyle == "filledMain" {
+                // The circle's shape without glass: no backdrop to capture as content moves
+                // under it (`NativeChatPerformance.composerFilledButtons`), drawn in the
+                // composer's button look (`ComposerButtonLook`).
+                shaped.background(ComposerButtonBacking(shape: Circle(), main: glassStyle == "filledMain"))
             } else {
                 let style: Glass = glassStyle == "regular" ? .regular : .clear
                 shaped
-                    .glassEffect(style, in: .circle)
+                    .ripulGlassEffect(style, in: .circle, site: "button")
             }
         } else {
             shaped
@@ -54,7 +59,7 @@ public struct GlassCircleModifier: ViewModifier {
             } else {
                 let style: Glass = glassStyle == "regular" ? .regular : .clear
                 shaped
-                    .glassEffect(style, in: .circle)
+                    .ripulGlassEffect(style, in: .circle, site: "button")
             }
         } else {
             shaped
@@ -111,14 +116,14 @@ public struct GlassSidebarPanelModifier: ViewModifier {
         #if os(iOS)
         if #available(iOS 26.0, *) {
             let shape = interiorShape()
-            content.glassEffect(.regular, in: shape).clipShape(shape)
+            content.ripulGlassEffect(.regular, in: shape, site: "button").clipShape(shape)
         } else {
             content.background(.ultraThinMaterial)
         }
         #elseif os(macOS)
         if #available(macOS 26.0, *) {
             let shape = interiorShape()
-            content.glassEffect(.regular, in: shape).clipShape(shape)
+            content.ripulGlassEffect(.regular, in: shape, site: "button").clipShape(shape)
         } else {
             content.background(.ultraThinMaterial)
         }
@@ -148,13 +153,13 @@ public struct GlassLozengeModifier: ViewModifier {
     public func body(content: Content) -> some View {
         #if os(iOS)
         if #available(iOS 26.0, *) {
-            content.glassEffect(.regular.tint(tint.opacity(0.35)), in: .capsule)
+            content.ripulGlassEffect(.regular.tint(tint.opacity(0.35)), in: .capsule, site: "button")
         } else {
             content.background(tint.opacity(0.16), in: Capsule())
         }
         #elseif os(macOS)
         if #available(macOS 26.0, *) {
-            content.glassEffect(.regular.tint(tint.opacity(0.35)), in: .capsule)
+            content.ripulGlassEffect(.regular.tint(tint.opacity(0.35)), in: .capsule, site: "button")
         } else {
             content.background(tint.opacity(0.16), in: Capsule())
         }
@@ -191,7 +196,7 @@ public struct GlassGrowablePillModifier: ViewModifier {
         if #available(iOS 26.0, *) {
             shaped
                 .background(.clear)
-                .glassEffect(.regular, in: shape)
+                .ripulGlassEffect(.regular, in: shape, site: "button")
         } else {
             shaped
                 .background(.ultraThinMaterial, in: shape)
@@ -200,7 +205,7 @@ public struct GlassGrowablePillModifier: ViewModifier {
         if #available(macOS 26.0, *) {
             shaped
                 .background(.clear)
-                .glassEffect(.regular, in: shape)
+                .ripulGlassEffect(.regular, in: shape, site: "button")
         } else {
             shaped
                 .background(.ultraThinMaterial, in: shape)
@@ -222,10 +227,16 @@ public struct GlassPillModifier: ViewModifier {
         let shaped = content.contentShape(Capsule())
         #if os(iOS)
         if #available(iOS 26.0, *) {
-            let style: Glass = glassStyle == "clear" ? .clear : .regular
-            shaped
-                .background(.clear)
-                .glassEffect(style, in: .capsule)
+            if glassStyle == "identity" {
+                shaped
+            } else if glassStyle == "filled" {
+                shaped.background(ComposerButtonBacking(shape: Capsule()))
+            } else {
+                let style: Glass = glassStyle == "clear" ? .clear : .regular
+                shaped
+                    .background(.clear)
+                    .ripulGlassEffect(style, in: .capsule, site: "button")
+            }
         } else {
             shaped
                 .background(.ultraThinMaterial, in: Capsule())
@@ -235,7 +246,7 @@ public struct GlassPillModifier: ViewModifier {
             let style: Glass = glassStyle == "clear" ? .clear : .regular
             shaped
                 .background(.clear)
-                .glassEffect(style, in: .capsule)
+                .ripulGlassEffect(style, in: .capsule, site: "button")
         } else {
             shaped
                 .background(.ultraThinMaterial, in: Capsule())

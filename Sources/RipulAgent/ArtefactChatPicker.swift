@@ -30,7 +30,7 @@ struct ArtefactChatPicker: View {
                         Section {
                             Text(choice.title).ripulText().font(.ripul(.headline))
                             Text("Revision \(choice.revision) · saved with this card").foregroundStyle(.ripul(.textSecondary))
-                            Picker("Display", selection: $surface) {
+                            RipulPicker("Display", selection: $surface) {
                                 ForEach(choice.surfaces, id: \.self) { value in
                                     Text(value == "widget" ? "Interactive chat card" : "Full page").tag(value)
                                 }

@@ -69,7 +69,7 @@ public struct RipulStyleKnobRows: View {
     /// choice lands in the dict as a string knob keyed by the slot's name — the document's
     /// slot-reference shape.
     private func slotRow(_ slot: RipulStyleSlot) -> some View {
-        Picker(slot.label, selection: Binding<String?>(
+        RipulPicker(slot.label, selection: Binding<String?>(
             get: { working[slot.name]?.string },
             set: { set(slot.name, $0.map { .string($0) }) })) {
             Text("Inherit").tag(String?.none)
@@ -86,7 +86,7 @@ public struct RipulStyleKnobRows: View {
         case .number(let range, let fallback, let format):
             numberRow(knob, range: range, fallback: fallback, format: format)
         case .options(let options):
-            Picker(knob.label, selection: Binding<String?>(
+            RipulPicker(knob.label, selection: Binding<String?>(
                 get: { working[knob.key]?.string },
                 set: { set(knob.key, $0.map { .string($0) }) })) {
                 Text("Inherit").tag(String?.none)
@@ -95,7 +95,7 @@ public struct RipulStyleKnobRows: View {
                 }
             }
         case .bool:
-            Picker(knob.label, selection: Binding<Bool?>(
+            RipulPicker(knob.label, selection: Binding<Bool?>(
                 get: { working[knob.key]?.bool },
                 set: { set(knob.key, $0.map { .bool($0) }) })) {
                 Text("Inherit").tag(Bool?.none)

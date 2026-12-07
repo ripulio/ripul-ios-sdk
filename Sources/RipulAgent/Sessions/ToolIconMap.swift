@@ -246,11 +246,12 @@ enum ToolIconMap {
     /// Returns the SF Symbol name for a tool, or `fallback` if unmapped.
     static func symbol(for toolName: String?) -> String {
         guard let name = toolName, !name.isEmpty else { return fallback }
-        // MCP-served tools arrive prefixed (`mcp__ripul_tools__host_speak`).
-        // Match on the bare tool name so a served tool inherits the same icon
-        // as a direct call — server names contain no `__`, so the second `__`
-        // ends the prefix. Mirrors the strip in the web ToolIconRegistry.
+        // MCP-served tools arrive prefixed (`mcp__ripul_tools__host_speak` or
+        // `mcp_ripul_tools_host_speak`). Match on the bare tool name so a served
+        // tool inherits the same icon as a direct call. Mirrors ToolIconRegistry.
         var bare = name
+            .replacingOccurrences(of: "^functions[._]+", with: "", options: .regularExpression)
+            .replacingOccurrences(of: "^mcp_+ripul_(?:tools|permissions)_+", with: "", options: .regularExpression)
         if bare.hasPrefix("mcp__"),
            let range = bare.range(of: "__", range: bare.index(bare.startIndex, offsetBy: 5)..<bare.endIndex) {
             bare = String(bare[range.upperBound...])

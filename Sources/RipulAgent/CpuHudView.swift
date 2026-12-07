@@ -239,7 +239,7 @@ public struct CpuHudView: View {
     // Scrollable so it fits whatever height the card is resized to.
     private var threadList: some View {
         ScrollView {
-            VStack(alignment: .leading, spacing: 2) {
+            LazyVStack(alignment: .leading, spacing: 2) {
                 ForEach(sampler.threads.prefix(20)) { t in
                     HStack(spacing: 8) {
                         Text(t.name)

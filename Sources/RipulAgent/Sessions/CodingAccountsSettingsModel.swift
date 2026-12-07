@@ -152,6 +152,27 @@ import SwiftUI
                 }
             }
             snapshot.error = result.error
+        case .openrouter:
+            let result = await bridge.fetchOpenRouterAccount(machineId: machine.id, direct: isDirect(machine))
+            if result.ok {
+                if result.configured == true {
+                    let displayName = (result.label?.trimmingCharacters(in: .whitespacesAndNewlines)).flatMap { $0.isEmpty ? nil : $0 } ?? "OpenRouter"
+                    snapshot.entries = [
+                        entry(machine, id: "openrouter", name: displayName, email: nil, plan: result.usage?.plan,
+                              usage: result.usage, active: true,
+                              needsLogin: result.keyError != nil)
+                    ]
+                } else {
+                    snapshot.entries = []
+                }
+                snapshot.error = nil
+            } else if let err = result.error, err.lowercased().contains("update ripul") || err.lowercased().contains("not available") {
+                // Older Mac host predating OpenRouter coding accounts: treat as unconfigured rather than poisoning Home's summary.
+                snapshot.entries = []
+                snapshot.error = nil
+            } else {
+                snapshot.error = result.error
+            }
         }
         snapshot.loading = false
         snapshot.loaded = true
@@ -200,9 +221,9 @@ import SwiftUI
         return outcome
     }
 
-    func switchAccount(_ account: CodingAccountEntry, on machine: RemoteMachine) async {
+    func switchAccount(_ account: CodingAccountEntry, on machine: RemoteMachine) async -> ClaudeRateLimitFollowUpRequest? {
         guard machine.isOnline, !account.needsLogin, !account.isActive,
-              var snapshot = snapshots[machine.id], !snapshot.busy else { return }
+              var snapshot = snapshots[machine.id], !snapshot.busy else { return nil }
         snapshot.requesting = true
         snapshot.error = nil
         snapshots[machine.id] = snapshot
@@ -222,15 +243,25 @@ import SwiftUI
             let result = await bridge.switchAntigravityAccount(machineId: machine.id, direct: isDirect(machine), slug: account.localId)
             if result.ok { active = result.active ?? account.localId }
             else { snapshot.error = result.error ?? "Could not switch accounts." }
+        case .openrouter:
+            break
         }
         if let active {
             snapshot.entries = snapshot.entries.map {
-                entry(machine, id: $0.localId, name: $0.name, email: $0.email, plan: $0.plan,
-                      usage: $0.usage, active: $0.localId == active, needsLogin: $0.needsLogin)
+                var updated = entry(machine, id: $0.localId, name: $0.name, email: $0.email, plan: $0.plan,
+                                    usage: $0.usage, active: $0.localId == active, needsLogin: $0.needsLogin)
+                updated.signInEndsAt = $0.signInEndsAt
+                updated.signInEnded = $0.signInEnded
+                return updated
             }
         }
         snapshot.requesting = false
         snapshots[machine.id] = snapshot
+
+        guard provider == .claude, active != nil else { return nil }
+        let check = await bridge.fetchRateLimitedClaudeChats(machineId: machine.id, sinceHours: 24)
+        guard check.ok, !check.chats.isEmpty else { return nil }
+        return ClaudeRateLimitFollowUpRequest(machine: machine, accountName: account.name, chats: check.chats)
     }
 
     private func apply(_ result: CodexAccountsState, machine: RemoteMachine, to snapshot: inout Snapshot) {

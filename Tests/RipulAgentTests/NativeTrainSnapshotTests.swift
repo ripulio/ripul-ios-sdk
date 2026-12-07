@@ -58,4 +58,23 @@ final class NativeTrainSnapshotTests: XCTestCase {
     XCTAssertEqual(NativeTrainSnapshot.elapsedText(65), "1:05")
     XCTAssertEqual(NativeTrainSnapshot.elapsedText(3727), "1:02:07")
   }
+
+  func testDecodesBatchJobRowAndOpenTarget() throws {
+    let batch = try NativeTrainSnapshot.decode([
+      "id": "batch_6",
+      "kind": "batch",
+      "batchId": "batch_6",
+      "machineId": "mac-studio",
+      "title": "transcribe-calls · batch jobs",
+      "detail": "Running · 18 of 42 done · 7 running (Studio 4, Mac mini 3) · 17 queued",
+      "state": "running",
+      "since": 1_791_553_266_000.0,
+      "itemsDone": 18,
+      "itemsRunning": 7,
+      "itemsTotal": 42,
+    ])
+    XCTAssertEqual(batch.kind, .batch)
+    XCTAssertEqual([batch.itemsDone, batch.itemsRunning, batch.itemsTotal], [18, 7, 42])
+    XCTAssertEqual(batch.openTarget, ["machineId": "mac-studio", "batchId": "batch_6"])
+  }
 }

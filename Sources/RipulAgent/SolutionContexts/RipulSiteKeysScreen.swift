@@ -214,7 +214,7 @@ struct RipulSiteKeyContextEditorView: View {
 
             if !allowed.isEmpty {
                 Section {
-                    Picker("Default", selection: Binding(
+                    RipulPicker("Default", selection: Binding(
                         get: { defaultId ?? allowed.first ?? "" },
                         set: { defaultId = $0 }
                     )) {
@@ -234,7 +234,7 @@ struct RipulSiteKeyContextEditorView: View {
                             Text(surface).ripulText()
                                 .font(.ripul(.callout, family: .code))
                             Spacer()
-                            Picker("", selection: Binding(
+                            RipulPicker("", selection: Binding(
                                 get: { surfaceMap[surface] ?? allowed.first ?? "" },
                                 set: { surfaceMap[surface] = $0 }
                             )) {

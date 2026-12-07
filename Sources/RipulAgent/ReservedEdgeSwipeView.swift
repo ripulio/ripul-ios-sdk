@@ -35,6 +35,12 @@ struct ReservedEdgeSwipeView: UIViewRepresentable {
     var onEnded: (_ offset: CGFloat, _ velocity: CGFloat) -> Void
     var onCancelled: () -> Void
     var maxOffset: CGFloat
+    /// A finger came down on the screen's very edge (true), or a touch that did so ended
+    /// (false), whether or not it became a swipe: the screen can get ready for a swipe back
+    /// before the pan has moved far enough to begin. Left edge only.
+    var onEdgeTouch: ((Bool) -> Void)? = nil
+    /// How close to the edge a touch must land for `onEdgeTouch`.
+    static let edgeTouchWidth: CGFloat = 24
 
     private static let markers = NSHashTable<MarkerView>.weakObjects()
 
@@ -87,6 +93,12 @@ struct ReservedEdgeSwipeView: UIViewRepresentable {
         /// Whether a touch at `point` lands on this strip, nothing covering
         /// it, without taking the actual touch from its content.
         func isExposed(at point: CGPoint, in window: UIWindow) -> Bool {
+            // Only a touch on the strip can hit it. Asked first, as the hit
+            // test below is the window's whole one, run for every touch
+            // anywhere (both pans ask), and over a chat's rows it walked
+            // SwiftUI's hit testing: 26-43 ms of the first frame of a swipe
+            // on an iPhone 17 Pro Max (12 November 2026).
+            guard convert(bounds, to: window).contains(point) else { return false }
             testingExposure = true
             defer { testingExposure = false }
             return window.hitTest(point, with: nil) === self
@@ -133,8 +145,22 @@ struct ReservedEdgeSwipeView: UIViewRepresentable {
             return recognizer
         }()
 
+        /// `onEdgeTouch(true)` was sent for the current touch and its end is still to come.
+        private var edgeTouchOpen = false
+        /// The last touch `shouldReceive` answered, for `edgeExposureOncePerTouch`.
+        private var lastAnswer: (touch: UITouch, timestamp: TimeInterval, exposed: Bool, onRail: Bool)?
+        #if DEBUG
+        private var touchDownAt: CFTimeInterval = 0
+        private var changedSinceDown = false
+        #endif
+
         private lazy var stripPan: UIPanGestureRecognizer = {
             let recognizer = StandInPan(target: self, action: #selector(handlePan(_:)))
+            recognizer.onReset = { [weak self] in
+                guard let self, self.edgeTouchOpen else { return }
+                self.edgeTouchOpen = false
+                self.configuration.onEdgeTouch?(false)
+            }
             recognizer.outward = outward
             recognizer.maximumNumberOfTouches = 1
             recognizer.delegate = self
@@ -148,6 +174,8 @@ struct ReservedEdgeSwipeView: UIViewRepresentable {
         /// (1 November 2026). One line per touch, on the strip only.
         private final class StandInPan: UIPanGestureRecognizer {
             var outward: CGFloat = 1
+            /// The touch sequence it saw is over, however it ended.
+            var onReset: (() -> Void)?
             private var reported = false
 
             override func touchesMoved(_ touches: Set<UITouch>, with event: UIEvent) {
@@ -166,6 +194,7 @@ struct ReservedEdgeSwipeView: UIViewRepresentable {
             override func reset() {
                 super.reset()
                 reported = false
+                onReset?()
             }
 
             /// Every recogniser from the touched view up that has not failed:
@@ -196,12 +225,34 @@ struct ReservedEdgeSwipeView: UIViewRepresentable {
         func gestureRecognizer(_ gestureRecognizer: UIGestureRecognizer, shouldReceive touch: UITouch) -> Bool {
             guard let marker, let window = marker.window, gestureRecognizer.view === window else { return false }
             let point = touch.location(in: window)
-            let exposed = marker.isExposed(at: point, in: window)
-            let onRail = !exposed && marker.isOnRail(at: point, in: window)
+            let exposed: Bool
+            let onRail: Bool
+            // Both pans ask for the same touch; with `edgeExposureOncePerTouch` the second takes
+            // the first's answer instead of hit testing the whole window again.
+            if NativeChatPerformance.isEnabled(.edgeExposureOncePerTouch),
+               let last = lastAnswer, last.touch === touch, last.timestamp == touch.timestamp {
+                exposed = last.exposed
+                onRail = last.onRail
+            } else {
+                exposed = marker.isExposed(at: point, in: window)
+                onRail = !exposed && marker.isOnRail(at: point, in: window)
+                lastAnswer = (touch, touch.timestamp, exposed, onRail)
+            }
             trackingEdgeTouch = exposed || onRail
             alongside = []
             if trackingEdgeTouch, gestureRecognizer === stripPan {
+                #if DEBUG
+                if !DebugProbes.off {
+                    touchDownAt = CACurrentMediaTime()
+                    changedSinceDown = false
+                }
+                #endif
                 RipulLog.log(String(format: "[EDGESWIPE] %@ touch at x=%.0f on the %@", side, point.x, onRail ? "rail" : "strip"))
+                if configuration.edge == .leading, configuration.onEdgeTouch != nil, !edgeTouchOpen,
+                   point.x - window.bounds.minX <= ReservedEdgeSwipeView.edgeTouchWidth {
+                    edgeTouchOpen = true
+                    configuration.onEdgeTouch?(true)
+                }
             }
             return trackingEdgeTouch
         }
@@ -256,8 +307,24 @@ struct ReservedEdgeSwipeView: UIViewRepresentable {
             switch recognizer.state {
             case .began:
                 RipulLog.log("[EDGESWIPE] \(side) began by the \(recognizer === edgePan ? "edge pan" : "stand-in")")
+                #if DEBUG
+                // How long a finger rests and moves before the swipe begins, for whether work done
+                // at touch-down lands before the first moving frame (17 November 2026).
+                if touchDownAt > 0 {
+                    PerfJournal.append(String(format: "[EDGETIME] %@ began +%.0fms by %@", side,
+                                              (CACurrentMediaTime() - touchDownAt) * 1000,
+                                              recognizer === edgePan ? "edge pan" : "stand-in"))
+                }
+                #endif
                 configuration.onBegan()
             case .changed:
+                #if DEBUG
+                if touchDownAt > 0, !changedSinceDown {
+                    changedSinceDown = true
+                    PerfJournal.append(String(format: "[EDGETIME] %@ first move +%.0fms offset=%.0f", side,
+                                              (CACurrentMediaTime() - touchDownAt) * 1000, offset))
+                }
+                #endif
                 configuration.onChanged(offset)
             case .ended:
                 RipulLog.log(String(format: "[EDGESWIPE] ended at %.0f", offset))

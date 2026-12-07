@@ -306,6 +306,29 @@ extension AgentBridge {
         public let messages: [HumanChatAnchor]
         public let nextCursor: String?
         public let complete: Bool
+        public let localOnly: Bool
+
+        public init(messages: [HumanChatAnchor], nextCursor: String?, complete: Bool, localOnly: Bool = false) {
+            self.messages = messages
+            self.nextCursor = nextCursor
+            self.complete = complete
+            self.localOnly = localOnly
+        }
+    }
+
+    public func cachedHumanChatAnchors(for sessionId: String) -> HumanChatAnchorPage? {
+        guard let cached = humanAnchorsCache[sessionId] else { return nil }
+        return HumanChatAnchorPage(messages: cached.anchors, nextCursor: cached.nextCursor, complete: cached.complete)
+    }
+
+    public func cacheHumanChatAnchors(_ anchors: [HumanChatAnchor], nextCursor: String?, complete: Bool, for sessionId: String) {
+        humanAnchorsCache[sessionId] = (anchors, nextCursor, complete)
+        humanAnchorsCacheOrder.removeAll { $0 == sessionId }
+        humanAnchorsCacheOrder.append(sessionId)
+        while humanAnchorsCacheOrder.count > 5 {
+            let evicted = humanAnchorsCacheOrder.removeFirst()
+            humanAnchorsCache.removeValue(forKey: evicted)
+        }
     }
 
     /// The first saved message page, plus any messages already loaded locally.
@@ -315,9 +338,14 @@ extension AgentBridge {
 
     /// Each page includes messages accumulated by this read, coalescing CLI
     /// echoes across page boundaries. Nil means a read failed, not an empty chat.
-    public func getHumanChatAnchorPage(sessionId: String, cursor: String? = nil) async -> HumanChatAnchorPage? {
+    public func getHumanChatAnchorPage(sessionId: String, cursor: String? = nil, localOnly: Bool = false) async -> HumanChatAnchorPage? {
         var arguments: [Any] = [sessionId]
-        if let cursor { arguments.append(cursor) }
+        if localOnly {
+            arguments.append(cursor ?? NSNull())
+            arguments.append(["localOnly": true])
+        } else if let cursor {
+            arguments.append(cursor)
+        }
         let reply = await callPage("__ripulGetHumanChatAnchors", arguments, .ifMissing("{ error: 'not ready' }"))
         guard let raw = reply.dictionary?["messages"] as? [[String: Any]] else { return nil }
         let messages: [HumanChatAnchor] = raw.compactMap { m in
@@ -331,24 +359,43 @@ extension AgentBridge {
                 senderDisplayName: m["senderDisplayName"] as? String
             )
         }
-        let cursor = reply.dictionary?["nextCursor"] as? String
-        return HumanChatAnchorPage(messages: messages, nextCursor: cursor?.isEmpty == false ? cursor : nil,
-                                   complete: reply.dictionary?["complete"] as? Bool ?? false)
+        let nextCursor = reply.dictionary?["nextCursor"] as? String
+        return HumanChatAnchorPage(
+            messages: messages,
+            nextCursor: nextCursor?.isEmpty == false ? nextCursor : nil,
+            complete: reply.dictionary?["complete"] as? Bool ?? false,
+            localOnly: reply.dictionary?["localOnly"] as? Bool ?? false
+        )
     }
 
     /// Scroll the chat to one message by its correlationId. A message the
-    /// scroller hasn't loaded is a no-op: there is no time to page back to.
+    /// web scroller hasn't loaded is a no-op there: there is no time to page back
+    /// to. Native Chat pages back for it (`nativeJump`).
     public func scrollToChatMessage(correlationId: String) {
+        nativeJump(to: correlationId, ts: nil)
         Task { _ = await callPage("__ripulScrollToChatMessage", [correlationId]) }
     }
 
     /// Scroll the chat to an anchor: a message, a moment (epoch milliseconds),
     /// or both. Given a time, the page loads older history until the anchor is
-    /// there, and says so in the chat if that part is gone.
+    /// there, and says so in the chat if that part is gone. While Native Chat
+    /// draws, the page's own chat is stopped, so the native list jumps to the
+    /// message itself (`nativeJump`), falling back to `ts` once loaded history reaches it.
     public func scrollToChatAnchor(correlationId: String?, ts: Double?) {
+        if correlationId != nil || ts != nil { nativeJump(to: correlationId, ts: ts) }
         let id: Any = correlationId ?? NSNull()
         let time: Any = ts ?? NSNull()
         Task { _ = await callPage("__ripulScrollToChatMessage", [id, time]) }
+    }
+
+    /// The native list shows the message, asking the page for older pages of the chat until it is loaded
+    /// (`NativeChatMessageStore.jump`; Peter, 25 November 2026: a project's question opened its chat far from it).
+    private func nativeJump(to correlationId: String?, ts: Double? = nil) {
+        guard nativeChatScrollerEnabled else { return }
+        nativeChat.requestOlderPage = { [weak self] chatId in
+            self?.send(["type": "agent-framework:nativeChat:action", "op": "loadMore", "chatId": chatId])
+        }
+        nativeChat.jump(toMessageId: correlationId, ts: ts)
     }
 
     /// Scroll the chat to where a milestone was reached.

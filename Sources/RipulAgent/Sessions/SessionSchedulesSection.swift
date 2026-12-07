@@ -115,7 +115,7 @@ struct SessionSchedulesSection: View {
                     .foregroundStyle(.ripul(.textTertiary))
             }
             Spacer(minLength: 8)
-            Menu {
+            RipulMenu {
                 if schedule.endedReason == nil || schedule.endedReason == "failures" {
                     if schedule.paused {
                         Button { change(schedule, "resume") } label: { Label("Resume", systemImage: "play") }

@@ -13,10 +13,14 @@ struct SessionMessagesSection: View {
     @Binding var searchText: String
     var isLoading = false
     var error: String? = nil
+    var hasMoreOlder = false
+    var isLoadingOlder = false
     var onReload: (() -> Void)? = nil
+    var onLoadOlder: (() -> Void)? = nil
+    var onRequireAllHistory: (() -> Void)? = nil
     let onJump: (String) -> Void
 
-    @AppStorage("metadataMessagesNewestFirst") private var newestFirst = true
+    @StoredDefault("metadataMessagesNewestFirst") private var newestFirst = true
     @State private var rowState = NativeChatRowStateRegistry()
 
     private struct Message: Identifiable {
@@ -33,6 +37,10 @@ struct SessionMessagesSection: View {
             return Message(number: index + 1, anchor: anchor)
         }
         return newestFirst ? Array(matches.reversed()) : matches
+    }
+
+    private var needsAllHistory: Bool {
+        !newestFirst || !searchText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
     }
 
     var body: some View {
@@ -65,18 +73,47 @@ struct SessionMessagesSection: View {
                     .frame(maxWidth: .infinity, alignment: .leading)
                     .padding(16)
             } else {
-                List(messages) { message in
-                    SessionMessageCard(number: message.number, anchor: message.anchor) {
-                        onJump(message.id)
+                List {
+                    ForEach(messages) { message in
+                        SessionMessageCard(number: message.number, anchor: message.anchor) {
+                            onJump(message.id)
+                        }
+                        .nativeChatRowStateRoot(registry: rowState, rowId: message.id)
+                        .padding(.bottom, 8)
+                        .listRowInsets(EdgeInsets(top: 0, leading: 16, bottom: 0, trailing: 16))
+                        .listRowSeparator(.hidden)
+                        .listRowBackground(Color.clear)
+                        .onAppear {
+                            if hasMoreOlder && !isLoadingOlder && message.id == messages.last?.id {
+                                onLoadOlder?()
+                            }
+                        }
                     }
-                    .nativeChatRowStateRoot(registry: rowState, rowId: message.id)
-                    .padding(.bottom, 8)
-                    .listRowInsets(EdgeInsets(top: 0, leading: 16, bottom: 0, trailing: 16))
-                    .listRowSeparator(.hidden)
-                    .listRowBackground(Color.clear)
+
+                    if hasMoreOlder || isLoadingOlder {
+                        HStack {
+                            if isLoadingOlder {
+                                ProgressView("Loading older messages…")
+                                    .font(.ripul(.caption))
+                            } else if let onLoadOlder {
+                                Button("Load older messages", action: onLoadOlder)
+                                    .font(.ripul(.caption, weight: .semibold))
+                                    .foregroundStyle(.tint)
+                            }
+                        }
+                        .frame(maxWidth: .infinity)
+                        .padding(.vertical, 8)
+                        .listRowInsets(EdgeInsets(top: 0, leading: 16, bottom: 8, trailing: 16))
+                        .listRowSeparator(.hidden)
+                        .listRowBackground(Color.clear)
+                        .onAppear {
+                            if hasMoreOlder && !isLoadingOlder {
+                                onLoadOlder?()
+                            }
+                        }
+                    }
                 }
-                .listStyle(.plain)
-                .scrollContentBackground(.hidden)
+                .ripulThemedList(.customChrome)
                 .contentMargins(.vertical, 0, for: .scrollContent)
                 .environment(\.defaultMinListRowHeight, 0)
                 // Start at the first message in the selected order after a toggle.
@@ -99,15 +136,26 @@ struct SessionMessagesSection: View {
         .padding(.top, 8)
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
         .uiKitIdentifier("SessionMetadataPanel.messages")
+        .onAppear {
+            if needsAllHistory && hasMoreOlder { onRequireAllHistory?() }
+        }
+        .onChange(of: newestFirst) { _, _ in
+            if needsAllHistory && hasMoreOlder { onRequireAllHistory?() }
+        }
+        .onChange(of: searchText) { _, _ in
+            if needsAllHistory && hasMoreOlder { onRequireAllHistory?() }
+        }
+        .onChange(of: hasMoreOlder) { _, hasMore in
+            if hasMore && needsAllHistory { onRequireAllHistory?() }
+        }
     }
 
     private var sortOrderMenu: some View {
-        Menu {
-            Picker("Sort order", selection: $newestFirst) {
+        RipulMenu {
+            RipulMenuPicker("Sort order", selection: $newestFirst) {
                 Text("Newest first").tag(true)
                 Text("Oldest first").tag(false)
             }
-            .pickerStyle(.inline)
         } label: {
             HStack(spacing: 5) {
                 Image(systemName: "arrow.up.arrow.down")
@@ -139,8 +187,8 @@ struct SessionMessageCard: View {
     let onJump: () -> Void
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 10) {
-            Button(action: onJump) {
+        Button(action: onJump) {
+            VStack(alignment: .leading, spacing: 10) {
                 HStack(alignment: .firstTextBaseline, spacing: 8) {
                     Text("\(number)")
                         .font(.ripul(.caption2, weight: .semibold).monospacedDigit())
@@ -167,26 +215,24 @@ struct SessionMessageCard: View {
                         .foregroundStyle(.tint)
                         .accessibilityHidden(true)
                 }
-                .contentShape(Rectangle())
-            }
-            .buttonStyle(.plain)
-            .accessibilityHint("Jump to message")
-            .help("Jump to message")
 
-            NativeChatMarkdownBody(content: anchor.text, contextMentions: true)
-                .equatable()
-                .lineLimit(nil)
-                .fixedSize(horizontal: false, vertical: true)
+                NativeChatMarkdownBody(content: anchor.text, contextMentions: true, selectable: false)
+                    .equatable()
+                    .lineLimit(nil)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .padding(12)
+            .background(Color.ripul(.text).opacity(0.04), in: RoundedRectangle(cornerRadius: 12))
+            .overlay {
+                RoundedRectangle(cornerRadius: 12)
+                    .strokeBorder(Color.ripul(.separator).opacity(0.5), lineWidth: 0.5)
+            }
+            .contentShape(RoundedRectangle(cornerRadius: 12))
         }
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .padding(12)
-        .background(Color.ripul(.text).opacity(0.04), in: RoundedRectangle(cornerRadius: 12))
-        .overlay {
-            RoundedRectangle(cornerRadius: 12)
-                .strokeBorder(Color.ripul(.separator).opacity(0.5), lineWidth: 0.5)
-        }
-        .contentShape(RoundedRectangle(cornerRadius: 12))
-        .onTapGesture(perform: onJump)
+        .buttonStyle(.plain)
+        .accessibilityHint("Jump to message")
+        .help("Jump to message")
         .contextMenu { MenuIcons {
             Button(action: onJump) {
                 Label("Jump to Message", systemImage: "arrow.turn.down.right")

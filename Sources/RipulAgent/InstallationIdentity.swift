@@ -43,6 +43,7 @@ public enum InstallationIdentity {
         let fresh = UUID().uuidString
         UserDefaults.standard.set(fresh, forKey: defaultsKey)
         cached = fresh
+        RipulLiveViewIdentity.reset()
         return fresh
     }
 
@@ -50,11 +51,16 @@ public enum InstallationIdentity {
     /// per-vendor device id, hashed, which no backup carries to another device.
     /// The same phone reconnecting gives the same value; a second device that
     /// came with a copy of `id` gives another. Nil on the Mac.
+    @MainActor private static var cachedDeviceFingerprint: String?
+
     @MainActor public static var deviceFingerprint: String? {
+        if let cachedDeviceFingerprint { return cachedDeviceFingerprint }
         #if canImport(UIKit)
         guard let vendor = UIDevice.current.identifierForVendor else { return nil }
         let digest = SHA256.hash(data: Data("ripul.device.\(vendor.uuidString)".utf8))
-        return digest.prefix(8).map { String(format: "%02x", $0) }.joined()
+        let fingerprint = digest.prefix(8).map { String(format: "%02x", $0) }.joined()
+        cachedDeviceFingerprint = fingerprint
+        return fingerprint
         #else
         return nil
         #endif

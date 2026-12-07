@@ -762,17 +762,23 @@ public struct SimulatorChromePreviewSurface: UIViewRepresentable {
     public var chrome: SimulatorDisplayChrome
     public var viewportSize: CGSize
     public var omitsDropShadow: Bool
+    /// When `nil`, defaults to `!omitsDropShadow` (reserving top/bottom bezel
+    /// overhang for overlaid buttons). Pass `false` when controls live outside
+    /// the device chassis so the simulator fills more of its container.
+    public var includesButtonPadding: Bool?
 
     public init(
         image: UIImage?,
         chrome: SimulatorDisplayChrome,
         viewportSize: CGSize,
-        omitsDropShadow: Bool = false
+        omitsDropShadow: Bool = false,
+        includesButtonPadding: Bool? = nil
     ) {
         self.image = image
         self.chrome = chrome
         self.viewportSize = viewportSize
         self.omitsDropShadow = omitsDropShadow
+        self.includesButtonPadding = includesButtonPadding
     }
 
     public func makeUIView(context: Context) -> SimulatorChromePreviewUIView {
@@ -784,7 +790,8 @@ public struct SimulatorChromePreviewSurface: UIViewRepresentable {
             image: image,
             chrome: chrome,
             viewportSize: viewportSize,
-            omitsDropShadow: omitsDropShadow
+            omitsDropShadow: omitsDropShadow,
+            includesButtonPadding: includesButtonPadding ?? !omitsDropShadow
         )
     }
 }
@@ -799,6 +806,7 @@ public final class SimulatorChromePreviewUIView: UIView {
     private var currentChrome: SimulatorDisplayChrome = .defaultPhone
     private var currentViewportSize: CGSize = CGSize(width: 393, height: 852)
     private var currentOmitsDropShadow = false
+    private var currentIncludesButtonPadding = true
 
     public override init(frame: CGRect) {
         super.init(frame: frame)
@@ -828,7 +836,8 @@ public final class SimulatorChromePreviewUIView: UIView {
         image: UIImage?,
         chrome: SimulatorDisplayChrome,
         viewportSize: CGSize,
-        omitsDropShadow: Bool
+        omitsDropShadow: Bool,
+        includesButtonPadding: Bool
     ) {
         let resolvedSize = (viewportSize.width > 0 && viewportSize.height > 0)
             ? viewportSize
@@ -836,11 +845,13 @@ public final class SimulatorChromePreviewUIView: UIView {
         let geometryChanged =
             currentChrome != chrome ||
             currentViewportSize != resolvedSize ||
-            currentOmitsDropShadow != omitsDropShadow
+            currentOmitsDropShadow != omitsDropShadow ||
+            currentIncludesButtonPadding != includesButtonPadding
 
         currentChrome = chrome
         currentViewportSize = resolvedSize
         currentOmitsDropShadow = omitsDropShadow
+        currentIncludesButtonPadding = includesButtonPadding
 
         CATransaction.begin()
         CATransaction.setDisableActions(true)
@@ -861,7 +872,7 @@ public final class SimulatorChromePreviewUIView: UIView {
         let screenBounds = CGRect(origin: .zero, size: currentViewportSize)
         let outsets = SimulatorChromePath.totalOutsets(
             for: currentChrome,
-            includesButtonPadding: !currentOmitsDropShadow
+            includesButtonPadding: currentIncludesButtonPadding
         )
         let totalW = screenBounds.width + outsets.left + outsets.right
         let totalH = screenBounds.height + outsets.top + outsets.bottom

@@ -52,7 +52,11 @@ extension AgentBridge {
     /// List metadata reaches unopened shared chats too. A human reply must
     /// advance recency and unread state even when no agent runs in the room.
     func receiveHumanReplyActivity(_ incoming: [ChatSession]) {
-        var activity = sessionList.lastActiveTimeByChatId
+        // Each tab list the page reports comes through here, several a second
+        // while a chat streams: only chats with a reply do any work, and a time
+        // is set per chat, not by copying and comparing every chat's
+        // (`SessionListStore.setLastActive`).
+        guard incoming.contains(where: { $0.latestHumanReplyAt != nil }) else { return }
         let ledger = readLedger
         let stamps = ledger.readStamps
         var entries = ledger.waiting
@@ -60,7 +64,9 @@ extension AgentBridge {
         for session in incoming {
             guard let at = session.latestHumanReplyAt else { continue }
             let keys = [session.id, session.sourceChatId] + [session.hostChatId].compactMap { $0 }
-            for key in keys where at > (activity[key] ?? .distantPast) { activity[key] = at }
+            for key in keys where at > (sessionList.lastActiveTimeByChatId[key] ?? .distantPast) {
+                sessionList.setLastActive(at, for: key)
+            }
             guard session.latestReplyAuthorName != nil else { continue }
             let aliases = Set(keys.map(Self.canonicalChatKey))
             guard at > (aliases.compactMap { stamps[$0] }.max() ?? .distantPast) else { continue }
@@ -70,10 +76,8 @@ extension AgentBridge {
                 ? keys.contains(where: PendingQuestionStore.shared.isViewing)
                 : keys.contains(where: isViewingChat)
             if appIsForeground && viewing {
-                for key in keys {
-                    ledger.clearWaiting(chatId: key)
-                    ledger.stampRead(chatId: key)
-                }
+                ledger.clearWaiting(chatIds: keys)
+                ledger.stampRead(chatIds: keys)
                 entries.removeAll { aliases.contains(Self.canonicalChatKey($0.chatId)) }
                 changed = true
             } else if !entries.contains(where: { aliases.contains(Self.canonicalChatKey($0.chatId)) && $0.at >= at }) {
@@ -82,7 +86,6 @@ extension AgentBridge {
                 changed = true
             }
         }
-        if activity != sessionList.lastActiveTimeByChatId { sessionList.lastActiveTimeByChatId = activity }
         if changed {
             ledger.setWaiting(entries)
             publishUnreadIds()
@@ -246,14 +249,12 @@ extension AgentBridge {
     /// the announcement would make the list forget the moment you asked.
     func markSessionRead(_ chatId: String) {
         let ledger = readLedger
-        ledger.clearWaiting(chatId: chatId)
-        ledger.stampRead(chatId: chatId)
+        var keys = [chatId]
         if let session = sessions.first(where: { $0.id == chatId || $0.sourceChatId == chatId || $0.hostChatId == chatId }) {
-            for key in [session.id, session.sourceChatId] + [session.hostChatId].compactMap({ $0 }) {
-                ledger.clearWaiting(chatId: key)
-                ledger.stampRead(chatId: key)
-            }
+            keys += [session.id, session.sourceChatId] + [session.hostChatId].compactMap({ $0 })
         }
+        ledger.clearWaiting(chatIds: keys)
+        ledger.stampRead(chatIds: keys)
         publishUnreadIds()
     }
 
@@ -263,10 +264,8 @@ extension AgentBridge {
     /// be stored under any of them, and missing it would leave the row bold.
     public func markSessionRead(_ session: UnifiedSession) {
         let ledger = readLedger
-        for key in session.readStateKeys {
-            ledger.clearWaiting(chatId: key)
-            ledger.stampRead(chatId: key)
-        }
+        ledger.clearWaiting(chatIds: session.readStateKeys)
+        ledger.stampRead(chatIds: session.readStateKeys)
         publishUnreadIds()
     }
 
@@ -295,15 +294,52 @@ extension AgentBridge {
 
     // MARK: - Pins
 
-    /// Pins or unpins a list row.
+    /// Pins or unpins a list row and syncs the pin state to the server.
     public func setSessionPinned(_ pinned: Bool, _ session: UnifiedSession) {
         guard sessionCache != nil else { return }
         readLedger.setPinned(pinned, names: session.readStateKeys)
         publishPinnedKeys()
+        sendSessionPin(pinned, metadataKey: session.metadataKey)
     }
 
     func publishPinnedKeys() {
         sessionList.pinnedChatKeys = readLedger.pinnedKeys
+    }
+
+    /// Merges server-synced pins from `/v1/session-list-facts` into the local
+    /// pinned set and uploads any pre-existing local-only pins once.
+    public func applyServerSessionPins(_ server: [String: Bool], rows: [UnifiedSession]) {
+        guard sessionCache != nil else { return }
+        let local = readLedger.pinnedKeys
+        let merged = SessionReadLedger.mergingServerPins(
+            local: local,
+            server: server,
+            rows: rows.map { SessionReadLedger.IconRow(metadataKey: $0.metadataKey, names: $0.readStateKeys) },
+            unsaved: Set(unsavedSessionPins.keys)
+        )
+        if merged.pins != local {
+            readLedger.setPinnedKeys(merged.pins)
+            publishPinnedKeys()
+        }
+        var send = merged.send
+        for (key, pinned) in unsavedSessionPins where !sessionPinSaves.contains(key) { send[key] = pinned }
+        for (key, pinned) in send { sendSessionPin(pinned, metadataKey: key) }
+    }
+
+    /// Persists a chat's pin state to `session_metadata` on the server. Held in
+    /// `unsavedSessionPins` until confirmed so an in-flight facts read cannot
+    /// clobber a brand-new pin toggle.
+    func sendSessionPin(_ pinned: Bool, metadataKey: String) {
+        guard !SessionReadLedger.iconStaysOnDevice(metadataKey) else { return }
+        unsavedSessionPins[metadataKey] = pinned
+        sessionPinSaves.insert(metadataKey)
+        Task { [weak self] in
+            guard let self else { return }
+            let saved = await saveSessionPin(sessionId: metadataKey, pinned: pinned)
+            sessionPinSaves.remove(metadataKey)
+            if saved, unsavedSessionPins[metadataKey] == pinned { unsavedSessionPins[metadataKey] = nil }
+            if !saved { handleConsoleLog("LOG: [PINS] could not save pin state of \(metadataKey); kept on device and retried on next list read") }
+        }
     }
 
     // MARK: - Custom session icons

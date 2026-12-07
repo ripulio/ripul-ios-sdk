@@ -253,9 +253,19 @@ final class LiveStreamHost {
     }
 
     private func frameIdentity() -> [String: Any] {
-        var result: [String: Any] = ["installId": RipulLiveViewIdentity.installId, "model": RipulLiveViewIdentity.model,
-                                     "modelName": RipulLiveViewIdentity.modelName, "app": RipulLiveViewIdentity.appName,
+        var result: [String: Any] = ["installId": RipulLiveViewIdentity.ensureDeviceBoundInstallId(),
+                                     "installationId": InstallationIdentity.id,
+                                     "processId": RipulLiveViewIdentity.processId,
+                                     "model": RipulLiveViewIdentity.model,
+                                     "modelName": RipulLiveViewIdentity.modelName,
+                                     "app": RipulLiveViewIdentity.appName,
                                      "system": UIDevice.current.systemVersion]
+        if let fingerprint = InstallationIdentity.deviceFingerprint {
+            result["deviceFingerprint"] = fingerprint
+        }
+        if let udid = ProcessInfo.processInfo.environment["SIMULATOR_UDID"], UUID(uuidString: udid) != nil {
+            result["simulatorUdid"] = udid
+        }
         if let window = RipulChrome.appWindow() {
             result["width"] = Double(window.bounds.width)
             result["height"] = Double(window.bounds.height)

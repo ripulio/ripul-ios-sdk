@@ -232,6 +232,7 @@ struct CmsListPictureView: View {
             if let loaded {
                 Image(cmsPlatformImage: loaded).resizable().scaledToFill()
                     .frame(width: size, height: size)
+                    // scroll-ok: single list-row picture thumbnail
                     .clipShape(RoundedRectangle(cornerRadius: size * 0.22, style: .continuous))
             } else {
             switch picture {
@@ -247,6 +248,7 @@ struct CmsListPictureView: View {
                     else { style.badgeTint }
                 }
                 .frame(width: size, height: size)
+                // scroll-ok: single list-row picture thumbnail
                 .clipShape(RoundedRectangle(cornerRadius: size * 0.22, style: .continuous))
             }
             }

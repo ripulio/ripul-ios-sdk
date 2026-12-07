@@ -75,6 +75,7 @@ struct CmsTrailMapBlockView: View {
                     )
                     .frame(height: height)
                     .frame(maxWidth: .infinity)
+                    // scroll-ok: single embedded trail map view
                     .clipShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
                     .cmsInspectorID("Cms.trailMap.map")
                 }

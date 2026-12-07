@@ -1,4 +1,14 @@
 import Foundation
+import Observation
+
+/// Per-session navigation spinner cell so setting or clearing
+/// `NavigationStore.navigatingToSessionId` only invalidates the one row that
+/// started or finished navigating instead of the whole `GlassSessionsList`.
+@MainActor
+@Observable
+private final class SessionNavigationCell {
+    var isNavigating = false
+}
 
 /// How a chat shows the agent's thinking: the web's `showThinking` setting
 /// (`FlowSettings`), which every chat view on the device follows.
@@ -30,7 +40,43 @@ public final class NavigationStore: ObservableObject {
     /// Set while a session-switch slide animation is in flight; cleared once
     /// the animation completes. Session list rows use this to keep their
     /// spinner running through the full sweep, not just until focusSession starts.
-    @Published public var navigatingToSessionId: String? = nil
+    @Published public var navigatingToSessionId: String? = nil {
+        didSet {
+            guard oldValue != navigatingToSessionId else { return }
+            if let oldValue, !oldValue.isEmpty, let cell = navigationCells[oldValue] {
+                cell.isNavigating = false
+            }
+            if let current = navigatingToSessionId, !current.isEmpty {
+                navigationCell(for: current).isNavigating = true
+            }
+        }
+    }
+
+    private var navigationCells: [String: SessionNavigationCell] = [:]
+
+    private func navigationCell(for sessionId: String) -> SessionNavigationCell {
+        if let existing = navigationCells[sessionId] { return existing }
+        let created = SessionNavigationCell()
+        created.isNavigating = (navigatingToSessionId == sessionId)
+        navigationCells[sessionId] = created
+        return created
+    }
+
+    /// Fine-grained per-row navigation check: when `observed` is true, subscribes
+    /// only to the cell(s) for this row's IDs rather than `objectWillChange`.
+    public func isNavigating(sessionId: String, ripulSessionId: String?, observed: Bool = true) -> Bool {
+        if !observed {
+            guard let current = navigatingToSessionId, !current.isEmpty else { return false }
+            return current == sessionId || current == ripulSessionId
+        }
+        var active = navigationCell(for: sessionId).isNavigating
+        if let ripulSessionId, !ripulSessionId.isEmpty, ripulSessionId != sessionId {
+            if navigationCell(for: ripulSessionId).isNavigating {
+                active = true
+            }
+        }
+        return active
+    }
 
     /// How thinking is displayed: "none", "folded", or "open", as the page
     /// stores it. Starts at the web's default until the page (or the value

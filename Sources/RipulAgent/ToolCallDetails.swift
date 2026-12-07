@@ -281,7 +281,7 @@ private struct ToolCallDisclosure: View {
                             Button {
                                 onViewSimulator(target)
                             } label: {
-                                Label(targets.count == 1 ? "View Simulator" : "View Simulator \(index + 1)", systemImage: "pip")
+                                Label(targets.count == 1 ? "View Simulator" : "View Simulator \(index + 1)", systemImage: "iphone")
                             }
                             .ripulProminentButtonStyle()
                             .accessibilityIdentifier("ToolCallDetails.viewSimulator.\(call.id).\(index)")

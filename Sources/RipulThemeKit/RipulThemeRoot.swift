@@ -69,7 +69,7 @@ private struct RipulThemeRootModifier: ViewModifier {
             // the system's white or black. Under a theme that names a canvas it stands on
             // that. With no canvas named nothing is drawn here.
             .background { if drawsCanvas, !RipulTheme.isDefault(.canvas) { Color.ripul(.canvas).ignoresSafeArea() } }
-            .background(RipulWindowTint(revision: stamp))
+            .background(RipulWindowTint(revision: stamp, isWindowRoot: drawsCanvas))
             .onReceive(NotificationCenter.default.publisher(for: .ripulThemeDidChange)) { _ in
                 revision += 1
             }
@@ -121,11 +121,20 @@ private struct RipulThemeLegacyRefresh: ViewModifier {
 /// Sets the tint of the window this tree is in. An invisible, zero-sized view.
 private struct RipulWindowTint: UIViewRepresentable {
     let revision: Int
+    let isWindowRoot: Bool
 
-    func makeUIView(context: Context) -> Probe { Probe() }
-    func updateUIView(_ view: Probe, context: Context) { view.apply() }
+    func makeUIView(context: Context) -> Probe {
+        let probe = Probe()
+        probe.isWindowRoot = isWindowRoot
+        return probe
+    }
+    func updateUIView(_ view: Probe, context: Context) {
+        view.isWindowRoot = isWindowRoot
+        view.apply()
+    }
 
     final class Probe: UIView {
+        var isWindowRoot = false
         private var didSet = false
 
         override init(frame: CGRect) {
@@ -142,11 +151,29 @@ private struct RipulWindowTint: UIViewRepresentable {
             // A tab bar built with the window takes its labels' font from no appearance
             // setting (measured on iOS 27.0: at launch under a themed family the labels
             // were the system's, and after a change while running the theme's). Its items
-            // exist a turn after the window does, so they are set then.
+            // exist a turn after the window does, so they are set then. Non-window islands
+            // (sheets, popovers, hosted chat rows) restyle their own controller root
+            // rather than walking the entire main window behind them.
             guard let window, RipulTheme.hasThemedSystemText else { return }
-            DispatchQueue.main.async { [weak window] in
-                if let window { RipulTheme.restyleSystemText(in: window) }
+            RipulTheme.scheduleRestyleSystemText(in: restyleRoot(in: window))
+        }
+
+        func restyleRoot(in window: UIWindow) -> UIView {
+            if isWindowRoot { return window }
+            var responder: UIResponder? = next
+            while let current = responder {
+                if let vc = current as? UIViewController {
+                    if let nav = vc.navigationController, nav.presentingViewController != nil {
+                        return nav.view
+                    }
+                    if let tabs = vc.tabBarController, tabs.presentingViewController != nil {
+                        return tabs.view
+                    }
+                    return vc.view
+                }
+                responder = current.next
             }
+            return superview ?? window
         }
 
         /// Only ever touches a window's tint while the theme has an accent of its own,
@@ -178,6 +205,7 @@ private struct RipulThemeLegacyRefresh: ViewModifier {
 
 private struct RipulWindowTint: View {
     let revision: Int
+    let isWindowRoot: Bool
     var body: some View { EmptyView() }
 }
 #endif

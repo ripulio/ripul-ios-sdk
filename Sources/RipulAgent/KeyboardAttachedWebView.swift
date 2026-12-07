@@ -11,13 +11,16 @@ final class KeyboardAttachedWebViewController: UIViewController {
     private var navigationInset: CGFloat?
     /// How far below its usual place the composer rests (`ComposerRestingLayout`).
     private var restingDrop: CGFloat
+    private var suppressScrollEdgeEffects: Bool
     private var keyboardFrame: CGRect?
 
-    init(content: AgentWebViewController, bridge: AgentBridge, navigationInset: CGFloat?, restingDrop: CGFloat = 0) {
+    init(content: AgentWebViewController, bridge: AgentBridge, navigationInset: CGFloat?,
+         restingDrop: CGFloat = 0, suppressScrollEdgeEffects: Bool = false) {
         self.content = content
         self.bridge = bridge
         self.navigationInset = navigationInset
         self.restingDrop = restingDrop
+        self.suppressScrollEdgeEffects = suppressScrollEdgeEffects
         super.init(nibName: nil, bundle: nil)
     }
 
@@ -26,6 +29,7 @@ final class KeyboardAttachedWebViewController: UIViewController {
     override func viewDidLoad() {
         super.viewDidLoad()
         view.backgroundColor = .clear
+        content.webView.suppressScrollEdgeEffects = suppressScrollEdgeEffects
         addChild(content)
         view.addSubview(content.view)
         content.view.translatesAutoresizingMaskIntoConstraints = false
@@ -36,6 +40,7 @@ final class KeyboardAttachedWebViewController: UIViewController {
             content.view.bottomAnchor.constraint(equalTo: view.bottomAnchor),
         ])
         content.didMove(toParent: self)
+        updateScrollEdgeSuppression()
         for name in [UIResponder.keyboardWillChangeFrameNotification,
                      UIResponder.keyboardDidChangeFrameNotification,
                      UIResponder.keyboardWillHideNotification] {
@@ -43,7 +48,17 @@ final class KeyboardAttachedWebViewController: UIViewController {
         }
     }
 
-    func update(navigationInset: CGFloat?, restingDrop: CGFloat = 0) {
+    override func viewWillAppear(_ animated: Bool) {
+        super.viewWillAppear(animated)
+        updateScrollEdgeSuppression()
+    }
+
+    func update(navigationInset: CGFloat?, restingDrop: CGFloat = 0, suppressScrollEdgeEffects: Bool = false) {
+        if self.suppressScrollEdgeEffects != suppressScrollEdgeEffects {
+            self.suppressScrollEdgeEffects = suppressScrollEdgeEffects
+            content.webView.suppressScrollEdgeEffects = suppressScrollEdgeEffects
+            updateScrollEdgeSuppression()
+        }
         guard self.navigationInset != navigationInset || self.restingDrop != restingDrop else { return }
         self.navigationInset = navigationInset
         self.restingDrop = restingDrop
@@ -51,9 +66,19 @@ final class KeyboardAttachedWebViewController: UIViewController {
         if isViewLoaded { updateTranslation() }
     }
 
+    private func updateScrollEdgeSuppression() {
+        setContentScrollView(suppressScrollEdgeEffects ? nil : content.webView.scrollView, for: .all)
+        content.updateScrollEdgeSuppression()
+    }
+
     override func viewDidLayoutSubviews() {
         super.viewDidLayoutSubviews()
         updateTranslation()
+    }
+
+    override func contentScrollView(for edge: NSDirectionalRectEdge) -> UIScrollView? {
+        if suppressScrollEdgeEffects { return nil }
+        return super.contentScrollView(for: edge)
     }
 
     private func updateTranslation() {

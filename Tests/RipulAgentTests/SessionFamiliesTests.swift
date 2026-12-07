@@ -162,6 +162,159 @@ final class SessionFamiliesTests: XCTestCase {
         XCTAssertTrue(opened.recentRows(conversations: 0).isEmpty)
     }
 
+    func testMaxConversationsMatchesFirstNConversationsOfUncappedArrangement() {
+        func invite(_ name: String, minutesAgo: Double) -> UnifiedSession {
+            UnifiedSession(
+                id: "invite:\(name)", title: name, lastUsed: now.addingTimeInterval(-minutesAgo * 60),
+                hasKnownActivity: false, gitBranch: nil, messageCount: nil, projectName: nil,
+                provider: nil, providerLabel: nil, machineName: nil, ripulSession: nil
+            )
+        }
+        func firstConversationsInVisible(_ full: SessionFamilies, count n: Int) -> [UnifiedSession] {
+            guard n > 0 else { return [] }
+            var result: [UnifiedSession] = []
+            var roots = 0
+            for row in full.visible {
+                if (full.depth[row.id] ?? 0) == 0 {
+                    if roots == n { break }
+                    roots += 1
+                }
+                result.append(row)
+            }
+            return result
+        }
+        func firstConversationsInAll(_ full: SessionFamilies, count n: Int) -> [UnifiedSession] {
+            guard n > 0 else { return [] }
+            var result: [UnifiedSession] = []
+            var roots = 0
+            for row in full.all {
+                if full.above[row.id] == nil {
+                    if roots == n { break }
+                    roots += 1
+                }
+                result.append(row)
+            }
+            return result
+        }
+
+        // Mix: an old starter lifted to the top by a fresh child, invitations at top and middle,
+        // a 6-child folded family with a working nested grandchild (`mustShow`), a closed family,
+        // solo chats, duplicate-id coalescing via a max-bucket dictionary, and 30 trailing chats.
+        var sessions: [UnifiedSession] = [
+            invite("top invite", minutesAgo: 0.2),
+            chat("liftedHead", minutesAgo: 240),
+            chat("freshChild", minutesAgo: 0.5, startedBy: "liftedHead"),
+            chat("foldedHead", minutesAgo: 180),
+            invite("mid invite", minutesAgo: 12),
+            chat("closedHead", minutesAgo: 15),
+            chat("closedChild1", minutesAgo: 14, startedBy: "closedHead"),
+            chat("closedChild2", minutesAgo: 16, startedBy: "closedHead"),
+            chat("soloRecent", minutesAgo: 20),
+            invite("older invite", minutesAgo: 45),
+        ]
+        for index in 1...6 {
+            sessions.append(chat("foldTask\(index)", minutesAgo: Double(2 + index), startedBy: "foldedHead"))
+        }
+        sessions.append(chat("workingGrandchild", minutesAgo: 50, startedBy: "foldTask6"))
+        for extra in 1...30 {
+            sessions.append(chat("trailing\(extra)", minutesAgo: Double(80 + extra)))
+        }
+
+        let buckets = Dictionary(
+            sessions.map { ($0.id, Int($0.lastUsed.timeIntervalSince1970 / 30)) },
+            uniquingKeysWith: max
+        )
+        let workingTitles: Set<String> = ["workingGrandchild", "closedChild1"]
+        let customHeldOrder = [
+            "claude-cli:soloRecent",
+            "invite:mid invite",
+            "claude-cli:foldedHead",
+            "claude-cli:foldTask2",
+            "claude-cli:foldTask1",
+            "invite:top invite",
+            "claude-cli:closedHead",
+            "claude-cli:liftedHead",
+        ]
+
+        struct Scenario {
+            var open: Set<String> = []
+            var closed: Set<String> = []
+            var folds: Bool = true
+            var heldOrder: [String]? = nil
+        }
+        let scenarios: [Scenario] = [
+            Scenario(closed: ["claude-cli:closedHead"]),
+            Scenario(open: ["claude-cli:foldedHead"], closed: ["claude-cli:closedHead"]),
+            Scenario(folds: false),
+            Scenario(closed: ["claude-cli:closedHead"], heldOrder: customHeldOrder),
+        ]
+
+        for scenario in scenarios {
+            let full = SessionFamilies.arrange(
+                sessions,
+                open: scenario.open,
+                closed: scenario.closed,
+                folds: scenario.folds,
+                recency: { buckets[$0.id] ?? 0 },
+                mustShow: { workingTitles.contains($0.title) },
+                heldOrder: scenario.heldOrder
+            )
+            for n in [0, 1, 2, 3, 4, 5, 7, 10, 50] {
+                let capped = SessionFamilies.arrange(
+                    sessions,
+                    open: scenario.open,
+                    closed: scenario.closed,
+                    folds: scenario.folds,
+                    recency: { buckets[$0.id] ?? 0 },
+                    mustShow: { workingTitles.contains($0.title) },
+                    heldOrder: scenario.heldOrder,
+                    maxConversations: n
+                )
+                XCTAssertEqual(capped.visible, firstConversationsInVisible(full, count: n), "visible mismatch at n=\(n)")
+                XCTAssertEqual(capped.all, firstConversationsInAll(full, count: n), "all mismatch at n=\(n)")
+                XCTAssertEqual(
+                    capped.rowsWithFolds(capped.visible),
+                    capped.rowsWithFolds(firstConversationsInVisible(full, count: n)),
+                    "rowsWithFolds mismatch at n=\(n)"
+                )
+            }
+            // Capping at `limit + invites.count` preserves `recentRows(conversations: limit, leaving: isInvite)` too.
+            let inviteCount = 3
+            let cappedForHome = SessionFamilies.arrange(
+                sessions,
+                open: scenario.open,
+                closed: scenario.closed,
+                folds: scenario.folds,
+                recency: { buckets[$0.id] ?? 0 },
+                mustShow: { workingTitles.contains($0.title) },
+                heldOrder: scenario.heldOrder,
+                maxConversations: 3 + inviteCount
+            )
+            XCTAssertEqual(
+                cappedForHome.recentRows(conversations: 3, leaving: { $0.id.hasPrefix("invite:") }),
+                full.recentRows(conversations: 3, leaving: { $0.id.hasPrefix("invite:") })
+            )
+        }
+
+        // Verify trailing families beyond `maxConversations` do not run `mustShow`.
+        var trailingWithChildren = sessions
+        for extra in 1...20 {
+            trailingWithChildren.append(chat("trailingChild\(extra)", minutesAgo: Double(120 + extra), startedBy: "trailing\(extra)"))
+        }
+        var mustShowChecks = 0
+        _ = SessionFamilies.arrange(
+            trailingWithChildren,
+            recency: { Int($0.lastUsed.timeIntervalSince1970 / 30) },
+            mustShow: { session in
+                mustShowChecks += 1
+                return workingTitles.contains(session.title)
+            },
+            maxConversations: 4
+        )
+        // Top 4 conversations are: top invite (0 children), liftedHead (1 child), foldedHead (7 descendants), mid invite (0 children) = 8 checks.
+        XCTAssertEqual(mustShowChecks, 8)
+    }
+
     func testAChatThatIsWorkingIsNeverFoldedAway() {
         var sessions = [chat("lead", minutesAgo: 100)]
         for index in 1...7 { sessions.append(chat("task\(index)", minutesAgo: Double(index), startedBy: "lead")) }
@@ -611,5 +764,194 @@ final class SessionFamiliesTests: XCTestCase {
                                            recency: { Int($0.lastUsed.timeIntervalSince1970 / 30) },
                                            heldOrder: before.all.map(\.id))
         XCTAssertEqual(held.recentRows(conversations: 3).map(\.title), ["first", "second", "third"])
+    }
+
+    @MainActor
+    func testReferenceBackedFamiliesAndAllocationFreeSessionLookups() throws {
+        var sessions: [UnifiedSession] = []
+        for head in 0..<20 {
+            sessions.append(chat("head-\(head)", minutesAgo: Double(head)))
+            for child in 1...5 {
+                sessions.append(chat("child-\(head)-\(child)", minutesAgo: Double(head) + Double(child) * 0.1,
+                                     startedBy: "head-\(head)"))
+            }
+        }
+        var first: SessionFamilies? = arrange(sessions)
+        let second = arrange(sessions.reversed())
+        XCTAssertEqual(first, second)
+        let copy = try XCTUnwrap(first)
+        XCTAssertEqual(copy, try XCTUnwrap(first))
+        let rows = copy.rowsWithFolds(copy.visible)
+        XCTAssertEqual(rows.count, 20 * 5) // head + 3 quiet children + 1 fold control per family
+        XCTAssertEqual(copy.fold(ofRow: "family-fold:claude-cli:head-0"),
+                       .init(parentId: "claude-cli:head-0", count: 2, isOpen: false))
+        XCTAssertNil(copy.fold(ofRow: "claude-cli:head-0"))
+
+        // Releasing the last reference on main hands collection teardown to the background queue.
+        first = nil
+        _ = copy.visible.count
+
+        let listStore = SessionListStore()
+        let sample = chat("pinned-chat", minutesAgo: 1)
+        XCTAssertFalse(listStore.isPinned(sample))
+        listStore.pinnedChatKeys = ["pinned-chat"]
+        XCTAssertTrue(listStore.isPinned(sample))
+
+        let suiteName = "SessionFamiliesTests.\(UUID().uuidString)"
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suiteName))
+        defer { defaults.removePersistentDomain(forName: suiteName) }
+        let questionStore = PendingQuestionStore(defaults: defaults)
+        questionStore.configure(accountId: "acct-1") { nil }
+        var mention = PendingAgentQuestion(
+            chatId: "cli_host-alias", questionId: "m-1", title: "Room",
+            question: "@peter", blocking: 0, createdAt: 1_791_630_500_000, expiresAt: nil
+        )
+        mention.kind = "mention"
+        questionStore.replace([mention], now: 1_791_630_000_000)
+
+        XCTAssertNil(questionStore.latestMentionAt(for: sample, extraHosts: []))
+        XCTAssertEqual(questionStore.latestMentionAt(for: sample, extraHosts: ["host-alias"]),
+                       Date(timeIntervalSince1970: 1_791_630_500))
+        XCTAssertEqual(questionStore.first(for: sample, extraHosts: ["host-alias"])?.id, "cli_host-alias:m-1")
+    }
+
+    @MainActor
+    func testBatchMoveCandidatesExcludeAllMovedSessionsAndTheirDescendants() {
+        let sessions = [
+            chat("container", minutesAgo: 5),
+            chat("parent", minutesAgo: 10),
+            chat("child", minutesAgo: 8, startedBy: "parent"),
+            chat("grandchild", minutesAgo: 6, startedBy: "child"),
+            chat("solo", minutesAgo: 12),
+        ]
+        let every = arrange(sessions, folds: false)
+        let movingIds = ["claude-cli:parent", "claude-cli:solo"]
+        let candidates = sessions.filter { every.canPlace(movingIds, under: $0.id) }.map(\.title)
+        XCTAssertEqual(candidates, ["container"],
+                       "Neither selected chat nor any chat under a selected chat may be a Move To destination")
+    }
+
+    // MARK: A project's chats (`RipulSessionsPresentation.only`, Peter, 23 November 2026)
+
+    private func named(_ ids: Set<String>, _ sessions: [UnifiedSession], placed: [String: String] = [:]) -> [String] {
+        SessionFamilies.named(ids, in: sessions, keys: { $0.attentionKeys }, placedUnder: { placed[$0.title] }).map(\.title)
+    }
+
+    func testNamedChatsBringTheChatsTheyStartedAndNoOthers() {
+        let sessions = [
+            chat("other", minutesAgo: 1),
+            chat("grandchild", minutesAgo: 2, startedBy: "child"),
+            chat("project", minutesAgo: 3),
+            chat("child", minutesAgo: 4, startedBy: "project"),
+            chat("otherChild", minutesAgo: 5, startedBy: "other"),
+        ]
+        XCTAssertEqual(named(["cli_project"], sessions), ["grandchild", "project", "child"],
+                       "the named chat, the chat it started and the one that one started, in the list's order; a grandchild listed before its parent is still found")
+        XCTAssertEqual(named([], sessions), [])
+        XCTAssertEqual(named(["cli_missing"], sessions), [], "an id no row is known by names nothing")
+    }
+
+    func testANamedChatIsFoundByAnyFormOfItsIdAndAStarterOnAnotherMac() {
+        let sessions = [
+            chat("project", minutesAgo: 1),
+            chat("remote", minutesAgo: 2, startedBy: "project", starterOn: "machine-ABC"),
+            chat("rowless", minutesAgo: 3, startedBy: "project", rowKnown: false),
+        ]
+        XCTAssertEqual(named(["project"], sessions), ["project", "remote", "rowless"],
+                       "the bare uuid names it as cli_<uuid> does; another Mac's agent names its starter with that Mac's id in front")
+        XCTAssertEqual(named(["claude-cli:project"], sessions), ["project", "remote", "rowless"], "and so does the row's own id")
+    }
+
+    func testThePersonsPlacementComesBeforeWhoStartedAChat() {
+        let sessions = [
+            chat("project", minutesAgo: 1),
+            chat("takenOut", minutesAgo: 2, startedBy: "project"),
+            chat("putUnder", minutesAgo: 3),
+            chat("movedAway", minutesAgo: 4, startedBy: "project"),
+            chat("elsewhere", minutesAgo: 5),
+        ]
+        let placed = ["takenOut": "", "putUnder": "cli_project", "movedAway": "claude-cli:elsewhere"]
+        XCTAssertEqual(named(["cli_project"], sessions, placed: placed), ["project", "putUnder"],
+                       "by itself or under another chat, it leaves the project's list; put under one of its chats, it joins")
+    }
+
+    func testFilterKeepingDescendantsPreservesAllChildrenWhenParentMatches() {
+        let sessions = [
+            chat("project", minutesAgo: 30),
+            chat("child1", minutesAgo: 10, startedBy: "project"),
+            chat("grandchild", minutesAgo: 5, startedBy: "child1"),
+            chat("placedChild", minutesAgo: 15),
+            chat("takenOut", minutesAgo: 12, startedBy: "project"),
+            chat("movedAway", minutesAgo: 8, startedBy: "project"),
+            chat("otherParent", minutesAgo: 40),
+            chat("otherChild", minutesAgo: 2, startedBy: "otherParent"),
+        ]
+        let placed = [
+            "placedChild": "claude-cli:project",
+            "takenOut": "",
+            "movedAway": "claude-cli:otherParent",
+        ]
+
+        let filtered = SessionFamilies.filterKeepingDescendants(in: sessions, placedUnder: { placed[$0.title] }) {
+            $0.title == "project"
+        }
+
+        XCTAssertEqual(
+            filtered.map(\.title),
+            ["project", "child1", "grandchild", "placedChild"],
+            "Matching a parent keeps all children, grandchildren, and manually placed children, but not chats moved out of the branch"
+        )
+    }
+
+    func testFilterKeepingDescendantsFindsMatchingChildAndItsSubtreeWhenParentDoesNotMatch() {
+        let sessions = [
+            chat("project", minutesAgo: 30),
+            chat("matchingChild", minutesAgo: 10, startedBy: "project"),
+            chat("subChild", minutesAgo: 5, startedBy: "matchingChild"),
+            chat("sibling", minutesAgo: 2, startedBy: "project"),
+        ]
+
+        let filtered = SessionFamilies.filterKeepingDescendants(in: sessions) {
+            $0.title == "matchingChild"
+        }
+
+        XCTAssertEqual(filtered.map(\.title), ["matchingChild", "subChild"])
+    }
+
+    func testFilterKeepingDescendantsComposesTagAndSearchAndRetainsOpenClosedBranchState() {
+        let sessions = [
+            chat("closedParent", minutesAgo: 30),
+            chat("closedChild1", minutesAgo: 10, startedBy: "closedParent"),
+            chat("closedChild2", minutesAgo: 11, startedBy: "closedParent"),
+            chat("openParent", minutesAgo: 40),
+            chat("openChild1", minutesAgo: 1, startedBy: "openParent"),
+            chat("openChild2", minutesAgo: 2, startedBy: "openParent"),
+            chat("unrelated", minutesAgo: 5),
+        ]
+        let taggedParents: Set<String> = ["closedParent", "openParent"]
+
+        // Applying a tag that matches both parents keeps all of their children.
+        let afterTag = SessionFamilies.filterKeepingDescendants(in: sessions) {
+            taggedParents.contains($0.title)
+        }
+        XCTAssertEqual(
+            Set(afterTag.map(\.title)),
+            ["closedParent", "closedChild1", "closedChild2", "openParent", "openChild1", "openChild2"]
+        )
+
+        // Arranging with folds: true retains each parent branch's open/closed state.
+        let arranged = arrange(afterTag, closed: ["claude-cli:closedParent"])
+        XCTAssertEqual(arranged.visible.map(\.title), ["openParent", "openChild1", "openChild2", "closedParent"])
+        XCTAssertEqual(arranged.heads["claude-cli:closedParent"]?.isClosed, true)
+        XCTAssertEqual(arranged.heads["claude-cli:closedParent"]?.started, 2)
+        XCTAssertEqual(arranged.heads["claude-cli:closedParent"]?.putAway.map(\.title), ["closedChild1", "closedChild2"])
+        XCTAssertEqual(arranged.heads["claude-cli:openParent"]?.isClosed, false)
+
+        // A search within the tag filter matching a child under the closed parent finds that child directly.
+        let afterChildSearch = SessionFamilies.filterKeepingDescendants(in: afterTag) {
+            $0.title == "closedChild2"
+        }
+        let childArranged = arrange(afterChildSearch, closed: ["claude-cli:closedParent"])
+        XCTAssertEqual(childArranged.visible.map(\.title), ["closedChild2"])
     }
 }

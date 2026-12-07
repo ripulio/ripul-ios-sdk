@@ -94,7 +94,7 @@ private struct InspectorBoxModelView: View {
                 }
             }
         }
-        .alert("Edit \(editingProperty)", isPresented: $editing) {
+        .ripulAlert("Edit \(editingProperty)", isPresented: $editing) {
             TextField("CSS value", text: $draft)
                 .keyboardType(.numbersAndPunctuation)
                 .autocorrectionDisabled().textInputAutocapitalization(.never)

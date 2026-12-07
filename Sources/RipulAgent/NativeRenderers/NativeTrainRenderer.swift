@@ -4,10 +4,12 @@ import Foundation
 /// out the words (`chrome-extension/src/trainyard/chatTrains.ts`) and sends
 /// them as the embed's snapshot; this draws them.
 struct NativeTrainSnapshot: Equatable {
+  enum Kind: String { case train, batch }
   enum State: String { case waiting, running, done, failed }
   enum Invalid: Error { case invalid }
 
   let id: String
+  let kind: Kind
   let title: String
   let detail: String
   let state: State
@@ -17,14 +19,21 @@ struct NativeTrainSnapshot: Equatable {
   let elapsed: TimeInterval?
   let stepsDone: Int
   let stepsTotal: Int
-  /// Where a tap goes: the Mac whose yard it is, the project, and the train
-  /// (for a queued request, the train it waits behind). Absent on an older web build.
+  let itemsDone: Int
+  let itemsRunning: Int
+  let itemsTotal: Int
+  /// Where a tap goes: the Mac whose yard it is, and either the batch (`batchId`)
+  /// or the project + train (for a queued request, the train it waits behind).
   let machineId: String?
   let projectId: String?
   let trainId: String?
+  let batchId: String?
 
   /// What `ripulTrainRowOpened` carries, when the row can be opened.
   var openTarget: [String: String]? {
+    if let machineId, let batchId {
+      return ["machineId": machineId, "batchId": batchId]
+    }
     guard let machineId, let projectId, let trainId else { return nil }
     return ["machineId": machineId, "projectId": projectId, "trainId": trainId]
   }
@@ -40,21 +49,30 @@ struct NativeTrainSnapshot: Equatable {
       return string
     }
     func number(_ key: String) -> Double? {
-      guard let n = value[key] as? NSNumber, CFGetTypeID(n) != CFBooleanGetTypeID(), n.doubleValue.isFinite else { return nil }
-      return n.doubleValue
+      if let n = value[key] as? NSNumber, CFGetTypeID(n) != CFBooleanGetTypeID(), n.doubleValue.isFinite {
+        return n.doubleValue
+      }
+      if let d = value[key] as? Double, d.isFinite { return d }
+      if let i = value[key] as? Int { return Double(i) }
+      return nil
     }
     func id(_ key: String) -> String? {
       guard let string = value[key] as? String, !string.isEmpty, string.count <= 200 else { return nil }
       return string
     }
     guard let state = State(rawValue: try text("state", max: 20)) else { throw Invalid.invalid }
+    let kind = (value["kind"] as? String).flatMap(Kind.init(rawValue:)) ?? .train
     let total = min(max(Int(number("stepsTotal") ?? 0), 0), 12)
+    let itemsTotal = max(Int(number("itemsTotal") ?? 0), 0)
+    let itemsDone = min(max(Int(number("itemsDone") ?? 0), 0), itemsTotal)
+    let itemsRunning = min(max(Int(number("itemsRunning") ?? 0), 0), max(0, itemsTotal - itemsDone))
     // The detail can be whatever went wrong, at any length (a failure that
     // listed its files ran to 459 characters on 12 October 2026). It is cut,
     // not refused: a refused snapshot leaves the row to the web's copy.
     guard let detail = value["detail"] as? String, !detail.isEmpty else { throw Invalid.invalid }
     return NativeTrainSnapshot(
       id: try text("id", max: 100),
+      kind: kind,
       title: try text("title", max: 120),
       detail: detail.count <= maxDetail ? detail : String(detail.prefix(maxDetail - 1)) + "…",
       state: state,
@@ -62,7 +80,10 @@ struct NativeTrainSnapshot: Equatable {
       elapsed: number("elapsedMs").map { max(0, $0 / 1000) },
       stepsDone: min(max(Int(number("stepsDone") ?? 0), 0), total),
       stepsTotal: total,
-      machineId: id("machineId"), projectId: id("projectId"), trainId: id("trainId"))
+      itemsDone: itemsDone,
+      itemsRunning: itemsRunning,
+      itemsTotal: itemsTotal,
+      machineId: id("machineId"), projectId: id("projectId"), trainId: id("trainId"), batchId: id("batchId"))
   }
 
   /// `1:05`, or `1:02:07` past the hour: the same as the web row.
@@ -109,8 +130,10 @@ public extension Notification.Name {
       guard next != state.snapshot else { return }
       let old = state.snapshot
       state.snapshot = next
-      // The words can wrap onto another line, and the step bar comes and goes.
-      if old?.detail != next.detail || old?.isLive != next.isLive || old?.stepsTotal != next.stepsTotal {
+      let hadBar = (old?.isLive == true) && ((old?.stepsTotal ?? 0) > 0 || (old?.itemsTotal ?? 0) > 0)
+      let hasBar = next.isLive && (next.stepsTotal > 0 || next.itemsTotal > 0)
+      // The words can wrap onto another line, and the progress bar comes and goes.
+      if old?.detail != next.detail || hadBar != hasBar || old?.stepsTotal != next.stepsTotal {
         onSizeChange?()
       }
     }
@@ -132,17 +155,20 @@ public extension Notification.Name {
         } label: { row(train) }
           .buttonStyle(.plain)
           .disabled(train.openTarget == nil)
-          .accessibilityHint(train.openTarget == nil ? "" : "Shows the train")
+          .accessibilityHint(train.openTarget == nil ? "" : (train.kind == .batch ? "Shows the batch jobs" : "Shows the train"))
       }
     }
 
     private func row(_ train: NativeTrainSnapshot) -> some View {
         HStack(alignment: .center, spacing: 10) {
-          Image(systemName: symbol(train.state))
-            .font(.ripulIcon(size: 16, weight: .semibold))
-            .foregroundStyle(color(train.state))
-            .symbolEffect(.pulse, isActive: train.state == .running && !reduceMotion)
-            .frame(width: 22)
+          RenderServerPulsingSymbol(
+            systemName: symbol(train),
+            color: color(train.state),
+            animates: train.state == .running,
+            pointSize: 16,
+            canvasWidth: 22,
+            canvasHeight: 20
+          )
             .accessibilityHidden(true)
           VStack(alignment: .leading, spacing: 2) {
             Text(train.title)
@@ -156,7 +182,12 @@ public extension Notification.Name {
               .lineLimit(3)
               .fixedSize(horizontal: false, vertical: true)
               .accessibilityIdentifier("NativeTrain.detail")
-            if train.isLive, train.stepsTotal > 0 {
+            if train.isLive, train.kind == .batch, train.itemsTotal > 0 {
+              ProgressView(value: Double(train.itemsDone), total: Double(max(train.itemsTotal, 1)))
+                .tint(color(train.state))
+                .padding(.top, 3)
+                .accessibilityHidden(true)
+            } else if train.isLive, train.stepsTotal > 0 {
               HStack(spacing: 4) {
                 ForEach(0..<train.stepsTotal, id: \.self) { index in
                   Capsule()
@@ -201,9 +232,9 @@ public extension Notification.Name {
       }
     }
 
-    private func symbol(_ state: NativeTrainSnapshot.State) -> String {
-      switch state {
-      case .waiting, .running: "tram.fill"
+    private func symbol(_ train: NativeTrainSnapshot) -> String {
+      switch train.state {
+      case .waiting, .running: train.kind == .batch ? "square.stack.3d.up.fill" : "tram.fill"
       case .done: "checkmark.circle.fill"
       case .failed: "xmark.octagon.fill"
       }
@@ -230,4 +261,21 @@ public extension Notification.Name {
       }
     }
   }
+
+  #if DEBUG
+  @MainActor
+  public struct NativeTrainRowPreview: View {
+    private let state: NativeTrainState
+
+    public init(snapshot: [String: Any]) {
+      let s = NativeTrainState()
+      s.snapshot = try? NativeTrainSnapshot.decode(snapshot)
+      self.state = s
+    }
+
+    public var body: some View {
+      NativeTrainRow(state: state)
+    }
+  }
+  #endif
 #endif

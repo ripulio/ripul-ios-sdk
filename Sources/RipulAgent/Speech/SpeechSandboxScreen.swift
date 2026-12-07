@@ -45,7 +45,7 @@ public struct SpeechSandboxScreen: View {
                 if let voicesError {
                     Text(voicesError).foregroundStyle(.ripul(.danger))
                 } else {
-                    Picker("Voice", selection: $selectedVoiceId) {
+                    RipulPicker("Voice", selection: $selectedVoiceId) {
                         ForEach(voices) { voice in
                             Text(voice.displayLabel).tag(voice.id)
                         }

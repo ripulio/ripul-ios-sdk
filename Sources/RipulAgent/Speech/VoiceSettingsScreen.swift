@@ -59,7 +59,7 @@ public struct VoiceSettingsScreen: View {
             }
 
             Section {
-                Picker(selection: $ttsProvider) {
+                RipulPicker(selection: $ttsProvider) {
                     Text("Phonon (on-device)").tag("phonon")
                     Text("ElevenLabs").tag("elevenlabs")
                         .disabled(BundledAgentRuntime.isEnabled && !hasDeviceKey)
@@ -69,7 +69,7 @@ public struct VoiceSettingsScreen: View {
                 .uiKitIdentifier("VoiceSettingsScreen.ttsProvider")
 
                 if ttsProvider == "phonon" || (BundledAgentRuntime.isEnabled && !hasDeviceKey) {
-                    Picker(selection: $phononVoiceId) {
+                    RipulPicker(selection: $phononVoiceId) {
                         ForEach(PhononNativeSpeechProvider.builtInVoiceCatalog) { voice in
                             Text(voice.displayLabel).tag(voice.id)
                         }
@@ -102,7 +102,7 @@ public struct VoiceSettingsScreen: View {
             }
 
             Section {
-                Picker(selection: $chatDictationProvider) {
+                RipulPicker(selection: $chatDictationProvider) {
                     Text("Apple (on-device)").tag("apple")
                     Text("ElevenLabs").tag("elevenlabs")
                         .disabled(BundledAgentRuntime.isEnabled && !hasDeviceKey)
@@ -130,7 +130,7 @@ public struct VoiceSettingsScreen: View {
             .disabled(isManaged)
 
             Section {
-                Picker(selection: $voiceModeStyle) {
+                RipulPicker(selection: $voiceModeStyle) {
                     Text("Full screen").tag("fullscreen")
                     Text("Compact panel").tag("compact")
                 } label: {
@@ -145,7 +145,7 @@ public struct VoiceSettingsScreen: View {
             .disabled(isManaged)
 
             Section {
-                Picker("Send messages", selection: $voiceSendMode) {
+                RipulPicker("Send messages", selection: $voiceSendMode) {
                     Text("Detect pauses automatically").tag(VoiceSendMode.automatic.rawValue)
                     Text("Say \"Send command\"").tag(VoiceSendMode.sendCommand.rawValue)
                 }
@@ -204,7 +204,7 @@ public struct VoiceSettingsScreen: View {
             .disabled(isManaged)
 
             Section(themed: "Language") {
-                Picker(selection: $speechLanguage) {
+                RipulPicker(selection: $speechLanguage) {
                     Text("English").tag("en")
                     Text("German").tag("de")
                     Text("Dutch").tag("nl")
@@ -251,7 +251,7 @@ private struct ElevenLabsModelPicker: View {
     }
 
     var body: some View {
-        Picker(selection: $modelId) {
+        RipulPicker(selection: $modelId) {
             Text(defaultLabel).tag("")
             ForEach(ElevenLabsModelOption.all) { model in
                 Text(model.label).tag(model.id)

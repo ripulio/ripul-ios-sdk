@@ -48,6 +48,8 @@ public struct ExpandedChatTitleContent: View {
     }
 
     var metadata: [MetadataRow]
+    var costStore: NativeChatCostStore? = nil
+    var costChatId: String? = nil
     var shortcuts: [Shortcut]
     /// Opened by the lozenge's Shortcuts button: the shortcuts alone, with
     /// no metadata and no chat controls.
@@ -59,6 +61,8 @@ public struct ExpandedChatTitleContent: View {
 
     public init(
         metadata: [MetadataRow],
+        costStore: NativeChatCostStore? = nil,
+        costChatId: String? = nil,
         shortcuts: [Shortcut] = [],
         shortcutsOnly: Bool = false,
         onOpenShortcut: @escaping (URL) -> Void = { _ in },
@@ -67,6 +71,8 @@ public struct ExpandedChatTitleContent: View {
         onScrollToBottom: @escaping () -> Void
     ) {
         self.metadata = metadata
+        self.costStore = costStore
+        self.costChatId = costChatId
         self.shortcuts = shortcuts
         self.shortcutsOnly = shortcutsOnly
         self.onOpenShortcut = onOpenShortcut
@@ -77,7 +83,7 @@ public struct ExpandedChatTitleContent: View {
 
     public var body: some View {
         VStack(alignment: .leading, spacing: 8) {
-            if !shortcutsOnly && !metadata.isEmpty {
+            if !shortcutsOnly && (!metadata.isEmpty || costStore != nil) {
                 metadataBlock
             }
             if !shortcuts.isEmpty {
@@ -108,6 +114,9 @@ public struct ExpandedChatTitleContent: View {
                         .lineLimit(1)
                 }
                 .uiKitIdentifier("ExpandedChatTitleContent.metadataRow.\(row.icon)")
+            }
+            if let costStore {
+                ChatCostExpandedRow(store: costStore, chatId: costChatId)
             }
         }
     }

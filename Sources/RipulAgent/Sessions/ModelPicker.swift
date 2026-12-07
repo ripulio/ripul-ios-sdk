@@ -32,6 +32,8 @@ public struct ModelPickerEffort {
     public let current: String?
     /// Levels to offer, from the model when it reported them.
     public let levels: [String]
+    /// True when the model explicitly reported `[]` (fixed, non-adjustable effort).
+    public let isFixed: Bool
     /// The level this model uses when none is chosen, for labelling "Default".
     public let defaultLevel: String?
     public let onChange: (String?) -> Void
@@ -40,10 +42,17 @@ public struct ModelPickerEffort {
     /// is a per-model fact, even though the chosen level is a global override.
     public init(current: String?, model: ModelInfo? = nil, onChange: @escaping (String?) -> Void) {
         self.current = current
-        if let supported = model?.cliSupportedEfforts, !supported.isEmpty {
-            self.levels = supported
+        if let supported = model?.cliSupportedEfforts {
+            if supported.isEmpty {
+                self.levels = []
+                self.isFixed = true
+            } else {
+                self.levels = supported
+                self.isFixed = false
+            }
         } else {
             self.levels = Self.fallbackLevels
+            self.isFixed = false
         }
         self.defaultLevel = model?.cliDefaultEffort
         self.onChange = onChange
@@ -129,6 +138,10 @@ public struct ModelPickerSections: View {
     /// *curating* — a row tap toggles that model's pin instead, so the rows
     /// never look tappable while doing nothing.
     let onPick: ((ModelInfo?) -> Void)?
+    /// Only the Pinned section, until the host says the rest may be built: the New Chat sheet
+    /// builds the other sections once it has finished sliding up (`NewChatSheet.defersModels`).
+    /// A search shows every match whatever this says.
+    let pinnedOnly: Bool
 
     /// Local mirror of the persisted pin order. The cache is the source of
     /// truth; this exists so a pin toggle repaints the open list immediately
@@ -154,8 +167,10 @@ public struct ModelPickerSections: View {
         onDelete: ((ModelInfo) -> Void)? = nil,
         onPersonalise: ((ModelInfo) -> Void)? = nil,
         onDeletePersonal: ((ModelInfo) -> Void)? = nil,
-        onPick: ((ModelInfo?) -> Void)? = nil
+        onPick: ((ModelInfo?) -> Void)? = nil,
+        pinnedOnly: Bool = false
     ) {
+        self.pinnedOnly = pinnedOnly
         self.models = models
         self.pinCatalog = pinCatalog ?? models
         self.cache = cache
@@ -207,8 +222,16 @@ public struct ModelPickerSections: View {
     /// skipped, not dropped — the catalog may still be loading, and a pin must
     /// not evaporate because of it. `movePinned` writes the unresolved ones back.
     private var pinnedModels: [ModelInfo] {
+        pinned(in: offered)
+    }
+
+    /// Looked up by id once: `offered` is a computed filter of every model, and finding each
+    /// pin in it ran the filter, copying every `ModelInfo`, once per pin (the New Chat sheet's
+    /// first build, about 100 ms of the 400 on the 15 Pro Max, 17 November 2026).
+    private func pinned(in offered: [ModelInfo]) -> [ModelInfo] {
         guard cache != nil else { return [] }
-        return pinnedIds.compactMap { id in offered.first { $0.id == id } }
+        let byId = Dictionary(offered.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
+        return pinnedIds.compactMap { byId[$0] }
     }
 
     /// Everything not in the Pinned section. Pinned models are lifted out rather
@@ -224,7 +247,14 @@ public struct ModelPickerSections: View {
     /// them (the New Chat sheet does exactly that). `ModelPickerList`
     /// is the same thing with the `List` supplied.
     public var body: some View {
-        Group {
+        // Each list computed once per body; each was a filter of every model, run again
+        // wherever it was read.
+        let offered = self.offered
+        let matches = searching ? self.matches : offered
+        let pinnedModels = pinned(in: offered)
+        let pinnedSet = Set(pinnedIds)
+        let unpinned = pinnedOnly && !searching ? [] : matches.filter { !pinnedSet.contains($0.id) }
+        return Group {
             if offered.isEmpty {
                 Section { statusRow }.ripulThemedListRows()
             } else {
@@ -416,27 +446,38 @@ public struct ModelPickerSections: View {
         .uiKitIdentifier("\(identifierPrefix).defaultModelRow")
     }
 
+    @ViewBuilder
     private func effortRow(_ effort: ModelPickerEffort) -> some View {
-        Menu { MenuIcons {
-            Button(effort.defaultLevel.map { "Default (\(ModelPickerEffort.label($0)))" } ?? "Default") {
-                effort.onChange(nil)
-            }
-            ForEach(effort.levels, id: \.self) { level in
-                Button(ModelPickerEffort.label(level)) { effort.onChange(level) }
-            }
-        }} label: {
+        if effort.levels.isEmpty {
             HStack {
                 Text("Effort").foregroundStyle(.ripul(.text))
                 Spacer()
-                Text(effort.current.map(ModelPickerEffort.label) ?? "Default")
-                    .foregroundStyle(.ripul(.textSecondary))
-                Image(systemName: "chevron.up.chevron.down")
-                    .font(.ripulIcon(.caption2))
+                Text("Fixed")
                     .foregroundStyle(.ripul(.textSecondary))
             }
-            .contentShape(Rectangle())
+            .uiKitIdentifier("\(identifierPrefix).effortFixed")
+        } else {
+            RipulMenu { MenuIcons {
+                Button(effort.defaultLevel.map { "Default (\(ModelPickerEffort.label($0)))" } ?? "Default") {
+                    effort.onChange(nil)
+                }
+                ForEach(effort.levels, id: \.self) { level in
+                    Button(ModelPickerEffort.label(level)) { effort.onChange(level) }
+                }
+            }} label: {
+                HStack {
+                    Text("Effort").foregroundStyle(.ripul(.text))
+                    Spacer()
+                    Text(effort.current.map(ModelPickerEffort.label) ?? "Default")
+                        .foregroundStyle(.ripul(.textSecondary))
+                    Image(systemName: "chevron.up.chevron.down")
+                        .font(.ripulIcon(.caption2))
+                        .foregroundStyle(.ripul(.textSecondary))
+                }
+                .contentShape(Rectangle())
+            }
+            .uiKitIdentifier("\(identifierPrefix).effortMenu")
         }
-        .uiKitIdentifier("\(identifierPrefix).effortMenu")
     }
 
     @ViewBuilder
@@ -588,6 +629,7 @@ public struct ModelPickerSections: View {
     /// true for every CLI row regardless of which account backs it.
     private func billingLabel(for target: QuickLaunchTarget) -> String {
         if target.model.isSubscription { return "Your Claude subscription" }
+        if target.model.id.hasPrefix("claude-cli-raw-openrouter-") { return "Your OpenRouter key" }
         guard let key = target.providerKey else { return "Ripul platform credits" }
         if key == ProviderConstants.shellProviderKey { return "No model, nothing spent" }
         return "Your \(ProviderConstants.legacyLabel(for: key)) sign-in"
@@ -600,8 +642,9 @@ public struct ModelPickerSections: View {
         var parts = [billingLabel(for: target)]
         // Concrete price makes the billing split legible: the pair of rows that
         // render the same glyph differ as "$10/$50 per MTok" vs nothing (a CLI
-        // row's 0/0 means the sign-in's allowance carries it, so no price line).
-        if !target.isCli, let price = priceLabel(for: target.model) {
+        // row's 0/0 means the sign-in's allowance carries it, so no price line;
+        // OpenRouter CLI rows carry per-MTok pricing for the user's own key).
+        if (!target.isCli || target.model.id.hasPrefix("claude-cli-raw-openrouter-")), let price = priceLabel(for: target.model) {
             parts.append(price)
         }
         if let effort = target.model.cliEffort, !effort.isEmpty {
@@ -774,9 +817,6 @@ public struct ModelPickerList: View {
                 onPick: onPick
             )
         }.ripulThemedList()
-        #if os(iOS)
-        .listStyle(.insetGrouped)
-        #endif
     }
 }
 

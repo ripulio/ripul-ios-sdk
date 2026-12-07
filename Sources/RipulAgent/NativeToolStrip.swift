@@ -166,13 +166,19 @@ public final class NativeToolStripStore: ObservableObject {
 struct NativeToolStrip: View {
     @ObservedObject var store: NativeToolStripStore
     let onEvent: ([String: Any]) -> Void
+    @Environment(\.nativeChatRowPresence) private var presence
 
     var body: some View {
+        let _ = ScrollChromeCounts.noteBody("ToolStrip")
         VStack(spacing: 0) {
             if !store.usesDOMAnchor { NativeToolStripContent(store: store) }
         }
         .onAppear { store.present(send: onEvent) }
         .onDisappear { store.hide() }
+        // A chat row hidden far from the screen, where `onDisappear` does not run.
+        .onChange(of: presence?.isShown ?? true) { _, shown in
+            if shown { store.present(send: onEvent) } else { store.hide() }
+        }
     }
 }
 
@@ -181,79 +187,124 @@ struct NativeToolStripContent: View {
     var onButtonFrames: (([String: CGRect]) -> Void)? = nil
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var pressRegions = ToolPressRegions()
+    /// `NativeChatPerformance.toolStripFramesByGeometryChange`, read when the strip is made.
+    private let framesByGeometryChange = NativeChatPerformance.isEnabled(.toolStripFramesByGeometryChange)
 
     var body: some View {
         let _ = MainThreadSampler.count("ToolStrip.body")
+        let needsButtonFrames = onButtonFrames != nil || (store.display?.tools.contains { $0.defaultAction != nil } ?? false)
         Group {
             if let snapshot = store.display {
-                ScrollViewReader { proxy in
-                    ScrollView(.horizontal) {
-                        HStack(spacing: 8) {
-                            if store.collapsed {
-                                Button(action: store.expand) {
-                                    Label("\(snapshot.tools.reduce(0) { $0 + $1.count }) tool calls", systemImage: "chevron.right")
-                                        .foregroundStyle(.ripul(.accent))
-                                }
-                                .accessibilityHint("Show individual tools")
-                                .accessibilityIdentifier("NativeToolStrip.summary")
-                                .modifier(ToolStripButtonStyle())
-                                .background(buttonFrame("summary"))
-                            } else {
-                                ForEach(snapshot.tools) { tool in
-                                    ToolDefaultActionButton(action: { store.select(tool.id, fromTouch: true) },
-                                        defaultAction: tool.defaultAction.map { action in { store.performDefault(tool.id, actionId: action.id) } },
-                                        defaultActionTitle: tool.defaultAction?.title) {
-                                        HStack(spacing: 6) {
-                                            if let status = tool.status { ToolTaskStatus(status: status) }
-                                            Image(systemName: tool.symbol ?? ToolIconMap.symbol(for: tool.rendererName ?? "tool"))
-                                                .foregroundStyle(.ripul(.textSecondary))
-                                            Text(tool.label).ripulText().lineLimit(1).frame(maxWidth: tool.status == nil ? nil : 240)
-                                            if tool.count > 1 {
-                                                Text("\(tool.count)").ripulText()
-                                                    .font(.ripul(.caption2, weight: .semibold))
-                                                    .monospacedDigit()
-                                                    .padding(.horizontal, 5).padding(.vertical, 2)
-                                                    .background(.ripul(.textQuaternary), in: Capsule())
-                                            }
-                                        }
-                                    }
-                                    .accessibilityLabel("\(tool.label)\(tool.status.map { ", " + ToolTaskStatus.title($0) } ?? ""), \(tool.count) \(tool.count == 1 ? "call" : "calls")")
-                                    .accessibilityHint(tool.defaultAction.map { "Open tool details. Touch and hold to \($0.title)." } ?? "Open tool details")
-                                    .accessibilityIdentifier("NativeToolStrip.tool.\(tool.id)")
-                                    .accessibilityAction { store.select(tool.id) }
-                                    .modifier(ToolStripButtonStyle())
-                                    .background(buttonFrame(tool.id))
-                                    .id(tool.id)
-                                    .transition(reduceMotion ? .identity : .move(edge: .leading).combined(with: .opacity))
-                                }
+                if store.collapsed {
+                    HStack(spacing: 0) {
+                        summaryButton(for: snapshot)
+                            .background {
+                                if onButtonFrames != nil { buttonFrame("summary") }
                             }
+                        Spacer(minLength: 0)
+                    }
+                    .padding(.horizontal, 2)
+                    .frame(height: 44)
+                    .accessibilityIdentifier("NativeToolStrip")
+                } else if snapshot.tools.count == 1, onButtonFrames == nil, snapshot.tools[0].label.count <= 24 {
+                    HStack(spacing: 0) {
+                        toolButton(snapshot.tools[0], needsButtonFrames: needsButtonFrames)
+                        Spacer(minLength: 0)
+                    }
+                    .padding(.horizontal, 2)
+                    .frame(height: 44)
+                    .accessibilityIdentifier("NativeToolStrip")
+                } else {
+                    ScrollViewReader { proxy in
+                        ScrollView(.horizontal) {
+                            ToolStripGlassGroup { HStack(spacing: 8) {
+                                ForEach(snapshot.tools) { tool in
+                                    toolButton(tool, needsButtonFrames: needsButtonFrames)
+                                        .id(tool.id)
+                                        .transition(reduceMotion ? .identity : .move(edge: .leading).combined(with: .opacity))
+                                }
+                            } }
+                            .padding(.horizontal, 2)
+                            .frame(height: 44)
+                            .animation((reduceMotion || !store.isPresented) ? nil : .smooth(duration: 0.3), value: snapshot.tools.map(\.id))
                         }
-                        .padding(.horizontal, 2)
-                        .frame(height: 44)
-                        .animation(reduceMotion ? nil : .smooth(duration: 0.3), value: snapshot.tools.map(\.id))
-                        .animation(reduceMotion ? nil : .easeInOut(duration: 0.18), value: store.collapsed)
+                        .scrollIndicators(.hidden)
+                        // New row identities reset horizontal position. Updates in
+                        // the same row leave an intentionally scrolled strip alone.
+                        .id(snapshot.scope)
+                        .onChange(of: store.collapsed) { _, collapsed in
+                            if !collapsed, let first = snapshot.tools.first { proxy.scrollTo(first.id, anchor: .leading) }
+                        }
                     }
-                    .scrollIndicators(.hidden)
-                    // New row identities reset horizontal position. Updates in
-                    // the same row leave an intentionally scrolled strip alone.
-                    .id(snapshot.scope)
-                    .onChange(of: store.collapsed) { _, collapsed in
-                        if !collapsed, let first = snapshot.tools.first { proxy.scrollTo(first.id, anchor: .leading) }
-                    }
+                    .frame(height: 44)
+                    .accessibilityIdentifier("NativeToolStrip")
                 }
-                .frame(height: 44)
-                .accessibilityIdentifier("NativeToolStrip")
             }
         }
-        .coordinateSpace(name: "NativeToolStrip.bounds")
-        .background(ToolStripLongPressReceiver(store: store, regions: pressRegions))
-        .onPreferenceChange(ToolStripButtonFrames.self) { pressRegions.frames = $0; onButtonFrames?($0) }
+        .animation((reduceMotion || !store.isPresented) ? nil : .easeInOut(duration: 0.18), value: store.collapsed)
+        .modifier(ToolStripFrameTrackingModifier(
+            active: needsButtonFrames && (!store.collapsed || onButtonFrames != nil),
+            store: store,
+            pressRegions: pressRegions,
+            onButtonFrames: onButtonFrames
+        ))
+    }
+
+    @ViewBuilder private func toolButton(_ tool: NativeToolStripItem, needsButtonFrames: Bool) -> some View {
+        ToolDefaultActionButton(action: { store.select(tool.id, fromTouch: true) },
+            defaultAction: tool.defaultAction.map { action in { store.performDefault(tool.id, actionId: action.id) } },
+            defaultActionTitle: tool.defaultAction?.title) {
+            HStack(spacing: 6) {
+                if let status = tool.status { ToolTaskStatus(status: status) }
+                Image(systemName: tool.symbol ?? ToolIconMap.symbol(for: tool.rendererName ?? "tool"))
+                    .foregroundStyle(.ripul(.textSecondary))
+                Text(tool.label).ripulText().lineLimit(1).frame(maxWidth: tool.status == nil ? nil : 240)
+                if tool.count > 1 {
+                    Text("\(tool.count)").ripulText()
+                        .font(.ripul(.caption2, weight: .semibold))
+                        .monospacedDigit()
+                        .padding(.horizontal, 5).padding(.vertical, 2)
+                        .background(.ripul(.textQuaternary), in: Capsule())
+                }
+            }
+        }
+        .accessibilityLabel("\(tool.label)\(tool.status.map { ", " + ToolTaskStatus.title($0) } ?? ""), \(tool.count) \(tool.count == 1 ? "call" : "calls")")
+        .accessibilityHint(tool.defaultAction.map { "Open tool details. Touch and hold to \($0.title)." } ?? "Open tool details")
+        .accessibilityIdentifier("NativeToolStrip.tool.\(tool.id)")
+        .accessibilityAction { store.select(tool.id) }
+        .modifier(ToolStripButtonStyle())
+        .background {
+            if needsButtonFrames { buttonFrame(tool.id) }
+        }
+    }
+
+    @ViewBuilder private func summaryButton(for snapshot: NativeToolStripSnapshot) -> some View {
+        Button(action: store.expand) {
+            Label("\(snapshot.tools.reduce(0) { $0 + $1.count }) tool calls", systemImage: "chevron.right")
+                .foregroundStyle(.ripul(.accent))
+        }
+        .accessibilityHint("Show individual tools")
+        .accessibilityIdentifier("NativeToolStrip.summary")
+        .modifier(ToolStripButtonStyle())
     }
 
     @ViewBuilder private func buttonFrame(_ id: String) -> some View {
-        GeometryReader { geometry in
-            Color.clear.preference(key: ToolStripButtonFrames.self,
-                value: [id: geometry.frame(in: .named("NativeToolStrip.bounds"))])
+        if framesByGeometryChange {
+            Color.clear
+                .onGeometryChange(for: CGRect.self) { $0.frame(in: .named("NativeToolStrip.bounds")) } action: { frame in
+                    guard pressRegions.frames[id] != frame else { return }
+                    pressRegions.frames[id] = frame
+                    onButtonFrames?(pressRegions.frames)
+                }
+                .onDisappear {
+                    pressRegions.frames[id] = nil
+                    onButtonFrames?(pressRegions.frames)
+                }
+        } else {
+            GeometryReader { geometry in
+                Color.clear.preference(key: ToolStripButtonFrames.self,
+                    value: [id: geometry.frame(in: .named("NativeToolStrip.bounds"))])
+            }
         }
     }
 }
@@ -284,6 +335,26 @@ private struct ToolDefaultActionButton<Label: View>: View {
                 if let defaultAction, let defaultActionTitle { Button(defaultActionTitle, action: defaultAction) }
             }
         #endif
+    }
+}
+
+/// Attaches the coordinate space, long-press recognizer, and preference listener only
+/// when a tool strip has a default long-press action or an external frame callback.
+private struct ToolStripFrameTrackingModifier: ViewModifier {
+    let active: Bool
+    let store: NativeToolStripStore
+    let pressRegions: ToolPressRegions
+    let onButtonFrames: (([String: CGRect]) -> Void)?
+
+    func body(content: Content) -> some View {
+        if active {
+            content
+                .coordinateSpace(name: "NativeToolStrip.bounds")
+                .background(ToolStripLongPressReceiver(store: store, regions: pressRegions))
+                .onPreferenceChange(ToolStripButtonFrames.self) { pressRegions.frames = $0; onButtonFrames?($0) }
+        } else {
+            content
+        }
     }
 }
 
@@ -376,9 +447,27 @@ private struct ToolStripButtonFrames: PreferenceKey {
     }
 }
 
+/// The strip's glass buttons as one group while `NativeChatPerformance.toolStripGlassGroup` is
+/// on: spacing 0, so each keeps its own capsule and stays pressable as before. Off, each button
+/// is drawn on its own.
+private struct ToolStripGlassGroup<Content: View>: View {
+    @ViewBuilder let content: Content
+
+    var body: some View {
+        if #available(iOS 26.0, macOS 26.0, *), NativeChatPerformance.isEnabled(.toolStripGlassGroup),
+           NativeChatPerformance.isEnabled(.glassToolButtons) {
+            GlassEffectContainer(spacing: 0) { content }
+        } else {
+            content
+        }
+    }
+}
+
 private struct ToolStripButtonStyle: ViewModifier {
     func body(content: Content) -> some View {
-        if #available(iOS 26.0, macOS 26.0, *) {
+        // Settings > Debug > Native Chat Performance > Glass tool buttons: off for an A/B of
+        // what the glass costs the GPU while a chat full of tool calls scrolls.
+        if #available(iOS 26.0, macOS 26.0, *), NativeChatPerformance.isEnabled(.glassToolButtons) {
             #if targetEnvironment(macCatalyst)
             // Catalyst's built-in glass button fills with the window accent, even
             // with Glass.tint(.clear). Draw genuine neutral glass around the label
@@ -403,7 +492,7 @@ private struct ToolStripNeutralGlassStyle: ButtonStyle {
             .foregroundStyle(.ripul(.text))
             .padding(.horizontal, 12)
             .padding(.vertical, 7)
-            .glassEffect(.regular.interactive(), in: .capsule)
+            .ripulGlassEffect(.regular.interactive(), in: .capsule, site: "toolstrip")
             .scaleEffect(configuration.isPressed ? 0.98 : 1)
             // The material stays compact; the whole original row remains tappable.
             .frame(minHeight: 44)

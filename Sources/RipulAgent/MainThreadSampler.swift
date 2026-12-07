@@ -72,10 +72,19 @@ public final class MainThreadSampler: @unchecked Sendable {
     /// its length and what filled it; a `sample` of the process gives totals
     /// with no order.
     private var alwaysArmed = ProcessInfo.processInfo.arguments.contains("-perfStallStacks")
+    /// How long the main thread stays awake before an armed sampler names it.
+    /// 30 ms by default; `ripul://perf?stallStacks=16` names a fling's single late
+    /// frames too, which run 20-30 ms on a 120 Hz phone (12 November 2026).
+    private var armedThresholdMs: Double = 30
 
     /// The same switch while the app runs, for a phone, which takes no launch
-    /// arguments: the debug link `ripul://perf?stallStacks=on`.
-    public static func setStallStacks(_ on: Bool) { shared.alwaysArmed = on }
+    /// arguments: the debug link `ripul://perf?stallStacks=on`, or `=<ms>` for a
+    /// lower threshold than 30 ms.
+    public static func setStallStacks(_ on: Bool, thresholdMs: Double? = nil) {
+        guard !DebugProbes.off else { return }
+        shared.armedThresholdMs = max(8, thresholdMs ?? 30)
+        shared.alwaysArmed = on
+    }
 
     /// The stall tripwire (Peter, 5 November 2026: the main thread draws the
     /// screen and does nothing heavy, docs/main-thread.md). Always on in Debug
@@ -87,19 +96,21 @@ public final class MainThreadSampler: @unchecked Sendable {
     static let tripwireMs: Double = 50
 
     /// While a slide is measured: capture stacks for main-thread stalls.
-    public static func arm() { shared.armed = true }
-    public static func disarm() { shared.armed = false }
+    public static func arm() { if !DebugProbes.off { shared.armed = true } }
+    public static func disarm() { if !DebugProbes.off { shared.armed = false } }
 
     /// Count an event for the next `[PERFMIN]` line (main thread).
-    public static func count(_ name: String) {
-        guard Thread.isMainThread, shared.started else { return }
-        shared.counts[name, default: 0] += 1
+    public static func count(_ name: @autoclosure () -> String) {
+        guard !DebugProbes.off, Thread.isMainThread, shared.started else { return }
+        shared.counts[name(), default: 0] += 1
     }
 
     /// Record a measured duration under `timed:` in the next `[PERFMIN]` line
     /// (main thread), as `time(_:_:)` does for a closure.
-    public static func record(_ name: String, ms: Double) {
-        guard Thread.isMainThread, shared.started else { return }
+    public static func record(_ name: @autoclosure () -> String, ms: @autoclosure () -> Double) {
+        guard !DebugProbes.off, Thread.isMainThread, shared.started else { return }
+        let name = name()
+        let ms = ms()
         var timing = shared.timings[name] ?? (runs: 0, totalMs: 0, maxMs: 0)
         timing.runs += 1
         timing.totalMs += ms
@@ -112,8 +123,9 @@ public final class MainThreadSampler: @unchecked Sendable {
     /// session list's arrangement takes on a busy device, not only how often
     /// it runs (docs/main-thread.md).
     @discardableResult
-    public static func time<T>(_ name: String, _ work: () throws -> T) rethrows -> T {
-        guard Thread.isMainThread, shared.started else { return try work() }
+    public static func time<T>(_ name: @autoclosure () -> String, _ work: () throws -> T) rethrows -> T {
+        guard !DebugProbes.off, Thread.isMainThread, shared.started else { return try work() }
+        let name = name()
         let started = CACurrentMediaTime()
         defer {
             let ms = (CACurrentMediaTime() - started) * 1000
@@ -127,7 +139,10 @@ public final class MainThreadSampler: @unchecked Sendable {
     }
 
     @MainActor private func startOnMain() {
-        guard !started else { return }
+        startThermalLog()
+        // A baseline measured without the probes (`DebugProbes`): no suspensions of the
+        // main thread, no run loop observer, no per-minute report.
+        guard !started, !DebugProbes.off else { return }
         started = true
         mainPort = mach_thread_self()
         let main = pthread_self()  // startOnMain runs on the main thread
@@ -154,17 +169,17 @@ public final class MainThreadSampler: @unchecked Sendable {
         thread.qualityOfService = .userInteractive
         thread.start()
 
-        // The moment the phone's thermal state changes, with the time, kept
-        // where a page restart or a relaunch does not lose it (PerfJournal).
-        PerfJournal.append("[THERMAL] launched, state \(Self.thermalName(ProcessInfo.processInfo.thermalState))")
-        NotificationCenter.default.addObserver(forName: ProcessInfo.thermalStateDidChangeNotification, object: nil, queue: nil) { _ in
-            PerfJournal.append("[THERMAL] now \(Self.thermalName(ProcessInfo.processInfo.thermalState))")
-        }
-
         // Name what writes UserDefaults: every write re-evaluates @AppStorage
-        // views and costs cfprefsd traffic. Diff snapshots per notification.
-        NotificationCenter.default.addObserver(forName: UserDefaults.didChangeNotification, object: nil, queue: .main) { [unowned self] note in
-            MainActor.assumeIsolated { self.noteDefaultsChange(note.object as? UserDefaults) }
+        // views and costs cfprefsd traffic. Diff snapshots per notification, on a
+        // queue of their own: on the main thread, the instrument copied and compared
+        // the whole domain for every write in the app, twenty to thirty a minute
+        // while agents work, whatever the frame (15 November 2026).
+        NotificationCenter.default.addObserver(forName: UserDefaults.didChangeNotification, object: nil, queue: nil) { [unowned self] note in
+            nonisolated(unsafe) let defaults = note.object as? UserDefaults
+            self.defaultsQueue.async { self.noteDefaultsChange(defaults) }
+            // A measured scroll's late frame says a write's observers ran in it
+            // (`@AppStorage` views redraw on any write to a key never set).
+            DispatchQueue.main.async { ChatSlideProbe.mark("defaults written") }
         }
 
         // Every 20 s under a frame-budget test, whose runs last about a minute,
@@ -181,13 +196,14 @@ public final class MainThreadSampler: @unchecked Sendable {
     private func samplerLoop() {
         var lastProfileSample = CACurrentMediaTime()
         while true {
-            usleep(4_000)
+            // Twice as often while armed below 30 ms, so a 20-30 ms block gets samples.
+            usleep(alwaysArmed && armedThresholdMs < 30 ? 2_000 : 4_000)
             let now = CACurrentMediaTime()
             let since = awakeSince.pointee
             let awakeMs = since > 0 ? (now - since) * 1000 : 0
 
             let watching = armed || alwaysArmed
-            if awakeMs > (watching ? 30 : Self.tripwireMs) {
+            if awakeMs > (watching ? (alwaysArmed ? armedThresholdMs : 30) : Self.tripwireMs) {
                 if stallStartedAt != since { flushStall(); stallStartedAt = since }
                 stallLastSeenAt = now
                 if stallSamples.count < (alwaysArmed ? 200 : 60), let stack = captureMain() { stallSamples.append(stack) }
@@ -265,28 +281,40 @@ public final class MainThreadSampler: @unchecked Sendable {
         let ms = alwaysArmed ? measured : Double(stallSamples.count) * 4 + 30
         // Always on, a block holds several pieces of work in turn: show the smaller shares too.
         let summary = Self.summarize(stallSamples, top: alwaysArmed ? 18 : 10, minShare: alwaysArmed ? 0.15 : 0.4)
-        let line = String(format: "[STALLSTACK] ~%.0fms samples=%d | %@", ms, stallSamples.count, summary)
+        // As `[STALL]` does: the system's frames name no view, ours at any share do.
+        let ours = Self.summarize(stallSamples, top: 6, minShare: 0.05, ownCodeOnly: true)
+        let line = String(format: "[STALLSTACK] ~%.0fms samples=%d | %@%@", ms, stallSamples.count, summary,
+                          ours == "-" ? "" : " | ours: \(ours)")
         DispatchQueue.main.async { NSLog("%@", line) }
     }
 
-    // MARK: Defaults writers (main)
+    // MARK: Defaults writers (`defaultsQueue`)
 
+    private let defaultsQueue = DispatchQueue(label: "io.ripul.mainSampler.defaults", qos: .utility)
+    /// `defaultsQueue` only.
     private var defaultsSnapshots: [ObjectIdentifier: [String: Any]] = [:]
+    /// Under `defaultsLock`: counted on `defaultsQueue`, taken by the minute report on main.
     private var defaultsWrites: [String: Int] = [:]
+    private let defaultsLock = NSLock()
 
-    @MainActor private func noteDefaultsChange(_ defaults: UserDefaults?) {
+    private func noteDefaultsChange(_ defaults: UserDefaults?) {
         guard let defaults else { return }
         let id = ObjectIdentifier(defaults)
         let now = defaults.dictionaryRepresentation()
+        var changed: [String] = []
         if let before = defaultsSnapshots[id] {
             for (key, value) in now where !(before[key].map { ($0 as AnyObject).isEqual(value) } ?? false) {
-                defaultsWrites[key, default: 0] += 1
+                changed.append(key)
             }
-            for key in before.keys where now[key] == nil { defaultsWrites[key, default: 0] += 1 }
+            for key in before.keys where now[key] == nil { changed.append(key) }
         } else {
-            defaultsWrites["(first-snapshot)", default: 0] += 1
+            changed.append("(first-snapshot)")
         }
         defaultsSnapshots[id] = now
+        guard !changed.isEmpty else { return }
+        defaultsLock.lock()
+        for key in changed { defaultsWrites[key, default: 0] += 1 }
+        defaultsLock.unlock()
     }
 
     // MARK: Minute report (main)
@@ -302,8 +330,11 @@ public final class MainThreadSampler: @unchecked Sendable {
         busyMs = 0
         let snapshot = counts.sorted { $0.value > $1.value }.map { "\($0.key)=\($0.value)" }.joined(separator: " ")
         counts = [:]
-        let writes = defaultsWrites.sorted { $0.value > $1.value }.prefix(8).map { "\($0.key)x\($0.value)" }.joined(separator: " ")
+        defaultsLock.lock()
+        let written = defaultsWrites
         defaultsWrites = [:]
+        defaultsLock.unlock()
+        let writes = written.sorted { $0.value > $1.value }.prefix(8).map { "\($0.key)x\($0.value)" }.joined(separator: " ")
         let timed = timings.sorted { $0.value.totalMs > $1.value.totalMs }
             .map { String(format: "%@=%dx %.0fms max %.0fms", $0.key, $0.value.runs, $0.value.totalMs, $0.value.maxMs) }
             .joined(separator: " ")
@@ -327,6 +358,21 @@ public final class MainThreadSampler: @unchecked Sendable {
             let hot = Self.summarize(samples, top: 12, minShare: 0.03)
             NSLog("%@", "\(header) | main: \(hot)")
             PerfJournal.append("\(header) | main: \(hot)")
+        }
+    }
+
+    private var thermalLogStarted = false
+
+    /// The moment the phone's thermal state changes, with the time, kept where a page
+    /// restart or a relaunch does not lose it (PerfJournal). On with the probes off too
+    /// (`DebugProbes`): it costs nothing between changes, and a measured run needs it to
+    /// tell a hot phone from a render server that is merely slow (Codex, 15 November 2026).
+    @MainActor private func startThermalLog() {
+        guard !thermalLogStarted else { return }
+        thermalLogStarted = true
+        PerfJournal.append("[THERMAL] launched, state \(Self.thermalName(ProcessInfo.processInfo.thermalState))\(DebugProbes.off ? " (probes off)" : "")")
+        NotificationCenter.default.addObserver(forName: ProcessInfo.thermalStateDidChangeNotification, object: nil, queue: nil) { _ in
+            PerfJournal.append("[THERMAL] now \(Self.thermalName(ProcessInfo.processInfo.thermalState))")
         }
     }
 
@@ -372,7 +418,14 @@ public final class MainThreadSampler: @unchecked Sendable {
                 free(out)
             }
             sym = sym.replacingOccurrences(of: "RipulAgent.", with: "").replacingOccurrences(of: "Ripul.", with: "")
-            name = "\(image)`\(sym.prefix(110))"
+            if sym == "<redacted>" || sym == "?", let base = info.dli_fbase {
+                // On a phone the system's own functions are unnamed: the offset in the
+                // library, which `atos` turns into a name against the OS build's symbols
+                // (a UIKit stall at the end of real scrolls, 12 November 2026, had only this).
+                name = "\(image)+0x\(String(address - UInt(bitPattern: base), radix: 16))"
+            } else {
+                name = "\(image)`\(sym.prefix(110))"
+            }
         }
         symbolCache[address] = name
         return name
@@ -415,10 +468,10 @@ public enum MainThreadSampler {
     public static func start() {}
     public static func arm() {}
     public static func disarm() {}
-    public static func setStallStacks(_ on: Bool) {}
-    public static func count(_ name: String) {}
-    public static func record(_ name: String, ms: Double) {}
+    public static func setStallStacks(_ on: Bool, thresholdMs: Double? = nil) {}
+    public static func count(_ name: @autoclosure () -> String) {}
+    public static func record(_ name: @autoclosure () -> String, ms: @autoclosure () -> Double) {}
     @discardableResult
-    public static func time<T>(_ name: String, _ work: () throws -> T) rethrows -> T { try work() }
+    public static func time<T>(_ name: @autoclosure () -> String, _ work: () throws -> T) rethrows -> T { try work() }
 }
 #endif

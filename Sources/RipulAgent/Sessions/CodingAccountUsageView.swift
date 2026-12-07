@@ -1,4 +1,7 @@
 import SwiftUI
+#if canImport(UIKit)
+import UIKit
+#endif
 
 /// The plan an account is on, as a small pill. Shown beside the account's name.
 public struct CodingAccountPlanBadge: View {
@@ -11,12 +14,19 @@ public struct CodingAccountPlanBadge: View {
     }
 
     public var body: some View {
-        Text(name)
+        let base = Text(name)
             .font(.ripul(.caption2, weight: .medium))
             .foregroundStyle(.ripul(.textSecondary))
             .padding(.horizontal, 6).padding(.vertical, 2)
+        #if canImport(UIKit)
+        base
+            .background(CapsulePillSurface(color: .ripul(.textSecondary).opacity(0.12)))
+            .fixedSize()
+        #else
+        base
             .background(.ripul(.textSecondary).opacity(0.12), in: Capsule())
             .fixedSize()
+        #endif
     }
 }
 
@@ -123,6 +133,12 @@ public struct CodingAccountUsageView: View {
                 if showsPlan, let badge = CodingAccountPlanBadge(usage: usage, plan: plan) { badge }
                 if usage?.error == nil {
                     ForEach(usage?.windows ?? []) { window in windowRow(window, now: now) }
+                    if let summary = usage?.summary, !summary.isEmpty {
+                        Text(summary)
+                            .font(.ripul(.caption))
+                            .foregroundStyle(.ripul(.textSecondary))
+                            .monospacedDigit()
+                    }
                 }
                 if let line = statusLine(now: now) {
                     Text(line).font(.ripul(.caption)).foregroundStyle(.ripul(.textSecondary))
@@ -147,6 +163,14 @@ public struct CodingAccountUsageView: View {
                 }
             }
             .font(.ripul(.caption))
+            // Drawn without GeometryReader or Shape layers on UIKit so rows do not
+            // invalidate layout or trigger PathFiller rasterisation while scrolling.
+            #if canImport(UIKit)
+            UsageProgressBarView(fraction: used / 100, tint: barColour(used))
+                .frame(height: 6)
+                .accessibilityLabel(window.label)
+                .accessibilityValue(Text("\(used, specifier: "%.0f") percent used"))
+            #else
             // Drawn rather than a ProgressView: Mac Catalyst draws its bar in
             // the accent colour whatever tint it is given.
             Capsule()
@@ -159,6 +183,7 @@ public struct CodingAccountUsageView: View {
                 .frame(height: 6)
                 .accessibilityLabel(window.label)
                 .accessibilityValue(Text("\(used, specifier: "%.0f") percent used"))
+            #endif
         }
     }
 
@@ -173,6 +198,10 @@ public struct CodingAccountUsageView: View {
             return "Usage not checked for \(age(now - updated))"
         }
         if usage?.windows.isEmpty != false {
+            if let summary = usage?.summary, !summary.isEmpty {
+                if let updated, now - updated > 120 { return "Last checked \(age(now - updated)) ago" }
+                return nil
+            }
             return updated == nil ? "Usage unavailable" : "No usage limits reported"
         }
         if let updated, now - updated > 120 { return "Last checked \(age(now - updated)) ago" }
@@ -187,3 +216,117 @@ public struct CodingAccountUsageView: View {
         return formatter.string(from: max(60, seconds)) ?? "a while"
     }
 }
+
+#if canImport(UIKit)
+/// CALayer-backed capsule fill that avoids `ColorShapeLayer` path rasterisation.
+struct CapsulePillSurface: UIViewRepresentable {
+    let color: Color
+
+    func makeUIView(context: Context) -> PillView {
+        let view = PillView()
+        view.isUserInteractionEnabled = false
+        view.isAccessibilityElement = false
+        return view
+    }
+
+    func updateUIView(_ view: PillView, context: Context) {
+        view.apply(color: UIColor(color))
+    }
+
+    final class PillView: UIView {
+        private var dynamicColor: UIColor = .clear
+
+        override init(frame: CGRect) {
+            super.init(frame: frame)
+            layer.cornerCurve = .continuous
+            layer.masksToBounds = false
+            registerForTraitChanges([UITraitUserInterfaceStyle.self]) { (self: Self, _) in
+                self.refreshColor()
+            }
+        }
+
+        @available(*, unavailable)
+        required init?(coder: NSCoder) { fatalError("init(coder:) is not used") }
+
+        func apply(color: UIColor) {
+            dynamicColor = color
+            refreshColor()
+        }
+
+        override func layoutSubviews() {
+            super.layoutSubviews()
+            let radius = bounds.height / 2
+            if layer.cornerRadius != radius { layer.cornerRadius = radius }
+        }
+
+        private func refreshColor() {
+            layer.backgroundColor = dynamicColor.resolvedColor(with: traitCollection).cgColor
+        }
+    }
+}
+
+/// Pure CALayer usage bar eliminating `GeometryReader` and `Capsule` shapes in account rows.
+private struct UsageProgressBarView: UIViewRepresentable {
+    let fraction: Double
+    let tint: Color
+
+    func makeUIView(context: Context) -> BarView {
+        let view = BarView()
+        view.isUserInteractionEnabled = false
+        view.isAccessibilityElement = false
+        return view
+    }
+
+    func updateUIView(_ view: BarView, context: Context) {
+        view.apply(fraction: fraction, tint: UIColor(tint))
+    }
+
+    final class BarView: UIView {
+        private let fillLayer = CALayer()
+        private let trackColor = UIColor.ripul(.textSecondary).withAlphaComponent(0.18)
+        private var tintColorValue: UIColor = .ripul(.info)
+        private var fraction: CGFloat = 0
+
+        override init(frame: CGRect) {
+            super.init(frame: frame)
+            layer.cornerCurve = .continuous
+            layer.cornerRadius = 3
+            layer.masksToBounds = false
+            fillLayer.cornerCurve = .continuous
+            fillLayer.cornerRadius = 3
+            layer.addSublayer(fillLayer)
+            registerForTraitChanges([UITraitUserInterfaceStyle.self]) { (self: Self, _) in
+                self.refreshColors()
+            }
+        }
+
+        @available(*, unavailable)
+        required init?(coder: NSCoder) { fatalError("init(coder:) is not used") }
+
+        func apply(fraction: Double, tint: UIColor) {
+            let clamped = CGFloat(min(1, max(0, fraction)))
+            let changed = abs(self.fraction - clamped) > 0.0005
+            self.fraction = clamped
+            self.tintColorValue = tint
+            refreshColors()
+            if changed { setNeedsLayout() }
+        }
+
+        override func layoutSubviews() {
+            super.layoutSubviews()
+            guard bounds.width > 0, bounds.height > 0 else { return }
+            let fillWidth = max(4, bounds.width * fraction)
+            let target = CGRect(x: 0, y: 0, width: min(bounds.width, fillWidth), height: bounds.height)
+            CATransaction.begin()
+            CATransaction.setDisableActions(true)
+            fillLayer.frame = target
+            CATransaction.commit()
+        }
+
+        private func refreshColors() {
+            layer.backgroundColor = trackColor.resolvedColor(with: traitCollection).cgColor
+            fillLayer.backgroundColor = tintColorValue.resolvedColor(with: traitCollection).cgColor
+        }
+    }
+}
+#endif

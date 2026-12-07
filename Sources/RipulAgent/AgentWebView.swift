@@ -136,6 +136,7 @@ public struct AgentWebView: NSViewRepresentable {
         }
         #endif
 
+        bridge.initialURL = configuration.embeddedURL
         bridge.attach(to: webView)
         AgentPageLifecycle.created(webView, bridge: bridge)
 
@@ -144,11 +145,7 @@ public struct AgentWebView: NSViewRepresentable {
         // URLs). JS bundles are cached by their content-hashed URL, so they are
         // only re-downloaded when they actually change — dramatically reducing
         // launch time and CPU load vs nuking the entire cache on every launch.
-        var urlComponents = URLComponents(url: configuration.embeddedURL, resolvingAgainstBaseURL: false)!
-        var queryItems = urlComponents.queryItems ?? []
-        queryItems.append(URLQueryItem(name: "_cb", value: String(Int(Date().timeIntervalSince1970))))
-        urlComponents.queryItems = queryItems
-        let url = urlComponents.url!
+        let url = AgentBridge.cacheBustedURL(configuration.embeddedURL)
         NSLog("[AgentWebView] Loading URL: %@", WebViewLogRedaction.url(url))
         webView.load(URLRequest(url: url))
 
@@ -283,23 +280,27 @@ public struct AgentWebView: NSViewRepresentable {
         }
 
         public func webView(_ webView: WKWebView, didCommit navigation: WKNavigation!) {
-            guard let url = webView.url else { return }
+            guard bridge.attachedWebView === webView, let url = webView.url else { return }
             if isExternalURL(url) {
                 NSLog("[AgentWebView] External navigation committed — hiding native chrome for: %@", url.host ?? "unknown")
                 Task { @MainActor in
+                    guard bridge.attachedWebView === webView else { return }
                     bridge.currentPageContext = .externalNavigation
                 }
             }
         }
 
         public func webView(_ webView: WKWebView, didStartProvisionalNavigation navigation: WKNavigation!) {
+            guard bridge.attachedWebView === webView else { return }
             bridge.pageDidStartLoading()
         }
 
         public func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {
+            guard bridge.attachedWebView === webView else { return }
             NSLog("[AgentWebView] Page finished loading: %@", WebViewLogRedaction.url(webView.url))
             webView.evaluateJavaScript(PerfSwitch.pageMotionScript, completionHandler: nil)
             Task { @MainActor in
+                guard bridge.attachedWebView === webView else { return }
                 bridge.pageDidFinishLoading()
             }
         }
@@ -309,6 +310,10 @@ public struct AgentWebView: NSViewRepresentable {
             let nsError = error as NSError
             if nsError.domain == NSURLErrorDomain && nsError.code == NSURLErrorCancelled { return }
             Task { @MainActor in
+                guard bridge.attachedWebView === webView else { return }
+                if !bridge.isConnected {
+                    PerfJournal.append("[STARTUP] didFail \(nsError.domain)#\(nsError.code) url=\(webView.url?.absoluteString ?? "nil")")
+                }
                 bridge.loadError = userFacingErrorMessage(nsError)
                 bridge.loadErrorDetails = error.localizedDescription
             }
@@ -319,6 +324,10 @@ public struct AgentWebView: NSViewRepresentable {
             let nsError = error as NSError
             if nsError.domain == NSURLErrorDomain && nsError.code == NSURLErrorCancelled { return }
             Task { @MainActor in
+                guard bridge.attachedWebView === webView else { return }
+                if !bridge.isConnected {
+                    PerfJournal.append("[STARTUP] didFailProvisional \(nsError.domain)#\(nsError.code) url=\(webView.url?.absoluteString ?? "nil") hasItem=\(webView.backForwardList.currentItem != nil)")
+                }
                 bridge.loadError = userFacingErrorMessage(nsError)
                 bridge.loadErrorDetails = error.localizedDescription
             }
@@ -328,6 +337,7 @@ public struct AgentWebView: NSViewRepresentable {
         /// The web view shows a blank white page after this — record the crash and reload.
         public func webViewWebContentProcessDidTerminate(_ webView: WKWebView) {
             Task { @MainActor in
+                guard bridge.attachedWebView === webView else { return }
                 bridge.recordProcessTermination()
             }
         }
@@ -427,6 +437,25 @@ final class AgentWebViewController: UIViewController {
     override func loadView() {
         view = webView
     }
+
+    override func viewDidLoad() {
+        super.viewDidLoad()
+        updateScrollEdgeSuppression()
+    }
+
+    override func viewWillAppear(_ animated: Bool) {
+        super.viewWillAppear(animated)
+        updateScrollEdgeSuppression()
+    }
+
+    func updateScrollEdgeSuppression() {
+        setContentScrollView(webView.suppressScrollEdgeEffects ? nil : webView.scrollView, for: .all)
+    }
+
+    override func contentScrollView(for edge: NSDirectionalRectEdge) -> UIScrollView? {
+        if webView.suppressScrollEdgeEffects { return nil }
+        return super.contentScrollView(for: edge)
+    }
 }
 
 @available(iOS 15.0, *)
@@ -438,17 +467,20 @@ public struct AgentWebView: View {
     /// How far below its usual place the native composer rests (see
     /// `ComposerRestingLayout`): the keyboard moves it, and the page, from there.
     var keyboardRestingDrop: CGFloat = 0
+    /// Suppresses UIKit/WebKit scroll-edge blur while covered by native chat.
+    var suppressScrollEdgeEffects: Bool = false
 
     public init(configuration: AgentConfiguration, bridge: AgentBridge) {
         self.init(configuration: configuration, bridge: bridge, keyboardNavigationInset: nil)
     }
 
     init(configuration: AgentConfiguration, bridge: AgentBridge, keyboardNavigationInset: CGFloat?,
-         keyboardRestingDrop: CGFloat = 0) {
+         keyboardRestingDrop: CGFloat = 0, suppressScrollEdgeEffects: Bool = false) {
         self.configuration = configuration
         self.bridge = bridge
         self.keyboardNavigationInset = keyboardNavigationInset
         self.keyboardRestingDrop = keyboardRestingDrop
+        self.suppressScrollEdgeEffects = suppressScrollEdgeEffects
     }
 
     /// Where top chrome sits in this window, fed by `WindowTopChrome`.
@@ -457,10 +489,34 @@ public struct AgentWebView: View {
     /// and can overflow the stack in Debug builds (see
     /// RipulAgentScreen.topBarOverlay for the full mechanism).
     @State private var topChrome = WindowTopChromeClearance()
+    /// Read once per view: the owned page (`parkedAgentPage`) or a page of this view's own.
+    @State private var parksPage = NativeChatPerformance.isEnabled(.parkedAgentPage)
+
+    /// The main chat's page only: a file viewer's page is its own, and Catalyst keeps today's.
+    private var ownsPage: Bool {
+        #if targetEnvironment(macCatalyst)
+        false
+        #else
+        parksPage && configuration.fileViewerPath == nil
+        #endif
+    }
+
+    @ViewBuilder private var pageView: some View {
+        if ownsPage {
+            OwnedAgentPageRepresentable(configuration: configuration, bridge: bridge,
+                                        keyboardNavigationInset: keyboardNavigationInset,
+                                        keyboardRestingDrop: keyboardRestingDrop,
+                                        suppressScrollEdgeEffects: suppressScrollEdgeEffects)
+        } else {
+            AgentWebViewRepresentable(configuration: configuration, bridge: bridge, keyboardNavigationInset: keyboardNavigationInset,
+                                      keyboardRestingDrop: keyboardRestingDrop,
+                                      suppressScrollEdgeEffects: suppressScrollEdgeEffects)
+        }
+    }
 
     public var body: some View {
-        AgentWebViewRepresentable(configuration: configuration, bridge: bridge, keyboardNavigationInset: keyboardNavigationInset,
-                                  keyboardRestingDrop: keyboardRestingDrop)
+        pageView
+            .modifier(SuppressWebScrollEdgeEffect(hidden: suppressScrollEdgeEffects))
             .background(WindowTopChrome { clearance in
                 topChrome = clearance
                 // The page clears the same row (`--native-header-height`). The
@@ -469,37 +525,56 @@ public struct AgentWebView: View {
                 // Activity on the Duo): this reader does.
                 bridge.refreshNativeHeaderHeight()
             })
-            .overlay(alignment: .top) {
-                if !configuration.hostRendersMasthead, let config = bridge.mastheadConfig {
-                    GlassMastheadView(config: config)
-                        .contentShape(Capsule())
-                        .onLongPressGesture(minimumDuration: 0.6) {
-                            bridge.wantsShowConsoleLogs = true
-                        }
-                        .padding(.horizontal, 12)
-                        .topChromeExclusion(configuration.respectsContainerSafeArea ? WindowTopChromeClearance() : topChrome)
-                        .padding(.top, (configuration.respectsContainerSafeArea ? 0 : topChrome.top) + (config.topOffset ?? 4))
-                        .transition(.opacity.combined(with: .move(edge: .top)))
-                }
-            }
-            .animation(.spring(duration: 0.3), value: bridge.mastheadConfig != nil)
+            // GlassMastheadView is rendered by AgentView above both AgentWebView
+            // and NativeChatHost so native chats never paint over the masthead.
+    }
+}
+
+@available(iOS 15.0, *)
+private struct SuppressWebScrollEdgeEffect: ViewModifier {
+    let hidden: Bool
+
+    func body(content: Content) -> some View {
+        if #available(iOS 26.0, *) {
+            content.scrollEdgeEffectHidden(hidden, for: .all)
+        } else {
+            content
+        }
     }
 }
 
 @available(iOS 15.0, *)
 @MainActor
-private struct AgentWebViewRepresentable: UIViewControllerRepresentable {
+struct AgentWebViewRepresentable: UIViewControllerRepresentable {
     let configuration: AgentConfiguration
     let bridge: AgentBridge
     let keyboardNavigationInset: CGFloat?
     let keyboardRestingDrop: CGFloat
+    var suppressScrollEdgeEffects: Bool = false
 
     func makeCoordinator() -> AgentWebView.Coordinator {
         AgentWebView.Coordinator(bridge: bridge, baseHost: configuration.baseURL.host, standalone: configuration.standalone)
     }
 
     func makeUIViewController(context: Context) -> KeyboardAttachedWebViewController {
+        Self.makeController(configuration: configuration, bridge: bridge, coordinator: context.coordinator,
+                            navigationInset: keyboardNavigationInset, restingDrop: keyboardRestingDrop,
+                            keepsRunningOutsideWindow: false,
+                            suppressScrollEdgeEffects: suppressScrollEdgeEffects)
+    }
+
+    /// Builds a page, attaches the bridge and starts loading. One place, so that a page SwiftUI
+    /// makes and a page the app owns (`AgentPage`, `NativeChatPerformance.parkedAgentPage`) are the
+    /// same page.
+    static func makeController(configuration: AgentConfiguration, bridge: AgentBridge,
+                               coordinator: AgentWebView.Coordinator, navigationInset: CGFloat?,
+                               restingDrop: CGFloat, keepsRunningOutsideWindow: Bool,
+                               suppressScrollEdgeEffects: Bool = false) -> KeyboardAttachedWebViewController {
         let config = WKWebViewConfiguration()
+        // WebKit suspends a page that is in no window unless told otherwise (`AgentPage`).
+        if keepsRunningOutsideWindow {
+            config.preferences.inactiveSchedulingPolicy = .none
+        }
         bridge.hostRendersMasthead = configuration.hostRendersMasthead
         if configuration.hostRendersMasthead {
             config.userContentController.addUserScript(WKUserScript(
@@ -524,11 +599,11 @@ private struct AgentWebViewRepresentable: UIViewControllerRepresentable {
             config.userContentController.addUserScript(handoff)
         }
 
-        config.userContentController.add(context.coordinator, name: "agentBridge")
-        config.userContentController.add(context.coordinator, name: "agentLog")
-        config.userContentController.add(context.coordinator, name: "agentNetwork")
-        config.userContentController.add(context.coordinator, name: "agentStartup")
-        config.userContentController.add(context.coordinator, name: "curtainLowered")
+        config.userContentController.add(coordinator, name: "agentBridge")
+        config.userContentController.add(coordinator, name: "agentLog")
+        config.userContentController.add(coordinator, name: "agentNetwork")
+        config.userContentController.add(coordinator, name: "agentStartup")
+        config.userContentController.add(coordinator, name: "curtainLowered")
         AgentStorageReset(baseHost: configuration.baseURL.host, standalone: configuration.standalone, bridge: bridge)
             .install(in: config.userContentController)
         #if targetEnvironment(macCatalyst)
@@ -670,9 +745,9 @@ private struct AgentWebViewRepresentable: UIViewControllerRepresentable {
         // events enabled (isScrollEnabled must stay true or WKWebView stops
         // forwarding pan gestures to CSS overflow containers).
         webView.scrollView.bounces = false
-        webView.navigationDelegate = context.coordinator
-        webView.uiDelegate = context.coordinator
-        context.coordinator.attachWebView(webView)
+        webView.navigationDelegate = coordinator
+        webView.uiDelegate = coordinator
+        coordinator.attachWebView(webView)
 
         #if DEBUG
         if #available(iOS 16.4, *) {
@@ -680,6 +755,7 @@ private struct AgentWebViewRepresentable: UIViewControllerRepresentable {
         }
         #endif
 
+        bridge.initialURL = configuration.embeddedURL
         bridge.attach(to: webView)
         AgentPageLifecycle.created(webView, bridge: bridge)
 
@@ -694,21 +770,20 @@ private struct AgentWebViewRepresentable: UIViewControllerRepresentable {
         // re-downloaded when they change. Do NOT set .reloadIgnoringLocalAndRemoteCacheData
         // here — that forces a full JS bundle re-download + recompile on every
         // launch, causing sustained CPU and thermal spikes on mobile.
-        var urlComponents = URLComponents(url: configuration.embeddedURL, resolvingAgainstBaseURL: false)!
-        var queryItems = urlComponents.queryItems ?? []
-        queryItems.append(URLQueryItem(name: "_cb", value: String(Int(Date().timeIntervalSince1970))))
-        urlComponents.queryItems = queryItems
-        let url = urlComponents.url!
+        let url = AgentBridge.cacheBustedURL(configuration.embeddedURL)
         NSLog("[AgentWebView] Loading URL: %@", WebViewLogRedaction.url(url))
         webView.load(URLRequest(url: url))
 
         return KeyboardAttachedWebViewController(content: controller, bridge: bridge,
-                                                 navigationInset: keyboardNavigationInset,
-                                                 restingDrop: keyboardRestingDrop)
+                                                 navigationInset: navigationInset,
+                                                 restingDrop: restingDrop,
+                                                 suppressScrollEdgeEffects: suppressScrollEdgeEffects)
     }
 
     func updateUIViewController(_ controller: KeyboardAttachedWebViewController, context: Context) {
-        controller.update(navigationInset: keyboardNavigationInset, restingDrop: keyboardRestingDrop)
+        controller.update(navigationInset: keyboardNavigationInset,
+                          restingDrop: keyboardRestingDrop,
+                          suppressScrollEdgeEffects: suppressScrollEdgeEffects)
     }
 
     static func dismantleUIViewController(_ controller: KeyboardAttachedWebViewController, coordinator: AgentWebView.Coordinator) {
@@ -923,25 +998,29 @@ extension AgentWebView {
         /// third-party UI. When the web view returns to the app domain, didFinish
         /// fires and the web app re-sends its own page:context message.
         public func webView(_ webView: WKWebView, didCommit navigation: WKNavigation!) {
-            guard let url = webView.url else { return }
+            guard bridge.attachedWebView === webView, let url = webView.url else { return }
             if isExternalURL(url) {
                 NSLog("[AgentWebView] External navigation committed — hiding native chrome for: %@", url.host ?? "unknown")
                 Task { @MainActor in
+                    guard bridge.attachedWebView === webView else { return }
                     bridge.currentPageContext = .externalNavigation
                 }
             }
         }
 
         public func webView(_ webView: WKWebView, didStartProvisionalNavigation navigation: WKNavigation!) {
+            guard bridge.attachedWebView === webView else { return }
             bridge.pageDidStartLoading()
         }
 
         public func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {
+            guard bridge.attachedWebView === webView else { return }
             Self.removeInputAccessoryView(from: webView)
             Self.injectSafeAreaInset(into: webView, hostRendersMasthead: bridge.hostRendersMasthead)
             Self.lockTabsHeight(in: webView)
             webView.evaluateJavaScript(PerfSwitch.pageMotionScript, completionHandler: nil)
             Task { @MainActor in
+                guard bridge.attachedWebView === webView else { return }
                 bridge.pageDidFinishLoading()
                 // Every main-frame didFinish lands here; publish only the first.
                 bridge.setIfChanged(\.didFinishFirstNavigation, true)
@@ -1017,6 +1096,10 @@ extension AgentWebView {
             let nsError = error as NSError
             if nsError.domain == NSURLErrorDomain && nsError.code == NSURLErrorCancelled { return }
             Task { @MainActor in
+                guard bridge.attachedWebView === webView else { return }
+                if !bridge.isConnected {
+                    PerfJournal.append("[STARTUP] didFail \(nsError.domain)#\(nsError.code) url=\(webView.url?.absoluteString ?? "nil")")
+                }
                 bridge.loadError = userFacingErrorMessage(nsError)
                 bridge.loadErrorDetails = error.localizedDescription
             }
@@ -1027,6 +1110,10 @@ extension AgentWebView {
             let nsError = error as NSError
             if nsError.domain == NSURLErrorDomain && nsError.code == NSURLErrorCancelled { return }
             Task { @MainActor in
+                guard bridge.attachedWebView === webView else { return }
+                if !bridge.isConnected {
+                    PerfJournal.append("[STARTUP] didFailProvisional \(nsError.domain)#\(nsError.code) url=\(webView.url?.absoluteString ?? "nil") hasItem=\(webView.backForwardList.currentItem != nil)")
+                }
                 bridge.loadError = userFacingErrorMessage(nsError)
                 bridge.loadErrorDetails = error.localizedDescription
             }
@@ -1036,6 +1123,7 @@ extension AgentWebView {
         /// The web view shows a blank white page after this — record the crash and reload.
         public func webViewWebContentProcessDidTerminate(_ webView: WKWebView) {
             Task { @MainActor in
+                guard bridge.attachedWebView === webView else { return }
                 bridge.recordProcessTermination()
             }
         }

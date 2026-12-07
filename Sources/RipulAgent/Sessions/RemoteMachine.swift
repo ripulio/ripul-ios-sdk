@@ -158,14 +158,48 @@ public struct RemoteMachine: Identifiable, Codable, Equatable {
     private static let cacheKey = "ripulCachedMachines"
 
     public static func loadCached(cache: RipulSessionCache) -> [RemoteMachine] {
+        if let latest = unwrittenLock.withLock({ unwritten[ObjectIdentifier(cache)]?.machines }) { return latest }
         guard let data = cache.data(forKey: cacheKey) else { return [] }
         return (try? JSONDecoder().decode([RemoteMachine].self, from: data)) ?? []
     }
 
+    private static let cacheQueue = DispatchQueue(label: "io.ripul.machines.cache", qos: .utility)
+    private static let unwrittenLock = NSLock()
+    /// Lists saved but not yet written, by cache, for `loadCached` to answer with: a read
+    /// that changes one Mac and saves the list again (`DirectMacClient.forget`) must not
+    /// start from the list before.
+    nonisolated(unsafe) private static var unwritten: [ObjectIdentifier: (generation: Int, machines: [RemoteMachine])] = [:]
+    nonisolated(unsafe) private static var generation = 0
+
+    /// Encoded and written off the main thread, the newest list only. Every machines
+    /// refresh saves (a fresh heartbeat is a change), and on the main thread the write and
+    /// the defaults notification it sends held a frame for up to 19 ms while a chat
+    /// scrolled (iPhone 17 Pro Max, 15 November 2026; docs/main-thread.md, rule 1).
     public static func saveToCache(_ machines: [RemoteMachine], cache: RipulSessionCache) {
-        if let data = try? JSONEncoder().encode(machines) {
-            cache.set(data, forKey: cacheKey)
+        let key = ObjectIdentifier(cache)
+        let mine = unwrittenLock.withLock { () -> Int in
+            generation += 1
+            unwritten[key] = (generation, machines)
+            return generation
         }
+        nonisolated(unsafe) let target = cache
+        cacheQueue.async {
+            guard let entry = unwrittenLock.withLock({ unwritten[key] }), entry.generation == mine else { return }
+            if let data = try? JSONEncoder().encode(entry.machines) {
+                target.set(data, forKey: cacheKey)
+            }
+            unwrittenLock.withLock {
+                if unwritten[key]?.generation == mine { unwritten.removeValue(forKey: key) }
+            }
+        }
+    }
+
+    /// Before an account's caches are purged (`RipulAccountScopedCache.purge`): a list
+    /// saved but not yet written is dropped, and one being written finishes first, so no
+    /// write of the last account's Macs lands after the purge.
+    static func discardUnwritten(cache: RipulSessionCache) {
+        _ = unwrittenLock.withLock { unwritten.removeValue(forKey: ObjectIdentifier(cache)) }
+        cacheQueue.sync {}
     }
 
     // MARK: - Machine icons

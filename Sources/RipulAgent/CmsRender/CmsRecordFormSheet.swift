@@ -285,17 +285,17 @@ struct CmsRecordFormSheet: View {
 
     var body: some View {
         root
-        .confirmationDialog("Discard your changes?", isPresented: $confirmDiscard, titleVisibility: .visible) {
+        .ripulConfirmationDialog("Discard your changes?", isPresented: $confirmDiscard, titleVisibility: .visible) {
             Button("Discard", role: .destructive) { close() }
             Button("Keep editing", role: .cancel) {}
         }
-        .alert("Confirm", isPresented: Binding(get: { confirmSave != nil }, set: { if !$0 { confirmSave = nil } })) {
+        .ripulAlert("Confirm", isPresented: Binding(get: { confirmSave != nil }, set: { if !$0 { confirmSave = nil } })) {
             Button("Cancel", role: .cancel) {}
             Button("Save") { if let p = confirmSave { run(p) } }
         } message: {
             Text(mutation.confirmMessage ?? "")
         }
-        .alert(deleteMutation?.confirmMessage.flatMap { $0.isEmpty ? nil : $0 } ?? "\(deleteLabel) this?",
+        .ripulAlert(deleteMutation?.confirmMessage.flatMap { $0.isEmpty ? nil : $0 } ?? "\(deleteLabel) this?",
                isPresented: $confirmDelete) {
             Button(deleteLabel, role: .destructive) { delete() }
             Button("Cancel", role: .cancel) {}
@@ -1084,10 +1084,10 @@ struct CmsDurationField: View {
     var body: some View {
         LabeledContent(label) {
             HStack(spacing: 4) {
-                Picker("Hours", selection: Binding(get: { minutes / 60 }, set: { set($0 * 60 + minutes % 60) })) {
+                RipulPicker("Hours", selection: Binding(get: { minutes / 60 }, set: { set($0 * 60 + minutes % 60) })) {
                     ForEach(0..<24) { Text("\($0) h").tag($0) }
                 }
-                Picker("Minutes", selection: Binding(get: { minutes % 60 }, set: { set(minutes / 60 * 60 + $0) })) {
+                RipulPicker("Minutes", selection: Binding(get: { minutes % 60 }, set: { set(minutes / 60 * 60 + $0) })) {
                     ForEach(Array(stride(from: 0, to: 60, by: 5)), id: \.self) { Text("\($0) min").tag($0) }
                 }
             }
@@ -1201,7 +1201,7 @@ private struct CmsRecordChoicePicker: View {
             CmsDropdownChoice(runtime: runtime, label: label, options: options, picture: picture,
                               allowsNone: !input.isRequired, empty: empty, selection: $selection)
         case "inline":
-            Picker(label, selection: $selection) {
+            RipulPicker(label, selection: $selection) {
                 // An optional input's empty choice is the first row, so a choice made can be taken back.
                 if let none = CmsActionForm.emptyChoice(input) {
                     CmsChoiceRow(option: CmsFormChoice(value: "", label: none.label, description: empty?.description, row: [:]),
@@ -1235,7 +1235,7 @@ private struct CmsRecordChoicePicker: View {
                 }
             }
         default:
-            Picker(label, selection: $selection) {
+            RipulPicker(label, selection: $selection) {
                 Text(input.isRequired ? "Choose" : empty?.label ?? "None").tag("")
                 ForEach(options) { Text($0.label).tag($0.value) }
             }
@@ -1765,7 +1765,7 @@ struct CmsDropdownChoice: View {
                 .font(.ripul(.footnote, weight: .semibold))
                 .foregroundStyle(.ripul(.textSecondary))
                 .padding(.leading, 4)
-            Menu {
+            RipulMenu {
                 // One toggle per option: in a menu a toggle is an action with a tick, and
                 // keeps both its picture and a second line (a Picker's rows drop the second line).
                 if allowsNone {

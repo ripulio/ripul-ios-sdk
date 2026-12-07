@@ -266,6 +266,55 @@ extension ScreenElementFinder {
         return labels.isEmpty ? nil : labels.joined(separator: " ")
     }
 
+    /// Like `contentText(of:)`, but for a SwiftUI `HostingView` returns a label
+    /// only when the hosting subtree exposes a single labelled accessibility
+    /// element. A root hosting container with dozens of elements otherwise joins
+    /// 60 labels into a string that no single leaf can match, while forcing every
+    /// `findAccessibilityElement` rung to walk the whole island on each drag step.
+    static func singleElementMatchText(of view: UIView) -> String? {
+        if let own = InspectedView.textContent(of: view), !own.isEmpty { return own }
+        if view is UIControl { return descendantLabelText(of: view) }
+        guard isHostingView(view) else { return nil }
+        var singleLabel: String?
+        var labelledCount = 0
+        var budget = 160
+        func visit(_ obj: NSObject, depth: Int) {
+            if depth > 40 || labelledCount > 1 || budget <= 0 { return }
+            budget -= 1
+            if obj.isAccessibilityElement,
+               let l = obj.accessibilityLabel?.trimmingCharacters(in: .whitespacesAndNewlines),
+               !l.isEmpty {
+                labelledCount += 1
+                if labelledCount == 1 { singleLabel = l }
+                if labelledCount > 1 { return }
+            }
+            var children: [NSObject] = []
+            if let els = obj.accessibilityElements as? [NSObject] {
+                children = els
+            } else {
+                let n = obj.accessibilityElementCount()
+                if n > 0 && n != NSNotFound {
+                    for i in 0..<n { if let e = obj.accessibilityElement(at: i) as? NSObject { children.append(e) } }
+                }
+            }
+            if !children.isEmpty {
+                for c in children {
+                    visit(c, depth: depth + 1)
+                    if labelledCount > 1 || budget <= 0 { return }
+                }
+                return
+            }
+            if let v = obj as? UIView {
+                for sub in v.subviews where !sub.isHidden && sub.alpha > 0.01 {
+                    visit(sub, depth: depth + 1)
+                    if labelledCount > 1 || budget <= 0 { return }
+                }
+            }
+        }
+        visit(view, depth: 0)
+        return labelledCount == 1 ? singleLabel : nil
+    }
+
     /// Find elements by accessibility id (exact, then case-insensitive) or
     /// visible text (case-insensitive substring). Returns in walk (z) order.
     /// Kept for simple id/text lookups (wait_for_element polls); the actuation
@@ -1026,10 +1075,12 @@ enum ScreenActuationEngine {
             return TapElementTool.interactiveParts(of: view, within: frame, in: window).count >= 2
         }()
         if guessingContainer { trace.append("point:skipped(container)") }
-        let byPoint = guessingContainer ? []
-            : Self.accessibilityElements(in: hostRoot, containing: screenPoint).filter(belongsToTarget)
-        let allElements = guessingContainer ? []
-            : Self.accessibilityElements(in: hostRoot, containing: nil).filter(belongsToTarget)
+        let targetElements = guessingContainer ? []
+            : Self.accessibilityElementsWithFrames(in: hostRoot).filter { belongsToTarget($0.el) }
+        let byPoint = targetElements
+            .filter { $0.frame.contains(screenPoint) }
+            .sorted { $0.area < $1.area }
+            .map(\.el)
         if foreign > 0 { trace.append("a11yPoint:foreign(\(foreign))") }
         for el in byPoint.prefix(4) {
             let name = el.accessibilityLabel ?? String(describing: type(of: el))
@@ -1039,31 +1090,36 @@ enum ScreenActuationEngine {
             // Report the numbers — "noElement" alone cannot distinguish "the
             // point is wrong" from "the frames are wrong" from "nothing here".
             let viewScreen = UIAccessibility.convertToScreenCoordinates(view.bounds, in: view)
-            let seen = allElements.prefix(4).map { el -> String in
-                let f = el.accessibilityFrame
-                let name = el.accessibilityLabel ?? String(describing: type(of: el))
-                return "\(name)@\(Self.short(f))"
+            let sortedAll = targetElements.sorted { $0.area < $1.area }
+            let seen = sortedAll.prefix(4).map { item -> String in
+                let name = item.el.accessibilityLabel ?? String(describing: type(of: item.el))
+                return "\(name)@\(Self.short(item.frame))"
             }.joined(separator: "|")
             trace.append("a11yPoint:none(pt=\(Self.short(CGRect(origin: screenPoint, size: .zero)))"
                 + " target=\(type(of: view))@\(Self.short(viewScreen)) host=\(type(of: hostRoot))"
-                + " seen=\(allElements.count){\(seen)})")
+                + " seen=\(targetElements.count){\(seen)})")
         }
 
         // 2c-band. Accessibility elements BESIDE the point: contain it
         //     vertically (the row pointed at), nearest horizontally. The
         //     dedupe in `addA11y` keeps anything from 2c from being re-probed.
-        let band = allElements
-            .filter { el in
-                let f = el.accessibilityFrame
+        let maxBandDx = max(hostRoot.bounds.width, 320) * 0.75
+        let band = targetElements
+            .filter { item in
+                let f = item.frame
                 guard f.width > 0, f.height > 0 else { return false }
                 guard f.minY - 4 <= screenPoint.y, screenPoint.y <= f.maxY + 4 else { return false }
-                return abs(f.midX - screenPoint.x) <= max(hostRoot.bounds.width, 320) * 0.75
+                return abs(f.midX - screenPoint.x) <= maxBandDx
             }
-            .sorted { abs($0.accessibilityFrame.midX - screenPoint.x) < abs($1.accessibilityFrame.midX - screenPoint.x) }
-        for el in band.prefix(3) {
-            let name = el.accessibilityLabel ?? String(describing: type(of: el))
-            let dx = Int(abs(el.accessibilityFrame.midX - screenPoint.x))
-            addA11y(el, via: "accessibilityElement(row)", token: "a11yBand(\(name) dx=\(dx))", pointDerived: true)
+            .sorted {
+                let d0 = abs($0.frame.midX - screenPoint.x)
+                let d1 = abs($1.frame.midX - screenPoint.x)
+                return d0 != d1 ? d0 < d1 : $0.area < $1.area
+            }
+        for item in band.prefix(3) {
+            let name = item.el.accessibilityLabel ?? String(describing: type(of: item.el))
+            let dx = Int(abs(item.frame.midX - screenPoint.x))
+            addA11y(item.el, via: "accessibilityElement(row)", token: "a11yBand(\(name) dx=\(dx))", pointDerived: true)
         }
 
         // 2c-bis. The tightest focusable text input under the point — a text
@@ -1110,8 +1166,9 @@ enum ScreenActuationEngine {
             var bandControls: [(UIView, CGFloat)] = []
             var stack: [UIView] = [hostRoot]
             while let cur = stack.popLast() {
+                guard !cur.isHidden, cur.alpha > 0.01 else { continue }
                 stack.append(contentsOf: cur.subviews)
-                guard !cur.isHidden, cur.alpha > 0.01, cur.isUserInteractionEnabled else { continue }
+                guard cur.isUserInteractionEnabled else { continue }
                 guard Self.isBandActuatable(cur) else { continue }
                 let f = cur.convert(cur.bounds, to: nil)
                 guard f.width > 0, f.height > 0 else { continue }
@@ -1428,10 +1485,12 @@ enum ScreenActuationEngine {
         func walk(_ v: UIView, depth: Int) {
             if depth > 60 { return }
             for sub in v.subviews where !sub.isHidden && sub.alpha > 0.01 {
-                let f = UIAccessibility.convertToScreenCoordinates(sub.bounds, in: sub)
-                if f.contains(screenPoint), sub is UITextInput, sub.canBecomeFirstResponder {
-                    let area = f.width * f.height
-                    if area < bestArea { bestArea = area; best = sub }
+                if sub is UITextInput, sub.canBecomeFirstResponder {
+                    let f = UIAccessibility.convertToScreenCoordinates(sub.bounds, in: sub)
+                    if f.contains(screenPoint) {
+                        let area = f.width * f.height
+                        if area < bestArea { bestArea = area; best = sub }
+                    }
                 }
                 walk(sub, depth: depth + 1)
             }
@@ -1448,29 +1507,37 @@ enum ScreenActuationEngine {
     /// Compact "x,y,w,h" for traces — full precision is noise in a one-line
     /// diagnostic that has to survive being pasted out of a UI.
     private static func short(_ r: CGRect) -> String {
-        r.size == .zero ? "\(Int(r.origin.x)),\(Int(r.origin.y))"
-                        : "\(Int(r.origin.x)),\(Int(r.origin.y)),\(Int(r.width)),\(Int(r.height))"
+        // `Int(_:)` traps on an infinite or NaN value, and `CGRect.null` has an infinite
+        // origin: tapping the chat's composer killed the app here (15 Pro Max, 16 November 2026).
+        func n(_ v: CGFloat) -> String { v.isFinite ? "\(Int(v))" : "-" }
+        return r.size == .zero ? "\(n(r.origin.x)),\(n(r.origin.y))"
+                               : "\(n(r.origin.x)),\(n(r.origin.y)),\(n(r.width)),\(n(r.height))"
     }
 
-    /// Every accessibility element under `root` whose screen frame contains
-    /// `screenPoint`, tightest first. Tightest-first matters: a row and the
-    /// label inside it both contain the point, and which one answers
-    /// `accessibilityActivate()` is up to whoever built the tree.
+    /// Every accessibility element under `root` paired with its screen frame
+    /// and area, walked once so callers (Rung 2c point match, miss diagnostic,
+    /// and Rung 2c-band) filter and sort cached rectangles instead of walking
+    /// the accessibility + subview tree twice and re-querying
+    /// `accessibilityFrame` hundreds of times per drag step.
     ///
-    /// `nil` point means "everything under here", which is what the failure
-    /// diagnostic reports so a miss can be told apart from an empty tree.
-    /// The UIView each element returned by the last `accessibilityElements`
-    /// walk came from: the element itself when it is a view, else the view
-    /// that published it. Lets a point rung tell an element of the target from
-    /// one that merely shares its point (a row behind a glass bar).
+    /// `elementOwners` records the UIView each element came from: the element
+    /// itself when it is a view, else the view that published it. Lets a point
+    /// rung tell an element of the target from one that merely shares its point
+    /// (a row behind a glass bar).
+    private struct PositionedAccessibilityElement {
+        let el: NSObject
+        let frame: CGRect
+        let area: CGFloat
+    }
+
     private static var elementOwners: [ObjectIdentifier: UIView] = [:]
 
     private static func owner(of element: NSObject) -> UIView? {
         elementOwners[ObjectIdentifier(element)]
     }
 
-    private static func accessibilityElements(in root: NSObject, containing screenPoint: CGPoint?) -> [NSObject] {
-        var hits: [(el: NSObject, area: CGFloat)] = []
+    private static func accessibilityElementsWithFrames(in root: NSObject) -> [PositionedAccessibilityElement] {
+        var items: [PositionedAccessibilityElement] = []
         var seen = Set<ObjectIdentifier>()
         var visited = 0
         var owners: [ObjectIdentifier: UIView] = [:]
@@ -1485,10 +1552,8 @@ enum ScreenActuationEngine {
 
             if obj.isAccessibilityElement {
                 let f = obj.accessibilityFrame
-                if screenPoint.map({ f.contains($0) }) ?? true {
-                    hits.append((obj, f.width * f.height))
-                    if let o = currentOwner { owners[ObjectIdentifier(obj)] = o }
-                }
+                items.append(PositionedAccessibilityElement(el: obj, frame: f, area: f.width * f.height))
+                if let o = currentOwner { owners[ObjectIdentifier(obj)] = o }
             }
 
             var children: [NSObject] = []
@@ -1517,7 +1582,7 @@ enum ScreenActuationEngine {
         }
         visit(root, depth: 0)
         elementOwners.merge(owners) { _, new in new }
-        return hits.sorted { $0.area < $1.area }.map(\.el)
+        return items
     }
 
     /// Walk up to the nearest table/collection cell, then to its owning
@@ -2098,20 +2163,33 @@ public struct TapElementTool: NativeTool {
     static func findAccessibilityElement(in view: UIView, id: String?, text: String?,
                                          strict: Bool = false,
                                          accept: ((NSObject) -> Bool)? = nil) -> NSObject? {
+        let hasId = id?.isEmpty == false
+        let hasText = text?.isEmpty == false
+        let hasQuery = hasId || hasText
+        if !hasQuery && strict { return nil }
+
+        let trimmedText = text?.trimmingCharacters(in: .whitespacesAndNewlines)
         var matched: [NSObject] = []
         var all: [NSObject] = []
         func leafMatches(_ el: NSObject) -> Bool {
-            if let id, !id.isEmpty,
+            if let id, hasId,
                let eid = InspectedView.objectAccessibilityIdentifier(el),
                eid.caseInsensitiveCompare(id) == .orderedSame { return true }
-            if let text, !text.isEmpty {
-                let hay = [el.accessibilityLabel, el.accessibilityValue].compactMap { $0 }.joined(separator: " ")
-                if hay.range(of: text, options: .caseInsensitive) != nil { return true }
+            if let text, hasText {
+                let label = el.accessibilityLabel
+                let value = el.accessibilityValue
+                if let label, let value {
+                    let hay = label + " " + value
+                    if hay.range(of: text, options: .caseInsensitive) != nil { return true }
+                } else if let s = label ?? value {
+                    if s.range(of: text, options: .caseInsensitive) != nil { return true }
+                }
             }
             return false
         }
         func visit(_ obj: NSObject, depth: Int) {
             if depth > 60 || all.count > 300 { return }
+            if !hasQuery && all.count >= 2 { return }
             var children: [NSObject] = []
             if let els = obj.accessibilityElements as? [NSObject] {
                 children = els
@@ -2122,16 +2200,22 @@ public struct TapElementTool: NativeTool {
                 }
             }
             if !children.isEmpty {
-                for c in children { visit(c, depth: depth + 1) }
+                for c in children {
+                    visit(c, depth: depth + 1)
+                    if !hasQuery && all.count >= 2 { return }
+                }
                 return
             }
             if obj.isAccessibilityElement {
                 all.append(obj)
-                if leafMatches(obj) { matched.append(obj) }
+                if hasQuery && leafMatches(obj) { matched.append(obj) }
                 return
             }
             if let v = obj as? UIView {
-                for sub in v.subviews where !sub.isHidden && sub.alpha > 0.01 { visit(sub, depth: depth + 1) }
+                for sub in v.subviews where !sub.isHidden && sub.alpha > 0.01 {
+                    visit(sub, depth: depth + 1)
+                    if !hasQuery && all.count >= 2 { return }
+                }
             }
         }
         visit(view, depth: 0)
@@ -2139,11 +2223,11 @@ public struct TapElementTool: NativeTool {
         // reading "Done keeps changes on this phone…" ahead of the Done button, and the
         // ladder declined the hint and never pressed the button. Tree order breaks ties.
         func rank(_ el: NSObject) -> Int {
-            if let id, !id.isEmpty, let eid = InspectedView.objectAccessibilityIdentifier(el),
+            if let id, hasId, let eid = InspectedView.objectAccessibilityIdentifier(el),
                eid.caseInsensitiveCompare(id) == .orderedSame { return 0 }
-            if let text, !text.isEmpty,
+            if let trimmedText, hasText,
                let label = el.accessibilityLabel?.trimmingCharacters(in: .whitespacesAndNewlines),
-               label.caseInsensitiveCompare(text.trimmingCharacters(in: .whitespacesAndNewlines)) == .orderedSame { return 0 }
+               label.caseInsensitiveCompare(trimmedText) == .orderedSame { return 0 }
             return el.accessibilityTraits.contains(.button) ? 1 : 2
         }
         let ranked = matched.enumerated()

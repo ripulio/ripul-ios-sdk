@@ -86,6 +86,15 @@ struct SessionFamiliesHarness: View {
     }
 
     var body: some View {
+        if Self.arguments.contains("--glass-sessions-list") {
+            GlassSessionsListMoveToHarness(sessions: Self.sessions)
+        } else {
+            familiesListBody
+        }
+    }
+
+    @ViewBuilder
+    private var familiesListBody: some View {
         // The list's own reading of the store for what may not be folded away.
         let families = SessionFamilies.arrange(
             Self.sessions, open: open, closed: closed,
@@ -252,6 +261,70 @@ struct SessionFamiliesHarness: View {
 
     private func toggle(_ fold: SessionFamilies.Fold) {
         if fold.isOpen { open.remove(fold.parentId) } else { open.insert(fold.parentId) }
+    }
+}
+
+@available(iOS 26.0, macOS 26.0, *)
+private struct GlassSessionsListMoveToHarness: View {
+    let sessions: [UnifiedSession]
+    @State private var bridge = AgentBridge()
+    @State private var store = SessionListStore()
+    @State private var navigation = NavigationStore()
+    @State private var placed: [String: String] = [:]
+    @State private var searchText = ""
+    @State private var renamingSession: ChatSession?
+    @State private var renameText = ""
+
+    private static let cache: RipulSessionCache = {
+        let suite = "io.ripul.tests.glassSessionsListMoveTo"
+        UserDefaults.standard.removePersistentDomain(forName: suite)
+        return UserDefaultsSessionCache(suiteName: suite)
+    }()
+
+    private func applyPlacement(_ targets: [UnifiedSession], under parent: UnifiedSession?, byItself: Bool) {
+        var next = placed
+        let value: String? = parent.map(\.metadataKey) ?? (byItself ? "" : nil)
+        for session in targets {
+            next[session.metadataKey] = value
+        }
+        placed = next
+    }
+
+    var body: some View {
+        GlassSessionsList(
+            bridge: bridge,
+            sessionStore: store,
+            navigationStore: navigation,
+            cache: Self.cache,
+            machines: [],
+            connectingMachineId: nil,
+            callbacks: SessionsListCallbacks(),
+            unifiedSessions: sessions,
+            isLoadingRemoteSessions: false,
+            hasResolvedMachines: true,
+            openingUnifiedSessionId: nil,
+            archivingUnifiedSessionId: nil,
+            deletingUnifiedSessionId: nil,
+            leavingUnifiedSessionId: nil,
+            deletingFromHost: false,
+            lastActiveBySessionId: [:],
+            onOpenUnifiedSession: { _ in },
+            onArchiveUnifiedSession: { _ in },
+            onDeleteUnifiedSession: { _ in },
+            onRemoveFromRipulUnifiedSession: { _ in },
+            onRemoveInvitedUnifiedSession: { _ in },
+            onLeaveInvitedUnifiedSession: { _ in },
+            onMoveUnifiedSession: { _, _ in },
+            onBatchArchive: { _ in },
+            onBatchDelete: { _ in },
+            placements: placed,
+            onPlaceSession: { session, parent, byItself in applyPlacement([session], under: parent, byItself: byItself) },
+            onPlaceSessions: { targets, parent, byItself in applyPlacement(targets, under: parent, byItself: byItself) },
+            showsMachinesPanel: false,
+            searchText: $searchText,
+            renamingSession: $renamingSession,
+            renameText: $renameText
+        )
     }
 }
 

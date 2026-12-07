@@ -147,6 +147,65 @@ final class NativeChatTableLayoutTests: XCTestCase {
         }
     }
 
+    @MainActor
+    func testFastTablesSettleOnFirstPassDeferMenuAndMatchCellFrames() {
+        let bodyRegistry = NativeChatRowStateRegistry()
+        let bodyHost = NSHostingView(
+            rootView: NativeChatMarkdownBody(content: widthFixture, selectable: false)
+                .nativeChatRowStateRoot(registry: bodyRegistry, rowId: "message")
+                .frame(width: 320)
+        )
+        let bodyWindow = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 640, height: 900),
+                                  styleMask: [.borderless], backing: .buffered, defer: false)
+        bodyWindow.contentView = bodyHost
+        defer { bodyWindow.contentView = nil }
+        bodyHost.layoutSubtreeIfNeeded()
+        let directFirstPassHeight = bodyHost.fittingSize.height
+        pump(bodyHost)
+        let directSettledHeight = bodyHost.fittingSize.height
+        XCTAssertEqual(directFirstPassHeight, directSettledHeight, accuracy: 0.5)
+
+        let fastModel = TableModel(source: widthFixture, width: 320)
+        var invalidated: [String] = []
+        fastModel.registry.onRowStateChanged = { invalidated.append($0) }
+        let recorder = TableRecorder()
+        let host = NSHostingView(rootView: TableFixture(model: fastModel, recorder: recorder))
+        let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 640, height: 900),
+                              styleMask: [.borderless], backing: .buffered, defer: false)
+        window.contentView = host
+        defer { window.contentView = nil }
+
+        host.layoutSubtreeIfNeeded()
+        let firstPassHeight = host.fittingSize.height
+        XCTAssertEqual(firstPassHeight, directSettledHeight, accuracy: 0.5)
+
+        // Menu items must not be built before the button is clicked.
+        let buttonsBeforeClick = descendants(host).compactMap { $0 as? NSButton }
+        XCTAssertFalse(buttonsBeforeClick.isEmpty)
+        for button in buttonsBeforeClick {
+            XCTAssertNil(button.menu)
+        }
+
+        pump(host)
+        XCTAssertEqual(host.fittingSize.height, firstPassHeight, accuracy: 0.5)
+        XCTAssertEqual(recorder.cells.count, 8)
+
+        let balancedWidth = tableWidth(recorder)
+        select(.fit, in: host)
+        XCTAssertLessThanOrEqual(tableWidth(recorder), 320.5)
+
+        select(.wide, in: host)
+        XCTAssertGreaterThan(tableWidth(recorder), balancedWidth)
+        XCTAssertEqual(invalidated, ["message", "message"])
+
+        select(.fit, in: host)
+        let narrowCellWidth = recorder.cells["1:0"]!.width
+        fastModel.width = 600
+        pump(host)
+        XCTAssertGreaterThan(recorder.cells["1:0"]!.width, narrowCellWidth)
+        XCTAssertLessThanOrEqual(tableWidth(recorder), 600.5)
+    }
+
     private var widthFixture: String {
         """
         | First column | Second column | Third column | Fourth column |
@@ -235,7 +294,10 @@ private final class TableModel: ObservableObject {
     @Published var fontSize: CGFloat = 14.5
     @Published var visible = true
     let registry = NativeChatRowStateRegistry()
-    init(source: String, width: CGFloat) { self.source = source; self.width = width }
+    init(source: String, width: CGFloat) {
+        self.source = source
+        self.width = width
+    }
 }
 
 private final class TableRecorder {
@@ -259,11 +321,14 @@ private struct TableFixture: View {
 
     private var markdown: some View {
         Markdown(NativeChatMarkdownDocument.parse(model.source))
-            .markdownTheme(NativeChatMarkdownTheme.theme.text {
-                FontSize(model.fontSize)
-            }.tableCell { configuration in
-                MeasuredTableCell(configuration: configuration)
-            })
+            .markdownTheme(
+                NativeChatMarkdownTheme.theme(fastCellStyle: false).text {
+                    FontSize(model.fontSize)
+                }.tableCell { configuration in
+                    MeasuredTableCell(configuration: configuration)
+                }
+            )
+            .markdownBlockMargins(NativeChatMarkdownBlocks.blockMargins)
             .markdownSoftBreakMode(.lineBreak)
     }
 }

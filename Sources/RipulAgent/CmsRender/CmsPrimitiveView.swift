@@ -29,7 +29,13 @@ struct CmsPrimitiveTree: View {
         let result = CmsPrimitives.resolve(tree, row: row, rows: rows, slot: slot, format: Self.format)
         Group {
             if let root = result.root {
-                CmsPrimitiveView(node: root, perform: perform)
+                CmsPrimitiveView(
+                    node: root,
+                    theme: runtime.theme,
+                    hostActions: Set(runtime.hostActions.keys),
+                    standalone: false,
+                    perform: perform
+                )
             }
         }
         .task(id: CmsPrimitives.querySlugs(tree)) {
@@ -69,13 +75,13 @@ struct CmsPrimitiveTree: View {
 /// One resolved node and those inside it.
 struct CmsPrimitiveView: View {
     let node: CmsPrimitive
+    let theme: CmsPortalTheme
+    var hostActions: Set<String> = []
+    var standalone: Bool = false
     let perform: (CmsCardAction, [String: CmsJSON]?) -> Void
     /// A grid's cell: it takes the row's full height, as a CSS grid's items do.
     var stretch = false
-    @EnvironmentObject private var runtime: CmsRuntime
     @Environment(\.dynamicTypeSize) private var typeSize
-
-    private var theme: CmsPortalTheme { runtime.theme }
 
     var body: some View {
         let tap = node.tap.flatMap(CmsCardAction.init).flatMap(available)
@@ -98,7 +104,7 @@ struct CmsPrimitiveView: View {
 
     /// An `open: { host }` this app doesn't handle is left out, as on cards.
     private func available(_ action: CmsCardAction) -> CmsCardAction? {
-        action.available(hostActions: Set(runtime.hostActions.keys)) ? action : nil
+        action.available(hostActions: hostActions) ? action : nil
     }
 
     // MARK: The box every node has
@@ -158,7 +164,7 @@ struct CmsPrimitiveView: View {
                 // spacers are down to their `min`.
                 HStack(alignment: vertical(node.align), spacing: CGFloat(node.gap ?? 0)) {
                     ForEach(node.children ?? []) { child in
-                        CmsPrimitiveView(node: child, perform: perform)
+                        CmsPrimitiveView(node: child, theme: theme, hostActions: hostActions, standalone: standalone, perform: perform)
                             .layoutPriority(Self.rowPriority(child))
                     }
                 }
@@ -168,7 +174,7 @@ struct CmsPrimitiveView: View {
             let columns = node.minWidth.map { [GridItem(.adaptive(minimum: CGFloat($0)), spacing: gap, alignment: .topLeading)] }
                 ?? Array(repeating: GridItem(.flexible(), spacing: gap, alignment: .topLeading), count: node.columns ?? 2)
             LazyVGrid(columns: columns, alignment: .leading, spacing: gap) {
-                ForEach(node.children ?? []) { CmsPrimitiveView(node: $0, perform: perform, stretch: true) }
+                ForEach(node.children ?? []) { CmsPrimitiveView(node: $0, theme: theme, hostActions: hostActions, standalone: standalone, perform: perform, stretch: true) }
             }
         case "overlay":
             overlay
@@ -203,36 +209,50 @@ struct CmsPrimitiveView: View {
         let base = all.filter { $0.place == nil }
         let placed = all.filter { $0.place != nil }
         let layers = ZStack(alignment: alignment(node.align) ?? .center) {
-            ForEach(base) { CmsPrimitiveView(node: $0, perform: perform) }
+            ForEach(base) { CmsPrimitiveView(node: $0, theme: theme, hostActions: hostActions, standalone: standalone, perform: perform) }
         }
         if base.isEmpty {
             // Nothing sizes it (a picture left out): each placed child keeps its side across the box's width.
             ZStack(alignment: .top) {
                 ForEach(placed) { child in
-                    CmsPrimitiveView(node: child, perform: perform)
+                    CmsPrimitiveView(node: child, theme: theme, hostActions: hostActions, standalone: standalone, perform: perform)
                         .frame(maxWidth: .infinity, alignment: alignment(child.place) ?? .center)
                 }
             }
         } else {
             placed.reduce(AnyView(layers)) { view, child in
                 AnyView(view.overlay(alignment: alignment(child.place) ?? .center) {
-                    CmsPrimitiveView(node: child, perform: perform)
+                    CmsPrimitiveView(node: child, theme: theme, hostActions: hostActions, standalone: standalone, perform: perform)
                 })
             }
         }
     }
 
     private var children: some View {
-        ForEach(node.children ?? []) { CmsPrimitiveView(node: $0, perform: perform) }
+        ForEach(node.children ?? []) { CmsPrimitiveView(node: $0, theme: theme, hostActions: hostActions, standalone: standalone, perform: perform) }
     }
 
     @ViewBuilder
     private var scroll: some View {
-        let stack = LazyHStack(alignment: .top, spacing: CGFloat(node.gap ?? 0)) { children }.scrollTargetLayout()
         if node.paging {
-            ScrollView(.horizontal, showsIndicators: false) { stack }.scrollTargetBehavior(.paging)
+            // One child is one page, as on the web (scroll snap, each child 100% wide): each takes the
+            // strip's width and a swipe settles on the next. `.paging` alone moved by the strip's width
+            // whatever the children's, so slides drifted off the page with each swipe (1 December 2026).
+            ScrollView(.horizontal, showsIndicators: false) {
+                LazyHStack(alignment: .top, spacing: CGFloat(node.gap ?? 0)) {
+                    ForEach(node.children ?? []) { child in
+                        CmsPrimitiveView(node: child, theme: theme, hostActions: hostActions, standalone: standalone, perform: perform)
+                            .containerRelativeFrame(.horizontal)
+                    }
+                }
+                .scrollTargetLayout()
+            }
+            .scrollTargetBehavior(.viewAligned(limitBehavior: .always))
         } else {
-            ScrollView(.horizontal, showsIndicators: false) { stack }.scrollTargetBehavior(.viewAligned)
+            ScrollView(.horizontal, showsIndicators: false) {
+                LazyHStack(alignment: .top, spacing: CGFloat(node.gap ?? 0)) { children }.scrollTargetLayout()
+            }
+            .scrollTargetBehavior(.viewAligned)
         }
     }
 
@@ -255,17 +275,40 @@ struct CmsPrimitiveView: View {
 
     @ViewBuilder
     private var image: some View {
-        let candidates = imageCandidates
         let shape: AnyShape = node.shape == "circle" ? AnyShape(Circle()) : AnyShape(RoundedRectangle(cornerRadius: CGFloat(node.radius ?? 0), style: .continuous))
-        if node.template {
-            CmsColumnPicture(candidates: candidates, size: points(node.width) ?? points(node.height) ?? 24, cornerRadius: 0,
-                             template: theme.color(role: node.color ?? .text))
+        if standalone {
+            if let src = node.src,
+               src.lowercased().hasPrefix("https://"),
+               let url = URL(string: src) {
+                let asyncImg = AsyncImage(url: url) { phase in
+                    if case .success(let img) = phase {
+                        if node.fit == "fit" {
+                            img.resizable().scaledToFit()
+                        } else {
+                            img.resizable().scaledToFill()
+                        }
+                    } else {
+                        Color.clear
+                    }
+                }
+                if let aspect = node.aspect {
+                    asyncImg.aspectRatio(CGFloat(aspect), contentMode: .fit).clipShape(shape)
+                } else {
+                    asyncImg.clipShape(shape)
+                }
+            }
         } else {
-            let picture = CmsChainImage(candidates: candidates, fit: node.fit == "fit" ? "contain" : "cover")
-            if let aspect = node.aspect {
-                picture.aspectRatio(CGFloat(aspect), contentMode: .fit).clipShape(shape)
+            let candidates = imageCandidates
+            if node.template {
+                CmsColumnPicture(candidates: candidates, size: points(node.width) ?? points(node.height) ?? 24, cornerRadius: 0,
+                                 template: theme.color(role: node.color ?? .text))
             } else {
-                picture.clipShape(shape)
+                let picture = CmsChainImage(candidates: candidates, fit: node.fit == "fit" ? "contain" : "cover")
+                if let aspect = node.aspect {
+                    picture.aspectRatio(CGFloat(aspect), contentMode: .fit).clipShape(shape)
+                } else {
+                    picture.clipShape(shape)
+                }
             }
         }
     }

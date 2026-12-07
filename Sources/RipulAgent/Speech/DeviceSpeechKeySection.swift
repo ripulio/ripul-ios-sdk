@@ -31,7 +31,7 @@ struct DeviceSpeechKeySection: View {
                 Button("Remove device key", role: .destructive) { removing = true }
                     .disabled(busy).uiKitIdentifier("VoiceSettings.deviceKey.remove")
                 if !voices.isEmpty {
-                    Picker("ElevenLabs voice", selection: $voiceID) {
+                    RipulPicker("ElevenLabs voice", selection: $voiceID) {
                         Text("Automatic").tag("")
                         ForEach(voices) { Text($0.displayLabel).tag($0.id) }
                     }.uiKitIdentifier("VoiceSettings.deviceKey.voice")
@@ -50,7 +50,7 @@ struct DeviceSpeechKeySection: View {
         } } footer: { RipulSectionFooter {
             Text("Optional. Stored in this app’s Keychain on this device. Speech and transcription connect directly to ElevenLabs using your account and quota. Nothing passes through Ripul’s servers or your paired Mac. Without a key, Standalone uses Apple speech. Internet access is needed for ElevenLabs.")
         } }.ripulThemedListRows()
-        .alert("Remove ElevenLabs key?", isPresented: $removing) {
+        .ripulAlert("Remove ElevenLabs key?", isPresented: $removing) {
             Button("Remove", role: .destructive) {
                 do {
                     try DeviceSpeechCredentials.remove()

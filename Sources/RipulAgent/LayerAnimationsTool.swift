@@ -81,6 +81,9 @@ public struct LayerAnimationsTool: NativeTool {
         let includeFinite = args["includeFinite"] as? Bool ?? false
 
         if action == "trace" {
+            guard !DebugProbes.off else {
+                return ["success": false, "error": "Measuring and logging is off for this launch"]
+            }
             let seconds = min(10, max(0.2, (args["seconds"] as? NSNumber)?.doubleValue ?? 1.5))
             let limit = min(30, max(1, (args["limit"] as? NSNumber)?.intValue ?? 10))
             let touch = args["touch"] as? [String: Any]
@@ -88,6 +91,9 @@ public struct LayerAnimationsTool: NativeTool {
         }
 
         if action == "changing" {
+            guard !DebugProbes.off else {
+                return ["success": false, "error": "Measuring and logging is off for this launch"]
+            }
             let seconds = min(10, max(1, (args["seconds"] as? NSNumber)?.doubleValue ?? 3))
             let limit = min(40, max(1, (args["limit"] as? NSNumber)?.intValue ?? 15))
             return await LayerChangeWatcher.watch(seconds: seconds, limit: limit, match: match)

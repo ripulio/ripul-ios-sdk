@@ -95,21 +95,37 @@ public struct UnifiedSession: Identifiable, Codable {
     ///
     /// MUST match `sessionIdToCliUuid` (cliSessionUuid.ts) and
     /// `ClaudeCliServer.sessionToUuid` — all three name the same file.
+    ///
+    /// Remembered per id: every row's `mergeKeys` asks for it on each key, and the
+    /// open chat's row was found by asking again for every row in the list, a
+    /// SHA-256 and some forty formatted strings a key, on the main thread
+    /// (204-207 ms in `applyActiveRow`, Peter's Duo, 16 November 2026).
     public static func cliUuid(for sessionId: String) -> String {
+        if let known = CliUuidMemo.shared.value(for: sessionId) { return known }
+        let uuid = computeCliUuid(for: sessionId)
+        CliUuidMemo.shared.remember(uuid, for: sessionId)
+        return uuid
+    }
+
+    static func computeCliUuid(for sessionId: String) -> String {
         let candidate = canonicalKey(sessionId)
         if isUuidShaped(candidate) { return candidate.lowercased() }
 
         // Non-uuid id (e.g. chat_<ts>) — hash the ORIGINAL id, prefix included.
-        let hex = SHA256.hash(data: Data(sessionId.utf8))
-            .map { String(format: "%02x", $0) }
-            .joined()
-        let p1 = String(hex.prefix(8))
-        let p2 = String(hex.dropFirst(8).prefix(4))
-        let p3 = "4" + String(hex.dropFirst(13).prefix(3))
-        let variantNibble = UInt8(String(hex.dropFirst(16).prefix(1)), radix: 16) ?? 0
+        let digits = Array("0123456789abcdef")
+        var hex: [Character] = []
+        hex.reserveCapacity(64)
+        for byte in SHA256.hash(data: Data(sessionId.utf8)) {
+            hex.append(digits[Int(byte >> 4)])
+            hex.append(digits[Int(byte & 0x0f)])
+        }
+        let p1 = String(hex[0..<8])
+        let p2 = String(hex[8..<12])
+        let p3 = "4" + String(hex[13..<16])
+        let variantNibble = UInt8(String(hex[16]), radix: 16) ?? 0
         let variant = (variantNibble & 0x3) | 0x8
-        let p4 = String(format: "%x", variant) + String(hex.dropFirst(17).prefix(3))
-        let p5 = String(hex.dropFirst(20).prefix(12))
+        let p4 = String(variant, radix: 16) + String(hex[17..<20])
+        let p5 = String(hex[20..<32])
         return "\(p1)-\(p2)-\(p3)-\(p4)-\(p5)"
     }
 
@@ -205,18 +221,71 @@ public struct UnifiedSession: Identifiable, Codable {
         return base + base.map { UnifiedSession.cliUuid(for: $0) }
     }
 
+    /// The id the page wakes this chat's server object by (`AgentBridge.prewarmSessions`):
+    /// its tab when open here, else its host chat id. Nil when unknown, so nothing is
+    /// woken by a guess.
+    public var wakeChatId: String? {
+        if let ripulSession { return ripulSession.id }
+        if id.hasPrefix("cli_") { return id }
+        if let key = matchKeys.first(where: { $0.hasPrefix("cli_") }) { return key }
+        if id.hasPrefix("claude-cli:") { return "cli_" + id.dropFirst("claude-cli:".count) }
+        return nil
+    }
+
     /// Every id this row's read state may be stored under. CLI sessions are
     /// keyed inconsistently (`cli_<uuid>` live, bare uuid from the scanner),
     /// so reading and writing unread state must both consult all of them.
     public var readStateKeys: [String] {
-        [id, ripulSession?.sourceChatId, ripulSession?.id].compactMap { $0 } + matchKeys
+        var keys: [String] = []
+        keys.reserveCapacity(3 + matchKeys.count)
+        keys.append(id)
+        if let ripulSession {
+            keys.append(ripulSession.sourceChatId)
+            keys.append(ripulSession.id)
+        }
+        keys.append(contentsOf: matchKeys)
+        return keys
+    }
+
+    /// Visits every alias in `readStateKeys` without allocating an array.
+    @inline(__always)
+    func forEachReadStateKey(_ body: (String) -> Void) {
+        body(id)
+        if let ripulSession {
+            body(ripulSession.sourceChatId)
+            body(ripulSession.id)
+        }
+        for key in matchKeys {
+            body(key)
+        }
+    }
+
+    /// True if any alias in `readStateKeys` satisfies `predicate`, without allocating.
+    @inline(__always)
+    func containsReadStateKey(where predicate: (String) -> Bool) -> Bool {
+        if predicate(id) { return true }
+        if let ripulSession {
+            if predicate(ripulSession.sourceChatId) || predicate(ripulSession.id) { return true }
+        }
+        return matchKeys.contains(where: predicate)
     }
 
     /// Every id the chat is known by, for what the server names by the
     /// owner's chat id: an invited member's tab knows it only as `hostChatId`.
     /// Not used for read state, which is kept per row.
     public var attentionKeys: [String] {
-        readStateKeys + [ripulSession?.hostChatId].compactMap { $0 }
+        var keys: [String] = []
+        keys.reserveCapacity(4 + matchKeys.count)
+        keys.append(id)
+        if let ripulSession {
+            keys.append(ripulSession.sourceChatId)
+            keys.append(ripulSession.id)
+        }
+        keys.append(contentsOf: matchKeys)
+        if let hostChatId = ripulSession?.hostChatId {
+            keys.append(hostChatId)
+        }
+        return keys
     }
 
     /// Copy of this row with a different (or no) matched Ripul tab, and
@@ -250,8 +319,14 @@ public struct UnifiedSession: Identifiable, Codable {
     func acceptsLocalTitle(_ session: ChatSession?) -> Bool {
         guard let session else { return false }
         guard let version = Self.manualTitleVersion(session) else { return !titleFromScan && titleRenamedAt == nil }
+        // Unversioned (`displayNameRenamedAt == nil || 0`) local `cliDisplayName`
+        // slots were populated by legacy `openRemoteSession` calls (including
+        // machine-name fallbacks like "Studio"). Real user renames always stamp
+        // `version > 0`, and JSONL custom titles already arrive on the scan row —
+        // so an unversioned local tab must never overwrite a host scan's title.
+        if titleFromScan && version <= 0 { return false }
         guard let current = titleRenamedAt else { return true }
-        return version > current || version == current && session.displayName >= title
+        return version > current || (version == current && session.displayName >= title)
     }
 
     /// True when this row represents the given local tab — the same identity
@@ -259,6 +334,12 @@ public struct UnifiedSession: Identifiable, Codable {
     /// screen holds the active tab, not a row) can find its row.
     public func represents(_ chat: ChatSession) -> Bool {
         if ripulSession?.id == chat.id { return true }
+        return !Set(mergeKeys).isDisjoint(with: Self.representedKeys(of: chat))
+    }
+
+    /// The names a row may know `chat` by: any of them among a row's `mergeKeys`
+    /// makes it the chat's row.
+    static func representedKeys(of chat: ChatSession) -> Set<String> {
         var keys: Set<String> = [chat.id, chat.sourceChatId]
         if chat.sourceChatId.hasPrefix("cli_") {
             keys.insert(String(chat.sourceChatId.dropFirst(4)))
@@ -268,7 +349,7 @@ public struct UnifiedSession: Identifiable, Codable {
             if host.hasPrefix("cli_") { keys.insert(String(host.dropFirst(4))) }
         }
         keys.insert(UnifiedSession.cliUuid(for: chat.hostChatId ?? chat.sourceChatId))
-        return !Set(mergeKeys).isDisjoint(with: keys)
+        return keys
     }
 
     /// True when this row's matched tab holds provider or model facts the row
@@ -520,6 +601,7 @@ public struct UnifiedSession: Identifiable, Codable {
         recentlyClosedLocalIds: Set<String> = [],
         confirmedMachineNames: Set<String> = [],
         tagsByKey: [String: [String]] = [:],
+        pinnedKeys: Set<String> = [],
         now: Date = Date()
     ) -> [UnifiedSession] {
         // Resolve a session's tags by trying each of its keys (and the
@@ -609,8 +691,15 @@ public struct UnifiedSession: Identifiable, Codable {
             let rowKeys = [r.id, r.sourceChatId, r.hostChatId].compactMap({ $0 })
             let remoteVersion = r.customTitle == nil ? nil : r.customTitleRenamedAt ?? 0
             let localVersion = Self.manualTitleVersion(ripulMatch)
+            // Require a versioned (> 0) local rename before letting a local tab
+            // override a host scan. Legacy `openRemoteSession` tabs wrote automatic
+            // titles and machine-name fallbacks ("Studio") into `cliDisplayName`
+            // with `renamedAt == 0`; requiring `version > 0` lets host scans
+            // immediately heal those rows while still letting real user renames
+            // (which always stamp `Date.now() > 0`) take precedence until synced.
             let useLocal = localVersion.map { version in
-                remoteVersion == nil || version > remoteVersion! || version == remoteVersion! && (ripulMatch?.displayName ?? "") >= r.displayName
+                guard version > 0 else { return false }
+                return remoteVersion == nil || version > remoteVersion! || (version == remoteVersion! && (ripulMatch?.displayName ?? "") >= r.displayName)
             } ?? false
             result.append(UnifiedSession(
                 id: r.id,
@@ -659,6 +748,15 @@ public struct UnifiedSession: Identifiable, Codable {
         func archivedElsewhere(_ s: ChatSession) -> Bool {
             guard s.isSharedGuest != true, s.hostChatId != nil,
                   let machine = s.remoteMachineName, confirmedMachineNames.contains(machine) else { return false }
+            if !pinnedKeys.isEmpty {
+                let candidates = [s.id, s.sourceChatId, s.hostChatId].compactMap { $0 }
+                if candidates.contains(where: { key in
+                    let canon = canonicalKey(key)
+                    return pinnedKeys.contains(key) || pinnedKeys.contains(canon) || pinnedKeys.contains(cliUuid(for: key))
+                }) {
+                    return false
+                }
+            }
             return now.timeIntervalSince(s.createdAt) > Self.orphanGraceInterval
         }
         var emittedOrphanUuids = Set<String>()
@@ -839,5 +937,56 @@ public enum RemoteSessionScan {
             }
         }
         return (sessions, names)
+    }
+}
+
+/// `UnifiedSession.cliUuid` by id. Read from the main thread and from the row
+/// builds off it, so under a lock. Ids are a few hundred chats' handful of
+/// names each; forgotten all at once should it ever pass the cap.
+final class CliUuidMemo: @unchecked Sendable {
+    static let shared = CliUuidMemo()
+    private let lock = NSLock()
+    private var values: [String: String] = [:]
+    private let cap = 20_000
+
+    func value(for id: String) -> String? {
+        lock.lock(); defer { lock.unlock() }
+        return values[id]
+    }
+
+    func remember(_ uuid: String, for id: String) {
+        lock.lock(); defer { lock.unlock() }
+        if values.count >= cap { values.removeAll(keepingCapacity: true) }
+        values[id] = uuid
+    }
+}
+
+/// Which row each name first belongs to, for finding a chat's row without a
+/// scan: the same answer as `rows.first { $0.represents(chat) }`.
+struct UnifiedSessionIndex {
+    private var byKey: [String: Int] = [:]
+    private var byTab: [String: Int] = [:]
+
+    init(_ rows: [UnifiedSession]) {
+        byKey.reserveCapacity(rows.count * 4)
+        for (position, row) in rows.enumerated() {
+            for key in row.mergeKeys where byKey[key] == nil { byKey[key] = position }
+            if let tab = row.ripulSession?.id, byTab[tab] == nil { byTab[tab] = position }
+        }
+    }
+
+    func row(representing chat: ChatSession, in rows: [UnifiedSession]) -> UnifiedSession? {
+        var first = byTab[chat.id]
+        for key in UnifiedSession.representedKeys(of: chat) {
+            if let position = byKey[key], position < (first ?? .max) { first = position }
+        }
+        guard let first, rows.indices.contains(first) else { return nil }
+        return rows[first]
+    }
+
+    /// The first row whose live tab is `tabId`.
+    func firstRow(forTab tabId: String, in rows: [UnifiedSession]) -> UnifiedSession? {
+        guard let position = byTab[tabId], rows.indices.contains(position) else { return nil }
+        return rows[position]
     }
 }

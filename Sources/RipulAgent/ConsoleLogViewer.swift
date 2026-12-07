@@ -267,8 +267,7 @@ private struct ConsoleTabView: View {
                             : Color.clear
                     )
                     .id(entry.id)
-                }.ripulThemedList()
-                .listStyle(.plain)
+                }.ripulThemedList(.logStream)
                 .font(.ripul(.caption, family: .code))
                 .onChange(of: logVersion) { _ in
                     if selectedIDs.isEmpty, let last = filteredLogs.last {
@@ -582,9 +581,7 @@ private struct ToolsTabView: View {
                 }
             } catch {}
         }
-        #if os(iOS)
-        .listStyle(.insetGrouped)
-        #endif
+        .ripulThemedList()
     }
 
     private func webHudBinding(_ state: Binding<Bool>, key: String) -> Binding<Bool> {

@@ -16,6 +16,7 @@ struct SessionMilestonesSection: View {
     let latestAnchor: AgentBridge.HumanChatAnchor?
     @Binding var isExpanded: Bool
     let patch: ([String: Any]) -> Void
+    var onJumpDismiss: (() -> Void)? = nil
 
     @State private var openId: String?
     @State private var adding = false
@@ -273,6 +274,7 @@ struct SessionMilestonesSection: View {
             if let start = milestone.startAnchor {
                 Button {
                     bridge.scrollToChatAnchor(start)
+                    onJumpDismiss?()
                 } label: {
                     Label("Jump to Where the Work Began", systemImage: "arrow.up.to.line")
                 }
@@ -321,8 +323,10 @@ struct SessionMilestonesSection: View {
     private func jump(to anchor: AgentBridge.MilestoneAnchor?, fallbackTime: String) {
         if let anchor {
             bridge.scrollToChatAnchor(anchor)
+            onJumpDismiss?()
         } else if let reached = Self.date(fallbackTime) {
             bridge.scrollToChatAnchor(correlationId: nil, ts: reached.timeIntervalSince1970 * 1000)
+            onJumpDismiss?()
         }
     }
 

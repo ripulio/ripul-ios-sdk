@@ -1,9 +1,35 @@
 import Foundation
 
-struct SimulatorTarget: Decodable, Equatable, Hashable {
+public enum PreviewDeviceKind: String, Codable, Equatable, Hashable, Sendable {
+    case simulator
+    case realDeviceRunner
+    case realDeviceApp
+}
+
+struct SimulatorTarget: Codable, Equatable, Hashable {
     let udid: String
     var developerDir: String? = nil
     var deviceSet: String? = nil
+    var kind: PreviewDeviceKind = .simulator
+
+    enum CodingKeys: String, CodingKey {
+        case udid, developerDir, deviceSet, kind
+    }
+
+    init(udid: String, developerDir: String? = nil, deviceSet: String? = nil, kind: PreviewDeviceKind = .simulator) {
+        self.udid = udid
+        self.developerDir = developerDir
+        self.deviceSet = deviceSet
+        self.kind = kind
+    }
+
+    init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        udid = try c.decode(String.self, forKey: .udid)
+        developerDir = try c.decodeIfPresent(String.self, forKey: .developerDir)
+        deviceSet = try c.decodeIfPresent(String.self, forKey: .deviceSet)
+        kind = try c.decodeIfPresent(PreviewDeviceKind.self, forKey: .kind) ?? .simulator
+    }
 
     var arguments: [String: Any] {
         var result: [String: Any] = ["udid": udid]
@@ -103,9 +129,12 @@ final class SimulatorPreviewState: ObservableObject {
     @Published private(set) var foldable = false
     /// What a control just said, shown for a few seconds.
     @Published private(set) var notice: String?
+    @Published private(set) var controlGlowActive = false
+    @Published private(set) var controlGlowPulseId = UUID()
     /// Asks the Mac, for the controls; set by the panel's controller.
     var invoke: Invoke?
     private var noticeGeneration = UUID()
+    private var controlGlowGeneration = UUID()
     /// What a panel floated from the Simulators screen keeps its simulators
     /// under: it belongs to no chat (`AgentBridge.floatSimulator`).
     static let floatedChatId = "ripul.floated"
@@ -117,6 +146,12 @@ final class SimulatorPreviewState: ObservableObject {
     /// iPhone Duo's side strip, `AgentBridge.simulatorPreviewButtonHosted`):
     /// minimised, the panel then floats no round button of its own.
     @Published var buttonHosted = false
+    /// Sends true while the panel is flying to or from its hosted toolbar
+    /// button, and false once it has landed. A subject rather than
+    /// `@Published`: the panel observes this state, and re-rendering the whole
+    /// panel at both ends of the flight was part of the jank.
+    let buttonInFlight = PassthroughSubject<Bool, Never>()
+    let buttonDestination = FloatingPanelDestination()
     /// The person is driving the simulator: live video that takes their fingers.
     @Published var live = false
     /// The simulator is maximized to fill the whole screen, as in the Simulators pane.
@@ -131,6 +166,8 @@ final class SimulatorPreviewState: ObservableObject {
     var fullScreenContent: LiveContent?
     var fullScreenPresentation: FullScreenPresentation?
     var floatWindow: FloatWindow?
+    /// Handles hardware/clipboard/playback actions when previewing a real device (`kind != .simulator`).
+    var onHostControl: ((String, String, String) -> Void)?
 
     var canMaximize: Bool { fullScreenPresentation != nil || fullScreenContent != nil || liveContent != nil }
     /// The window's dock (`PreviewDockState`), where a wide window can hold a simulator beside the app.
@@ -163,6 +200,8 @@ final class SimulatorPreviewState: ObservableObject {
     }
     /// How long a fold takes to settle before Control comes back on the new screen.
     var foldSettles: Duration = .milliseconds(700)
+    /// How long the take-control button glows after tapping the screen in read-only mode.
+    var controlGlowDuration: Duration = .milliseconds(2400)
     var clock: () -> Date = Date.init
 
     var aspectRatio: CGFloat { imageSize.height > 0 ? imageSize.width / imageSize.height : 0.47 }
@@ -209,10 +248,15 @@ final class SimulatorPreviewState: ObservableObject {
     /// preview, a later automatic open in the same chat keeps the person's
     /// minimise, and one for the simulator already showing changes nothing. A
     /// simulator being driven is never taken away: a new one waits in the switch.
-    func open(_ target: SimulatorTarget, machineId: String, chatId: String, automatic: Bool = false) {
+    func open(_ target: SimulatorTarget, machineId: String, chatId: String, automatic: Bool = false,
+              title explicitTitle: String? = nil, screenSize: CGSize? = nil, foldable isFoldable: Bool = false) {
         // An agent driving this very app in a simulator, as agents testing
         // Ripul do: its picture here would be this screen inside itself.
-        if let own = ownSimulatorUdid, own.caseInsensitiveCompare(target.udid) == .orderedSame { return }
+        if target.kind == .simulator,
+           let own = ownSimulatorUdid, own.caseInsensitiveCompare(target.udid) == .orderedSame { return }
+        if let explicitTitle, !explicitTitle.isEmpty {
+            names[target.udid] = explicitTitle
+        }
         if visibleChatId == nil { visibleChatId = chatId }
         guard chatId == visibleChatId else {
             // A chat out of sight: its panel opens there for when it is shown.
@@ -247,6 +291,13 @@ final class SimulatorPreviewState: ObservableObject {
             select(next)
         } else if !automatic, error != nil {
             retry()
+        }
+        if target.kind != .simulator {
+            title = explicitTitle ?? names[target.udid] ?? "Device"
+            foldable = isFoldable
+            logicalScreenSize = screenSize ?? CGSize(width: 393, height: 852)
+            chrome = .defaultPhone
+            error = nil
         }
         if !automatic || !hadPanel { collapsed = false }
     }
@@ -295,6 +346,7 @@ final class SimulatorPreviewState: ObservableObject {
         }
         generation = UUID()
         selection = nil; targets = []; live = false; maximized = false
+        controlGlowActive = false; controlGlowGeneration = UUID()
         resetFrame(); error = nil; appearance = nil; title = "Simulator"; foldable = false
     }
 
@@ -354,7 +406,8 @@ final class SimulatorPreviewState: ObservableObject {
         guard let selection, let dock else { return }
         let docked = PreviewDockState.Simulator(
             target: selection.target, machineId: selection.machineId, chatId: selection.chatId,
-            name: names[selection.target.udid] ?? title, foldable: foldable, screenSize: effectiveScreenSize)
+            name: names[selection.target.udid] ?? title, foldable: foldable, screenSize: effectiveScreenSize,
+            kind: selection.target.kind)
         // The dock has its own live picture; out of it, the panel comes back open.
         live = false
         maximized = false
@@ -443,6 +496,7 @@ final class SimulatorPreviewState: ObservableObject {
         visibleChatId = chatId
         generation = UUID()
         resetFrame(); error = nil; appearance = nil; live = false; maximized = false; foldable = false
+        controlGlowActive = false; controlGlowGeneration = UUID()
         if let chatId, let back = kept.removeValue(forKey: chatId) {
             selection = back.selection; targets = back.targets; collapsed = back.collapsed
             title = names[back.selection.target.udid] ?? "Simulator"
@@ -472,10 +526,29 @@ final class SimulatorPreviewState: ObservableObject {
         Control(action: "rotateLeft", title: "Rotate Left", symbol: "rotate.left"),
         Control(action: "rotateRight", title: "Rotate Right", symbol: "rotate.right"),
     ]
-    /// The buttons for the simulator showing: an Android emulator has its own.
+    /// Controls shown for a physical device via `device-runner`.
+    static let runnerControls = [
+        Control(action: "home", title: "Home", symbol: "house"),
+        Control(action: "appSwitcher", title: "App Switcher", symbol: "rectangle.on.rectangle"),
+        Control(action: "keyboard", title: "Keyboard", symbol: "keyboard"),
+        Control(action: "paste", title: "Paste to Phone", symbol: "doc.on.clipboard"),
+        Control(action: "copy", title: "Copy from Phone", symbol: "doc.on.doc"),
+        Control(action: "lock", title: "Lock Phone", symbol: "lock"),
+    ]
+    /// Controls shown for a live SDK app preview.
+    static let liveAppControls = [
+        Control(action: "pause", title: "Pause / Resume", symbol: "pause.fill"),
+        Control(action: "keyboard", title: "Keyboard", symbol: "keyboard"),
+    ]
+    /// The buttons for the device showing: physical phone runner, live SDK app, Android emulator, or iOS simulator.
     var hardwareControls: [Control] {
-        guard let udid = selection?.target.udid, AndroidEmulatorUDID.isAndroid(udid) else { return Self.controls }
-        return Self.androidControls
+        switch selection?.target.kind {
+        case .realDeviceRunner: return Self.runnerControls
+        case .realDeviceApp: return Self.liveAppControls
+        case .simulator, .none:
+            guard let udid = selection?.target.udid, AndroidEmulatorUDID.isAndroid(udid) else { return Self.controls }
+            return Self.androidControls
+        }
     }
     static let foldControls = [
         Control(action: "open", title: "Open", symbol: "book"),
@@ -484,7 +557,12 @@ final class SimulatorPreviewState: ObservableObject {
     ]
 
     func control(_ action: String) async {
-        guard let selection, let invoke else { return }
+        guard let selection else { return }
+        if selection.target.kind != .simulator || action == "fillUsername" || action == "fillPassword" {
+            onHostControl?(selection.target.udid, selection.machineId, action)
+            return
+        }
+        guard let invoke else { return }
         let response = await invoke(selection.machineId, "simulatorControl", [selection.target.arguments, ["action": action]], selection.chatId)
         guard response["success"] as? Bool == true else {
             let said = response["error"] as? String
@@ -520,10 +598,28 @@ final class SimulatorPreviewState: ObservableObject {
     func setLive(_ enabled: Bool) {
         guard live != enabled else { return }
         live = enabled
+        controlGlowActive = false
+        controlGlowGeneration = UUID()
         if enabled {
             show(notice: "Control mode — touch to interact, drag the toolbar to move")
         } else {
             show(notice: "View mode — preview only")
+        }
+    }
+
+    func nudgeControlButton() {
+        guard !live, selection != nil, liveContent != nil else { return }
+        let generation = UUID()
+        controlGlowGeneration = generation
+        controlGlowPulseId = generation
+        controlGlowActive = true
+        UIImpactFeedbackGenerator(style: .light).impactOccurred()
+        show(notice: "Tap the hand button to take control")
+        Task { @MainActor in
+            try? await Task.sleep(for: controlGlowDuration)
+            if controlGlowGeneration == generation {
+                controlGlowActive = false
+            }
         }
     }
 
@@ -541,13 +637,16 @@ final class SimulatorPreviewState: ObservableObject {
         generation = UUID()
         selection = next
         live = false
+        controlGlowActive = false
+        controlGlowGeneration = UUID()
         fullScreenGeneration = UUID()
         resetFrame(); error = nil; appearance = nil; foldable = false
         title = names[next.target.udid] ?? "Simulator"
     }
 
     func refresh(invoke: Invoke) async {
-        guard let selection, allowed, !collapsed, !live, !maximized, !isDocked, !inFlight else { return }
+        guard let selection, selection.target.kind == .simulator,
+              allowed, !collapsed, !live, !maximized, !isDocked, !inFlight else { return }
         if error != nil, let failedAt, clock().timeIntervalSince(failedAt) < Self.askAgainAfterFailure { return }
         inFlight = true
         let version = generation
@@ -658,7 +757,12 @@ final class SimulatorPreviewState: ObservableObject {
         guard allowed != value else { return }
         allowed = value
         // Hidden under a sheet or the keyboard's own screen: the live video stops too.
-        if !value { live = false; maximized = false }
+        if !value {
+            live = false
+            maximized = false
+            controlGlowActive = false
+            controlGlowGeneration = UUID()
+        }
     }
 
     /// What a failed request means to the person looking at it.
@@ -708,7 +812,16 @@ struct SimulatorPreviewPanel: View {
     var storageKey = "ripul.simulatorPreview"
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.displayScale) private var displayScale
+    @State private var controlPulse = false
     private var spring: Animation? { reduceMotion ? nil : .spring(response: 0.38, dampingFraction: 0.88) }
+
+    private func startControlGlowPulse() {
+        controlPulse = false
+        guard !reduceMotion else { return }
+        withAnimation(.easeInOut(duration: 0.48).repeatCount(4, autoreverses: true)) {
+            controlPulse = true
+        }
+    }
 
     var body: some View {
         GeometryReader { geometry in
@@ -723,22 +836,23 @@ struct SimulatorPreviewPanel: View {
                 let shape = ratio / (1 - band)
                 let bar = Self.toolbarHeight
                 let opening = min(geometry.size.width / 3, 300)
+                let chrome = state.effectiveChrome
+                let screenSize = state.effectiveScreenSize
                 // The buttons in a toolbar above the picture; two fingers resize
                 // the pictures, and under Control they are the simulator's. It
-                // moves anywhere in the window, over the chat's title and bottom
-                // bar too (Peter, 3 November 2026), and is sized between them.
+                // moves and resizes freely across the entire container bounds.
                 RipulFloatingPanel(storageKey: storageKey, defaultSize: CGSize(width: opening, height: opening / shape + bar),
                     minSize: CGSize(width: 120, height: 120 / shape + bar), showsResizeGrip: !state.collapsed,
-                    aspectRatio: shape, toolbarHeight: bar, contentInsets: UIEdgeInsets(top: 52, left: 0, bottom: 88, right: 0), avoidsKeyboard: true,
+                    aspectRatio: shape, toolbarHeight: bar, contentInsets: UIEdgeInsets(top: 52, left: 0, bottom: 88, right: 0), avoidsKeyboard: false,
                     movesToWindowEdges: true, movesFromTopStrip: state.live ? bar : nil, keepsTrailingEdge: true,
                     pinchesToResize: !state.live && !state.collapsed) { size in
-                    let width = min(size.width, geometry.size.width - 24, max(120, (geometry.size.height - 156 - bar) * shape))
+                    let width = min(size.width, geometry.size.width, max(120, (geometry.size.height - bar) * shape))
                     let displaySize = CGSize(width: width, height: width / ratio)
                     let tucked = displaySize.height * band
                     let screenRect = SimulatorChromePath.screenRect(
                         in: displaySize,
-                        screenSize: state.effectiveScreenSize,
-                        chrome: state.effectiveChrome,
+                        screenSize: screenSize,
+                        chrome: chrome,
                         includesButtonPadding: true
                     )
                     let screenPadding = EdgeInsets(
@@ -747,11 +861,10 @@ struct SimulatorPreviewPanel: View {
                         bottom: max(6, displaySize.height - screenRect.maxY + 4),
                         trailing: max(6, displaySize.width - screenRect.maxX + 4)
                     )
-                    // Minimising shrinks the panel into its minimise button at the
-                    // top-right, and expanding grows it back out (`keepsTrailingEdge`).
-                    // Where the host keeps that button in its own chrome, the panel
-                    // shrinks into its corner and leaves nothing behind.
-                    FloatingPanelCollapse(collapsed: state.collapsed, expanded: CGSize(width: width, height: width / shape + bar),
+                    // A local button uses the corner collapse. A hosted button
+                    // gets the whole, stationary panel through UIKit below, so
+                    // its picture can fly all the way into the actual toolbar.
+                    FloatingPanelCollapse(collapsed: state.collapsed && !state.buttonHosted, expanded: CGSize(width: width, height: width / shape + bar),
                                           button: state.buttonHosted ? 0 : 56, animation: spring) {
                         VStack(spacing: 0) {
                             // Over the picture's band: a finger on the bar, or in the
@@ -764,16 +877,29 @@ struct SimulatorPreviewPanel: View {
                                 .contentShape(.interaction, Rectangle())
                                 .zIndex(1)
                             ZStack {
-                                if state.live && !state.maximized, let liveContent = state.liveContent {
-                                    // The person's fingers go to the simulator; the panel moves from its toolbar.
+                                if (state.live || (selection.target.kind != .simulator && !state.collapsed)) && !state.maximized && state.allowed,
+                                   let liveContent = state.liveContent {
+                                    // The person's fingers go to the simulator when live; in read-only mode
+                                    // real devices still render their live stream without capturing touches.
                                     liveContent(selection.target.udid, selection.machineId)
-                                        .accessibilityIdentifier("SimulatorPreview.live")
+                                        .allowsHitTesting(state.live)
+                                        .accessibilityIdentifier(state.live ? "SimulatorPreview.live" : "SimulatorPreview.readOnly")
                                 } else {
                                     SimulatorPreviewImage(
                                         frame: state.frame,
                                         chrome: state.effectiveChrome,
                                         viewportSize: state.effectiveScreenSize
                                     ).allowsHitTesting(false)
+                                }
+                                if !state.live && !state.collapsed && state.liveContent != nil {
+                                    Color.clear
+                                        .contentShape(Rectangle())
+                                        .onTapGesture {
+                                            if !state.gestureHoldsButtons {
+                                                state.nudgeControlButton()
+                                            }
+                                        }
+                                        .accessibilityIdentifier("SimulatorPreview.readOnlyTapCatcher")
                                 }
                                 if !state.live, let error = state.error {
                                     VStack(spacing: 8) {
@@ -783,7 +909,7 @@ struct SimulatorPreviewPanel: View {
                                     .padding(8)
                                     .padding(screenPadding)
                                     .frame(maxWidth: .infinity, maxHeight: .infinity)
-                                } else if !state.live, state.imageSize == .zero {
+                                } else if !state.live, selection.target.kind == .simulator, state.imageSize == .zero {
                                     ProgressView()
                                         .padding(screenPadding)
                                         .frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -814,17 +940,18 @@ struct SimulatorPreviewPanel: View {
                         }
                     } minimised: {
                         if !state.buttonHosted {
-                            control("pip", label: "Expand simulator preview", id: "expand", diameter: 56, iconSize: 22) { state.collapsed = false }
+                            let noun = deviceNoun(for: selection.target)
+                            control("iphone", label: "Expand \(noun.lowercased()) preview", id: "expand", diameter: 56, iconSize: 22) { state.collapsed = false }
                                 .contextMenu { MenuIcons {
-                                    Button { state.collapsed = false } label: { Label("Expand Simulator", systemImage: "pip.exit") }
+                                    Button { state.collapsed = false } label: { Label("Expand \(noun)", systemImage: "pip.exit") }
                                     if state.canMaximize {
-                                        Button { state.maximize() } label: { Label("Maximize Simulator", systemImage: "arrow.up.left.and.arrow.down.right") }
+                                        Button { state.maximize() } label: { Label("Maximize \(noun)", systemImage: "arrow.up.left.and.arrow.down.right") }
                                     }
                                     if state.floatWindow != nil {
                                         Button { state.floatOut() } label: { Label("Float in New Window", systemImage: "macwindow.badge.plus") }
                                     }
                                     if state.closeDismisses {
-                                        Button(role: .destructive) { state.close() } label: { Label("Close Simulator", systemImage: "xmark") }
+                                        Button(role: .destructive) { state.close() } label: { Label("Close \(noun)", systemImage: "xmark") }
                                     }
                                 }}
                                 .clipShape(Circle())
@@ -833,11 +960,37 @@ struct SimulatorPreviewPanel: View {
                         }
                     }
                 }
+                .minimising(
+                    to: state.buttonDestination,
+                    hosted: state.buttonHosted,
+                    collapsed: state.collapsed,
+                    pictureLayout: { boundsSize in
+                        Self.pictureLayout(
+                            for: boundsSize,
+                            chrome: chrome,
+                            screenSize: screenSize,
+                            ratio: ratio,
+                            band: band
+                        )
+                    }
+                ) { inFlight in
+                    state.buttonInFlight.send(inFlight)
+                }
                 .docking(dockOffer)
                 .onGesture { [state] in state.gestureHoldsButtons = $0 }
             }
         }
-        .ignoresSafeArea(.container)
+        .ignoresSafeArea()
+        .onChange(of: state.controlGlowActive) { _, active in
+            if !active {
+                withAnimation(.easeOut(duration: 0.2)) { controlPulse = false }
+            } else {
+                startControlGlowPulse()
+            }
+        }
+        .onChange(of: state.controlGlowPulseId) { _, _ in
+            if state.controlGlowActive { startControlGlowPulse() }
+        }
         .fullScreenCover(
             isPresented: Binding(
                 get: { state.maximized && state.selection != nil && state.canMaximize },
@@ -856,7 +1009,10 @@ struct SimulatorPreviewPanel: View {
     private var dockOffer: FloatingPanelDocking {
         FloatingPanelDocking(
             canDock: { [state] width in state.canMaximize && (state.dock?.canDock(containerWidth: width) ?? false) },
-            hover: { [state] over in state.dock?.hover(.simulator, over, screen: state.effectiveScreenSize) },
+            hover: { [state] over in
+                let label = state.selection?.target.kind == .simulator ? "simulator" : "device"
+                state.dock?.hover(.simulator, over, screen: state.effectiveScreenSize, label: label)
+            },
             drop: { [state] in state.dockIntoWindow() })
     }
 
@@ -901,12 +1057,12 @@ struct SimulatorPreviewPanel: View {
 
     private func legacyFullScreenControls(for selection: SimulatorPreviewState.Selection) -> some View {
         HStack {
-            Menu {
+            RipulMenu {
                 MenuIcons {
                     ForEach(state.hardwareControls) { item in
                         Button { Task { await state.control(item.action) } } label: { Label(item.title, systemImage: item.symbol) }
                     }
-                    if state.foldable {
+                    if state.foldable && selection.target.kind == .simulator {
                         Divider()
                         ForEach(SimulatorPreviewState.foldControls) { item in
                             Button { Task { await state.control(item.action) } } label: { Label(item.title, systemImage: item.symbol) }
@@ -959,11 +1115,42 @@ struct SimulatorPreviewPanel: View {
             SimulatorFullScreenControls.Action(id: item.action, title: item.title, symbol: item.symbol,
                 perform: { Task { await state.control(item.action) } })
         }
-        let simulatorMenu: UIMenu? = state.targets.count > 1 ? UIMenu(title: "Simulators", children: state.targets.map { target in
+        let menuTitle = state.targets.contains(where: { $0.kind != .simulator }) ? "Devices" : "Simulators"
+        let simulatorMenu: UIMenu? = state.targets.count > 1 ? UIMenu(title: menuTitle, children: state.targets.map { target in
             UIAction(title: name(of: target), state: target == selection.target ? .on : .off) { _ in state.switchTo(target) }
         }) : nil
         return SimulatorFullScreenControls(screenSize: state.effectiveScreenSize, actions: actions,
                                            simulatorMenu: simulatorMenu, restore: { state.restoreFromMaximize() })
+    }
+
+    /// Computes the simulator phone's visual chassis rect (excluding the floating
+    /// toolbar capsule above and empty padding below) for the morph transition.
+    static func pictureLayout(
+        for boundsSize: CGSize,
+        chrome: SimulatorDisplayChrome,
+        screenSize: CGSize,
+        ratio: CGFloat,
+        band: CGFloat
+    ) -> FloatingPanelPictureLayout {
+        let bar = Self.toolbarHeight
+        let width = boundsSize.width
+        let displaySize = CGSize(width: width, height: width / max(ratio, 0.01))
+        let tucked = displaySize.height * band
+        let screenRect = SimulatorChromePath.screenRect(
+            in: displaySize,
+            screenSize: screenSize,
+            chrome: chrome,
+            includesButtonPadding: true
+        )
+        let scale = screenSize.width > 0 ? (screenRect.width / screenSize.width) : 1
+        let pictureOriginY = bar - tucked
+        let minX = max(0, screenRect.minX - CGFloat(chrome.bezelLeft) * scale)
+        let minY = max(bar, pictureOriginY + screenRect.minY - CGFloat(chrome.bezelTop) * scale)
+        let chassisW = min(max(0, width - minX), screenRect.width + CGFloat(chrome.bezelLeft + chrome.bezelRight) * scale)
+        let chassisH = min(max(0, boundsSize.height - minY), screenRect.height + CGFloat(chrome.bezelTop + chrome.bezelBottom) * scale)
+        let rect = CGRect(x: minX, y: minY, width: max(chassisW, 1), height: max(chassisH, 1))
+        let cornerRadius = SimulatorChromePath.outerChassisRadius(for: chrome) * scale
+        return FloatingPanelPictureLayout(pictureRect: rect, toolbarHeight: bar, cornerRadius: cornerRadius)
     }
 
     // MARK: The toolbar
@@ -1010,10 +1197,13 @@ struct SimulatorPreviewPanel: View {
     }
 
     private var availableTools: [Tool] {
-        Tool.allCases.filter { tool in
+        let kind = state.selection?.target.kind ?? .simulator
+        return Tool.allCases.filter { tool in
             switch tool {
             case .close, .menu, .minimise: return true
-            case .home: return state.live
+            case .home:
+                if kind == .realDeviceApp { return false }
+                return state.live
             case .window: return state.floatWindow != nil || state.canMaximize
             case .control: return state.liveContent != nil
             }
@@ -1047,9 +1237,10 @@ struct SimulatorPreviewPanel: View {
 
     @ViewBuilder
     private func barButton(_ tool: Tool, showing: SimulatorTarget, width: CGFloat) -> some View {
+        let noun = showing.kind == .simulator ? "simulator" : "device"
         switch tool {
         case .close:
-            barTool("xmark", label: "Close simulator preview", id: "close", width: width) {
+            barTool("xmark", label: "Close \(noun) preview", id: "close", width: width) {
                 if state.closeDismisses {
                     state.close()
                 } else {
@@ -1063,18 +1254,18 @@ struct SimulatorPreviewPanel: View {
             barTool("house", label: "Home", id: "home", width: width) { Task { await state.control("home") } }
         case .window:
             if state.floatWindow != nil {
-                barTool("macwindow.badge.plus", label: "Float simulator in new window", id: "float", width: width) { state.floatOut() }
+                barTool("macwindow.badge.plus", label: "Float \(noun) in new window", id: "float", width: width) { state.floatOut() }
             } else {
-                barTool("arrow.up.left.and.arrow.down.right", label: "Maximize simulator", id: "maximize", width: width) { state.maximize() }
+                barTool("arrow.up.left.and.arrow.down.right", label: "Maximize \(noun)", id: "maximize", width: width) { state.maximize() }
             }
         case .control:
             if state.live {
-                barTool("hand.raised.slash", label: "Stop controlling the simulator", id: "watch", width: width) { state.setLive(false) }
+                barTool("hand.raised.slash", label: "Stop controlling the \(noun)", id: "watch", width: width) { state.setLive(false) }
             } else {
-                barTool("hand.point.up.left", label: "Control the simulator", id: "control", width: width) { state.setLive(true) }
+                controlGlowTool(label: "Control the \(noun)", width: width) { state.setLive(true) }
             }
         case .minimise:
-            barTool("minus", label: "Minimise simulator preview", id: "minimize", width: width) {
+            barTool("minus", label: "Minimise \(noun) preview", id: "minimize", width: width) {
                 state.live = false
                 state.collapsed = true
             }
@@ -1098,14 +1289,48 @@ struct SimulatorPreviewPanel: View {
         .uiKitIdentifier("SimulatorPreview.\(id)")
     }
 
+    private func controlGlowTool(label: String, width: CGFloat, action: @escaping () -> Void) -> some View {
+        let glowing = state.controlGlowActive
+        let pulse = glowing && controlPulse
+        return Button { if !state.gestureHoldsButtons { action() } } label: {
+            Image(systemName: "hand.point.up.left")
+                .font(.ripulIcon(size: Self.iconSize, weight: .semibold))
+                .foregroundStyle(glowing ? .ripul(.accent) : .ripul(.text))
+                .scaleEffect(pulse && !reduceMotion ? 1.14 : 1.0)
+                .frame(width: width, height: Self.barHeight)
+                .background {
+                    if glowing {
+                        Capsule()
+                            .fill(Color.ripul(.accent).opacity(pulse ? 0.36 : 0.22))
+                            .overlay(
+                                Capsule()
+                                    .stroke(Color.ripul(.accent).opacity(pulse ? 1.0 : 0.65), lineWidth: 1.5)
+                            )
+                            .frame(width: max(0, width - 4), height: max(0, Self.barHeight - 8))
+                            .shadow(color: Color.ripul(.accent).opacity(pulse ? 0.9 : 0.55), radius: pulse ? 10 : 6)
+                    }
+                }
+                .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel(label)
+        .accessibilityValue(glowing ? "Highlighted" : "")
+        .uiKitIdentifier("SimulatorPreview.control")
+    }
+
+    private func deviceNoun(for target: SimulatorTarget) -> String {
+        target.kind == .simulator ? "Simulator" : "Device"
+    }
+
     /// The simulator's hardware, as its Mac offers it: Home, the app switcher,
     /// rotating, and opening or closing a foldable; with several simulators,
     /// the switch between them (not while driving, which switching would stop).
     private func toolsMenu(showing: SimulatorTarget, width: CGFloat) -> some View {
-        Menu {
+        let noun = deviceNoun(for: showing)
+        return RipulMenu {
             MenuIcons {
                 if state.canMaximize {
-                    Button { state.maximize() } label: { Label("Maximize Simulator", systemImage: "arrow.up.left.and.arrow.down.right") }
+                    Button { state.maximize() } label: { Label("Maximize \(noun)", systemImage: "arrow.up.left.and.arrow.down.right") }
                 }
                 if state.floatWindow != nil {
                     Button { state.floatOut() } label: { Label("Float in New Window", systemImage: "macwindow.badge.plus") }
@@ -1113,10 +1338,23 @@ struct SimulatorPreviewPanel: View {
                 if state.canMaximize || state.floatWindow != nil {
                     Divider()
                 }
+                if !AndroidEmulatorUDID.isAndroid(showing.udid) && (showing.kind != .simulator || state.live) {
+                    Menu {
+                        Button { Task { await state.control("fillUsername") } } label: {
+                            Label("Username", systemImage: "person.fill")
+                        }
+                        Button { Task { await state.control("fillPassword") } } label: {
+                            Label("Password", systemImage: "key.fill")
+                        }
+                    } label: {
+                        Label("iPhone Passwords", systemImage: "key.fill")
+                    }
+                    Divider()
+                }
                 ForEach(state.hardwareControls) { item in
                     Button { Task { await state.control(item.action) } } label: { Label(item.title, systemImage: item.symbol) }
                 }
-                if state.foldable {
+                if state.foldable && state.selection?.target.kind == .simulator {
                     Divider()
                     ForEach(SimulatorPreviewState.foldControls) { item in
                         Button { Task { await state.control(item.action) } } label: { Label(item.title, systemImage: item.symbol) }
@@ -1129,7 +1367,7 @@ struct SimulatorPreviewPanel: View {
                 // A floated panel's Close gives way first on a narrow bar.
                 if state.closeDismisses {
                     Divider()
-                    Button(role: .destructive) { state.close() } label: { Label("Close Simulator", systemImage: "xmark") }
+                    Button(role: .destructive) { state.close() } label: { Label("Close \(noun)", systemImage: "xmark") }
                 }
             }
         } label: {
@@ -1140,7 +1378,7 @@ struct SimulatorPreviewPanel: View {
                 .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
-        .accessibilityLabel("Simulator controls")
+        .accessibilityLabel("\(noun) controls")
         .uiKitIdentifier("SimulatorPreview.controls")
     }
 
@@ -1149,7 +1387,7 @@ struct SimulatorPreviewPanel: View {
     @ViewBuilder
     private func title(showing: SimulatorTarget) -> some View {
         if !state.live, state.targets.count > 1 {
-            Menu {
+            RipulMenu {
                 MenuIcons { simulatorChoices(showing: showing) }
             } label: {
                 HStack(spacing: 4) {
@@ -1160,7 +1398,7 @@ struct SimulatorPreviewPanel: View {
                 .contentShape(Rectangle())
             }
             .buttonStyle(.plain)
-            .accessibilityLabel("Switch simulator")
+            .accessibilityLabel("Switch \(deviceNoun(for: showing).lowercased())")
             .accessibilityValue(name(of: showing))
             .uiKitIdentifier("SimulatorPreview.switch")
         } else {
@@ -1187,7 +1425,7 @@ struct SimulatorPreviewPanel: View {
     }
 
     private func name(of target: SimulatorTarget) -> String {
-        state.names[target.udid] ?? "Simulator \(target.udid.prefix(8))"
+        state.names[target.udid] ?? "\(deviceNoun(for: target)) \(target.udid.prefix(8))"
     }
 
     /// A round glass button drawn at `diameter` points across.
@@ -1226,6 +1464,7 @@ final class SimulatorPreviewController: UIViewController {
     override func viewDidLoad() {
         super.viewDidLoad()
         let host = UIHostingController(rootView: SimulatorPreviewPanel(state: state, storageKey: storageKey).ripulThemeRoot())
+        host.safeAreaRegions = []
         host.view.backgroundColor = .clear
         addChild(host); view.addSubview(host.view)
         host.view.frame = view.bounds; host.view.autoresizingMask = [.flexibleWidth, .flexibleHeight]
@@ -1234,8 +1473,8 @@ final class SimulatorPreviewController: UIViewController {
             .combineLatest(state.$maximized, state.$dockedUdid)
             .sink { [weak self] combined, maximized, dockedUdid in
                 let (selection, collapsed, allowed, live) = combined
-                // Docked, the dock's live picture replaces the stills.
-                self?.requested = selection != nil && !collapsed && allowed && !live && !maximized
+                // Docked, the dock's live picture replaces the stills; real devices stream via liveContent directly.
+                self?.requested = selection?.target.kind == .simulator && !collapsed && allowed && !live && !maximized
                     && !SimulatorPreviewState.isDocked(selection, dockedUdid: dockedUdid)
                 self?.syncCapture()
             }.store(in: &observations)
@@ -1303,10 +1542,22 @@ private struct SimulatorPreviewOverlay: UIViewControllerRepresentable {
 
 struct SimulatorPreviewPresenter: ViewModifier {
     let bridge: AgentBridge
-    var shown = true
+    private let isShown: () -> Bool
+    @Environment(\.ripulPreviewPanelsElsewhere) private var elsewhere
+
+    init(bridge: AgentBridge, shown: Bool = true) {
+        self.bridge = bridge
+        self.isShown = { shown }
+    }
+
+    init(bridge: AgentBridge, shown: @escaping () -> Bool) {
+        self.bridge = bridge
+        self.isShown = shown
+    }
+
     func body(content: Content) -> some View {
         if #available(iOS 26.0, *) {
-            content.overlay { if shown { SimulatorPreviewOverlay(bridge: bridge).ignoresSafeArea(.container) } }
+            content.overlay { if isShown(), !elsewhere { SimulatorPreviewOverlay(bridge: bridge).ignoresSafeArea() } }
         } else { content }
     }
 }
@@ -1329,15 +1580,17 @@ private struct FloatedSimulatorOverlay: UIViewControllerRepresentable {
         controller.state.fullScreenContent = bridge.simulatorFullScreenContent
         controller.state.fullScreenPresentation = bridge.simulatorFullScreenPresentation
         controller.state.floatWindow = bridge.simulatorFloatWindow
+        controller.state.onHostControl = bridge.onFloatingDeviceControl
         controller.state.setAllowed(!bridge.suppressNativeChatInput)
     }
 }
 
 struct FloatedSimulatorPresenter: ViewModifier {
     let bridge: AgentBridge
+    @Environment(\.ripulPreviewPanelsElsewhere) private var elsewhere
     func body(content: Content) -> some View {
         if #available(iOS 26.0, *) {
-            content.overlay { FloatedSimulatorOverlay(bridge: bridge).ignoresSafeArea(.container) }
+            content.overlay { if !elsewhere { FloatedSimulatorOverlay(bridge: bridge).ignoresSafeArea() } }
         } else { content }
     }
 }
@@ -1345,12 +1598,24 @@ struct FloatedSimulatorPresenter: ViewModifier {
 import SwiftUI
 struct SimulatorPreviewPresenter: ViewModifier {
     let bridge: AgentBridge
-    var shown = true
+    init(bridge: AgentBridge, shown: Bool = true) { self.bridge = bridge }
+    init(bridge: AgentBridge, shown: @escaping () -> Bool) { self.bridge = bridge }
     func body(content: Content) -> some View { content }
 }
 #endif
 
 private struct PreviewPanelsAtWindowKey: EnvironmentKey { static let defaultValue = false }
+private struct PreviewPanelsElsewhereKey: EnvironmentKey { static let defaultValue = false }
+
+public extension EnvironmentValues {
+    /// The preview panels (the chat's simulator and browser, a floated simulator) are shown on
+    /// another screen: a monitor the phone drives (the app's MonitorDeskMode.swift). This window
+    /// leaves them out: a live picture is in one place at a time.
+    var ripulPreviewPanelsElsewhere: Bool {
+        get { self[PreviewPanelsElsewhereKey.self] }
+        set { self[PreviewPanelsElsewhereKey.self] = newValue }
+    }
+}
 extension EnvironmentValues {
     /// The host app shows the chat's preview panels over its whole window.
     var ripulPreviewPanelsAtWindow: Bool {
@@ -1373,6 +1638,13 @@ public extension View {
     /// A simulator floated from the Simulators screen (`AgentBridge.floatSimulator`)
     /// belongs to no chat: its panel shows whatever `shown` is, above the chat's.
     func ripulPreviewPanels(bridge: AgentBridge, shown: Bool) -> some View {
+        ripulPreviewPanels(bridge: bridge, shown: { shown })
+    }
+
+    /// Closure-backed variant of `ripulPreviewPanels(bridge:shown:)` so `@Observable`
+    /// reads inside `shown` invalidate only the leaf preview presenters rather than
+    /// the caller's shell `body`.
+    func ripulPreviewPanels(bridge: AgentBridge, shown: @escaping () -> Bool) -> some View {
         #if os(iOS)
         // The dock's indicator first, so the panel being dragged stays over it.
         environment(\.ripulPreviewPanelsAtWindow, true)

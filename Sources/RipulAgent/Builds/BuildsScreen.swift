@@ -72,7 +72,7 @@ public struct RipulBuildsScreen<ExtraSections: View>: View {
             _ = await (feed, extra)
         }
         .task { await store.refresh() }
-        .alert(
+        .ripulAlert(
             "Install the build from \(RipulBuildNumber.display(pendingInstall?.build ?? "", relative: false))?",
             isPresented: Binding(
                 get: { pendingInstall != nil },

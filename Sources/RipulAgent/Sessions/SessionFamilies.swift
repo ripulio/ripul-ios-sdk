@@ -1,3 +1,4 @@
+import Foundation
 import SwiftUI
 
 /// Chats kept under another chat: the ones an agent started, under the chat
@@ -15,7 +16,7 @@ import SwiftUI
 struct SessionFamilies: Equatable {
     /// A control drawn after a row: the family it ends has more started chats
     /// than are shown, or is showing all of them and can be folded again.
-    struct Fold: Equatable {
+    struct Fold: Equatable, Hashable {
         /// The chat at the head of the family, whose started chats these are.
         let parentId: String
         /// How many started chats the fold holds.
@@ -37,62 +38,162 @@ struct SessionFamilies: Equatable {
         let putAway: [UnifiedSession]
     }
 
+    /// Reference-counted backing storage so capturing `SessionFamilies` across
+    /// `GlassRichList`'s closures retains one pointer instead of ten collections,
+    /// and releasing the last reference on main hands the bulk deallocation of
+    /// hundreds of `UnifiedSession` structs to a background utility queue.
+    private final class Collections: @unchecked Sendable {
+        let all: [UnifiedSession]
+        let visible: [UnifiedSession]
+        let depth: [String: Int]
+        let folds: [String: Fold]
+        let foldsByParentId: [String: Fold]
+        let heads: [String: Head]
+        let under: [String: [UnifiedSession]]
+        let above: [String: UnifiedSession]
+        let sharesFolder: Set<String>
+        let sharesBranch: Set<String>
+        let groupSlices: [String: GlassRowGroupSlice]
+
+        init(all: [UnifiedSession], visible: [UnifiedSession], depth: [String: Int],
+             folds: [String: Fold], foldsByParentId: [String: Fold], heads: [String: Head],
+             under: [String: [UnifiedSession]], above: [String: UnifiedSession],
+             sharesFolder: Set<String>, sharesBranch: Set<String>,
+             groupSlices: [String: GlassRowGroupSlice]) {
+            self.all = all
+            self.visible = visible
+            self.depth = depth
+            self.folds = folds
+            self.foldsByParentId = foldsByParentId
+            self.heads = heads
+            self.under = under
+            self.above = above
+            self.sharesFolder = sharesFolder
+            self.sharesBranch = sharesBranch
+            self.groupSlices = groupSlices
+        }
+    }
+
+    private final class Storage: @unchecked Sendable {
+        private static let deallocQueue = DispatchQueue(label: "io.ripul.sessionFamilies.dealloc", qos: .utility)
+        private static let empty = Collections(
+            all: [], visible: [], depth: [:], folds: [:], foldsByParentId: [:],
+            heads: [:], under: [:], above: [:], sharesFolder: [], sharesBranch: [], groupSlices: [:]
+        )
+        private var box: Collections?
+        let contents: Int
+
+        var collections: Collections { box ?? Self.empty }
+
+        init(box: Collections, contents: Int) {
+            self.box = box
+            self.contents = contents
+        }
+
+        deinit {
+            guard pthread_main_np() != 0, let detached = box else { return }
+            box = nil
+            Self.deallocQueue.async {
+                withExtendedLifetime(detached) {}
+            }
+        }
+    }
+
+    private let storage: Storage
+
     /// Every row in family order, including those folded away.
-    let all: [UnifiedSession]
+    var all: [UnifiedSession] { storage.collections.all }
     /// The rows to draw.
-    let visible: [UnifiedSession]
+    var visible: [UnifiedSession] { storage.collections.visible }
     /// How far a row is indented: 1 for a started chat, 2 for a chat that one
     /// started. A row by itself, or at the head of a family, has no entry.
-    let depth: [String: Int]
+    var depth: [String: Int] { storage.collections.depth }
     /// By the id of the row each control follows.
-    let folds: [String: Fold]
+    var folds: [String: Fold] { storage.collections.folds }
     /// By the id of each chat that has started others.
-    let heads: [String: Head]
+    var heads: [String: Head] { storage.collections.heads }
     /// By the id of each chat that has started others, at any depth: every
     /// chat under it, in family order. What goes with it when it is archived.
-    let under: [String: [UnifiedSession]]
+    var under: [String: [UnifiedSession]] { storage.collections.under }
     /// By the id of each chat that sits under another: that chat.
-    let above: [String: UnifiedSession]
+    var above: [String: UnifiedSession] { storage.collections.above }
     /// Started chats in the same folder as the chat they sit under. The row
     /// above already names it, so only a chat working somewhere else says where.
-    let sharesFolder: Set<String>
+    var sharesFolder: Set<String> { storage.collections.sharesFolder }
     /// Of those, the ones on the same branch too. A branch is only the same
     /// branch in the same folder: `main` in another repository is not.
-    let sharesBranch: Set<String>
+    var sharesBranch: Set<String> { storage.collections.sharesBranch }
     /// Where each visible row sits in an expanded family card: `.top` for the
     /// head, `.middle` for intermediate children, `.bottom` for the last shown
     /// child. A standalone chat or a closed family head has no entry.
-    let groupSlices: [String: GlassRowGroupSlice]
-    /// Everything above, hashed once as the families are arranged.
-    private let contents: Int
+    var groupSlices: [String: GlassRowGroupSlice] { storage.collections.groupSlices }
 
     init(all: [UnifiedSession], visible: [UnifiedSession], depth: [String: Int], folds: [String: Fold],
          heads: [String: Head], under: [String: [UnifiedSession]], above: [String: UnifiedSession],
          sharesFolder: Set<String>, sharesBranch: Set<String>, groupSlices: [String: GlassRowGroupSlice]) {
-        self.all = all
-        self.visible = visible
-        self.depth = depth
-        self.folds = folds
-        self.heads = heads
-        self.under = under
-        self.above = above
-        self.sharesFolder = sharesFolder
-        self.sharesBranch = sharesBranch
-        self.groupSlices = groupSlices
+        var foldsByParentId: [String: Fold] = [:]
+        if !folds.isEmpty {
+            foldsByParentId.reserveCapacity(folds.count)
+            for fold in folds.values {
+                foldsByParentId[fold.parentId] = fold
+            }
+        }
         // The chats' own fields once, from `all`, which holds every chat the
-        // rest names; the rest by the chats' ids.
+        // rest names; the rest by the chats' ids without allocating temporary
+        // arrays or dictionaries.
         var hasher = Hasher()
+        hasher.combine(all.count)
         for session in all { session.hashDisplayedFields(into: &hasher) }
-        hasher.combine(visible.map(\.id))
+        hasher.combine(visible.count)
+        for session in visible { hasher.combine(session.id) }
         hasher.combine(depth)
-        hasher.combine(folds.mapValues { [$0.parentId, String($0.count), String($0.isOpen)] })
-        hasher.combine(heads.mapValues { [String($0.started), String($0.isClosed), String($0.needsLooking)] + $0.putAway.map(\.id) })
-        hasher.combine(under.mapValues { $0.map(\.id) })
-        hasher.combine(above.mapValues(\.id))
+        hasher.combine(folds)
+
+        var headsHash = 0
+        for (key, head) in heads {
+            var entry = Hasher()
+            entry.combine(key)
+            entry.combine(head.started)
+            entry.combine(head.isClosed)
+            entry.combine(head.needsLooking)
+            entry.combine(head.putAway.count)
+            for item in head.putAway { entry.combine(item.id) }
+            headsHash ^= entry.finalize()
+        }
+        hasher.combine(heads.count)
+        hasher.combine(headsHash)
+
+        var underHash = 0
+        for (key, list) in under {
+            var entry = Hasher()
+            entry.combine(key)
+            entry.combine(list.count)
+            for item in list { entry.combine(item.id) }
+            underHash ^= entry.finalize()
+        }
+        hasher.combine(under.count)
+        hasher.combine(underHash)
+
+        var aboveHash = 0
+        for (key, item) in above {
+            var entry = Hasher()
+            entry.combine(key)
+            entry.combine(item.id)
+            aboveHash ^= entry.finalize()
+        }
+        hasher.combine(above.count)
+        hasher.combine(aboveHash)
+
         hasher.combine(sharesFolder)
         hasher.combine(sharesBranch)
         hasher.combine(groupSlices)
-        contents = hasher.finalize()
+        let box = Collections(
+            all: all, visible: visible, depth: depth, folds: folds,
+            foldsByParentId: foldsByParentId, heads: heads, under: under,
+            above: above, sharesFolder: sharesFolder, sharesBranch: sharesBranch,
+            groupSlices: groupSlices
+        )
+        storage = Storage(box: box, contents: hasher.finalize())
     }
 
     /// Two arrangements are equal when everything in them hashes the same.
@@ -103,7 +204,7 @@ struct SessionFamilies: Equatable {
     /// closed with 165 rows (23 October 2026), and paid again on every tool
     /// event that redrew the list. Hashed once, it is one comparison.
     static func == (lhs: SessionFamilies, rhs: SessionFamilies) -> Bool {
-        lhs.contents == rhs.contents
+        lhs.storage === rhs.storage || lhs.storage.contents == rhs.storage.contents
     }
 
     /// Quiet started chats shown under a parent before the rest fold away. One
@@ -111,14 +212,153 @@ struct SessionFamilies: Equatable {
     static let quietShown = 3
     static let deepest = 2
 
+    /// Resolve each session's immediate parent index within `sessions`, honoring
+    /// explicit `placedUnder` choices first and falling back to `startedBy`,
+    /// breaking any cycles. Shared by `arrange` and descendant-preserving filters.
+    private static func resolveParents(
+        in sessions: [UnifiedSession],
+        placedUnder: (UnifiedSession) -> String?
+    ) -> [Int?] {
+        // Who is under whom. Only a list with a started or a placed chat pays for the index,
+        // and only keys actually named as a parent are indexed (avoiding ~1,200 `[Int]` heap
+        // array allocations across 350 chats when only a handful are parents).
+        var parent = [Int?](repeating: nil, count: sessions.count)
+        let chosen = sessions.map(placedUnder)
+        var wantedKeys = Set<String>()
+        for (index, session) in sessions.enumerated() {
+            if let under = chosen[index] {
+                if !under.isEmpty {
+                    wantedKeys.insert(under)
+                    wantedKeys.insert(UnifiedSession.canonicalKey(under))
+                }
+                continue
+            }
+            guard let starter = session.startedBy else { continue }
+            if let row = starter.sessionId { wantedKeys.insert(row) }
+            if let other = SessionFamilies.onAnotherMac(starter.agentId) {
+                wantedKeys.insert(other.id)
+            } else {
+                wantedKeys.insert(starter.agentId)
+            }
+        }
+        guard !wantedKeys.isEmpty else { return parent }
+
+        // A chat moved between Macs leaves its id on both, so an id can name several rows.
+        var rowsByKey: [String: [Int]] = [:]
+        rowsByKey.reserveCapacity(wantedKeys.count)
+        @inline(__always)
+        func registerKey(_ key: String, index: Int) {
+            guard wantedKeys.contains(key) else { return }
+            if rowsByKey[key]?.last != index {
+                rowsByKey[key, default: []].append(index)
+            }
+        }
+        for (index, session) in sessions.enumerated() {
+            registerKey(session.id, index: index)
+            registerKey(session.metadataKey, index: index)
+            for key in session.matchKeys {
+                registerKey(key, index: index)
+            }
+        }
+        for (index, session) in sessions.enumerated() {
+            // The person's choice comes first, and is theirs across Macs:
+            // a chat they named, or by itself. A chat they named that is
+            // not in the list leaves this one by itself too.
+            if let under = chosen[index] {
+                guard !under.isEmpty else { continue }
+                parent[index] = [under, UnifiedSession.canonicalKey(under)].lazy
+                    .compactMap { rowsByKey[$0]?.first { $0 != index } }.first
+                continue
+            }
+            guard let starter = session.startedBy else { continue }
+            // An id means something on the Mac that issued it and nothing on
+            // another: the starter is looked for on this chat's own Mac, or,
+            // when another Mac's agent started it, on the Mac its id names.
+            var wanted: [(key: String, machineId: String?)] = []
+            if let row = starter.sessionId { wanted.append((row, session.machineId)) }
+            if let other = SessionFamilies.onAnotherMac(starter.agentId) {
+                wanted.append((other.id, other.machineId))
+            } else {
+                wanted.append((starter.agentId, session.machineId))
+            }
+            parent[index] = wanted.lazy.compactMap { want in
+                rowsByKey[want.key]?.first { found in
+                    guard found != index else { return false }
+                    // A row with no Mac, or a chat with none, cannot be told apart by one.
+                    guard let here = want.machineId, let there = sessions[found].machineId else { return true }
+                    return here == there
+                }
+            }.first
+        }
+        // Two chats naming each other would each wait for the other to be placed.
+        for index in sessions.indices {
+            guard var above = parent[index] else { continue }
+            var seen: Set<Int> = [index]
+            while true {
+                if !seen.insert(above).inserted { parent[index] = nil; break }
+                guard let next = parent[above] else { break }
+                above = next
+            }
+        }
+        return parent
+    }
+
+    /// Keep every session in `sessions` matching `matches`, plus all descendants
+    /// of any matching session (at any depth, using the same `placedUnder` and
+    /// `startedBy` hierarchy that `arrange` builds). Preserves the input order.
+    static func filterKeepingDescendants(
+        in sessions: [UnifiedSession],
+        placedUnder: (UnifiedSession) -> String? = { _ in nil },
+        where matches: (UnifiedSession) -> Bool
+    ) -> [UnifiedSession] {
+        guard !sessions.isEmpty else { return [] }
+        var kept = [Bool](repeating: false, count: sessions.count)
+        var anyMatched = false
+        for (index, session) in sessions.enumerated() where matches(session) {
+            kept[index] = true
+            anyMatched = true
+        }
+        guard anyMatched else { return [] }
+
+        let parent = resolveParents(in: sessions, placedUnder: placedUnder)
+        var children = [[Int]](repeating: [], count: sessions.count)
+        for index in sessions.indices {
+            if let above = parent[index] {
+                children[above].append(index)
+            }
+        }
+
+        var stack: [Int] = []
+        for index in sessions.indices where kept[index] && !children[index].isEmpty {
+            stack.append(index)
+        }
+        while let current = stack.popLast() {
+            for child in children[current] where !kept[child] {
+                kept[child] = true
+                if !children[child].isEmpty {
+                    stack.append(child)
+                }
+            }
+        }
+
+        var result: [UnifiedSession] = []
+        result.reserveCapacity(sessions.count)
+        for (index, session) in sessions.enumerated() where kept[index] {
+            result.append(session)
+        }
+        return result
+    }
+
     /// - Parameters:
     ///   - open: Heads of families whose folds the person has opened.
     ///   - closed: Heads of families whose started chats the person has put away.
-    ///   - folds: False shows every row, as a search must: a match may be a folded chat.
+    ///   - folds: False ignores `closed` and `open` folding and shows every row flat.
     ///   - recency: A row's place in time; larger is more recent. Called once a row.
     ///   - mustShow: A started chat that may not be folded away. Called once a started chat.
     ///   - placedUnder: Where the person has put a chat: the key of the chat it is under,
     ///     "" for by itself, nil when they have made no choice. Called once a row.
+    ///   - maxConversations: When set, lifts and sorts all root conversations first, then
+    ///     evaluates `mustShow`, places, and hashes only the first `maxConversations` heads.
     static func arrange(
         _ sessions: [UnifiedSession],
         open: Set<String> = [],
@@ -128,80 +368,18 @@ struct SessionFamilies: Equatable {
         recency: (UnifiedSession) -> Int,
         mustShow: (UnifiedSession) -> Bool = { _ in false },
         heldOrder: [String]? = nil,
-        placedUnder: (UnifiedSession) -> String? = { _ in nil }
+        placedUnder: (UnifiedSession) -> String? = { _ in nil },
+        maxConversations: Int? = nil
     ) -> SessionFamilies {
         let pinned = sessions.map(isPinned)
         let ownRecency = sessions.map(recency)
-
-        // Who is under whom. Only a list with a started or a placed chat pays for the index.
-        var parent = [Int?](repeating: nil, count: sessions.count)
-        let chosen = sessions.map(placedUnder)
-        if chosen.contains(where: { $0 != nil }) || sessions.contains(where: { $0.startedBy != nil }) {
-            // A chat moved between Macs leaves its id on both, so an id can name several rows.
-            var rowsByKey: [String: [Int]] = [:]
-            for (index, session) in sessions.enumerated() {
-                for key in [session.id, session.metadataKey] + session.matchKeys where rowsByKey[key]?.last != index {
-                    rowsByKey[key, default: []].append(index)
-                }
-            }
-            for (index, session) in sessions.enumerated() {
-                // The person's choice comes first, and is theirs across Macs:
-                // a chat they named, or by itself. A chat they named that is
-                // not in the list leaves this one by itself too.
-                if let under = chosen[index] {
-                    guard !under.isEmpty else { continue }
-                    parent[index] = [under, UnifiedSession.canonicalKey(under)].lazy
-                        .compactMap { rowsByKey[$0]?.first { $0 != index } }.first
-                    continue
-                }
-                guard let starter = session.startedBy else { continue }
-                // An id means something on the Mac that issued it and nothing on
-                // another: the starter is looked for on this chat's own Mac, or,
-                // when another Mac's agent started it, on the Mac its id names.
-                var wanted: [(key: String, machineId: String?)] = []
-                if let row = starter.sessionId { wanted.append((row, session.machineId)) }
-                if let other = SessionFamilies.onAnotherMac(starter.agentId) {
-                    wanted.append((other.id, other.machineId))
-                } else {
-                    wanted.append((starter.agentId, session.machineId))
-                }
-                parent[index] = wanted.lazy.compactMap { want in
-                    rowsByKey[want.key]?.first { found in
-                        guard found != index else { return false }
-                        // A row with no Mac, or a chat with none, cannot be told apart by one.
-                        guard let here = want.machineId, let there = sessions[found].machineId else { return true }
-                        return here == there
-                    }
-                }.first
-            }
-            // Two chats naming each other would each wait for the other to be placed.
-            for index in sessions.indices {
-                var seen: Set<Int> = [index]
-                var above = parent[index]
-                while let next = above {
-                    if !seen.insert(next).inserted { parent[index] = nil; break }
-                    above = parent[next]
-                }
-            }
-        }
+        let parent = resolveParents(in: sessions, placedUnder: placedUnder)
 
         var children = [[Int]](repeating: [], count: sessions.count)
         var heads: [Int] = []
         for index in sessions.indices {
             if let above = parent[index] { children[above].append(index) } else { heads.append(index) }
         }
-
-        // A started chat stays in sight while it must be shown, or a chat under
-        // it must: folding it away would take that one with it.
-        var staysShown = [Bool](repeating: false, count: sessions.count)
-        @discardableResult
-        func mark(_ index: Int) -> Bool {
-            var stays = mustShow(sessions[index])
-            for child in children[index] where mark(child) { stays = true }
-            staysShown[index] = stays
-            return stays
-        }
-        for head in heads { for child in children[head] { mark(child) } }
 
         // A family sits where its most recently active member would.
         var recencyOfFamily = ownRecency
@@ -229,6 +407,20 @@ struct SessionFamilies: Equatable {
             return lastUsedOfFamily[a] > lastUsedOfFamily[b]
         }
 
+        let placedHeads = maxConversations.map { Array(heads.prefix(max(0, $0))) } ?? heads
+
+        // A started chat stays in sight while it must be shown, or a chat under
+        // it must: folding it away would take that one with it.
+        var staysShown = [Bool](repeating: false, count: sessions.count)
+        @discardableResult
+        func mark(_ index: Int) -> Bool {
+            var stays = mustShow(sessions[index])
+            for child in children[index] where mark(child) { stays = true }
+            staysShown[index] = stays
+            return stays
+        }
+        for head in placedHeads { for child in children[head] { mark(child) } }
+
         var all: [UnifiedSession] = []
         var visible: [UnifiedSession] = []
         var depth: [String: Int] = [:]
@@ -239,8 +431,9 @@ struct SessionFamilies: Equatable {
         var sharesFolder: Set<String> = []
         var sharesBranch: Set<String> = []
         var groupSlices: [String: GlassRowGroupSlice] = [:]
-        all.reserveCapacity(sessions.count)
-        visible.reserveCapacity(sessions.count)
+        let initialCapacity = maxConversations == nil ? sessions.count : min(sessions.count, placedHeads.count * 4)
+        all.reserveCapacity(initialCapacity)
+        visible.reserveCapacity(initialCapacity)
 
         /// Places a chat and everything under it. Returns how many chats are under it.
         @discardableResult
@@ -301,7 +494,7 @@ struct SessionFamilies: Equatable {
             }
             return count
         }
-        for head in heads { place(head, level: 0, shown: true) }
+        for head in placedHeads { place(head, level: 0, shown: true) }
 
         return SessionFamilies(all: all, visible: visible, depth: depth, folds: folds, heads: headsById, under: under,
                                above: above, sharesFolder: sharesFolder, sharesBranch: sharesBranch, groupSlices: groupSlices)
@@ -355,15 +548,21 @@ extension SessionListStore {
     /// here as a tab has a live phase. One that is not has only what its own
     /// Mac said when its list was last read, and a chat an agent has just
     /// started is nearly always one nobody has opened here.
-    func isRunning(_ session: UnifiedSession) -> Bool {
+    func isRunning(_ session: UnifiedSession, observed: Bool = true) -> Bool {
         guard let chatId = session.ripulSession?.sourceChatId else { return session.runningOnHost }
-        return turnPhase(for: chatId) == .running
+        return turnPhase(for: chatId, observed: observed) == .running
     }
 
     /// Mid-turn, or stopped to ask its person something: what a list must not fold out of sight.
     func isWorkingOrAsking(_ session: UnifiedSession) -> Bool {
         guard let chatId = session.ripulSession?.sourceChatId else { return session.runningOnHost }
         return isWorkingOrAsking(chatId)
+    }
+
+    /// Unobserved variant for `SessionFamilies.arrange`, paired with `workingOrAskingRevision`.
+    func isWorkingOrAskingUnobserved(_ session: UnifiedSession) -> Bool {
+        guard let chatId = session.ripulSession?.sourceChatId else { return session.runningOnHost }
+        return isWorkingOrAskingUnobserved(chatId)
     }
 }
 
@@ -377,6 +576,54 @@ extension SessionFamilies {
         let machineId = id[..<cut], local = id[id.index(after: cut)...]
         guard machineId.count > prefix.count, !local.isEmpty else { return nil }
         return (String(machineId), String(local))
+    }
+
+    /// The chats these ids name, and every chat the list puts under one of them,
+    /// as deep as a chain goes (spawn_agent's eight levels): put there by the
+    /// person, or, with no choice of theirs, started by it. What
+    /// `RipulSessionsPresentation.only` drew until 25 November 2026, when it
+    /// came to draw only the chats it names (a project's own).
+    /// - Parameters:
+    ///   - keys: every id a chat is known by (the list's attention keys).
+    ///   - placedUnder: as `arrange` takes it: a key, "" for by itself, nil for no choice.
+    static func named(_ ids: Set<String>, in sessions: [UnifiedSession],
+                      keys: (UnifiedSession) -> [String],
+                      placedUnder: (UnifiedSession) -> String? = { _ in nil }) -> [UnifiedSession] {
+        let named = Set(ids.map(UnifiedSession.canonicalKey))
+        guard !named.isEmpty else { return [] }
+        var taken = Set<String>()
+        var takenKeys = Set<String>()
+        func take(_ session: UnifiedSession, _ sessionKeys: [String]) {
+            taken.insert(session.id)
+            takenKeys.insert(session.id)
+            for key in sessionKeys { takenKeys.insert(UnifiedSession.canonicalKey(key)) }
+        }
+        var waiting: [(session: UnifiedSession, parents: [String])] = []
+        for session in sessions {
+            let sessionKeys = keys(session)
+            if sessionKeys.contains(where: { named.contains(UnifiedSession.canonicalKey($0)) }) {
+                take(session, sessionKeys)
+                continue
+            }
+            var parents: [String] = []
+            if let under = placedUnder(session) {
+                if !under.isEmpty { parents.append(under) }
+            } else if let starter = session.startedBy {
+                if let row = starter.sessionId { parents.append(row) }
+                parents.append(onAnotherMac(starter.agentId)?.id ?? starter.agentId)
+            }
+            if !parents.isEmpty { waiting.append((session, parents.map(UnifiedSession.canonicalKey))) }
+        }
+        for _ in 0..<8 where !waiting.isEmpty {
+            let before = waiting.count
+            waiting.removeAll { entry in
+                guard entry.parents.contains(where: { takenKeys.contains($0) }) else { return false }
+                take(entry.session, keys(entry.session))
+                return true
+            }
+            if waiting.count == before { break }
+        }
+        return sessions.filter { taken.contains($0.id) }
     }
 }
 
@@ -393,8 +640,17 @@ extension SessionFamilies {
     /// The row is named for the family, not for the chat it follows, so it is
     /// the same row whichever chat that is.
     func rowsWithFolds(_ rows: [UnifiedSession]) -> [UnifiedSession] {
+        let folds = storage.collections.folds
         guard !folds.isEmpty else { return rows }
-        return rows.flatMap { row in folds[row.id].map { [row, Self.foldRow(of: $0, after: row)] } ?? [row] }
+        var result: [UnifiedSession] = []
+        result.reserveCapacity(rows.count + folds.count)
+        for row in rows {
+            result.append(row)
+            if let fold = folds[row.id] {
+                result.append(Self.foldRow(of: fold, after: row))
+            }
+        }
+        return result
     }
 
     /// The list's first `limit` conversations as rows, for a screen that shows a
@@ -407,6 +663,7 @@ extension SessionFamilies {
     func recentRows(conversations limit: Int, leaving left: (UnifiedSession) -> Bool = { _ in false }) -> [UnifiedSession] {
         var rows: [UnifiedSession] = []
         var conversations = 0
+        let depth = storage.collections.depth
         for row in rowsWithFolds(visible) where !left(row) {
             if fold(ofRow: row.id) == nil && (depth[row.id] ?? 0) == 0 {
                 if conversations == limit { break }
@@ -421,9 +678,10 @@ extension SessionFamilies {
 
     /// The fold a row of `rowsWithFolds` is the control of, or nil for a chat.
     func fold(ofRow id: String) -> Fold? {
-        guard id.hasPrefix(Self.foldRowPrefix) else { return nil }
+        let foldsByParentId = storage.collections.foldsByParentId
+        guard !foldsByParentId.isEmpty, id.hasPrefix(Self.foldRowPrefix) else { return nil }
         let parentId = String(id.dropFirst(Self.foldRowPrefix.count))
-        return folds.values.first { $0.parentId == parentId }
+        return foldsByParentId[parentId]
     }
 
     /// The fold a row of `rowsWithFolds` was made for, read from the row

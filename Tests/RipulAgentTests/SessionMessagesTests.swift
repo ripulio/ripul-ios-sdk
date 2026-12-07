@@ -104,6 +104,75 @@ final class SessionMessagesTests: XCTestCase {
         XCTAssertGreaterThan(rendered.height, 1000, "Only the list viewport is bounded, never the message")
     }
 
+    func testLocalOnlyFastPathShowsMessagesImmediatelyAndAgentTurnMergesLocally() async throws {
+        let bridge = AgentBridge()
+        let web = WKWebView()
+        let loader = Loader()
+        let loaded = expectation(description: "Fixture loaded")
+        loader.finished = { loaded.fulfill() }
+        web.navigationDelegate = loader
+        web.loadHTMLString("""
+        <script>
+        window.remoteCalls = 0;
+        window.localCalls = 0;
+        const recent = Array.from({ length: 20 }, (_, i) => ({
+          correlationId: 'u' + (i + 1),
+          text: 'Recent prompt #' + (i + 1) + '\\n\\nWith enough content to fill the inspector viewport.',
+          timestamp: 2000 + i
+        }));
+        window.localMessages = recent.slice(-2);
+        window.__ripulGetHumanChatAnchors = async (chatId, cursor, options) => {
+          if (options && options.localOnly) {
+            window.localCalls++;
+            return { messages: window.localMessages, complete: false, localOnly: true };
+          }
+          window.remoteCalls++;
+          if (!cursor) {
+            await new Promise(r => setTimeout(r, 150));
+            return {
+              messages: recent,
+              nextCursor: 'older',
+              complete: false
+            };
+          }
+          return {
+            messages: [
+              { correlationId: 'u0', text: 'Older saved prompt', timestamp: 1000 },
+              ...recent
+            ],
+            complete: true
+          };
+        };
+        </script>
+        """, baseURL: nil)
+        await fulfillment(of: [loaded], timeout: 5)
+        bridge.attach(to: web)
+
+        let session = ChatSession(id: "fast", sourceChatId: "fast", displayName: "Fast local", createdAt: Date())
+        let host = NSHostingView(rootView: SessionMetadataPanel(bridge: bridge, session: session))
+        let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 360, height: 600),
+            styleMask: [.borderless], backing: .buffered, defer: false)
+        window.contentView = host
+        window.orderFront(nil)
+        defer { window.orderOut(nil); window.contentView = nil }
+
+        // Local-only call populates immediately; page 1 stops after getting remote newest page without draining 'older'.
+        try await Task.sleep(for: .milliseconds(450))
+        let localBefore = try await web.evaluateJavaScript("window.localCalls") as? Int
+        let remoteBefore = try await web.evaluateJavaScript("window.remoteCalls") as? Int
+        XCTAssertEqual(localBefore, 1)
+        XCTAssertEqual(remoteBefore, 1)
+
+        // Turn start/end refreshes locally instead of restarting remote pagination from page 1.
+        _ = try await web.evaluateJavaScript("window.localMessages = [{ correlationId: 'u21', text: 'New prompt', timestamp: 3000 }]")
+        bridge.isAgentRunning = true
+        try await Task.sleep(for: .milliseconds(250))
+        let localAfter = try await web.evaluateJavaScript("window.localCalls") as? Int
+        let remoteAfter = try await web.evaluateJavaScript("window.remoteCalls") as? Int
+        XCTAssertGreaterThan(localAfter ?? 0, localBefore ?? 0)
+        XCTAssertEqual(remoteAfter, remoteBefore)
+    }
+
     private func size<V: View>(of view: V, width: CGFloat) -> CGSize {
         let host = NSHostingView(rootView: view.frame(width: width).fixedSize(horizontal: false, vertical: true))
         let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: width, height: 700),

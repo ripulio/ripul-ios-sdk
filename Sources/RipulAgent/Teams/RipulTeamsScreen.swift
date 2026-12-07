@@ -593,7 +593,7 @@ struct RipulTeamDetailScreen: View {
                 ToolbarItem(placement: .topBarTrailing) {
                     // Invite lives in the Members section as a row; the menu keeps
                     // the rarer team-level actions.
-                    Menu { MenuIcons {
+                    RipulMenu { MenuIcons {
                         Button {
                             showingEdit = true
                         } label: {
@@ -634,7 +634,7 @@ struct RipulTeamDetailScreen: View {
                 return ok
             }
         }
-        .confirmationDialog(
+        .ripulConfirmationDialog(
             "Delete \(team?.name ?? initialName)?",
             isPresented: $confirmDelete,
             titleVisibility: .visible
@@ -650,7 +650,7 @@ struct RipulTeamDetailScreen: View {
         } message: {
             Text("Members lose access to everything shared with this team. This can't be undone.")
         }
-        .confirmationDialog(
+        .ripulConfirmationDialog(
             "Remove \(memberToRemove?.title ?? "member")?",
             isPresented: Binding(get: { memberToRemove != nil }, set: { if !$0 { memberToRemove = nil } }),
             titleVisibility: .visible,
@@ -706,7 +706,7 @@ struct RipulTeamDetailScreen: View {
                 Text("No Macs shared with this team.").foregroundStyle(.ripul(.textSecondary))
             }
             if model.myRole?.canManage == true {
-                Menu { MenuIcons {
+                RipulMenu { MenuIcons {
                     ForEach(model.availableHosts) { machine in
                         Button(machine.displayName) { Task { await model.shareHost(machine) } }
                     }
@@ -822,7 +822,7 @@ struct RipulTeamDetailScreen: View {
             if model.busyMemberId == member.userId {
                 ProgressView().controlSize(.small)
             } else if model.canManage {
-                Menu { MenuIcons {
+                RipulMenu { MenuIcons {
                     ForEach(RipulTeamRole.allCases, id: \.self) { role in
                         Button {
                             Task {
@@ -901,27 +901,14 @@ struct RipulTeamMemberAvatar: View {
     let member: RipulTeamMember
 
     var body: some View {
-        ZStack {
-            Circle().fill(.tint.opacity(0.15))
-            if let imageURL = member.imageURL, let url = URL(string: imageURL) {
-                AsyncImage(url: url) { image in
-                    image.resizable().scaledToFill()
-                } placeholder: {
-                    initials
-                }
-                .clipShape(Circle())
-            } else {
-                initials
-            }
-        }
+        RipulAvatarView(
+            name: member.title,
+            avatarUrl: member.imageURL,
+            identity: member.userId,
+            size: 34,
+            tintedFallback: true
+        )
         .frame(width: 34, height: 34)
-        .clipShape(Circle())
-    }
-
-    private var initials: some View {
-        Text(member.initials)
-            .font(.ripul(.caption, weight: .semibold))
-            .foregroundStyle(.tint)
     }
 }
 
@@ -1095,7 +1082,7 @@ private struct RipulTeamsErrorAlert: ViewModifier {
     @Binding var message: String?
 
     func body(content: Content) -> some View {
-        content.alert(
+        content.ripulAlert(
             "Couldn't complete that",
             isPresented: Binding(get: { message != nil }, set: { if !$0 { message = nil } })
         ) {
@@ -1174,7 +1161,7 @@ private struct RipulSharedMacScreen: View {
                 Label("Chats", systemImage: "message")
             }
             ForEach(RipulMacArea.all) { area in
-                Picker(selection: level(area)) {
+                RipulPicker(selection: level(area)) {
                     ForEach(area.levels) { Text(area.levelLabel($0)).tag($0) }
                 } label: {
                     Label {

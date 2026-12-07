@@ -253,7 +253,7 @@ struct RipulComponentTokenRow: View {
         HStack(spacing: 8) {
             Text(label).lineLimit(1).layoutPriority(1)
             Spacer(minLength: 8)
-            Menu { MenuIcons {
+            RipulMenu { MenuIcons {
                 ForEach(RipulThemeEngine.semanticLabels, id: \.self) { role in
                     Button {
                         RipulThemeEngine.setReference(component: name, to: role)
@@ -309,7 +309,7 @@ struct RipulSemanticTokenRow: View {
         HStack(spacing: 8) {
             Text(RipulThemeEngine.displayLabel(forLabel: name)).lineLimit(1).layoutPriority(1)
             Spacer(minLength: 8)
-            Menu { MenuIcons {
+            RipulMenu { MenuIcons {
                 ForEach(RipulThemeEngine.vocabulary?.primitives ?? [], id: \.name) { prim in
                     Button {
                         RipulThemeEngine.setReference(label: name, to: prim.name)
@@ -373,7 +373,7 @@ struct RipulScopeAssignmentRow: View {
 
     var body: some View {
         let styleKind = RipulThemeEngine.styleKinds.first { $0.name == kind }
-        Picker(scope.label, selection: Binding<String?>(
+        RipulPicker(scope.label, selection: Binding<String?>(
             get: { RipulThemeEngine.current.styleAssignments[kind]?[scope.id] },
             set: { RipulThemeEngine.assign(style: $0, kind: kind, element: scope.id) })) {
             Text(styleKind?.defaultStyleLabel ?? "Default").tag(String?.none)

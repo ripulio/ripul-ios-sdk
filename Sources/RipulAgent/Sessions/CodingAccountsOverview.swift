@@ -179,8 +179,13 @@ public struct CodingAccountsScreen: View {
         self.bridge = bridge
     }
 
+    @ViewBuilder
     public var body: some View {
-        CodingAccountsSettingsList(provider: provider, bridge: bridge)
+        if provider == .openrouter {
+            OpenRouterAccountsSettingsScreen(bridge: bridge)
+        } else {
+            CodingAccountsSettingsList(provider: provider, bridge: bridge)
+        }
     }
 }
 
@@ -207,6 +212,8 @@ public struct CodingAccountAddSheet: View {
                                       startsAddingAccount: true)
         case .antigravity:
             AntigravityAccountSwitcherSheet(machine: machine, bridge: bridge, startsAddingAccount: true)
+        case .openrouter:
+            OpenRouterConnectSheet(machine: machine, bridge: bridge)
         }
     }
 }

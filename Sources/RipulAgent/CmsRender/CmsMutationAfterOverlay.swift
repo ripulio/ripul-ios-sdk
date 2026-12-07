@@ -43,7 +43,7 @@ struct CmsMutationAfterOverlay: ViewModifier {
                 countdown(pending)
                     .presentationBackground(.clear)
             }
-            .alert(rounding?.round.title ?? "", isPresented: Binding(get: { rounding != nil }, set: { if !$0, !applying { skipRound() } }), presenting: rounding) { stage in
+            .ripulAlert(rounding?.round.title ?? "", isPresented: Binding(get: { rounding != nil }, set: { if !$0, !applying { skipRound() } }), presenting: rounding) { stage in
                 Button("Apply") { apply(stage) }
                     .cmsInspectorID("Cms.afterRound.apply")
                 // The cancel role, so the system adds no Cancel of its own.

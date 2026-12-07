@@ -16,6 +16,15 @@ extension EnvironmentValues {
 
 enum SessionsPanelLayout {
     static let bottomGap: CGFloat = 10
+    /// Bottom gap when the sessions list sits beside the iPhone Duo's vertical
+    /// tab rail (all Duo side-rail poses): matches the system tab rail's 24pt
+    /// resting bottom edge so the sessions list, chat composer, and tab rail
+    /// share one flat baseline (Peter, 24 November 2026).
+    static let railAlignedBottomGap: CGFloat = 24
+
+    static func panelBottomGap(besideRail: Bool) -> CGFloat {
+        besideRail ? railAlignedBottomGap : bottomGap
+    }
 
     /// ConcentricRectangle and Edge.Corner.Style are "26.0" in the SDK, but
     /// macOS 26.0 beta 25A5306g doesn't have them: naming them in a view's
@@ -28,10 +37,16 @@ enum SessionsPanelLayout {
 
     @available(iOS 26.0, macOS 26.0, *)
     static var shape: ConcentricRectangle {
+        shape(followsTopCorners: false, followsBottomCorners: true)
+    }
+
+    @available(iOS 26.0, macOS 26.0, *)
+    static func shape(followsTopCorners: Bool, followsBottomCorners: Bool) -> ConcentricRectangle {
         ConcentricRectangle(
-            topLeadingCorner: .fixed(16), topTrailingCorner: .fixed(16),
-            bottomLeadingCorner: .concentric(minimum: 16),
-            bottomTrailingCorner: .concentric(minimum: 16)
+            topLeadingCorner: followsTopCorners ? .concentric(minimum: 16) : .fixed(16),
+            topTrailingCorner: followsTopCorners ? .concentric(minimum: 16) : .fixed(16),
+            bottomLeadingCorner: followsBottomCorners ? .concentric(minimum: 16) : .fixed(16),
+            bottomTrailingCorner: followsBottomCorners ? .concentric(minimum: 16) : .fixed(16)
         )
     }
 
@@ -194,6 +209,188 @@ struct SessionsScrollBoundsReader: UIViewRepresentable {
                 guard inset != self.lastInset, !self.holds || self.lastInset == nil else { return }
                 self.lastInset = inset
                 self.onChange?(inset)
+            }
+        }
+    }
+}
+#endif
+
+/// Bottom gap of the Sessions panel stack: `SessionsPanelLayout.bottomGap`
+/// (10pt) everywhere except beside the iPhone Duo's vertical tab rail, where
+/// it rises to `railAlignedBottomGap` (24pt) so the sessions panel, chat
+/// composer, and tab rail share one flat bottom edge across all Duo side-rail
+/// poses. Kept in a leaf `ViewModifier` so UIKit rail changes never invalidate
+/// `GlassSessionsList.body`.
+struct SessionsPanelBottomPadding: ViewModifier {
+    #if os(iOS) && !targetEnvironment(macCatalyst)
+    @State private var besideRail = SystemTabRail.hasActiveRail()
+    #endif
+
+    private var bottomGap: CGFloat {
+        #if os(iOS) && !targetEnvironment(macCatalyst)
+        SessionsPanelLayout.panelBottomGap(besideRail: besideRail)
+        #else
+        SessionsPanelLayout.bottomGap
+        #endif
+    }
+
+    func body(content: Content) -> some View {
+        content
+            .padding(.bottom, bottomGap)
+            #if os(iOS) && !targetEnvironment(macCatalyst)
+            .background {
+                SessionsPanelRailPresenceReader { hasRail in
+                    if besideRail != hasRail { besideRail = hasRail }
+                }
+            }
+            #endif
+    }
+}
+
+#if os(iOS) && !targetEnvironment(macCatalyst)
+/// Reports whether this panel sits inside a `UITabBarController` currently
+/// showing the iPhone Duo's vertical system tab rail, watching `UITabBar`
+/// visibility and orientation so folds and rotations update immediately
+/// without walking the view hierarchy or firing during horizontal bar
+/// collapse/expand animations on ordinary iPhones.
+private struct SessionsPanelRailPresenceReader: UIViewRepresentable {
+    let onChange: (Bool) -> Void
+
+    func makeUIView(context: Context) -> ProbeView {
+        let view = ProbeView()
+        view.isUserInteractionEnabled = false
+        view.backgroundColor = .clear
+        view.isAccessibilityElement = false
+        view.accessibilityElementsHidden = true
+        view.onChange = onChange
+        return view
+    }
+
+    func updateUIView(_ view: ProbeView, context: Context) {
+        view.onChange = onChange
+        view.scheduleCheck()
+    }
+
+    static func dismantleUIView(_ view: ProbeView, coordinator: ()) {
+        view.clearWatch()
+    }
+
+    final class ProbeView: UIView {
+        var onChange: ((Bool) -> Void)?
+        private weak var watchedTabController: UITabBarController?
+        private weak var watchedTabBar: UITabBar?
+        private var tabBarProbe: TabBarOrientationProbe?
+        private var tabBarHiddenWatch: NSKeyValueObservation?
+        private var tabControllerHiddenWatch: NSKeyValueObservation?
+        private var scheduled = false
+        private var lastReported: Bool?
+
+        override func willMove(toWindow newWindow: UIWindow?) {
+            super.willMove(toWindow: newWindow)
+            if newWindow == nil { clearWatch() }
+        }
+
+        override func didMoveToWindow() {
+            super.didMoveToWindow()
+            if let window { watchTabBar(in: window) }
+            scheduleCheck()
+        }
+
+        override func layoutSubviews() {
+            super.layoutSubviews()
+            scheduleCheck()
+        }
+
+        override func safeAreaInsetsDidChange() {
+            super.safeAreaInsetsDidChange()
+            scheduleCheck()
+        }
+
+        func scheduleCheck() {
+            guard !scheduled else { return }
+            scheduled = true
+            DispatchQueue.main.async { [weak self] in
+                guard let self else { return }
+                self.scheduled = false
+                guard let window = self.window else { return }
+                self.watchTabBar(in: window)
+                // Modal sheets (such as a session picker) sit outside the tab
+                // bar controller's view hierarchy and keep the standard 10pt gap.
+                let hasRail: Bool
+                if let rail = SystemTabRail.rail(in: window) {
+                    hasRail = self.isDescendant(of: rail.controller.view)
+                } else {
+                    hasRail = false
+                }
+                guard hasRail != self.lastReported else { return }
+                self.lastReported = hasRail
+                self.onChange?(hasRail)
+            }
+        }
+
+        private func watchTabBar(in window: UIWindow) {
+            guard let controller = SystemTabRail.controller(in: window) else {
+                clearWatch()
+                return
+            }
+            let bar = controller.tabBar
+            guard controller !== watchedTabController || bar !== watchedTabBar || tabBarProbe?.superview !== bar else { return }
+            clearWatch()
+            watchedTabController = controller
+            watchedTabBar = bar
+            let probe = TabBarOrientationProbe(frame: bar.bounds) { [weak self] in
+                self?.scheduleCheck()
+            }
+            probe.autoresizingMask = [.flexibleWidth, .flexibleHeight]
+            probe.isUserInteractionEnabled = false
+            probe.alpha = 0
+            probe.accessibilityElementsHidden = true
+            bar.insertSubview(probe, at: 0)
+            tabBarProbe = probe
+            tabBarHiddenWatch = bar.observe(\.isHidden, options: []) { [weak self] _, _ in
+                MainActor.assumeIsolated { self?.scheduleCheck() }
+            }
+            if #available(iOS 18.0, *) {
+                tabControllerHiddenWatch = controller.observe(\.isTabBarHidden, options: []) { [weak self] _, _ in
+                    MainActor.assumeIsolated { self?.scheduleCheck() }
+                }
+            }
+        }
+
+        func clearWatch() {
+            tabControllerHiddenWatch = nil
+            tabBarHiddenWatch = nil
+            tabBarProbe?.removeFromSuperview()
+            tabBarProbe = nil
+            watchedTabBar = nil
+            watchedTabController = nil
+        }
+
+        private final class TabBarOrientationProbe: UIView {
+            private let onChange: () -> Void
+            private var lastVertical: Bool?
+
+            init(frame: CGRect, onChange: @escaping () -> Void) {
+                self.onChange = onChange
+                super.init(frame: frame)
+            }
+
+            @available(*, unavailable)
+            required init?(coder: NSCoder) { fatalError("init(coder:) has not been implemented") }
+
+            override func layoutSubviews() {
+                super.layoutSubviews()
+                let isVertical = bounds.height > bounds.width
+                guard isVertical != lastVertical else { return }
+                let first = lastVertical == nil
+                lastVertical = isVertical
+                if !first { onChange() }
+            }
+
+            override func didMoveToWindow() {
+                super.didMoveToWindow()
+                guard lastVertical != nil else { return }
+                onChange()
             }
         }
     }

@@ -3,7 +3,9 @@ import Foundation
 /// Display-only tool names, matching the web's formatToolDisplayName.
 enum ToolDisplayName {
     static func format(_ name: String) -> String {
-        let words = name.replacingOccurrences(of: "^mcp__ripul_tools_+", with: "", options: .regularExpression)
+        let words = name
+            .replacingOccurrences(of: "^functions[._]+", with: "", options: .regularExpression)
+            .replacingOccurrences(of: "^mcp_+ripul_(?:tools|permissions)_+", with: "", options: .regularExpression)
             // camelCase names carry their word breaks in capitals; keep them before lowercasing.
             .replacingOccurrences(of: "([a-z0-9])([A-Z])", with: "$1 $2", options: .regularExpression)
             .replacingOccurrences(of: "([A-Z]+)([A-Z][a-z])", with: "$1 $2", options: .regularExpression)

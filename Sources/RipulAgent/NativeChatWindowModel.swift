@@ -69,6 +69,16 @@ struct NativeChatWindowModel {
     private var samples: [String: [CGFloat]] = [:]
     private var cachedMedians: [String: CGFloat] = [:]
     private(set) var correctionMode: CorrectionMode = .immediate
+    /// Rows that change or are measured, a few at a time, find their own heights and the
+    /// positions after them again (`rebuild(changedIndices:)`), not every row's: in a chat
+    /// of 320 rows each streamed update rebuilt every row twice (as it changed and as it
+    /// was measured), most of 3.3 ms of main thread on an iPhone 17 Pro Max
+    /// (11 November 2026). Tests turn it off to compare with full rebuilds.
+    var partialRebuilds = true
+    /// A full rebuild every so many partial ones keeps every live row recent in the height
+    /// cache's least-recently-used order, which only a full rebuild touches.
+    static let fullRebuildEvery = 32
+    private var partialRebuildsSinceFull = 0
 
     init(layout: LayoutKey, configuration: Configuration = Configuration()) {
         precondition(layout.width.isFinite && layout.width > 0)
@@ -150,6 +160,7 @@ struct NativeChatWindowModel {
     mutating func measure(_ batch: [(HeightKey, CGFloat)]) -> Int {
         var accepted = 0
         var changed = false
+        var changedIndices: [Int] = []
         for (key, height) in batch {
             guard height.isFinite, height >= 0, isCurrent(key), let index = indexByID[key.id] else { continue }
             accepted += 1
@@ -161,6 +172,7 @@ struct NativeChatWindowModel {
             lastMeasuredByLayout[key.layout, default: [:]][key.id] = entry
             guard previous?.height != height || previous?.confidence != .mounted || wasEmpty else { continue }
             changed = true
+            changedIndices.append(index)
             let kind = descriptors[index].kind
             if samples[kind] == nil && samples.count >= 32 {
                 samples.removeAll()
@@ -173,7 +185,7 @@ struct NativeChatWindowModel {
             let sorted = values.sorted()
             cachedMedians[kind] = sorted[sorted.count / 2]
         }
-        if changed { rebuild() } else { evict() }
+        if changed { rebuild(changedIndices: changedIndices) } else { evict() }
         return accepted
     }
 
@@ -184,11 +196,40 @@ struct NativeChatWindowModel {
     /// Only report absent slots after a complete mounted layout batch, never merely
     /// because an offscreen row has no marker. A measured zero-height slot is distinct.
     mutating func setNoSlot(_ keys: [HeightKey]) {
-        var changed = false
+        var changedIndices: [Int] = []
         for key in keys where isCurrent(key) {
-            if noSlot.insert(key).inserted { changed = true }
+            if noSlot.insert(key).inserted, let index = indexByID[key.id] { changedIndices.append(index) }
         }
-        if changed { rebuild() }
+        if !changedIndices.isEmpty { rebuild(changedIndices: changedIndices) }
+    }
+
+    /// Rows changed where they are (by index, the same ids) and rows added at the end,
+    /// leaving the rest as they are: what `update` does with every row, for a streamed
+    /// update that touched one or two.
+    mutating func updateRows(changed: [(index: Int, descriptor: Descriptor)], appended: [Descriptor]) {
+        var indices: [Int] = []
+        indices.reserveCapacity(changed.count + appended.count)
+        for (index, descriptor) in changed {
+            precondition(descriptors[index].id == descriptor.id, "A row changed where it is keeps its id")
+            descriptors[index] = descriptor
+            indices.append(index)
+        }
+        if !appended.isEmpty {
+            structureGeneration &+= 1
+            for descriptor in appended {
+                precondition(indexByID[descriptor.id] == nil, "Row IDs must be unique")
+                indexByID[descriptor.id] = descriptors.count
+                indices.append(descriptors.count)
+                descriptors.append(descriptor)
+            }
+        }
+        if !noSlot.isEmpty {
+            noSlot = noSlot.filter { key in
+                key.layout == self.layout && indexByID[key.id].map { descriptors[$0].revision == key.revision } == true
+            }
+        }
+        guard !indices.isEmpty else { return }
+        rebuild(changedIndices: indices)
     }
 
     func hasSlot(at index: Int) -> Bool { !noSlot.contains(key(for: descriptors[index])) }
@@ -216,25 +257,8 @@ struct NativeChatWindowModel {
             }
             lastMeasured = scanned
         }
-        heights = descriptors.map { row in
-            let key = key(for: row)
-            if noSlot.contains(key) { return 0 }
-            clock &+= 1
-            if var hit = cache[key] {
-                hit.access = clock
-                cache[key] = hit
-                // The secondary index uses access to identify an evicted entry.
-                // Keep it in step with LRU touches, not just measurements.
-                if hit.confidence == .mounted {
-                    lastMeasuredByLayout[key.layout, default: [:]][key.id] = hit
-                }
-                return hit.height
-            }
-            let estimate = lastMeasured?[row.id]?.height ?? medians[row.kind] ?? row.estimate
-            let safe = estimate.isFinite ? max(0, estimate) : 100
-            cache[key] = HeightEntry(height: safe, confidence: .estimated, access: clock)
-            return safe
-        }
+        partialRebuildsSinceFull = 0
+        heights = descriptors.map { row in height(for: row, lastMeasured: lastMeasured, medians: medians) }
         prefix = [0]
         prefix.reserveCapacity(heights.count + 1)
         slotCounts = [0]
@@ -250,6 +274,77 @@ struct NativeChatWindowModel {
         }
         generation &+= 1
         evict()
+    }
+
+    /// One row's height for a rebuild: its cache entry, touched as recently used, or an
+    /// estimate entered in the cache.
+    private mutating func height(for row: Descriptor, lastMeasured: [String: HeightEntry]?,
+                                 medians: [String: CGFloat]) -> CGFloat {
+        let key = key(for: row)
+        if noSlot.contains(key) { return 0 }
+        clock &+= 1
+        if var hit = cache[key] {
+            hit.access = clock
+            cache[key] = hit
+            // The secondary index uses access to identify an evicted entry.
+            // Keep it in step with LRU touches, not just measurements.
+            if hit.confidence == .mounted {
+                lastMeasuredByLayout[key.layout, default: [:]][key.id] = hit
+            }
+            return hit.height
+        }
+        let estimate = lastMeasured?[row.id]?.height ?? medians[row.kind] ?? row.estimate
+        let safe = estimate.isFinite ? max(0, estimate) : 100
+        cache[key] = HeightEntry(height: safe, confidence: .estimated, access: clock)
+        return safe
+    }
+
+    /// `rebuild()` for rows at `changedIndices` only (their heights found again, rows added
+    /// at the end included) and the positions from the first of them; every row's heights
+    /// otherwise stand as the last rebuild found them, which is what a full rebuild finds
+    /// too while their cache entries remain. A full rebuild instead when it is off, when
+    /// the rows are not counted for incremental work, or every `fullRebuildEvery` times.
+    private mutating func rebuild(changedIndices: [Int]) {
+        guard partialRebuilds, NativeChatPerformance.isEnabled(.incrementalRows), !partialLedgerOff,
+              partialRebuildsSinceFull < Self.fullRebuildEvery,
+              let first = changedIndices.min(), first >= 0,
+              heights.count <= descriptors.count, prefix.count == heights.count + 1,
+              slotCounts.count == heights.count + 1, first <= heights.count else {
+            rebuild()
+            return
+        }
+        partialRebuildsSinceFull += 1
+        let lastMeasured = lastMeasuredByLayout[layout]
+        let medians = cachedMedians
+        if heights.count < descriptors.count {
+            heights.append(contentsOf: repeatElement(0, count: descriptors.count - heights.count))
+        }
+        for index in Set(changedIndices) {
+            heights[index] = height(for: descriptors[index], lastMeasured: lastMeasured, medians: medians)
+        }
+        prefix.removeLast(prefix.count - (first + 1))
+        slotCounts.removeLast(slotCounts.count - (first + 1))
+        if let cut = activeIndices.firstIndex(where: { $0 >= first }) {
+            activeIndices.removeLast(activeIndices.count - cut)
+        }
+        let hasAnyNoSlot = !noSlot.isEmpty
+        for index in first..<heights.count {
+            let hasSlot = !hasAnyNoSlot || self.hasSlot(at: index)
+            if hasSlot { activeIndices.append(index) }
+            prefix.append(prefix.last! + (hasSlot ? heights[index] + configuration.spacing : 0))
+            slotCounts.append(slotCounts.last! + (hasSlot ? 1 : 0))
+        }
+        generation &+= 1
+        evict()
+    }
+
+    /// `-perfOff partialLedger` (Debug): every change rebuilds every row, for an A/B.
+    private var partialLedgerOff: Bool {
+        #if DEBUG
+        return PerfSwitch.isOff("partialLedger")
+        #else
+        return false
+        #endif
     }
 
     private mutating func evict() {
@@ -489,6 +584,16 @@ struct NativeChatWindowModel {
 struct NativeChatRowRevisionTracker<Value: Equatable> {
     private var previous: [String: (Value, UInt64)] = [:]
     private var serial: UInt64 = 0
+
+    /// One row's revision, as `revisions(for:dirtyIDs:)` finds it for a row named dirty:
+    /// the one it had while its value is equal, otherwise a new one. For a row changed
+    /// where it is or added; the rows `revisions` would drop stay until its next call.
+    mutating func revision(for id: String, value: Value) -> UInt64 {
+        if let old = previous[id], old.0 == value { return old.1 }
+        serial &+= 1
+        previous[id] = (value, serial)
+        return serial
+    }
     mutating func revisions(for values: [(id: String, value: Value)], dirtyIDs: Set<String>? = nil) -> [UInt64] {
         var next: [String: (Value, UInt64)] = [:]
         next.reserveCapacity(values.count)

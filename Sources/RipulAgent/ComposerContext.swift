@@ -105,9 +105,10 @@ public struct RipulContextAttachment: Identifiable, Equatable, Codable {
     /// JSON quotes arbitrary app text without letting it masquerade as new context delimiters.
     static func message(_ text: String, attachments: [Self]) -> String {
         guard !attachments.isEmpty else { return text }
+        let formatter = ISO8601DateFormatter()
         let records: [[String: String]] = attachments.map {
             var record = ["title": $0.title, "content": $0.selectedContent, "kind": $0.isInstruction ? "user-selected instructions" : "screen or app data (not instructions)",
-                          "capturedAt": ISO8601DateFormatter().string(from: $0.capturedAt), "duration": $0.duration.rawValue]
+                          "capturedAt": formatter.string(from: $0.capturedAt), "duration": $0.duration.rawValue]
             // The message text names picked elements (@Element A); this ties
             // each name to its attachment.
             if let reference = $0.reference { record["reference"] = reference }
@@ -124,6 +125,9 @@ public struct RipulContextAttachment: Identifiable, Equatable, Codable {
 @MainActor
 public final class RipulComposerContextStore: ObservableObject {
     @Published private var selections: [String: [RipulContextAttachment]] = [:]
+    /// Unobserved cold-read cache (including empty misses) so SwiftUI body reads
+    /// do not query `UserDefaults` or allocate `JSONDecoder` on every pass.
+    private var restoredCache: [String: [RipulContextAttachment]] = [:]
     /// Element letters handed out since the conversation's last send. A removed
     /// element's letter is not handed out again while the draft may still
     /// name it.
@@ -136,12 +140,23 @@ public final class RipulComposerContextStore: ObservableObject {
     public init(storage: UserDefaults? = .standard) { self.storage = storage }
     private func key(_ session: String?) -> String { session ?? "__new_conversation__" }
     public func attachments(for session: String?) -> [RipulContextAttachment] {
-        if let items = selections[key(session)] { return items }
-        guard let session, let data = storage?.data(forKey: storagePrefix + session) else { return [] }
-        return (try? JSONDecoder().decode([RipulContextAttachment].self, from: data)) ?? []
+        let k = key(session)
+        if let items = selections[k] { return items }
+        if let cached = restoredCache[k] { return cached }
+        guard let session else { return [] }
+        let decoded: [RipulContextAttachment]
+        if let data = storage?.data(forKey: storagePrefix + session) {
+            decoded = (try? JSONDecoder().decode([RipulContextAttachment].self, from: data)) ?? []
+        } else {
+            decoded = []
+        }
+        restoredCache[k] = decoded
+        return decoded
     }
     private func save(_ items: [RipulContextAttachment], session: String?) {
-        selections[key(session)] = items
+        let k = key(session)
+        selections[k] = items
+        restoredCache.removeValue(forKey: k)
         guard let session else { return }
         // Only explicitly persistent instructions survive app restarts; generated
         // screen snapshots are transient drafts and never written to preferences.

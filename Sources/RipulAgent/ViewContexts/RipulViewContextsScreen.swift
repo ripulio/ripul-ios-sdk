@@ -142,10 +142,10 @@ private struct RipulViewContextEditor: View {
                 }
             }
         }
-        .confirmationDialog("Discard changes?", isPresented: $discarding, titleVisibility: .visible) {
+        .ripulConfirmationDialog("Discard changes?", isPresented: $discarding, titleVisibility: .visible) {
             Button("Discard Changes", role: .destructive) { dismiss() }
         }
-        .confirmationDialog("Delete \(context.name)?", isPresented: $deleting, titleVisibility: .visible) {
+        .ripulConfirmationDialog("Delete \(context.name)?", isPresented: $deleting, titleVisibility: .visible) {
             Button("Delete", role: .destructive) { Task { await save(delete: true) } }
         } message: { Text("Site keys using this view context will lose its configuration.") }
     }
@@ -160,7 +160,7 @@ private struct RipulViewContextEditor: View {
                 get: { context.tabIds.joined(separator: ", ") },
                 set: { context.tabIds = $0.components(separatedBy: ",").map { $0.trimmingCharacters(in: .whitespacesAndNewlines) } }
             )).textInputAutocapitalization(.never).autocorrectionDisabled()
-            Picker("Default tab", selection: $context.defaultTabId) {
+            RipulPicker("Default tab", selection: $context.defaultTabId) {
                 Text("Automatic").tag("")
                 ForEach(Array(Set(context.tabIds.filter { !$0.isEmpty } )).sorted(), id: \.self) { Text($0).tag($0) }
                 if !context.defaultTabId.isEmpty && !context.tabIds.contains(context.defaultTabId) {
@@ -219,14 +219,14 @@ private struct RipulViewFeatureControl: View {
         Section {
             switch field.kind {
             case .boolean:
-                Picker(field.title, selection: Binding(
+                RipulPicker(field.title, selection: Binding(
                     get: { (values[field.key] as? Bool).map { $0 ? "on" : "off" } ?? "default" },
                     set: { values[field.key] = $0 == "default" ? nil : $0 == "on" }
                 )) {
                     Text("Default").tag("default"); Text("On").tag("on"); Text("Off").tag("off")
                 }
             case .choice(let choices):
-                Picker(field.title, selection: text) {
+                RipulPicker(field.title, selection: text) {
                     Text("Default").tag("")
                     ForEach(choices, id: \.self) { Text($0).tag($0) }
                 }
@@ -245,7 +245,7 @@ private struct RipulViewFeatureControl: View {
                     }
                 if invalidNumbers.contains(field.key) { Text("Enter a non-negative number.").foregroundStyle(.ripul(.danger)) }
             case .allowlist:
-                Picker(field.title, selection: Binding(
+                RipulPicker(field.title, selection: Binding(
                     get: { values[field.key] is [String] ? "custom" : (values[field.key] as? Bool).map { $0 ? "all" : "none" } ?? "default" },
                     set: {
                         switch $0 {
@@ -291,7 +291,7 @@ private struct RipulViewActionButtons: View {
                                 set: { value in update(index) { $0[key] = value } }
                             )).textInputAutocapitalization(.never).autocorrectionDisabled()
                         }
-                        Picker("Alignment", selection: Binding(
+                        RipulPicker("Alignment", selection: Binding(
                             get: { buttons.indices.contains(index) ? buttons[index]["alignment"] as? String ?? "left" : "left" },
                             set: { value in update(index) { $0["alignment"] = value } }
                         )) { Text("Left").tag("left"); Text("Right").tag("right") }

@@ -13,7 +13,7 @@ struct GlassCardModifier: ViewModifier {
         if #available(iOS 26.0, *) {
             content
                 .background(.clear)
-                .glassEffect(.clear, in: .rect(cornerRadius: 14))
+                .ripulGlassEffect(.clear, in: .rect(cornerRadius: 14), site: "button")
                 .tint(isSelected ? Color.ripul(system: .systemBlue).opacity(0.3) : nil)
         } else {
             content
@@ -31,7 +31,7 @@ struct GlassCardModifier: ViewModifier {
         if #available(macOS 26.0, *) {
             content
                 .background(.clear)
-                .glassEffect(.clear, in: .rect(cornerRadius: 14))
+                .ripulGlassEffect(.clear, in: .rect(cornerRadius: 14), site: "button")
                 .tint(isSelected ? Color.ripul(system: .systemBlue).opacity(0.3) : nil)
         } else {
             content
@@ -57,7 +57,7 @@ struct InteractiveGlassCircleModifier: ViewModifier {
         if #available(iOS 26.0, *) {
             content
                 .background(.clear)
-                .glassEffect(.clear.interactive(), in: .circle)
+                .ripulGlassEffect(.clear.interactive(), in: .circle, site: "button")
         } else {
             content
                 .background(.ultraThinMaterial, in: Circle())
@@ -66,7 +66,7 @@ struct InteractiveGlassCircleModifier: ViewModifier {
         if #available(macOS 26.0, *) {
             content
                 .background(.clear)
-                .glassEffect(.clear.interactive(), in: .circle)
+                .ripulGlassEffect(.clear.interactive(), in: .circle, site: "button")
         } else {
             content
                 .background(.ultraThinMaterial, in: Circle())

@@ -14,38 +14,71 @@ struct RipulComposerState: Codable, Equatable {
     let runningSendLabel: String
 }
 
+/// One chat's value in a store kept for every chat, observed on its own: a view that reads
+/// one chat's entry redraws when that entry changes, not when another chat's does.
 @MainActor
-public final class RipulComposerActionStore: ObservableObject {
-    @Published private var byChat: [String: RipulComposerState] = [:]
+@Observable
+final class RipulComposerChatEntry<Value: Equatable> {
+    var value: Value?
+    init() {}
+}
+
+/// Each chat's composer actions. Kept per chat as entries: with one published dictionary,
+/// every working agent's change to its own chat redrew the composer of the chat on screen,
+/// 86 times a minute on Peter's Duo while he scrolled (15 November 2026).
+@MainActor
+@Observable
+public final class RipulComposerActionStore {
+    @ObservationIgnored private var byChat: [String: RipulComposerChatEntry<RipulComposerState>] = [:]
+
+    /// Made on first read too, so a view reading a chat before its first update observes
+    /// the entry that update fills.
+    private func entry(_ chatId: String) -> RipulComposerChatEntry<RipulComposerState> {
+        if let entry = byChat[chatId] { return entry }
+        let entry = RipulComposerChatEntry<RipulComposerState>()
+        byChat[chatId] = entry
+        return entry
+    }
     public func actions(for chatId: String?) -> [RipulComposerAction] {
         guard let chatId else { return [] }
-        return byChat[chatId]?.actions ?? []
+        return entry(chatId).value?.actions ?? []
     }
     public func runningSendLabel(for chatId: String?) -> String {
         guard let chatId else { return "Send" }
-        return byChat[chatId]?.runningSendLabel ?? "Send"
+        return entry(chatId).value?.runningSendLabel ?? "Send"
     }
     func update(chatId: String, state: RipulComposerState) {
-        guard byChat[chatId] != state else { return }
-        byChat[chatId] = state
+        let entry = entry(chatId)
+        guard entry.value != state else { return }
+        entry.value = state
     }
-    func clear() { byChat = [:] }
+    func clear() { for entry in byChat.values where entry.value != nil { entry.value = nil } }
 }
 
+/// Each chat's composer goal, kept per chat as entries for the same reason.
 @MainActor
-public final class RipulComposerGoalStore: ObservableObject {
-    @Published private var byChat: [String: String] = [:]
+@Observable
+public final class RipulComposerGoalStore {
+    @ObservationIgnored private var byChat: [String: RipulComposerChatEntry<String>] = [:]
+
+    private func entry(_ chatId: String) -> RipulComposerChatEntry<String> {
+        if let entry = byChat[chatId] { return entry }
+        let entry = RipulComposerChatEntry<String>()
+        byChat[chatId] = entry
+        return entry
+    }
     public func goal(for chatId: String?) -> String? {
-        guard let chatId, let text = byChat[chatId]?.trimmingCharacters(in: .whitespacesAndNewlines), !text.isEmpty else { return nil }
+        guard let chatId, let text = entry(chatId).value?.trimmingCharacters(in: .whitespacesAndNewlines), !text.isEmpty else { return nil }
         return text
     }
     func update(chatId: String, goal: String?) {
         let trimmed = goal?.trimmingCharacters(in: .whitespacesAndNewlines)
         let next = (trimmed?.isEmpty == false) ? trimmed : nil
-        guard byChat[chatId] != next else { return }
-        byChat[chatId] = next
+        let entry = entry(chatId)
+        guard entry.value != next else { return }
+        entry.value = next
     }
-    func clear() { byChat = [:] }
+    func clear() { for entry in byChat.values where entry.value != nil { entry.value = nil } }
 }
 
 /// Shared by all native composer layouts and platforms.
@@ -53,6 +86,9 @@ struct ComposerActionButtons: View {
     let actions: [RipulComposerAction]
     let pending: Bool
     let onAction: ((String) -> Void)?
+    /// The buttons' glass, as the composer's other buttons have it ("clear" unless a
+    /// composer switch says otherwise).
+    var glassStyle: String = "clear"
     var body: some View {
         ForEach(actions) { action in
             Button { onAction?(action.id) } label: {
@@ -60,7 +96,7 @@ struct ComposerActionButtons: View {
                     .font(.ripulIcon(size: 16, weight: .semibold))
                     .frame(width: 36, height: 36)
                     .contentShape(Circle())
-                    .modifier(GlassCircleModifier(glassStyle: "clear"))
+                    .modifier(GlassCircleModifier(glassStyle: glassStyle))
             }
             .buttonStyle(.plain)
             .foregroundStyle(Color.accentColor)

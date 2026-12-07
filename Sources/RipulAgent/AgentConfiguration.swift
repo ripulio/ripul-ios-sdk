@@ -53,6 +53,11 @@ public struct AgentConfiguration {
     /// app can provide its own input widget. Chat input is shown by default.
     public var hideChatInput: Bool = false
 
+    /// Render the chat transcript natively (`NativeChatView`) over the comms
+    /// web view when `AgentView` owns its bridge. Defaults to `true`; set to
+    /// `false` to fall back to the web-rendered transcript.
+    public var useNativeRenderer: Bool = true
+
     /// Use when the embedding container already reserves system safe areas and
     /// follows the keyboard. Keeps the web surface inside that content region.
     public var respectsContainerSafeArea: Bool = false
@@ -130,7 +135,8 @@ public struct AgentConfiguration {
         fontFamilies: [String]? = nil,
         relayHost: Bool = false,
         solutionContextId: String? = nil,
-        surface: String? = nil
+        surface: String? = nil,
+        useNativeRenderer: Bool = true
     ) {
         self.baseURL = baseURL
         self.path = path
@@ -148,6 +154,7 @@ public struct AgentConfiguration {
         self.relayHost = relayHost
         self.solutionContextId = solutionContextId
         self.surface = surface
+        self.useNativeRenderer = useNativeRenderer
     }
 
     /// Strict per-value percent-encoding for hash params: RFC 3986 unreserved

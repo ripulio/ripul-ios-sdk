@@ -88,7 +88,7 @@ struct RipulToolCollectionEditorView: View {
             }
         }
         .onAppear(perform: loadExisting)
-        .alert(
+        .ripulAlert(
             referencedByContexts.isEmpty
                 ? "Delete collection?"
                 : "Delete collection used by \(referencedByContexts.joined(separator: ", "))?",

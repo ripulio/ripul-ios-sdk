@@ -86,7 +86,7 @@ struct CmsActionInputSheet: View {
                     }
                 }
             }
-            .alert("Confirm", isPresented: Binding(get: { pending != nil }, set: { if !$0 { pending = nil } })) {
+            .ripulAlert("Confirm", isPresented: Binding(get: { pending != nil }, set: { if !$0 { pending = nil } })) {
                 Button("Cancel", role: .cancel) {}
                 Button(confirmLabel) { if let params = pending { run(params) } }
             } message: {
@@ -294,7 +294,7 @@ private struct DateDraftBinding {
 @ViewBuilder
 private func choicePicker(_ input: CmsActionInputDef, label: String, choices: [(value: String, label: String)],
                           selection: Binding<String>) -> some View {
-    let picker = Picker(label, selection: selection) {
+    let picker = RipulPicker(label, selection: selection) {
         Text(input.isRequired ? "Choose" : "None").tag("")
         ForEach(choices, id: \.value) { choice in
             Text(choice.label).tag(choice.value)

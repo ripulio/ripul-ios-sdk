@@ -174,7 +174,10 @@ final class NativeToolRendererTests: XCTestCase {
         for name in ["send_to_agent", "spawn_agent", "await_agent", "archive_agent"] {
             XCTAssertEqual(NativeToolRendererKind.resolve("mcp__ripul_tools__\(name)"), .agentComms, name)
             XCTAssertEqual(ToolIconMap.symbol(for: "mcp__ripul_tools__\(name)"), "bubble.left.and.bubble.right", name)
+            XCTAssertEqual(ToolIconMap.symbol(for: "mcp_ripul_tools_\(name)"), "bubble.left.and.bubble.right", name)
         }
+        XCTAssertEqual(ToolValue.parse("Created At: 2026-11-19T13:30:01Z\nCompleted At: 2026-11-19T13:30:07Z\nCreated At: 2026-11-19T13:30:01Z\nCompleted At: 2026-11-19T13:30:07Z\n{\"presented\":true}"), .object(["presented": .bool(true)]))
+        XCTAssertEqual(ToolValue.parse("Created At: a\nplain text"), .string("Created At: a\nplain text"))
         XCTAssertEqual(NativeToolRendererKind.resolve("functions.mcp__ripul_tools__list_agents"), .agentList)
         XCTAssertEqual(ToolIconMap.symbol(for: "list_agents"), "bubble.left.and.bubble.right")
         XCTAssertEqual(NativeToolRendererKind.resolve("mcp__ripul_tools__search_chats"), .chatSearch)

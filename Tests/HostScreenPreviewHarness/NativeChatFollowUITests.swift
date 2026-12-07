@@ -62,6 +62,36 @@ final class NativeChatFollowUITests: XCTestCase {
         print("[FOLLOWTEST] with kept rows: " + (try measure(old: false)))
     }
 
+    /// Far rows hidden in the window (the default since 12 November 2026) beside far rows
+    /// taken out of it (`hiddenFarRows` off), each with message text selectable and not:
+    /// what rows kept in the window cost the keyboard coming up and the send, where
+    /// selectable text in the window might hear of the keyboard. Printed, twice each.
+    @MainActor
+    func testFollowWithFarRowsHiddenOrOut() throws {
+        try followRounds([("far rows hidden", ["-ripul.nativeChatPerf.hiddenFarRows", "YES"]),
+                          ("far rows out of the window", ["-ripul.nativeChatPerf.hiddenFarRows", "NO"]),
+                          ("far rows hidden, no text selection", ["-ripul.nativeChatPerf.hiddenFarRows", "YES", "-ripul.nativeChatPerf.textSelection", "NO"]),
+                          ("far rows out, no text selection", ["-ripul.nativeChatPerf.hiddenFarRows", "NO", "-ripul.nativeChatPerf.textSelection", "NO"])])
+    }
+
+    /// For a Time Profiler run beside it: one follow with far rows hidden, then one with
+    /// them out of the window, each in its own process.
+    @MainActor
+    func testFollowProfileOnce() throws {
+        print("[FOLLOWTEST] profile far rows hidden: " + (try measure(old: false, extra: ["-ripul.nativeChatPerf.hiddenFarRows", "YES"])))
+        print("[FOLLOWTEST] profile far rows out of the window: "
+              + (try measure(old: false, extra: ["-ripul.nativeChatPerf.hiddenFarRows", "NO"])))
+    }
+
+    @MainActor
+    private func followRounds(_ variants: [(String, [String])]) throws {
+        for round in 1...2 {
+            for (name, arguments) in variants {
+                print("[FOLLOWTEST] round \(round) \(name): " + (try measure(old: false, extra: arguments)))
+            }
+        }
+    }
+
     /// Rows in `UIHostingConfiguration` content views (`-perfOff rowController`, Debug),
     /// printed beside the hosting controllers rows are in, twice each.
     @MainActor

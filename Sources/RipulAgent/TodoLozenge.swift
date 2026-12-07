@@ -139,11 +139,6 @@ public struct TodoListExpandedView: View {
                 }
             }.ripulThemedListRows()
         }.ripulThemedList()
-        #if os(iOS)
-        .listStyle(.insetGrouped)
-        #else
-        .listStyle(.inset)
-        #endif
     }
 }
 

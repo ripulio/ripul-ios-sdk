@@ -50,7 +50,7 @@ public struct RipulBuildUpdateBanner: View {
         if case .updateAvailable(let build) = store.status {
             Section {
                 bar(for: build)
-                    .alert(
+                    .ripulAlert(
                         "Install the build from \(RipulBuildNumber.display(pendingInstall?.build ?? "", relative: false))?",
                         isPresented: Binding(
                             get: { pendingInstall != nil },

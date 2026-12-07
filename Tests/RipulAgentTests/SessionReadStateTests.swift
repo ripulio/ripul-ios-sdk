@@ -400,6 +400,37 @@ final class SessionReadStateTests: XCTestCase {
         XCTAssertEqual(bridge.sessionList.customIcon(anyOf: session.readStateKeys), "star.fill")
     }
 
+    func testMergingServerPinsSyncsPinsAndUnpinsAndUploadsLocalOnlyPins() {
+        let merged = SessionReadLedger.mergingServerPins(
+            local: ["chat-mine", "chat-unpinned", "mac_1", "chat-held"],
+            server: ["chat-remote": true, "chat-unpinned": false, "chat-held": false],
+            rows: [
+                .init(metadataKey: "chat-mine", names: ["chat-mine", "tab-a"]),
+                .init(metadataKey: "chat-remote", names: ["claude-cli:chat-remote", "chat-remote"]),
+                .init(metadataKey: "chat-unpinned", names: ["chat-unpinned"]),
+                .init(metadataKey: "mac_1", names: ["mac_1"]),
+                .init(metadataKey: "chat-held", names: ["chat-held"]),
+            ],
+            unsaved: ["chat-held"]
+        )
+        XCTAssertEqual(merged.send, ["chat-mine": true], "Local-only pin from before pin sync is uploaded once; mac_* stays local")
+        XCTAssertTrue(merged.pins.contains("chat-remote"), "Server pin applies to this device")
+        XCTAssertTrue(merged.pins.contains("claude-cli:chat-remote"), "Server pin covers provider-prefixed alias")
+        XCTAssertFalse(merged.pins.contains("chat-unpinned"), "Explicit server unpin removes local pin")
+        XCTAssertTrue(merged.pins.contains("chat-held"), "Unconfirmed local toggle is protected from stale server read")
+        XCTAssertTrue(merged.pins.contains("mac_1"), "Mac-local pin stays untouched")
+    }
+
+    func testAReadThatSetOutBeforeTheSaveDoesNotUndoAPinToggle() {
+        let cache = cache(); let bridge = bridge(cache)
+        let session = row("room_pinned")
+        bridge.setSessionPinned(true, session)
+        XCTAssertEqual(bridge.unsavedSessionPins["room_pinned"], true)
+
+        bridge.applyServerSessionPins(["room_pinned": false], rows: [session])
+        XCTAssertTrue(bridge.sessionList.isPinned(session), "Stale server read must not unpin an unconfirmed toggle")
+    }
+
     func testSessionIconPickerCatalogIsRichUniqueValidAndSearchable() {
         let all = SessionIconPicker.availableIcons.flatMap(\.icons)
         XCTAssertGreaterThanOrEqual(all.count, 250)

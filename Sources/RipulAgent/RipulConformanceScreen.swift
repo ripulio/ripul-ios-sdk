@@ -148,7 +148,7 @@ struct RipulConformanceView: View {
     var body: some View {
         NavigationStack {
             ScrollView {
-                VStack(alignment: .leading, spacing: 12) {
+                LazyVStack(alignment: .leading, spacing: 12) {
                 Group {
                     Text("UIKit").ripulText().font(.ripul(.headline))
                     RipulUIKitButtonRow(id: RipulConformance.prefix + "uikit.button") { note("uikit.button") }

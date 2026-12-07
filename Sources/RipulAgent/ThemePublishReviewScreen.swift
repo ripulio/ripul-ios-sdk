@@ -39,7 +39,7 @@ struct ThemePublishReviewScreen: View {
             .safeAreaInset(edge: .bottom, spacing: 0) {
                 if !model.published { publicationBar(count: all.count, filtered: filtered.count) }
             }
-            .confirmationDialog("Publish \(publicationCount) \(publicationCount == 1 ? "change" : "changes")?", isPresented: $confirmPublish, titleVisibility: .visible) {
+            .ripulConfirmationDialog("Publish \(publicationCount) \(publicationCount == 1 ? "change" : "changes")?", isPresented: $confirmPublish, titleVisibility: .visible) {
                 Button("Publish to \(model.themeID ?? "theme")") {
                     guard let reviewedDocument else { return }
                     Task { await model.publish(reviewed: reviewedDocument) }
@@ -100,8 +100,8 @@ struct ThemePublishReviewScreen: View {
                                 }
                             }.padding(.vertical, 2)
                         }
-                        Menu { MenuIcons {
-                            Picker("Change type", selection: $kind) {
+                        RipulMenu { MenuIcons {
+                            RipulPicker("Change type", selection: $kind) {
                                 Text("All changes").tag(Optional<ThemeDocumentChanges.Kind>.none)
                                 ForEach(ThemeDocumentChanges.Kind.allCases, id: \.self) { Text($0.rawValue).tag(Optional($0)) }
                             }
@@ -140,7 +140,7 @@ struct ThemePublishReviewScreen: View {
                 }
             }
         }
-        .listStyle(.insetGrouped)
+        .ripulThemedList()
         .searchable(text: $search, prompt: "Find an element, setting or wording")
     }
     @ViewBuilder private func counts(_ all: [ThemeChangePresentation]) -> some View {

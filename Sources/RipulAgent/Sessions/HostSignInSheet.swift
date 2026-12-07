@@ -101,6 +101,7 @@ public struct HostSignInSheet: View {
                 .padding()
                 .frame(maxWidth: .infinity, alignment: .leading)
             }
+            .ripulHideScrollEdgeEffects()
             // Claude Code's own folder ("default") is not an account with a name of its own.
             .navigationTitle(profile.flatMap { $0 == CodingAccountDefaultFolder.slug ? nil : $0 }
                 .map { "\(profileName ?? $0) on \(machine.displayName)" } ?? "Claude on \(machine.displayName)")

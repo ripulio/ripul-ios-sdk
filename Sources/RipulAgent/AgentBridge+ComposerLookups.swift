@@ -77,6 +77,19 @@ extension AgentBridge {
         throw RoomCreationError(message: dict["error"] as? String ?? "The room could not be made.")
     }
 
+    /// Pin or unpin a chat picked under @ in a room (`token` is its suggestion's):
+    /// a pinned chat gets every message sent there while the room is in Agent
+    /// mode, and pinning puts the room in Agent mode. Returns words for the
+    /// person: what the pin does, or why it was not made.
+    public func pinRoomChat(token: String, pinned: Bool, chatId: String?) async -> String {
+        let reply = await callPage("__ripulPinRoomChat", [token, pinned, chatId ?? ""],
+                                   .orElse("{ success: false, message: 'Pinning is not available yet. Try again in a moment.' }"))
+        if let reason = reply.failure(detached: "Ripul isn't ready yet") { return reason }
+        guard let message = reply.dictionary?["message"] as? String, !message.isEmpty else { return "The pin was not confirmed." }
+        if let chatId { await refreshConversationMode(chatId: chatId) }
+        return message
+    }
+
     /// The icon a chat offered under @ Chats wears: the one given it in the chat
     /// list (`SessionListStore.customIcon`), else its provider's, as its row there shows.
     public func chatSuggestionIcon(_ suggestion: [String: Any]) -> String? {

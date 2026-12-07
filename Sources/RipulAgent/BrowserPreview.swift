@@ -23,6 +23,9 @@ final class BrowserPreviewState: ObservableObject {
     @Published private(set) var imageSize = CGSize.zero
     @Published var collapsed = false
     @Published private(set) var allowed = true
+    /// One of the panel's own gestures (move, grip resize, pinch) has it or
+    /// just let go: buttons ignore presses meanwhile.
+    var gestureHoldsButtons = false
     let frame = HostScreenPreviewFrame()
     private(set) var tabId: Int?
     private var generation = UUID()
@@ -146,9 +149,9 @@ struct BrowserPreviewPanel: View {
                 RipulFloatingPanel(storageKey: "ripul.browserPreview",
                     defaultSize: CGSize(width: min(geometry.size.width / 3, 300), height: min(geometry.size.width / 3, 300) / ratio),
                     minSize: CGSize(width: 120, height: 120 / ratio), showsResizeGrip: !state.collapsed,
-                    aspectRatio: ratio, contentInsets: UIEdgeInsets(top: 52, left: 0, bottom: 88, right: 0), avoidsKeyboard: true,
-                    keepsTrailingEdge: true) { size in
-                    let width = min(size.width, geometry.size.width - 24, max(120, (geometry.size.height - 156) * ratio))
+                    aspectRatio: ratio, contentInsets: UIEdgeInsets(top: 52, left: 0, bottom: 88, right: 0), avoidsKeyboard: false,
+                    movesToWindowEdges: true, keepsTrailingEdge: true, pinchesToResize: !state.collapsed) { size in
+                    let width = min(size.width, geometry.size.width, max(120, geometry.size.height * ratio))
                     let outline = RoundedRectangle(cornerRadius: 16, style: .continuous)
                     // Minimises into the button at its top-right, as the simulator's does.
                     FloatingPanelCollapse(collapsed: state.collapsed, expanded: CGSize(width: width, height: width / ratio), animation: spring) {
@@ -183,8 +186,9 @@ struct BrowserPreviewPanel: View {
                     }
                 }
                 .docking(dockOffer)
+                .onGesture { [state] in state.gestureHoldsButtons = $0 }
             }
-        }.ignoresSafeArea(.container)
+        }.ignoresSafeArea()
     }
 
     /// Into the window's right edge: the browser itself in the window's dock,
@@ -199,7 +203,7 @@ struct BrowserPreviewPanel: View {
     /// A round button drawn 36 points across over a 44-point touch area.
     private func control(_ symbol: String, label: String, id: String, size: CGFloat = 44, action: @escaping () -> Void) -> some View {
         let drawn = size == 56 ? 56 : min(size, 36)
-        return Button(action: action) {
+        return Button { if !state.gestureHoldsButtons { action() } } label: {
             Image(systemName: symbol).font(.ripulIcon(size: size == 56 ? 22 : 13, weight: .semibold)) // theme-mapping: the panel's buttons drawn a touch smaller, as the simulator's (14 Oct 2026)
                 .frame(width: drawn, height: drawn)
                 .glassEffect(.regular.interactive(), in: Circle())
@@ -221,6 +225,7 @@ final class BrowserPreviewController: UIViewController {
     override func viewDidLoad() {
         super.viewDidLoad()
         let host = UIHostingController(rootView: BrowserPreviewPanel(state: state).ripulThemeRoot())
+        host.safeAreaRegions = []
         host.view.backgroundColor = .clear
         addChild(host); view.addSubview(host.view)
         host.view.frame = view.bounds; host.view.autoresizingMask = [.flexibleWidth, .flexibleHeight]
@@ -274,9 +279,21 @@ private struct BrowserPreviewOverlay: UIViewControllerRepresentable {
 
 struct BrowserPreviewPresenter: ViewModifier {
     let bridge: AgentBridge
-    var shown = true
+    private let isShown: () -> Bool
+    @Environment(\.ripulPreviewPanelsElsewhere) private var elsewhere
+
+    init(bridge: AgentBridge, shown: Bool = true) {
+        self.bridge = bridge
+        self.isShown = { shown }
+    }
+
+    init(bridge: AgentBridge, shown: @escaping () -> Bool) {
+        self.bridge = bridge
+        self.isShown = shown
+    }
+
     func body(content: Content) -> some View {
-        if #available(iOS 26.0, *) { content.overlay { if shown { BrowserPreviewOverlay(bridge: bridge).ignoresSafeArea(.container) } } }
+        if #available(iOS 26.0, *) { content.overlay { if isShown(), !elsewhere { BrowserPreviewOverlay(bridge: bridge).ignoresSafeArea() } } }
         else { content }
     }
 }
@@ -284,7 +301,8 @@ struct BrowserPreviewPresenter: ViewModifier {
 import SwiftUI
 struct BrowserPreviewPresenter: ViewModifier {
     let bridge: AgentBridge
-    var shown = true
+    init(bridge: AgentBridge, shown: Bool = true) { self.bridge = bridge }
+    init(bridge: AgentBridge, shown: @escaping () -> Bool) { self.bridge = bridge }
     func body(content: Content) -> some View { content }
 }
 #endif

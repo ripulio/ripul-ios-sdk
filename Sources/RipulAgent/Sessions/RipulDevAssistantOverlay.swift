@@ -70,16 +70,15 @@ public final class RipulChatLauncher {
     /// For a host that animates something INTO the bubble — a chat card folding
     /// away — and needs to land on the exact circle the FAB then appears on.
     /// The same arithmetic the bubble uses to place itself: the remembered
-    /// position from `cache`, or the bottom-trailing corner, clamped into the
-    /// window's safe area with the bubble's own margin. The overlay window
-    /// covers the scene, so its safe area is the app window's.
+    /// position from `cache`, or the bottom-trailing corner when unmoved,
+    /// clamped to the full window bounds with no artificial margins.
     public static func restingFrame(cache: RipulSessionCache, in window: UIWindow) -> CGRect {
         let size = RipulDevOverlayRootVC.bubbleDiameter
         let safe = window.bounds.inset(by: window.safeAreaInsets)
         let half = size / 2
         let preferred = RipulDevAssistantOverlay.savedBubblePosition(in: cache)
             ?? CGPoint(x: safe.maxX - half - 16, y: safe.maxY - half - 24)
-        let centre = RipulDevOverlayRootVC.clampedBubbleCentre(preferred, half: half, in: safe)
+        let centre = RipulDevOverlayRootVC.clampedBubbleCentre(preferred, half: half, in: window.bounds)
         return CGRect(x: centre.x - half, y: centre.y - half, width: size, height: size)
     }
 }
@@ -255,12 +254,12 @@ public final class RipulDevAssistantOverlay {
         cache?.set(Double(y), forKey: Self.restingYKey)
     }
 
-    /// The shared resting Y, clamped into the view's current safe region.
+    /// The shared resting Y, clamped to the view's full vertical bounds.
     fileprivate func savedCompactY(in view: UIView) -> CGFloat? {
         guard let raw = (cache?.object(forKey: Self.restingYKey) as? Double)
             ?? (cache?.object(forKey: Self.compactYKey) as? Double) else { return nil }
-        let minY = view.safeAreaInsets.top + 8
-        let maxY = view.bounds.height - view.safeAreaInsets.bottom - 8 - 64
+        let minY: CGFloat = 0
+        let maxY = max(0, view.bounds.height - 64)
         return min(max(CGFloat(raw), minY), maxY)
     }
 
@@ -382,9 +381,9 @@ final class RipulDevOverlayRootVC: UIViewController {
     /// or the user's dragged-to Y (persisted per host in the cache suite).
     var compactFrame: CGRect {
         let safe = view.safeAreaLayoutGuide.layoutFrame
-        let defaultY = safe.maxY - 72
+        let defaultY = max(safe.minY + 8, safe.maxY - 72)
         let y = overlay?.savedCompactY(in: view) ?? defaultY
-        return CGRect(x: safe.minX + 12, y: max(safe.minY + 8, y),
+        return CGRect(x: safe.minX + 12, y: y,
                       width: max(0, safe.width - 24), height: 64)
     }
 
@@ -511,33 +510,26 @@ final class RipulDevOverlayRootVC: UIViewController {
         bubble.center = clampedBubbleCenter(CGPoint(x: bubble.center.x + t.x, y: bubble.center.y + t.y))
         g.setTranslation(.zero, in: view)
         updateInteractiveFrame()
-        if g.state == .ended || g.state == .cancelled { snapBubbleToEdge() }
+        if g.state == .ended || g.state == .cancelled {
+            overlay?.saveBubblePosition(bubble.center)
+            updateInteractiveFrame()
+        }
     }
 
     private func clampedBubbleCenter(_ point: CGPoint) -> CGPoint {
-        Self.clampedBubbleCentre(point, half: bubble.bounds.width / 2, in: view.safeAreaLayoutGuide.layoutFrame)
+        Self.clampedBubbleCentre(point, half: bubble.bounds.width / 2, in: view.bounds)
     }
 
-    /// Keep a bubble centre inside `safe` with the circle's own 16pt margin.
-    /// Static so `RipulChatLauncher.restingFrame` places the fold target with
-    /// exactly the arithmetic the bubble will use to place itself.
-    static func clampedBubbleCentre(_ point: CGPoint, half radius: CGFloat, in safe: CGRect) -> CGPoint {
-        let half = radius + 16
+    /// Keep a bubble centre inside `bounds` so the circle can reach every edge
+    /// of the container without artificial safe-area or outer margins. Static
+    /// so `RipulChatLauncher.restingFrame` places the fold target with the
+    /// exact arithmetic the bubble uses to place itself.
+    static func clampedBubbleCentre(_ point: CGPoint, half radius: CGFloat, in bounds: CGRect) -> CGPoint {
         func clamp(_ value: CGFloat, _ low: CGFloat, _ high: CGFloat) -> CGFloat {
             high < low ? (low + high) / 2 : min(max(value, low), high)
         }
-        return CGPoint(x: clamp(point.x, safe.minX + half, safe.maxX - half),
-                       y: clamp(point.y, safe.minY + half, safe.maxY - half))
-    }
-
-    private func snapBubbleToEdge() {
-        let safe = view.safeAreaLayoutGuide.layoutFrame
-        let x = bubble.center.x < safe.midX ? safe.minX : safe.maxX
-        let target = clampedBubbleCenter(CGPoint(x: x, y: bubble.center.y))
-        overlay?.saveBubblePosition(target)
-        UIView.animate(withDuration: 0.25, delay: 0, usingSpringWithDamping: 0.8, initialSpringVelocity: 0, options: [.allowUserInteraction]) {
-            self.bubble.center = target
-        } completion: { _ in self.updateInteractiveFrame() }
+        return CGPoint(x: clamp(point.x, bounds.minX + radius, bounds.maxX - radius),
+                       y: clamp(point.y, bounds.minY + radius, bounds.maxY - radius))
     }
 
     private func updateInteractiveFrame() {
@@ -564,8 +556,8 @@ final class RipulDevOverlayRootVC: UIViewController {
         guard let host = compactHost else { return }
         let t = g.translation(in: view)
         g.setTranslation(.zero, in: view)
-        let minY = view.safeAreaInsets.top + 8
-        let maxY = view.bounds.height - view.safeAreaInsets.bottom - 8 - host.view.bounds.height
+        let minY: CGFloat = 0
+        let maxY = max(0, view.bounds.height - host.view.bounds.height)
         let newY = min(max(host.view.frame.minY + t.y, minY), maxY)
         host.view.frame = CGRect(x: host.view.frame.minX, y: newY,
                                  width: host.view.frame.width, height: host.view.frame.height)

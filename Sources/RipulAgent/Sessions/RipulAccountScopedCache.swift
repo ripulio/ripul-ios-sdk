@@ -64,6 +64,7 @@ public enum RipulAccountScopedCache {
     /// Forget every cached artefact of whichever account was last signed in,
     /// and the stamp with it. Safe to call when nothing is cached.
     public static func purge(cache: RipulSessionCache) {
+        RemoteMachine.discardUnwritten(cache: cache)
         for key in keys { cache.removeObject(forKey: key) }
         cache.removeObject(forKey: accountIdKey)
     }

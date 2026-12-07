@@ -128,38 +128,84 @@ private struct RailEdgesReader: UIViewRepresentable {
         private var recentChanges: [CFTimeInterval] = []
         /// The window as it was when the reader began holding.
         private var heldFor: (bounds: CGRect, insets: UIEdgeInsets)?
+        /// The window and view width at the last settled reading, so a slide carrying
+        /// the view through the rail's safe-area strip does not re-schedule or flip on
+        /// every moving frame.
+        private var settledFor: (windowBounds: CGRect, windowInsets: UIEdgeInsets, viewWidth: CGFloat)?
+        private var outOfBoundsRechecks = 0
+        private var recheckScheduled = false
 
         override func didMoveToWindow() {
             super.didMoveToWindow()
+            // An unselected tab leaves the window while keeping its state: keep the
+            // last reading rather than wiping it to `[]` and flipping back a turn
+            // after returning (`obs_mwc68z9d`).
+            guard window != nil else { return }
+            outOfBoundsRechecks = 0
             schedule()
         }
 
         override func layoutSubviews() {
             super.layoutSubviews()
+            guard window != nil, bounds.width > 0 else { return }
+            outOfBoundsRechecks = 0
             schedule()
         }
 
         override func safeAreaInsetsDidChange() {
             super.safeAreaInsetsDidChange()
+            guard let window, bounds.width > 0 else { return }
+            if isCarriedInUnchangedWindow(window) { return }
+            outOfBoundsRechecks = 0
             schedule()
+        }
+
+        private func isCarriedInUnchangedWindow(_ window: UIWindow) -> Bool {
+            guard let settled = settledFor, reported != nil,
+                  let slide, abs(slide.total) >= 0.5 else { return false }
+            return settled.windowBounds == window.bounds
+                && settled.windowInsets == window.safeAreaInsets
+                && abs(settled.viewWidth - bounds.width) <= 0.5
         }
 
         private func schedule() {
             guard !scheduled else { return }
             scheduled = true
             DispatchQueue.main.async { [weak self] in
-                guard let self else { return }
+                guard let self, let window = self.window, self.bounds.width > 0 else {
+                    self?.scheduled = false
+                    return
+                }
                 self.scheduled = false
-                let edges = self.measure()
+                if self.isCarriedInUnchangedWindow(window) { return }
+                guard let edges = self.measure(in: window) else {
+                    if !self.recheckScheduled, self.outOfBoundsRechecks < 20 {
+                        self.outOfBoundsRechecks += 1
+                        self.recheckScheduled = true
+                        DispatchQueue.main.asyncAfter(deadline: .now() + 0.025) { [weak self] in
+                            guard let self else { return }
+                            self.recheckScheduled = false
+                            self.schedule()
+                        }
+                    }
+                    return
+                }
+                self.outOfBoundsRechecks = 0
+                let insets = window.safeAreaInsets
+                let railReady = SystemTabRail.rail(in: window) != nil
+                    || (insets.left == 0 && insets.right == 0 && insets != .zero)
+                if railReady {
+                    self.settledFor = (window.bounds, insets, self.bounds.width)
+                }
                 guard edges != self.reported else { return }
-                if let held = self.heldFor, let window = self.window,
+                if let held = self.heldFor,
                    held.bounds == window.bounds, held.insets == window.safeAreaInsets {
                     return
                 }
                 self.heldFor = nil
                 let now = CACurrentMediaTime()
                 self.recentChanges = self.recentChanges.filter { now - $0 < 1 } + [now]
-                if self.recentChanges.count >= Self.changesBeforeHolding, let window = self.window {
+                if self.recentChanges.count >= Self.changesBeforeHolding {
                     self.heldFor = (window.bounds, window.safeAreaInsets)
                     self.recentChanges = []
                     NSLog("[RailGutters] the reading changed %ld times in a second; holding it until the window changes. Is the gutter on a view that hugs its content? %@",
@@ -170,12 +216,52 @@ private struct RailEdgesReader: UIViewRepresentable {
             }
         }
 
-        private func measure() -> Edge.Set {
-            guard let window, let rail = SystemTabRail.rail(in: window)?.frame else { return [] }
-            // Where the view rests, not where a slide carrying it has it.
-            let frame = convert(bounds, to: window).offsetBy(dx: -(slide?.total ?? 0), dy: 0)
+        /// Nil when a slide updated `SlideDisplacement` in a turn before Core Animation
+        /// laid out the carried superview (or vice versa), placing the computed resting
+        /// frame outside the window until the next frame's layout catches up.
+        private func measure(in window: UIWindow) -> Edge.Set? {
             let insets = window.safeAreaInsets
+            guard let rail = SystemTabRail.rail(in: window)?.frame else {
+                // On a Duo window before `UITabBar` finishes its first layout pass, or
+                // during the start of a fold/unfold when UIKit hides the old rail in the
+                // outgoing window before resizing to the new one, recheck rather than
+                // flipping `reported` to `[]` and back (`obs_mwca9e7l`).
+                if outOfBoundsRechecks < 4,
+                   insets == .zero || insets.left > 0 || insets.right > 0 {
+                    return nil
+                }
+                if reported?.isEmpty == false, outOfBoundsRechecks < 20,
+                   (settledFor?.windowBounds.size == window.bounds.size
+                    || window.bounds.width > window.bounds.height) {
+                    return nil
+                }
+                return []
+            }
+            // Where the view rests, not where a slide carrying it has it.
+            let slideOffset = slide?.total ?? 0
+            let frame = convert(bounds, to: window).offsetBy(dx: -slideOffset, dy: 0)
+            if slide != nil,
+               (frame.minX < window.bounds.minX - 1 || frame.maxX > window.bounds.maxX + 1) {
+                return nil
+            }
             let railOnRight = rail.midX > window.bounds.midX
+            if outOfBoundsRechecks < 4 {
+                // At cold mount or during a fold/rotation, `window.bounds` and
+                // `safeAreaInsets` can update a pass before this view's container
+                // shrinks out of the rail strip (or before it expands to the new
+                // window size), which would otherwise report `[]` and flip back.
+                if railOnRight, insets.right > 0, frame.maxX > window.bounds.maxX - insets.right + 1 {
+                    return nil
+                }
+                if !railOnRight, insets.left > 0, frame.minX < window.bounds.minX + insets.left - 1 {
+                    return nil
+                }
+                if let settled = settledFor,
+                   settled.windowBounds.size != window.bounds.size,
+                   abs(bounds.width - settled.viewWidth) <= 0.5 {
+                    return nil
+                }
+            }
             // The rail's side must be a strip the safe area leaves out, and
             // this view must reach the strip's edge.
             let meetsRight = railOnRight && insets.right > 0

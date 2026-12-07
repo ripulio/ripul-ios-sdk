@@ -28,7 +28,8 @@ import UIKit
 /// them).
 @MainActor
 final class LayerChangeWatcher {
-    private struct State: Equatable {
+    /// One layer's values at a wake. Internal for its tests.
+    struct State: Equatable {
         var position: CGPoint
         var bounds: CGRect
         var opacity: Float
@@ -55,18 +56,25 @@ final class LayerChangeWatcher {
 
         func differences(from other: State) -> [String] {
             var kinds: [String] = []
-            if position != other.position { kinds.append("position") }
-            if bounds.size != other.bounds.size { kinds.append("size") }
-            if bounds.origin != other.bounds.origin { kinds.append("scroll") }
-            if opacity != other.opacity { kinds.append("opacity") }
+            if !Self.same(position.x, other.position.x) || !Self.same(position.y, other.position.y) { kinds.append("position") }
+            if !Self.same(bounds.width, other.bounds.width) || !Self.same(bounds.height, other.bounds.height) { kinds.append("size") }
+            if !Self.same(bounds.minX, other.bounds.minX) || !Self.same(bounds.minY, other.bounds.minY) { kinds.append("scroll") }
+            if !Self.same(CGFloat(opacity), CGFloat(other.opacity)) { kinds.append("opacity") }
             if !CATransform3DEqualToTransform(transform, other.transform) { kinds.append("transform") }
             if hidden != other.hidden { kinds.append("hidden") }
             if contents != other.contents { kinds.append("contents") }
             if color != other.color { kinds.append("colour") }
-            if radius != other.radius { kinds.append("radius") }
+            if !Self.same(radius, other.radius) { kinds.append("radius") }
             if sublayers != other.sublayers { kinds.append("sublayers") }
             return kinds
         }
+
+        /// Equal, or both NaN. UIKit's Liquid Glass lens (`_UILiquidLensView`, its
+        /// DestOut and ClearGlass views) keeps NaN as its layers' corner radius, and NaN
+        /// is never equal to itself: compared plainly, every lens in the app, shown or
+        /// not, read as changing its radius at every wake (16 November 2026, "the tab bar
+        /// lens animates without stopping"; LLDB on the 15 Pro Max showed `r=nan`, still).
+        static func same(_ a: CGFloat, _ b: CGFloat) -> Bool { a == b || (a.isNaN && b.isNaN) }
     }
 
     private final class Tally {

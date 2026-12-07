@@ -742,7 +742,7 @@ struct CmsSimpleCalendarBlockView: View {
 
     private var slimRow: some View {
         HStack(spacing: 10) {
-            Menu { MenuIcons {
+            RipulMenu { MenuIcons {
                 ForEach(CmsRangePredicateOperator.menuOrder, id: \.rawValue) { op in
                     Button {
                         setOperator(op)

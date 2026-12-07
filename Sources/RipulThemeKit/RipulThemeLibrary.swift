@@ -155,7 +155,21 @@ extension RipulTheme {
     public static var bundledThemes: [BundledTheme] {
         libraryLock.lock()
         let bundle = library.bundle
+        let cached = bundledThemesCache.flatMap { $0.bundle == bundle.bundleURL ? $0.themes : nil }
         libraryLock.unlock()
+        // Read once per bundle: the pickers ask from their bodies, and reading every theme
+        // document each time showed in a 1.4 s stall on Peter's Duo as the window was laid out
+        // again on a return (20 November 2026). A bundle's documents do not change while it runs.
+        if let cached { return cached }
+        let themes = readBundledThemes(in: bundle)
+        libraryLock.lock()
+        bundledThemesCache = (bundle.bundleURL, themes)
+        libraryLock.unlock()
+        return themes
+    }
+    private static var bundledThemesCache: (bundle: URL, themes: [BundledTheme])?
+
+    private static func readBundledThemes(in bundle: Bundle) -> [BundledTheme] {
         var found: [String: BundledTheme] = [:]
         for url in resources(in: bundle, extensions: ["json"], folders: themeFolders) {
             let name = url.deletingPathExtension().lastPathComponent

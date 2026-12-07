@@ -45,7 +45,7 @@ public struct RelayHostStatsView: View {
 
     public var body: some View {
         ScrollView {
-            VStack(alignment: .leading, spacing: 16) {
+            LazyVStack(alignment: .leading, spacing: 16) {
                 header
 
                 // The verdict first: everything below is evidence for it.

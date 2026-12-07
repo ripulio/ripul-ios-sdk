@@ -94,7 +94,7 @@ struct CmsCardsBlockView: View {
         }
         .onAppear { loadQueries(props) }
         .onAppear { closed = CmsCardsClosedStore.closed(cmsId: runtime.cmsId, blockId: blockKey) }
-        .alert("Confirm", isPresented: Binding(get: { confirm != nil }, set: { if !$0 { confirm = nil } })) {
+        .ripulAlert("Confirm", isPresented: Binding(get: { confirm != nil }, set: { if !$0 { confirm = nil } })) {
             Button("Cancel", role: .cancel) {}
             Button(confirm?.label ?? "Run") { if let c = confirm { execute(c.slug, params: c.params, card: c.card, pending: c.pending) } }
         } message: {
@@ -122,7 +122,7 @@ struct CmsCardsBlockView: View {
                 }
             }
         }
-        .alert("Couldn't run that", isPresented: Binding(get: { failure != nil }, set: { if !$0 { failure = nil } })) {
+        .ripulAlert("Couldn't run that", isPresented: Binding(get: { failure != nil }, set: { if !$0 { failure = nil } })) {
             Button("OK", role: .cancel) {}
         } message: {
             Text(failure ?? "")

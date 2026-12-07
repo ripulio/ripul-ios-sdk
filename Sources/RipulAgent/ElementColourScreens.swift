@@ -209,7 +209,7 @@ struct ElementColourScreen: View {
             } header: { RipulSectionHeader { Text("Shared definition") } } footer: { RipulSectionFooter { Text("Use shared tokens to group elements. Editing a shared definition changes every place that uses it.") } }
         }
         .navigationTitle("Element appearance").navigationBarTitleDisplayMode(.inline)
-        .alert("New shared token", isPresented: $naming) {
+        .ripulAlert("New shared token", isPresented: $naming) {
             TextField("Token name", text: $name)
             Button("Create") {
                 let trimmed = name.trimmingCharacters(in: .whitespacesAndNewlines)

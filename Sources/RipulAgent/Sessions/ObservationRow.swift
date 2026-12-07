@@ -14,13 +14,18 @@ public struct ObservationRow: View {
     let onDelete: () -> Void
     /// Set when a tap on the raising chat should open it.
     var onOpenChat: ((String) -> Void)?
+    /// Read only, with none of the person's actions: a project's team member reads its owner's (D13 in Projects).
+    var readOnly = false
 
     @State private var closing: String?
     @State private var resolution = ""
+    @State private var promoting = false
+    @State private var promotedBug: ProjectBug?
+    @State private var promoteError: String?
 
     public init(observation: AgentBridge.RepoObservation, thisChatId: String?, isOpen: Binding<Bool>,
                 onPatch: @escaping ([String: Any]) -> Void, onDelete: @escaping () -> Void,
-                onOpenChat: ((String) -> Void)? = nil, showRepository: Bool = false) {
+                onOpenChat: ((String) -> Void)? = nil, showRepository: Bool = false, readOnly: Bool = false) {
         self.observation = observation
         self.thisChatId = thisChatId
         self._isOpen = isOpen
@@ -28,6 +33,7 @@ public struct ObservationRow: View {
         self.onDelete = onDelete
         self.onOpenChat = onOpenChat
         self.showRepository = showRepository
+        self.readOnly = readOnly
     }
 
     public static func severityColor(_ severity: String) -> Color {
@@ -151,8 +157,13 @@ public struct ObservationRow: View {
             }
             if let closing {
                 closeField(closing)
-            } else {
+            } else if !readOnly {
                 actions
+                if let promoteError {
+                    Text(promoteError)
+                        .font(.ripul(.caption))
+                        .foregroundStyle(.ripul(.danger))
+                }
             }
         }
     }
@@ -185,6 +196,25 @@ public struct ObservationRow: View {
             }
             if o.isClosed || o.status == "doing" {
                 actionButton("Reopen", id: "reopen") { onPatch(["status": "open"]) }
+            }
+            if let promotedBug {
+                Text("Tracked as \(promotedBug.keyLabel)")
+                    .font(.ripul(.caption, weight: .semibold))
+                    .foregroundStyle(.ripul(.success))
+            } else {
+                actionButton(promoting ? "Promoting…" : "Bug", id: "promote") {
+                    guard !promoting else { return }
+                    promoting = true
+                    promoteError = nil
+                    Task {
+                        let res = await PendingQuestionStore.shared.promoteObservationToBug(o.id, projectId: nil)
+                        promoting = false
+                        switch res {
+                        case .success(let result): promotedBug = result.bug
+                        case .failure(let err): promoteError = err.message
+                        }
+                    }
+                }
             }
             Spacer()
             Button(role: .destructive, action: onDelete) {

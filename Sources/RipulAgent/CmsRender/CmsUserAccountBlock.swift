@@ -41,7 +41,7 @@ struct CmsUserAccountBlockView: View {
     }
 
     var body: some View {
-        Menu {
+        RipulMenu {
             Section {
                 Text(displayName)
                 if props.bool("showEmail") ?? true, let email, email != displayName {

@@ -68,6 +68,13 @@ public struct RipulAgentScreenSlots {
     /// with all of its earned machinery. nil/false = standalone screen,
     /// bar always on.
     public var hidesListModeBar: Bool
+    /// Reserves space above the session list for a floating list top bar.
+    /// Set false when the host moves the list's controls into the Duo's side
+    /// rail so the panel reclaims the top bar's height.
+    public var reservesListTopBarSpace: Bool
+    /// Header title of the sessions panel ("Sessions" by default; "Agents" when
+    /// the host drops the "Agents" top bar lozenge in closed Duo portrait).
+    public var sessionsPanelTitle: String
     public var sessionColumnVisibility: Binding<NavigationSplitViewVisibility>?
     /// The first rows of the displayed session list, after filtering and
     /// sorting, up to `RipulListedSession.limit`.
@@ -90,6 +97,9 @@ public struct RipulAgentScreenSlots {
     /// whose screen slides in over Home. The chat is then put in front with
     /// no slide of its own. nil, or false, is the list's own slide.
     public var presentsOpenedChat: ((_ sessionId: String) -> Bool)?
+    /// Reports the width reserved by the split session list column (`0` when not split)
+    /// directly without installing a `PreferenceKey` reducer across the screen's subtree.
+    public var onSessionColumnWidthChanged: ((CGFloat) -> Void)?
 
     public init(
         showingSidebar: Binding<Bool>? = nil,
@@ -103,12 +113,15 @@ public struct RipulAgentScreenSlots {
         onListedSessionsChanged: (([RipulListedSession]) -> Void)? = nil,
         hostMenuItems: (() -> AnyView)? = nil,
         hidesListModeBar: Bool = false,
+        reservesListTopBarSpace: Bool = true,
+        sessionsPanelTitle: String = "Sessions",
         sessionColumnVisibility: Binding<NavigationSplitViewVisibility>? = nil,
         onNewChat: ((String?) -> Void)? = nil,
         onMinimizeChat: (() -> Void)? = nil,
         onExpandFromPanel: (() -> Void)? = nil,
         onMoveToWindow: ((String) -> Void)? = nil,
-        presentsOpenedChat: ((_ sessionId: String) -> Bool)? = nil
+        presentsOpenedChat: ((_ sessionId: String) -> Bool)? = nil,
+        onSessionColumnWidthChanged: ((CGFloat) -> Void)? = nil
     ) {
         self.showingSidebar = showingSidebar
         self.onNavigateToFiles = onNavigateToFiles
@@ -120,6 +133,8 @@ public struct RipulAgentScreenSlots {
         self.topBarTrailingAccessory = topBarTrailingAccessory
         self.hostMenuItems = hostMenuItems
         self.hidesListModeBar = hidesListModeBar
+        self.reservesListTopBarSpace = reservesListTopBarSpace
+        self.sessionsPanelTitle = sessionsPanelTitle
         self.sessionColumnVisibility = sessionColumnVisibility
         self.onListedSessionsChanged = onListedSessionsChanged
         self.onNewChat = onNewChat
@@ -127,6 +142,7 @@ public struct RipulAgentScreenSlots {
         self.onExpandFromPanel = onExpandFromPanel
         self.onMoveToWindow = onMoveToWindow
         self.presentsOpenedChat = presentsOpenedChat
+        self.onSessionColumnWidthChanged = onSessionColumnWidthChanged
     }
 }
 
@@ -143,10 +159,27 @@ public struct RipulAgentScreenSlots {
 public struct RipulAgentScreen: View {
     @Environment(\.ripulWindowContext) private var workspace
     @Environment(\.supportsMultipleWindows) private var supportsMultipleWindows
+    /// Read through `ScreenShownTracker` (`screenShownLeaves`): only handlers use it, so a tab
+    /// switch need not re-run the whole screen.
+    @State private var shownBox = ScreenShownBox()
+    /// The composer chrome's rest, under the list and (`composerChromeKeptOffTab`) off screen.
+    @State private var chromeRest = ComposerChromeRest()
+    @State private var shownRenders = 0
+    private var screenIsShown: Bool { shownBox.shown }
     /// Set while the host opened this screen from another of its own (the
     /// Ripul app's Home): the list goes back there, and the chat too when the
     /// host opened the chat (`RipulRootBack`).
-    @Environment(\.ripulRootBack) private var rootBack
+    @Environment(\.ripulRootBack) private var environmentRootBack
+    /// The host's live way back (`RipulRootBackSource`). Read in the body, so a
+    /// chat drawn on its own layer, with an older copy of the environment,
+    /// still follows the host: its back button had gone to the list.
+    @Environment(\.ripulRootBackSource) private var rootBackSource
+    /// Where this screen's back goes: from the host's source where it gives
+    /// one, else from the environment.
+    private var rootBack: RipulRootBack? {
+        if let rootBackSource { return rootBackSource.agentScreenRootBack }
+        return environmentRootBack
+    }
     var bridge: AgentBridge
     var model: RipulSessionListModel
     let configuration: RipulSessionsConfiguration
@@ -155,6 +188,7 @@ public struct RipulAgentScreen: View {
 
     @Environment(\.colorScheme) private var colorScheme
     @State private var availableWidth: CGFloat = 0
+    @State private var widthTracker = AgentScreenWidthTracker()
     /// From a tap that opens a chat until it has slid in over the list (`AgentChatDragContainer`),
     /// and which tap it was, so a superseded open does not end a newer one's.
     @State private var chatSlidingIn = false
@@ -277,7 +311,6 @@ public struct RipulAgentScreen: View {
     @State private var machineIcons: [String: String] = [:]
     /// The active chat's key shortcuts, for the title lozenge, keyed by the
     /// chat they were read for so a late reply never shows on another chat.
-    @Environment(\.openURL) private var openURL
     @State private var lozengeShortcuts: (chatId: String, items: [AgentBridge.ChatShortcut])?
     @State private var codexModelsByMachineId: [String: [ModelInfo]] = [:]
     @State private var codexModelLoadsInFlight = Set<String>()
@@ -316,8 +349,10 @@ public struct RipulAgentScreen: View {
         slots.sessionColumnVisibility ?? $localColumnVisibility
     }
     @State private var elementDebuggerActive = false
-    /// Debug: overlay the native chat scroller on top of the (still-live) web view.
-    @State private var showNativeChatScroller = false
+    /// Chats are drawn natively over the (still-live) web view unless the person
+    /// chose the web view in Settings > Advanced (`ChatRenderSetting`). Starts
+    /// native, the default, so the first frames need no switch.
+    @State private var showNativeChatScroller = true
 
     /// Context when viewing a session opened from the commits browser.
     private struct CommitViewInfo {
@@ -329,6 +364,8 @@ public struct RipulAgentScreen: View {
     }
     @State private var commitViewInfo: CommitViewInfo?
     @State private var parentGlobalY: CGFloat = 0
+    /// `NativeChatPerformance.keyboardStableReader`, taken again when a switch changes.
+    @State private var readsKeyboardStableY = NativeChatPerformance.isEnabled(.keyboardStableReader)
     /// Where the floating top bar sits in its window, fed by `WindowTopChrome`
     /// — see topBarOverlay for why it can be neither inherited from the
     /// hierarchy nor read from UIApplication during body. `top` is the window's
@@ -419,7 +456,7 @@ public struct RipulAgentScreen: View {
         AgentView(configuration: agentConfig, bridge: bridge, fillsSafeArea: fillsSafeArea, tokenProvider: tokenProvider) { _ in EmptyView() }
             .modifier(ComposerWorkingTint(model: model,
                                           pickedModelId: bridge.activeSessionId.flatMap { sessionModelIds[$0] }))
-            .modifier(ComposerChromeCoordination(isListMode: isListMode, bridge: bridge))
+            .modifier(ComposerChromeCoordination(isListMode: isListMode, bridge: bridge, rest: chromeRest))
             .onAppear {
                 bridge.setIfChanged(\.nativeChatScrollerEnabled, showNativeChatScroller)
                 bridge.setPageOutOfSight(isListMode)
@@ -435,7 +472,8 @@ public struct RipulAgentScreen: View {
         SessionMetadataPanel(
             bridge: bridge,
             session: bridge.activeSession,
-            editRequest: $metadataEditRequest
+            editRequest: $metadataEditRequest,
+            onDismiss: { if showingMetadata { showingMetadata = false } }
         )
     }
 
@@ -457,6 +495,10 @@ public struct RipulAgentScreen: View {
                 let restoring = workspace?.isRestoringSelection == true
                 workspace?.isRestoringSelection = false
                 let waitsForSlide = !showsSessionSplit && !restoring
+                #if os(iOS)
+                // Where the open's main thread goes, by hosting view ([HOSTTIME], Debug only).
+                if waitsForSlide { HostLayoutTimer.begin(RipulChatLayerState.buildsChatBeforeOpen ? "open buildFirst" : "open") }
+                #endif
                 // The agents list and the chat's own row building stand still from the tap
                 // until the chat has slid in, as they do under a scrolling finger (Peter,
                 // 9 November 2026: "when we enter a chat sometimes the slide in stutters, can
@@ -486,6 +528,7 @@ public struct RipulAgentScreen: View {
                 // superseded; activeSessionId alone does not prove it is ready.
                 try? await Task.sleep(nanoseconds: 16_000_000)
                 guard !Task.isCancelled else { return }
+                bridge.logSessionStartMarker("ios.focus_start", chatId: session.sourceChatId)
                 await bridge.focusSession(id: session.id)
                 guard !Task.isCancelled else { return }
                 bridge.logSessionStartMarker("ios.navigation_requested", chatId: session.sourceChatId)
@@ -506,12 +549,55 @@ public struct RipulAgentScreen: View {
                         ChatSlideProbe.shared.begin()
                         ChatSlideProbe.shared.release(settle: 0.75, label: "open chat")
                     }
+                    #if os(iOS)
+                    // A picture of the chat slides in, moved by UIKit, instead of the chat
+                    // (`NativeChatPerformance.snapshotSlides`).
+                    let picturesOpen = ChatPaneSlides.moves && waitsForSlide && !restoring
+                        && ChatPaneDrag.pane?.hasPicture == true
+                    if picturesOpen {
+                        ChatPaneDrag.pane?.slideInNextRest()
+                        ChatPaneDrag.holdsPaneStill = true
+                        DispatchQueue.main.async { ChatPaneDrag.holdsPaneStill = false }
+                    }
+                    #endif
+                    // Built first, then slid, as a UIKit push is: the chat is laid out just in
+                    // from the edge, out of sight, for two frames, so its first layout is not
+                    // on the slide's first frames (about 50 ms where it landed on the 15, 17
+                    // November 2026). `RipulChatLayerState.buildsChatBeforeOpen`.
+                    #if os(iOS)
+                    // Laid out already by a finger resting on the row (`ChatRestPrebuild`): no wait.
+                    let prebuilt = RipulChatLayerState.shared.buildingChatBeforeOpen
+                        && RipulChatLayerState.shared.chatPrebuiltAt != nil
+                    RipulChatLayerState.shared.chatPrebuiltAt = nil
+                    let buildsFirst = (RipulChatLayerState.buildsChatBeforeOpen || prebuilt) && waitsForSlide && !restoring
+                        && !picturesOpen && showingSessionList.wrappedValue
+                    #else
+                    let prebuilt = false
+                    let buildsFirst = false
+                    #endif
+                    #if DEBUG && os(iOS)
+                    if prebuilt { PerfJournal.appendMeasurement("[PREBUILD] open uses the rest's layout") }
+                    #endif
+                    if buildsFirst && !prebuilt {
+                        var still = Transaction()
+                        still.disablesAnimations = true
+                        withTransaction(still) { RipulChatLayerState.shared.buildingChatBeforeOpen = true }
+                        try? await Task.sleep(nanoseconds: 34_000_000)
+                        guard !Task.isCancelled else {
+                            withTransaction(still) { RipulChatLayerState.shared.buildingChatBeforeOpen = false }
+                            return
+                        }
+                    }
+                    #if DEBUG && os(iOS)
+                    PerfJournal.appendMeasurement(String(format: "[OPENSLIDE] start prebuilt=%@ %.4f", prebuilt ? "y" : "n", CACurrentMediaTime()))
+                    #endif
                     withAnimation(chatOpenAnimation, completionCriteria: .removed) {
                         if !restoring {
                             // In the same change, so the list never counts as unseen mid-slide.
                             if waitsForSlide { chatSlidingIn = true }
                             showingSessionList.wrappedValue = false
                         }
+                        RipulChatLayerState.shared.buildingChatBeforeOpen = false
                     } completion: {
                         bridge.logSessionStartMarker("ios.navigation_animation_complete", chatId: session.sourceChatId)
                     }
@@ -541,9 +627,10 @@ public struct RipulAgentScreen: View {
             quickActionsEnabled: configuration.quickActionsEnabled,
             showsMachinesPanel: configuration.showsMachinesPanel,
             // The list has either the host's Agents/Plans bar or our Sessions
-            // bar above it at every width. Docking metadata must not remove
-            // that header's clearance and put Machines underneath its buttons.
-            reservesTopBarSpace: true,
+            // bar above it, except when the host moves the list's controls into
+            // the closed Duo's portrait side rail.
+            reservesTopBarSpace: slots.reservesListTopBarSpace,
+            sessionsPanelTitle: slots.sessionsPanelTitle,
             // The open chat's row is marked only while the chat is beside the
             // list. Where the chat slides over it (an iPhone), you come back to
             // a list with nothing marked.
@@ -556,7 +643,9 @@ public struct RipulAgentScreen: View {
         // reports zero here because the column has already consumed the inset.
         // The list's own reservation follows the bar's row; content still
         // clears the rectangular safe area when the row sits beside a camera.
-        .padding(.top, topChrome.contentClearance(below: GlassTopBarLayout.contentReservation) - GlassTopBarLayout.contentReservation)
+        .padding(.top, slots.reservesListTopBarSpace
+            ? topChrome.contentClearance(below: GlassTopBarLayout.contentReservation) - GlassTopBarLayout.contentReservation
+            : topChrome.safeTop)
         .environment(\.newChatAction, stableNewChat)
         .environment(\.cloudSessionFeaturesEnabled, !configuration.standalone)
     }
@@ -659,12 +748,27 @@ public struct RipulAgentScreen: View {
         layout
         .ignoresSafeArea(.keyboard)
         .background {
-            GeometryReader { geo in
-                Color.clear.preference(key: KeyboardStableYKey.self, value: geo.frame(in: .global).minY)
+            // `NativeChatPerformance.keyboardStableReader`: off, for an A/B of what a touch
+            // costs, the screen's place in the window is not read at all.
+            if readsKeyboardStableY {
+                GeometryReader { geo in
+                    Color.clear.preference(key: KeyboardStableYKey.self, value: geo.frame(in: .global).minY)
+                }
+                .onPreferenceChange(KeyboardStableYKey.self) { minY in
+                    let clamped = min(0, minY)
+                    widthTracker.lastParentGlobalY = clamped
+                    if screenIsShown, parentGlobalY != clamped { parentGlobalY = clamped }
+                }
             }
         }
-        .onPreferenceChange(KeyboardStableYKey.self) { parentGlobalY = $0 }
-        .background(WindowTopChrome { topChrome = $0 })
+        .onReceive(NotificationCenter.default.publisher(for: NativeChatPerformance.changed)) { _ in
+            let reads = NativeChatPerformance.isEnabled(.keyboardStableReader)
+            if reads != readsKeyboardStableY { readsKeyboardStableY = reads }
+        }
+        .background(WindowTopChrome { chrome in
+            widthTracker.latestTopChrome = chrome
+            if screenIsShown, topChrome != chrome { topChrome = chrome }
+        })
         // Metadata panel — compact: slides in from the right edge; regular (iPad /
         // Mac Catalyst): docks as a trailing inspector column.
         .overlay {
@@ -711,7 +815,9 @@ public struct RipulAgentScreen: View {
         // Keep metadata outside the chat/file overlays. A native inspector can
         // adapt into a sheet during resizing, even as this layout is replaced;
         // the inline pane cannot leave that detached presentation behind.
-        .modifier(DockedMetadataPane(panel: metadataPanel, isPresented: metadataIsDocked))
+        .modifier(DockedMetadataPane(panel: metadataPanel, isPresented: metadataIsDocked, onWidthChange: { width in
+            if dockedMetadataWidth != width { dockedMetadataWidth = width }
+        }))
         // Floating top bar — compact only. On the regular split it's applied to the
         // chat detail instead, so the glass strip doesn't span the sidebar / metadata
         // columns.
@@ -736,12 +842,32 @@ public struct RipulAgentScreen: View {
         .uiKitIdentifier("AgentScreen")
     }
 
-    public var body: some View {
-        let _ = ChatSlideProbe.markBody("AgentScreen") { Self._printChanges() }
+    /// The body's first half: the layout and the modifiers that track its width and pose. `body` adds the alerts,
+    /// sheets and the rest. One chain of both halves grew too long for the Mac Catalyst build's type checker, which
+    /// gave up wherever a closure in it had a lookup (23 November 2026); split, each half checks in time. The
+    /// modifiers keep their order, so the view is the same.
+    @ViewBuilder
+    private var bodyLayout: some View {
+        let publishedColumnWidth: CGFloat = showsSessionSplit ? sessionPaneWidth + 1 : 0
         decoratedLayout
         .environment(\.ripulSessionListModel, model)
-        .onChange(of: showsSessionSplit || showingSessionList.wrappedValue, initial: true) { _, visible in
-            model.setListVisible(visible)
+        .onChange(of: showsSessionSplit || showingSessionList.wrappedValue, initial: true) { _, listShowing in
+            model.setListVisible(screenIsShown && listShowing)
+        }
+        .screenShownTracker(shownBox, policy: .never, renders: $shownRenders) { shown in
+            model.setListVisible(shown && (showsSessionSplit || showingSessionList.wrappedValue))
+            guard shown else { return }
+            if widthTracker.lastMeasuredWidth > 0, availableWidth != widthTracker.lastMeasuredWidth {
+                SlideResizeWatch.log("AgentScreen width \(availableWidth) -> \(widthTracker.lastMeasuredWidth) (shown)")
+                HostLayoutTimer.step("AgentScreen width \(availableWidth) -> \(widthTracker.lastMeasuredWidth) (shown)")
+                availableWidth = widthTracker.lastMeasuredWidth
+            }
+            if let chrome = widthTracker.latestTopChrome, topChrome != chrome {
+                topChrome = chrome
+            }
+            if let minY = widthTracker.lastParentGlobalY, parentGlobalY != minY {
+                parentGlobalY = minY
+            }
         }
         .onDisappear { model.setListVisible(false) }
         .onAppear {
@@ -750,7 +876,57 @@ public struct RipulAgentScreen: View {
         // Whole points: a pixel's difference is no new layout, and a body
         // run for one mid-slide stalled the Agents list's swipe back to Home.
         .onGeometryChange(for: CGFloat.self) { $0.size.width.rounded() } action: { width in
+            widthTracker.lastMeasuredWidth = width
+            #if os(iOS) && !targetEnvironment(macCatalyst)
+            widthTracker.lastMeasuredWindowSize = widthTracker.window?.bounds.size ?? .zero
+            #endif
+            // The window, the turn and the remembered insets exist only where poses turn (iOS, not Catalyst).
+            #if DEBUG && os(iOS) && !targetEnvironment(macCatalyst)
+            if !DebugProbes.off {
+                let win = widthTracker.window?.bounds.size ?? .zero
+                PerfJournal.append(String(format: "[AGENTWIDTH] measured %.0f available %.0f window %.0fx%.0f shown=%@ turning=%@ knownInset=%@",
+                                          width, availableWidth, win.width, win.height, screenIsShown ? "y" : "n",
+                                          widthTracker.targetWindowSize != nil ? "y" : "n",
+                                          AgentScreenTurnInsets.inset(for: win).map { String(format: "%.0f", $0) } ?? "-"))
+            }
+            #endif
+            guard screenIsShown || availableWidth == 0 else { return }
+            #if os(iOS) && !targetEnvironment(macCatalyst)
+            if widthTracker.targetWindowSize != nil, availableWidth > 0 {
+                return
+            }
+            if availableWidth > 0, let winSize = widthTracker.window?.bounds.size {
+                // Before `viewWillTransition` reaches `SizeTransitionReader`, UIKit's
+                // adaptive sidebar can drop or double its safe-area strip for a frame,
+                // or `window.bounds` can jump ahead of `targetWindowSize`. Defer one
+                // turn so a window transition predicts the coming width once.
+                let knownInset = AgentScreenTurnInsets.inset(for: winSize)
+                let droppedKnownInset = (knownInset ?? 0) > 0 && abs(width - winSize.width.rounded()) <= 1
+                let initialSafeAreaArriving = knownInset == nil
+                    && abs(availableWidth - winSize.width.rounded()) <= 1
+                    && width < availableWidth
+                let jumpedAheadOfTurn = width > winSize.width.rounded() + 1
+                    || (knownInset == nil && !initialSafeAreaArriving && abs(width - availableWidth) > 40)
+                if droppedKnownInset || jumpedAheadOfTurn {
+                    #if DEBUG
+                    PerfJournal.append("[AGENTWIDTH] deferred: dropped=\(droppedKnownInset) jumped=\(jumpedAheadOfTurn)")
+                    #endif
+                    widthTracker.scheduleDeferredWidthCheck { [widthTracker] settled in
+                        guard widthTracker.targetWindowSize == nil, screenIsShown, settled > 0, availableWidth != settled else { return }
+                        widthTracker.scheduleSettle(width: settled)
+                        SlideResizeWatch.log("AgentScreen width \(availableWidth) -> \(settled)")
+                        HostLayoutTimer.step("AgentScreen width \(availableWidth) -> \(settled)")
+                        availableWidth = settled
+                    }
+                    return
+                }
+            }
+            widthTracker.cancelDeferredWidthCheck()
+            widthTracker.scheduleSettle(width: width)
+            #endif
+            guard availableWidth != width else { return }
             SlideResizeWatch.log("AgentScreen width \(availableWidth) -> \(width)")
+            HostLayoutTimer.step("AgentScreen width \(availableWidth) -> \(width)")
             availableWidth = width
         }
         #if os(iOS) && !targetEnvironment(macCatalyst)
@@ -759,21 +935,73 @@ public struct RipulAgentScreen: View {
         // and not in a second one after the measurement above. The window's change
         // in width is this screen's, which fills it. The measurement still
         // corrects a wrong guess. Not on the Mac, where a drag passes every width.
-        .background(SizeTransitionReader { current, new in
-            guard availableWidth > 0, new.width != current.width else { return }
-            // What the window holds beside this screen differs with the size (the
-            // open Duo's side rail, upright none): kept for each window size, so only
-            // the first turn to a size guesses with today's.
-            AgentScreenTurnInsets.remember(current.width - availableWidth, for: current)
-            let inset = AgentScreenTurnInsets.inset(for: new) ?? (current.width - availableWidth)
+        .background(AgentScreenWindowProbe(tracker: widthTracker))
+        .background(SizeTransitionReader(onTransition: { current, new in
+            guard new.width != current.width else { return nil }
+            widthTracker.cancelDeferredWidthCheck()
+            widthTracker.cancelSettle()
+            widthTracker.targetWindowSize = new
+            let finish: () -> Void = { [widthTracker] in
+                guard widthTracker.targetWindowSize == new else { return }
+                widthTracker.targetWindowSize = nil
+                #if DEBUG
+                PerfJournal.append(String(format: "[AGENTWIDTH] turn finished at %.0fx%.0f: measured %.0f available %.0f shown=%@",
+                                          new.width, new.height, widthTracker.lastMeasuredWidth, availableWidth, screenIsShown ? "y" : "n"))
+                #endif
+                #if DEBUG
+                if screenIsShown, widthTracker.lastMeasuredWidth > 0, !widthTracker.measured(in: new) {
+                    let at = widthTracker.lastMeasuredWindowSize
+                    PerfJournal.append(String(format: "[AGENTWIDTH] turn finished with a width from %.0fx%.0f: not taken", at.width, at.height))
+                }
+                #endif
+                if screenIsShown, widthTracker.lastMeasuredWidth > 0, widthTracker.measured(in: new) {
+                    // What the screen measures once the turn has settled is this window's inset:
+                    // remembered by the settle, once the measurement has stood. Taken at once, the
+                    // turn's first layout often had UIKit's passing safe area (84 on both sides
+                    // folded, the rail's 84 upright) and taught that pose 168 or 84 (Peter's Duo,
+                    // 23 November 2026: "turn finished at 466x678: measured 298").
+                    widthTracker.scheduleSettle(width: widthTracker.lastMeasuredWidth)
+                    if availableWidth != widthTracker.lastMeasuredWidth {
+                        SlideResizeWatch.log("AgentScreen width \(availableWidth) -> \(widthTracker.lastMeasuredWidth)")
+                        HostLayoutTimer.step("AgentScreen width \(availableWidth) -> \(widthTracker.lastMeasuredWidth)")
+                        availableWidth = widthTracker.lastMeasuredWidth
+                    }
+                }
+            }
+            guard screenIsShown, availableWidth > 0 else { return finish }
+            let currentInset = AgentScreenTurnInsets.inset(for: current) ?? max(0, current.width - availableWidth)
+            // Remembered only from a width the screen measured: from a prediction that was wrong,
+            // a 0 for the folded Duo stuck, and every later turn into that pose predicted the
+            // whole window (Peter's Duo, 22 November 2026).
+            if !AgentScreenTurnInsets.fromMeasuredWidths
+                || (widthTracker.lastMeasuredWidth == availableWidth && widthTracker.measured(in: current)) {
+                AgentScreenTurnInsets.rememberIfUnset(currentInset, for: current)
+            }
+            if let currentChrome = widthTracker.latestTopChrome {
+                AgentScreenTurnInsets.rememberTopChromeIfUnset(currentChrome, for: current)
+            }
+            let inset = AgentScreenTurnInsets.inset(for: new)
+                ?? WorkspaceColumns.estimatedLandscapeHorizontalInset(
+                    from: current,
+                    to: new,
+                    portraitTopSafeArea: widthTracker.window?.safeAreaInsets.top ?? 0
+                )
+                ?? currentInset
             let predicted = (new.width - inset).rounded()
-            guard predicted > 0, predicted != availableWidth else { return }
-            SlideResizeWatch.log("AgentScreen width \(availableWidth) -> \(predicted) (turn)")
-            ChatSlideProbe.mark("turn: AgentScreen \(Int(predicted))")
-            availableWidth = predicted
-        })
+            if predicted > 0, predicted != availableWidth {
+                SlideResizeWatch.log("AgentScreen width \(availableWidth) -> \(predicted) (turn)")
+                HostLayoutTimer.step("AgentScreen width \(availableWidth) -> \(predicted) (turn)")
+                ChatSlideProbe.mark("turn: AgentScreen \(Int(predicted))")
+                availableWidth = predicted
+            }
+            if AgentScreenTurnInsets.predictsTopChrome,
+               let predictedChrome = AgentScreenTurnInsets.topChrome(for: new),
+               topChrome != predictedChrome {
+                topChrome = predictedChrome
+            }
+            return finish
+        }))
         #endif
-        .onPreferenceChange(RipulMetadataColumnWidthKey.self) { dockedMetadataWidth = $0 }
         .onChange(of: metadataIsDocked) { _, docked in
             if docked { showingMetadata = false }
         }
@@ -781,7 +1009,16 @@ public struct RipulAgentScreen: View {
             if !showingMetadata { metadataOffset = width }
             if bridge.fileViewerTitle == nil { fileViewerOffset = width }
         }
-        .preference(key: RipulSessionColumnWidthKey.self, value: showsSessionSplit ? sessionPaneWidth + 1 : 0)
+        .onChange(of: publishedColumnWidth, initial: true) { _, width in
+            slots.onSessionColumnWidthChanged?(width)
+        }
+        .preference(key: RipulSessionColumnWidthKey.self, value: slots.onSessionColumnWidthChanged == nil ? publishedColumnWidth : 0)
+    }
+
+    public var body: some View {
+        let _ = ChatSlideProbe.markBody("AgentScreen") { Self._printChanges() }
+        let _ = shownRenders
+        bodyLayout
         .renameSessionAlert(
             renamingSession: $renamingSession,
             renameText: $renameText,
@@ -789,20 +1026,18 @@ public struct RipulAgentScreen: View {
             bridge: bridge,
             unifiedRow: { unifiedRow(for: $0) }
         )
-        .alert("CLI Error", isPresented: $showRawModeError) {
+        .ripulAlert("CLI Error", isPresented: $showRawModeError) {
             Button("OK", role: .cancel) {}
         } message: {
             Text(rawModeError)
         }
-        .alert("Fork Failed", isPresented: $showForkError) {
+        .ripulAlert("Fork Failed", isPresented: $showForkError) {
             Button("OK", role: .cancel) {}
         } message: {
             Text(forkError)
         }
         .ripulSheet(item: $accountPickerSession) { session in
-            if let machine = model.machines.first(where: {
-                $0.machineId == session.remoteMachineName || $0.displayName == session.remoteMachineName
-            }) {
+            if let machine = accountPickerMachine(for: session) {
                 if session.provider == "antigravity-cli" {
                     AntigravityAccountSwitcherSheet(machine: machine, bridge: bridge,
                         chatId: session.hostChatId ?? session.sourceChatId)
@@ -833,15 +1068,19 @@ public struct RipulAgentScreen: View {
                     await model.loadMachinesFromAPI()
                 }
             } else {
-                rawModeSessions = Set(cache.stringArray(forKey: "ripulRawModeSessions") ?? [])
-                sessionProviders = cache.dictionary(forKey: "ripulSessionProviders") as? [String: String] ?? [:]
-                sessionModelIds = cache.dictionary(forKey: "ripulSessionModelIds") as? [String: String] ?? [:]
+                let nextRawMode = Set(cache.stringArray(forKey: "ripulRawModeSessions") ?? [])
+                if rawModeSessions != nextRawMode { rawModeSessions = nextRawMode }
+                let nextProviders = cache.dictionary(forKey: "ripulSessionProviders") as? [String: String] ?? [:]
+                if sessionProviders != nextProviders { sessionProviders = nextProviders }
+                let nextModelIds = cache.dictionary(forKey: "ripulSessionModelIds") as? [String: String] ?? [:]
+                if sessionModelIds != nextModelIds { sessionModelIds = nextModelIds }
                 // Refreshed on the way out of the list rather than via its own
                 // .onChange(of: model.machines): body's modifier chain is
                 // already at the type checker's limit, and one more closure on
                 // it fails the iOS build outright. Machines change rarely and
                 // the list is the only place they can be renamed or re-iconed.
-                machineIcons = RemoteMachine.iconsByDisplayName(machines: model.machines, cache: cache)
+                let nextMachineIcons = RemoteMachine.iconsByDisplayName(machines: model.machines, cache: cache)
+                if machineIcons != nextMachineIcons { machineIcons = nextMachineIcons }
             }
         }
         .onChange(of: bridge.fileViewerTitle) { _, title in
@@ -867,7 +1106,7 @@ public struct RipulAgentScreen: View {
             machineIcons = RemoteMachine.iconsByDisplayName(machines: model.machines, cache: cache)
             favoriteFiles = cache.stringArray(forKey: "ripulFavoriteFiles") ?? []
             elementDebuggerActive = cache.bool(forKey: "elementDebuggerActive")
-            showNativeChatScroller = cache.bool(forKey: "showNativeChatScroller")
+            showNativeChatScroller = ChatRenderSetting.drawsNatively(cache)
 
             if !configuration.standalone {
             Task { await bridge.fetchEffort() }
@@ -903,6 +1142,11 @@ public struct RipulAgentScreen: View {
             if !configuration.standalone { Task { await refreshFavoriteDirectories() } }
             // Someone may have joined, or been invited from another device, while the app was away.
             Task { await refreshGroupChats() }
+        }
+        // Settings > Advanced chose native or web: an open chat follows at once.
+        .onReceive(NotificationCenter.default.publisher(for: ChatRenderSetting.changed)) { _ in
+            let native = ChatRenderSetting.drawsNatively(cache)
+            if showNativeChatScroller != native { showNativeChatScroller = native }
         }
         .onReceive(NotificationCenter.default.publisher(for: .ripulDiscussFile)) { notification in
             guard notification.object as? AgentBridge === bridge else { return }
@@ -990,7 +1234,15 @@ public struct RipulAgentScreen: View {
     /// Open a key shortcut: a pinned message jumps the chat to it, a link opens.
     private func openLozengeShortcut(_ url: URL) {
         if let anchor = AgentBridge.messageAnchor(from: url) { bridge.scrollToMessage(anchor); return }
-        if !RipulSecureConnection.open(url) { openURL(url) }
+        guard !RipulSecureConnection.open(url) else { return }
+        // Opened directly, not through `@Environment(\.openURL)`: that action can't be compared,
+        // so this screen's body ran again whenever a sheet came or went (New Chat's +, 17 November
+        // 2026).
+        #if canImport(UIKit)
+        UIApplication.shared.open(url)
+        #elseif canImport(AppKit)
+        NSWorkspace.shared.open(url)
+        #endif
     }
 
     /// Whether the pill is open on its Shortcuts button's list.
@@ -1284,6 +1536,8 @@ public struct RipulAgentScreen: View {
         let shortcutsOnly = titleLozengeShortcutsOnly
         return ExpandedChatTitleContent(
             metadata: shortcutsOnly ? [] : expandedTitleMetadata(session: session, unified: unified),
+            costStore: shortcutsOnly ? nil : bridge.chatCost,
+            costChatId: session?.sourceChatId,
             shortcuts: keyShortcuts.map { .init(id: $0.id, title: $0.title, symbol: $0.symbol, url: $0.url) },
             shortcutsOnly: shortcutsOnly,
             onOpenShortcut: { url in
@@ -1636,21 +1890,28 @@ public struct RipulAgentScreen: View {
             let expanded = chatTitleLozengeExpanded
             VStack(alignment: .leading, spacing: 0) {
                 HStack(alignment: expanded ? .top : .center, spacing: 0) {
-                    lozengeHeader(session: session, expanded: expanded)
-                        .frame(maxWidth: expanded ? .infinity : nil, alignment: .leading)
-                        .padding(.leading, expanded ? 14 : 12)
-                        .padding(.trailing, keyShortcuts.isEmpty ? (expanded ? 14 : 12) : 2)
-                        .padding(.top, expanded ? 10 : 0)
-                        .padding(.bottom, expanded ? 9 : 0)
-                        .frame(minHeight: expanded ? nil : 44)
-                        .contentShape(Rectangle())
-                        // This visible overlay owns both taps; the bar's recognizer
-                        // is underneath it. The header excludes the disclosed
-                        // controls so their taps cannot also collapse the panel.
-                        .modifier(TitleTapGestures(
-                            onTap: toggleTitleLozenge,
-                            onDoubleTap: toggleTitleInspector
-                        ))
+                    HStack(alignment: expanded ? .top : .center, spacing: 6) {
+                        lozengeHeader(session: session, expanded: expanded)
+                            .frame(maxWidth: expanded ? .infinity : nil, alignment: .leading)
+                        ChatCostLozengeBadge(
+                            store: bridge.chatCost,
+                            chatId: session?.sourceChatId,
+                            expanded: expanded
+                        )
+                    }
+                    .padding(.leading, expanded ? 14 : 12)
+                    .padding(.trailing, keyShortcuts.isEmpty ? (expanded ? 14 : 12) : 2)
+                    .padding(.top, expanded ? 10 : 0)
+                    .padding(.bottom, expanded ? 9 : 0)
+                    .frame(minHeight: expanded ? nil : 44)
+                    .contentShape(Rectangle())
+                    // This visible overlay owns both taps; the bar's recognizer
+                    // is underneath it. The header excludes the disclosed
+                    // controls so their taps cannot also collapse the panel.
+                    .modifier(TitleTapGestures(
+                        onTap: toggleTitleLozenge,
+                        onDoubleTap: toggleTitleInspector
+                    ))
                     lozengeShortcutsButton
                 }
                 if expanded {
@@ -1673,7 +1934,7 @@ public struct RipulAgentScreen: View {
             // the app-wide panel radius. One shape type either way keeps the
             // radius interpolating instead of cutting.
             .contentShape(.rect(cornerRadius: expanded ? 16 : 22))
-            .glassEffect(expanded ? .regular : .clear, in: .rect(cornerRadius: expanded ? 16 : 22))
+            .ripulGlassEffect(expanded ? .regular : .clear, in: .rect(cornerRadius: expanded ? 16 : 22), site: "lozenge")
             // Driven by withAnimation inside toggleTitleLozenge — no
             // .animation(value:) here.
             .simultaneousGesture(
@@ -1762,7 +2023,7 @@ public struct RipulAgentScreen: View {
         // `activeRow`, not a scan of `unifiedSessions`: this runs in body, and
         // reading the array subscribes the whole screen to every row.
         if session.id == bridge.activeSessionId { return model.activeRow }
-        return model.unifiedSessions.first { $0.represents(session) }
+        return model.row(representing: session)
     }
 
     private func unifiedTitle(session: ChatSession?) -> String {
@@ -2048,28 +2309,33 @@ public struct RipulAgentScreen: View {
         // Reasoning effort (orthogonal to the model) — CLI sessions.
         if let session, session.isSharedGuest != true,
            rawModeSessions.contains(session.id) || ProviderConstants.isCliProvider(session.provider) {
-            Menu { MenuIcons {
-                Button { Task { await bridge.setEffort(nil) } } label: {
-                    HStack {
-                        Text("Default")
-                        if bridge.selectedEffort == nil { Image(systemName: "checkmark") }
-                    }
-                }
-                ForEach(effortLevels(for: session), id: \.self) { level in
-                    Button { Task { await bridge.setEffort(level) } } label: {
+            let levels = effortLevels(for: session)
+            if levels.isEmpty {
+                Label("Effort · Fixed", systemImage: "gauge.with.dots.needle.33percent")
+            } else {
+                RipulMenu { MenuIcons {
+                    Button { Task { await bridge.setEffort(nil) } } label: {
                         HStack {
-                            Text(ModelPickerEffort.label(level))
-                            if bridge.selectedEffort == level { Image(systemName: "checkmark") }
-                            }
+                            Text("Default")
+                            if bridge.selectedEffort == nil { Image(systemName: "checkmark") }
+                        }
                     }
+                    ForEach(levels, id: \.self) { level in
+                        Button { Task { await bridge.setEffort(level) } } label: {
+                            HStack {
+                                Text(ModelPickerEffort.label(level))
+                                if bridge.selectedEffort == level { Image(systemName: "checkmark") }
+                            }
+                        }
+                    }
+                }} label: {
+                    Label(
+                        bridge.selectedEffort.map { "Effort · \(ModelPickerEffort.label($0))" } ?? "Effort",
+                        systemImage: "gauge.with.dots.needle.33percent"
+                    )
                 }
-            }} label: {
-                Label(
-                    bridge.selectedEffort.map { "Effort · \(ModelPickerEffort.label($0))" } ?? "Effort",
-                    systemImage: "gauge.with.dots.needle.33percent"
-                )
+                .uiKitIdentifier("AgentScreen.contextMenu.effortMenu")
             }
-            .uiKitIdentifier("AgentScreen.contextMenu.effortMenu")
         }
 
         }
@@ -2093,16 +2359,8 @@ public struct RipulAgentScreen: View {
             .uiKitIdentifier("AgentScreen.contextMenu.newFromModelButton")
         }
 
-        Toggle(isOn: Binding(
-            get: { showNativeChatScroller },
-            set: { newValue in
-                showNativeChatScroller = newValue
-                cache.set(newValue, forKey: "showNativeChatScroller")
-            }
-        )) {
-            Label("Native Chat (beta)", systemImage: "swift")
-        }
-        .uiKitIdentifier("AgentScreen.contextMenu.nativeChatToggle")
+        // Native or web drawing is chosen in Settings > Advanced
+        // (`ChatRenderSetting`), not from each chat's menu.
 
         // How every chat shows thinking, the web's setting: the native chat
         // and the web chat both follow it. The session list's menu has the same.
@@ -2121,7 +2379,7 @@ public struct RipulAgentScreen: View {
             #if os(iOS)
             if bridge.browserPreviewAvailable {
                 Button { bridge.showBrowserPreview() } label: {
-                    Label("View browser", systemImage: "pip")
+                    Label("View browser", systemImage: "globe")
                 }
                 .uiKitIdentifier("AgentScreen.contextMenu.viewBrowserButton")
             }
@@ -2313,7 +2571,10 @@ public struct RipulAgentScreen: View {
                 applicationActivities: activities
             )
             // Present from the requesting workspace, including its iPad popover anchor.
-            if let rootVC = bridge.hostingWindow?.rootViewController {
+            // From the topmost presented controller: the host may show the chat in a
+            // full-screen presentation of its own (the Ripul app's chat on its own layer).
+            if var rootVC = bridge.hostingWindow?.rootViewController {
+                while let presented = rootVC.presentedViewController, !presented.isBeingDismissed { rootVC = presented }
                 activityVC.popoverPresentationController?.sourceView = rootVC.view
                 activityVC.popoverPresentationController?.sourceRect = CGRect(x: rootVC.view.bounds.midX, y: rootVC.view.bounds.midY, width: 1, height: 1)
                 rootVC.present(activityVC, animated: true)
@@ -2447,6 +2708,12 @@ public struct RipulAgentScreen: View {
 
     // MARK: - Model Picker
 
+    /// The Mac a chat's account picker is for, by its id or its name. A function of its own: written inline in the
+    /// body's sheet, this lookup left the Mac Catalyst build's type checker unable to finish (23 November 2026).
+    private func accountPickerMachine(for session: ChatSession) -> RemoteMachine? {
+        model.machines.first { $0.machineId == session.remoteMachineName || $0.displayName == session.remoteMachineName }
+    }
+
     /// The shared picker, pointed at whichever model the menu asked about.
     ///
     /// Effort rides along in both cases: it is set globally on the bridge, so it
@@ -2523,8 +2790,7 @@ public struct RipulAgentScreen: View {
     /// Reasoning levels to offer for a session's current model.
     private func effortLevels(for session: ChatSession) -> [String] {
         guard let model = bridge.availableModels.first(where: { $0.id == currentRawModelId(for: session) }),
-              let supported = model.cliSupportedEfforts,
-              !supported.isEmpty
+              let supported = model.cliSupportedEfforts
         else { return ModelPickerEffort.fallbackLevels }
         return supported
     }
@@ -2755,17 +3021,27 @@ private struct ComposerChromeCoordination: ViewModifier {
     @Environment(\.composerClearanceChrome) private var clearanceChrome
     let isListMode: Bool
     let bridge: AgentBridge
+    /// `NativeChatPerformance.keepComposerChrome`: the chrome stays, resting under the list;
+    /// `composerChromeKeptOffTab`: resting while another tab shows, which the shell sets
+    /// (`ComposerChromeRest.setOffTab`).
+    let rest: ComposerChromeRest
 
     func body(content: Content) -> some View {
+        let keeps = NativeChatPerformance.isEnabled(.keepComposerChrome)
+        let usesRest = keeps || NativeChatPerformance.isEnabled(.composerChromeKeptOffTab)
         content
             // The retained, offscreen chat must not anchor its composer back to
             // the window's navigation button while the session list scrolls.
             // Keep the editor mounted; only the visible chat coordinates chrome.
-            .environment(\.ripulComposerChrome, isListMode ? nil : composerChrome)
+            // Kept (`keepComposerChrome`), it rests instead, and an open changes nothing here.
+            .environment(\.ripulComposerChrome, isListMode && !keeps ? nil : composerChrome)
+            .environment(\.composerChromeRest, usesRest ? rest : nil)
+            .onAppear { rest.set(resting: keeps && isListMode) }
             // ...but its bottom padding keeps the bar's clearance, so returning
             // to the chat does not reflow it under a settled bottom pin.
             .environment(\.composerClearanceChrome, clearanceChrome ?? composerChrome)
             .onChange(of: isListMode) { _, showingList in
+                rest.set(resting: keeps && showingList)
                 if showingList { (clearanceChrome ?? composerChrome)?.setInteraction("input", active: false) }
                 bridge.setPageOutOfSight(showingList)
             }
@@ -2808,6 +3084,10 @@ private struct AgentChatDragContainer<SessionList: View, Chat: View>: View {
     let chat: Chat
 
     @State private var dragOffset: CGFloat = 0
+    @Environment(\.screenIsShown) private var screenIsShown
+    /// A finger on the left edge showed the list ahead of a swipe (`handleEdgeTouch`). A box, so
+    /// setting it renders nothing.
+    @State private var edgeTouch = EdgeTouchHold()
     @State private var gestureActive = false
     // True for the brief window a gesture is springing back to rest, so that
     // settle uses the spring rather than the pick-a-session brake.
@@ -2819,13 +3099,30 @@ private struct AgentChatDragContainer<SessionList: View, Chat: View>: View {
     /// chat part-way across for ~15 frames: the mid-slide stutter. Landing
     /// first moves that cost to a moment when nothing is in motion.
     @State private var landingOnList = false
+    /// `chatLandTwoStep`: the list counted as not yet seen for a moment after the landing's flip.
+    @State private var holdsListSeen = false
+    /// This swipe moves a picture of the chat in UIKit (`NativeChatPerformance.snapshotSlides`):
+    /// plain storage, so changing it re-renders nothing.
+    @State private var pictureDrag = PictureDrag()
+    final class PictureDrag { var active = false }
+    #if os(iOS)
+    /// With the split container (`agentSplitContainer`, stage 2), a finger's swipe back moves the
+    /// chat's layer through this, with no render of this view per frame.
+    @State private var slideDriver = AgentSplitSlideDriver()
+    private var drivesSlide: Bool { slideDriver.isAvailable && !split }
+    #endif
 
 
     /// While dragging, track the finger directly. Otherwise derive from
     /// showingSessionList so programmatic shows/hides animate in the same frame
     /// (no onChange/settledOffset round-trip).
     private var effectiveOffset: CGFloat {
-        gestureActive ? dragOffset : ((showingSessionList || landingOnList) ? screenWidth : 0)
+        if gestureActive { return dragOffset }
+        guard showingSessionList || landingOnList else { return 0 }
+        // Building an opening chat before its slide (`RipulChatLayerState.buildsChatBeforeOpen`):
+        // just in from the edge, where the chat is laid out at its width but nothing shows.
+        return RipulChatLayerState.shared.buildingChatBeforeOpen && !landingOnList
+            ? screenWidth - ChatPaneSlides.heldOffset : screenWidth
     }
 
     /// Which animation drives the slide. Finger-down = none (1:1 tracking).
@@ -2880,7 +3177,8 @@ private struct AgentChatDragContainer<SessionList: View, Chat: View>: View {
             // Not while a swipe is revealing it: the flip would re-evaluate the
             // indicators as the drag starts. They pulse again once it has landed.
             canInteractWithChat: !showingMetadata,
-            list: sessionList.environment(\.ripulSessionListCanBeSeen, split || showingSessionList || chatSlidingIn),
+            hasActiveChat: bridge.activeSessionId != nil,
+            list: sessionList.environment(\.ripulSessionListCanBeSeen, screenIsShown && (split || (showingSessionList && !holdsListSeen) || chatSlidingIn)),
             chat: chat.overlay(alignment: .leading) {
                 if !split && !showingSessionList && !landingOnList && !showingMetadata && !suppressEdgeSwipe {
                     // The strip along the edge is the swipe back's, not a
@@ -2890,12 +3188,20 @@ private struct AgentChatDragContainer<SessionList: View, Chat: View>: View {
                         onChanged: handleChanged,
                         onEnded: { offset, velocity in handleEnded(offset: offset, velocity: velocity) },
                         onCancelled: handleCancelled,
-                        maxOffset: screenWidth
+                        maxOffset: screenWidth,
+                        onEdgeTouch: RipulChatLayerState.showsListOnEdgeTouch ? handleEdgeTouch : nil
                     )
                     .frame(width: ReservedEdgeSwipeView.width)
                     .ignoresSafeArea()
                 }
-            }, preferredListWidth: preferredListWidth, onResizeList: onResizeList)
+            }, preferredListWidth: preferredListWidth, onResizeList: onResizeList,
+            slideDriver: {
+                #if os(iOS)
+                slideDriver
+                #else
+                nil
+                #endif
+            }())
         // Animate navigation, not the window width embedded in effectiveOffset.
         // Gesture settling already supplies its own explicit transaction.
         .animation(split ? nil : slideAnimation, value: showingSessionList)
@@ -2925,6 +3231,12 @@ private struct AgentChatDragContainer<SessionList: View, Chat: View>: View {
     /// container at rest is untouched.
     private func settleAfterInterruption() {
         if landingOnList { landOnList() }
+        #if os(iOS)
+        if drivesSlide, slideDriver.isLive {
+            slideDriver.finish(to: 0, velocity: 0) {}
+            return
+        }
+        #endif
         guard gestureActive else { return }
         NSLog("[FGSETTLE] chat slide settled from offset=\(Int(dragOffset))/\(Int(screenWidth)) list=\(showingSessionList)")
         handleCancelled()
@@ -2942,11 +3254,67 @@ private struct AgentChatDragContainer<SessionList: View, Chat: View>: View {
     /// once the slide has landed (`landOnList`), so a focused composer kept
     /// the keyboard over the list for the whole slide, and was focused again
     /// when the chat next came back.
+    /// A finger on the left edge over a chat (`RipulChatLayerState.showsListOnEdgeTouch`): the
+    /// chat is held just away from rest so the covered list is shown now, while nothing moves,
+    /// rather than on the swipe's first moving frame. Back at rest if the finger lifts without
+    /// a swipe.
+    private func handleEdgeTouch(_ down: Bool) {
+        #if os(iOS)
+        var still = Transaction()
+        still.disablesAnimations = true
+        if down {
+            guard !split, !showingSessionList, !landingOnList, !gestureActive, !backGestureClosesOverlay,
+                  !hasCommitView, swipeGoesToHost == nil, !ChatPaneSlides.moves else { return }
+            edgeTouch.showing = true
+            edgeTouch.swiped = false
+            #if DEBUG
+            PerfJournal.appendMeasurement(String(format: "[EDGETIME] left touch-down reveal %.4f", CACurrentMediaTime()))
+            #endif
+            if drivesSlide {
+                slideDriver.track(ChatPaneSlides.heldOffset)
+            } else {
+                withTransaction(still) {
+                    gestureActive = true
+                    dragOffset = ChatPaneSlides.heldOffset
+                }
+            }
+            // The keyboard put away now, while nothing moves, not on the first moving frame.
+            if NativeChatPerformance.isEnabled(.resignKeyboardOnEdgeTouch) {
+                #if DEBUG
+                let started = DebugProbes.off ? nil : CACurrentMediaTime()
+                #endif
+                bridge.hostingWindow?.endEditing(true)
+                #if DEBUG
+                if let started {
+                    PerfJournal.appendMeasurement(String(format: "[EDGETIME] keyboard away at touch-down %.0f ms", (CACurrentMediaTime() - started) * 1000))
+                }
+                #endif
+            }
+        } else if edgeTouch.showing {
+            edgeTouch.showing = false
+            if !edgeTouch.swiped {
+                if drivesSlide { slideDriver.finish(to: 0, velocity: 0) {} }
+                else { withTransaction(still) { gestureActive = false } }
+            }
+        }
+        #endif
+    }
+
     private func handleBegan() {
+        edgeTouch.swiped = true
         guard !backGestureClosesOverlay else { return }
         // Measured from here, so the probe sees what ending editing costs.
         ChatSlideProbe.shared.begin()
+        #if DEBUG
+        let started = DebugProbes.off ? nil : CACurrentMediaTime()
+        #endif
         bridge.hostingWindow?.endEditing(true)
+        #if DEBUG
+        if let started {
+            let ms = (CACurrentMediaTime() - started) * 1000
+            if ms >= 2 { PerfJournal.appendMeasurement(String(format: "[EDGETIME] keyboard away as the swipe began %.0f ms", ms)) }
+        }
+        #endif
     }
 
     /// The swipe back carries the whole screen back where the host opened the
@@ -2969,11 +3337,72 @@ private struct AgentChatDragContainer<SessionList: View, Chat: View>: View {
         }
         var t = Transaction()
         t.disablesAnimations = true
+        #if os(iOS)
+        if drivesSlide, !hasCommitView {
+            slideDriver.track(offset)
+            return
+        }
+        // The finger moves a picture of the chat in UIKit: SwiftUI holds the chat just away
+        // from rest (the list comes into the window, the picture is taken) and hears nothing
+        // more until the swipe ends, so no frame of it renders the screen again.
+        if ChatPaneSlides.moves, !split, !hasCommitView, let pane = ChatPaneDrag.pane {
+            if !gestureActive {
+                pictureDrag.active = true
+                withTransaction(t) {
+                    gestureActive = true
+                    dragOffset = ChatPaneSlides.heldOffset
+                }
+                return
+            }
+            if pictureDrag.active, pane.hasPicture {
+                pane.movePicture(by: max(0, offset) - ChatPaneSlides.heldOffset)
+                return
+            }
+            // No picture could be taken: the chat itself moves, as without the switch.
+            pictureDrag.active = false
+        }
+        #endif
         withTransaction(t) {
             gestureActive = true
             dragOffset = offset
         }
     }
+
+    #if os(iOS)
+    /// Ends a swipe that moved a picture of the chat (`handleChanged`). Committed, the picture
+    /// springs off the screen and the list takes over where it already is, with no slide of
+    /// its own; given up, it springs home and the live chat comes back at once.
+    private func endPictureDrag(commit: Bool, velocity: CGFloat) {
+        pictureDrag.active = false
+        let pane = ChatPaneDrag.pane
+        var still = Transaction()
+        still.disablesAnimations = true
+        if commit {
+            bridge.endDrag(delay: 0.5)
+            RipulSlideCoordination.chatLandingOnList = true
+            let land = {
+                withTransaction(still) { dragOffset = screenWidth }
+                pane?.resetPicture()
+                RipulSlideCoordination.chatLandingOnList = false
+                RipulSlideCoordination.noteSlideActivity()
+                ChatSlideProbe.mark("list flip")
+                // The chrome's own switch to the list animates as it always has.
+                withAnimation(chatSlideSpring) { showingSessionList = true }
+                withTransaction(still) { gestureActive = false }
+            }
+            guard let pane else { land(); return }
+            pane.springPicture(to: screenWidth - ChatPaneSlides.heldOffset, velocity: velocity, completion: land)
+        } else {
+            bridge.endDrag(delay: 0.22)
+            let home = {
+                pane?.goLive()
+                withTransaction(still) { gestureActive = false }
+            }
+            guard let pane else { home(); return }
+            pane.springPicture(to: -ChatPaneSlides.heldOffset, velocity: velocity, completion: home)
+        }
+    }
+    #endif
 
     private func handleEnded(offset: CGFloat, velocity: CGFloat) {
         if let host = swipeGoesToHost {
@@ -2999,6 +3428,16 @@ private struct AgentChatDragContainer<SessionList: View, Chat: View>: View {
         let shouldCommit = offset > screenWidth * 0.35 || velocity > 400
         ChatSlideProbe.shared.release(settle: shouldCommit ? 1.0 : 0.7, label: String(format: "%@ offset=%.0f/%.0f v=%.0f",
             shouldCommit ? "commit" : "cancel", offset, screenWidth, velocity))
+        #if os(iOS)
+        if pictureDrag.active {
+            endPictureDrag(commit: shouldCommit, velocity: velocity)
+            return
+        }
+        if drivesSlide, slideDriver.isLive {
+            endDrivenSlide(commit: shouldCommit, velocity: velocity)
+            return
+        }
+        #endif
         if shouldCommit {
             if hasCommitView {
                 bridge.endDrag(delay: 0.35)
@@ -3024,6 +3463,27 @@ private struct AgentChatDragContainer<SessionList: View, Chat: View>: View {
         }
     }
 
+    #if os(iOS)
+    /// Ends a swipe the container moved (`agentSplitContainer` stage 2). Committed, the chat
+    /// springs to the edge on its layer and the binding flips once it is there, which moves
+    /// nothing (the offset it gives is where the chat already is); given up, it springs home.
+    private func endDrivenSlide(commit: Bool, velocity: CGFloat) {
+        if commit {
+            bridge.endDrag(delay: 0.5)
+            RipulSlideCoordination.chatLandingOnList = true
+            slideDriver.finish(to: screenWidth, velocity: velocity) {
+                var still = Transaction()
+                still.disablesAnimations = true
+                withTransaction(still) { landingOnList = true }
+                landOnList()
+            }
+        } else {
+            bridge.endDrag(delay: 0.22)
+            slideDriver.finish(to: 0, velocity: velocity) {}
+        }
+    }
+    #endif
+
     /// Hand a landed swipe-back to the binding. The offset is already at the
     /// list, so this moves nothing; the chrome (title bar, shell bar) still
     /// animates its own switch to list mode on the slide spring.
@@ -3038,9 +3498,16 @@ private struct AgentChatDragContainer<SessionList: View, Chat: View>: View {
         RipulSlideCoordination.chatLandingOnList = false
         RipulSlideCoordination.noteSlideActivity()
         ChatSlideProbe.mark("list flip")
+        // `NativeChatPerformance.chatLandTwoStep`: the bars switch to the list on this frame and
+        // the list's rows start their indicators on a later one, not both on the same frame.
+        let twoStep = NativeChatPerformance.isEnabled(.chatLandTwoStep)
+        if twoStep { holdsListSeen = true }
         withAnimation(chatSlideSpring) {
             showingSessionList = true
             landingOnList = false
+        }
+        if twoStep {
+            DispatchQueue.main.async { DispatchQueue.main.async { holdsListSeen = false } }
         }
     }
 
@@ -3052,6 +3519,16 @@ private struct AgentChatDragContainer<SessionList: View, Chat: View>: View {
             return
         }
         beginGestureSettle()
+        #if os(iOS)
+        if pictureDrag.active {
+            endPictureDrag(commit: false, velocity: 0)
+            return
+        }
+        if drivesSlide, slideDriver.isLive {
+            endDrivenSlide(commit: false, velocity: 0)
+            return
+        }
+        #endif
         bridge.endDrag(delay: 0.18)
         withAnimation(chatSlideSpring) {
             gestureActive = false
@@ -3104,9 +3581,101 @@ private struct CommitViewBanner: View {
         .padding(.bottom, 10)
     }
 }
-#endif
+
+@MainActor
+private final class AgentScreenWidthTracker {
+    var lastMeasuredWidth: CGFloat = 0
+    var latestTopChrome: WindowTopChromeClearance?
+    var lastParentGlobalY: CGFloat?
+    #if os(iOS) && !targetEnvironment(macCatalyst)
+    weak var window: UIWindow?
+    var targetWindowSize: CGSize?
+    /// The window's size when `lastMeasuredWidth` was measured.
+    var lastMeasuredWindowSize: CGSize = .zero
+    private var settleWorkItem: DispatchWorkItem?
+
+    /// Whether the last width was measured with the window at `size`, or the check is off
+    /// (`NativeChatPerformance.turnInsetsFromOwnPose`). A screen that missed a turn's layout
+    /// (one no longer laid out, or moved between controllers as the turn ran) still holds the
+    /// pose before's width: taken as this pose's, it taught the turns 282 and 366 for the open
+    /// Duo on its side (Peter's Duo, 22 November 2026).
+    func measured(in size: CGSize) -> Bool {
+        guard NativeChatPerformance.isEnabled(.turnInsetsFromOwnPose) else { return true }
+        return lastMeasuredWindowSize.width.rounded() == size.width.rounded()
+            && lastMeasuredWindowSize.height.rounded() == size.height.rounded()
+    }
+    private var deferredWidthWorkItem: DispatchWorkItem?
+
+    func cancelDeferredWidthCheck() {
+        deferredWidthWorkItem?.cancel()
+        deferredWidthWorkItem = nil
+    }
+
+    func scheduleDeferredWidthCheck(_ apply: @escaping @MainActor (CGFloat) -> Void) {
+        cancelDeferredWidthCheck()
+        let item = DispatchWorkItem { [weak self] in
+            guard let self else { return }
+            self.deferredWidthWorkItem = nil
+            apply(self.lastMeasuredWidth)
+        }
+        deferredWidthWorkItem = item
+        DispatchQueue.main.async(execute: item)
+    }
+
+    func cancelSettle() {
+        settleWorkItem?.cancel()
+        settleWorkItem = nil
+    }
+
+    func scheduleSettle(width: CGFloat) {
+        cancelSettle()
+        guard width > 0 else { return }
+        let item = DispatchWorkItem { [weak self] in
+            guard let self, self.targetWindowSize == nil,
+                  let winSize = self.window?.bounds.size,
+                  winSize.width >= width, self.measured(in: winSize) else { return }
+            AgentScreenTurnInsets.remember((winSize.width - width).rounded(), for: winSize)
+            if let chrome = self.latestTopChrome {
+                AgentScreenTurnInsets.rememberTopChrome(chrome, for: winSize)
+            }
+        }
+        settleWorkItem = item
+        // After UIKit's passing safe areas: on the Duo a resize's first insets settle about 0.8 s
+        // later (the chat layer's geometry lines, 23 November 2026).
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.9, execute: item)
+    }
+    #endif
+}
 
 #if os(iOS) && !targetEnvironment(macCatalyst)
+private struct AgentScreenWindowProbe: UIViewRepresentable {
+    let tracker: AgentScreenWidthTracker
+
+    final class ProbeView: UIView {
+        var tracker: AgentScreenWidthTracker?
+        override func didMoveToWindow() {
+            super.didMoveToWindow()
+            tracker?.window = window
+            if window != nil, let tracker, tracker.lastMeasuredWidth > 0, tracker.targetWindowSize == nil {
+                tracker.scheduleSettle(width: tracker.lastMeasuredWidth)
+            }
+        }
+    }
+
+    func makeUIView(context: Context) -> ProbeView {
+        let view = ProbeView()
+        view.isHidden = true
+        view.isUserInteractionEnabled = false
+        view.tracker = tracker
+        return view
+    }
+
+    func updateUIView(_ view: ProbeView, context: Context) {
+        view.tracker = tracker
+        if view.window != nil { tracker.window = view.window }
+    }
+}
+
 /// The window's width less the Agents screen's at each window size: what the window
 /// holds beside the screen there (the open Duo's side rail on its side, nothing
 /// upright). A turn predicts the screen's coming width from it (`SizeTransitionReader`
@@ -3115,6 +3684,23 @@ private struct CommitViewBanner: View {
 @MainActor
 private enum AgentScreenTurnInsets {
     private static var bySize: [String: CGFloat] = [:]
+    private static var topChromeBySize: [String: WindowTopChromeClearance] = [:]
+
+    /// A turn's end remembers the inset the screen measured, and a turn's start remembers the
+    /// pose before only from a measured width (8c6b433298). `ripul.agentScreen.measuredTurnInsetsOff`
+    /// (`ripul://perf?default=ripul.agentScreen.measuredTurnInsetsOff&value=on`) goes back to
+    /// before it, for bisecting the nightly bench's rotate regression of 23 November 2026. Read at
+    /// each turn.
+    static var fromMeasuredWidths: Bool {
+        !UserDefaults.standard.bool(forKey: "ripul.agentScreen.measuredTurnInsetsOff")
+    }
+
+    /// Predict `topChrome` at turn start alongside `availableWidth` so warm turns skip the
+    /// late `AgentScreen body: __topChrome changed` pass. Revert switch:
+    /// `ripul://perf?default=ripul.agentScreen.topChromePredictionOff&value=on`.
+    static var predictsTopChrome: Bool {
+        !UserDefaults.standard.bool(forKey: "ripul.agentScreen.topChromePredictionOff")
+    }
 
     private static func key(_ size: CGSize) -> String {
         "\(Int(size.width.rounded()))x\(Int(size.height.rounded()))"
@@ -3125,8 +3711,35 @@ private enum AgentScreenTurnInsets {
         bySize[key(size)] = inset
     }
 
+    static func rememberIfUnset(_ inset: CGFloat, for size: CGSize) {
+        guard bySize[key(size)] == nil else { return }
+        remember(inset, for: size)
+    }
+
     static func inset(for size: CGSize) -> CGFloat? {
         bySize[key(size)]
     }
+
+    static func rememberTopChrome(_ chrome: WindowTopChromeClearance, for size: CGSize) {
+        let k = key(size)
+        guard topChromeBySize.count < 32 || topChromeBySize[k] != nil else { return }
+        topChromeBySize[k] = chrome
+    }
+
+    static func rememberTopChromeIfUnset(_ chrome: WindowTopChromeClearance, for size: CGSize) {
+        guard topChromeBySize[key(size)] == nil else { return }
+        rememberTopChrome(chrome, for: size)
+    }
+
+    static func topChrome(for size: CGSize) -> WindowTopChromeClearance? {
+        topChromeBySize[key(size)]
+    }
 }
 #endif
+#endif
+
+/// What `RipulAgentScreen.handleEdgeTouch` keeps between a finger landing and lifting.
+final class EdgeTouchHold {
+    var showing = false
+    var swiped = false
+}

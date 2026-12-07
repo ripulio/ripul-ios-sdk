@@ -172,7 +172,7 @@ struct VoiceProfileEditorScreen: View {
             }.ripulThemedListRows()
 
             Section {
-                Picker(selection: $sttProviderId) {
+                RipulPicker(selection: $sttProviderId) {
                     Text("Not set (user choice)").tag("")
                     Text("Apple (on-device)").tag("apple-native")
                     Text("ElevenLabs").tag("elevenlabs")
@@ -185,7 +185,7 @@ struct VoiceProfileEditorScreen: View {
             } }.ripulThemedListRows()
 
             Section {
-                Picker(selection: $voiceId) {
+                RipulPicker(selection: $voiceId) {
                     Text("Region default").tag("")
                     ForEach(voices, id: \.id) { voice in
                         Text(voice.name).tag(voice.id)
@@ -194,7 +194,7 @@ struct VoiceProfileEditorScreen: View {
                     Label("Voice", systemImage: "person.wave.2")
                 }
                 .uiKitIdentifier("VoiceProfileEditor.voice")
-                Picker(selection: $ttsModelId) {
+                RipulPicker(selection: $ttsModelId) {
                     Text("Default (\(ElevenLabsModelOption.named(ElevenLabsModelOption.defaultModelId)?.label ?? ""))").tag("")
                     ForEach(ElevenLabsModelOption.all) { model in
                         Text(model.label).tag(model.id)
@@ -230,7 +230,7 @@ struct VoiceProfileEditorScreen: View {
             } }.ripulThemedListRows()
 
             Section {
-                Picker(selection: $language) {
+                RipulPicker(selection: $language) {
                     Text("English").tag("en")
                     Text("German").tag("de")
                     Text("Dutch").tag("nl")
@@ -258,7 +258,7 @@ struct VoiceProfileEditorScreen: View {
                     Label("Enable voice features", systemImage: "waveform")
                 }
                 .uiKitIdentifier("VoiceProfileEditor.voiceEnabled")
-                Picker(selection: $voiceModeStyle) {
+                RipulPicker(selection: $voiceModeStyle) {
                     Text("Full screen").tag("fullscreen")
                     Text("Compact panel").tag("compact")
                 } label: {

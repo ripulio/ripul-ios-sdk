@@ -82,6 +82,7 @@ public struct RipulFloatingPanel<Content: View>: View {
     private let content: (CGSize) -> Content
     /// Dragged into the window's right edge, the panel docks there (`PreviewDockState`).
     private var docking: FloatingPanelDocking?
+    private var minimisation: FloatingPanelMinimisation?
     /// Told when one of the panel's own gestures takes it and when it has let go.
     private var onGesture: ((Bool) -> Void)?
 
@@ -90,12 +91,12 @@ public struct RipulFloatingPanel<Content: View>: View {
 
     /// `aspectRatio` locks width/height during resizing; `toolbarHeight` is a bar
     /// of fixed height the content draws above the locked area, which the ratio
-    /// leaves out. `contentInsets` reserves room for surrounding chrome;
-    /// `avoidsKeyboard` keeps the panel above it.
-    /// `movesToWindowEdges` lets the panel be moved over the chrome
-    /// `contentInsets` keeps clear and down over the home indicator, short of
-    /// only the status bar and the camera's housing. Its size is still held to
-    /// the room between the chrome.
+    /// leaves out. `contentInsets` reserves room for surrounding chrome when
+    /// placing a panel for the first time (or when `movesToWindowEdges` is false);
+    /// `avoidsKeyboard` keeps a constrained panel above the keyboard.
+    /// `movesToWindowEdges` (default `true`) lets the panel move and resize
+    /// across the full container bounds — over toolbars, side rails, the
+    /// composer, and safe-area insets — so the user stays in full control.
     /// `movesFromTopStrip` is for content that takes touches itself (a live
     /// screen): the panel is then moved only from that many points at its top.
     /// `keepsTrailingEdge` holds the panel's right edge still when its content
@@ -114,7 +115,7 @@ public struct RipulFloatingPanel<Content: View>: View {
                 toolbarHeight: CGFloat = 0,
                 contentInsets: UIEdgeInsets = .zero,
                 avoidsKeyboard: Bool = false,
-                movesToWindowEdges: Bool = false,
+                movesToWindowEdges: Bool = true,
                 movesFromTopStrip: CGFloat? = nil,
                 keepsTrailingEdge: Bool = false,
                 pinchesToResize: Bool = false,
@@ -161,6 +162,7 @@ public struct RipulFloatingPanel<Content: View>: View {
             pinchesToResize: pinchesToResize,
             onGesture: onGesture,
             docking: docking,
+            minimisation: minimisation,
             onResize: { liveSize = $0 },
             onResizeEnded: { persist($0) }
         )
@@ -170,6 +172,28 @@ public struct RipulFloatingPanel<Content: View>: View {
     func docking(_ docking: FloatingPanelDocking?) -> Self {
         var panel = self
         panel.docking = docking
+        return panel
+    }
+
+    /// A hosted button receives the panel without changing its layout.
+    /// `phase` is true while the morph is in flight and false once it has
+    /// landed, so the host can coordinate its toolbar icon.
+    func minimising(
+        to destination: FloatingPanelDestination,
+        hosted: Bool,
+        collapsed: Bool,
+        pictureLayout: ((CGSize) -> FloatingPanelPictureLayout)? = nil,
+        phase: (@MainActor (Bool) -> Void)? = nil
+    ) -> Self {
+        var panel = self
+        panel.minimisation = hosted
+            ? FloatingPanelMinimisation(
+                collapsed: collapsed,
+                destination: destination,
+                pictureLayout: pictureLayout,
+                phase: phase
+            )
+            : nil
         return panel
     }
 
@@ -303,6 +327,7 @@ private struct FloatingPanelHost<Content: View>: UIViewControllerRepresentable {
     let pinchesToResize: Bool
     let onGesture: ((Bool) -> Void)?
     let docking: FloatingPanelDocking?
+    let minimisation: FloatingPanelMinimisation?
     let onResize: (CGSize) -> Void
     let onResizeEnded: (CGSize) -> Void
 
@@ -332,6 +357,7 @@ private struct FloatingPanelHost<Content: View>: UIViewControllerRepresentable {
         vc.pinchesToResize = pinchesToResize
         vc.onGesture = onGesture
         vc.docking = docking
+        vc.minimisation = minimisation
         vc.update(content: content,
                   size: size,
                   showsResizeGrip: showsResizeGrip,
@@ -353,8 +379,22 @@ private struct FloatingPanelHost<Content: View>: UIViewControllerRepresentable {
 final class RipulFloatingPanelRootView: UIView {
     weak var panelView: UIView?
 
+    /// Tells an enclosing screen-preview overlay where its panel is, so the overlay
+    /// need not search its views for it on every touch.
+    override func didMoveToWindow() {
+        super.didMoveToWindow()
+        var ancestor = superview
+        while let view = ancestor {
+            if let overlay = view as? HostScreenPreviewPassthroughView {
+                if window != nil { overlay.panel = self } else if overlay.panel === self { overlay.panel = nil }
+                return
+            }
+            ancestor = view.superview
+        }
+    }
+
     override func hitTest(_ point: CGPoint, with event: UIEvent?) -> UIView? {
-        guard let panel = panelView, !panel.isHidden, panel.alpha > 0.01 else { return nil }
+        guard let panel = panelView, panel.isUserInteractionEnabled, !panel.isHidden, panel.alpha > 0.01 else { return nil }
         // `panel` is positioned with a transform, so test against its presentation
         // frame rather than converting into untransformed bounds.
         guard panel.frame.contains(point) else { return nil }
@@ -433,7 +473,7 @@ enum FloatingPanelPinch {
 /// The transform is applied to `panelView` (not the hosting view) so the grip travels
 /// with the panel while staying a layout sibling of the content.
 @available(iOS 16.0, *)
-final class RipulFloatingPanelController<Content: View>: UIViewController, UIGestureRecognizerDelegate {
+final class RipulFloatingPanelController<Content: View>: UIViewController, UIGestureRecognizerDelegate, RipulPointerDraggable {
     private let posXKey: String
     private let posYKey: String
     private let store: UserDefaults
@@ -448,6 +488,10 @@ final class RipulFloatingPanelController<Content: View>: UIViewController, UIGes
     private let panelView = UIView()
     private let grip: FloatingPanelGripView
     private var hosting: UIHostingController<Content>!
+    var minimisation: FloatingPanelMinimisation? {
+        didSet { viewIfLoaded?.setNeedsLayout() }
+    }
+    private lazy var minimiser = FloatingPanelMinimiser(content: hosting.view, hitArea: panelView)
 
     /// The size handed to the content — the resize base, so growth can't drift the
     /// way it would if we measured the laid-out bounds each frame.
@@ -652,6 +696,7 @@ final class RipulFloatingPanelController<Content: View>: UIViewController, UIGes
             proposed = CGPoint(x: x, y: panelView.transform.ty)
         }
         applyPosition(clampedTranslation(proposed))
+        minimiser.update(minimisation)
     }
 
     // MARK: Position
@@ -679,6 +724,17 @@ final class RipulFloatingPanelController<Content: View>: UIViewController, UIGes
 
         return CGPoint(x: min(max(proposed.x, minX), maxX),
                        y: min(max(proposed.y, minY), maxY))
+    }
+
+    // MARK: Moved by a pointer the app draws itself (RipulPointerDraggable)
+
+    private var pointerDragStart: CGAffineTransform?
+    private var pointerDragTravel = CGVector.zero
+
+    /// Where the panel goes for the pointer's travel so far, held inside the room it may move in.
+    private var pointerDragPlace: CGPoint? {
+        guard let start = pointerDragStart else { return nil }
+        return clampedTranslation(CGPoint(x: start.tx + pointerDragTravel.dx, y: start.ty + pointerDragTravel.dy))
     }
 
     @objc private func handleMove(_ gesture: UIPanGestureRecognizer) {
@@ -747,12 +803,11 @@ final class RipulFloatingPanelController<Content: View>: UIViewController, UIGes
 
     /// Clamp a proposed size against the panel's CURRENT top-left. Resizing never
     /// moves the panel — it only grows or shrinks toward the bottom-right, stopping
-    /// at the safe-area edge. That's what keeps the grip still under the finger.
-    /// A panel that moves to the window's edges stops where it may move, and
-    /// grows no bigger than the safe-area region either.
+    /// at the container edge (or safe-area edge when `movesToWindowEdges` is false).
+    /// That's what keeps the grip still under the finger.
     func clampedSize(_ proposed: CGSize) -> CGSize {
-        let region = availableRegion
         let room = movementRegion
+        let region = movesToWindowEdges ? room : availableRegion
         let origin = CGPoint(x: panelView.transform.tx, y: panelView.transform.ty)
         let maxW = max(minSize.width, min(region.width, room.maxX - origin.x))
         let maxH = max(minSize.height, min(region.height, room.maxY - origin.y))
@@ -768,6 +823,35 @@ final class RipulFloatingPanelController<Content: View>: UIViewController, UIGes
 
         return CGSize(width: min(max(proposed.width, minSize.width), maxW),
                       height: min(max(proposed.height, minSize.height), maxH))
+    }
+
+    /// A pointer pressed on the panel moves it from where a finger's pan would (the grip still
+    /// resizes only by touch).
+    func pointerDragBegan(at point: CGPoint, in window: UIWindow) -> Bool {
+        let local = panelView.convert(point, from: window)
+        guard pointerDragStart == nil, pinchStart == nil, panelView.bounds.contains(local) else { return false }
+        if !grip.isHidden, grip.frame.contains(local) { return false }
+        if let strip = movesFromTopStrip, local.y > strip { return false }
+        isDragging = true
+        gestureBegan()
+        pointerDragStart = panelView.transform
+        pointerDragTravel = .zero
+        return true
+    }
+
+    func pointerDragMoved(by delta: CGVector) {
+        pointerDragTravel.dx += delta.dx
+        pointerDragTravel.dy += delta.dy
+        guard let place = pointerDragPlace else { return }
+        panelView.transform = CGAffineTransform(translationX: place.x, y: place.y)
+    }
+
+    func pointerDragEnded() {
+        guard let place = pointerDragPlace else { return }
+        pointerDragStart = nil
+        isDragging = false
+        gestureEnded()
+        applyPosition(place)
     }
 
     @objc private func handleResize(_ gesture: UIPanGestureRecognizer) {
@@ -800,11 +884,12 @@ final class RipulFloatingPanelController<Content: View>: UIViewController, UIGes
     // MARK: Pinch
 
     /// The size a pinch asks for: the size it started at times its scale,
-    /// from the smallest size up to the whole available region. Unlike the
-    /// grip's, it is not held to the room right and below the panel: the
-    /// panel moves to make room (`placeForPinch`).
+    /// from the smallest size up to the whole movement region (the full screen
+    /// container when `movesToWindowEdges` is true). Unlike the grip's, it is
+    /// not held to the room right and below the panel: the panel moves to make
+    /// room (`placeForPinch`).
     func pinchedSize(from start: CGSize, scale: CGFloat) -> CGSize {
-        let region = availableRegion
+        let region = movesToWindowEdges ? movementRegion : availableRegion
         let scale = scale.isFinite && scale > 0 ? scale : 1
         if let ratio = aspectRatio, ratio.isFinite, ratio > 0 {
             let bar = toolbarHeight
@@ -926,24 +1011,13 @@ final class RipulFloatingPanelController<Content: View>: UIViewController, UIGes
             height: max(0, bottom - contentInsets.bottom - 8 - top))
     }
 
-    /// Where the panel may be. With `movesToWindowEdges`, over the host's bars
-    /// (Peter, 3 November 2026: the simulator's panel goes over the chat's
-    /// title and its bottom bar) and down over the home indicator to the
-    /// window's foot. It stops at the status bar and the camera's housing (the
-    /// safe area's top and sides), where the system takes every touch: a
-    /// toolbar under the clock could be neither pressed nor dragged back (UI
-    /// test, 3 November 2026). While the keyboard is up it keeps clear of the
-    /// keyboard and of the bar above it, as before, so the panel never hides
-    /// what is being typed.
+    /// Where the panel may be moved and resized. With `movesToWindowEdges`,
+    /// the entire container (`view.bounds`) — edge to edge, top to bottom, over
+    /// side rails, toolbars, composers, and safe-area insets. Without it,
+    /// constrained to `availableRegion`.
     private var movementRegion: CGRect {
         guard movesToWindowEdges else { return availableRegion }
-        let window = view.bounds
-        let insets = view.window?.safeAreaInsets ?? view.safeAreaInsets
-        let top = window.minY + insets.top
-        let bottom = keyboardTop.map { $0 - contentInsets.bottom - 8 } ?? window.maxY
-        return CGRect(x: window.minX + insets.left, y: top,
-                      width: max(0, window.width - insets.left - insets.right),
-                      height: max(0, bottom - top))
+        return view.bounds
     }
 
     /// The top of a keyboard docked at the window's foot, in `view`, while

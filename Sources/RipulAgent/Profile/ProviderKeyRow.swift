@@ -62,7 +62,7 @@ struct ProviderKeyRow: View {
             }
         }
         .padding(.vertical, 4)
-        .confirmationDialog(
+        .ripulConfirmationDialog(
             "Remove your \(provider.name) key?",
             isPresented: $confirmingRemove,
             titleVisibility: .visible
@@ -81,7 +81,7 @@ struct ProviderKeyRow: View {
             if busy {
                 ProgressView()
             } else if isConfigured {
-                Menu { MenuIcons {
+                RipulMenu { MenuIcons {
                     Button("Replace Key…") {
                         keyInput = ""
                         errorMessage = nil

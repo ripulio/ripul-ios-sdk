@@ -33,6 +33,13 @@ enum NativeToolCodeSyntax: Hashable, Sendable {
     }
 }
 
+/// A highlighted stretch of a source, by UTF-16 range in it, and its colour: fixed RGB from the
+/// highlighter's light or dark theme, so it needs no traits to resolve and can be used off main.
+struct NativeCodeColourSpan: @unchecked Sendable, Equatable {
+    let range: NSRange
+    let color: CGColor
+}
+
 struct NativeHighlightRequest: Hashable, Sendable {
     let source: String
     let language: String
@@ -46,6 +53,8 @@ actor NativeSourceHighlighting {
     static let shared = NativeSourceHighlighting()
     private let highlight = Highlight()
     private var cache: [NativeHighlightRequest: AttributedString] = [:]
+    /// The same results' colours as spans of the source, for drawn code (`NativeDrawnCode`).
+    private var spans: [NativeHighlightRequest: [NativeCodeColourSpan]] = [:]
     private var order: [NativeHighlightRequest] = []
     private var cachedBytes = 0
 
@@ -85,7 +94,9 @@ actor NativeSourceHighlighting {
             if automatic && (highlighted.isUndefined || highlighted.relevance <= 5 || highlighted.language == "plaintext") {
                 result = AttributedString(source)
             } else {
-                result = Self.preservingSource(source, highlighted: highlighted.attributedText)
+                var colours: [NativeCodeColourSpan] = []
+                result = Self.preservingSource(source, highlighted: highlighted.attributedText, spans: &colours)
+                spans[request] = colours
             }
         } catch {
             return AttributedString(source)
@@ -96,6 +107,7 @@ actor NativeSourceHighlighting {
                 let oldest = order.removeFirst()
                 cachedBytes -= oldest.source.utf8.count
                 cache.removeValue(forKey: oldest)
+                spans.removeValue(forKey: oldest)
             }
             cache[request] = result
             order.append(request)
@@ -104,9 +116,23 @@ actor NativeSourceHighlighting {
         return result
     }
 
+    /// The request's colours as spans of its source, highlighting it first if need be. Empty for
+    /// uncoloured text and for numbered reads (`readLineNumbers`), which drawn code leaves to `Text`.
+    func colourSpans(_ request: NativeHighlightRequest) async -> [NativeCodeColourSpan] {
+        if let known = spans[request] { return known }
+        _ = await attributed(request)
+        return spans[request] ?? []
+    }
+
+    static func preservingSource(_ source: String, highlighted: AttributedString) -> AttributedString {
+        var ignored: [NativeCodeColourSpan] = []
+        return preservingSource(source, highlighted: highlighted, spans: &ignored)
+    }
+
     /// HighlightSwift's HTML importer can trim whitespace and normalize line
     /// endings. Copy only colours onto the original text; never replace source.
-    static func preservingSource(_ source: String, highlighted: AttributedString) -> AttributedString {
+    static func preservingSource(_ source: String, highlighted: AttributedString,
+                                 spans: inout [NativeCodeColourSpan]) -> AttributedString {
         let rendered = String(highlighted.characters)
         let original = source as NSString
         let match = original.range(of: rendered)
@@ -119,9 +145,15 @@ actor NativeSourceHighlighting {
                   let start = AttributedString.Index(stringRange.lowerBound, within: result),
                   let end = AttributedString.Index(stringRange.upperBound, within: result) else { return }
             #if os(iOS)
-            if let color = value as? UIColor { result[start..<end].foregroundColor = Color(uiColor: color) }
+            if let color = value as? UIColor {
+                result[start..<end].foregroundColor = Color(uiColor: color)
+                spans.append(NativeCodeColourSpan(range: sourceRange, color: color.cgColor))
+            }
             #else
-            if let color = value as? NSColor { result[start..<end].foregroundColor = Color(nsColor: color) }
+            if let color = value as? NSColor {
+                result[start..<end].foregroundColor = Color(nsColor: color)
+                spans.append(NativeCodeColourSpan(range: sourceRange, color: color.cgColor))
+            }
             #endif
         }
         return result

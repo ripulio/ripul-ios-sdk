@@ -78,6 +78,25 @@ public enum AgentPageLifecycle {
     private static func report(_ event: Event, bridge: AgentBridge?) {
         lastEvent = event
         let line = "[AgentPage] \(event.summary)"
+        // In the perf journal too, with the page's sessions:ready beside it (`AgentBridge`): every
+        // cold launch onto Home on the Test iPhone 12 read each open chat's first window twice, a
+        // second or so apart, the second just after the screen moved into the Agent tab's slot,
+        // and an open between them failed "not ready" (24 November 2026, obs_mwubr6m5).
+        PerfJournal.append(line)
+        #if DEBUG
+        // Who tears a page down or builds another: the app's own frames (and SwiftUI's and
+        // UIKit's between them), innermost first, so the code that replaced the page is named.
+        if event.kind == .retired || event.page > 1 {
+            let frames = Thread.callStackSymbols.dropFirst(3).prefix(60).compactMap { line -> String? in
+                let parts = line.split(separator: " ", omittingEmptySubsequences: true)
+                guard parts.count > 3 else { return nil }
+                let module = String(parts[1])
+                guard module == "Ripul" || module == "SwiftUI" || module == "SwiftUICore" || module == "UIKitCore" else { return nil }
+                return "\(module):\(parts[3...].joined(separator: " ").prefix(110))"
+            }
+            PerfJournal.append("[AgentPage] page \(event.page) \(event.kind.rawValue) from: " + frames.joined(separator: " < "))
+        }
+        #endif
         if event.isUnplannedRebuild {
             log.error("\(line, privacy: .public)")
             (bridge ?? AgentBridge.current)?.handleConsoleLog("WARN: \(line)")

@@ -264,4 +264,19 @@ final class OlderChatsTests: XCTestCase {
         XCTAssertTrue(UnifiedSession.loadCached(cache: cache).isEmpty)
         XCTAssertNil(cache.data(forKey: "ripulRemoteSessionsByMachineIdV2"))
     }
+
+    func testPinnedLocalTabSurvivesArchivedElsewhereEvenWhenMachineConfirmed() {
+        let pinnedTab = tab("cli_02ce53ac-9a4a-408f-a461-9e027b864305", daysAgo: 25, machine: "Studio")
+        let unpinnedTab = tab("cli_11111111-1111-4111-8111-111111111111", daysAgo: 25, machine: "Studio")
+        let built = UnifiedSession.build(
+            from: [],
+            localSessions: [pinnedTab, unpinnedTab],
+            machineNames: [:],
+            confirmedMachineNames: ["Studio"],
+            pinnedKeys: ["02ce53ac-9a4a-408f-a461-9e027b864305"],
+            now: now
+        )
+        XCTAssertEqual(built.map(\.id), [pinnedTab.id],
+                       "Pinned local tab survives confirmed-machine orphan pruning while unpinned old tab is hidden")
+    }
 }

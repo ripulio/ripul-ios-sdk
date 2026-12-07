@@ -97,13 +97,25 @@ final class ChatLauncherTests: XCTestCase {
         XCTAssertEqual(bubble.frame.origin.x, predicted.origin.x, accuracy: 0.5)
         XCTAssertEqual(bubble.frame.origin.y, predicted.origin.y, accuracy: 0.5)
 
-        // A remembered position is honoured, and one dragged off the glass is
-        // pulled back inside the same margin the bubble keeps for itself.
+        // A remembered position is honoured anywhere inside the window, and one
+        // dragged past an edge sits flush at the window's edge with no margin.
         cache.set(Double(-500), forKey: "ripul.devAssistantOverlay.bubbleX")
-        cache.set(Double(300), forKey: "ripul.devAssistantOverlay.restingY")
-        let clamped = RipulChatLauncher.restingFrame(cache: cache, in: hostWindow)
-        XCTAssertEqual(clamped.minX, safe.minX + 16, accuracy: 0.5)
-        XCTAssertEqual(clamped.midY, 300, accuracy: 0.5)
+        cache.set(Double(-500), forKey: "ripul.devAssistantOverlay.restingY")
+        let topLeft = RipulChatLauncher.restingFrame(cache: cache, in: hostWindow)
+        XCTAssertEqual(topLeft.minX, hostWindow.bounds.minX, accuracy: 0.5)
+        XCTAssertEqual(topLeft.minY, hostWindow.bounds.minY, accuracy: 0.5)
+
+        cache.set(Double(5000), forKey: "ripul.devAssistantOverlay.bubbleX")
+        cache.set(Double(5000), forKey: "ripul.devAssistantOverlay.restingY")
+        let bottomRight = RipulChatLauncher.restingFrame(cache: cache, in: hostWindow)
+        XCTAssertEqual(bottomRight.maxX, hostWindow.bounds.maxX, accuracy: 0.5)
+        XCTAssertEqual(bottomRight.maxY, hostWindow.bounds.maxY, accuracy: 0.5)
+
+        cache.set(Double(hostWindow.bounds.midX), forKey: "ripul.devAssistantOverlay.bubbleX")
+        cache.set(Double(hostWindow.bounds.midY), forKey: "ripul.devAssistantOverlay.restingY")
+        let middle = RipulChatLauncher.restingFrame(cache: cache, in: hostWindow)
+        XCTAssertEqual(middle.midX, hostWindow.bounds.midX, accuracy: 0.5)
+        XCTAssertEqual(middle.midY, hostWindow.bounds.midY, accuracy: 0.5)
     }
 }
 #endif

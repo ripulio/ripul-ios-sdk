@@ -113,6 +113,11 @@ public enum SiteKeyValidator {
 
         var request = URLRequest(url: url)
         request.httpMethod = "POST"
+        // Keep well under StartupLoadBudget's 30s idle cap so a first-launch
+        // network stall after install falls through to creating WKWebView (and
+        // lets the web app validate in parallel) instead of timing out with
+        // attachedWebView == nil.
+        request.timeoutInterval = 15
         request.setValue("application/json", forHTTPHeaderField: "Content-Type")
         request.setValue(origin, forHTTPHeaderField: "Origin")
         // Field names mirror the worker contract (handleSiteKeyValidate);

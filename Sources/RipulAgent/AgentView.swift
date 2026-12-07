@@ -21,11 +21,48 @@ private struct ChatInputHeightKey: PreferenceKey {
 /// frequent scroll-state updates do not invalidate AgentView (the WKWebView host).
 @MainActor
 public final class ScrollButtonModel: ObservableObject {
-    @Published public var show = false
-    @Published public var isScrolling = false
+    @Published public var show = false {
+        didSet {
+            guard show != oldValue, !suppressDirectLog else { return }
+            logTransition(reason: "direct.show")
+        }
+    }
+    @Published public var isScrolling = false {
+        didSet {
+            guard isScrolling != oldValue, !suppressDirectLog else { return }
+            logTransition(reason: "direct.isScrolling")
+        }
+    }
     @Published public var unreadCount = 0
     public var isVisible: Bool { show && !isScrolling }
+    private var suppressDirectLog = false
+    /// Supplies live viewport context (intent, distance from end, offset, rows, chat) for `[FOLLOWBTN]`.
+    public var debugDiagnosticContext: (() -> String)?
     public init() {}
+
+    /// Updates button state and writes one `[FOLLOWBTN]` PerfJournal line in DEBUG whenever
+    /// `show` or `isScrolling` changes (never per scroll frame).
+    public func set(show: Bool? = nil, isScrolling: Bool? = nil, unreadCount: Int? = nil,
+                    reason: String, context: String? = nil) {
+        let oldShow = self.show
+        let oldScrolling = self.isScrolling
+        suppressDirectLog = true
+        if let show, self.show != show { self.show = show }
+        if let isScrolling, self.isScrolling != isScrolling { self.isScrolling = isScrolling }
+        if let unreadCount, self.unreadCount != unreadCount { self.unreadCount = unreadCount }
+        suppressDirectLog = false
+        if self.show != oldShow || self.isScrolling != oldScrolling {
+            logTransition(reason: reason, context: context)
+        }
+    }
+
+    private func logTransition(reason: String, context: String? = nil) {
+        #if DEBUG
+        let extra = context ?? debugDiagnosticContext?() ?? ""
+        let suffix = extra.isEmpty ? "" : " \(extra)"
+        PerfJournal.append("[FOLLOWBTN] vis=\(isVisible ? 1 : 0) show=\(show ? 1 : 0) scr=\(isScrolling ? 1 : 0) reason=\(reason)\(suffix)")
+        #endif
+    }
 }
 
 /// Renders the scroll-to-bottom button from `ScrollButtonModel`. Because only this
@@ -33,32 +70,44 @@ public final class ScrollButtonModel: ObservableObject {
 /// AgentView (and the WKWebView it hosts) is never invalidated mid-scroll, which
 /// was stalling the web view's scroll.
 @available(iOS 16.0, macOS 14.0, *)
-struct ScrollToBottomOverlay: View {
+struct ScrollToBottomOverlay: View, Equatable {
     @ObservedObject var model: ScrollButtonModel
     let onTap: () -> Void
+    /// `NativeChatPerformance.scrollButtonFadeOnly`: no scale, so the glass keeps its size.
+    private let fadeOnly = NativeChatPerformance.isEnabled(.scrollButtonFadeOnly)
+
+    nonisolated static func == (lhs: Self, rhs: Self) -> Bool {
+        lhs.model === rhs.model && lhs.fadeOnly == rhs.fadeOnly
+    }
+
     var body: some View {
+        let visible = model.isVisible
         // Reserve a constant transparent area so showing/hiding the button never
         // changes layout. Its hit target must stay inside the composer's UIKit
         // hosting bounds; drawing above a zero-height overlay puts it outside.
         // The input remains bottom-aligned, and only this child observes the model.
+        // The button stays built and only fades: inserted each time the chat came to
+        // rest away from its end, it built its glass, image, shadow and hit region
+        // again, a late frame after nearly every scroll (17 Pro Max, 15 November 2026).
+        // Never collapse Liquid Glass to sub-pixel 0.01 scale (0.36pt): keep a 0.8 floor
+        // so repeated interruptions and composer rebuilds never degenerate the glass layer.
         Color.clear
             .frame(height: ComposerContentLayout.scrollButtonHeight)
             .overlay(alignment: .bottom) {
-                if model.isVisible {
-                    ScrollToBottomButton(unreadCount: model.unreadCount, action: onTap)
-                        #if os(iOS)
-                        .background(KeyboardOverlayHitRegion())
-                        #endif
-                        .padding(.horizontal, 12)
-                        .padding(.bottom, 8) // gap above the chat input
-                        .transition(.scale.combined(with: .opacity))
-                }
+                ScrollToBottomButton(unreadCount: model.unreadCount, action: onTap)
+                    #if os(iOS)
+                    .background(KeyboardOverlayHitRegion(isActive: visible))
+                    #endif
+                    .padding(.horizontal, 12)
+                    .padding(.bottom, 8) // gap above the chat input
+                    .scaleEffect(visible || fadeOnly ? 1 : 0.8)
+                    .opacity(visible ? 1 : 0)
             }
             // A moving chat cannot accept the jump yet. Remove its hit target
-            // immediately, including while a previous transition is finishing.
-            .allowsHitTesting(model.isVisible)
-            .accessibilityHidden(!model.isVisible)
-            .animation(model.isScrolling ? nil : .easeInOut(duration: 0.45), value: model.isVisible)
+            // immediately, including while a previous fade is finishing.
+            .allowsHitTesting(visible)
+            .accessibilityHidden(!visible)
+            .animation(model.isScrolling ? nil : .easeInOut(duration: 0.45), value: visible)
     }
 }
 
@@ -76,7 +125,15 @@ public struct AgentView<TopBar: View>: View {
     /// Hands-free voice conversation loop (entered by long-pressing the
     /// composer mic — typed text in the composer goes in as the first
     /// utterance). Availability-free class; speech is gated internally.
-    @StateObject private var voiceMode = VoiceModeController()
+    /// Owned, not observed: its state changes once a second while it waits on the agent
+    /// (`thinkingSeconds`), and observed here every tick redrew the whole chat view and the
+    /// composer in it, about 50 times a minute on Peter's Duo (19 November 2026). The views
+    /// that draw it observe it (`VoiceModeWatch`, `VoiceModeLayer`).
+    /// `NativeChatPerformance.voiceModeLeaf`; off, a change still redraws this view.
+    @StateObject private var voiceModeOwner = UnobservedOwner(VoiceModeController())
+    private var voiceMode: VoiceModeController { voiceModeOwner.value }
+    /// Moved by the voice controller's changes with `voiceModeLeaf` off, as observing it did.
+    @State private var voiceModeTick = 0
 
     /// Owned once, not observed: views track the bridge's reads via Observation.
 
@@ -141,6 +198,11 @@ public struct AgentView<TopBar: View>: View {
     /// never read during `body` (see AgentWebView's `topChrome`).
     @State private var nativeScrollerTopChrome = WindowTopChromeClearance()
     #endif
+    /// Whether this chat's tab is shown, read without running the body
+    /// (`NativeChatPerformance.hiddenChatHoldsGeometry`), and the geometry held while it is not.
+    @State private var shownBox = ScreenShownBox()
+    @State private var shownRenders = 0
+    @State private var heldGeometry = HiddenChatGeometry()
 
     /// Creates an AgentView that manages its own bridge internally.
     /// - Parameter registry: the host's tool registry; the view's `.endUser`
@@ -158,7 +220,9 @@ public struct AgentView<TopBar: View>: View {
         self.linkOpenDelegate = linkOpenDelegate
         self.onMinimize = onMinimize
         self.topBar = topBar
-        self._bridgeOwner = StateObject(wrappedValue: UnobservedOwner(AgentBridge(registry: registry ?? RipulToolRegistry())))
+        let ownedBridge = AgentBridge(registry: registry ?? RipulToolRegistry())
+        ownedBridge.nativeChatScrollerEnabled = configuration.useNativeRenderer
+        self._bridgeOwner = StateObject(wrappedValue: UnobservedOwner(ownedBridge))
         self.skipBridgeSetup = false
     }
 
@@ -253,6 +317,11 @@ public struct AgentView<TopBar: View>: View {
     }
 
     private func handleAppear() {
+        #if DEBUG
+        // The chat view on screen last: `voiceBench` drives its voice mode, not whichever
+        // controller was made last (another chat view's, off screen).
+        VoiceModeController.debugLatest = voiceMode
+        #endif
         if let tokenProvider {
             NativeChatReadAloudController.shared.externalTokenProvider = tokenProvider
         }
@@ -267,6 +336,7 @@ public struct AgentView<TopBar: View>: View {
 
     public var body: some View {
         let _ = ChatSlideProbe.markBody("AgentView") { Self._printChanges() }
+        let _ = voiceModeTick
         let step1 = ZStack(alignment: .top) {
             #if os(iOS)
             (colorScheme == .dark ? Color.ripul(system: .black) : Color.ripul(system: .white))
@@ -284,7 +354,8 @@ public struct AgentView<TopBar: View>: View {
                     FoldAwareAgentWebView(configuration: config, bridge: bridge,
                                           openNavigationInset: webKeyboardNavigationInset,
                                           fold: composerFold,
-                                          keyboardRestingDrop: composerRestingDrop)
+                                          keyboardRestingDrop: composerRestingDrop,
+                                          suppressScrollEdgeEffects: pageCoveredByNativeChat)
                         // Pin the viewport before UIKit translates its content.
                         .frame(width: viewport.size.width, height: viewport.size.height)
                 }
@@ -292,14 +363,16 @@ public struct AgentView<TopBar: View>: View {
                 // The stationary container extends beneath vertical chrome.
                 .ignoresSafeArea(.container, edges: configuration.respectsContainerSafeArea ? [] : .vertical)
                 .ignoresSafeArea(.keyboard)
+                // Under a native chat the page is covered, and no finger reaches it; every
+                // touch on the chat searched it and its views all the same.
+                .allowsHitTesting(!pageCoveredByNativeChat || !NativeChatPerformance.isEnabled(.quietPageUnderChat))
                 #else
                 AgentWebView(configuration: config, bridge: bridge)
                 #endif
             }
 
-            // Native chat scroller (debug): drawn OVER the WKWebView (which stays
-            // mounted for comms) but UNDER the top bar and the ChatComposer overlay,
-            // so the real native composer + chrome are reused — no throwaway input.
+            // Native chat scroller: drawn OVER the WKWebView (which stays mounted
+            // for comms) and UNDER the masthead, top bar, and ChatComposer overlay.
             if bridge.nativeChatScrollerEnabled, readyConfig != nil {
                 NativeChatHost(
                     store: bridge.nativeChat,
@@ -307,35 +380,68 @@ public struct AgentView<TopBar: View>: View {
                     topInset: nativeScrollerTopInset,
                     bottomInset: nativeScrollerBottomInset(folded: false),
                     foldedBottomInset: nativeScrollerBottomInset(folded: true),
-                    fold: composerFold
+                    fold: composerFold,
+                    clearance: keyboardReadByHost ? nativeScrollerClearance : nil
                 )
                     .equatable()
                     .background(nativeScrollerBackground)
                     #if os(iOS)
-                    .background(WindowTopChrome { nativeScrollerTopChrome = $0 })
                     .ignoresSafeArea(.keyboard)
                     #endif
             }
+
+            #if os(iOS)
+            if !configuration.hostRendersMasthead, let config = bridge.mastheadConfig {
+                GlassMastheadView(config: config)
+                    .contentShape(Capsule())
+                    .onLongPressGesture(minimumDuration: 0.6) {
+                        bridge.wantsShowConsoleLogs = true
+                    }
+                    .padding(.horizontal, 12)
+                    .topChromeExclusion(configuration.respectsContainerSafeArea ? WindowTopChromeClearance() : nativeScrollerTopChrome)
+                    .padding(.top, (configuration.respectsContainerSafeArea ? 0 : nativeScrollerTopChrome.top) + (config.topOffset ?? 4))
+                    .transition(.opacity.combined(with: .move(edge: .top)))
+            }
+            #endif
 
             if let topBar {
                 topBar(bridge)
             }
 
         }
-        .animation(.easeInOut(duration: 0.25), value: voiceMode.isActive)
-        // So a panel outside this view can show that the microphone is live.
-        .onChange(of: voiceMode.isActive) { active in
-            if active {
-                VoiceModePresence.shared.began(voiceMode, tokenProvider: tokenProvider)
-            } else {
-                VoiceModePresence.shared.ended(voiceMode)
-            }
+        #if os(iOS)
+        .background(WindowTopChrome { setNativeScrollerTopChrome($0) })
+        .animation(.spring(duration: 0.3), value: bridge.mastheadConfig != nil)
+        #endif
+        .modifier(VoiceModeWatch(controller: voiceMode, tokenProvider: tokenProvider))
+        .onReceive(voiceMode.objectWillChange) { _ in
+            if !NativeChatPerformance.isEnabled(.voiceModeLeaf) { voiceModeTick &+= 1 }
         }
-        .modifier(SpeechInputWarningModifier(message: $voiceMode.microphoneWarning))
         .onReceive(NotificationCenter.default.publisher(for: DeviceSpeechCredentials.changed)) { _ in voiceMode.stop() }
         .onReceive(NotificationCenter.default.publisher(for: SecureInputProtection.began)) { _ in voiceMode.stop() }
         .onRipulVoiceModeRequest(isConnected: bridge.isConnected) { honorVoiceModeRequest() }
+        .screenShownTracker(shownBox, policy: .never, renders: $shownRenders) { shown in
+            if shown { applyHeldGeometry() }
+        }
+        #if os(iOS)
+        .keyboardFollowsScreenShown(keyboard)
+        // With the host reading the keyboard, this body never follows it.
+        .onAppear { keyboard.isMuted = keyboardReadByHost }
+        #endif
+        #if os(iOS) && !targetEnvironment(macCatalyst)
+        .background(SizeTransitionReader(onTransition: { [heldGeometry] _, _ in
+            guard NativeChatPerformance.isEnabled(.turnSettlesChatChromeOnce) else { return nil }
+            heldGeometry.turning = true
+            return {
+                heldGeometry.turning = false
+                applyHeldGeometry()
+            }
+        }))
+        #endif
         .onChange(of: bridge.nativeChatScrollerEnabled) { on in
+            if bridge.scrollButton.isScrolling {
+                bridge.scrollButton.set(isScrolling: false, reason: "rendererHandoff")
+            }
             if !on, let snapshot = bridge.nativeChat.captureLiveScrollSnapshot?() ?? bridge.nativeChat.lastScrollSnapshot {
                 let dict: [String: Any] = [
                     "chatId": snapshot.chatId,
@@ -386,7 +492,8 @@ public struct AgentView<TopBar: View>: View {
                     bridge: bridge,
                     composerActionStore: bridge.composerActions,
                     composerGoalStore: bridge.composerGoals,
-                    turnState: bridge.turnState,
+                    turnState: NativeChatPerformance.isEnabled(.composerTurnLeaf) ? .inert : bridge.turnState.flags,
+                    liveTurnState: bridge.turnState.flags,
                     contextOptions: configuration.composerContexts,
                     tokenProvider: tokenProvider,
                     onEnterVoiceMode: { [weak bridge] utterance in
@@ -409,6 +516,9 @@ public struct AgentView<TopBar: View>: View {
                     onShowConsoleLogs: { showingConsoleLogs = true },
                     onHeightChange: updateComposerHeight
                 )
+                // Redrawn for its own inputs, not every time this body runs
+                // (`NativeChatPerformance.composerSkipsParent`).
+                .equatable()
                 .modifier(KeyboardAttachedOverlayModifier(onHeightChange: updateComposerHeight,
                                                           onRestingDropChange: updateComposerRestingDrop,
                                                           onRestingLiftChange: updateComposerRestingLift,
@@ -421,26 +531,7 @@ public struct AgentView<TopBar: View>: View {
         // Presentation per user preference: immersive orb, or a docked pill
         // that keeps the chat + composer visible.
         .overlay {
-            if voiceMode.isActive {
-                // Controller state, not the preference — the preference only
-                // chooses how a session opens, and the overlay's minimise /
-                // expand controls move it afterwards.
-                if voiceMode.presentation == .compact {
-                    // A host that floats the panel over every screen draws it
-                    // there; drawn here as well it would be two.
-                    if !VoiceModePresence.shared.floats {
-                        VStack {
-                            Spacer()
-                            VoiceModeCompactPanel(controller: voiceMode, tokenProvider: tokenProvider)
-                                .padding(.bottom, 92)
-                        }
-                        .transition(.opacity)
-                    }
-                } else {
-                    VoiceModeOverlay(controller: voiceMode, bridge: bridge, tokenProvider: tokenProvider)
-                        .transition(.opacity)
-                }
-            }
+            VoiceModeLayer(controller: voiceMode, bridge: bridge, tokenProvider: tokenProvider)
         }
         #if os(iOS)
         .ignoresSafeArea(.keyboard)
@@ -514,7 +605,7 @@ public struct AgentView<TopBar: View>: View {
         // Unless the host app shows them over its whole window (`ripulPreviewPanels`).
         .modifier(SimulatorPreviewPresenter(bridge: bridge, shown: !previewPanelsAtWindow))
         .modifier(BrowserPreviewPresenter(bridge: bridge, shown: !previewPanelsAtWindow))
-        .task {
+        .task(id: bridge.startupPreparationGeneration) {
             if !skipBridgeSetup {
                 bridge.searchClickDelegate = searchClickDelegate
                 bridge.linkOpenDelegate = linkOpenDelegate
@@ -602,8 +693,36 @@ public struct AgentView<TopBar: View>: View {
         #endif
     }
 
+    /// True when the chat holds geometry for later: behind another tab
+    /// (`hiddenChatHoldsGeometry`), or while the window changes size (`turnSettlesChatChromeOnce`).
+    private var holdsGeometry: Bool {
+        (!shownBox.shown && NativeChatPerformance.isEnabled(.hiddenChatHoldsGeometry))
+            || (heldGeometry.turning && NativeChatPerformance.isEnabled(.turnSettlesChatChromeOnce))
+    }
+
+    #if os(iOS)
+    private func setNativeScrollerTopChrome(_ chrome: WindowTopChromeClearance) {
+        if holdsGeometry { heldGeometry.topChrome = chrome; return }
+        if nativeScrollerTopChrome != chrome { HostLayoutTimer.step("chat topChrome \(Int(chrome.top))/\(Int(chrome.safeTop))") }
+        nativeScrollerTopChrome = chrome
+    }
+    #endif
+
+    /// Shown again: what arrived while hidden, applied at once.
+    private func applyHeldGeometry() {
+        let held = heldGeometry
+        #if os(iOS)
+        if let chrome = held.topChrome { held.topChrome = nil; nativeScrollerTopChrome = chrome }
+        #endif
+        if let inset = held.navigationInset { held.navigationInset = nil; updateComposerClearance(inset) }
+        if let lift = held.restingLift { held.restingLift = nil; updateComposerRestingLift(lift) }
+        if let drop = held.restingDrop { held.restingDrop = nil; updateComposerRestingDrop(drop) }
+    }
+
     private func updateComposerClearance(_ inset: CGFloat) {
+        if holdsGeometry { heldGeometry.navigationInset = inset; return }
         guard chatNavigationInset != inset else { return }
+        HostLayoutTimer.step("chat navInset \(Int(chatNavigationInset))->\(Int(inset))")
         chatNavigationInset = inset
         if bridge.currentPageContext.showNativeChatInput && !bridge.suppressNativeChatInput {
             updateWebBottomPadding(navigationInset: inset)
@@ -624,6 +743,7 @@ public struct AgentView<TopBar: View>: View {
 
     private func updateComposerHeight(_ height: CGFloat) {
         guard height > 0 else { return }
+        if height != chatInputMeasuredHeight { HostLayoutTimer.step("composer height \(Int(chatInputMeasuredHeight))->\(Int(height))") }
         if height < chatInputMeasuredHeight, NativeChatPerformance.isEnabled(.smoothFollow) {
             // The composer collapsing as a sent message of several lines clears it: the
             // chat comes down into the space on a curve. Set plainly, its content shrank
@@ -637,7 +757,9 @@ public struct AgentView<TopBar: View>: View {
     }
 
     private func updateComposerRestingDrop(_ drop: CGFloat) {
+        if holdsGeometry { heldGeometry.restingDrop = drop; return }
         guard composerRestingDrop != drop else { return }
+        HostLayoutTimer.step("composer drop \(Int(composerRestingDrop))->\(Int(drop))")
         composerRestingDrop = drop
         if bridge.currentPageContext.showNativeChatInput && !bridge.suppressNativeChatInput {
             updateWebBottomPadding()
@@ -645,7 +767,9 @@ public struct AgentView<TopBar: View>: View {
     }
 
     private func updateComposerRestingLift(_ lift: CGFloat) {
+        if holdsGeometry { heldGeometry.restingLift = lift; return }
         guard composerRestingLift != lift else { return }
+        HostLayoutTimer.step("composer lift \(Int(composerRestingLift))->\(Int(lift))")
         composerRestingLift = lift
         if bridge.currentPageContext.showNativeChatInput && !bridge.suppressNativeChatInput {
             updateWebBottomPadding()
@@ -663,7 +787,11 @@ public struct AgentView<TopBar: View>: View {
         #if os(iOS)
         guard !configuration.hostRendersMasthead else { return 0 }
         let masthead = bridge.mastheadConfig.map { ($0.height ?? 48) + 12 } ?? 0
-        return nativeScrollerTopChrome.contentClearance(below: GlassTopBarLayout.outerBarHeight) + masthead
+        if configuration.respectsContainerSafeArea {
+            return masthead
+        }
+        let barHeight: CGFloat = topBar != nil ? GlassTopBarLayout.outerBarHeight : 0
+        return nativeScrollerTopChrome.contentClearance(below: barHeight) + masthead
         #else
         return topBar != nil ? GlassTopBarLayout.compactHeight : 0
         #endif
@@ -674,6 +802,27 @@ public struct AgentView<TopBar: View>: View {
     /// measured input height + resting inset + an 8pt gap above the composer.
     /// Both the open and the folded clearance go to the chat, which reads the fold
     /// itself (`NativeChatHost`).
+    /// `keyboardReadByChatHost`: the keyboard is read by the chat's host, not this body, so a
+    /// keyboard rise runs that leaf alone and leaves the composer's root as it is. Read once.
+    private let keyboardReadByHost = NativeChatPerformance.isEnabled(.keyboardReadByChatHost)
+
+    /// What the chat's host needs to add the keyboard to its clearance itself
+    /// (`keyboardReadByChatHost`): the same terms as `nativeScrollerBottomInset`, at rest.
+    private var nativeScrollerClearance: NativeChatClearanceInputs {
+        #if os(iOS)
+        let windowSafe = bridge.hostingWindow?.safeAreaInsets.bottom ?? 0
+        let contained = configuration.respectsContainerSafeArea
+        return NativeChatClearanceInputs(
+            inputHeight: chatInputMeasuredHeight, navigationInset: chatNavigationInset,
+            restingSafeBottom: contained ? 0 : max(0, windowSafe - composerRestingDrop) + composerRestingLift,
+            keyboardSafeBottom: contained ? 0 : max(0, windowSafe),
+            followsKeyboard: !contained)
+        #else
+        return NativeChatClearanceInputs(inputHeight: chatInputMeasuredHeight, navigationInset: chatNavigationInset,
+                                         restingSafeBottom: 0, keyboardSafeBottom: 0, followsKeyboard: false)
+        #endif
+    }
+
     private func nativeScrollerBottomInset(folded: Bool) -> CGFloat {
         #if os(iOS)
         // With the keyboard up the composer stands on the keyboard, not at rest. At
@@ -694,10 +843,18 @@ public struct AgentView<TopBar: View>: View {
         #endif
     }
 
-    /// Opaque backing so the native scroller fully covers the web-rendered chat.
+    /// Opaque backing so the native scroller fully covers the web-rendered chat,
+    /// honouring site-key canvas colours when configured.
     private var nativeScrollerBackground: some View {
-        Color.ripul(.canvas)
+        (Color(cssColor: bridge.chatPresentation.effectiveCanvasBackgroundHex) ?? Color.ripul(.canvas))
             .ignoresSafeArea()
+    }
+
+    /// The plain chat drawn natively over the page, which then shows nothing a finger
+    /// can reach. The page's own full screens (a file, an artefact) are left as they are.
+    private var pageCoveredByNativeChat: Bool {
+        bridge.nativeChatScrollerEnabled && bridge.currentPageContext.showNativeChatInput
+            && !bridge.fileViewerExpanded && !bridge.artefactPageExpanded
     }
 
     private func updateWebBottomPadding(inputHeight: CGFloat? = nil, navigationInset: CGFloat? = nil) {
@@ -740,7 +897,9 @@ public extension AgentView where TopBar == EmptyView {
         self.linkOpenDelegate = linkOpenDelegate
         self.onMinimize = onMinimize
         self.topBar = nil
-        self._bridgeOwner = StateObject(wrappedValue: UnobservedOwner(AgentBridge(registry: registry ?? RipulToolRegistry())))
+        let ownedBridge = AgentBridge(registry: registry ?? RipulToolRegistry())
+        ownedBridge.nativeChatScrollerEnabled = configuration.useNativeRenderer
+        self._bridgeOwner = StateObject(wrappedValue: UnobservedOwner(ownedBridge))
         self.skipBridgeSetup = false
     }
 
@@ -776,18 +935,70 @@ private struct NativeChatHost: View, Equatable {
     let bottomInset: CGFloat
     let foldedBottomInset: CGFloat
     let fold: ComposerFoldState
+    /// With `keyboardReadByChatHost`, the clearance's terms at rest: the host adds the keyboard.
+    var clearance: NativeChatClearanceInputs? = nil
 
     nonisolated static func == (lhs: Self, rhs: Self) -> Bool {
         lhs.store === rhs.store && lhs.bridge === rhs.bridge && lhs.fold === rhs.fold
             && lhs.topInset == rhs.topInset && lhs.bottomInset == rhs.bottomInset
-            && lhs.foldedBottomInset == rhs.foldedBottomInset
+            && lhs.foldedBottomInset == rhs.foldedBottomInset && lhs.clearance == rhs.clearance
     }
 
     var body: some View {
+        #if os(iOS)
+        if let clearance {
+            KeyboardClearanceChat(store: store, bridge: bridge, topInset: topInset, fold: fold, clearance: clearance)
+        } else {
+            NativeChatView(store: store, bridge: bridge, topInset: topInset, bottomInset: bottomInset,
+                           foldedBottomInset: foldedBottomInset, fold: fold)
+        }
+        #else
         NativeChatView(store: store, bridge: bridge, topInset: topInset, bottomInset: bottomInset,
                        foldedBottomInset: foldedBottomInset, fold: fold)
+        #endif
     }
 }
+
+/// The terms of the chat's bottom clearance at rest (`keyboardReadByChatHost`).
+struct NativeChatClearanceInputs: Equatable {
+    var inputHeight: CGFloat
+    var navigationInset: CGFloat
+    /// The safe bottom with the composer resting (its drop and lift applied).
+    var restingSafeBottom: CGFloat
+    /// The safe bottom with the keyboard up, the composer standing on it.
+    var keyboardSafeBottom: CGFloat
+    var followsKeyboard: Bool
+
+    func bottomInset(keyboard: CGFloat, folded: Bool) -> CGFloat {
+        let up = followsKeyboard && keyboard > 0
+        return ComposerContentLayout.bottomClearance(inputHeight: inputHeight, navigationInset: navigationInset,
+                                                    safeBottom: up ? keyboardSafeBottom : restingSafeBottom,
+                                                    keyboardHeight: followsKeyboard ? keyboard : 0,
+                                                    collapsed: !up && folded)
+    }
+}
+
+#if os(iOS)
+/// The chat with its clearance following the keyboard here, the only view that observes it
+/// (`keyboardReadByChatHost`). On Peter's Duo each keyboard rise ran `AgentView`'s body 5 to 14
+/// times through its own keyboard observer, each replacing the composer's root
+/// (22 November 2026).
+private struct KeyboardClearanceChat: View {
+    let store: NativeChatMessageStore
+    let bridge: AgentBridge
+    let topInset: CGFloat
+    let fold: ComposerFoldState
+    let clearance: NativeChatClearanceInputs
+    @StateObject private var keyboard = KeyboardObserver()
+
+    var body: some View {
+        NativeChatView(store: store, bridge: bridge, topInset: topInset,
+                       bottomInset: clearance.bottomInset(keyboard: keyboard.height, folded: false),
+                       foldedBottomInset: clearance.bottomInset(keyboard: keyboard.height, folded: true), fold: fold)
+            .keyboardFollowsScreenShown(keyboard)
+    }
+}
+#endif
 
 /// Whether the composer is folded to its pill. Kept out of `AgentView`'s body and
 /// `NativeChatView`'s: the composer folds as the chat scrolls away from its end and
@@ -811,11 +1022,13 @@ private struct FoldAwareAgentWebView: View {
     let openNavigationInset: CGFloat?
     let fold: ComposerFoldState
     let keyboardRestingDrop: CGFloat
+    let suppressScrollEdgeEffects: Bool
 
     var body: some View {
         AgentWebView(configuration: configuration, bridge: bridge,
                      keyboardNavigationInset: openNavigationInset.map { fold.collapsed ? 0 : $0 },
-                     keyboardRestingDrop: keyboardRestingDrop)
+                     keyboardRestingDrop: keyboardRestingDrop,
+                     suppressScrollEdgeEffects: suppressScrollEdgeEffects)
     }
 }
 #endif
@@ -828,9 +1041,125 @@ private struct FoldAwareAgentWebView: View {
 // bridge.* properties. Previously this state lived on AgentView, so every
 // keystroke invalidated the whole body and re-rasterised the glass composer,
 // spiking CPU. Same pattern AgentView already uses for the scroll button.
+/// The room's typing indicator pill, read here so that a room's typing activity redraws
+/// this view alone (`NativeChatPerformance.composerRoomQuiet`).
+@available(iOS 16.0, macOS 14.0, *)
+private struct ConversationTypingIndicatorLeaf: View {
+    @Environment(\.scenePhase) private var scenePhase
+    let bridge: AgentBridge
+
+    var body: some View {
+        RipulConversationTypingPill(
+            typingLabel: scenePhase == .active ? bridge.conversationTypingLabel(for: bridge.currentSourceChatId) : ""
+        )
+    }
+}
+
+/// What the agent view takes from voice mode, observed here and not in the view's own body:
+/// the slide of the screen as a session starts or ends, telling a panel elsewhere that the
+/// microphone is live, and the microphone warning.
+@available(iOS 16.0, macOS 14.0, *)
+private struct VoiceModeWatch: ViewModifier {
+    @ObservedObject var controller: VoiceModeController
+    let tokenProvider: (() -> String?)?
+
+    func body(content: Content) -> some View {
+        content
+            .animation(.easeInOut(duration: 0.25), value: controller.isActive)
+            // So a panel outside this view can show that the microphone is live.
+            .onChange(of: controller.isActive) { active in
+                if active {
+                    VoiceModePresence.shared.began(controller, tokenProvider: tokenProvider)
+                } else {
+                    VoiceModePresence.shared.ended(controller)
+                }
+            }
+            .modifier(SpeechInputWarningModifier(message: $controller.microphoneWarning))
+    }
+}
+
+/// Voice mode's panel or full-screen overlay over the chat, observing the controller itself.
+@available(iOS 16.0, macOS 14.0, *)
+private struct VoiceModeLayer: View {
+    @ObservedObject var controller: VoiceModeController
+    let bridge: AgentBridge
+    let tokenProvider: (() -> String?)?
+
+    var body: some View {
+        if controller.isActive {
+            // Controller state, not the preference — the preference only
+            // chooses how a session opens, and the overlay's minimise /
+            // expand controls move it afterwards.
+            if controller.presentation == .compact {
+                // A host that floats the panel over every screen draws it
+                // there; drawn here as well it would be two.
+                if !VoiceModePresence.shared.floats {
+                    VStack {
+                        Spacer()
+                        VoiceModeCompactPanel(controller: controller, tokenProvider: tokenProvider)
+                            .padding(.bottom, 92)
+                    }
+                    .transition(.opacity)
+                }
+            } else {
+                VoiceModeOverlay(controller: controller, bridge: bridge, tokenProvider: tokenProvider)
+                    .transition(.opacity)
+            }
+        }
+    }
+}
+
+/// The composer's inputs compared, its callbacks left out: they reach the agent view's own
+/// state and stay valid from one body to the next.
+///
+/// Without this every run of `AgentView.body` redrew the composer and its input as a new
+/// copy of themselves. Peter's Duo, in a busy minute in Central Command (18 November 2026),
+/// ran `AgentView.body` 53 times and the composer 64, every sampled cause "@self changed".
+/// With `NativeChatPerformance.composerSkipsParent` off, never equal, as before.
+@available(iOS 16.0, macOS 14.0, *)
+extension ChatComposer: Equatable {
+    nonisolated static func == (lhs: ChatComposer, rhs: ChatComposer) -> Bool {
+        // Off the main thread SwiftUI may compare too: unequal, and the body runs on main.
+        guard Thread.isMainThread else { return false }
+        return MainActor.assumeIsolated {
+            guard NativeChatPerformance.isEnabled(.composerSkipsParent) else { return false }
+            return lhs.bridge === rhs.bridge
+                && lhs.composerActionStore === rhs.composerActionStore
+                && lhs.composerGoalStore === rhs.composerGoalStore
+                && lhs.turnState === rhs.turnState
+                && lhs.messageHistory === rhs.messageHistory
+                && lhs.bottomInset == rhs.bottomInset
+                && lhs.contextOptions.map(\.id) == rhs.contextOptions.map(\.id)
+                && lhs.contextOptions.map(\.title) == rhs.contextOptions.map(\.title)
+                && (lhs.tokenProvider == nil) == (rhs.tokenProvider == nil)
+                && (lhs.onEnterVoiceMode == nil) == (rhs.onEnterVoiceMode == nil)
+        }
+    }
+}
+
+/// Follows the agent's turn flags for the composer's input alone (`composerTurnLeaf`).
+@available(iOS 16.0, macOS 14.0, *)
+private struct TurnFlagsReader<Content: View>: View {
+    @ObservedObject var flags: RipulAgentTurnFlags
+    @ViewBuilder let content: (Bool, Bool, Bool) -> Content
+
+    var body: some View { content(flags.isRunning, flags.isPaused, flags.isAwaitingQuestion) }
+}
+
+extension RipulAgentTurnFlags {
+    /// Never changes: what `ChatComposer` observes when its input reads the flags itself.
+    @MainActor static let inert = RipulAgentTurnFlags()
+}
+
 @available(iOS 16.0, macOS 14.0, *)
 private struct ChatComposer: View {
-    @Environment(\.composerCollapse) private var composerCollapse
+    // Nothing of the bars' fold is read here: `composerCollapse` changes in every frame
+    // of a fold and rebuilt this and the composer inside it in each (13 November 2026),
+    // and even `composerFolding` redrew them as each fold started and ended. What needs
+    // the fold reads it itself (the pull modifier, the chrome in `onGeometryChange`).
+    #if !os(iOS)
+    @Environment(\.composerFolding) private var composerFolding
+    #endif
     @Environment(\.ripulWindowContext) private var workspace
     @Environment(\.scenePhase) private var scenePhase
     #if os(iOS)
@@ -839,10 +1168,17 @@ private struct ChatComposer: View {
     @State private var inputHeight: CGFloat = 0
     #endif
     @State private var draftChatID: String?
+    @State private var restoringChatID: String?
     var bridge: AgentBridge
-    @ObservedObject var composerActionStore: RipulComposerActionStore
-    @ObservedObject var composerGoalStore: RipulComposerGoalStore
-    @ObservedObject var turnState: RipulAgentTurnState
+    /// Observed per chat: the body reads this chat's entries only (`RipulComposerChatEntry`).
+    var composerActionStore: RipulComposerActionStore
+    var composerGoalStore: RipulComposerGoalStore
+    @ObservedObject var turnState: RipulAgentTurnFlags
+    /// The flags themselves, unobserved here: with `composerTurnLeaf`, `turnState` is an inert
+    /// object and only the input's reader (`TurnFlagsReader`) follows these, so a turn starting,
+    /// pausing or stopping rebuilds the input and not this whole body (4 passes a turn on the
+    /// 17's fixture, `_turnState changed`, 22 November 2026).
+    let liveTurnState: RipulAgentTurnFlags
     var contextOptions: [RipulComposerContext]
     var tokenProvider: (() -> String?)?
     /// Mic long-press. Receives the composer's current text (empty when the
@@ -870,13 +1206,48 @@ private struct ChatComposer: View {
     @State private var addressedParticipants: [String] = []
     @State private var conversationModePending = false
     private var isGroupMode: Bool { bridge.conversationMode(for: bridge.currentSourceChatId) == "group" }
+    /// In a room: the agents of the person's last message one still has, and who each button
+    /// acts on (RoomComposer.swift). Nil in any other chat.
+    private var roomStatus: NativeRoomComposerStatus? { bridge.roomComposer.status(for: bridge.currentSourceChatId) }
+    /// A button that acts on several of a room's agents asks which first.
+    @State private var roomChoice: RoomControlChoice?
+    @State private var roomControlError: String?
 
-    private var conversationModeControl: some View {
-        RipulConversationModeControl(mode: isGroupMode ? "group" : "agent", pending: conversationModePending,
-            typingLabel: scenePhase == .active ? bridge.conversationTypingLabel(for: bridge.currentSourceChatId) : "",
-            onChange: changeConversationMode, onMention: {
+    /// Pause, Play or Stop in a room: on the one agent it acts on, or after asking which.
+    private func controlRoom(_ control: NativeRoomAgentLine.Control) {
+        guard let agents = roomStatus?.targets(control), !agents.isEmpty else { return }
+        if agents.count > 1 {
+            roomChoice = RoomControlChoice(control: control, agents: agents)
+        } else {
+            sendRoomControl(control, to: agents)
+        }
+    }
+
+    private func sendRoomControl(_ control: NativeRoomAgentLine.Control, to agents: [NativeRoomAgentLine]) {
+        guard let chatId = bridge.currentSourceChatId else { return }
+        Task {
+            for agent in agents {
+                if let error = await bridge.controlRoomAgent(chatId: chatId, agentKey: agent.agentKey, mode: control.rawValue) {
+                    roomControlError = error
+                }
+            }
+        }
+    }
+
+    private var inlineConversationModeControl: RipulComposerConversationMode? {
+        guard !BundledAgentRuntime.isEnabled,
+              bridge.showsConversationMode(for: bridge.currentSourceChatId) else {
+            return nil
+        }
+        return RipulComposerConversationMode(
+            mode: isGroupMode ? "group" : "agent",
+            pending: conversationModePending,
+            agentLabelProvider: { bridge.conversationAgentLabel(for: bridge.currentSourceChatId) },
+            onChange: changeConversationMode,
+            onMention: {
                 chatMessage += (chatMessage.isEmpty || chatMessage.hasSuffix(" ") ? "" : " ") + "@Agent "
-            })
+            }
+        )
     }
 
     private func changeConversationMode(_ mode: String) {
@@ -897,20 +1268,28 @@ private struct ChatComposer: View {
     @StoredDefault(SpeechPreferences.dictationProviderKey, store: SpeechPreferences.store) private var dictationProviderPreference = "apple"
 
     var body: some View {
+        let _ = ChatSlideProbe.markBody("ChatComposer") { Self._printChanges() }
         VStack(spacing: 0) {
             // Observes bridge.scrollButton (its OWN ObservableObject), so a
             // scroll-state flip re-renders only this child.
             ScrollToBottomOverlay(model: bridge.scrollButton) {
                 bridge.scrollToBottom()
             }
+            .equatable()
 
-            VStack(spacing: 8 * (1 - composerCollapse)) {
+            ComposerFoldVStack(spacing: 8) {
                 NativeToolStrip(store: bridge.toolStrip) { [weak bridge] event in bridge?.send(event) }
                     .modifier(ComposerFold())
                 if !BundledAgentRuntime.isEnabled && bridge.showsConversationMode(for: bridge.currentSourceChatId) {
-                    conversationModeControl.modifier(ComposerFold())
+                    ConversationTypingIndicatorLeaf(bridge: bridge).modifier(ComposerFold())
                 }
-                chatInput
+                VStack(spacing: 0) {
+                    #if os(iOS)
+                    ActiveThreadBar(bridge: bridge, tokenProvider: tokenProvider)
+                        .modifier(ComposerFold())
+                    #endif
+                    chatInput
+                }
             }
                 .task(id: bridge.currentSourceChatId) {
                     if let chatId = bridge.currentSourceChatId {
@@ -929,10 +1308,23 @@ private struct ChatComposer: View {
                         return nil
                     }
                 }
-                .alert("Message not confirmed", isPresented: Binding(
+                .ripulAlert("Message not confirmed", isPresented: Binding(
                     get: { composerActionError != nil }, set: { if !$0 { composerActionError = nil } }
                 )) { Button("OK", role: .cancel) { composerActionError = nil } }
                 message: { Text(composerActionError ?? "") }
+                .ripulConfirmationDialog(roomChoice.map { "\($0.control.verb) which agent?" } ?? "", isPresented: Binding(
+                    get: { roomChoice != nil }, set: { if !$0 { roomChoice = nil } }
+                ), titleVisibility: .visible, presenting: roomChoice) { choice in
+                    ForEach(choice.agents) { agent in
+                        Button(agent.name) { sendRoomControl(choice.control, to: [agent]) }
+                    }
+                    Button("All of them") { sendRoomControl(choice.control, to: choice.agents) }
+                    Button("Cancel", role: .cancel) {}
+                }
+                .ripulAlert("Not done", isPresented: Binding(
+                    get: { roomControlError != nil }, set: { if !$0 { roomControlError = nil } }
+                )) { Button("OK", role: .cancel) { roomControlError = nil } }
+                message: { Text(roomControlError ?? "") }
                 #if !os(iOS)
                 .background(
                     GeometryReader { geo in
@@ -951,7 +1343,7 @@ private struct ChatComposer: View {
         .onPreferenceChange(ChatInputHeightKey.self) { height in
             // Keep expanded scroll clearance constant throughout the morph.
             // Otherwise shrinking the composer moves the very edge we observe.
-            guard composerCollapse == 0 else { return }
+            guard !composerFolding else { return }
             onHeightChange(height)
         }
         #endif
@@ -969,8 +1361,14 @@ private struct ChatComposer: View {
             bridge.setComposerTyping(active: false)
             restoreDraft(for: chatID)
         }
-        .onChange(of: imageAttachments.map(\.id)) { _ in saveDraft() }
-        .onChange(of: addressedParticipants) { _ in saveDraft() }
+        .onChange(of: imageAttachments.map(\.id)) { ids in
+            if !ids.isEmpty, restoringChatID == draftChatID { restoringChatID = nil }
+            saveDraft()
+        }
+        .onChange(of: addressedParticipants) { participants in
+            if !participants.isEmpty, restoringChatID == draftChatID { restoringChatID = nil }
+            saveDraft()
+        }
         .onChange(of: scenePhase) { phase in
             if phase != .active { bridge.setComposerTyping(active: false) }
             saveDraft()
@@ -985,8 +1383,10 @@ private struct ChatComposer: View {
             imageAttachments.removeAll { accepted.imageIDs.contains($0.id) }
         }
         .onChange(of: chatMessage) { newValue in
+            if !newValue.isEmpty, restoringChatID == draftChatID { restoringChatID = nil }
             if newValue.isEmpty { bridge.setComposerTyping(active: false) }
-            if newValue.lowercased().hasPrefix(debugCommandTrigger) {
+            if newValue.count >= debugCommandTrigger.count,
+               newValue.prefix(debugCommandTrigger.count).lowercased() == debugCommandTrigger {
                 chatMessage = ""
                 onDebugCommands()
             }
@@ -994,12 +1394,14 @@ private struct ChatComposer: View {
         }
         .onChange(of: bridge.pendingInputText) { text in
             if let text {
+                if restoringChatID == draftChatID { restoringChatID = nil }
                 chatMessage = text
                 bridge.pendingInputText = nil
             }
         }
         .onChange(of: bridge.pendingInputAppend) { text in
             if let text {
+                if restoringChatID == draftChatID { restoringChatID = nil }
                 chatMessage += text
                 bridge.pendingInputAppend = nil
             }
@@ -1007,7 +1409,7 @@ private struct ChatComposer: View {
     }
 
     private func saveDraft() {
-        guard let storage = workspace?.storage, let chatID = draftChatID else { return }
+        guard let storage = workspace?.storage, let chatID = draftChatID, restoringChatID != chatID else { return }
         for image in imageAttachments { storage.saveImage(image, for: chatID) }
         storage.saveDraft(.init(text: chatMessage, participants: addressedParticipants,
                                imageIDs: imageAttachments.map(\.id)), for: chatID)
@@ -1018,10 +1420,31 @@ private struct ChatComposer: View {
         saveDraft()
         draftChatID = chatID
         selectedPhotos = []
-        let draft = chatID.map { storage.draft(for: $0) } ?? .init()
-        chatMessage = draft.text
-        addressedParticipants = draft.participants
-        imageAttachments = chatID.map { storage.images(for: $0, ids: draft.imageIDs) } ?? []
+        guard let chatID else {
+            restoringChatID = nil
+            chatMessage = ""
+            addressedParticipants = []
+            imageAttachments = []
+            return
+        }
+        if let fastDraft = storage.cachedDraftIfReady(for: chatID), fastDraft.imageIDs.isEmpty {
+            restoringChatID = nil
+            chatMessage = fastDraft.text
+            addressedParticipants = fastDraft.participants
+            imageAttachments = []
+            return
+        }
+        restoringChatID = chatID
+        chatMessage = ""
+        addressedParticipants = []
+        imageAttachments = []
+        storage.loadDraft(for: chatID) { draft, images in
+            guard draftChatID == chatID, restoringChatID == chatID else { return }
+            restoringChatID = nil
+            chatMessage = draft.text
+            addressedParticipants = draft.participants
+            imageAttachments = images
+        }
     }
 
     // MARK: Chat input
@@ -1035,17 +1458,20 @@ private struct ChatComposer: View {
     }
 
     private var chatInput: some View {
-        NativeChatInput(
+        TurnFlagsReader(flags: liveTurnState) { running, paused, awaitingQuestion in NativeChatInput(
             text: $chatMessage,
             imageAttachments: $imageAttachments,
             selectedPhotos: $selectedPhotos,
-            isAgentRunning: turnState.isRunning,
-            isAgentPaused: turnState.isPaused && !isGroupMode,
-            waitingPlaceholder: isGroupMode ? nil : composerGoalStore.goal(for: bridge.currentSourceChatId),
+            isAgentRunning: roomStatus.map { !$0.pause.isEmpty || $0.isPaused } ?? running,
+            isAgentPaused: roomStatus.map(\.isPaused) ?? (paused && !isGroupMode),
+            isAwaitingQuestion: roomStatus != nil ? false : (awaitingQuestion && !isGroupMode),
+            waitingPlaceholder: roomStatus?.label ?? (isGroupMode ? nil : composerGoalStore.goal(for: bridge.currentSourceChatId)),
             onSubmit: handleSubmit,
             onTypingChange: { bridge.setComposerTyping(active: $0) },
             onSubmitNote: BundledAgentRuntime.isEnabled || isGroupMode ? nil : handleNoteSubmit,
             conversationMode: isGroupMode ? "group" : "agent",
+            conversationModeControl: inlineConversationModeControl,
+            showsAgentStatusInGroup: roomStatus != nil,
             replyTarget: bridge.replyTarget(for: bridge.currentSourceChatId),
             onCancelReply: {
                 guard let chatId = bridge.currentSourceChatId else { return }
@@ -1055,8 +1481,8 @@ private struct ChatComposer: View {
             composerActions: isGroupMode ? [] : composerActionStore.actions(for: bridge.currentSourceChatId),
             composerActionPending: composerActionPending,
             onComposerAction: handleComposerAction,
-            onPause: { Task { await bridge.interruptAgent() } },
-            onStop: { Task { await bridge.stopAgent() } },
+            onPause: { if roomStatus != nil { controlRoom(.pause) } else { Task { await bridge.interruptAgent() } } },
+            onStop: { if roomStatus != nil { controlRoom(.stop) } else { Task { await bridge.stopAgent() } } },
             onNewChat: handleNewChat,
             onQuickCommands: bridge.chatInputShowQuickCommands ? onQuickCommands : nil,
             onAddArtefact: BundledAgentRuntime.isEnabled ? nil : {
@@ -1115,9 +1541,22 @@ private struct ChatComposer: View {
                 return dicts.compactMap { dict in
                     guard let name = dict["name"] as? String,
                           let token = dict["token"] as? String else { return nil }
-                    return ChatSuggestion(id: token, name: name, description: dict["description"] as? String, token: token,
-                                          icon: bridge.chatSuggestionIcon(dict))
+                    return ChatSuggestion(
+                        id: token,
+                        name: name,
+                        description: dict["description"] as? String,
+                        token: token,
+                        icon: bridge.chatSuggestionIcon(dict),
+                        chatId: dict["chatId"] as? String,
+                        sessionId: dict["sessionId"] as? String,
+                        machineId: dict["machineId"] as? String,
+                        pinnable: dict["pinnable"] as? Bool ?? false,
+                        pinned: dict["pinned"] as? Bool ?? false
+                    )
                 }
+            },
+            onPinChat: { suggestion, pin in
+                await bridge.pinRoomChat(token: suggestion.token, pinned: pin, chatId: bridge.currentSourceChatId)
             },
             onQueryBranches: { query in
                 let dicts = await bridge.queryAutocomplete(category: "branches", query: query)
@@ -1135,19 +1574,10 @@ private struct ChatComposer: View {
             },
             addressedParticipants: $addressedParticipants,
             onFocusChanged: { focused in
-                // The chat rides above the keyboard only while the composer
-                // has focus (the web view's offset). Losing it lowers the
-                // keyboard, so bring the chat down on the keyboard's curve:
-                // set plainly, it dropped the keyboard's height in one frame
-                // while the keyboard was still up, a jolt at the start of a
-                // swipe back.
-                if focused {
-                    bridge.setIfChanged(\.nativeChatInputFocused, true)
-                } else {
-                    withAnimation(KeyboardObserver.hideAnimation) {
-                        bridge.setIfChanged(\.nativeChatInputFocused, false)
-                    }
-                }
+                // `KeyboardObserver` already animates `keyboard.height` on `hideAnimation`.
+                // Updating the focus flag directly avoids starting an extra SwiftUI
+                // animation transaction across the composer right as a chat drag begins.
+                bridge.setIfChanged(\.nativeChatInputFocused, focused)
             },
             onPlusLongPress: { onShowConsoleLogs() },
             onQuerySlashCommands: bridge.chatInputShowQuickCommands ? { await bridge.getSlashCommands() } : nil,
@@ -1157,13 +1587,15 @@ private struct ChatComposer: View {
             contextStore: bridge.composerContexts,
             contextSessionID: bridge.currentSourceChatId,
             contextOptions: contextOptions
-        )
-        .onAppear { speechProvider = makeSpeechProvider() }
+        ) }
+        .onAppear {
+            if speechProvider == nil || !NativeChatPerformance.isEnabled(.composerSpeechKept) { speechProvider = makeSpeechProvider() }
+        }
         .onReceive(NotificationCenter.default.publisher(for: DeviceSpeechCredentials.changed)) { _ in refreshSpeechProvider() }
         .onChange(of: dictationProviderPreference) { _ in refreshSpeechProvider() }
         .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { height in
             // At rest only: mid-collapse this is the height being folded away.
-            if composerCollapse == 0, inputHeight != height { inputHeight = height }
+            if (composerChrome?.frame.progress ?? 0) == 0, inputHeight != height { inputHeight = height }
         }
         // The composer is the bottom counterpart to the title bar: pull DOWN
         // from the top or UP from the bottom, both toward the middle, where the
@@ -1186,22 +1618,25 @@ private struct ChatComposer: View {
                         navigationInset: chrome.contentBottomInset, bodyHeight: inputHeight))
                 }
             },
-            chromeTakesPull: composerCollapse > 0
+            chromeTakesPullWhileComposerFolds: true
         )
     }
     #elseif os(macOS)
     private var chatInput: some View {
-        NativeChatInput(
+        TurnFlagsReader(flags: liveTurnState) { running, paused, awaitingQuestion in NativeChatInput(
             text: $chatMessage,
             imageAttachments: $imageAttachments,
             selectedPhotos: $selectedPhotos,
-            isAgentRunning: turnState.isRunning,
-            isAgentPaused: turnState.isPaused && !isGroupMode,
-            waitingPlaceholder: isGroupMode ? nil : composerGoalStore.goal(for: bridge.currentSourceChatId),
+            isAgentRunning: roomStatus.map { !$0.pause.isEmpty || $0.isPaused } ?? running,
+            isAgentPaused: roomStatus.map(\.isPaused) ?? (paused && !isGroupMode),
+            isAwaitingQuestion: roomStatus != nil ? false : (awaitingQuestion && !isGroupMode),
+            waitingPlaceholder: roomStatus?.label ?? (isGroupMode ? nil : composerGoalStore.goal(for: bridge.currentSourceChatId)),
             onSubmit: handleSubmit,
             onTypingChange: { bridge.setComposerTyping(active: $0) },
             onSubmitNote: BundledAgentRuntime.isEnabled || isGroupMode ? nil : handleNoteSubmit,
             conversationMode: isGroupMode ? "group" : "agent",
+            conversationModeControl: inlineConversationModeControl,
+            showsAgentStatusInGroup: roomStatus != nil,
             replyTarget: bridge.replyTarget(for: bridge.currentSourceChatId),
             onCancelReply: {
                 guard let chatId = bridge.currentSourceChatId else { return }
@@ -1211,8 +1646,8 @@ private struct ChatComposer: View {
             composerActions: isGroupMode ? [] : composerActionStore.actions(for: bridge.currentSourceChatId),
             composerActionPending: composerActionPending,
             onComposerAction: handleComposerAction,
-            onPause: { Task { await bridge.interruptAgent() } },
-            onStop: { Task { await bridge.stopAgent() } },
+            onPause: { if roomStatus != nil { controlRoom(.pause) } else { Task { await bridge.interruptAgent() } } },
+            onStop: { if roomStatus != nil { controlRoom(.stop) } else { Task { await bridge.stopAgent() } } },
             onNewChat: handleNewChat,
             onQuickCommands: bridge.chatInputShowQuickCommands ? onQuickCommands : nil,
             onAddArtefact: BundledAgentRuntime.isEnabled ? nil : {
@@ -1262,8 +1697,16 @@ private struct ChatComposer: View {
                 return dicts.compactMap { dict in
                     guard let name = dict["name"] as? String,
                           let token = dict["token"] as? String else { return nil }
-                    return ChatSuggestion(id: token, name: name, description: dict["description"] as? String, token: token,
-                                          icon: bridge.chatSuggestionIcon(dict))
+                    return ChatSuggestion(
+                        id: token,
+                        name: name,
+                        description: dict["description"] as? String,
+                        token: token,
+                        icon: bridge.chatSuggestionIcon(dict),
+                        chatId: dict["chatId"] as? String,
+                        sessionId: dict["sessionId"] as? String,
+                        machineId: dict["machineId"] as? String
+                    )
                 }
             },
             onQueryBranches: { query in
@@ -1286,8 +1729,10 @@ private struct ChatComposer: View {
             contextStore: bridge.composerContexts,
             contextSessionID: bridge.currentSourceChatId,
             contextOptions: contextOptions
-        )
-        .onAppear { speechProvider = makeSpeechProvider() }
+        ) }
+        .onAppear {
+            if speechProvider == nil || !NativeChatPerformance.isEnabled(.composerSpeechKept) { speechProvider = makeSpeechProvider() }
+        }
         .onReceive(NotificationCenter.default.publisher(for: DeviceSpeechCredentials.changed)) { _ in refreshSpeechProvider() }
         .onChange(of: dictationProviderPreference) { _ in refreshSpeechProvider() }
     }
@@ -1346,7 +1791,12 @@ private struct ChatComposer: View {
         let modality = messageHistory.composerModality
         let addressed = addressedParticipants
         let hasContent = !message.isEmpty || !images.isEmpty || !bridge.composerContexts.attachments(for: chatID).isEmpty
-        if bridge.isAgentPaused && !isGroupMode && !hasContent {
+        // Play in a room carries on its paused agent, as Play does in a chat.
+        if let room = roomStatus, room.isPaused, !hasContent {
+            controlRoom(.resume)
+            return
+        }
+        if bridge.isAgentPaused && !bridge.isAwaitingQuestion && !isGroupMode && !hasContent {
             Task { await bridge.resumeAgent() }
             return
         }
@@ -1483,4 +1933,18 @@ private struct ComposerClearanceObserver: ViewModifier {
             .onReceive(clearancePublisher, perform: onClearance)
             .onReceive(collapsedPublisher, perform: onCollapsed)
     }
+}
+
+/// Geometry a hidden chat received and has not yet drawn (`hiddenChatHoldsGeometry`). A class,
+/// so holding a value changes no state and runs no body.
+@MainActor
+final class HiddenChatGeometry {
+    #if os(iOS)
+    var topChrome: WindowTopChromeClearance?
+    #endif
+    var navigationInset: CGFloat?
+    var restingLift: CGFloat?
+    var restingDrop: CGFloat?
+    /// The window is changing size (`turnSettlesChatChromeOnce`).
+    var turning = false
 }

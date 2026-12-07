@@ -200,7 +200,7 @@ struct CmsFormPresentationPicker: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 6) {
-            Picker(label, selection: Binding(
+            RipulPicker(label, selection: Binding(
                 get: { CmsMasthead.ViewerChoice(stored: stored) },
                 set: { stored = $0.rawValue }
             )) {
@@ -239,7 +239,7 @@ public struct CmsFormPresentationSetting: View {
     }
 
     public var body: some View {
-        Picker(selection: Binding(
+        RipulPicker(selection: Binding(
             get: { CmsMasthead.ViewerChoice(stored: stored) },
             set: { stored = $0.rawValue }
         )) {

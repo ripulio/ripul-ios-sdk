@@ -330,12 +330,12 @@ final class LayerMotionTracer {
         }
     }
 
-    private struct Hitch {
+    private struct Hitch: Sendable {
         let atMs: Int
         let gapMs: Double
         let wakeMs: Double
         let phase: String
-        let marks: [String]
+        let marks: [ChatSlideProbeStacks.Mark]
 
         func dictionary() -> [String: Any] {
             var out: [String: Any] = [
@@ -344,7 +344,9 @@ final class LayerMotionTracer {
                 "wakeMs": (wakeMs * 10).rounded() / 10,
                 "phase": phase,
             ]
-            if !marks.isEmpty { out["marks"] = marks }
+            if !marks.isEmpty {
+                out["marks"] = marks.map(ChatSlideProbeStacks.resolve)
+            }
             return out
         }
     }
@@ -369,7 +371,7 @@ final class LayerMotionTracer {
     private var touchInFlight = false
 
     private var tracked: [ObjectIdentifier: TrackedView] = [:]
-    private var marks: [(at: CFTimeInterval, label: String)] = []
+    private var marks: [ChatSlideProbeStacks.Mark] = []
     private var hitches: [Hitch] = []
     private var completion: (([String: Any]) -> Void)?
 
@@ -410,8 +412,8 @@ final class LayerMotionTracer {
 
         // Hook `ChatSlideProbe` so SwiftUI `_printChanges()` bodies and watched
         // `ObservableObject` setters feed into our mark stream during the trace.
-        ChatSlideProbe.shared.externalMarkSink = { [weak self] time, label in
-            self?.marks.append((time, label))
+        ChatSlideProbe.shared.externalMarkSink = { [weak self] mark in
+            self?.marks.append(mark)
         }
 
         // Measure main-thread runloop wakes so even a first-frame stall (before
@@ -439,13 +441,13 @@ final class LayerMotionTracer {
                 guard let self, self.link != nil else { return }
                 let startMs = Int(((CACurrentMediaTime() - self.startedAt) * 1000).rounded())
                 self.touchStartedMs = startMs
-                self.marks.append((CACurrentMediaTime(), "touch.start"))
+                self.marks.append(ChatSlideProbeStacks.Mark(at: CACurrentMediaTime(), label: "touch.start"))
                 let out = (try? await TouchTool().execute(args: touchArgs)) as? [String: Any]
                 let endMs = Int(((CACurrentMediaTime() - self.startedAt) * 1000).rounded())
                 self.touchEndedMs = endMs
                 self.touchResult = out
                 self.touchInFlight = false
-                self.marks.append((CACurrentMediaTime(), "touch.end"))
+                self.marks.append(ChatSlideProbeStacks.Mark(at: CACurrentMediaTime(), label: "touch.end"))
             }
         }
 
@@ -496,7 +498,6 @@ final class LayerMotionTracer {
             let atMs = Int(((lastFrameAt - startedAt) * 1000).rounded())
             let nearby = marks
                 .filter { $0.at >= lastFrameAt - expected && $0.at <= now + 0.002 }
-                .map(\.label)
             let phase: String
             if let touchStartedMs {
                 if let touchEndedMs, atMs >= touchEndedMs {
@@ -669,6 +670,7 @@ final class LayerMotionTracer {
             return dict
         }
 
+        let capturedHitches = hitches
         var report: [String: Any] = [
             "success": true,
             "action": "trace",
@@ -678,7 +680,6 @@ final class LayerMotionTracer {
             "wakesPerSecond": (Double(wakes) / elapsed * 10).rounded() / 10,
             "awakePercent": (totalAwake / elapsed * 1000).rounded() / 10,
             "movingViewsCount": analyzed.count,
-            "hitches": hitches.map { $0.dictionary() },
             "views": viewReports,
         ]
         if let globalStartMs, let globalEndMs {
@@ -702,8 +703,17 @@ final class LayerMotionTracer {
             report["touch"] = touchSummary
         }
 
-        completion?(report)
+        let callback = completion
         completion = nil
+        nonisolated(unsafe) let baseReport = report
+        ChatSlideProbeStacks.symbolicationQueue.async {
+            let resolvedHitches = capturedHitches.map { $0.dictionary() }
+            nonisolated(unsafe) var finalReport = baseReport
+            finalReport["hitches"] = resolvedHitches
+            DispatchQueue.main.async {
+                callback?(finalReport)
+            }
+        }
     }
 
     private static func shortTypeName(_ view: UIView) -> String {

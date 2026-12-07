@@ -110,7 +110,7 @@ struct CmsSidebarNavBlockView: View {
         var rows: [FlatRow] = []
         flatten(items, depth: 0, into: &rows)
         return ScrollView {
-            VStack(spacing: 4) {
+            LazyVStack(spacing: 4) {
                 workspaceCard
                 ForEach(rows) { row in
                     if row.item.divider {
@@ -126,6 +126,7 @@ struct CmsSidebarNavBlockView: View {
             .padding(.horizontal, 10)
             .padding(.vertical, 12)
         }
+        .ripulHideScrollEdgeEffects()
         .onAppear { seedExpansion() }
     }
 
@@ -484,7 +485,7 @@ struct CmsTopNavBlockView: View {
                 ForEach(items.filter { $0.align == "end" }) { barItem($0) }
                 if logoAlign == "end" { logoMark }
             } else if collapsed {
-                Menu { MenuIcons {
+                RipulMenu { MenuIcons {
                     menuEntries(items)
                 }} label: {
                     Image(systemName: "line.3.horizontal")
@@ -564,7 +565,7 @@ struct CmsTopNavBlockView: View {
         } else if item.iconOnly, let symbol = CmsNavIcon.symbol(for: item.icon) {
             iconOnlyEntry(item, symbol: symbol)
         } else if !item.children.isEmpty {
-            Menu { MenuIcons {
+            RipulMenu { MenuIcons {
                 menuEntries(item.children)
             }} label: {
                 barLabel(item, chevron: true)
@@ -599,7 +600,7 @@ struct CmsTopNavBlockView: View {
             .accessibilityLabel(item.label)
             .cmsInspectorID("Cms.topNav.iconItem")
         if !item.children.isEmpty {
-            Menu { MenuIcons { menuEntries(item.children) }} label: { glyph }
+            RipulMenu { MenuIcons { menuEntries(item.children) }} label: { glyph }
         } else {
             Button { item.perform(runtime: runtime, openURL: openURL) } label: { glyph }
                 .buttonStyle(.plain)
@@ -658,7 +659,7 @@ struct CmsTopNavBlockView: View {
                         menuEntries(item.children)
                     }
                 } else if !item.children.isEmpty {
-                    Menu(item.label) { MenuIcons {
+                    RipulMenu(item.label) { MenuIcons {
                         menuEntries(item.children)
                     }}
                 } else {

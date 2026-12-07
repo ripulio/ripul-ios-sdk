@@ -17,7 +17,7 @@ final class WaitingOnYouTests: XCTestCase {
       "options":[{"label":"Allow once"},{"label":"Don't allow"}]},
      {"chatId":"cli_release","questionId":"cli_ask_user_t_0","title":"Release","question":"Which checks?","blocking":1,"createdAt":2,
       "expiresAt":null,"kind":"question","threadId":"cli-question-t-0","actionId":"cli-action-t-0","machineId":"studio",
-      "multiSelect":true,"options":[{"label":"Unit tests"},{"label":"Phone/install","value":"phone"}]},
+      "multiSelect":true,"recipients":["Peter Maude","George Fairhall"],"options":[{"label":"Unit tests"},{"label":"Phone/install","value":"phone"}]},
      {"chatId":"cli_site","questionId":"ask_colour","title":"Site","question":"Which colour?","blocking":1,"createdAt":3,
       "expiresAt":null,"kind":"question","threadId":"t","actionId":"a","machineId":"studio","allowsText":true,
       "options":[{"label":"Navy","value":"navy-1"},{"label":"Teal"}]},
@@ -39,12 +39,25 @@ final class WaitingOnYouTests: XCTestCase {
         let byId = Dictionary(uniqueKeysWithValues: try items().map { ($0.questionId, $0) })
         XCTAssertTrue(byId["owner_browser_access_1"]!.isAnswerableHere)
         XCTAssertTrue(byId["cli_ask_user_t_0"]!.isAnswerableHere)
+        XCTAssertEqual(byId["cli_ask_user_t_0"]!.recipients, ["Peter Maude", "George Fairhall"])
         XCTAssertTrue(byId["ask_colour"]!.isAnswerableHere)
         XCTAssertTrue(byId["ask_date"]!.isAnswerableHere, "A date alone is enough")
         XCTAssertFalse(byId["ask_table"]!.isAnswerableHere, "Only its words came: it is answered in its chat")
         XCTAssertFalse(byId["msg_1"]!.isAnswerableHere, "A mention is read, not answered")
         XCTAssertTrue(byId["tcc_1"]!.isMacDialog)
         XCTAssertFalse(byId["tcc_1"]!.isAnswerableHere, "macOS's own question is pressed on the Mac's screen")
+        // A signed-out Mac host card (`mac-signin:<machineId>`) has its own one-tap Sign In button.
+        let macSignIn = PendingAgentQuestion(
+            chatId: "mac-signin:machine-studio", questionId: "ripul-signin-1", title: "Studio",
+            question: "Studio is signed out of Ripul.", blocking: 1, createdAt: 7, expiresAt: nil
+        )
+        XCTAssertTrue(macSignIn.isMacSignIn)
+        XCTAssertEqual(macSignIn.macSignInMachineId, "machine-studio")
+        XCTAssertFalse(macSignIn.isAnswerableHere)
+        XCTAssertFalse(macSignIn.agentMovedOn())
+        var arrivals = QuestionArrivals()
+        _ = arrivals.take([], isViewing: { _ in false })
+        XCTAssertNil(arrivals.take([macSignIn], isViewing: { _ in false }), "mac-signin uses broughtForward, not QuestionArrivals")
         // A question with a form but no ids to route the answer is answered in its chat.
         var stray = byId["ask_colour"]!
         stray.threadId = nil
@@ -85,9 +98,14 @@ final class WaitingOnYouTests: XCTestCase {
             item.kind = byId[id]!.kind
             return item
         }
-        // Claude hands its call back after about four minutes; the card stays open for a late answer.
+        // CLI question calls hand back after a few minutes; the card stays open for a late answer.
         XCTAssertFalse(asked("cli_ask_user_t_0", minutesAgo: 1).agentMovedOn(now: now))
         XCTAssertTrue(asked("cli_ask_user_t_0", minutesAgo: 10).agentMovedOn(now: now))
+        let mcpInteraction = PendingAgentQuestion(
+            chatId: "cli_release", questionId: "cli_interaction_1_question_0", title: "Release", question: "Which spot?",
+            blocking: 1, createdAt: now.timeIntervalSince1970 * 1000 - 10 * 60_000, expiresAt: nil
+        )
+        XCTAssertTrue(mcpInteraction.agentMovedOn(now: now))
         XCTAssertTrue(asked("owner_browser_access_1", minutesAgo: 10).agentMovedOn(now: now))
         // A question the agent never stopped for; one an agent in a page still waits on; a person's mention.
         XCTAssertTrue(asked("ask_colour", minutesAgo: 1, blocking: 0).agentMovedOn(now: now))
@@ -131,6 +149,25 @@ final class WaitingOnYouTests: XCTestCase {
         centre.clearButton()
         XCTAssertFalse(centre.offersButton, "Nothing waiting, signing out or disabling the setting removes the button")
         XCTAssertFalse(centre.isPresented, "Removing the button never opens a card")
+    }
+
+    /// Peter, 23 November 2026: a question asked in the chat on screen waited on him, never came forward, and so the
+    /// button never showed. The button now stands for whatever waits, wherever it was asked.
+    func testTheButtonShowsWhateverWaitsEvenAQuestionInTheChatOnScreen() {
+        XCTAssertTrue(WaitingOnYouRules.showsButton(enabled: true, waiting: 1, presented: false))
+        XCTAssertFalse(WaitingOnYouRules.showsButton(enabled: true, waiting: 0, presented: false), "nothing waits: no button")
+        XCTAssertFalse(WaitingOnYouRules.showsButton(enabled: true, waiting: 2, presented: true), "the cards are up")
+        XCTAssertFalse(WaitingOnYouRules.showsButton(enabled: false, waiting: 2, presented: false), "the setting is off")
+        // Offering it chooses no card, and keeps the card an earlier arrival chose.
+        let centre = WaitingOnYouCentre()
+        centre.offer(focusing: "newest", asButton: true)
+        centre.offerButton()
+        XCTAssertEqual(centre.focusId, "newest")
+        XCTAssertEqual(centre.openings, 0, "offering the button never opens the cards")
+        let quiet = WaitingOnYouCentre()
+        quiet.offerButton()
+        XCTAssertTrue(quiet.offersButton)
+        XCTAssertNil(quiet.focusId)
     }
 
     func testFullCardPreferenceAndExplicitNotificationTapsStillOpenImmediately() {
@@ -199,6 +236,62 @@ final class WaitingOnYouTests: XCTestCase {
         XCTAssertFalse(store.waiting.contains(macDialog))
     }
 
+    /// Peter, 23 November 2026: a question its agent withdrew "still needs to be surfaced to end users". The server lists
+    /// it under `withdrawn` with the agent's reason; it keeps the id it had while it waited, and stays gone once dismissed.
+    func testAWithdrawnQuestionIsShownWithItsReasonUntilDismissed() throws {
+        let store = PendingQuestionStore(defaults: UserDefaults(suiteName: "io.ripul.tests.waiting.\(UUID().uuidString)")!)
+        let listed = try JSONDecoder().decode([WithdrawnAgentQuestion].self, from: Data("""
+        [{"chatId":"cli_release","questionId":"cli_ask_user_t_0","title":"Release","question":"Which checks?",
+          "reason":"Settled under your rule: run them all","withdrawnAt":1700000000000,"project":"wac v3"},
+         {"chatId":"cli_site","questionId":"ask_colour","title":"Site","question":"Which colour?","reason":null,"withdrawnAt":1700000001000}]
+        """.utf8))
+        let waiting = try items().first { $0.questionId == "cli_ask_user_t_0" }!
+        XCTAssertEqual(listed[0].id, waiting.id, "the card on screen turns into the withdrawn one in place")
+        XCTAssertEqual(listed[0].reason, "Settled under your rule: run them all")
+        XCTAssertEqual(listed[0].project, "wac v3")
+        XCTAssertNil(listed[1].reason)
+        store.receiveWithdrawn(listed)
+        XCTAssertEqual(store.withdrawn.map(\.questionId), ["cli_ask_user_t_0", "ask_colour"])
+        XCTAssertEqual(store.waitingCount, 0, "a withdrawn question is never counted as waiting")
+        store.dismissWithdrawn(listed[0])
+        XCTAssertEqual(store.withdrawn.map(\.questionId), ["ask_colour"])
+        // Listed again before the server has the dismissal: it stays gone here.
+        store.receiveWithdrawn(listed)
+        XCTAssertEqual(store.withdrawn.map(\.questionId), ["ask_colour"])
+        // Once the server no longer lists it, nothing is held for it.
+        store.receiveWithdrawn([listed[1]])
+        store.receiveWithdrawn(listed)
+        XCTAssertEqual(store.withdrawn.map(\.questionId), ["cli_ask_user_t_0", "ask_colour"])
+    }
+
+    /// A reply from a server older than 23 November 2026 has no `withdrawn`, and still decodes.
+    func testAReplyWithoutWithdrawnStillDecodes() throws {
+        struct Reply: Decodable { let questions: [PendingAgentQuestion]; let withdrawn: [WithdrawnAgentQuestion]? }
+        let reply = try JSONDecoder().decode(Reply.self, from: Data(#"{"questions":[]}"#.utf8))
+        XCTAssertNil(reply.withdrawn)
+    }
+
+    /// Peter, 24 November 2026: "answering a question in the ux needs to be tow steps (even for a multi choice)", and
+    /// D10 in Projects: a card its agent marked as a decision says so.
+    func testAQuestionIsConfirmedBeforeItIsSentAndADecisionSaysWhereItIsKept() throws {
+        let byId = Dictionary(uniqueKeysWithValues: try items().map { ($0.questionId, $0) })
+        XCTAssertTrue(byId["ask_colour"]!.confirmsAnswer)
+        XCTAssertTrue(byId["cli_ask_user_t_0"]!.confirmsAnswer, "Several choices too")
+        XCTAssertFalse(byId["owner_browser_access_1"]!.confirmsAnswer, "A permission request stays one tap")
+        XCTAssertNil(byId["ask_colour"]!.decision)
+        let marked = try JSONDecoder().decode(PendingAgentQuestion.self, from: Data("""
+        {"chatId":"cli_release","questionId":"cli_ask_user_d_0","title":"Release","question":"Ship the fix in 3.1?","blocking":1,
+         "createdAt":7,"expiresAt":null,"kind":"question","threadId":"t3","actionId":"a3","project":"wac 3.1",
+         "decision":{"level":"release","title":"Pay-in-advance fix in 3.1","context":"Whether it waits for 3.2."},
+         "options":[{"label":"In 3.1"},{"label":"Wait for 3.2"}]}
+        """.utf8))
+        XCTAssertEqual(marked.decision?.levelName, "Release call")
+        XCTAssertEqual(marked.decision?.keptNote(project: marked.project), "Kept as a release call in wac 3.1: Pay-in-advance fix in 3.1")
+        XCTAssertEqual(PendingQuestionDecision(level: "strategic").keptNote(project: nil),
+                       "Kept as a strategic decision in the project's decision log.")
+        XCTAssertEqual(PendingQuestionDecision(level: "working", title: "Cache layout").levelName, "Working ruling")
+    }
+
     func testAPushKeepsHowTheListSaidToAnswer() throws {
         let store = PendingQuestionStore(defaults: UserDefaults(suiteName: "io.ripul.tests.waiting.\(UUID().uuidString)")!)
         store.configure(accountId: "owner", tokenProvider: { nil })
@@ -212,5 +305,18 @@ final class WaitingOnYouTests: XCTestCase {
         XCTAssertEqual(pushed.multiSelect, true)
         XCTAssertEqual(pushed.options?.last?.answer, "phone")
         XCTAssertTrue(pushed.isAnswerableHere)
+        // A decision's mark and project are not lost to a push either.
+        var marked = try items().first { $0.questionId == "ask_colour" }!
+        marked.decision = PendingQuestionDecision(level: "release", title: "Header colour")
+        marked.project = "Website"
+        store.replace(try items().filter { $0.questionId != "ask_colour" } + [marked])
+        XCTAssertTrue(store.receivePush([
+            "userId": "owner", "type": "agentQuestion", "chatId": "cli_site", "questionId": "ask_colour",
+            "title": "Site", "createdAt": 3.0, "expiresAt": Date().timeIntervalSince1970 * 1000 + 60_000,
+            "aps": ["alert": ["title": "Site · Waiting for your answer", "body": "Which colour?"]],
+        ]))
+        let repushed = store.waiting.first { $0.questionId == "ask_colour" }!
+        XCTAssertEqual(repushed.decision?.title, "Header colour")
+        XCTAssertEqual(repushed.project, "Website")
     }
 }

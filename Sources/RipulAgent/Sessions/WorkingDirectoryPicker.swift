@@ -111,9 +111,6 @@ public struct WorkingDirectoryPicker: View {
                     }.ripulThemedListRows()
                 }
             }.ripulThemedList()
-            #if os(iOS)
-            .listStyle(.insetGrouped)
-            #endif
             .navigationTitle(title)
             #if os(iOS)
             .navigationBarTitleDisplayMode(.inline)

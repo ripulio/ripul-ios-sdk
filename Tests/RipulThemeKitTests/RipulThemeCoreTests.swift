@@ -377,4 +377,32 @@ final class RipulHostRoleTests: XCTestCase {
         XCTAssertNotEqual(RipulThemeRedirect.color(named: "TestRedirectNavy", bundle: nil), Color("TestRedirectNavy"))
         XCTAssertEqual(RipulThemeRedirect.color(named: "TestRedirectNavy", bundle: nil), Color.ripul(RipulColorRole(asset: "TestRedirectNavy"))) // theme-mapping: a test of the accessor itself
     }
+
+    #if os(iOS)
+    @MainActor
+    func testRestyleSystemTextWalksTabBarsAndTextViewsWithinTargetRootUnderFontTheme() throws {
+        try RipulTheme.adopt(documentData: Data(##"{"typography":{"families":{"text":"Georgia"}},"roles":{"ripul.text":"#23253a"}}"##.utf8))
+        let islandRoot = UIView()
+        let tabBar = UITabBar()
+        let item = UITabBarItem(title: "Agents", image: nil, tag: 0)
+        tabBar.items = [item]
+        let textViewContainer = UITextView()
+        let nestedBar = UINavigationBar()
+        textViewContainer.addSubview(nestedBar)
+        islandRoot.addSubview(tabBar)
+        islandRoot.addSubview(textViewContainer)
+
+        let untouchedSibling = UIView()
+        let siblingBar = UINavigationBar()
+        untouchedSibling.addSubview(siblingBar)
+
+        RipulTheme.restyleSystemText(in: islandRoot)
+
+        let tabFont = item.titleTextAttributes(for: .normal)?[.font] as? UIFont
+        XCTAssertTrue(tabFont?.familyName.contains("Georgia") == true, "Expected Georgia on tab item, got \(String(describing: tabFont?.familyName))")
+        let navFont = nestedBar.titleTextAttributes?[.font] as? UIFont
+        XCTAssertTrue(navFont?.familyName.contains("Georgia") == true, "Subtrees under UITextView must still be walked")
+        XCTAssertNil(siblingBar.titleTextAttributes?[.font], "Sibling roots outside the island must not be walked")
+    }
+    #endif
 }

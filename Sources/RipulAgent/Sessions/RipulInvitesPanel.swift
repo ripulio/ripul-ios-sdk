@@ -39,7 +39,7 @@ struct RipulInvitesPanel: View {
         // The twin rendered the panel only when invites exist — keep that.
         if includesChatInvites && !inviteManager.invites.isEmpty {
             content
-                .confirmationDialog("Leave this chat?", isPresented: Binding(get: { leavingInvite != nil }, set: { if !$0 { leavingInvite = nil } })) {
+                .ripulConfirmationDialog("Leave this chat?", isPresented: Binding(get: { leavingInvite != nil }, set: { if !$0 { leavingInvite = nil } })) {
                     Button("Leave chat", role: .destructive) {
                         guard let invite = leavingInvite else { return }
                         Task {
@@ -201,8 +201,7 @@ struct RipulInvitesPanel: View {
                         .listRowInsets(EdgeInsets(top: 4, leading: 16, bottom: 4, trailing: 16))
                     }
                 }
-                .listStyle(.plain)
-                .scrollContentBackground(.hidden)
+                .ripulThemedList(.customChrome)
                 // A row's height each, up to five rows, then it scrolls. This was
                 // `minHeight: rows * 48, maxHeight: 240`: past five invites the
                 // minimum beat the maximum, the panel grew a row per invite and
@@ -251,7 +250,7 @@ struct RipulInvitesPanel: View {
         .animation(.easeInOut(duration: 0.25), value: selectedInviteTokens.count)
         .animation(.easeInOut(duration: 0.2), value: joiningToken)
         .animation(.easeInOut(duration: 0.2), value: joinError)
-        .confirmationDialog(
+        .ripulConfirmationDialog(
             "Remove \(selectedInviteTokens.count) invite\(selectedInviteTokens.count == 1 ? "" : "s")?",
             isPresented: $showBatchDismissInvitesConfirm,
             titleVisibility: .visible

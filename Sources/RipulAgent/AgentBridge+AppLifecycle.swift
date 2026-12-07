@@ -144,6 +144,19 @@ extension AgentBridge {
                 // change that leaves us with a usable ('satisfied') network.
                 guard let previous, previous != fingerprint, satisfied else { return }
                 AgentBridge.debugLog("[AgentBridge] network path changed (\(previous) -> \(fingerprint)) — forcing comms recovery")
+                if previous.hasPrefix("unsatisfied"),
+                   !self.isConnected,
+                   let loadError = self.loadError,
+                   loadError != self.startupTimeoutError,
+                   self.attachedWebView?.isLoading != true {
+                    let msg = "[STARTUP_LOAD] network returned after load failure (\(loadError)) — retrying"
+                    self.handleConsoleLog("LOG: " + msg)
+                    PerfJournal.append(msg)
+                    self.recoveryReload(label: "network returned after startup failure") { [weak self] in
+                        self?.reload()
+                    }
+                    return
+                }
                 self.notifyNetworkPathChanged()
             }
         }

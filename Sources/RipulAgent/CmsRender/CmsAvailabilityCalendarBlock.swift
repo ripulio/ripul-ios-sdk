@@ -118,7 +118,7 @@ struct CmsAvailabilityCalendarBlockView: View {
     private func month(_ props: CmsAvailability.Props, colours: [Color]) -> some View {
         let days = monthDays(first)
         return VStack(spacing: 8) {
-            Menu {
+            RipulMenu {
                 ForEach(0..<12, id: \.self) { i in
                     let m = Calendar.current.date(byAdding: .month, value: i, to: thisMonth) ?? thisMonth
                     Button {

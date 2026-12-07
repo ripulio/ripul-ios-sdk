@@ -18,6 +18,35 @@ public struct NativeChatAgentSender: Equatable {
         let localId = id.split(separator: "/").last.map(String.init) ?? id
         iconKeys = [id, localId, UnifiedSession.cliUuid(for: localId)]
     }
+    var accentColor: Color {
+        ModelIdentity.resolve(modelId: model ?? runtime)?.color ?? Color.ripul(.accent)
+    }
+}
+
+/// Shared icon glyph for an incoming agent/chat sender — used at 20pt in
+/// `NativeChatAgentAvatar` and compactly in room top-edge sender tabs.
+@available(iOS 16.0, macOS 14.0, *)
+struct NativeChatAgentIcon: View {
+    let sender: NativeChatAgentSender
+    let sessionList: SessionListStore?
+    var size: CGFloat = 20
+
+    var body: some View {
+        let identity = ModelIdentity.resolve(modelId: sender.model ?? sender.runtime)
+        Group {
+            if let icon = sessionList?.customIcon(anyOf: sender.iconKeys) {
+                Image(systemName: icon)
+                    .font(.ripulIcon(size: size))
+            } else if let identity {
+                Text(identity.glyph)
+                    .font(.ripul(size: size))
+            } else {
+                Image(systemName: "cpu")
+                    .font(.ripulIcon(size: size))
+            }
+        }
+        .foregroundStyle(identity?.color ?? Color.ripul(.accent))
+    }
 }
 
 @available(iOS 16.0, macOS 14.0, *)
@@ -26,21 +55,8 @@ struct NativeChatAgentAvatar: View {
     let sessionList: SessionListStore?
 
     var body: some View {
-        let identity = ModelIdentity.resolve(modelId: sender.model ?? sender.runtime)
-        Group {
-            if let icon = sessionList?.customIcon(anyOf: sender.iconKeys) {
-                Image(systemName: icon)
-                    .font(.ripulIcon(size: 20))
-            } else if let identity {
-                Text(identity.glyph)
-                    .font(.ripul(size: 20))
-            } else {
-                Image(systemName: "cpu")
-                    .font(.ripulIcon(size: 20))
-            }
-        }
-        .foregroundStyle(identity?.color ?? Color.ripul(.accent))
-        .frame(width: 30, height: 30)
-        .accessibilityIdentifier("NativeChat.agentAvatar.\(sender.agentId)")
+        NativeChatAgentIcon(sender: sender, sessionList: sessionList, size: 20)
+            .frame(width: 30, height: 30)
+            .accessibilityIdentifier("NativeChat.agentAvatar.\(sender.agentId)")
     }
 }

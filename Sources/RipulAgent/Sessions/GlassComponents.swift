@@ -49,6 +49,7 @@ public struct GlassSectionPanel<Content: View, Trailing: View, TitleAccessory: V
     /// closing it leaves a header and an empty screen. Such a panel keeps the
     /// glass and loses the chevron and the tap.
     var collapsible: Bool = true
+    var followsContainerTopCorners: Bool = false
     var followsContainerBottomCorners: Bool = false
 
     public init(
@@ -56,6 +57,7 @@ public struct GlassSectionPanel<Content: View, Trailing: View, TitleAccessory: V
         subtitle: String? = nil,
         isExpanded: Binding<Bool>,
         collapsible: Bool = true,
+        followsContainerTopCorners: Bool = false,
         followsContainerBottomCorners: Bool = false,
         @ViewBuilder titleAccessory: () -> TitleAccessory = { EmptyView() },
         @ViewBuilder compactSubtitle: () -> CompactSubtitle = { EmptyView() },
@@ -67,6 +69,7 @@ public struct GlassSectionPanel<Content: View, Trailing: View, TitleAccessory: V
         self.subtitle = subtitle
         self._isExpanded = isExpanded
         self.collapsible = collapsible
+        self.followsContainerTopCorners = followsContainerTopCorners
         self.followsContainerBottomCorners = followsContainerBottomCorners
         self.titleAccessory = titleAccessory()
         self.compactSubtitle = compactSubtitle()
@@ -97,7 +100,10 @@ public struct GlassSectionPanel<Content: View, Trailing: View, TitleAccessory: V
                 .padding(.bottom, 8)
             }
         }
-        .modifier(GlassPanelBackground(followsContainerBottomCorners: followsContainerBottomCorners))
+        .modifier(GlassPanelBackground(
+            followsContainerTopCorners: followsContainerTopCorners,
+            followsContainerBottomCorners: followsContainerBottomCorners
+        ))
     }
 
     private var showsCollapsedAccessory: Bool { !isExpanded && collapsible }
@@ -123,31 +129,39 @@ public struct GlassSectionPanel<Content: View, Trailing: View, TitleAccessory: V
                 .textCase(.uppercase)
                 .lineLimit(1)
                 .fixedSize(horizontal: true, vertical: false)
-            titleAccessory
-            if showsCompactSubtitle, !isExpanded {
-                compactSubtitle
-            } else if let subtitle, !subtitle.isEmpty, !isExpanded {
-                let label = Text(subtitle)
-                    .font(.ripul(.caption)) // theme-mapping: unchanged, moved into header()
-                    .foregroundStyle(.ripul(.textTertiary)) // theme-mapping: unchanged, moved into header()
-                    .lineLimit(1)
-                    .truncationMode(.tail)
-                if CompactSubtitle.self != EmptyView.self {
-                    // Keep complete names while they fit; the next candidate
-                    // replaces them with icons instead of an ellipsis.
-                    label.fixedSize(horizontal: true, vertical: false)
-                } else if accessory != nil {
-                    // ViewThatFits measures this row at its ideal width, which
-                    // counts the subtitle at no more than the reserve, so a long
-                    // subtitle truncates beside the accessory instead of pushing
-                    // it onto its own row. Laid out, the frame is the text's own
-                    // width, or the room that is left.
-                    label.frame(minWidth: 0, idealWidth: Self.subtitleReserve, alignment: .leading)
-                } else {
-                    label
+            if TitleAccessory.self != EmptyView.self, subtitle == nil, !showsCompactSubtitle {
+                // Let the title accessory use the full strip between the title and trailing
+                // controls (e.g. Sessions' questions lozenge + quick-filter tag chips)
+                // without an extra Spacer gap stealing horizontal room.
+                titleAccessory
+                    .frame(maxWidth: .infinity, alignment: .leading)
+            } else {
+                titleAccessory
+                if showsCompactSubtitle, !isExpanded {
+                    compactSubtitle
+                } else if let subtitle, !subtitle.isEmpty, !isExpanded {
+                    let label = Text(subtitle)
+                        .font(.ripul(.caption)) // theme-mapping: unchanged, moved into header()
+                        .foregroundStyle(.ripul(.textTertiary)) // theme-mapping: unchanged, moved into header()
+                        .lineLimit(1)
+                        .truncationMode(.tail)
+                    if CompactSubtitle.self != EmptyView.self {
+                        // Keep complete names while they fit; the next candidate
+                        // replaces them with icons instead of an ellipsis.
+                        label.fixedSize(horizontal: true, vertical: false)
+                    } else if accessory != nil {
+                        // ViewThatFits measures this row at its ideal width, which
+                        // counts the subtitle at no more than the reserve, so a long
+                        // subtitle truncates beside the accessory instead of pushing
+                        // it onto its own row. Laid out, the frame is the text's own
+                        // width, or the room that is left.
+                        label.frame(minWidth: 0, idealWidth: Self.subtitleReserve, alignment: .leading)
+                    } else {
+                        label
+                    }
                 }
+                Spacer(minLength: 8)
             }
-            Spacer(minLength: 8)
             trailing
             if let accessory {
                 if compactActions {
@@ -179,6 +193,24 @@ public struct GlassSearchField: View {
     @Binding var text: String
     @FocusState private var isFocused: Bool
 
+    /// Trailing clear hit-zone width inside the search pill. Keeping the text
+    /// field clear of this strip lets a tap anywhere along the trailing edge of
+    /// the search bar clear the query without hitting `UITextField`, while
+    /// keeping the `xmark.circle.fill` icon visually inset 10pt from the edge.
+    #if os(iOS)
+    static let clearTapWidth: CGFloat = 44
+    /// Minimum vertical hit-target height for the clear button (Apple HIG 44pt),
+    /// centered over the 34pt pill so slightly high or low edge taps still clear.
+    static let clearTapMinHeight: CGFloat = 44
+    /// Trailing cushion past the pill's outer edge (safe against the 8pt gap to
+    /// adjacent filter/action controls).
+    static let clearTapTrailingOverflow: CGFloat = 4
+    #else
+    static let clearTapWidth: CGFloat = 36
+    static let clearTapMinHeight: CGFloat = 0
+    static let clearTapTrailingOverflow: CGFloat = 0
+    #endif
+
     public init(_ placeholder: String = "Search", text: Binding<String>) {
         self.placeholder = placeholder
         self._text = text
@@ -186,43 +218,49 @@ public struct GlassSearchField: View {
 
     public var body: some View {
         HStack(spacing: 8) {
-            HStack(spacing: 8) {
-                Image(systemName: "magnifyingglass")
-                    .font(.ripulIcon(.caption))
-                    .foregroundStyle(.ripul(.textSecondary))
-                TextField(placeholder, text: $text)
-                    .textFieldStyle(.plain)
-                    .font(.ripul(.subheadline))
-                    .autocorrectionDisabled()
-                    #if os(iOS)
-                    .textInputAutocapitalization(.never)
-                    #endif
-                    .focused($isFocused)
-                    .frame(minHeight: 22)
-            }
-            .frame(maxWidth: .infinity, minHeight: 22, alignment: .leading)
-            .contentShape(Rectangle())
-            .onTapGesture { isFocused = true }
-
+            Image(systemName: "magnifyingglass")
+                .font(.ripulIcon(.caption))
+                .foregroundStyle(.ripul(.textSecondary))
+            TextField(placeholder, text: $text)
+                .textFieldStyle(.plain)
+                .font(.ripul(.subheadline))
+                .autocorrectionDisabled()
+                #if os(iOS)
+                .textInputAutocapitalization(.never)
+                #endif
+                .focused($isFocused)
+                .frame(minHeight: 22)
+        }
+        // Hold the row at 22pt minimum so UIKitTextField attaching UIFieldEditor
+        // on first focus (which recalculates intrinsic height for the custom
+        // theme font from 22pt to 15-18pt) never shrinks the search pill vertically.
+        .frame(maxWidth: .infinity, minHeight: 22, alignment: .leading)
+        .padding(.leading, 10)
+        .padding(.trailing, text.isEmpty ? 10 : 0)
+        .padding(.vertical, 6)
+        .contentShape(Rectangle())
+        .onTapGesture { isFocused = true }
+        .padding(.trailing, text.isEmpty ? 0 : Self.clearTapWidth)
+        .background(.ultraThinMaterial, in: .rect(cornerRadius: 10))
+        .overlay(alignment: .trailing) {
             if !text.isEmpty {
                 Button { text = "" } label: {
                     Image(systemName: "xmark.circle.fill")
                         .font(.ripulIcon(.caption))
                         .foregroundStyle(.ripul(.textSecondary))
+                        .padding(.trailing, 10 + Self.clearTapTrailingOverflow)
+                        .frame(width: Self.clearTapWidth + Self.clearTapTrailingOverflow, alignment: .trailing)
+                        .frame(minHeight: Self.clearTapMinHeight, maxHeight: .infinity)
+                        .contentShape(Rectangle())
                 }
+                .accessibilityLabel("Clear search")
                 .uiKitIdentifier("GlassSearchField.clearButton")
                 .buttonStyle(.plain)
+                .padding(.trailing, -Self.clearTapTrailingOverflow)
             }
         }
-        // Hold the row at 22pt minimum so UIKitTextField attaching UIFieldEditor
-        // on first focus (which recalculates intrinsic height for the custom
-        // theme font from 22pt to 15-18pt) never shrinks the search pill vertically.
-        .frame(minHeight: 22)
-        .padding(.horizontal, 10)
-        .padding(.vertical, 6)
-        .background(.ultraThinMaterial, in: .rect(cornerRadius: 10))
         #if os(iOS)
-        .background(SearchFieldTapAwayInstaller(isFocused: $isFocused))
+        .background(SearchFieldTapAwayInstaller(isFocused: $isFocused, hasClearButton: !text.isEmpty))
         #endif
     }
 }
@@ -233,6 +271,7 @@ public struct GlassSearchField: View {
 /// lowers the keyboard without swallowing or delaying the touch.
 private struct SearchFieldTapAwayInstaller: UIViewRepresentable {
     @FocusState.Binding var isFocused: Bool
+    let hasClearButton: Bool
 
     func makeCoordinator() -> Coordinator { Coordinator() }
 
@@ -247,6 +286,7 @@ private struct SearchFieldTapAwayInstaller: UIViewRepresentable {
     func updateUIView(_ uiView: InstallerView, context: Context) {
         context.coordinator.installerView = uiView
         context.coordinator.isFocused = isFocused
+        context.coordinator.hasClearButton = hasClearButton
         let unfocus: () -> Void = { isFocused = false }
         context.coordinator.onDismiss = unfocus
     }
@@ -267,7 +307,32 @@ private struct SearchFieldTapAwayInstaller: UIViewRepresentable {
         weak var installerView: InstallerView?
         private weak var window: UIWindow?
         var isFocused: Bool = false
+        var hasClearButton: Bool = false
         var onDismiss: (() -> Void)?
+        /// The text field in this pill that UIKit says is editing, for when `isFocused`
+        /// lags behind it. Found by walking the window for the first responder instead,
+        /// every touch anywhere in the app searched about a thousand views first, in the
+        /// frame it landed in (a 32 ms frame mid-fling, iPhone 17 Pro Max, 14 November 2026).
+        private weak var editingField: UITextField?
+
+        override init() {
+            super.init()
+            NotificationCenter.default.addObserver(self, selector: #selector(editingBegan(_:)),
+                                                   name: UITextField.textDidBeginEditingNotification, object: nil)
+            NotificationCenter.default.addObserver(self, selector: #selector(editingEnded(_:)),
+                                                   name: UITextField.textDidEndEditingNotification, object: nil)
+        }
+
+        @objc private func editingBegan(_ note: Notification) {
+            guard let field = note.object as? UITextField, let installerView,
+                  field.window != nil, field.window === installerView.window else { return }
+            let center = field.convert(CGPoint(x: field.bounds.midX, y: field.bounds.midY), to: installerView)
+            if installerView.bounds.insetBy(dx: -8, dy: -8).contains(center) { editingField = field }
+        }
+
+        @objc private func editingEnded(_ note: Notification) {
+            if let field = note.object as? UITextField, field === editingField { editingField = nil }
+        }
 
         private lazy var recognizer: UITapGestureRecognizer = {
             let tap = UITapGestureRecognizer(target: self, action: #selector(tapped))
@@ -292,21 +357,7 @@ private struct SearchFieldTapAwayInstaller: UIViewRepresentable {
         }
 
         private func isOwnTextFieldEditing() -> Bool {
-            if isFocused { return true }
-            guard let installerView, let window = installerView.window,
-                  let responder = Self.findFirstResponder(in: window) as? UITextField else {
-                return false
-            }
-            let responderCenter = responder.convert( CGPoint(x: responder.bounds.midX, y: responder.bounds.midY), to: installerView)
-            return installerView.bounds.insetBy(dx: -8, dy: -8).contains(responderCenter)
-        }
-
-        private static func findFirstResponder(in view: UIView) -> UIView? {
-            if view.isFirstResponder { return view }
-            for subview in view.subviews {
-                if let found = findFirstResponder(in: subview) { return found }
-            }
-            return nil
+            isFocused || editingField?.isFirstResponder == true
         }
 
         func gestureRecognizer(_ gestureRecognizer: UIGestureRecognizer, shouldReceive touch: UITouch) -> Bool {
@@ -315,6 +366,21 @@ private struct SearchFieldTapAwayInstaller: UIViewRepresentable {
             // are for interacting with the search field, not leaving it.
             let point = touch.location(in: installerView)
             if installerView.bounds.contains(point) { return false }
+            if hasClearButton {
+                let extraY = max(0, (GlassSearchField.clearTapMinHeight - installerView.bounds.height) / 2)
+                let width = GlassSearchField.clearTapWidth + GlassSearchField.clearTapTrailingOverflow
+                let isRTL = installerView.effectiveUserInterfaceLayoutDirection == .rightToLeft
+                let minX = isRTL
+                    ? installerView.bounds.minX - GlassSearchField.clearTapTrailingOverflow
+                    : installerView.bounds.maxX - GlassSearchField.clearTapWidth
+                let clearHitRect = CGRect(
+                    x: minX,
+                    y: installerView.bounds.minY - extraY,
+                    width: width,
+                    height: installerView.bounds.height + extraY * 2
+                )
+                if clearHitRect.contains(point) { return false }
+            }
             // Taps into another text input let UIKit move first responder directly.
             var view = touch.view
             while let current = view {
@@ -349,13 +415,16 @@ public struct GlassSelectButton: View {
                     .font(.ripulIcon(.caption2, weight: .semibold))
                 Text(isSelecting ? "Cancel" : "Select").ripulText()
                     .font(.ripul(.caption, weight: .medium))
+                    .lineLimit(1)
             }
             .textCase(nil)
+            .fixedSize(horizontal: true, vertical: false)
             .padding(.horizontal, 8)
             .padding(.vertical, 4)
             .modifier(GlassCapsuleBackground())
         }
         .buttonStyle(.plain)
+        .fixedSize(horizontal: true, vertical: false)
     }
 }
 
@@ -379,6 +448,12 @@ public enum GlassPanelStyle: String, CaseIterable, Identifiable, Sendable {
     case solid
 
     public static let defaultsKey = "ripul.panelStyle"
+    /// A glass panel draws its glass around its content, as before 16 November 2026, instead
+    /// of as a layer behind it (`GlassPanelBackground.glass`). Off: behind is the default
+    /// (Peter, 16 November 2026). `ripul://perf?panelGlassBehind=off` sets it. A key of its
+    /// own, so a value stored under the first switch's key (`ripul.panelGlassBehind`, off by
+    /// default) does not hold a phone on the old drawing.
+    public static let glassAroundKey = "ripul.panelGlassAround"
 
     public var id: String { rawValue }
 
@@ -402,39 +477,51 @@ public enum GlassPanelStyle: String, CaseIterable, Identifiable, Sendable {
 }
 
 public struct GlassPanelBackground: ViewModifier {
+    var followsContainerTopCorners: Bool
     var followsContainerBottomCorners: Bool
-    @AppStorage(GlassPanelStyle.defaultsKey) private var chosen = GlassPanelStyle.automatic
+    @StoredDefault(GlassPanelStyle.defaultsKey) private var chosen = GlassPanelStyle.automatic
+    @StoredDefault(GlassPanelStyle.glassAroundKey) private var glassAround = false
+    @Environment(\.glassPanelMayDrawBehind) private var mayDrawBehind
+    /// Only where a panel asks for it (`glassPanelMayDrawBehind`): the session list. Every
+    /// other panel keeps its glass around its content. Behind, the drawer's machine panels
+    /// (clipped, then faded while offline) drew their names doubled and blurred under the
+    /// glass (the glass agent's sweep on the 15 Pro Max, 17 November 2026).
+    private var glassBehind: Bool { mayDrawBehind && !glassAround }
     @Environment(\.colorScheme) private var colorScheme
 
-    public init(followsContainerBottomCorners: Bool = false) {
+    public init(followsContainerTopCorners: Bool = false, followsContainerBottomCorners: Bool = false) {
+        self.followsContainerTopCorners = followsContainerTopCorners
         self.followsContainerBottomCorners = followsContainerBottomCorners
     }
     public func body(content: Content) -> some View {
         let style = chosen.resolved(dark: colorScheme == .dark)
         #if os(iOS)
         if #available(iOS 26.0, *) {
-            if followsContainerBottomCorners, SessionsPanelLayout.hasConcentricShapes {
-                // Only the screen-bottom panel follows the display. Its top
-                // stays rounded, and corners away from a display edge (split
-                // columns, sheets) retain a 16pt minimum instead of squaring off.
+            if (followsContainerTopCorners || followsContainerBottomCorners), SessionsPanelLayout.hasConcentricShapes {
+                // Only edge-touching panels follow the display. Corners away
+                // from a display edge (split columns, sheets, side rail) retain
+                // a 16pt minimum instead of squaring off.
                 // AnyView, so this body's type doesn't name ConcentricRectangle:
                 // SwiftUI resolves a body's whole type whichever branch runs,
                 // and on a 26.0 beta that type is missing (see hasConcentricShapes).
-                let shape = SessionsPanelLayout.shape
+                let shape = SessionsPanelLayout.shape(
+                    followsTopCorners: followsContainerTopCorners,
+                    followsBottomCorners: followsContainerBottomCorners
+                )
                 switch style {
                 case .glass, .automatic:
-                    AnyView(content.clipShape(shape).glassEffect(.clear, in: shape))
+                    AnyView(Self.glass(.clear, in: shape, around: content.clipShape(shape), behind: glassBehind))
                 case .tintedGlass:
-                    AnyView(content.clipShape(shape).glassEffect(.clear.tint(Self.tint), in: shape))
+                    AnyView(Self.glass(.clear.tint(Self.tint), in: shape, around: content.clipShape(shape), behind: glassBehind))
                 case .solid:
                     AnyView(content.clipShape(shape).background { shape.fill(Self.card) })
                 }
             } else {
                 switch style {
                 case .glass, .automatic:
-                    content.glassEffect(.clear, in: .rect(cornerRadius: 16))
+                    Self.glass(.clear, in: .rect(cornerRadius: 16), around: content, behind: glassBehind)
                 case .tintedGlass:
-                    content.glassEffect(.clear.tint(Self.tint), in: .rect(cornerRadius: 16))
+                    Self.glass(.clear.tint(Self.tint), in: .rect(cornerRadius: 16), around: content, behind: glassBehind)
                 case .solid:
                     content.background(Self.card, in: RoundedRectangle(cornerRadius: 16))
                 }
@@ -459,11 +546,11 @@ public struct GlassPanelBackground: ViewModifier {
             case .glass, .automatic:
                 content
                     .background(.clear)
-                    .glassEffect(.clear, in: .rect(cornerRadius: 16))
+                    .ripulGlassEffect(.clear, in: .rect(cornerRadius: 16), site: "panel")
             case .tintedGlass:
                 content
                     .background(.clear)
-                    .glassEffect(.clear.tint(Self.tint), in: .rect(cornerRadius: 16))
+                    .ripulGlassEffect(.clear.tint(Self.tint), in: .rect(cornerRadius: 16), site: "panel")
             case .solid:
                 content
                     .background(Self.card, in: RoundedRectangle(cornerRadius: 16))
@@ -485,6 +572,27 @@ public struct GlassPanelBackground: ViewModifier {
         #endif
     }
 
+    /// The panel's glass as a layer of its own behind its content, or, with
+    /// `GlassPanelStyle.glassAroundKey` on, around the content as it was drawn until
+    /// 16 November 2026. The session list scrolls inside this panel. Around, glass gave
+    /// every row's separator and icon badge a vibrant pass of its own each frame (83
+    /// offscreen passes on screen against 57), and on the 15 Pro Max a block of flicks had
+    /// 77 late frames on average against 40.5 behind (8 interleaved blocks). Behind, those
+    /// draw in plain colours, so the panel tells its content (`onGlassPanelBehind`), and the
+    /// badges and separators take the colours glass gave them (`rowBadgeBacking`,
+    /// `rowSeparator`).
+    @available(iOS 26.0, macOS 26.0, *)
+    @ViewBuilder
+    private static func glass<V: View, S: Shape>(_ glass: Glass, in shape: S, around content: V, behind: Bool) -> some View {
+        if behind {
+            content
+                .environment(\.onGlassPanelBehind, true)
+                .background { Color.clear.ripulGlassEffect(glass, in: shape, site: "panel") } // theme-mapping: a clear carrier for the panel's glass, drawing nothing of its own
+        } else {
+            content.ripulGlassEffect(glass, in: shape, site: "panel")
+        }
+    }
+
     /// The card a solid panel stands on, and the colour a tinted one carries.
     private static var card: Color { Color.ripul(.surface) } // theme-mapping: new with the panel styles; a glass panel draws no colour of its own
     private static var tint: Color { card.opacity(GlassPanelStyle.tintOpacity) }
@@ -495,7 +603,7 @@ public struct GlassCapsuleBackground: ViewModifier {
     public func body(content: Content) -> some View {
         #if os(iOS)
         if #available(iOS 26.0, *) {
-            content.glassEffect(.clear.interactive(), in: .capsule)
+            content.ripulGlassEffect(.clear.interactive(), in: .capsule, site: "panel")
         } else {
             content
                 .background(.ultraThinMaterial, in: Capsule())
@@ -504,7 +612,7 @@ public struct GlassCapsuleBackground: ViewModifier {
         if #available(macOS 26.0, *) {
             content
                 .background(.clear)
-                .glassEffect(.clear.interactive(), in: .capsule)
+                .ripulGlassEffect(.clear.interactive(), in: .capsule, site: "panel")
         } else {
             content
                 .background(.ultraThinMaterial, in: Capsule())
@@ -611,8 +719,7 @@ public struct GlassListSection<Data: RandomAccessCollection, ID: Hashable, RowCo
                 }
                 .onMove { offsets, destination in onMove?(offsets, destination) }
             }
-            .listStyle(.plain)
-            .scrollContentBackground(.hidden)
+            .ripulThemedList(.customChrome)
             .environment(\.defaultMinListRowHeight, 0)
 
             if needsScroll {
@@ -705,5 +812,61 @@ public enum FileTypeIcon {
 
     private static func pathExtension(_ path: String) -> String {
         URL(fileURLWithPath: path).pathExtension.lowercased()
+    }
+}
+
+// MARK: - Content on a panel whose glass is behind it
+
+private struct OnGlassPanelBehindKey: EnvironmentKey {
+    static let defaultValue = false
+}
+
+private struct GlassPanelMayDrawBehindKey: EnvironmentKey {
+    static let defaultValue = false
+}
+
+extension EnvironmentValues {
+    /// Glass panels in here may draw their glass behind their content
+    /// (`GlassPanelBackground`). Set only on the session list's panel, where it was measured
+    /// and checked; off everywhere else.
+    var glassPanelMayDrawBehind: Bool {
+        get { self[GlassPanelMayDrawBehindKey.self] }
+        set { self[GlassPanelMayDrawBehindKey.self] = newValue }
+    }
+
+    /// This view sits in a glass panel that draws its glass behind its content
+    /// (`GlassPanelBackground`), so a colour glass used to treat for it is drawn plain and
+    /// takes the colour glass gave it instead (`RipulColorRole.rowBadgeBacking`, `.rowSeparator`).
+    var onGlassPanelBehind: Bool {
+        get { self[OnGlassPanelBehindKey.self] }
+        set { self[OnGlassPanelBehindKey.self] = newValue }
+    }
+}
+
+extension RipulColorRole {
+    /// The small backing behind the glyph on a session row's icon (unread, pinned, waiting on
+    /// you) in a panel whose glass is behind it. Measured as glass drew `.background` there
+    /// until 16 November 2026: white in light, #3B3D4D in dark under the shipped theme.
+    static let rowBadgeBacking = RipulColorRole("rowBadgeBacking", default: "system:systemBackground", dark: "#3B3D4D",
+                                                label: "Row badge backing")
+    /// A list's row separators in a panel whose glass is behind it: the system separator in
+    /// light, as glass drew it, and in dark the lighter #40414F glass made of it over the
+    /// shipped theme's panel (measured on the 17 Pro Max; plain, the list drew #383943).
+    static let rowSeparator = RipulColorRole("rowSeparator", default: "system:separator", dark: "#40414F",
+                                             label: "Row separator")
+}
+
+/// The backing behind a row icon's badge: `.background`, as always, or in a panel whose glass
+/// is behind it, the colour glass gave that (`RipulColorRole.rowBadgeBacking`).
+struct RowBadgeBacking<S: Shape>: ViewModifier {
+    let shape: S
+    @Environment(\.onGlassPanelBehind) private var onGlassPanelBehind
+
+    func body(content: Content) -> some View {
+        if onGlassPanelBehind {
+            content.background(Color.ripul(.rowBadgeBacking), in: shape) // theme-mapping: the colour glass gave `.background` here, as a role of its own
+        } else {
+            content.background(.background, in: shape)
+        }
     }
 }

@@ -8,6 +8,11 @@ public protocol RipulSessionCache: AnyObject {
     func removeObject(forKey key: String)
 }
 
+/// The machine list's writer: `purge` drops a list it has not written yet.
+enum RemoteMachine {
+    static func discardUnwritten(cache: RipulSessionCache) {}
+}
+
 public final class MemoryCache: RipulSessionCache {
     public var values: [String: Any] = [:]
     public init() {}

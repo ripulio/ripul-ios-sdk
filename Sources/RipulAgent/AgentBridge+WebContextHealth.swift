@@ -309,13 +309,10 @@ extension AgentBridge {
             self.handleConsoleLog("WARN: [WEBVIEW_HEAL] session state + caches purged (cookies kept) — fresh load")
             self.isConnected = false
             self.isThemeReady = false
-            if let url = webView.url,
-               var components = URLComponents(url: url, resolvingAgainstBaseURL: true) {
-                var items = (components.queryItems ?? []).filter { $0.name != "_cb" }
-                items.append(URLQueryItem(name: "_cb", value: "\(Int(Date().timeIntervalSince1970))"))
-                components.queryItems = items
-                var request = URLRequest(url: components.url ?? url)
+            if let url = self.committedURL(of: webView) ?? self.initialURL {
+                var request = URLRequest(url: Self.cacheBustedURL(url))
                 request.cachePolicy = .reloadIgnoringLocalAndRemoteCacheData
+                webView.stopLoading()
                 webView.load(request)
             } else {
                 webView.reloadFromOrigin()

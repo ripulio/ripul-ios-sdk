@@ -14,6 +14,7 @@ struct SessionContentSheet: View {
                     .padding()
                     .frame(maxWidth: .infinity, alignment: .leading)
             }
+            .ripulHideScrollEdgeEffects()
             .navigationTitle(fileName.isEmpty ? "Content" : fileName)
             #if os(iOS)
             .navigationBarTitleDisplayMode(.inline)

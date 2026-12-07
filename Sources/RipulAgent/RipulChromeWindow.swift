@@ -36,6 +36,25 @@ public enum RipulChrome {
             || window.accessibilityIdentifier == RipulInspection.excludedOverlayWindowIdentifier
     }
 
+    #if DEBUG
+    /// Debug builds: a window the inspection tools (`inspect_screen`, `screen_frame`) read in
+    /// place of the app's key window: the monitor an iPhone draws on, which an agent otherwise
+    /// can't see (the app's `ripul://perf?monitorInspect=on`). Nil reads the key window.
+    public static weak var inspectedWindowOverride: UIWindow?
+    /// Debug builds: the part of `inspectedWindowOverride` (in its points) that `screen_frame` draws
+    /// on its own, so a close-up of a 4K monitor comes back at its own pixels, not a third of them.
+    public static var inspectedRegionOverride: CGRect?
+    #endif
+
+    /// The window the inspection tools read: the host app's (`appWindow`), or in a Debug build
+    /// the one `inspectedWindowOverride` names.
+    public static func inspectedWindow() -> UIWindow? {
+        #if DEBUG
+        if let override = inspectedWindowOverride, !override.isHidden { return override }
+        #endif
+        return appWindow()
+    }
+
     /// The HOST app's window — what a host means when it reaches for "the key
     /// window", with SDK chrome excluded.
     ///

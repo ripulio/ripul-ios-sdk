@@ -17,11 +17,48 @@ struct SessionReadLedger {
 
     // MARK: - Waiting
 
+    /// The waiting list and the read stamps, kept in memory per cache and written
+    /// off the main thread. Only this ledger writes either key, so after the first
+    /// read the copy here is the truth and the stored one follows it. Read from the
+    /// cache each time, every chat's change of phase, every list report and every
+    /// read decoded the JSON on the main thread, and stamping a read encoded and
+    /// wrote it there too, three times over for a chat's three names: 12-19 writes a
+    /// minute while a busy room was open (Peter's Duo, 16 November 2026). Written
+    /// on the main thread, a 10 KB list once cost 10-24 ms with the settings store's
+    /// change fan-out (iPhone 17 Pro Max, 14 November 2026).
+    private final class Kept {
+        weak var cache: AnyObject?
+        var waiting: [AgentBridge.WaitingSession]?
+        var readStamps: [String: Date]?
+        var waitingGeneration = 0
+        var stampsGeneration = 0
+        init(_ cache: AnyObject) { self.cache = cache }
+    }
+    private static let keptLock = NSLock()
+    nonisolated(unsafe) private static var kept: [ObjectIdentifier: Kept] = [:]
+    private static let writeQueue = DispatchQueue(label: "io.ripul.sessionReadLedger.waiting", qos: .utility)
+
+    /// This cache's copies (made on first use). Checked against the cache itself:
+    /// a cache freed and another made at its address must not inherit its copies.
+    /// Under `keptLock`.
+    private static func keptLocked(for cache: RipulSessionCache) -> Kept {
+        let id = ObjectIdentifier(cache)
+        if let existing = kept[id], existing.cache === cache { return existing }
+        let fresh = Kept(cache)
+        kept[id] = fresh
+        return fresh
+    }
+
     /// The waiting chats, newest first.
     var waiting: [AgentBridge.WaitingSession] {
-        guard let data = cache?.data(forKey: Self.waitingKey),
-              let decoded = try? JSONDecoder().decode([AgentBridge.WaitingSession].self, from: data)
-        else { return [] }
+        guard let cache else { return [] }
+        Self.keptLock.lock()
+        defer { Self.keptLock.unlock() }
+        let kept = Self.keptLocked(for: cache)
+        if let held = kept.waiting { return held.sorted { $0.at > $1.at } }
+        let decoded = cache.data(forKey: Self.waitingKey)
+            .flatMap { try? JSONDecoder().decode([AgentBridge.WaitingSession].self, from: $0) } ?? []
+        kept.waiting = decoded
         return decoded.sorted { $0.at > $1.at }
     }
 
@@ -31,8 +68,21 @@ struct SessionReadLedger {
     }
 
     private func write(_ entries: [AgentBridge.WaitingSession]) {
-        guard let cache, let data = try? JSONEncoder().encode(entries) else { return }
-        cache.set(data, forKey: Self.waitingKey)
+        guard let cache else { return }
+        Self.keptLock.lock()
+        let kept = Self.keptLocked(for: cache)
+        kept.waiting = entries
+        kept.waitingGeneration += 1
+        let generation = kept.waitingGeneration
+        Self.keptLock.unlock()
+        Self.writeQueue.async {
+            // Only the newest of several queued writes is written.
+            Self.keptLock.lock()
+            let latest = kept.waitingGeneration == generation ? kept.waiting : nil
+            Self.keptLock.unlock()
+            guard let latest, let data = try? JSONEncoder().encode(latest) else { return }
+            cache.set(data, forKey: Self.waitingKey)
+        }
     }
 
     /// Drops a chat from the waiting list — opening it is reading it.
@@ -42,10 +92,18 @@ struct SessionReadLedger {
     /// exact-match clear would silently leave the session unread for ever —
     /// which reads as Siri nagging about something you have already dealt with.
     func clearWaiting(chatId: String) {
+        clearWaiting(chatIds: [chatId])
+    }
+
+    /// Drops every one of `chatIds` (and each one's other CLI name) at once: one
+    /// write for a chat's several names.
+    func clearWaiting(chatIds: [String]) {
         guard cache != nil else { return }
-        let aliases: Set<String> = chatId.hasPrefix("cli_")
-            ? [chatId, String(chatId.dropFirst(4))]
-            : [chatId, "cli_\(chatId)"]
+        var aliases: Set<String> = []
+        for chatId in chatIds {
+            aliases.insert(chatId)
+            aliases.insert(chatId.hasPrefix("cli_") ? String(chatId.dropFirst(4)) : "cli_\(chatId)")
+        }
         let all = waiting
         let remaining = all.filter { !aliases.contains($0.chatId) }
         guard remaining.count != all.count else { return }
@@ -109,18 +167,29 @@ struct SessionReadLedger {
 
     /// When each session was last read, by canonical id.
     var readStamps: [String: Date] {
-        guard let data = cache?.data(forKey: Self.readStampsKey),
-              let decoded = try? JSONDecoder().decode([String: Date].self, from: data)
-        else { return [:] }
+        guard let cache else { return [:] }
+        Self.keptLock.lock()
+        defer { Self.keptLock.unlock() }
+        let kept = Self.keptLocked(for: cache)
+        if let held = kept.readStamps { return held }
+        let decoded = cache.data(forKey: Self.readStampsKey)
+            .flatMap { try? JSONDecoder().decode([String: Date].self, from: $0) } ?? [:]
+        kept.readStamps = decoded
         return decoded
     }
 
     /// Records "seen at now", which is what later completions are measured
     /// against. Survives relaunch, which the in-memory phase map does not.
     func stampRead(chatId: String) {
-        guard let cache else { return }
+        stampRead(chatIds: [chatId])
+    }
+
+    /// Stamps all of `chatIds` read at once, with one write.
+    func stampRead(chatIds: [String]) {
+        guard let cache, !chatIds.isEmpty else { return }
         var stamps = readStamps
-        stamps[Self.canonicalChatKey(chatId)] = Date()
+        let now = Date()
+        for chatId in chatIds { stamps[Self.canonicalChatKey(chatId)] = now }
         // Bounded: this grows one entry per session ever opened and nothing
         // else prunes it. Keeps the most recent, which is all a watermark
         // comparison can ever consult.
@@ -128,8 +197,19 @@ struct SessionReadLedger {
             stamps = Dictionary(uniqueKeysWithValues:
                 stamps.sorted { $0.value > $1.value }.prefix(200).map { ($0.key, $0.value) })
         }
-        guard let data = try? JSONEncoder().encode(stamps) else { return }
-        cache.set(data, forKey: Self.readStampsKey)
+        Self.keptLock.lock()
+        let kept = Self.keptLocked(for: cache)
+        kept.readStamps = stamps
+        kept.stampsGeneration += 1
+        let generation = kept.stampsGeneration
+        Self.keptLock.unlock()
+        Self.writeQueue.async {
+            Self.keptLock.lock()
+            let latest = kept.stampsGeneration == generation ? kept.readStamps : nil
+            Self.keptLock.unlock()
+            guard let latest, let data = try? JSONEncoder().encode(latest) else { return }
+            cache.set(data, forKey: Self.readStampsKey)
+        }
     }
 
     // MARK: - Pins
@@ -148,10 +228,49 @@ struct SessionReadLedger {
     func setPinned(_ pinned: Bool, names: [String]) {
         guard let cache else { return }
         var keys = pinnedKeys
-        let aliases = names.map(Self.canonicalChatKey)
+        let aliases = Self.iconStorageKeys(for: names)
         if pinned { keys.formUnion(aliases) } else { keys.subtract(aliases) }
         guard let data = try? JSONEncoder().encode(keys.sorted()) else { return }
         cache.set(data, forKey: Self.pinnedKey)
+    }
+
+    /// Replaces the entire pinned-key set in one write (used when merging
+    /// server-synced pins from `/v1/session-list-facts`).
+    func setPinnedKeys(_ keys: Set<String>) {
+        guard let cache, let data = try? JSONEncoder().encode(keys.sorted()) else { return }
+        cache.set(data, forKey: Self.pinnedKey)
+    }
+
+    /// Merges server-synced pins (`true` = pinned, `false` = explicitly unpinned)
+    /// into this device's local pinned set, returning the merged keys and any
+    /// local-only pins from before server sync that should be uploaded once.
+    static func mergingServerPins(
+        local: Set<String>,
+        server: [String: Bool],
+        rows: [IconRow],
+        unsaved: Set<String>
+    ) -> (pins: Set<String>, send: [String: Bool]) {
+        var pins = local
+        func put(_ isPinned: Bool, under names: [String]) {
+            let storage = iconStorageKeys(for: names)
+            if isPinned { pins.formUnion(storage) } else { pins.subtract(storage) }
+        }
+        let held = Set(unsaved.map(canonicalChatKey))
+        // Apply server truth first so pins for chats not yet listed still land.
+        for (key, isPinned) in server where !iconStaysOnDevice(key) && !held.contains(canonicalChatKey(key)) {
+            put(isPinned, under: [key])
+        }
+        var send: [String: Bool] = [:]
+        for row in rows where !iconStaysOnDevice(row.metadataKey) && !held.contains(canonicalChatKey(row.metadataKey)) {
+            let names = [row.metadataKey] + row.names
+            if let serverPinned = names.lazy.compactMap({ server[$0] ?? server[canonicalChatKey($0)] }).first {
+                put(serverPinned, under: names)
+            } else if names.flatMap(iconLookupKeys(for:)).contains(where: { local.contains($0) }) {
+                // Local-only pin created before pin sync existed: upload it once.
+                send[row.metadataKey] = true
+            }
+        }
+        return (pins, send)
     }
 
     // MARK: - Custom session icons

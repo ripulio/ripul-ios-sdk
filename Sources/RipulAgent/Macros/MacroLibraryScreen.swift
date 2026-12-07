@@ -75,7 +75,7 @@ struct MacroLibraryScreen: View {
                     }
                 }
             }
-            .alert("Couldn't load macros", isPresented: Binding(get: { errorMessage != nil }, set: { if !$0 { errorMessage = nil } })) {
+            .ripulAlert("Couldn't load macros", isPresented: Binding(get: { errorMessage != nil }, set: { if !$0 { errorMessage = nil } })) {
                 Button("OK", role: .cancel) { errorMessage = nil }
             } message: {
                 Text(errorMessage ?? "")

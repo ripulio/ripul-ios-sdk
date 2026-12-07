@@ -11,9 +11,9 @@ extension View {
 
 /// Shared geometry for `GlassTopBar` and screens that reserve space for it.
 public enum GlassTopBarLayout {
-    /// Extra space between the inner controls/lozenge and the outer frosted bar's edge.
+    /// Extra space between the inner controls/lozenge and the outer blurred bar's edge.
     public static let outerBarPadding: CGFloat = 5
-    /// Compact height of the outer frosted capsule (44pt controls + 5pt top and bottom padding,
+    /// Compact height of the outer blurred capsule (44pt controls + 5pt top and bottom padding,
     /// matching the 54pt height of the iPhone Duo's status bar background alongside it).
     public static let outerBarHeight: CGFloat = 44 + outerBarPadding * 2
     /// Total height below `topChrome.top` for a compact `GlassTopBar` (4pt top gutter + 44pt controls
@@ -310,6 +310,8 @@ public struct GlassTopBar<MenuContent: View, CenterContent: View>: View {
     /// behind "…" reads as absent, which is precisely the bug this fixes.
     var actionIcon: String?
     var onAction: (() -> Void)?
+    /// What VoiceOver says for the action; without it, the symbol's own name ("Stack Of Rectangles").
+    var actionLabel: String?
 
     /// Full override of the centre lozenge's *content*. The pill, glass, inset,
     /// centring and gestures still come from the bar.
@@ -396,6 +398,7 @@ public struct GlassTopBar<MenuContent: View, CenterContent: View>: View {
         onLeading: (() -> Void)? = nil,
         actionIcon: String? = nil,
         onAction: (() -> Void)? = nil,
+        actionLabel: String? = nil,
         center: (() -> CenterContent)? = nil,
         centerInPill: Bool = true,
         centerOwnsGlass: Bool = false,
@@ -421,6 +424,7 @@ public struct GlassTopBar<MenuContent: View, CenterContent: View>: View {
         self.onLeading = onLeading
         self.actionIcon = actionIcon
         self.onAction = onAction
+        self.actionLabel = actionLabel
         self.center = center
         self.centerInPill = centerInPill
         self.centerOwnsGlass = centerOwnsGlass
@@ -465,23 +469,30 @@ public struct GlassTopBar<MenuContent: View, CenterContent: View>: View {
     }
 
     public var body: some View {
+        #if DEBUG && canImport(UIKit)
+        let _ = ScrollChromeCounts.noteBody("GlassTopBar", why: { ChatSlideProbe.changes { Self._printChanges() } })
+        #else
+        let _ = ScrollChromeCounts.noteBody("GlassTopBar")
+        #endif
         // .top: the edge buttons pin to the bar's top. Identical to centre
         // alignment for every compact bar (both layers are 44pt), and when a
         // screen's centre lozenge grows tall — the agent screen's expanded
         // title — the buttons stay on the top row instead of floating at the
         // pill's vertical centre.
-        ZStack(alignment: .top) {
-            centerLayer
-            edgeLayer
-                #if targetEnvironment(macCatalyst)
-                // Each control already has a glass label; Mac idiom's
-                // automatic bezel would add a second rectangular surface.
-                .buttonStyle(.plain)
-                #endif
+        TopBarGlassGroup {
+            ZStack(alignment: .top) {
+                centerLayer
+                edgeLayer
+                    #if targetEnvironment(macCatalyst)
+                    // Each control already has a glass label; Mac idiom's
+                    // automatic bezel would add a second rectangular surface.
+                    .buttonStyle(.plain)
+                    #endif
+            }
         }
         .padding(.horizontal, GlassTopBarLayout.outerBarPadding)
         .background {
-            GlassTopBarOuterBackground()
+            TopBarOuterBlur()
                 .padding(.vertical, -GlassTopBarLayout.outerBarPadding)
         }
         // A screen whose content gives its gutter way beside the system's tab
@@ -664,6 +675,7 @@ public struct GlassTopBar<MenuContent: View, CenterContent: View>: View {
 
             if let actionIcon, let onAction {
                 GlassButton(icon: actionIcon, action: onAction)
+                    .modifier(OptionalAccessibilityLabel(label: actionLabel))
                     .uiKitIdentifier("GlassTopBar.actionButton")
             }
 
@@ -709,7 +721,7 @@ private struct TrailingMenuHost<MenuContent: View>: View, Equatable {
     }
 
     var body: some View {
-        Menu { MenuIcons {
+        RipulMenu { MenuIcons {
             if supportsMultipleWindows, let open = workspace?.openWindow {
                 Button("New Window", systemImage: "plus.rectangle.on.rectangle") { open(nil) }
                     .accessibilityIdentifier("Workspace.newWindow")
@@ -782,6 +794,43 @@ private struct ConditionalGlassPill: ViewModifier {
     }
 }
 
+/// The bar's blurred capsule, left out while `NativeChatPerformance.topBarNoOuterBlur` is on.
+private struct TopBarOuterBlur: View {
+    @State private var leftOut = NativeChatPerformance.isEnabled(.topBarNoOuterBlur)
+
+    var body: some View {
+        Group {
+            if !leftOut { GlassTopBarOuterBackground() }
+        }
+        .onReceive(NotificationCenter.default.publisher(for: NativeChatPerformance.changed)) { _ in
+            let now = NativeChatPerformance.isEnabled(.topBarNoOuterBlur)
+            if now != leftOut { leftOut = now }
+        }
+    }
+}
+
+/// The bar's glass shapes as one group while `NativeChatPerformance.topBarGlassGroup` is on:
+/// spacing 0, so the pills keep their own shapes and never flow into each other. Off, they are
+/// drawn as before, each on its own.
+private struct TopBarGlassGroup<Content: View>: View {
+    @ViewBuilder let content: Content
+    @State private var grouped = NativeChatPerformance.isEnabled(.topBarGlassGroup)
+
+    var body: some View {
+        Group {
+            if grouped, #available(iOS 26.0, macOS 26.0, *) {
+                GlassEffectContainer(spacing: 0) { content }
+            } else {
+                content
+            }
+        }
+        .onReceive(NotificationCenter.default.publisher(for: NativeChatPerformance.changed)) { _ in
+            let now = NativeChatPerformance.isEnabled(.topBarGlassGroup)
+            if now != grouped { grouped = now }
+        }
+    }
+}
+
 /// Fixed optical blur parameters for `GlassTopBarOuterBackground` (chosen in UX
 /// Settings on 6 November 2026: Capsule Bar Blur ON, Scroll-Edge Blur OFF, Clear
 /// Glass Controls ON, Blur Radius 5.8 pt / 23%, Tint 0%).
@@ -808,14 +857,26 @@ public struct GlassTopBarOuterBackground: View {
     public init() {}
 
     public var body: some View {
+        #if os(iOS)
         VariableBackdropBlurView(
             blurRadius: TopBarFrost.blurRadius(TopBarFrost.standard),
             tintOpacity: TopBarFrost.standardTint,
-            scrollEdgeEnabled: false
+            scrollEdgeEnabled: false,
+            identifier: "GlassTopBar.outerBar"
+        )
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .uiKitIdentifier("GlassTopBar.outerBar")
+        #else
+        VariableBackdropBlurView(
+            blurRadius: TopBarFrost.blurRadius(TopBarFrost.standard),
+            tintOpacity: TopBarFrost.standardTint,
+            scrollEdgeEnabled: false,
+            identifier: "GlassTopBar.outerBar"
         )
         .clipShape(Capsule())
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .uiKitIdentifier("GlassTopBar.outerBar")
+        #endif
     }
 }
 
@@ -824,9 +885,11 @@ private struct VariableBackdropBlurView: UIViewRepresentable {
     var blurRadius: CGFloat
     var tintOpacity: Double
     var scrollEdgeEnabled: Bool
+    var identifier: String? = nil
 
     func makeUIView(context: Context) -> BackdropBlurEffectView {
         let view = BackdropBlurEffectView()
+        view.accessibilityIdentifier = identifier
         view.blurRadius = blurRadius
         view.tintOpacity = tintOpacity
         view.scrollEdgeEnabled = scrollEdgeEnabled
@@ -834,6 +897,7 @@ private struct VariableBackdropBlurView: UIViewRepresentable {
     }
 
     func updateUIView(_ uiView: BackdropBlurEffectView, context: Context) {
+        uiView.accessibilityIdentifier = identifier
         uiView.blurRadius = blurRadius
         uiView.tintOpacity = tintOpacity
         uiView.scrollEdgeEnabled = scrollEdgeEnabled
@@ -883,6 +947,11 @@ private final class BackdropBlurEffectView: UIVisualEffectView {
     init() {
         super.init(effect: UIBlurEffect(style: .systemUltraThinMaterial))
         isUserInteractionEnabled = false
+        backgroundColor = .clear
+        contentView.backgroundColor = .clear
+        _ = registerForTraitChanges([UITraitUserInterfaceStyle.self]) { (self: Self, _) in
+            self.applyBlurSettings()
+        }
         applyBlurSettings()
     }
 
@@ -893,6 +962,12 @@ private final class BackdropBlurEffectView: UIVisualEffectView {
 
     override func layoutSubviews() {
         super.layoutSubviews()
+        let radius = bounds.height / 2
+        if layer.cornerRadius != radius {
+            layer.cornerRadius = radius
+            layer.cornerCurve = .continuous
+        }
+        if !clipsToBounds { clipsToBounds = true }
         applyBlurSettings()
     }
 
@@ -906,11 +981,24 @@ private final class BackdropBlurEffectView: UIVisualEffectView {
         guard let backdropView = subviews.first else { return }
         let active = blurRadius > 0.05 || tintOpacity > 0.005
         backdropView.isHidden = !active
+        backdropView.backgroundColor = .clear
+        backdropView.layer.backgroundColor = nil
+        // The radius and filter list live on the backdrop's own layer, which
+        // Apple has not published. Compiled out of store builds (top-bar-blur in
+        // app-store-private-apis.md); store builds hide an untinted backdrop
+        // rather than falling back to UIBlurEffect's grey luminance curve.
+        #if DEBUG || RIPUL_DEVELOPER_BUILD
         if let filters = backdropView.layer.filters {
-            for filter in filters {
-                guard let obj = filter as? NSObject else { continue }
-                let name = (obj.value(forKey: "name") as? String) ?? String(describing: obj)
-                if name == "gaussianBlur" {
+            if tintOpacity <= 0.005 {
+                let pureBlur = filters.filter { filter in
+                    guard let obj = filter as? NSObject else { return false }
+                    let name = (obj.value(forKey: "name") as? String) ?? String(describing: obj)
+                    return name == "gaussianBlur"
+                }
+                if pureBlur.count != filters.count {
+                    backdropView.layer.filters = pureBlur
+                }
+                if !pureBlur.isEmpty {
                     backdropView.layer.setValue(
                         NSNumber(value: Double(max(0, blurRadius))),
                         forKeyPath: "filters.gaussianBlur.inputRadius"
@@ -919,15 +1007,35 @@ private final class BackdropBlurEffectView: UIVisualEffectView {
                         true,
                         forKeyPath: "filters.gaussianBlur.inputNormalizeEdges"
                     )
-                } else if name == "colorSaturate" {
-                    let saturation = 1.0 + 0.8 * min(max(tintOpacity, 0), 1)
-                    backdropView.layer.setValue(
-                        NSNumber(value: saturation),
-                        forKeyPath: "filters.colorSaturate.inputAmount"
-                    )
+                }
+            } else {
+                for filter in filters {
+                    guard let obj = filter as? NSObject else { continue }
+                    let name = (obj.value(forKey: "name") as? String) ?? String(describing: obj)
+                    if name == "gaussianBlur" {
+                        backdropView.layer.setValue(
+                            NSNumber(value: Double(max(0, blurRadius))),
+                            forKeyPath: "filters.gaussianBlur.inputRadius"
+                        )
+                        backdropView.layer.setValue(
+                            true,
+                            forKeyPath: "filters.gaussianBlur.inputNormalizeEdges"
+                        )
+                    } else if name == "colorSaturate" {
+                        let saturation = 1.0 + 0.8 * min(max(tintOpacity, 0), 1)
+                        backdropView.layer.setValue(
+                            NSNumber(value: saturation),
+                            forKeyPath: "filters.colorSaturate.inputAmount"
+                        )
+                    }
                 }
             }
         }
+        #else
+        if tintOpacity <= 0.005 {
+            backdropView.isHidden = true
+        }
+        #endif
         for subview in subviews.dropFirst() {
             subview.alpha = CGFloat(min(max(tintOpacity, 0), 1))
             subview.isHidden = tintOpacity <= 0.005
@@ -985,6 +1093,7 @@ private struct VariableBackdropBlurView: View {
     var blurRadius: CGFloat
     var tintOpacity: Double
     var scrollEdgeEnabled: Bool
+    var identifier: String? = nil
 
     var body: some View {
         Rectangle()
@@ -1002,6 +1111,19 @@ private struct BackLabel: ViewModifier {
     func body(content: Content) -> some View {
         if let title {
             content.accessibilityLabel("Back to \(title)")
+        } else {
+            content
+        }
+    }
+}
+
+/// The action's own words for VoiceOver, when the screen gives them.
+private struct OptionalAccessibilityLabel: ViewModifier {
+    let label: String?
+
+    func body(content: Content) -> some View {
+        if let label {
+            content.accessibilityLabel(label)
         } else {
             content
         }
@@ -1078,6 +1200,7 @@ public extension GlassTopBar where CenterContent == EmptyView {
         onLeading: (() -> Void)? = nil,
         actionIcon: String? = nil,
         onAction: (() -> Void)? = nil,
+        actionLabel: String? = nil,
         centerInPill: Bool = true,
         centerOwnsGlass: Bool = false,
         leading: (() -> AnyView)? = nil,
@@ -1103,6 +1226,7 @@ public extension GlassTopBar where CenterContent == EmptyView {
             onLeading: onLeading,
             actionIcon: actionIcon,
             onAction: onAction,
+            actionLabel: actionLabel,
             center: nil,
             centerInPill: centerInPill,
             centerOwnsGlass: centerOwnsGlass,

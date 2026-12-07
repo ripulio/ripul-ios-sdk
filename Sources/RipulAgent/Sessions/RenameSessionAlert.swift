@@ -28,7 +28,7 @@ public struct RenameSessionAlert: ViewModifier {
 
     public func body(content: Content) -> some View {
         content
-            .alert("Rename Session", isPresented: Binding(
+            .ripulAlert("Rename Session", isPresented: Binding(
                 get: { renamingSession != nil },
                 set: { if !$0 { renamingSession = nil } }
             ), presenting: renamingSession) { session in

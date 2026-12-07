@@ -1,5 +1,6 @@
 import Foundation
 import AVFoundation
+import os
 
 /// Single owner of the shared `AVAudioSession` across the speech layer.
 ///
@@ -23,7 +24,19 @@ import AVFoundation
 public enum VoiceAudioSession {
 
     /// True while a hands-free conversation owns the session.
-    public private(set) static var isHeld = false
+    public private(set) static var isHeld = false {
+        didSet { let held = isHeld; heldNow.withLock { $0 = held } }
+    }
+
+    /// `isHeld` for the capture queue, which may not touch the main actor: a deactivation
+    /// queued there checks it as it runs, so one queued before a conversation took the
+    /// session never deactivates it.
+    private nonisolated static let heldNow = OSAllocatedUnfairLock(initialState: false)
+
+    /// The one queue voice capture's session and engine work runs on with
+    /// `voiceStartOffMain`, in order: a deactivation queued by a stop runs before the next
+    /// start's activation.
+    public nonisolated static let captureQueue = DispatchQueue(label: "io.ripul.voice.audio-setup", qos: .userInitiated)
 
     #if os(iOS)
     private static var routeObserver: NSObjectProtocol?
@@ -182,6 +195,30 @@ public enum VoiceAudioSession {
         let session = AVAudioSession.sharedInstance()
         try session.setCategory(.playAndRecord, mode: .measurement, options: [.duckOthers, .defaultToSpeaker])
         try session.setActive(true, options: .notifyOthersOnDeactivation)
+        #endif
+    }
+
+    /// `configureForRecording` without the main actor, for a caller that has already read
+    /// `isHeld` there and brings the microphone up on a queue of its own
+    /// (`voiceStartOffMain`): `AVAudioSession` may be configured from any thread.
+    public nonisolated static func configureForRecordingOnAnyThread() throws {
+        #if os(iOS)
+        let session = AVAudioSession.sharedInstance()
+        try session.setCategory(.playAndRecord, mode: .measurement, options: [.duckOthers, .defaultToSpeaker])
+        try session.setActive(true, options: .notifyOthersOnDeactivation)
+        #endif
+    }
+
+    /// `releaseIfIdle` on `captureQueue` (`voiceStartOffMain`): deactivating the session held
+    /// the main thread 120-183 ms each time transcription stopped on the 15 Pro Max
+    /// (19 November 2026).
+    public static func releaseIfIdleOnCaptureQueue() {
+        guard !isHeld else { return }
+        #if os(iOS)
+        captureQueue.async {
+            guard !heldNow.withLock({ $0 }) else { return }
+            try? AVAudioSession.sharedInstance().setActive(false, options: .notifyOthersOnDeactivation)
+        }
         #endif
     }
 

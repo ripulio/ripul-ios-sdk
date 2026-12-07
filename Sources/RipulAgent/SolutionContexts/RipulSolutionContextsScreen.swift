@@ -304,7 +304,7 @@ struct RipulSolutionContextEditorView: View {
             }
         }
         .onAppear(perform: loadExisting)
-        .alert("Delete context?", isPresented: $confirmingDelete) {
+        .ripulAlert("Delete context?", isPresented: $confirmingDelete) {
             Button("Delete", role: .destructive) {
                 Task {
                     if let existing, await model.delete(id: existing.id) { dismiss() }

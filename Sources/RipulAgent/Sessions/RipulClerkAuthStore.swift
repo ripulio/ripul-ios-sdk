@@ -11,6 +11,7 @@ public final class RipulClerkAuthStore: ObservableObject {
     @Published public var token: String?
     @Published public var userName: String?
     @Published public var userEmail: String?
+    @Published public var userImageURL: URL?
     private weak var bridge: AgentBridge?
     private var pollTask: Task<Void, Never>?
     private var pollCount = 0
@@ -20,6 +21,7 @@ public final class RipulClerkAuthStore: ObservableObject {
     private static let wasSignedInKey = "ripul.auth.wasSignedIn"
     private static let cachedNameKey = "ripul.auth.userName"
     private static let cachedEmailKey = "ripul.auth.userEmail"
+    private static let cachedImageURLKey = "ripul.auth.userImageURL"
 
     /// True when we have a live Clerk token.
     public var isSignedIn: Bool { token != nil }
@@ -43,6 +45,9 @@ public final class RipulClerkAuthStore: ObservableObject {
         if wasPreviouslySignedIn {
             userName = cache.object(forKey: Self.cachedNameKey) as? String
             userEmail = cache.object(forKey: Self.cachedEmailKey) as? String
+            if let raw = cache.object(forKey: Self.cachedImageURLKey) as? String, !raw.isEmpty {
+                userImageURL = URL(string: raw)
+            }
         }
     }
 
@@ -127,10 +132,12 @@ public final class RipulClerkAuthStore: ObservableObject {
         token = nil
         userName = nil
         userEmail = nil
+        userImageURL = nil
         wasPreviouslySignedIn = false
         cache.set(false, forKey: Self.wasSignedInKey)
         cache.removeObject(forKey: Self.cachedNameKey)
         cache.removeObject(forKey: Self.cachedEmailKey)
+        cache.removeObject(forKey: Self.cachedImageURLKey)
         // The machines and sessions on screen belong to the account just
         // signed out of. Without this they stay visible through the sign-in
         // screen and into the next account's list — see RipulAccountScopedCache.
@@ -166,7 +173,8 @@ public final class RipulClerkAuthStore: ObservableObject {
                             token: token,
                             session: 'alive',
                             name: user?.firstName || user?.fullName || '',
-                            email: user?.primaryEmailAddress?.emailAddress || ''
+                            email: user?.primaryEmailAddress?.emailAddress || '',
+                            imageUrl: user?.hasImage === false ? '' : (user?.imageUrl || '')
                         };
                     } catch (e) {
                         // getToken() rejects when the refresh request fails
@@ -188,6 +196,10 @@ public final class RipulClerkAuthStore: ObservableObject {
                 if let email = dict["email"] as? String, !email.isEmpty, self.userEmail != email {
                     self.userEmail = email
                 }
+                let nextImageURL = (dict["imageUrl"] as? String).flatMap { $0.isEmpty ? nil : URL(string: $0) }
+                if self.userImageURL != nextImageURL {
+                    self.userImageURL = nextImageURL
+                }
                 // Persist sign-in state for instant launch next time
                 if !wasPreviouslySignedIn {
                     wasPreviouslySignedIn = true
@@ -195,6 +207,8 @@ public final class RipulClerkAuthStore: ObservableObject {
                 cache.set(true, forKey: Self.wasSignedInKey)
                 if let n = userName { cache.set(n, forKey: Self.cachedNameKey) }
                 if let e = userEmail { cache.set(e, forKey: Self.cachedEmailKey) }
+                if let url = userImageURL { cache.set(url.absoluteString, forKey: Self.cachedImageURLKey) }
+                else { cache.removeObject(forKey: Self.cachedImageURLKey) }
             } else {
                 lastSessionState = sessionState
                 if sessionState == "gone" {
@@ -205,8 +219,10 @@ public final class RipulClerkAuthStore: ObservableObject {
                         token = nil
                         userName = nil
                         userEmail = nil
+                        userImageURL = nil
                         wasPreviouslySignedIn = false
                         cache.set(false, forKey: Self.wasSignedInKey)
+                        cache.removeObject(forKey: Self.cachedImageURLKey)
                     }
                 }
                 // "alive" without a token (refresh failed — bad network) and

@@ -104,10 +104,14 @@ public enum CmsBlockRegistry {
         map["banner"] = { block, _ in AnyView(CmsBannerBlockView(block: block)) }
         map["dropdown"] = { block, _ in AnyView(CmsDropdownBlockView(block: block)) }
         map["layout"] = { block, _ in AnyView(CmsLayoutBlockView(block: block)) }
+        map["chart"] = { block, _ in AnyView(CmsChartBlockView(block: block)) }
         map["textEntry"] = { block, _ in AnyView(CmsTextEntryBlockView(block: block)) }
         #if os(iOS)
         map["gallery"] = { block, _ in AnyView(CmsGalleryBlockView(block: block)) }
         map["availabilityCalendar"] = { block, _ in AnyView(CmsAvailabilityCalendarBlockView(block: block)) }
+        if #available(iOS 26.0, *) {
+            map["bugForm"] = { block, _ in AnyView(CmsBugFormBlockView(block: block)) }
+        }
         // A site's own sign-in by an emailed code, and its bookings (CmsSiteSignIn.swift, CmsBookings.swift).
         map["authForm"] = { block, _ in AnyView(CmsAuthFormBlockView(block: block)) }
         map["guestBookings"] = { block, _ in AnyView(CmsGuestBookingsBlockView(block: block)) }

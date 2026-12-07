@@ -15,31 +15,62 @@ import AppKit
 /// against the same edge ended up to a point short of the text (Peter's
 /// phone, the session list's times and icons, that day).
 enum SymbolInk {
-    /// The blank on the trailing side of what `name` draws at `pointSize`
-    /// (regular weight), in points. Measured once for each symbol and size.
-    @MainActor
-    static func trailingBlank(_ name: String, pointSize: CGFloat, layoutDirection: LayoutDirection) -> CGFloat {
-        let key = "\(name) \(pointSize)"
-        let sides = measured[key] ?? {
-            #if os(iOS)
-            let image = UIImage(systemName: name, withConfiguration: UIImage.SymbolConfiguration(pointSize: pointSize, weight: .regular))
-            #else
-            let image = NSImage(systemSymbolName: name, accessibilityDescription: nil)?
-                .withSymbolConfiguration(NSImage.SymbolConfiguration(pointSize: pointSize, weight: .regular))
-            #endif
-            let sides = image.map(blanks(of:)) ?? (0, 0)
-            measured[key] = sides
-            return sides
-        }()
-        return layoutDirection == .rightToLeft ? sides.left : sides.right
+    /// A symbol's image: its size, and the blank left and right of what it
+    /// draws, in points.
+    struct Measure {
+        var width: CGFloat = 0, height: CGFloat = 0, left: CGFloat = 0, right: CGFloat = 0
+        /// How wide what it draws is.
+        var inkWidth: CGFloat { max(0, width - left - right) }
     }
 
-    @MainActor private static var measured: [String: (left: CGFloat, right: CGFloat)] = [:]
+    enum Weight { case regular, medium }
 
-    /// The blank left and right of what `image` draws, in points: drawn at four
-    /// times its size, the columns at each side with nothing half opaque.
+    /// The blank on the trailing side of what `name` draws at `pointSize`
+    /// (regular weight), in points.
+    @MainActor
+    static func trailingBlank(_ name: String, pointSize: CGFloat, layoutDirection: LayoutDirection) -> CGFloat {
+        let image = measure(name, pointSize: pointSize)
+        return layoutDirection == .rightToLeft ? image.left : image.right
+    }
+
+    /// The blank on the leading side of what `name` draws at `pointSize`
+    /// (regular weight), in points.
+    @MainActor
+    static func leadingBlank(_ name: String, pointSize: CGFloat, layoutDirection: LayoutDirection) -> CGFloat {
+        let image = measure(name, pointSize: pointSize)
+        return layoutDirection == .rightToLeft ? image.right : image.left
+    }
+
+    /// `name`'s image at `pointSize` and `weight`. Measured once for each
+    /// symbol, size and weight.
+    @MainActor
+    static func measure(_ name: String, pointSize: CGFloat, weight: Weight = .regular) -> Measure {
+        let key = "\(name) \(pointSize) \(weight)"
+        if let known = measured[key] { return known }
+        #if os(iOS)
+        let image = UIImage(systemName: name, withConfiguration: UIImage.SymbolConfiguration(
+            pointSize: pointSize, weight: weight == .medium ? .medium : .regular))
+        #else
+        let image = NSImage(systemSymbolName: name, accessibilityDescription: nil)?
+            .withSymbolConfiguration(NSImage.SymbolConfiguration(pointSize: pointSize, weight: weight == .medium ? .medium : .regular))
+        #endif
+        let measure = image.map { image in
+            let sides = blanks(of: image)
+            return Measure(width: image.size.width, height: image.size.height, left: sides.left, right: sides.right)
+        } ?? Measure()
+        measured[key] = measure
+        return measure
+    }
+
+    @MainActor private static var measured: [String: Measure] = [:]
+
+    /// The blank left and right of what `image` draws, in points: drawn at
+    /// twelve times its size, the columns at each side with nothing half
+    /// opaque. At four times the steps were a quarter of a point, and
+    /// person.3.fill overran the edge the time above it ends on by 0.2 points
+    /// (17 November 2026).
     static func blanks(of image: PlatformImage) -> (left: CGFloat, right: CGFloat) {
-        let scale: CGFloat = 4
+        let scale: CGFloat = 12
         let width = Int((image.size.width * scale).rounded(.up)), height = Int((image.size.height * scale).rounded(.up))
         guard width > 0, height > 0,
               let context = CGContext(data: nil, width: width, height: height, bitsPerComponent: 8, bytesPerRow: width * 4,

@@ -1,0 +1,46 @@
+name: DrawnTextChecks
+options:
+  deploymentTarget:
+    iOS: '17.0'
+packages:
+  RipulAgent:
+    path: ../..
+settings:
+  base:
+    GENERATE_INFOPLIST_FILE: YES
+    CODE_SIGNING_ALLOWED: NO
+    SUPPORTS_MACCATALYST: YES
+    IPHONEOS_DEPLOYMENT_TARGET: '17.0'
+    MACOSX_DEPLOYMENT_TARGET: '14.0'
+targets:
+  DrawnTextHost:
+    type: application
+    platform: iOS
+    sources: [App.swift]
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: io.ripul.tests.drawn-text-host
+  DrawnTextTests:
+    type: bundle.unit-test
+    platform: iOS
+    sources:
+      - ../RipulAgentTests/NativeChatDrawnTextTests.swift
+      - ../RipulAgentTests/NativeChatPerformanceDefaultsTests.swift
+      - ../RipulAgentTests/TextInkTests.swift
+      - ../RipulAgentTests/NativeDrawnCodeTests.swift
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: io.ripul.tests.drawn-text
+        TEST_HOST: "$(BUILT_PRODUCTS_DIR)/DrawnTextHost.app/Contents/MacOS/DrawnTextHost"
+        BUNDLE_LOADER: "$(TEST_HOST)"
+    dependencies:
+      - target: DrawnTextHost
+      - package: RipulAgent
+schemes:
+  DrawnTextChecks:
+    build:
+      targets:
+        DrawnTextHost: all
+        DrawnTextTests: [test]
+    test:
+      targets: [DrawnTextTests]

@@ -161,8 +161,7 @@ struct SessionObservationsSection: View {
                 note(reason)
             }
         }
-        .listStyle(.plain)
-        .scrollContentBackground(.hidden)
+        .ripulThemedList(.customChrome)
         .contentMargins(.vertical, 0, for: .scrollContent)
         .environment(\.defaultMinListRowHeight, 0)
         .scrollDismissesKeyboard(.interactively)
@@ -269,8 +268,8 @@ struct SessionObservationsSection: View {
                 }
                 .uiKitIdentifier("SessionMetadataPanel.observations.detail")
             HStack(spacing: 8) {
-                Menu {
-                    Picker("Severity", selection: $severity) {
+                RipulMenu {
+                    RipulPicker("Severity", selection: $severity) {
                         ForEach(AgentBridge.observationSeverities, id: \.self) { Text($0.capitalized).tag($0) }
                     }
                 } label: {
@@ -280,8 +279,8 @@ struct SessionObservationsSection: View {
                     }
                 }
                 .uiKitIdentifier("SessionMetadataPanel.observations.severity")
-                Menu {
-                    Picker("Category", selection: $category) {
+                RipulMenu {
+                    RipulPicker("Category", selection: $category) {
                         ForEach(AgentBridge.observationCategories, id: \.self) { Text($0).tag($0) }
                     }
                 } label: {

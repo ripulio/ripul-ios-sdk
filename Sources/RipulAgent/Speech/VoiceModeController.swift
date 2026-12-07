@@ -270,7 +270,40 @@ public final class VoiceModeController: ObservableObject {
     private var commandTargets: [(MPRemoteCommand, Any)] = []
     private var remoteCommandsActive = false
 
-    public init() {}
+    public init() {
+        #if DEBUG
+        Self.debugLatest = self
+        #endif
+    }
+
+    #if DEBUG
+    /// The controller of the chat view that appeared last (`AgentView.handleAppear`; until one
+    /// has, the one made last): `ripul://perf?voiceBench=on|off` drives it.
+    public static weak var debugLatest: VoiceModeController?
+
+    /// `voiceBench`: voice mode on screen, waiting on the agent, its second-by-second count
+    /// running, with no microphone and nothing sent; off stops it. For an A/B of what each
+    /// tick redraws (`NativeChatPerformance.voiceModeLeaf`) without a spoken turn.
+    public func debugBenchThinking(_ on: Bool) {
+        if on {
+            guard phase == .inactive else { return }
+            presentation = .compact
+            thinkingSeconds = 0
+            phase = .thinking
+            startThinkingTicker()
+            // As a real start does (`VoiceModeWatch`), so the floating panel shows.
+            VoiceModePresence.shared.began(self, tokenProvider: nil)
+            let presence = VoiceModePresence.shared
+            PerfJournal.append("[VOICEBENCH] on phase=\(Self.phaseLabel(phase)) compact=\(presentation == .compact) presence=\(presence.controller === self) floats=\(presence.floats)")
+        } else {
+            thinkingTicker?.cancel()
+            thinkingTicker = nil
+            VoiceModePresence.shared.ended(self)
+            if phase != .inactive { phase = .inactive }
+            if thinkingSeconds != 0 { thinkingSeconds = 0 }
+        }
+    }
+    #endif
 
     @available(iOS 26.0, macOS 26.0, *)
     init(transcriptionProvider: any NativeSpeechProviding, fallback: any NativeSpeechProviding,

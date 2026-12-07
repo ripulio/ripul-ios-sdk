@@ -22,10 +22,10 @@ final class NativeChatSpeechTests: XCTestCase {
     }
 
     func testUsesToolIdentityAndReadableWords() throws {
-        for name in ["device_speak", "host_speak", "mcp__ripul_tools__device_speak", "mcp__ripul_tools__host_speak", "functions.mcp__ripul_tools__device_speak"] {
+        for name in ["device_speak", "host_speak", "mcp__ripul_tools__device_speak", "mcp__ripul_tools__host_speak", "mcp_ripul_tools_device_speak", "functions.mcp__ripul_tools__device_speak", "functions.mcp_ripul_tools_host_speak"] {
             XCTAssertEqual(try NativeChatSpeech(call(name, text: "  Read this.\n "))?.text, "Read this.", name)
         }
-        for name in ["Bash", "exec", "mcp__other__device_speak", "device_speak_more"] {
+        for name in ["Bash", "exec", "mcp__other__device_speak", "mcp_other_device_speak", "device_speak_more"] {
             XCTAssertNil(try NativeChatSpeech(call(name)), "A label or code mentioning speech is not a speech call")
         }
         XCTAssertNil(try NativeChatSpeech(call(text: " \n ")))

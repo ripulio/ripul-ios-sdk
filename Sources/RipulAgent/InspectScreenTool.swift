@@ -190,7 +190,7 @@ public struct InspectScreenTool: NativeTool {
     /// The host app's visible window — never SDK chrome.
     @MainActor
     private static func hostKeyWindow() -> UIWindow? {
-        RipulChrome.appWindow()
+        RipulChrome.inspectedWindow()
     }
 
     @MainActor

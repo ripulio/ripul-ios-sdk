@@ -1,4 +1,5 @@
 #if canImport(UIKit)
+import Combine
 import SwiftUI
 import UIKit
 import QuartzCore
@@ -368,7 +369,30 @@ public final class ScreenSwitcherStore: ObservableObject {
 
     public init() {
         observeLifecycle()
+        #if DEBUG
+        watchChurn()
+        #endif
     }
+
+    #if DEBUG
+    private var churnSinks: [AnyCancellable] = []
+
+    /// Each published value's changes counted for `SwitcherChurn`, by name.
+    private func watchChurn() {
+        guard !DebugProbes.off else { return }
+        func watch<Value>(_ name: String, _ publisher: Published<Value>.Publisher) {
+            churnSinks.append(publisher.dropFirst().sink { _ in SwitcherChurn.note(name) })
+        }
+        watch("progress", $progress); watch("isActive", $isActive); watch("stop", $stop)
+        watch("isDragging", $isDragging); watch("isCommitted", $isCommitted); watch("isWarming", $isWarming)
+        watch("isSliding", $isSliding); watch("slideFraction", $slideFraction); watch("activeSnapshot", $activeSnapshot)
+        watch("snapshots", $snapshots); watch("activeDestinationId", $activeDestinationId); watch("documents", $documents)
+        watch("bubbleTarget", $bubbleTarget); watch("dockTargets", $dockTargets); watch("carry", $carry)
+        watch("dockHover", $dockHover); watch("dockLanding", $dockLanding); watch("dockLandingProgress", $dockLandingProgress)
+        watch("deckPosition", $deckPosition); watch("deckCardId", $deckCardId); watch("deckCardOffset", $deckCardOffset)
+        watch("isFlatDismissing", $isFlatDismissing)
+    }
+    #endif
 
     deinit {
         pullDisplayLink?.invalidate()
@@ -446,12 +470,18 @@ public final class ScreenSwitcherStore: ObservableObject {
     public var snapshotReloader: ((String) -> UIImage?)?
 
     public func store(snapshot: UIImage?, for id: String) {
+        #if DEBUG
+        if !DebugProbes.off { SwitcherChurn.snapshotStores += 1 }
+        #endif
         guard let snapshot, document(for: id) != nil else { return }
         snapshots[id] = snapshot
         touch(id)
     }
 
     public func snapshot(for id: String) -> UIImage? {
+        #if DEBUG
+        if !DebugProbes.off { SwitcherChurn.snapshotReads += 1 }
+        #endif
         if let held = snapshots[id] { return held }
         // Evicted, or never held this launch: fall back to disk. Not written
         // into `snapshots` — that would re-grow the very set the cap bounds.
@@ -952,8 +982,11 @@ public final class ScreenSwitcherStore: ObservableObject {
         pullDisplayLink?.isPaused = false
         // Distance only, not velocity: velocity is a property of the release,
         // and the blur has to answer "what happens if I let go NOW" on every
-        // frame while the finger is still moving.
-        isCommitted = pullTarget >= deckThreshold
+        // frame while the finger is still moving. Set only when it changes: each
+        // assignment announces a change, and on every touch move that redrew the
+        // whole overview once more (16 November 2026: 59 a second while opening).
+        let committed = pullTarget >= deckThreshold
+        if isCommitted != committed { isCommitted = committed }
     }
 
     public func endInteractive(translation: CGFloat, velocity: CGFloat) {
@@ -1640,22 +1673,70 @@ public enum ScreenSnapshotter {
         return capture(window: window)
     }
 
+    /// The scale a capture draws at, at most. 2 is today's: sharp in the deck, where a card
+    /// is drawn at 78% of the window. The capture draws the whole window on the main thread,
+    /// 90% of it drawing each layer's bitmap into the picture, which grows with its pixels:
+    /// on Peter's Duo it held the main thread 65-113 ms five times in eleven minutes of use
+    /// (18 November 2026). `ripul://perf?switcherCaptureScale=<x>` (or `default`) sets it for
+    /// an A/B of the stall against the deck's sharpness; not kept across launches.
+    @MainActor public static var captureScale: CGFloat = 2
+
     /// Capture the requesting scene, never a different window's chat.
     @MainActor
-    public static func capture(window: UIWindow?) -> UIImage? {
+    public static func capture(window: UIWindow?, maxPixelWidth: CGFloat? = nil) -> UIImage? {
+        #if DEBUG
+        if !DebugProbes.off { SwitcherChurn.captures += 1 }
+        #endif
         guard let window, window.bounds.width.isFinite, window.bounds.height.isFinite,
               window.bounds.width > 0, window.bounds.height > 0 else { return nil }
         let format = UIGraphicsImageRendererFormat(for: window.traitCollection)
         format.preferredRange = .standard
+        format.opaque = true
         // A card thumbnail, not a screenshot: 2x is sharp at card size and
         // draws 44% of the pixels a 3x capture does — on the main thread.
-        format.scale = min(format.scale, 2)
+        var scale = min(format.scale, captureScale)
+        if let maxPixelWidth, maxPixelWidth > 0 {
+            scale = min(scale, maxPixelWidth / window.bounds.width)
+        }
+        format.scale = max(scale, 0.5)
         let renderer = UIGraphicsImageRenderer(bounds: window.bounds, format: format)
+        #if DEBUG
+        let started = DebugProbes.off ? nil : CACurrentMediaTime()
+        defer {
+            if let started {
+                PerfJournal.append(String(format: "[CAPTURE] %.0fms scale=%.2f", (CACurrentMediaTime() - started) * 1000, format.scale))
+            }
+        }
+        #endif
         return renderer.image { _ in
             window.drawHierarchy(in: window.bounds, afterScreenUpdates: false)
         }
     }
 }
+
+#if DEBUG
+/// What the overview does while it is open, counted for one `[EXPOSE]` line a second in the
+/// perf journal (`ScreenSwitcherOverlay` writes it): Peter saw every card in Exposé redraw
+/// constantly (16 November 2026). The store's published values that changed, by name; the
+/// overlay's body runs and slot-frame reports; snapshot lookups and stores; window captures.
+@MainActor
+public enum SwitcherChurn {
+    public static var changes: [String: Int] = [:]
+    public static var snapshotReads = 0, snapshotStores = 0, captures = 0, bodies = 0, slotReports = 0, willChange = 0
+
+    static func note(_ name: String) { changes[name, default: 0] += 1 }
+
+    /// The counts since the last call, as a line, and back to zero.
+    public static func drain() -> String {
+        let named = changes.sorted { $0.value > $1.value }.map { "\($0.key)=\($0.value)" }.joined(separator: " ")
+        let line = "willChange=\(willChange) bodies=\(bodies) slotReports=\(slotReports) snapshotReads=\(snapshotReads) "
+            + "snapshotStores=\(snapshotStores) captures=\(captures) | \(named.isEmpty ? "no published changes" : named)"
+        changes = [:]
+        snapshotReads = 0; snapshotStores = 0; captures = 0; bodies = 0; slotReports = 0; willChange = 0
+        return line
+    }
+}
+#endif
 
 // MARK: - Environment
 

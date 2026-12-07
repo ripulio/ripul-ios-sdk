@@ -239,4 +239,50 @@ final class AgentTurnPushTests: XCTestCase {
         activity(bridge, chat: "a", ["kind": "thinking"], at: then)
         XCTAssertEqual(bridge.sessionList.lastActiveTimeByChatId["a"], then)
     }
+
+    func testQuestionCardAwaitingInputIsDistinctFromUserPause() {
+        let bridge = bridge()
+        bridge.sessions = [ChatSession(id: "tab-1", sourceChatId: "cli_1", displayName: "Projects", createdAt: Date())]
+        bridge.activeSessionId = "tab-1"
+
+        // Question card sets awaiting_input with "Waiting for your answer":
+        // composer must NOT show paused (Play/Stop), must show awaiting-question state.
+        bridge.handleMessage([
+            "type": "agent-framework:agent:stateSnapshot",
+            "chatId": "cli_1",
+            "phase": "awaiting_input",
+            "reason": "Waiting for your answer",
+            "sequence": 1,
+        ])
+        XCTAssertEqual(bridge.chatTurnPhases["cli_1"], .awaitingInput)
+        XCTAssertTrue(bridge.isAgentRunning)
+        XCTAssertFalse(bridge.isAgentPaused)
+        XCTAssertTrue(bridge.isAwaitingQuestion)
+        XCTAssertFalse(bridge.turnState.flags.isPaused)
+        XCTAssertTrue(bridge.turnState.flags.isAwaitingQuestion)
+
+        // Manual pause sets reason = "Paused": composer shows paused (Play/Stop), not question wait.
+        bridge.handleMessage([
+            "type": "agent-framework:agent:turnAwaitingInput",
+            "chatId": "cli_1",
+            "reason": "Paused",
+            "sequence": 2,
+        ])
+        XCTAssertTrue(bridge.isAgentRunning)
+        XCTAssertTrue(bridge.isAgentPaused)
+        XCTAssertFalse(bridge.isAwaitingQuestion)
+        XCTAssertTrue(bridge.turnState.flags.isPaused)
+        XCTAssertFalse(bridge.turnState.flags.isAwaitingQuestion)
+
+        // Completing clears both flags and the stored reason.
+        bridge.handleMessage([
+            "type": "agent-framework:agent:turnCompleted",
+            "chatId": "cli_1",
+            "sequence": 3,
+        ])
+        XCTAssertFalse(bridge.isAgentRunning)
+        XCTAssertFalse(bridge.isAgentPaused)
+        XCTAssertFalse(bridge.isAwaitingQuestion)
+        XCTAssertNil(bridge.chatAwaitingInputReasons["cli_1"])
+    }
 }

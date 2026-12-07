@@ -16,6 +16,12 @@ public struct NewChatModelCatalog {
 public struct NewChatSheet: View {
     public static let preferencesKey = "ripul.newChat.preferences"
     public static let allowsDirectSwitchingKey = "ripul.newChat.allowsDirectSwitching"
+    /// Off by default; `ripul://perf?newChatDeferModels=on` turns it on.
+    public static let defersModelsKey = "ripul.newChat.defersModels"
+    /// The model sections below Pinned are built once the sheet has finished sliding up, not in
+    /// the frame that starts the slide. Measured on the 15 Pro Max (17 November 2026) it made no
+    /// difference to the tap's stall (349 and 327 ms on, 274 and 401 off), so it stays off.
+    public static var defersModels: Bool { UserDefaults.standard.bool(forKey: defersModelsKey) }
     let machines: [NewChatMachine]
     let relayModels: [ModelInfo]
     let directModels: [ModelInfo]
@@ -40,6 +46,13 @@ public struct NewChatSheet: View {
     /// Starts a room with this name (docs/plans/rooms.md): a chat with no
     /// model, where people talk and ask agents by name. `nil` offers none.
     let onStartRoom: ((String) async throws -> Void)?
+    let requestedRelayID: String?
+    /// The folder the sheet opens chosen, on the Mac it opens on (a memory's repository,
+    /// for Ask an Agent to Revise); choosing another Mac clears it as any folder is cleared.
+    let requestedFolder: String?
+    /// One value per opening, for a host that keeps this sheet built between openings (the
+    /// iPhone app's `NewChatSheetKeeper`): a new one starts the sheet afresh, as a new sheet would.
+    let presentationID: UUID?
     @State private var draft: NewChatDraft
     @State private var search = ""
     @State private var loadingID: String?
@@ -51,19 +64,27 @@ public struct NewChatSheet: View {
     @State private var title = ""
     /// Whether a Claude chat on the chosen Mac could reply (NewChatClaudeCheck), read when a Mac is chosen.
     @State private var claudeCheck: NewChatClaudeCheck?
+    /// False until the sheet has finished presenting, while `defersModels` holds the model
+    /// sections below Pinned back.
+    @State private var settled = !NewChatSheet.defersModels
     @Environment(\.openURL) private var openURL
 
     public init(machines: [NewChatMachine], relayModels: [ModelInfo], directModels: [ModelInfo],
                 cache: RipulSessionCache, bridge: AgentBridge? = nil, allowsRelay: Bool = true,
                 allowsDirectSwitching: Bool? = nil, requestedRelayID: String? = nil,
+                requestedFolder: String? = nil,
                 preferredRelayID: String? = nil, preferredDirectID: String? = nil,
                 directCatalogs: [String: NewChatModelCatalog]? = nil,
                 loadDirectModels: ((String) async -> Void)? = nil,
                 modelsLoading: Bool = false, modelsError: String? = nil,
                 onRetryModels: (() -> Void)? = nil, onManageAccess: @escaping () -> Void,
                 onDismiss: @escaping () -> Void, onLaunch: @escaping (NewChatLaunch) async throws -> Void,
-                onStartRoom: ((String) async throws -> Void)? = nil) {
+                onStartRoom: ((String) async throws -> Void)? = nil,
+                presentationID: UUID? = nil) {
         self.onStartRoom = onStartRoom
+        self.requestedRelayID = requestedRelayID; self.presentationID = presentationID
+        let requestedFolder = requestedFolder.flatMap { $0.isEmpty ? nil : $0 }
+        self.requestedFolder = requestedFolder
         self.machines = machines; self.relayModels = relayModels; self.directModels = directModels
         self.directCatalogs = directCatalogs; self.loadDirectModels = loadDirectModels
         self.cache = cache; self.bridge = bridge; self.allowsRelay = allowsRelay
@@ -73,10 +94,21 @@ public struct NewChatSheet: View {
         self.modelsLoading = modelsLoading; self.modelsError = modelsError; self.onRetryModels = onRetryModels
         self.lockedMachineID = allowsRelay ? machines.first(where: { $0.connection == .relay && $0.id == requestedRelayID })?.id : nil
         self.onManageAccess = onManageAccess; self.onDismiss = onDismiss; self.onLaunch = onLaunch
+        let seeded = Self.seededDraft(machines: machines, cache: cache, allowsRelay: allowsRelay,
+            allowsDirectSwitching: directSwitching, requestedRelayID: requestedRelayID, requestedFolder: requestedFolder,
+            preferredRelayID: preferredRelayID, preferredDirectID: preferredDirectID)
+        _draft = State(initialValue: seeded)
+        _usingCustomFolder = State(initialValue: requestedFolder != nil && seeded.folder == requestedFolder)
+        _recents = State(initialValue: NewChatRecentFolders(data: cache.object(forKey: NewChatRecentFolders.preferencesKey) as? Data))
+    }
+    /// The draft a new sheet starts from: the remembered choices, then the Mac and folder it was opened for.
+    private static func seededDraft(machines: [NewChatMachine], cache: RipulSessionCache, allowsRelay: Bool,
+                                    allowsDirectSwitching: Bool, requestedRelayID: String?, requestedFolder: String?,
+                                    preferredRelayID: String?, preferredDirectID: String?) -> NewChatDraft {
         let forced = NewChatDraft.resolvedConnection(
             for: machines,
             allowsRelay: allowsRelay,
-            allowsDirectSwitching: directSwitching,
+            allowsDirectSwitching: allowsDirectSwitching,
             preferredDirectID: preferredDirectID
         )
         var initial = NewChatDraft(data: cache.object(forKey: Self.preferencesKey) as? Data,
@@ -87,8 +119,21 @@ public struct NewChatSheet: View {
         }
         if let requestedRelayID, allowsRelay { initial.selectRequested(relayID: requestedRelayID, from: machines) }
         initial.selectInitial(from: machines, preferredRelayID: preferredRelayID)
-        _draft = State(initialValue: initial)
-        _recents = State(initialValue: NewChatRecentFolders(data: cache.object(forKey: NewChatRecentFolders.preferencesKey) as? Data))
+        // Only on the Mac it was asked for: a folder from one Mac means nothing on another.
+        if let requestedFolder, let requestedRelayID, initial.machineID == requestedRelayID {
+            initial.folder = requestedFolder
+        }
+        return initial
+    }
+    /// A kept sheet opened again: everything a new sheet would start without.
+    private func startAfresh() {
+        draft = Self.seededDraft(machines: machines, cache: cache, allowsRelay: allowsRelay,
+            allowsDirectSwitching: allowsDirectSwitching, requestedRelayID: requestedRelayID, requestedFolder: requestedFolder,
+            preferredRelayID: preferredRelayID, preferredDirectID: preferredDirectID)
+        recents = NewChatRecentFolders(data: cache.object(forKey: NewChatRecentFolders.preferencesKey) as? Data)
+        title = ""; search = ""; error = nil; previousLaunch = nil
+        usingCustomFolder = requestedFolder != nil && draft.folder == requestedFolder
+        loadingID = nil; browsing = false
     }
     private var showsConnectionToggle: Bool { allowsRelay && allowsDirectSwitching }
     private var lockedMachine: NewChatMachine? { machines.first(where: { $0.connection == .relay && $0.id == lockedMachineID }) }
@@ -139,11 +184,13 @@ public struct NewChatSheet: View {
 
     public var body: some View {
         NavigationStack {
+            ScrollViewReader { scroller in
             List {
                 Section {
                     TextField("Title (optional)", text: $title)
                         .submitLabel(.done)
                         .accessibilityIdentifier("NewChat.title")
+                        .id(Self.topRowID)
                 } footer: { RipulSectionFooter {
                     Text("Leave it blank to name the chat from its first message.")
                 } }.ripulThemedListRows()
@@ -158,7 +205,7 @@ public struct NewChatSheet: View {
                             }
                             .pickerStyle(.segmented).disabled(!allowsRelay).accessibilityIdentifier("NewChat.connection")
                         }
-                        Picker("Mac", selection: Binding(get: { draft.machineID ?? "" }, set: { id in
+                        RipulPicker("Mac", selection: Binding(get: { draft.machineID ?? "" }, set: { id in
                             if let machine = candidates.first(where: { $0.id == id }) { draft.select(machine) }
                         })) {
                             if draft.machineID == nil { Text("Choose a Mac").tag("") }
@@ -219,9 +266,17 @@ public struct NewChatSheet: View {
                     loadingId: $loadingID, onRetry: {
                         if let id = directDestination { Task { await loadDirectModels?(id) } }
                         else { onRetryModels?() }
-                    }, onPick: pick)
+                    }, onPick: pick, pinnedOnly: !settled)
                     .disabled(validationError != nil || loadingID != nil)
             }.ripulThemedList()
+            #if os(iOS)
+            .background { if !settled { PresentationEndReader { settled = true } } }
+            #endif
+            .onChange(of: presentationID) { _, _ in
+                startAfresh()
+                scroller.scrollTo(Self.topRowID, anchor: .top)
+            }
+            }
             .scrollDismissesKeyboard(.interactively)
             .dismissesKeyboardOnTapAway()
             .searchable(text: $search, prompt: "Search models")
@@ -264,6 +319,12 @@ public struct NewChatSheet: View {
         .onChange(of: draft.connection) { _, _ in usingCustomFolder = false }
         .onChange(of: usingCustomFolder) { _, _ in error = nil }
         .onAppear(perform: persist)
+        .task {
+            // In case the end of the presentation is never reported (no transition at all).
+            guard !settled else { return }
+            try? await Task.sleep(for: .seconds(1))
+            settled = true
+        }
         .task(id: directDestination) {
             if let id = directDestination { await loadDirectModels?(id) }
         }
@@ -275,6 +336,7 @@ public struct NewChatSheet: View {
             claudeCheck = NewChatClaudeCheck.from(info)
         }
     }
+    private static let topRowID = "NewChat.top"
     private func persist() { if let data = draft.data { cache.set(data, forKey: Self.preferencesKey) } }
     /// The loading id while a room is being made, so the model rows wait.
     private static let roomLoadingID = "ripul.newChat.room"
@@ -344,7 +406,7 @@ public struct NewChatSheet: View {
                 .accessibilityElement(children: .combine)
                 .accessibilityIdentifier("NewChat.destination")
         } else {
-            Menu {
+            RipulMenu {
                 MenuIcons {
                     ForEach(candidates) { machine in
                         Button {
@@ -428,3 +490,24 @@ public struct NewChatSheet: View {
         }
     }
 }
+
+#if os(iOS)
+/// Calls back once the controller holding it has appeared, which in a sheet is when the slide
+/// up has finished (`viewDidAppear` runs after the transition completes).
+private struct PresentationEndReader: UIViewControllerRepresentable {
+    let ended: () -> Void
+    func makeUIViewController(context: Context) -> Controller { Controller(ended: ended) }
+    func updateUIViewController(_ controller: Controller, context: Context) {}
+    final class Controller: UIViewController {
+        let ended: () -> Void
+        init(ended: @escaping () -> Void) { self.ended = ended; super.init(nibName: nil, bundle: nil) }
+        required init?(coder: NSCoder) { fatalError() }
+        override func loadView() { view = UIView(); view.isUserInteractionEnabled = false }
+        override func viewDidAppear(_ animated: Bool) {
+            super.viewDidAppear(animated)
+            let ended = self.ended
+            DispatchQueue.main.async { ended() }
+        }
+    }
+}
+#endif

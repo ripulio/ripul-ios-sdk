@@ -365,7 +365,7 @@ struct CmsAgGridBlockView: View {
                     .background(Capsule().fill(runtime.theme.divider.opacity(0.15)))
                 }
                 if sortEnabled {
-                    Menu { MenuIcons {
+                    RipulMenu { MenuIcons {
                         ForEach(columns) { column in
                             Button {
                                 if sortKey == column.key { sortAscending.toggle() } else { sortKey = column.key; sortAscending = true }
@@ -504,7 +504,6 @@ struct CmsAgGridBlockView: View {
             RoundedRectangle(cornerRadius: 12, style: .continuous)
                 .fill(runtime.theme.divider.opacity(0.08))
         )
-        .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
     }
 
     /// The list in the site's list style: the rows of each group (or all
@@ -517,9 +516,13 @@ struct CmsAgGridBlockView: View {
                 ForEach(groupedKeys(rows, by: groupCol), id: \.self) { groupValue in
                     let groupRows = rows.filter { $0[groupCol.valueFrom]?.displayString == groupValue }
                     let expanded = expandedGroups.contains(groupValue)
-                    groupHeader(groupValue, rows: groupRows, columns: columns, expanded: expanded)
-                        .clipShape(RoundedRectangle(cornerRadius: style.layout == .plain ? 0 : style.cornerRadius,
-                                                    style: .continuous))
+                    groupHeader(
+                        groupValue,
+                        rows: groupRows,
+                        columns: columns,
+                        expanded: expanded,
+                        cornerRadius: style.layout == .plain ? 0 : style.cornerRadius
+                    )
                     if expanded {
                         styledRows(groupRows, columns: columns, title: title, trailing: trailing, subtitle: subtitle, style: style)
                     }
@@ -598,7 +601,7 @@ struct CmsAgGridBlockView: View {
 
     /// Collapsed-group summary row: chevron (unless locked), group value,
     /// count, and the group's aggregates — the web's group row reading.
-    private func groupHeader(_ value: String, rows: [[String: CmsJSON]], columns: [Column], expanded: Bool) -> some View {
+    private func groupHeader(_ value: String, rows: [[String: CmsJSON]], columns: [Column], expanded: Bool, cornerRadius: CGFloat = 0) -> some View {
         let aggCols = columns.filter { $0.aggFunc != nil && $0.visible }
         let totals = Self.computeTotals(rows: rows, columns: aggCols.map {
             AggColumn(key: $0.key, valueFrom: $0.valueFrom, fn: $0.aggFunc ?? "")
@@ -656,7 +659,7 @@ struct CmsAgGridBlockView: View {
             .padding(.horizontal, 12)
             .padding(.vertical, 8)
             .frame(maxWidth: .infinity, alignment: .leading)
-            .background(runtime.theme.divider.opacity(0.15))
+            .background(runtime.theme.divider.opacity(0.15), in: RoundedRectangle(cornerRadius: cornerRadius, style: .continuous))
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)

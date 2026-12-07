@@ -63,12 +63,19 @@ public struct ScreenSwitcherPullModifier: ViewModifier {
     var onChromeDrag: ((ChromeDrag) -> Void)? = nil
     /// The pull toward the middle goes to `onChromeDrag` too, not the overview.
     var chromeTakesPull: Bool = false
+    /// `chromeTakesPull` for as long as the composer is folding or folded, read here
+    /// from `composerFolding`: given by the composer, it redrew all of the composer as
+    /// each fold started and ended, a late frame each time (14 November 2026).
+    var chromeTakesPullWhileComposerFolds: Bool = false
 
     private enum Axis { case undecided, vertical, horizontal, chrome }
 
     /// Every vertical drag is the host's: no overview to warm, no snapshot.
-    private var hostTakesPull: Bool { chromeTakesPull && onChromeDrag != nil }
+    private var hostTakesPull: Bool {
+        (chromeTakesPull || (chromeTakesPullWhileComposerFolds && composerFolding)) && onChromeDrag != nil
+    }
 
+    @Environment(\.composerFolding) private var composerFolding
     @Environment(\.screenSwitcher) private var switcher
     @State private var axis: Axis = .undecided
 
@@ -133,7 +140,8 @@ public struct ScreenSwitcherPullModifier: ViewModifier {
         allowsHorizontal: Bool = true,
         highPriority: Bool = false,
         onChromeDrag: ((ChromeDrag) -> Void)? = nil,
-        chromeTakesPull: Bool = false
+        chromeTakesPull: Bool = false,
+        chromeTakesPullWhileComposerFolds: Bool = false
     ) {
         self.enabled = enabled
         self.direction = direction
@@ -141,6 +149,7 @@ public struct ScreenSwitcherPullModifier: ViewModifier {
         self.highPriority = highPriority
         self.onChromeDrag = onChromeDrag
         self.chromeTakesPull = chromeTakesPull
+        self.chromeTakesPullWhileComposerFolds = chromeTakesPullWhileComposerFolds
     }
 
     /// The strip is window-wide, so travel is measured against the window and
@@ -372,7 +381,8 @@ public extension View {
         allowsHorizontal: Bool = true,
         highPriority: Bool = false,
         onChromeDrag: ((ScreenSwitcherPullModifier.ChromeDrag) -> Void)? = nil,
-        chromeTakesPull: Bool = false
+        chromeTakesPull: Bool = false,
+        chromeTakesPullWhileComposerFolds: Bool = false
     ) -> some View {
         modifier(ScreenSwitcherPullModifier(
             enabled: enabled,
@@ -380,7 +390,8 @@ public extension View {
             allowsHorizontal: allowsHorizontal,
             highPriority: highPriority,
             onChromeDrag: onChromeDrag,
-            chromeTakesPull: chromeTakesPull
+            chromeTakesPull: chromeTakesPull,
+            chromeTakesPullWhileComposerFolds: chromeTakesPullWhileComposerFolds
         ))
     }
 }

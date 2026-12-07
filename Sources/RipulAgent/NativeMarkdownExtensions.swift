@@ -12,6 +12,7 @@ struct NativeMarkdownFencedBlock: View {
         case "mermaid": NativeMarkdownMermaid(source: source)
         case "steps": NativeMarkdownSteps(source: source)
         case "report": NativeMarkdownReportBlock(source: source)
+        case "cms-block": NativeMarkdownCmsBlockView(source: source)
         default:
             if let custom = NativeMarkdownBlocks.view(for: language, source: source) {
                 custom

@@ -73,10 +73,84 @@ final class NativeChatQuestionDeliveryTests: XCTestCase {
     func testMultipleChoicesDoNotRepeatButMixedFreeTextRemainsVisible() throws {
         let choices = try decodedQuestion(row(answer: ["tea", "Coffee"], multiSelect: true))
         XCTAssertEqual(choices.selectedValues, ["tea", "Coffee"])
+        XCTAssertEqual(choices.answerSummary.options.map(\.label), ["Tea", "Coffee"])
         XCTAssertNil(choices.freeTextAnswer)
 
         let mixed = try decodedQuestion(row(answer: ["tea", "Hot chocolate"], multiSelect: true))
+        XCTAssertEqual(mixed.answerSummary.options.map(\.label), ["Tea"])
         XCTAssertEqual(mixed.freeTextAnswer, "tea, Hot chocolate")
+    }
+
+    func testJoinedMultiSelectAnswerShowsAllSelectedChoicesAfterDeliveryAndReload() throws {
+        let options = ["Job details cards", "Status bar + Home header", "Eden's wac-v1 colours", "Overtime fixes G3–G8"]
+            .map { ["label": $0, "value": $0] }
+        let answer = options.map { $0["label"]! }.joined(separator: ", ")
+        let answered = row(answer: answer, options: options, multiSelect: true)
+        let store = NativeChatMessageStore()
+        store.applyBackfill([row(options: options, multiSelect: true)], chatId: "chat")
+        XCTAssertFalse(try XCTUnwrap(store.messages.first?.askUser).hasRecordedAnswer)
+
+        store.applyAdd(answered)
+        let delivered = try XCTUnwrap(store.messages.first?.askUser)
+        XCTAssertTrue(delivered.hasRecordedAnswer)
+        XCTAssertEqual(delivered.answerSummary.options.map(\.label), options.map { $0["label"]! })
+        XCTAssertNil(delivered.freeTextAnswer)
+        XCTAssertEqual(delivered.selectedValues, [answer], "Display resolution does not rewrite the transport answer")
+
+        let reopened = try decodedQuestion(answered)
+        XCTAssertEqual(reopened.answerSummary, delivered.answerSummary)
+    }
+
+    func testJoinedChoicesSupportSubsetsValuesAndCommasInLabels() throws {
+        let options = [
+            ["label": "Tea, with milk", "value": "tea"],
+            ["label": "Coffee", "value": "coffee"],
+            ["label": "Water", "value": "water"],
+        ]
+        for answer in ["Tea, with milk, water", "water, tea"] {
+            let question = try decodedQuestion(row(answer: answer, options: options, multiSelect: true))
+            XCTAssertEqual(question.answerSummary.options.map(\.label), ["Tea, with milk", "Water"])
+            XCTAssertNil(question.answerSummary.text)
+        }
+        let single = try decodedQuestion(row(answer: "Tea, with milk", options: options, multiSelect: true))
+        XCTAssertEqual(single.answerSummary.options.map(\.value), ["tea"])
+        XCTAssertNil(single.freeTextAnswer)
+    }
+
+    func testWrittenAndAmbiguousAnswersKeepTheirExactText() throws {
+        let written = "Tea, Coffee, but only after the review.\n" + String(repeating: "Keep this detail. ", count: 80)
+        let question = try decodedQuestion(row(answer: written, multiSelect: true))
+        XCTAssertTrue(question.answerSummary.options.isEmpty)
+        XCTAssertEqual(question.answerSummary.text, written)
+
+        let ambiguous = try decodedQuestion(row(answer: "A, B, C", options: [
+            ["label": "A", "value": "a"], ["label": "B, C", "value": "bc"],
+            ["label": "A, B", "value": "ab"], ["label": "C", "value": "c"],
+        ], multiSelect: true))
+        XCTAssertTrue(ambiguous.answerSummary.options.isEmpty)
+        XCTAssertEqual(ambiguous.answerSummary.text, "A, B, C")
+
+        let singleChoice = try decodedQuestion(row(answer: "Tea, Coffee"))
+        XCTAssertTrue(singleChoice.answerSummary.options.isEmpty)
+        XCTAssertEqual(singleChoice.freeTextAnswer, "Tea, Coffee")
+    }
+
+    func testAnswerSummaryRetainsDateButNeverRevealsPasswordText() throws {
+        let date = try decodedQuestion(row(answer: "2026-11-16", dateInput: [:]))
+        XCTAssertEqual(date.answerSummary.text, "2026-11-16")
+        XCTAssertTrue(date.answerSummary.options.isEmpty)
+
+        var password = try decodedQuestion(row(answer: "private test answer"))
+        password.passwordInput = true
+        XCTAssertTrue(password.hasRecordedAnswer)
+        XCTAssertNil(password.answerSummary.text)
+        XCTAssertNil(password.freeTextAnswer)
+        XCTAssertTrue(password.answerSummary.options.isEmpty)
+
+        let pending = try decodedQuestion(row(answer: "Tea", completed: false))
+        XCTAssertFalse(pending.hasRecordedAnswer)
+        XCTAssertTrue(pending.answerSummary.options.isEmpty)
+        XCTAssertNil(pending.answerSummary.text)
     }
 
     func testTextOnlyQuestionShowsItsAnswer() throws {

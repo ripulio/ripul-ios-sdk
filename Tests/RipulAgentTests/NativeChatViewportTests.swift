@@ -5,14 +5,14 @@ import XCTest
 /// above the reader moves nothing on screen, only tail growth and clearance glide, a
 /// glide in flight survives history, a layout is consumed once.
 final class NativeChatViewportTests: XCTestCase {
-    /// Rows stacked 10 pt apart from the top of the content, as the list lays them out.
-    private func geometry(_ rows: [(String, CGFloat)], viewport: CGFloat = 800,
+    /// Rows stacked 10 pt apart from `origin` (room above the first row, as the list leaves
+    /// for the bar and the load-more banner), as the list lays them out.
+    private func geometry(_ rows: [(String, CGFloat)], viewport: CGFloat = 800, origin: CGFloat = 0,
                           topInset: CGFloat = 0, bottomInset: CGFloat = 170) -> NativeChatViewport.Geometry {
         var g = NativeChatViewport.Geometry()
-        var y: CGFloat = 0
+        var y: CGFloat = origin
         for (id, height) in rows {
-            g.order.append(id)
-            g.tops[id] = y
+            g.append(id, top: y)
             y += height + 10
         }
         g.contentHeight = max(0, y - 10)
@@ -82,6 +82,37 @@ final class NativeChatViewportTests: XCTestCase {
             XCTAssertLessThan(steps, 120, "the glide never arrived")
         }
         XCTAssertEqual(last, next.end, accuracy: 0.5)
+    }
+
+    /// UIKit keeps the offset on whole pixels. A glide within a point of the end, its offset
+    /// read back rounded each pass, stepped in place for good on Peter's Duo (12 November
+    /// 2026: lag 0.7 pt, velocity 5 pt/s, about 22 frames a second for minutes). Read within a
+    /// pixel as the model's own offset, it arrives; the old reading is the control.
+    func testAGlideArrivesThoughUIKitKeepsTheOffsetOnPixels() {
+        let pixel: CGFloat = 1 / 3
+        func onPixels(_ y: CGFloat) -> CGFloat { (y / pixel).rounded() * pixel }
+        func frames(readingWithin within: CGFloat) -> (frames: Int, lag: CGFloat) {
+            var rows = chat(20)
+            var model = NativeChatViewport()
+            model.follow()
+            var live = onPixels(model.commit(geometry(rows), liveOffset: 0, now: 10, pixel: within))
+            rows[rows.count - 1].1 += 0.7   // the tail grows by less than a point
+            let next = geometry(rows)
+            live = onPixels(model.commit(next, liveOffset: live, now: 10, pixel: within))
+            var count = 0
+            while model.isGliding, count < 240 {
+                guard let y = model.advance(by: 1 / 60, now: 10) else { break }
+                live = onPixels(y)   // the offset written, kept on pixels
+                live = onPixels(model.commit(next, liveOffset: live, now: 10, pixel: within))
+                count += 1
+            }
+            return (count, model.lag)
+        }
+        let fixed = frames(readingWithin: pixel)
+        XCTAssertLessThan(fixed.frames, 60, "the glide stepped in place: lag \(fixed.lag)")
+        XCTAssertLessThanOrEqual(abs(fixed.lag), 0.5)
+        let control = frames(readingWithin: 0)
+        XCTAssertEqual(control.frames, 240, "the control should step in place, as on the Duo")
     }
 
     /// Codex's counterexample: history grows above (+40) as the composer's clearance drops
@@ -201,6 +232,33 @@ final class NativeChatViewportTests: XCTestCase {
         XCTAssertEqual((next.tops[first?.id ?? ""] ?? 0) - offset, (first?.top ?? 0) - live, accuracy: 0.001)
     }
 
+    /// Peter's Duo, 12 November 2026: flung to the top, the reader is above the first row,
+    /// in the room the list leaves for the load-more banner (which it keeps out of the
+    /// geometry, `NativeChatListScroller.geometry()`). A page of older rows landing keeps
+    /// the row that was first where it was on screen, coasting or bouncing into the top
+    /// and at rest there, so the page lands above the screen rather than in view.
+    func testAPageLandingAtTheTopKeepsTheFirstRowStill() {
+        let rows = chat(40)
+        let page = (0..<49).map { ("old\($0)", CGFloat(60 + ($0 * 53) % 200)) }
+        for live in [CGFloat(0), -40] {
+            for settles in [false, true] {
+                var model = NativeChatViewport()
+                let g = geometry(rows, origin: 96)
+                _ = model.commit(g, liveOffset: 0, now: 10)
+                model.beginManual()
+                model.noteManualOffset(live)
+                if settles { model.settle() }
+                let before = (g.tops["m0"] ?? 0) - live
+                let next = geometry(page + rows, origin: 96)
+                let offset = model.commit(next, liveOffset: live, now: 10)
+                let label = "offset \(live), \(settles ? "at rest" : "coasting")"
+                XCTAssertEqual((next.tops["m0"] ?? 0) - offset, before, accuracy: 0.001, label)
+                // The page's newest row ends at most in the banner's room above the first row.
+                XCTAssertLessThanOrEqual((next.tops["old48"] ?? 0) - offset, before, label)
+            }
+        }
+    }
+
     /// When the finger and coast are done: near the end follows, elsewhere reads.
     func testSettleFollowsNearTheEndAndReadsElsewhere() {
         let rows = chat(40)
@@ -215,5 +273,42 @@ final class NativeChatViewportTests: XCTestCase {
         model.noteManualOffset(400)
         model.settle()
         guard case .reading = model.intent else { return XCTFail("expected reading, got \(model.intent)") }
+    }
+
+    /// The tops kept by place, with the ids shared between layouts as the list builds
+    /// them (11 November 2026), answer as the dictionary by id did.
+    func testGeometryByPlaceAnswersAsByID() {
+        let g = geometry(chat(50))
+        for (at, id) in g.order.enumerated() {
+            XCTAssertEqual(g.top(of: id), g.topList[at])
+            XCTAssertEqual(g.tops[id], g.topList[at])
+            XCTAssertEqual(g.firstVisible(at: g.topList[at])?.id, id, "a row whose top is the offset")
+            XCTAssertEqual(g.firstVisible(at: g.topList[at] + 0.5)?.id, id, "just below a row's top")
+        }
+        XCTAssertNil(g.top(of: "missing"))
+        XCTAssertEqual(g.firstVisible(at: -100)?.id, "m0", "above every row: the first")
+        XCTAssertNil(NativeChatViewport.Geometry().firstVisible(at: 0))
+
+        // Built from shared ids and new tops, as the list does after a measurement.
+        var rebuilt = NativeChatViewport.Geometry(order: g.order, index: g.index, tops: g.topList)
+        rebuilt.contentHeight = g.contentHeight
+        rebuilt.viewportHeight = g.viewportHeight
+        rebuilt.topInset = g.topInset
+        rebuilt.bottomInset = g.bottomInset
+        XCTAssertEqual(rebuilt, g)
+        var taller = NativeChatViewport.Geometry(order: g.order, index: g.index, tops: g.topList.map { $0 + 1 })
+        taller.contentHeight = g.contentHeight
+        taller.viewportHeight = g.viewportHeight
+        taller.bottomInset = g.bottomInset
+        XCTAssertNotEqual(taller, g, "the same ids with other tops are another layout")
+
+        // Survivors when rows go: the newest that stayed, and the nearest to a row that went.
+        var rows = chat(50)
+        rows.removeLast()
+        rows.remove(at: 20)
+        let next = geometry(rows)
+        XCTAssertEqual(NativeChatViewport.newestSurvivor(g, next), "m48")
+        XCTAssertEqual(NativeChatViewport.nearestSurvivor(of: "m20", g, next), "m19")
+        XCTAssertEqual(NativeChatViewport.nearestSurvivor(of: "gone", g, next), "m48")
     }
 }

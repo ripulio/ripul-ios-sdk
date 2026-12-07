@@ -21,7 +21,7 @@ struct SimulatorPreviewHarness: View {
             }
             TextField("Message", text: .constant("")).textFieldStyle(.roundedBorder)
         }.padding()
-        .overlay { SimulatorHarnessOverlay(state: state).ignoresSafeArea(.container) }
+        .overlay { SimulatorHarnessOverlay(state: state).ignoresSafeArea() }
         .modifier(ToolCallDetailsPresenter(store: details, onDismiss: { _ in }, onViewSimulator: { target, host, chat in
             state.open(target, machineId: host, chatId: chat)
         }))

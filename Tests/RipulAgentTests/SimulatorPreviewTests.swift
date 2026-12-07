@@ -656,5 +656,50 @@ final class SimulatorPreviewTests: XCTestCase {
         await state.refresh { _, _, _, _ in refreshed = true; return self.frame() }
         XCTAssertTrue(refreshed)
     }
+
+    func testRealDevicesStartInReadOnlyModeAndOfferControlToggle() {
+        let state = SimulatorPreviewState()
+        let runner = SimulatorTarget(udid: "runner:mac-1:phone-udid", kind: .realDeviceRunner)
+        state.open(runner, machineId: "mac-1", chatId: SimulatorPreviewState.floatedChatId,
+                   title: "Peter's iPhone", screenSize: CGSize(width: 440, height: 956))
+        XCTAssertFalse(state.live)
+        XCTAssertEqual(state.title, "Peter's iPhone")
+        XCTAssertEqual(state.effectiveChrome, .defaultPhone)
+
+        state.setLive(true)
+        XCTAssertTrue(state.live)
+        state.setLive(false)
+        XCTAssertFalse(state.live)
+
+        let liveApp = SimulatorTarget(udid: "live:mac-1:app-1", kind: .realDeviceApp)
+        state.open(liveApp, machineId: "mac-1", chatId: SimulatorPreviewState.floatedChatId,
+                   title: "Ripul · iPhone 17", screenSize: CGSize(width: 440, height: 956))
+        XCTAssertFalse(state.live)
+        XCTAssertEqual(state.title, "Ripul · iPhone 17")
+    }
+
+    func testReadOnlyTapNudgesControlButtonGlowAndClearsOnControlOrTimeout() async {
+        let state = SimulatorPreviewState()
+        state.controlGlowDuration = .milliseconds(40)
+        state.liveContent = { _, _ in AnyView(EmptyView()) }
+        state.open(target, machineId: "host", chatId: "chat")
+        XCTAssertFalse(state.live)
+
+        state.nudgeControlButton()
+        XCTAssertTrue(state.controlGlowActive)
+        XCTAssertEqual(state.notice, "Tap the hand button to take control")
+
+        try? await Task.sleep(for: .milliseconds(90))
+        XCTAssertFalse(state.controlGlowActive)
+
+        state.nudgeControlButton()
+        XCTAssertTrue(state.controlGlowActive)
+        state.setLive(true)
+        XCTAssertFalse(state.controlGlowActive)
+
+        // Taps in control mode do not re-trigger the read-only glow.
+        state.nudgeControlButton()
+        XCTAssertFalse(state.controlGlowActive)
+    }
 }
 #endif

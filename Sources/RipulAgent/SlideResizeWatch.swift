@@ -53,6 +53,7 @@ public final class SlideResizeWatch {
     /// Every frame a slide draws, with how far it has the views it carries
     /// from where they rest (`SlideEffect.effectValue`). Inert when off.
     nonisolated static func moved(_ x: CGFloat) {
+        guard !DebugProbes.off else { return }
         guard enabled else { return }
         MainActor.assumeIsolated { shared.move(x) }
     }
@@ -60,6 +61,7 @@ public final class SlideResizeWatch {
     /// A value a view measured, logged with the slide's place when it changes:
     /// what a body that ran mid-slide was told.
     nonisolated static func log(_ message: @autoclosure () -> String) {
+        guard !DebugProbes.off else { return }
         guard enabled else { return }
         let text = message()
         MainActor.assumeIsolated {
@@ -70,6 +72,7 @@ public final class SlideResizeWatch {
 
     /// A body evaluated, or a setter published, during a slide (`ChatSlideProbe.mark`).
     static func note(_ label: String) {
+        guard !DebugProbes.off else { return }
         guard enabled, shared.active else { return }
         // While it moves, or in the moment after it stopped (the landing's own work).
         let moving = CACurrentMediaTime() - shared.lastMoveAt < 0.05
@@ -106,6 +109,7 @@ public final class SlideResizeWatch {
 
     /// Started at launch, so the first slide has a reading at rest to compare with.
     public static func start() {
+        guard !DebugProbes.off else { return }
         guard enabled else { return }
         shared.startLink()
     }

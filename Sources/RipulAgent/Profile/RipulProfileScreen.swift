@@ -14,6 +14,8 @@ public struct RipulProfileScreen<PlanContent: View>: View {
     /// Optional app-specific preference sections, without exposing controls in
     /// other SDK hosts that have not installed the corresponding behavior.
     let additionalPreferences: (() -> AnyView)?
+    /// Called after the signed-in user uploads or removes their profile photo.
+    let onAvatarChanged: (() -> Void)?
 
     public init(
         bridge: AgentBridge,
@@ -22,6 +24,7 @@ public struct RipulProfileScreen<PlanContent: View>: View {
         baseURL: URL = AgentConfiguration.defaultBaseURL,
         tokenProvider: @escaping () -> String?,
         onSignOut: @escaping () async -> Void,
+        onAvatarChanged: (() -> Void)? = nil,
         additionalPreferences: (() -> AnyView)? = nil,
         @ViewBuilder planContent: () -> PlanContent
     ) {
@@ -31,6 +34,7 @@ public struct RipulProfileScreen<PlanContent: View>: View {
         self.baseURL = baseURL
         self.tokenProvider = tokenProvider
         self.onSignOut = onSignOut
+        self.onAvatarChanged = onAvatarChanged
         self.planContent = planContent()
         self.additionalPreferences = additionalPreferences
     }
@@ -60,12 +64,14 @@ public struct RipulProfileScreen<PlanContent: View>: View {
     private var identitySection: some View {
         Section {
             RipulProfilePhotoEditor(name: userName, email: userEmail, baseURL: baseURL, tokenProvider: tokenProvider) {
+                RipulAvatarImageCache.shared.clear()
                 Task {
                     _ = try? await bridge.callAsyncJavaScript("""
                         try { await window.Clerk?.user?.reload?.(); } catch {}
                         window.dispatchEvent(new Event('ripul:membership-changed'));
                         return true;
                         """)
+                    onAvatarChanged?()
                 }
             }
         }.ripulThemedListRows()

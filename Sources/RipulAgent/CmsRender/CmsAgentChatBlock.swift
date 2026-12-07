@@ -60,6 +60,7 @@ struct CmsAgentChatBlockView: View {
                 .frame(height: fillsHeight ? nil : height)
                 .frame(maxHeight: fillsHeight ? .infinity : nil)
                 .frame(minHeight: fillsHeight ? 320 : nil)
+                // scroll-ok: embeds full AgentView inside bordered CMS block
                 .clipShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
                 .overlay(
                     RoundedRectangle(cornerRadius: 14, style: .continuous)
@@ -89,7 +90,7 @@ struct CmsAgentChatBlockView: View {
             .flatMap(AgentTheme.init(rawValue:)) ?? .system
         let prompt = ask ?? block.props.string("initialPrompt")
             .flatMap { $0.isEmpty ? nil : $0 }
-        return AgentConfiguration(
+        var config = AgentConfiguration(
             baseURL: URL(string: RipulDomain.demoURL)!,
             siteKey: explicitSiteKey,
             sessionToken: runtime.client.visitorSessionToken,
@@ -105,6 +106,8 @@ struct CmsAgentChatBlockView: View {
             hideHeader: true,
             hideTabSwitcher: true
         )
+        config.respectsContainerSafeArea = true
+        return config
     }
 }
 

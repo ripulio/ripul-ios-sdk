@@ -191,7 +191,7 @@ public struct RipulMessagesScreen: View {
         .navigationBarTitleDisplayMode(.inline)
         .refreshable { await model.load() }
         .task { await model.load() }
-        .confirmationDialog(
+        .ripulConfirmationDialog(
             "Send this notification?",
             isPresented: Binding(
                 get: { model.preview != nil },
@@ -207,7 +207,7 @@ public struct RipulMessagesScreen: View {
         } message: { preview in
             Text(Self.reachSummary(preview))
         }
-        .alert(
+        .ripulAlert(
             "Couldn't send",
             isPresented: Binding(
                 get: { model.sendError != nil },
@@ -293,7 +293,7 @@ public struct RipulMessagesScreen: View {
 
     private var linkSection: some View {
         Section {
-            Picker("Opens", selection: $model.linkChoice) {
+            RipulPicker("Opens", selection: $model.linkChoice) {
                 Text("The App").tag(RipulMessagesModel.LinkChoice.none)
                 ForEach(RipulMessageLink.allCases) { link in
                     Text(link.label).tag(RipulMessagesModel.LinkChoice.preset(link))

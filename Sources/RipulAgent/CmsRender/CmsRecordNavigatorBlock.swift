@@ -135,7 +135,7 @@ struct CmsRecordNavigatorBlockView: View {
             }
 
             if showDropdown {
-                Picker("", selection: Binding(
+                RipulPicker("", selection: Binding(
                     get: { idx >= 0 ? idx : 0 },
                     set: { goTo(index: $0, rows: rows) }
                 )) {

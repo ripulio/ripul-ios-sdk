@@ -28,8 +28,19 @@ public struct ClaudeAccountSwitcherSheet: View {
     /// Fires after a successful switch so the caller can refresh its label.
     var onSwitched: ((ClaudeAccountProfile?) -> Void)? = nil
 
+    private enum SheetRequest: Identifiable {
+        case signIn(ClaudeAccountSignInRequest)
+        case rateLimitFollowUp(ClaudeRateLimitFollowUpRequest)
+        var id: String {
+            switch self {
+            case .signIn(let req): return "signIn/\(req.id)"
+            case .rateLimitFollowUp(let req): return "rateLimit/\(req.id.uuidString)"
+            }
+        }
+    }
+
     @Environment(\.dismiss) private var dismiss
-    @State private var signIn: ClaudeAccountSignInRequest?
+    @State private var activeSheet: SheetRequest?
     @State private var refreshToken = UUID()
     /// The profile this sheet's Add Computer set up, signed in for the
     /// suggested account rather than the one it last had.
@@ -55,8 +66,10 @@ public struct ClaudeAccountSwitcherSheet: View {
                     CodingAccountAddComputerHint(name: suggestedAccountName, email: suggestedAccountEmail, machineName: machine.displayName)
                 }
                 ClaudeAccountSection(machine: machine, bridge: bridge, chatId: chatId,
-                    onSignIn: { signIn = ClaudeAccountSignInRequest(machine: machine, profile: $0) },
-                    onSwitched: onSwitched, refreshToken: refreshToken, startsAddingAccount: startsAddingAccount,
+                    onSignIn: { activeSheet = .signIn(ClaudeAccountSignInRequest(machine: machine, profile: $0)) },
+                    onSwitched: onSwitched,
+                    onRateLimitFollowUp: { activeSheet = .rateLimitFollowUp($0) },
+                    refreshToken: refreshToken, startsAddingAccount: startsAddingAccount,
                     suggestedAccountName: suggestedAccountName, suggestedAccountEmail: suggestedAccountEmail,
                     onAccountAdded: { profile in
                         addedSlug = profile.slug
@@ -78,13 +91,18 @@ public struct ClaudeAccountSwitcherSheet: View {
         #endif
         .ripulSheet(.page, detents: [.medium, .large])
         .dismissesKeyboardOnTapAway()
-        .ripulSheet(item: $signIn, onDismiss: { refreshToken = UUID() }) { request in
-            // Adding a computer to an account expects that account; signing a
-            // profile in again expects the one it had.
-            HostSignInSheet(machine: request.machine, bridge: bridge,
-                profile: request.profile.slug, profileName: request.profile.displayName,
-                startSignInImmediately: suggestedAccountName != nil || request.profile.loggedIn || request.profile.signInEnded,
-                expectedEmail: request.profile.slug == addedSlug ? suggestedAccountEmail : request.profile.email)
+        .ripulSheet(item: $activeSheet, onDismiss: { refreshToken = UUID() }) { sheet in
+            switch sheet {
+            case .signIn(let request):
+                // Adding a computer to an account expects that account; signing a
+                // profile in again expects the one it had.
+                HostSignInSheet(machine: request.machine, bridge: bridge,
+                    profile: request.profile.slug, profileName: request.profile.displayName,
+                    startSignInImmediately: suggestedAccountName != nil || request.profile.loggedIn || request.profile.signInEnded,
+                    expectedEmail: request.profile.slug == addedSlug ? suggestedAccountEmail : request.profile.email)
+            case .rateLimitFollowUp(let request):
+                ClaudeRateLimitFollowUpSheet(request: request, bridge: bridge)
+            }
         }
     }
 }
@@ -103,6 +121,7 @@ struct ClaudeAccountSection: View {
     var chatId: String? = nil
     let onSignIn: (ClaudeAccountProfile) -> Void
     var onSwitched: ((ClaudeAccountProfile?) -> Void)? = nil
+    var onRateLimitFollowUp: ((ClaudeRateLimitFollowUpRequest) -> Void)? = nil
     var refreshToken: UUID? = nil
     var startsAddingAccount = false
     var suggestedAccountName: String?
@@ -236,7 +255,7 @@ struct ClaudeAccountSection: View {
             } while !Task.isCancelled
         }
         .onChange(of: scenePhase) { phase in if phase == .active { Task { await refresh() } } }
-        .confirmationDialog(
+        .ripulConfirmationDialog(
             "Remove \(deleteCandidate?.displayName ?? "account")?",
             isPresented: Binding(
                 get: { deleteCandidate != nil },
@@ -308,7 +327,15 @@ struct ClaudeAccountSection: View {
         if result.ok {
             active = result.active ?? slug
             followsDefault = slug == "__machine_default__"
-            onSwitched?(accounts.first { $0.slug == active })
+            let switchedAccount = accounts.first { $0.slug == active }
+            onSwitched?(switchedAccount)
+            if chatId == nil, let onRateLimitFollowUp {
+                let check = await bridge.fetchRateLimitedClaudeChats(machineId: machine.machineId, sinceHours: 24)
+                if check.ok, !check.chats.isEmpty {
+                    let name = switchedAccount?.displayName ?? active
+                    onRateLimitFollowUp(ClaudeRateLimitFollowUpRequest(machine: machine, accountName: name, chats: check.chats))
+                }
+            }
         } else {
             error = result.error ?? "Switch failed"
         }

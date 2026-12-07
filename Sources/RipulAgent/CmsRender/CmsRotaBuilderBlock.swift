@@ -60,7 +60,7 @@ struct CmsRotaBuilderBlockView: View {
         .ripulSheet(item: $model.edit) { e in
             CmsRotaShiftEditor(model: model, theme: t, editing: e)
         }
-        .alert(model.confirm?.title ?? "", isPresented: Binding(get: { model.confirm != nil }, set: { if !$0 { model.confirm = nil } }), presenting: model.confirm) { c in
+        .ripulAlert(model.confirm?.title ?? "", isPresented: Binding(get: { model.confirm != nil }, set: { if !$0 { model.confirm = nil } }), presenting: model.confirm) { c in
             Button(c.confirm) { c.run() }
             Button("Cancel", role: .cancel) {}
         } message: { c in Text(c.text) }
@@ -93,8 +93,8 @@ struct CmsRotaBuilderBlockView: View {
                 .frame(maxWidth: 200)
                 Spacer()
                 if m.sites.count > 1 {
-                    Menu {
-                        Picker("Site", selection: Binding(get: { m.siteId }, set: { m.siteId = $0 })) {
+                    RipulMenu {
+                        RipulPicker("Site", selection: Binding(get: { m.siteId }, set: { m.siteId = $0 })) {
                             Text("All sites").tag("")
                             ForEach(m.sites, id: \.id) { s in Text(s.name).tag(s.id) }
                         }
@@ -129,7 +129,7 @@ struct CmsRotaBuilderBlockView: View {
                 Button { m.publish() } label: { Label("Publish", systemImage: "paperplane").frame(maxWidth: .infinity) }
                     .buttonStyle(.bordered)
             }
-            Menu {
+            RipulMenu {
                 Button { m.copyLast() } label: { Label("Copy last \(m.word)", systemImage: "doc.on.doc") }
                 Button { planOpen = true } label: { Label("Plan the \(m.word)", systemImage: "list.bullet.clipboard") }
                 if !m.inPeriod.isEmpty {
@@ -444,10 +444,10 @@ struct CmsRotaBuilderBlockView: View {
         }
         .buttonStyle(.plain)
         .contextMenu {
-            Menu("Move to another day") {
+            RipulMenu("Move to another day") {
                 ForEach(dates.filter { $0 != s.date }, id: \.self) { d in Button(Rota.dayLabelShort(d)) { m.move(s, date: d) } }
             }
-            Menu("Give to") {
+            RipulMenu("Give to") {
                 if !s.code.isEmpty { Button("No one (open shift)") { m.move(s, code: "") } }
                 ForEach(m.shown.filter { $0.code != s.code }) { p in
                     let reason = m.blockedReason(p, for: s)

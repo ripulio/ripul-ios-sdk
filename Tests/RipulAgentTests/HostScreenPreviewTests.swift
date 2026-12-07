@@ -140,6 +140,257 @@ final class HostScreenPreviewTests: XCTestCase {
         XCTAssertNil(overlay.hitTest(CGPoint(x: 100, y: 200), with: nil))
     }
 
+    func testHostedMinimiseLandsOnButtonWithoutMovingPanelOrTakingTouches() throws {
+        let host = try window(color: .white)
+        let root = RipulFloatingPanelRootView(frame: host.bounds)
+        host.rootViewController!.view.addSubview(root)
+        let panel = UIView(frame: CGRect(x: 20, y: 90, width: 140, height: 280))
+        let picture = UIView(frame: panel.bounds)
+        root.addSubview(panel)
+        panel.addSubview(picture)
+        root.panelView = panel
+        // A different hosting hierarchy, like the shell's toolbar.
+        let toolbar = UIView(frame: CGRect(x: 200, y: 550, width: 100, height: 70))
+        host.addSubview(toolbar)
+        let button = UIView(frame: CGRect(x: 22, y: 5, width: 56, height: 56))
+        toolbar.addSubview(button)
+        let target = FloatingPanelDestination()
+        target.register(button, at: "toolbar")
+        target.places = ["toolbar"]
+        let animator = FloatingPanelMinimiser(content: picture, hitArea: panel)
+        let savedFrame = panel.frame
+        animator.update(.init(collapsed: false, destination: target), reduceMotion: true)
+        animator.update(.init(collapsed: true, destination: target), reduceMotion: true)
+        let landing = picture.convert(picture.bounds, to: host)
+        let buttonFrame = button.convert(button.bounds, to: host)
+        XCTAssertEqual(landing.midX, buttonFrame.midX, accuracy: 0.01)
+        XCTAssertEqual(landing.midY, buttonFrame.midY, accuracy: 0.01)
+        XCTAssertEqual(landing.height, buttonFrame.height, accuracy: 0.01)
+        XCTAssertEqual(panel.frame, savedFrame)
+        XCTAssertTrue(picture.isHidden)
+        XCTAssertNil(root.hitTest(CGPoint(x: 60, y: 150), with: nil))
+
+        // A toolbar moved while hidden must be the next opening's origin.
+        toolbar.frame.origin = CGPoint(x: 200, y: 100)
+        animator.update(.init(collapsed: true, destination: target), reduceMotion: true)
+        XCTAssertEqual(picture.convert(picture.bounds, to: host).midY,
+                       button.convert(button.bounds, to: host).midY, accuracy: 0.01)
+        animator.update(.init(collapsed: false, destination: target), reduceMotion: true)
+        XCTAssertEqual(picture.transform, .identity)
+        XCTAssertEqual(picture.alpha, 1)
+        XCTAssertFalse(picture.isHidden)
+        XCTAssertEqual(panel.frame, savedFrame)
+        XCTAssertNotNil(root.hitTest(CGPoint(x: 60, y: 150), with: nil))
+    }
+
+    func testHostedMinimiseCanReverseInFlightAndReleaseItsHost() async throws {
+        let host = try window(color: .white)
+        let root = host.rootViewController!.view!
+        let panel = UIView(frame: CGRect(x: 20, y: 90, width: 140, height: 280))
+        let picture = UIView(frame: panel.bounds)
+        picture.backgroundColor = .systemBlue
+        root.addSubview(panel)
+        panel.addSubview(picture)
+        let button = UIView(frame: CGRect(x: 250, y: 550, width: 56, height: 56))
+        root.addSubview(button)
+        let target = FloatingPanelDestination()
+        target.register(button, at: "toolbar")
+        target.places = ["toolbar"]
+        let animator = FloatingPanelMinimiser(content: picture, hitArea: panel)
+        animator.update(.init(collapsed: false, destination: target), reduceMotion: false)
+        animator.update(.init(collapsed: true, destination: target), reduceMotion: false)
+        try await Task.sleep(for: .milliseconds(120))
+        let moving = try XCTUnwrap(animator.snapshotForTesting?.layer.presentation())
+        XCTAssertLessThan(moving.affineTransform().a, 0.99)
+        XCTAssertGreaterThan(moving.opacity, 0.95, "Keep the picture visible during the flight")
+        XCTAssertTrue(picture.isHidden, "The live panel is hidden while its snapshot flies")
+        animator.update(.init(collapsed: false, destination: target), reduceMotion: false)
+        try await Task.sleep(for: .milliseconds(700))
+        XCTAssertEqual(picture.transform, .identity)
+        XCTAssertEqual(picture.alpha, 1)
+        XCTAssertFalse(picture.isHidden)
+        XCTAssertTrue(panel.isUserInteractionEnabled)
+        animator.update(.init(collapsed: true, destination: target), reduceMotion: false)
+        animator.update(nil)
+        try await Task.sleep(for: .milliseconds(600))
+        XCTAssertEqual(picture.transform, .identity)
+        XCTAssertFalse(picture.isHidden, "An old completion must not hide the unhosted panel")
+        XCTAssertTrue(panel.isUserInteractionEnabled)
+    }
+
+    func testHostedMinimiseMovesTheButtonAsideAndBringsItBack() async throws {
+        let host = try window(color: .white)
+        let root = host.rootViewController!.view!
+        let panel = UIView(frame: CGRect(x: 20, y: 90, width: 140, height: 280))
+        let picture = UIView(frame: panel.bounds)
+        picture.backgroundColor = .systemBlue
+        root.addSubview(panel)
+        panel.addSubview(picture)
+        let button = UIView(frame: CGRect(x: 250, y: 550, width: 56, height: 56))
+        root.addSubview(button)
+        let target = FloatingPanelDestination()
+        target.register(button, at: "toolbar") { _ in button }
+        target.places = ["toolbar"]
+        let animator = FloatingPanelMinimiser(content: picture, hitArea: panel)
+        var phases: [Bool] = []
+        let request = { (collapsed: Bool) in
+            FloatingPanelMinimisation(collapsed: collapsed, destination: target) { phases.append($0) }
+        }
+        animator.update(request(false), reduceMotion: false)
+        animator.update(request(true), reduceMotion: false)
+        XCTAssertEqual(phases, [true])
+        try await Task.sleep(for: .milliseconds(120))
+        XCTAssertLessThan(button.alpha, 1)
+        XCTAssertLessThan(button.transform.a, 1)
+        try await Task.sleep(for: .milliseconds(600))
+        XCTAssertEqual(phases, [true, false])
+        XCTAssertEqual(button.alpha, 1)
+        XCTAssertEqual(button.transform, .identity)
+
+        animator.update(request(false), reduceMotion: false)
+        XCTAssertEqual(phases, [true, false, true])
+        try await Task.sleep(for: .milliseconds(900))
+        XCTAssertEqual(phases, [true, false, true, false])
+        XCTAssertEqual(button.alpha, 1)
+        XCTAssertEqual(button.transform, .identity)
+    }
+
+    func testHostedMinimiseIgnoresInactiveAndForeignWindowAnchors() throws {
+        let host = try window(color: .white)
+        let other = try window(color: .black)
+        let button = UIView(frame: CGRect(x: 10, y: 20, width: 56, height: 56))
+        other.addSubview(button)
+        let target = FloatingPanelDestination()
+        target.register(button, at: "toolbar")
+        target.places = ["toolbar"]
+        XCTAssertNil(target.frame(in: host))
+        host.addSubview(button)
+        XCTAssertEqual(target.frame(in: host), button.frame)
+        target.places = []
+        XCTAssertNil(target.frame(in: host))
+    }
+
+    @available(iOS 26.0, *)
+    func testSimulatorPanelUsesTheHostedButtonAnchorAndRestoresItsLayout() async throws {
+        let host = try window(color: .white)
+        let bridge = AgentBridge()
+        bridge.openSimulatorPreviewFixture()
+        bridge.setSimulatorPreviewButtonHost("testToolbar", holds: true)
+        let root = UIHostingController(rootView: ZStack {
+            Button("Simulator") { bridge.toggleSimulatorPreview() }
+                .frame(width: 56, height: 56)
+                .simulatorPreviewButtonAnchor(bridge, place: "testToolbar")
+                .position(x: 270, y: 550)
+            SimulatorPreviewPanel(state: bridge.simulatorPreview, storageKey: UUID().uuidString)
+        })
+        host.rootViewController = root
+        try await Task.sleep(for: .milliseconds(200))
+        func panelRoot(in view: UIView) -> RipulFloatingPanelRootView? {
+            if let root = view as? RipulFloatingPanelRootView { return root }
+            return view.subviews.lazy.compactMap { panelRoot(in: $0) }.first
+        }
+        func snapshot(in view: UIView) -> UIView? {
+            if view.accessibilityIdentifier == "FloatingPanelMinimiseSnapshot" { return view }
+            return view.subviews.lazy.compactMap { snapshot(in: $0) }.first
+        }
+        let floatingRoot = try XCTUnwrap(panelRoot(in: root.view))
+        let panel = try XCTUnwrap(floatingRoot.panelView)
+        let picture = try XCTUnwrap(panel.subviews.first)
+        let expanded = panel.frame
+        XCTAssertGreaterThan(expanded.width, 100)
+        let target = try XCTUnwrap(bridge.simulatorPreview.buttonDestination.frame(in: host))
+        bridge.toggleSimulatorPreview()
+        try await Task.sleep(for: .milliseconds(100))
+        let midFlight = try XCTUnwrap(snapshot(in: host) as? FloatingPanelMinimiser.MorphCarrierView,
+                                      "The morph carrier flies above the chrome")
+        XCTAssertEqual(midFlight.targetIconRectInWindow.midX, target.midX, accuracy: 0.5)
+        XCTAssertEqual(midFlight.targetIconRectInWindow.midY, target.midY, accuracy: 0.5)
+        XCTAssertLessThan(midFlight.sourceRectInWindow.height, expanded.height - 20,
+                          "Only the phone chassis flies, not the floating toolbar above it")
+        XCTAssertTrue(picture.isHidden)
+        try await Task.sleep(for: .milliseconds(550))
+        XCTAssertNil(snapshot(in: host), "The carrier removes itself once handed off to the toolbar icon")
+        XCTAssertEqual(panel.frame, expanded)
+        XCTAssertTrue(picture.isHidden)
+        XCTAssertNil(floatingRoot.hitTest(CGPoint(x: expanded.midX, y: expanded.midY), with: nil))
+        bridge.toggleSimulatorPreview()
+        try await Task.sleep(for: .milliseconds(700))
+        XCTAssertNil(snapshot(in: host))
+        XCTAssertEqual(panel.frame, expanded)
+        XCTAssertEqual(picture.transform, .identity)
+        XCTAssertFalse(picture.isHidden)
+        XCTAssertTrue(panel.isUserInteractionEnabled)
+    }
+
+    @available(iOS 26.0, *)
+    func testMorphCarrierMatchesRegisteredGlyphAndCrossMorphsInFlight() async throws {
+        let host = try window(color: .black)
+        let root = host.rootViewController!.view!
+        let panel = UIView(frame: CGRect(x: 20, y: 90, width: 150, height: 340))
+        let picture = UIView(frame: panel.bounds)
+        picture.backgroundColor = .systemIndigo
+        root.addSubview(panel)
+        panel.addSubview(picture)
+
+        let button = UIView(frame: CGRect(x: 240, y: 540, width: 62, height: 62))
+        let glyphConfig = UIImage.SymbolConfiguration(pointSize: 20, weight: .semibold)
+        let glyph = UIImageView(image: UIImage(systemName: "iphone", withConfiguration: glyphConfig))
+        glyph.tintColor = .white
+        glyph.sizeToFit()
+        glyph.center = CGPoint(x: button.bounds.midX, y: button.bounds.midY)
+        button.addSubview(glyph)
+        root.addSubview(button)
+
+        let target = FloatingPanelDestination()
+        target.register(button, at: "bottomBar")
+        target.registerGlyph(glyph, at: "bottomBar")
+        target.places = ["bottomBar"]
+
+        let animator = FloatingPanelMinimiser(content: picture, hitArea: panel)
+        let layout: (CGSize) -> FloatingPanelPictureLayout = { size in
+            FloatingPanelPictureLayout(
+                pictureRect: CGRect(x: 2, y: 48, width: size.width - 4, height: size.height - 58),
+                toolbarHeight: 48,
+                cornerRadius: 22
+            )
+        }
+        let glyphFrameInHost = glyph.convert(glyph.bounds, to: host)
+        animator.update(.init(collapsed: false, destination: target, pictureLayout: layout), reduceMotion: false)
+        animator.update(.init(collapsed: true, destination: target, pictureLayout: layout), reduceMotion: false)
+
+        let carrier = try XCTUnwrap(animator.snapshotForTesting as? FloatingPanelMinimiser.MorphCarrierView)
+        XCTAssertEqual(carrier.targetIconRectInWindow.midX, glyphFrameInHost.midX, accuracy: 0.5)
+        XCTAssertEqual(carrier.targetIconRectInWindow.midY, glyphFrameInHost.midY, accuracy: 0.5)
+        XCTAssertEqual(carrier.targetIconRectInWindow.width, glyphFrameInHost.width, accuracy: 0.5)
+        XCTAssertEqual(carrier.targetIconRectInWindow.height, glyphFrameInHost.height, accuracy: 0.5)
+        // Stripping SF Symbol em-box padding keeps the target ink rect in true
+        // portrait phone proportions while mapping `glyphView` back to the exact
+        // `targetIconRectInWindow` on landing.
+        XCTAssertLessThan(carrier.targetInkRectInWindow.width, carrier.targetInkRectInWindow.height)
+        XCTAssertLessThan(carrier.targetInkRectInWindow.width, carrier.targetIconRectInWindow.width)
+        let landedGlyphFrame = carrier.glyphView.frame.applying(
+            CGAffineTransform(
+                scaleX: carrier.targetInkRectInWindow.width / carrier.bounds.width,
+                y: carrier.targetInkRectInWindow.height / carrier.bounds.height
+            )
+        ).offsetBy(dx: carrier.targetInkRectInWindow.minX, dy: carrier.targetInkRectInWindow.minY)
+        XCTAssertEqual(landedGlyphFrame.minX, carrier.targetIconRectInWindow.minX, accuracy: 0.2)
+        XCTAssertEqual(landedGlyphFrame.minY, carrier.targetIconRectInWindow.minY, accuracy: 0.2)
+        XCTAssertEqual(landedGlyphFrame.width, carrier.targetIconRectInWindow.width, accuracy: 0.2)
+        XCTAssertEqual(landedGlyphFrame.height, carrier.targetIconRectInWindow.height, accuracy: 0.2)
+        // Only the glyph inside the glass button hides, never the outer glass button itself.
+        XCTAssertEqual(button.alpha, 1)
+
+        try await Task.sleep(for: .milliseconds(240))
+        let midGlyphOpacity = carrier.glyphView.layer.presentation()?.opacity ?? 0
+        XCTAssertGreaterThan(midGlyphOpacity, 0.2, "The iphone glyph should morph in mid-flight before landing")
+
+        try await Task.sleep(for: .milliseconds(360))
+        XCTAssertNil(animator.snapshotForTesting, "Carrier hands off and leaves no stray views")
+        XCTAssertEqual(glyph.alpha, 1, "Real toolbar icon is visible immediately on handoff")
+        XCTAssertEqual(glyph.transform, .identity)
+    }
+
     func testAspectResizeFitsAvailableSpaceAndKeyboard() async throws {
         let host = try window(color: .white)
         let controller = RipulFloatingPanelController(
@@ -236,13 +487,12 @@ final class HostScreenPreviewTests: XCTestCase {
         XCTAssertEqual((gripped.height - 30) * 0.5, gripped.width, accuracy: 0.001)
     }
 
-    func testAPanelThatMovesToTheWindowsEdgesGoesOverTheBarsAndIsSizedBetweenThem() async throws {
+    func testAPanelThatMovesToTheWindowsEdgesReachesEveryEdgeAndGrowsToFullScreen() async throws {
         let host = try window(color: .white)
         let insets = host.safeAreaInsets
-        let regionHeight = host.bounds.height - insets.top - insets.bottom - 40 - 60 - 16
         var placed: [CGRect] = []
         var gripped: [CGSize] = []
-        var last: (controller: UIViewController, panel: UIView)?
+        var pinched: [CGSize] = []
         // Never placed; then left past the window's top-left; then past its foot.
         for stored in [nil, CGPoint(x: -500, y: -500), CGPoint(x: 5000, y: 5000)] {
             let store = defaults()
@@ -263,35 +513,53 @@ final class HostScreenPreviewTests: XCTestCase {
             let panel = try XCTUnwrap((controller.view as? RipulFloatingPanelRootView)?.panelView)
             placed.append(panel.frame)
             gripped.append(controller.clampedSize(CGSize(width: 4000, height: 4000)))
-            last = (controller, panel)
+            pinched.append(controller.pinchedSize(from: CGSize(width: 120, height: 270), scale: 100))
         }
         // Never placed, it starts clear of the host's top bar, as a panel kept inside does.
         XCTAssertEqual(placed[0].minX, insets.left + 8, accuracy: 0.5)
         XCTAssertEqual(placed[0].minY, insets.top + 40 + 8, accuracy: 0.5)
-        // It goes over the top bar up to the status bar, where the system takes
-        // every touch, and over the bottom bar and the home indicator right
-        // down to the window's foot.
-        XCTAssertEqual(placed[1].minX, insets.left, accuracy: 0.5)
-        XCTAssertEqual(placed[1].minY, insets.top, accuracy: 0.5)
-        XCTAssertEqual(placed[2].maxX, host.bounds.width - insets.right, accuracy: 0.5)
+        // Once moved, it reaches all four edges of the container — over status bar,
+        // side rail, bottom bar, and home indicator alike.
+        XCTAssertEqual(placed[1].minX, 0, accuracy: 0.5)
+        XCTAssertEqual(placed[1].minY, 0, accuracy: 0.5)
+        XCTAssertEqual(placed[2].maxX, host.bounds.width, accuracy: 0.5)
         XCTAssertEqual(placed[2].maxY, host.bounds.height, accuracy: 0.5)
-        // At the window's foot the grip keeps the size it has, where the room
-        // below the safe area would have shrunk it to the smallest...
+        // At the window's foot the grip keeps the size it has...
         XCTAssertEqual(gripped[2].width, placed[2].width, accuracy: 0.5)
         XCTAssertEqual(gripped[2].height, placed[2].height, accuracy: 0.5)
-        // ...and from the top-left it grows only as big as the room between the bars.
-        XCTAssertLessThanOrEqual(gripped[1].height, regionHeight + 0.5)
-        XCTAssertEqual((gripped[1].height - 30) * 0.5, gripped[1].width, accuracy: 0.001)
+        // ...and from the top-left both grip and pinch can grow to the full container bounds.
+        let fullMaxWidth = min(host.bounds.width, (host.bounds.height - 30) * 0.5)
+        XCTAssertEqual(gripped[1].width, fullMaxWidth, accuracy: 0.5)
+        XCTAssertEqual(gripped[1].height, fullMaxWidth / 0.5 + 30, accuracy: 0.5)
+        XCTAssertEqual(pinched[2].width, fullMaxWidth, accuracy: 0.5)
+        XCTAssertEqual(pinched[2].height, fullMaxWidth / 0.5 + 30, accuracy: 0.5)
+    }
 
-        // The keyboard up, the panel keeps clear of it and of the bar above it.
-        let (controller, panel) = try XCTUnwrap(last)
-        let keyboardY = controller.view.bounds.maxY - 200
-        let keyboard = controller.view.convert(CGRect(x: 0, y: keyboardY, width: host.bounds.width, height: 200),
-            to: host.screen.coordinateSpace)
-        NotificationCenter.default.post(name: UIResponder.keyboardWillChangeFrameNotification, object: nil,
-            userInfo: [UIResponder.keyboardFrameEndUserInfoKey: keyboard])
-        controller.view.layoutIfNeeded()
-        XCTAssertEqual(panel.frame.maxY, keyboardY - 60 - 8, accuracy: 0.5)
+    @available(iOS 26.0, *)
+    func testSimulatorAndBrowserPanelsReachAllWindowEdgesInsidePreviewDockWithDuoInsets() async throws {
+        let host = try window(color: .white)
+        host.frame = CGRect(x: 0, y: 0, width: 466, height: 678)
+        let bridge = AgentBridge()
+        bridge.openSimulatorPreviewFixture()
+        let dock = PreviewDockState(store: defaults())
+        let root = UIHostingController(rootView: RipulPreviewDockLayout(dock: dock) {
+            Color.clear
+                .overlay { SimulatorPreviewPanel(state: bridge.simulatorPreview, storageKey: UUID().uuidString).ignoresSafeArea() }
+        })
+        root.additionalSafeAreaInsets = UIEdgeInsets(top: 59, left: 0, bottom: 34, right: 84)
+        host.rootViewController = root
+        host.layoutIfNeeded()
+        try await Task.sleep(for: .milliseconds(250))
+        func panelRoot(in view: UIView) -> RipulFloatingPanelRootView? {
+            if let root = view as? RipulFloatingPanelRootView { return root }
+            return view.subviews.lazy.compactMap { panelRoot(in: $0) }.first
+        }
+        let floatingRoot = try XCTUnwrap(panelRoot(in: root.view))
+        let rootInWindow = floatingRoot.convert(floatingRoot.bounds, to: host)
+        XCTAssertEqual(rootInWindow.minX, 0, accuracy: 1, "Overlay must cover full window leading edge")
+        XCTAssertEqual(rootInWindow.minY, 0, accuracy: 1, "Overlay must cover full window top edge")
+        XCTAssertEqual(rootInWindow.maxX, host.bounds.width, accuracy: 1, "Overlay must cover full window trailing edge past Duo 84pt side rail")
+        XCTAssertEqual(rootInWindow.maxY, host.bounds.height, accuracy: 1, "Overlay must cover full window bottom edge")
     }
 
     @available(iOS 26.0, *)

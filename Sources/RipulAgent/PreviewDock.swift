@@ -77,10 +77,17 @@ public final class PreviewDockState: ObservableObject {
         public let foldable: Bool
         /// Its screen in points, as last seen, until the live picture says.
         public let screenSize: CGSize
+        public var kind: PreviewDeviceKind = .simulator
         public var udid: String { target.udid }
-        /// Its buttons: an Android emulator's own, or a simulator's.
+        /// Its buttons: a physical runner phone, live app, Android emulator, or iOS simulator.
         var hardwareControls: [SimulatorPreviewState.Control] {
-            AndroidEmulatorUDID.isAndroid(udid) ? SimulatorPreviewState.androidControls : SimulatorPreviewState.controls
+            switch kind {
+            case .realDeviceRunner: return SimulatorPreviewState.runnerControls
+            case .realDeviceApp: return SimulatorPreviewState.liveAppControls
+            case .simulator:
+                return AndroidEmulatorUDID.isAndroid(udid)
+                    ? SimulatorPreviewState.androidControls : SimulatorPreviewState.controls
+            }
         }
     }
 
@@ -138,6 +145,8 @@ public final class PreviewDockState: ObservableObject {
     @Published public private(set) var hovering: Kind?
     /// The screen of the simulator being dragged in, for the indicator to show its fit.
     private(set) var hoveringScreen: CGSize?
+    /// Human-readable noun for the dragged simulator/device ("simulator" or "device").
+    private(set) var hoveringLabel: String?
     /// The app's width beside the dock, as the person last dragged the divider.
     @Published public private(set) var appWidth: CGFloat?
     /// A docked simulator's screen fills the dock exactly, edge to edge, with
@@ -170,6 +179,8 @@ public final class PreviewDockState: ObservableObject {
     public var onScreenRelease: ((Surface, _ reopen: Bool) -> Void)?
     /// A docked simulator's hardware controls go to its Mac through this.
     var invoke: ((String, String, [Any], String) async -> [String: Any])?
+    /// Handles controls for docked real devices (`kind != .simulator`).
+    var onHostControl: ((String, String, String) -> Void)?
 
     private let store: UserDefaults
     private var noticeGeneration = UUID()
@@ -261,11 +272,15 @@ public final class PreviewDockState: ObservableObject {
             appMoves: appMoves)
     }
 
-    func hover(_ kind: Kind, _ over: Bool, screen: CGSize? = nil) {
+    func hover(_ kind: Kind, _ over: Bool, screen: CGSize? = nil, label: String? = nil) {
         if over {
             hoveringScreen = screen
+            hoveringLabel = label
             if hovering != kind { hovering = kind }
-        } else if hovering == kind { hovering = nil }
+        } else if hovering == kind {
+            hovering = nil
+            hoveringLabel = nil
+        }
     }
 
     func dock(_ next: Surface, side: Side = .right) {
@@ -352,7 +367,12 @@ public final class PreviewDockState: ObservableObject {
     /// (`SimulatorPreviewState.control`). A fold moves the picture to the other
     /// screen, so the live picture starts again once the fold has settled.
     func control(_ action: String) async {
-        guard case .simulator(let simulator) = surface, let invoke else { return }
+        guard case .simulator(let simulator) = surface else { return }
+        if simulator.kind != .simulator || action == "fillUsername" || action == "fillPassword" {
+            onHostControl?(simulator.udid, simulator.machineId, action)
+            return
+        }
+        guard let invoke else { return }
         let response = await invoke(simulator.machineId, "simulatorControl",
                                     [simulator.target.arguments, ["action": action]], simulator.chatId)
         guard response["success"] as? Bool == true else {
@@ -515,7 +535,7 @@ public struct RipulPreviewDockLayout<Content: View>: View {
     /// What the divider's menu calls the docked one.
     private static func name(of surface: PreviewDockState.Surface) -> String {
         switch surface {
-        case .simulator: return "Simulator"
+        case .simulator(let simulator): return simulator.kind == .simulator ? "Simulator" : "Device"
         case .browser: return "Browser"
         case .screen(let screen): return screen.title
         case .picker: return "Split View"
@@ -687,6 +707,16 @@ private struct PreviewDockMenu: View {
                 separator
             }
             if let simulator {
+                if !AndroidEmulatorUDID.isAndroid(simulator.udid) {
+                    Text("iPhone Passwords")
+                        .font(.ripul(.footnote, weight: .semibold))
+                        .foregroundStyle(.ripul(.textSecondary))
+                        .padding(.horizontal, 16).padding(.top, 6).padding(.bottom, 2)
+                        .accessibilityAddTraits(.isHeader)
+                    row("Fill Username", symbol: "person.fill", id: "fillUsername") { choose(.control("fillUsername")) }
+                    row("Fill Password", symbol: "key.fill", id: "fillPassword") { choose(.control("fillPassword")) }
+                    separator
+                }
                 ForEach(simulator.hardwareControls) { item in
                     row(item.title, symbol: item.symbol, id: item.action) { choose(.control(item.action)) }
                 }
@@ -778,8 +808,9 @@ struct PreviewDockIndicator: View {
                 } : nil
             let appWidth = insets.leading + (fitted ?? PreviewDockState.appWidth(in: safeWidth, preferred: dock.appWidth))
             if let kind = dock.hovering {
+                let dockedNoun = dock.hoveringLabel ?? "simulator"
                 RipulDockDropTarget(symbol: kind == .simulator ? "iphone" : "safari",
-                                    title: kind == .simulator ? "Release to dock the simulator" : "Release to dock the browser",
+                                    title: kind == .simulator ? "Release to dock the \(dockedNoun)" : "Release to dock the browser",
                                     detail: "The app moves to a phone's width beside it")
                 .frame(width: max(0, size.width - appWidth - 20), height: max(0, size.height - 24))
                 .position(x: appWidth + (size.width - appWidth) / 2, y: size.height / 2)
@@ -1033,9 +1064,10 @@ struct DockedSimulatorPane: View {
 
     /// Without the host's own controls (a host that gives only the video).
     private var fallbackControls: some View {
-        HStack(spacing: 8) {
-            button("pip.enter", label: "Undock simulator", id: "undock") { dock.undock() }
-            button("xmark", label: "Close simulator", id: "close") { dock.close() }
+        let noun = simulator.kind == .simulator ? "simulator" : "device"
+        return HStack(spacing: 8) {
+            button("pip.enter", label: "Undock \(noun)", id: "undock") { dock.undock() }
+            button("xmark", label: "Close \(noun)", id: "close") { dock.close() }
         }
         .padding(12)
     }
@@ -1071,6 +1103,7 @@ extension AgentBridge {
             guard let self else { return ["success": false] }
             return await self.mirrorInvoke(machineId: machineId, capability: "screenWindows", method: method, args: args, chatId: chatId)
         }
+        dock.onHostControl = onFloatingDeviceControl
         dock.content = { [weak self, weak dock] surface in
             guard let self, let dock else { return AnyView(EmptyView()) }
             return self.previewDockContent(surface, dock: dock)

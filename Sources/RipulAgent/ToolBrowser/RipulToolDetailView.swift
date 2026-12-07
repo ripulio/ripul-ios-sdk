@@ -25,7 +25,7 @@ public struct RipulToolDetailView: View {
             header
             Divider()
             ScrollView {
-                VStack(alignment: .leading, spacing: 18) {
+                LazyVStack(alignment: .leading, spacing: 18) {
                     if let why = absentExplanation {
                         Text(why)
                             .font(.ripul(.caption))

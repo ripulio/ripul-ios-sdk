@@ -194,7 +194,7 @@ struct MacroEditScreen: View {
                     }
                 }
             }
-            .alert("Couldn't save", isPresented: Binding(get: { saveError != nil }, set: { if !$0 { saveError = nil } })) {
+            .ripulAlert("Couldn't save", isPresented: Binding(get: { saveError != nil }, set: { if !$0 { saveError = nil } })) {
                 Button("OK", role: .cancel) { saveError = nil }
             } message: {
                 Text(saveError ?? "")
@@ -440,7 +440,7 @@ private struct MacroStepEditSheet: View {
                     Section(themed: "Selector (all optional — every given predicate must match)") {
                         TextField("id", text: $idText).autocorrectionDisabled()
                         TextField("text", text: $text).autocorrectionDisabled()
-                        Picker("role", selection: $role) {
+                        RipulPicker("role", selection: $role) {
                             Text("any").tag("")
                             ForEach(ScreenElementFinder.roleVocabulary, id: \.self) { Text($0).tag($0) }
                         }
@@ -463,14 +463,14 @@ private struct MacroStepEditSheet: View {
                     }.ripulThemedListRows()
                 case .scroll:
                     Section(themed: "Scroll") {
-                        Picker("Direction", selection: $direction) {
+                        RipulPicker("Direction", selection: $direction) {
                             ForEach(["up", "down", "left", "right"], id: \.self) { Text($0).tag($0) }
                         }
                         TextField("Amount (0.1–2.0)", text: $amountText).keyboardType(.decimalPad)
                     }.ripulThemedListRows()
                 case .wait:
                     Section(themed: "Wait") {
-                        Picker("Until it is", selection: $state) {
+                        RipulPicker("Until it is", selection: $state) {
                             Text("visible").tag("visible")
                             Text("gone").tag("gone")
                         }

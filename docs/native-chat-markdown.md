@@ -66,12 +66,18 @@ An assistant message (its prose and its markdown tabs) can be drawn a top-level 
 
 ## Maintained dependency
 
-The SDK pins `ripulio/swift-markdown-ui` to a release. The fork starts at upstream
+The SDK pins `ripulio/swift-markdown-ui` by commit SHA (`ripul` `be6c280` in
+`Package.swift`, including `2.5.0` and the iOS list-link selection fix). The
+fork starts at upstream
 2.4.1 and keeps its MIT licence. `RIPUL.md` in that repository describes the patch:
 stable block-view positions during streaming, a nested `blockPath` on code-block
-configuration, correct language extraction from a fence's info string, and
+configuration, correct language extraction from a fence's info string,
 adaptive table layout with cell alignment exposed to the theme, a minimum-width
-overflow policy, and read-only access to the current block path.
+overflow policy, read-only access to the current block path, the always-on
+single-pass layout and compact rendering passes documented below, and disabling
+iOS `.textSelection` on lists whose links sit above another item or block (which
+otherwise hit-test into the next item's ±16 pt `TextSelectionInteractionView`
+dead zone).
 App-specific styling lives here rather than in the fork.
 
 ## Checks
@@ -181,3 +187,119 @@ Ordinary and unrecognized languages keep the existing Copy/Wrap/Show more panel.
 `ripul-native-app/Tests/MarkdownExtensions` is the standalone simulator app for
 these production components. It exercises rendering and actual controls without
 screenshot comparisons; see its README for the build and test command.
+
+## Layout and first-pass height performance (November 2026)
+
+Owned-list row sizing (`UIHostingController.sizeThatFits` as a child view
+controller in the window) originally suffered two compounding costs: almost every
+Markdown row measured before its `BlockMarginsPreference` and `GeometryReader`
+table width settled (causing mid-scroll/idle `[LISTCORR]` height corrections of
+up to 285 pt), and per-block/per-item/per-cell SwiftUI wrapper views plus
+`AttributedString` dictionary bridging made tall messages take 19–30 ms to settle.
+
+Passes 1–7 (`c3f0df90f`..`f369e15b6`, fork `perf/lighter-blocks` `97cd258`..`ad7867f`)
+run unconditionally by default with no runtime A/B switches, eliminating height
+corrections and cutting layout time by 4–6× while keeping SwiftUI's native `Text`
+and byte-identical rendered pixels:
+
+### Always-on layout and rendering passes
+
+- **Passes 1–3 (`97cd258`..`c1bf001`):** `markdownBlockMargins(NativeChatMarkdownBlocks.blockMargins)` computes top-level and nested block spacing from the parsed AST on pass 1 (skipping `BlockMarginsPreference`); `BulletedListView` and single-item `NumberedListView` skip `ColumnWidthPreference`; and `NativeChatMarkdownTable` uses `NativeTableViewportLayout` + tap-deferred `NativeTableWidthControl` instead of an eager `SwiftUI.Menu`.
+- **Pass 4 (`c6d0fcc`):** Declarative `.paragraph(lineSpacing: .em(0.2))`, `MarkdownTableCellStyle`, pre-collected `textStyleAttributes`, single-pass inline font resolution, flattened stateless `InlineText` / single-child `BlockSequence`, and non-overlapping `Shape`-batched table backgrounds and borders.
+- **Passes 5–6 (`942cb35`..`68dd3f9`):** `Equatable` on `Theme`/`BlockStyle`/`InlineTextStyles` so unrelated UIKit environment updates do not re-evaluate `Markdown` subtrees; `BulletedListLayout` + `BulletProbeMetricsCache` + 6-slot `BulletedListLayout.Cache` without per-item `Label`/`HStack`s; bare `Text` cells in `AdaptiveTableLayout`; `ParagraphStackLayout`; and `DirectTextStyle` `Text(verbatim:)` balanced concatenation (skipping `Foundation.AttributedString` and `AttributedStringTextStorage` bridging for plain/strong/emphasis runs).
+- **Pass 7 (`f53b0d5`..`ad7867f`, SDK `f369e15b6`):** Declarative `.headings(fontWeight: .semibold, fontSize: .em(1.1), lineSpacing: .em(0.15))`, `DirectBlockSequenceView` + `BlockSpacedStackLayout` for mixed top-level replies (skipping `VStack`, `_PaddingLayout`, `BlockNode` switch chains, `HeadingView` `AnyView`s, and `.id(kebabCased())`), `StaticViewBatch` binary tuple unrolling (`< 32` items), `InlineAttributesCache`, `MarkdownContent.hasImages`, zero-allocation `hasMultipleTextChunks`, and `sizedAtAvailableWidth` tracking so dual-width container layouts (`NativeAdaptiveGroupBubbleLayout`) re-measure tables cleanly at `placedWidth`.
+
+### Device benchmarks on iPhone 15 Pro Max (`ripul://perf?bench=markdown`)
+
+`NativeChatMarkdownBench` compares Markdown (`selectable` and `markdown`) directly
+against plain `SwiftUI.Text` (`plainSelectable` and `plain`) as child view controllers:
+
+- **Real-list height corrections (`[LISTCORR]`):** Scrolling a long chat before
+  Passes 1–3 produced **19 height corrections** (up to `−285 pt` on replies with
+  tables; `1031 → 951 pt` on a thinking block). With Passes 1–7 active, **0
+  corrections** occur across newly mounted and idle-built rows, at identical
+  drawn heights.
+- **Child view controller `sizeThatFits` (`400 pt`, 5-round medians in `[MDBENCH]`):**
+  - Pass 4 (`d680802ef`, thermal fair, non-selectable): against old settled
+    layout (`first + settle`), `reply` dropped `28.9 → 10.9 ms` (`selectable`
+    `17.2 → 10.8`), `list` `22.8 → 10.5`, `table` `30.1 → 7.3`, `paragraphs`
+    `6.3 → 3.0`, `notice` `3.8 → 1.7`, `code` `8.1 → 2.4`, with identical
+    heights (`818, 394, 39, 504, 603, 485, 617` pt).
+  - Pass 5 (`e445d4d61`, thermal nominal, selectable): against Pass 4 alone,
+    `list` `10.1 → 5.9 ms`, `reply` `9.8 → 7.2`, `table` `6.7 → 5.0`,
+    `paragraphs` `2.8 → 2.8`, `code` `2.6 → 3.1`.
+  - Pass 6 (`8d3b59b39`, fork `83cd82d`, thermal nominal, 5 rounds):
+
+| Sample (`400 pt`) | Morning settled | Pass 4 (selectable) | Pass 5 (selectable) | Pass 6 (selectable) | Pass 6 (non-selectable) | Plain `SwiftUI.Text` (non-selectable) |
+|---|---:|---:|---:|---:|---:|---:|
+| `reply` | 22.2 ms | 9.0 ms | 7.2 ms | **5.4 ms** | **5.5 ms** | 7.5 ms |
+| `list` | 19.0 ms | 9.3 ms | 5.9 ms | **4.1 ms** | **3.8 ms** | 4.6 ms |
+| `table` | 21.9 ms | 6.3 ms | 5.0 ms | **3.6 ms** | — | — |
+| `paragraphs` | — | 2.8 ms | 2.8 ms | **2.0 ms** | — | — |
+| `code` | — | 2.4 ms | 3.1 ms | **2.4 ms** | — | — |
+
+  - Pass 7 (`f369e15b6`, fork `ad7867f`): adds a further 3–12% reduction on mixed
+    top-level replies (`8.12 → 7.49 ms` selectable, `5.54 → 4.99 ms`
+    non-selectable on iOS Simulator at `400 pt`), with replay verification on the
+    full 158-row `"Train yard Mac builds"` chat showing `78,381 pt` settled
+    height and `0` idle layout calls.
+
+### Remaining cost floor in `reply`
+
+Time Profiler (`xctrace`) on Pass 7 shows MarkdownUI's own Swift code is under
+**4%** of `reply`'s `sizeThatFits`. The remaining cost is SwiftUI/CoreText/UIKit
+work required for faithful rendering and interaction:
+
+- **27 separate `SwiftUI.Text` views + CoreText + inline `code` background runs
+  (~61%):** Each block, bullet item, and table cell needs its own `Text` view
+  (and `.textSelection(.enabled)` adds ~0.09 ms per `Text` responder). Runs of
+  paragraphs cannot be merged into one `Text` without changing pixels or
+  corrupting selection copy because `SwiftUICore` (`Text.ResolvedProperties.Paragraph`)
+  constructs one uniform `NSParagraphStyle` from `EnvironmentValues.lineSpacing`
+  (`3 pt`) and overwrites per-run `AttributedString` `paragraphStyle`.
+- **Table `ScrollView(.horizontal)`, width control, and cell measures (~19%,
+  ~1.0 ms total on 15 Pro Max):** `AdaptiveTableLayout` already sets
+  `canReuseUnwrappedCellHeights = true` so unwrapped cells are measured once, and
+  `ScrollView(.horizontal)` is required for horizontal overflow and
+  `NativeReplySwipeGesture` touch ownership.
+- **`NativeToolCodeBlock` (~12%, ~0.65 ms in `reply`, 2.4 ms for a 30-line `code`
+  message on 15 Pro Max)** and **6 bullet SF Symbol `Image`s (~8%)**: neither has
+  a ≥ 1 ms per-message saving available without removing required controls
+  (`ScrollView`, `Copy`, or `Wrap`).
+
+### Cross-revision parity tests and rules for future changes
+
+- **Mandatory parity checks before changing Markdown layout or theme code:**
+  1. `NativeChatMarkdownParityTests/testDefaultConfigurationMatchesForkC6d0fccBaseline`
+     (iOS Simulator, iOS 27 @ 3x): verifies all **35 UIKit PNG SHA-256 digests**,
+     byte counts, first-pass heights, and settled heights (7 corpus documents ×
+     widths `320`/`400` × `selectable` `false`/`true`, plus all 7 `[MDBENCH]`
+     samples) against the baseline captured at `e1b1eb1ed` (fork `c6d0fcc`).
+  2. `NativeChatMarkdownParityTests/testStaticMarginsMatchHeightsAndRenderedPixelsAcrossCorpus`
+     and `testBenchSamplesFirstPassStaticEqualsSettledDynamic` (macOS and iOS).
+  3. Fork `swift test --skip FontPropertiesTests` (80 tests, including
+     `LightweightBlocksTests` and `StaticBlockMarginsTests` byte-for-byte TIFF
+     comparisons).
+- **What is safe vs unsafe to change:**
+  - **Keep `NativeChatMarkdownBlocks.blockMargins` and `NativeChatMarkdownBlocks.margins(_:)`
+    in lockstep with `NativeChatMarkdownTheme`:** static first-pass heights only
+    match dynamic `.markdownMargin(...)` preferences when both tables agree.
+  - **Keep `NativeTableViewportLayout.explicitAlignment` returning `nil`:** the
+    default implementation queries child alignment guides before `availableWidth`
+    is seeded, causing a redundant narrow table measurement pass.
+  - **Keep `Theme.==` exhaustive in the fork:** omitting any stored style or
+    revision causes SwiftUI's `Equatable` short-circuit to drop theme changes.
+  - **Keep `BlockSpacedStackLayout` gated to `listLevel == 0` and proposing
+    `proposalWidth` in `placeSubviews`:** nested multi-block list items rely on
+    `VStack`'s `.firstTextBaseline` inside `Label`, and proposing `itemSize.width`
+    instead of `proposalWidth` invalidates width-keyed caches in
+    `BulletedListLayout` and `AdaptiveTableLayout`.
+  - **Keep `ScrollView(.horizontal)` on tables and code blocks:** removing or
+    deferring the `UIScrollView` breaks `NativeReplySwipeGesture`'s ancestry check
+    for horizontal pan ownership.
+  - **Never schedule `onViewportResize()` from `NativeTableViewportLayout.sizeThatFits`:**
+    dual-width parent layouts (`NativeAdaptiveGroupBubbleLayout` probing `291 pt`
+    beside and `373 pt` underneath in the same pass) hit `ScrollView(.horizontal)`'s
+    cached height on the second probe and would schedule `resizeRevision &+= 1`
+    every RunLoop turn; pin `placedWidth` in `placeSubviews` and check
+    `NativeChatMarkdownParityTests/testPass6BulletListStreamingAndIdleConvergence`.

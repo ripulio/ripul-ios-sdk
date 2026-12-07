@@ -44,9 +44,15 @@ struct NativeChatViewport: Equatable {
 
     /// One committed layout, in the scroll view's content coordinates.
     struct Geometry: Equatable {
-        /// Row ids top to bottom, and each row's top.
-        var order: [String] = []
-        var tops: [String: CGFloat] = [:]
+        /// Row ids top to bottom, each id's place among them, and each row's top in the
+        /// same order. The list builds `order` and `index` again only when its rows
+        /// change and shares them between layouts, so a measured row makes only
+        /// `topList` anew. Until 11 November 2026 the tops were a dictionary by id,
+        /// rebuilt for every row whenever one was measured: 1-2.6 ms a layout at 640
+        /// rows on an iPhone 17 Pro Max.
+        private(set) var order: [String] = []
+        private(set) var index: [String: Int] = [:]
+        private(set) var topList: [CGFloat] = []
         var contentHeight: CGFloat = 0
         var viewportHeight: CGFloat = 0
         /// Space above the first row and below the last that scrolls with the content:
@@ -58,18 +64,46 @@ struct NativeChatViewport: Equatable {
         var end: CGFloat { max(-topInset, contentHeight + bottomInset - viewportHeight) }
         var start: CGFloat { -topInset }
 
+        init() {}
+
+        /// Rows `order`, each id's place in it (`index`), and their tops in that order.
+        init(order: [String], index: [String: Int], tops: [CGFloat]) {
+            assert(order.count == tops.count && index.count == order.count, "a top and a place for every row")
+            self.order = order
+            self.index = index
+            topList = tops
+        }
+
+        /// A row below the others.
+        mutating func append(_ id: String, top: CGFloat) {
+            index[id] = order.count
+            order.append(id)
+            topList.append(top)
+        }
+
+        /// The top of the row `id`, nil when it is not in this layout.
+        func top(of id: String) -> CGFloat? { index[id].map { topList[$0] } }
+
+        /// Each row's top by id, as `geometry.tops[id]`.
+        var tops: Tops { Tops(geometry: self) }
+
+        struct Tops {
+            fileprivate let geometry: Geometry
+            subscript(id: String) -> CGFloat? { geometry.top(of: id) }
+        }
+
         /// The row on screen at `offset`: the last whose top is at or above it, else the
         /// first, with its top. A binary search: it runs on every frame of a scroll.
         func firstVisible(at offset: CGFloat) -> (id: String, top: CGFloat)? {
             guard !order.isEmpty else { return nil }
             var low = 0
-            var high = order.count
+            var high = topList.count
             while low < high {
                 let mid = (low + high) / 2
-                if (tops[order[mid]] ?? .infinity) <= offset { low = mid + 1 } else { high = mid }
+                if topList[mid] <= offset { low = mid + 1 } else { high = mid }
             }
-            let id = order[max(0, low - 1)]
-            return tops[id].map { (id, $0) }
+            let at = max(0, low - 1)
+            return (order[at], topList[at])
         }
     }
 
@@ -96,7 +130,7 @@ struct NativeChatViewport: Equatable {
     /// Distance from the end: positive while the end is below the screen.
     var lag: CGFloat { (geometry?.end ?? offset) - offset }
     var isFollowing: Bool { intent == .entering || intent == .following }
-    var isGliding: Bool { isFollowing && abs(lag) > 0.5 }
+    var isGliding: Bool { intent == .following && abs(lag) > 0.5 }
 
     // MARK: Intents
 
@@ -119,7 +153,7 @@ struct NativeChatViewport: Equatable {
 
     /// Hold `rowID` where it is now on screen (or `screenOffset` below the visible top).
     mutating func read(rowID: String, screenOffset: CGFloat? = nil) {
-        let top = geometry?.tops[rowID] ?? offset
+        let top = geometry?.top(of: rowID) ?? offset
         intent = .reading(rowID: rowID, screenOffset: screenOffset ?? (top - offset))
         velocity = 0
     }
@@ -159,7 +193,14 @@ struct NativeChatViewport: Equatable {
     /// the offset to apply in the same pass. Entering and reading place the chat by
     /// their own rule on every commit; following and manual carry the live offset by
     /// the reference row's translation, which is nothing when the layout is the same.
-    mutating func commit(_ new: Geometry, liveOffset: CGFloat, now: Double) -> CGFloat {
+    mutating func commit(_ new: Geometry, liveOffset: CGFloat, now: Double, pixel: CGFloat = 0) -> CGFloat {
+        // UIKit keeps the offset on whole pixels, so what the list wrote comes back rounded.
+        // Within a pixel of the model's own offset, the live offset is the model's: a glide's
+        // steps of less than half a pixel then add up. Read back rounded each pass, they were
+        // taken back, and a glide within about a point of the end stepped in place for good
+        // (Peter's Duo, 12 November 2026: lag 0.7 pt, velocity 5 pt/s, some 22 frames a second
+        // for minutes, holding the chat list's updates as if the chat were being scrolled).
+        let liveOffset = geometry != nil && abs(liveOffset - offset) < pixel ? offset : liveOffset
         if intent == .entering, now >= enterUntil { intent = .following }
         let jump = jumpToEnd
         jumpToEnd = false
@@ -183,12 +224,12 @@ struct NativeChatViewport: Equatable {
                 offset = clampForFollow(liveOffset + translation(of: Self.newestSurvivor(old, new), old, new), in: new)
             }
         case .reading(let rowID, let screenOffset):
-            if let top = new.tops[rowID] {
+            if let top = new.top(of: rowID) {
                 offset = clamp(top - screenOffset, in: new)
             } else if let survivor = Self.nearestSurvivor(of: rowID, old, new) {
                 // The row went: hold the nearest row that stayed, as it was on screen.
                 let next = clamp(liveOffset + translation(of: survivor, old, new), in: new)
-                intent = .reading(rowID: survivor, screenOffset: (new.tops[survivor] ?? next) - next)
+                intent = .reading(rowID: survivor, screenOffset: (new.top(of: survivor) ?? next) - next)
                 offset = next
             } else {
                 offset = clamp(liveOffset, in: new)
@@ -233,20 +274,20 @@ struct NativeChatViewport: Equatable {
 
     /// How far `rowID` moved between the layouts (0 when it isn't in both).
     private func translation(of rowID: String?, _ old: Geometry, _ new: Geometry) -> CGFloat {
-        guard let rowID, let before = old.tops[rowID], let after = new.tops[rowID] else { return 0 }
+        guard let rowID, let before = old.top(of: rowID), let after = new.top(of: rowID) else { return 0 }
         return after - before
     }
 
     /// Following, the reference: the newest row present before and after.
     static func newestSurvivor(_ old: Geometry, _ new: Geometry) -> String? {
-        old.order.last(where: { new.tops[$0] != nil })
+        old.order.last(where: { new.index[$0] != nil })
     }
 
     /// The row that stayed nearest to `rowID` in the old order, looking up then down.
     static func nearestSurvivor(of rowID: String, _ old: Geometry, _ new: Geometry) -> String? {
-        guard let index = old.order.firstIndex(of: rowID) else { return newestSurvivor(old, new) }
-        for i in stride(from: index - 1, through: 0, by: -1) where new.tops[old.order[i]] != nil { return old.order[i] }
-        for i in index + 1..<old.order.count where new.tops[old.order[i]] != nil { return old.order[i] }
+        guard let index = old.index[rowID] else { return newestSurvivor(old, new) }
+        for i in stride(from: index - 1, through: 0, by: -1) where new.index[old.order[i]] != nil { return old.order[i] }
+        for i in index + 1..<old.order.count where new.index[old.order[i]] != nil { return old.order[i] }
         return nil
     }
 

@@ -579,7 +579,7 @@ public struct RipulScopeOverridesScreen: View {
         Form {
             if hasStyles {
                 Section {
-                    Picker("Style", selection: Binding<String?>(
+                    RipulPicker("Style", selection: Binding<String?>(
                         get: { RipulThemeEngine.current.styleAssignments[kind]?[element] },
                         set: { RipulThemeEngine.assign(style: $0, kind: kind, element: element) })) {
                         Text(styleKind?.defaultStyleLabel ?? "Default").tag(String?.none)
@@ -642,7 +642,7 @@ struct RipulScopeContent: View {
     var body: some View {
         let _ = themeVersion
         DisclosureGroup(isExpanded: $expanded) {
-            Picker("Style", selection: Binding<String?>(
+            RipulPicker("Style", selection: Binding<String?>(
                 get: { RipulThemeEngine.current.styleAssignments[kind]?[scope.id] },
                 set: { RipulThemeEngine.assign(style: $0, kind: kind, element: scope.id) })) {
                 Text(styleKind?.defaultStyleLabel ?? "Default").tag(String?.none)

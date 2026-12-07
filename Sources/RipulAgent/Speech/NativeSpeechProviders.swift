@@ -548,6 +548,62 @@ public final class ElevenLabsNativeSpeechProvider: NSObject, NativeSpeechProvidi
 
     // MARK: Realtime STT
 
+    /// What `startCapture` brought up: the running engine, the rate its chunks are sent at,
+    /// and the buffer a conversation's capture keeps.
+    private struct CaptureStart: @unchecked Sendable {
+        let engine: AVAudioEngine
+        let sampleRate: Int
+        let retained: BufferedSpeechAudio?
+    }
+
+    /// The queue the microphone is brought up on with `voiceStartOffMain`: one at a time, in
+    /// order with the session's deactivations.
+    private nonisolated static var audioSetupQueue: DispatchQueue { VoiceAudioSession.captureQueue }
+
+    /// The session (when asked), the engine, its tap and its start. Safe on any thread: it
+    /// touches only AVFoundation and what it is given, and reaches the provider only through
+    /// `level`, which hops to the main actor itself.
+    private nonisolated static func startCapture(configureSession: Bool, buffered: Bool, sink: PendingAudioSink,
+                                                 level: @escaping @Sendable (Float) -> Void) throws -> CaptureStart {
+        if configureSession { try VoiceAudioSession.configureForRecordingOnAnyThread() }
+        let engine = AVAudioEngine()
+        let input = engine.inputNode
+        let format = input.outputFormat(forBus: 0)
+        // The microphone's own rate goes no further than the tap.
+        guard let downsampler = SpeechAudioDownsampler(input: format) else {
+            throw ProviderError.unsupportedSampleRate(format.sampleRate)
+        }
+        let sampleRate = downsampler.sampleRate
+        let retainedAudio = buffered ? BufferedSpeechAudio(sampleRate: sampleRate) : nil
+        input.installTap(onBus: 0, bufferSize: 4096, format: format) { buffer, _ in
+            guard let channel = buffer.floatChannelData?[0] else { return }
+            let frames = Int(buffer.frameLength)
+            var energy: Float = 0
+            for i in 0..<frames {
+                let sample = max(-1.0, min(1.0, channel[i]))
+                energy += sample * sample
+            }
+            if frames > 0 { level((energy / Float(frames)).squareRoot()) }
+            guard let payloadData = downsampler.convert(buffer), !payloadData.isEmpty else { return }
+            if let retainedAudio {
+                retainedAudio.append(payloadData, voiced: frames > 0 && (energy / Float(frames)).squareRoot() > 0.012)
+                return
+            }
+            let payload: [String: Any] = [
+                "message_type": "input_audio_chunk",
+                "audio_base_64": payloadData.base64EncodedString(),
+                "sample_rate": sampleRate,
+            ]
+            if let json = try? JSONSerialization.data(withJSONObject: payload),
+               let text = String(data: json, encoding: .utf8) {
+                sink.push(text)
+            }
+        }
+        engine.prepare()
+        try engine.start()
+        return CaptureStart(engine: engine, sampleRate: sampleRate, retained: retainedAudio)
+    }
+
     /// Brings the mic up FIRST, then mints the token and opens the socket.
     ///
     /// The original order did the network work first and started capture last,
@@ -575,60 +631,61 @@ public final class ElevenLabsNativeSpeechProvider: NSObject, NativeSpeechProvidi
             guard transcriptionID == captureID else { return }
             guard permitted else { throw ProviderError.microphoneDenied }
 
-            try VoiceAudioSession.configureForRecording()
-
-            let engine = AVAudioEngine()
-            let input = engine.inputNode
-            let format = input.outputFormat(forBus: 0)
-            // The microphone's own rate goes no further than the tap.
-            guard let downsampler = SpeechAudioDownsampler(input: format) else {
-                VoiceAudioSession.releaseIfIdle()
-                throw ProviderError.unsupportedSampleRate(format.sampleRate)
-            }
-            let sampleRate = downsampler.sampleRate
-
             // Captured strongly by the tap so the audio thread never reaches back
             // through `self` for the socket (it may not exist yet).
             let sink = PendingAudioSink()
-            audioSink = sink
-            audioEngine = engine
-            let retainedAudio = bufferedConversationTranscription ? BufferedSpeechAudio(sampleRate: sampleRate) : nil
-            bufferedAudio = retainedAudio
-
-            input.installTap(onBus: 0, bufferSize: 4096, format: format) { [weak self] buffer, _ in
-                guard let channel = buffer.floatChannelData?[0] else { return }
-                let frames = Int(buffer.frameLength)
-                var energy: Float = 0
-                for i in 0..<frames {
-                    let sample = max(-1.0, min(1.0, channel[i]))
-                    energy += sample * sample
-                }
-                // Mic energy tells the caller the user is still talking even when
-                // the transcript stream has gone quiet — see TranscriptionEvent.
-                if frames > 0 {
-                    let rms = (energy / Float(frames)).squareRoot()
-                    Task { @MainActor [weak self] in
-                        guard let self, self.transcriptionID == captureID else { return }
-                        self.onEvent?(.audioLevel(rms))
-                    }
-                }
-                guard let payloadData = downsampler.convert(buffer), !payloadData.isEmpty else { return }
-                if let retainedAudio {
-                    retainedAudio.append(payloadData, voiced: frames > 0 && (energy / Float(frames)).squareRoot() > 0.012)
-                    return
-                }
-                let payload: [String: Any] = [
-                    "message_type": "input_audio_chunk",
-                    "audio_base_64": payloadData.base64EncodedString(),
-                    "sample_rate": sampleRate,
-                ]
-                if let json = try? JSONSerialization.data(withJSONObject: payload),
-                   let text = String(data: json, encoding: .utf8) {
-                    sink.push(text)
+            let buffered = bufferedConversationTranscription
+            // Mic energy tells the caller the user is still talking even when
+            // the transcript stream has gone quiet — see TranscriptionEvent.
+            let level: @Sendable (Float) -> Void = { [weak self] rms in
+                Task { @MainActor [weak self] in
+                    guard let self, self.transcriptionID == captureID else { return }
+                    self.onEvent?(.audioLevel(rms))
                 }
             }
-            engine.prepare()
-            try engine.start()
+            let started: CaptureStart
+            #if DEBUG
+            let setupBegan = DebugProbes.off ? nil : CACurrentMediaTime()
+            #endif
+            let offMain = NativeChatPerformance.isEnabled(.voiceStartOffMain)
+            if offMain {
+                // `voiceStartOffMain`: the session, the engine and its start on a queue of
+                // their own. On Peter's Duo they held the main thread 116-245 ms each time
+                // voice mode started (AVFAudio waiting in mach_msg, 19 November 2026).
+                let configure = !VoiceAudioSession.isHeld
+                started = try await withCheckedThrowingContinuation { continuation in
+                    Self.audioSetupQueue.async {
+                        do {
+                            continuation.resume(returning: try Self.startCapture(
+                                configureSession: configure, buffered: buffered, sink: sink, level: level))
+                        } catch {
+                            continuation.resume(throwing: error)
+                        }
+                    }
+                }
+                // stopTranscription() while the engine was starting: this capture is no
+                // longer wanted, and nothing else knows about its engine.
+                guard transcriptionID == captureID else {
+                    started.engine.stop()
+                    started.engine.inputNode.removeTap(onBus: 0)
+                    VoiceAudioSession.releaseIfIdleOnCaptureQueue()
+                    return
+                }
+            } else {
+                try VoiceAudioSession.configureForRecording()
+                started = try Self.startCapture(configureSession: false, buffered: buffered, sink: sink, level: level)
+            }
+            #if DEBUG
+            if let setupBegan {
+                PerfJournal.append(String(format: "[VOICESTART] offMain=%@ live after %.0f ms", offMain ? "on" : "off",
+                                          (CACurrentMediaTime() - setupBegan) * 1000))
+            }
+            #endif
+            audioSink = sink
+            audioEngine = started.engine
+            bufferedAudio = started.retained
+            let sampleRate = started.sampleRate
+            let retainedAudio = started.retained
 
             if let retainedAudio {
                 let streamID = UUID().uuidString
@@ -740,7 +797,11 @@ public final class ElevenLabsNativeSpeechProvider: NSObject, NativeSpeechProvidi
         wsTask?.cancel(with: .normalClosure, reason: nil)
         wsTask = nil
         onEvent = nil
-        VoiceAudioSession.releaseIfIdle()
+        if NativeChatPerformance.isEnabled(.voiceStartOffMain) {
+            VoiceAudioSession.releaseIfIdleOnCaptureQueue()
+        } else {
+            VoiceAudioSession.releaseIfIdle()
+        }
     }
 
     public func stopTranscription() {

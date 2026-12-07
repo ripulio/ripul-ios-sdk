@@ -8,6 +8,10 @@ private struct SessionRowsKeepOneHeightKey: EnvironmentKey {
     static let defaultValue = true
 }
 
+private struct SessionColumnKnownWidthKey: EnvironmentKey {
+    static let defaultValue: CGFloat = 0
+}
+
 extension EnvironmentValues {
     var compactSessionRows: Bool {
         get { self[CompactSessionRowsKey.self] }
@@ -22,6 +26,13 @@ extension EnvironmentValues {
         get { self[SessionRowsKeepOneHeightKey.self] }
         set { self[SessionRowsKeepOneHeightKey.self] = newValue }
     }
+
+    /// Pre-known column width from `SessionChatColumns`, avoiding a post-layout
+    /// `onGeometryChange` pass across all mounted session rows when crossing 400pt.
+    var sessionColumnKnownWidth: CGFloat {
+        get { self[SessionColumnKnownWidthKey.self] }
+        set { self[SessionColumnKnownWidthKey.self] = newValue }
+    }
 }
 
 /// Measure the list's actual pane once, including when it sits beside a chat.
@@ -29,14 +40,21 @@ extension EnvironmentValues {
 struct AdaptiveSessionRowDensity: ViewModifier {
     @Environment(\.dynamicTypeSize) private var dynamicTypeSize
     @Environment(\.defaultMinListRowHeight) private var minimumRowHeight
+    @Environment(\.sessionColumnKnownWidth) private var knownWidth
     @State private var isNarrow = false
 
     func body(content: Content) -> some View {
-        let compact = isNarrow && !dynamicTypeSize.isAccessibilitySize
-        content
+        let narrow = knownWidth > 0 ? (knownWidth < 400) : isNarrow
+        let compact = narrow && !dynamicTypeSize.isAccessibilitySize
+        let configured = content
             .environment(\.compactSessionRows, compact)
             .environment(\.defaultMinListRowHeight, compact ? 44 : minimumRowHeight)
-            .onGeometryChange(for: Bool.self) { $0.size.width < 400 } action: { isNarrow = $0 }
+        if knownWidth > 0 {
+            configured
+        } else {
+            configured
+                .onGeometryChange(for: Bool.self) { $0.size.width < 400 } action: { if isNarrow != $0 { isNarrow = $0 } }
+        }
     }
 }
 
@@ -131,13 +149,28 @@ struct TagLozenge: View {
             .foregroundStyle(Color.accentColor)
             .padding(.horizontal, 6)
             .padding(.vertical, 2)
-            .background(Capsule().fill(Color.accentColor.opacity(0.14)))
+            .background {
+                #if canImport(UIKit)
+                CapsulePillSurface(color: Color.accentColor.opacity(0.14))
+                #else
+                Capsule().fill(Color.accentColor.opacity(0.14))
+                #endif
+            }
             .uiKitIdentifier("UnifiedSessionRow.tagLozenge")
     }
 }
 
+/// Shared callback box owned in `@State` by `GlassSessionsList` so `UnifiedSessionRow`
+/// can conform to `Equatable` and skip unchanged rows without fresh per-row closures.
+@MainActor
+final class SessionRowActionBox {
+    var onToggleStartedChats: ((UnifiedSession, Bool) -> Void)?
+    var onSessionAction: ((SessionRowAction, UnifiedSession) -> Void)?
+    init() {}
+}
+
 @available(iOS 26.0, macOS 26.0, *)
-public struct UnifiedSessionRow: View {
+public struct UnifiedSessionRow: View, Equatable {
     /// Row observes only the session-list leaf store so body re-runs are
     /// scoped to session-list data changes (activity, phases, todo states).
     /// Where this row is being rendered. Same identity resolution, same
@@ -149,7 +182,7 @@ public struct UnifiedSessionRow: View {
     /// from the picker cache alone, which falls back to the provider's DEFAULT
     /// model when the user has never picked one, and so routinely named a
     /// model the session wasn't running.
-    public enum Presentation {
+    public enum Presentation: Equatable {
         case list
         case lozenge
 
@@ -157,8 +190,10 @@ public struct UnifiedSessionRow: View {
     }
 
     @Environment(\.compactSessionRows) private var compactSessionRows
-    @Environment(\.sessionRowsKeepOneHeight) private var keepsOneHeight
     var sessionStore: SessionListStore
+    var navigationStore: NavigationStore? = nil
+    var listVisibility: SessionListVisibility? = nil
+    var actionBox: SessionRowActionBox? = nil
     let session: UnifiedSession
     var presentation: Presentation = .list
     /// The user's explicit model pick for this session, when there is one.
@@ -278,11 +313,72 @@ public struct UnifiedSessionRow: View {
         self.unreadMentionCount = unreadMentionCount
     }
 
-    /// How many of the chats put away under this one are mid-turn, each read
-    /// as this row's own is, so a head and the rows it stands for cannot
-    /// disagree.
-    private var startedChatsRunning: Int {
-        startedChatsPutAway.reduce(0) { sessionStore.isRunning($1) ? $0 + 1 : $0 }
+    func listWired(
+        navigationStore: NavigationStore,
+        listVisibility: SessionListVisibility?,
+        actionBox: SessionRowActionBox
+    ) -> Self {
+        var copy = self
+        copy.navigationStore = navigationStore
+        copy.listVisibility = listVisibility
+        copy.actionBox = actionBox
+        return copy
+    }
+
+    nonisolated public static func == (lhs: UnifiedSessionRow, rhs: UnifiedSessionRow) -> Bool {
+        // Off the main thread: unequal, as `RipulSessionsView.==` (a crash on the 15 when SwiftUI
+        // compared the list off the main thread, 17 November 2026).
+        guard Thread.isMainThread else { return false }
+        return MainActor.assumeIsolated {
+            guard lhs.onToggleStartedChats == nil, rhs.onToggleStartedChats == nil,
+                  lhs.onSessionAction == nil, rhs.onSessionAction == nil else {
+                return false
+            }
+            guard lhs.session == rhs.session,
+                  lhs.session.ripulSession?.sourceChatId == rhs.session.ripulSession?.sourceChatId,
+                  lhs.session.ripulSession?.typingNames == rhs.session.ripulSession?.typingNames,
+                  lhs.session.ripulSession?.latestReplyAuthorName == rhs.session.ripulSession?.latestReplyAuthorName,
+                  lhs.presentation == rhs.presentation,
+                  lhs.modelIdOverride == rhs.modelIdOverride,
+                  lhs.cachedLastActive == rhs.cachedLastActive,
+                  lhs.isOpening == rhs.isOpening,
+                  lhs.isArchiving == rhs.isArchiving,
+                  lhs.isDeleting == rhs.isDeleting,
+                  lhs.isDeletingFromHost == rhs.isDeletingFromHost,
+                  lhs.machineIcon == rhs.machineIcon,
+                  lhs.hideProjectName == rhs.hideProjectName,
+                  lhs.hideBranch == rhs.hideBranch,
+                  lhs.isSelectMode == rhs.isSelectMode,
+                  lhs.isSelected == rhs.isSelected,
+                  lhs.isGroupChat == rhs.isGroupChat,
+                  lhs.isTeamShared == rhs.isTeamShared,
+                  lhs.titleLineLimit == rhs.titleLineLimit,
+                  lhs.familyDepth == rhs.familyDepth,
+                  lhs.startedChats == rhs.startedChats,
+                  lhs.startedChatsClosed == rhs.startedChatsClosed,
+                  lhs.startedChatsNeedLooking == rhs.startedChatsNeedLooking,
+                  lhs.startedChatsPutAway == rhs.startedChatsPutAway,
+                  lhs.attention == rhs.attention,
+                  lhs.attentionGiven == rhs.attentionGiven,
+                  lhs.unreadMentionCount == rhs.unreadMentionCount,
+                  lhs.sessionStore === rhs.sessionStore,
+                  lhs.navigationStore === rhs.navigationStore,
+                  lhs.listVisibility === rhs.listVisibility,
+                  lhs.actionBox === rhs.actionBox else {
+                return false
+            }
+            if !lhs.startedChatsPutAway.isEmpty {
+                for (leftChild, rightChild) in zip(lhs.startedChatsPutAway, rhs.startedChatsPutAway)
+                    where leftChild.ripulSession?.sourceChatId != rightChild.ripulSession?.sourceChatId {
+                    return false
+                }
+            }
+            return true
+        }
+    }
+
+    private var observesLiveCells: Bool {
+        listVisibility?.observesLiveCells(for: session.id) ?? true
     }
 
     /// Whether this session's last agent turn has gone unlooked-at.
@@ -304,101 +400,6 @@ public struct UnifiedSessionRow: View {
         unreadMentionCount ?? PendingQuestionStore.shared.unreadMentionCount(anyOf: session.attentionKeys)
     }
 
-    /// Bold for an unread reply, and for a question or mention waiting on you.
-    private var isUnread: Bool {
-        sessionStore.isUnread(anyOf: session.readStateKeys)
-            || pendingAttention != nil
-    }
-
-    private var isPinned: Bool {
-        sessionStore.isPinned(anyOf: session.readStateKeys)
-    }
-
-    private var customSessionIcon: String? {
-        sessionStore.customIcon(anyOf: session.readStateKeys)
-    }
-
-    /// Live in-progress TodoWrite plan for this row. Uses the *plain*
-    /// `visibleTodoState` so the subtitle keeps ticking through `1/4`,
-    /// `2/4`, ... even if the user has opened the chat once already.
-    private var activePlan: TodoState? {
-        guard let ripul = session.ripulSession else { return nil }
-        if let byTab = sessionStore.visibleTodoState(for: ripul.id) { return byTab }
-        return sessionStore.visibleTodoState(for: ripul.sourceChatId)
-    }
-
-    /// Live plan for the "Plan done" fallback only. Uses the *list*
-    /// variant so a fully-completed plan clears from the row once the
-    /// user opens the chat.
-    private var listPlan: TodoState? {
-        guard let ripul = session.ripulSession else { return nil }
-        if let byTab = sessionStore.visibleTodoStateForList(for: ripul.id) { return byTab }
-        return sessionStore.visibleTodoStateForList(for: ripul.sourceChatId)
-    }
-
-    /// Live "what's it doing right now" event for this row — carries the
-    /// tool name (for icon lookup), display label (for the middle text),
-    /// and second-lozenge detail (filename / pattern / command).
-    private var latestToolActivity: AgentActivityEvent? {
-        toolActivity(of: session)
-    }
-
-    /// Live tool activity for this row's icons: its own when present, or the
-    /// first active tool among put-away started chats when this row is idle.
-    private var activeToolActivity: AgentActivityEvent? {
-        latestToolActivity ?? startedChatsPutAway.lazy.compactMap { toolActivity(of: $0) }.first
-    }
-
-    private func toolActivity(of session: UnifiedSession) -> AgentActivityEvent? {
-        guard let ripul = session.ripulSession else { return nil }
-        if let byTab = sessionStore.latestToolActivityForList(for: ripul.id) { return byTab }
-        return sessionStore.latestToolActivityForList(for: ripul.sourceChatId)
-    }
-
-    /// Best-known "last active" time. Checks live bridge events, the
-    /// resolved session-id cache (for cold start), and scanner file mtime.
-    ///
-    /// With its started chats put away, the time is the family's: that of
-    /// whichever chat in it was active last. Each is read through its own
-    /// cell, as this row's is, so the time moves with a chat that is working.
-    private var effectiveLastActive: Date {
-        var best = liveLastActive(of: session)
-        for started in startedChatsPutAway { best = max(best, liveLastActive(of: started)) }
-        if let t = cachedLastActive { best = max(best, t) }
-        if let t = PendingQuestionStore.shared.latestMentionAt(anyOf: session.attentionKeys) { best = max(best, t) }
-        if let pendingAttention { best = max(best, Date(timeIntervalSince1970: pendingAttention.createdAt / 1000)) }
-        return best
-    }
-
-    /// A chat's scanned time, moved on by a live event under any of its names.
-    private func liveLastActive(of session: UnifiedSession) -> Date {
-        var best = session.lastUsed
-        if let ripul = session.ripulSession {
-            if let t = sessionStore.lastActive(for: ripul.id) { best = max(best, t) }
-            if let t = sessionStore.lastActive(for: ripul.sourceChatId) { best = max(best, t) }
-        }
-        for key in session.matchKeys {
-            if let t = sessionStore.lastActive(for: key) { best = max(best, t) }
-        }
-        return best
-    }
-
-    /// Session-row action buttons declared by tools (e.g. "Show Plan").
-    private var sessionActions: [SessionRowAction] {
-        guard let ripul = session.ripulSession else { return [] }
-        return sessionStore.sessionActions(for: ripul.id)
-            ?? sessionStore.sessionActions(for: ripul.sourceChatId)
-            ?? []
-    }
-
-    private var providerIcon: String {
-        ProviderConstants.icon(for: session.provider, providerLabel: session.providerLabel)
-    }
-
-    private var providerColor: Color {
-        ProviderConstants.color(for: session.provider, providerLabel: session.providerLabel)
-    }
-
     /// Resolved identity of the MODEL in use (glyph, colour, label) — e.g. a
     /// Kimi-via-env-swap session inside the Claude Code harness resolves to
     /// ☾ teal "Kimi K3", not the harness identity. nil when the model is
@@ -413,16 +414,23 @@ public struct UnifiedSessionRow: View {
     /// pill alike. See the subtitle.
     private var toolChangeAnimation: Animation? { .easeInOut(duration: 0.175) }
 
-    /// True when both a plan is in progress AND a tool call is active —
-    /// determines whether the third row (inline tool line) is shown.
-    private var hasInlineToolActivity: Bool {
-        let state = SessionSubtitleState.resolve(activePlan: activePlan, listPlan: listPlan, latestToolActivity: latestToolActivity)
-        return state.planIsInProgress && latestToolActivity != nil
-    }
+    /// How much the row's own sizes grow with the text, where the screen asks for it
+    /// (`ripulScalesWithText`: the iPhone's monitor, whose large text is Dynamic Type). There the
+    /// icon, its badges and the gaps kept their phone sizes beside text half as large again (Peter,
+    /// 19 November 2026: "the rows look cramped… compare the icon size of the row to the title").
+    /// Elsewhere 1: a phone's rows look as they always have, at any text size.
+    @Environment(\.ripulScalesWithText) private var scalesWithText
+    @ScaledMetric(relativeTo: .body) private var bodyScale: CGFloat = 100
+    private var metric: CGFloat { scalesWithText ? max(1, bodyScale / 100) : 1 }
 
-    private var iconSize: CGFloat { presentation.isLozenge ? 13 : 16 }
-    private var iconWidth: CGFloat { presentation.isLozenge ? 20 : 28 }
-    private var titleFont: Font {
+    private var iconSize: CGFloat { (presentation.isLozenge ? 13 : 16) * metric }
+    private var iconWidth: CGFloat { (presentation.isLozenge ? 20 : 28) * metric }
+    /// The row's own top and bottom padding: with the list's 4-point insets, 6 points of room above
+    /// and below that grow with `metric`.
+    private var rowVerticalPadding: CGFloat {
+        (presentation.isLozenge || compactListRow ? 0 : 2 * metric) + 4 * (metric - 1)
+    }
+    private func titleFont(isUnread: Bool) -> Font {
         presentation.isLozenge ? .ripul(.caption, weight: .semibold)
             : .ripul(compactSessionRows ? .subheadline : .body, weight: isUnread ? .bold : .regular)
     }
@@ -434,21 +442,45 @@ public struct UnifiedSessionRow: View {
     }
     private var compactListRow: Bool { compactSessionRows && !presentation.isLozenge }
     private var detailFont: Font { presentation.isLozenge ? .ripul(.caption2) : .ripul(.caption) }
+    /// The title line's least height, and the gap between the row's lines. The
+    /// trailing column's two lines take both, so they line up with the text's.
+    private var titleSlotMinHeight: CGFloat { (presentation.isLozenge ? 16 : (compactListRow ? 19 : 21)) * metric }
+    private var lineSpacing: CGFloat { (compactListRow ? 2 : 3) * metric }
+    /// The subtitle line's least height in the list.
+    fileprivate static let listSubtitleMinHeight: CGFloat = 19
 
-    /// Text for the leading slot of the idle detail row: the model in use
-    /// (e.g. "Opus 4.6", "Kimi K3") when one resolved, else the harness
-    /// label. The leading icon is model-aligned too, so both slots agree.
-    private var modelOrProviderName: String {
-        modelIdentity?.label
-            ?? session.modelDisplayName
-            ?? ProviderConstants.label(for: session.provider, providerLabel: session.providerLabel)
+    private var effectiveToggleStartedChats: (() -> Void)? {
+        guard startedChats > 0 && !isSelectMode && !presentation.isLozenge else { return nil }
+        if let onToggleStartedChats { return onToggleStartedChats }
+        guard let actionBox else { return nil }
+        let session = self.session
+        let isClosed = self.startedChatsClosed
+        return { actionBox.onToggleStartedChats?(session, isClosed) }
     }
 
     public var body: some View {
         // Counted, not marked: a mark records why each row redrew, too dear
         // for every row of a list (the perf journal's counts).
         let _ = MainThreadSampler.count("UnifiedSessionRow.body")
-        HStack(spacing: presentation.isLozenge ? 6 : 12) {
+        let observesLive = observesLiveCells
+        let pending = pendingAttention
+        // Bold for an unread reply, and for a question or mention waiting on you.
+        let isUnread = sessionStore.isUnread(session, observed: observesLive) || pending != nil
+        let isPinned = !presentation.isLozenge && pending == nil && !isUnread
+            ? sessionStore.isPinned(session, observed: observesLive)
+            : false
+        let resolvedIdentity = modelIdentity
+        let resolvedProvider = ProviderConstants.resolve(provider: session.provider, providerLabel: session.providerLabel)
+        let resolvedProviderIcon = resolvedProvider?.sfSymbol ?? "message.fill"
+        let resolvedProviderColor = resolvedProvider?.resolvedColor ?? ProviderConstants.color(for: nil, providerLabel: nil)
+        // Text for the leading slot of the idle detail row: the model in use
+        // (e.g. "Opus 4.6", "Kimi K3") when one resolved, else the harness
+        // label. The leading icon is model-aligned too, so both slots agree.
+        let resolvedName = resolvedIdentity?.label
+            ?? session.modelDisplayName
+            ?? resolvedProvider?.label
+            ?? ProviderConstants.defaultLabel
+        HStack(spacing: presentation.isLozenge ? 6 : 12 * metric) {
             // Selection checkmark
             if isSelectMode {
                 Image(systemName: isSelected ? "checkmark.circle.fill" : "circle")
@@ -463,12 +495,14 @@ public struct UnifiedSessionRow: View {
             // tool starts or changes, then fades back to the user-configured
             // session icon, model family glyph, or harness provider icon.
             ZStack(alignment: .bottomTrailing) {
-                LeadingSessionIcon(
-                    toolActivity: activeToolActivity,
-                    customSessionIcon: customSessionIcon,
-                    modelIdentity: modelIdentity,
-                    providerIcon: providerIcon,
-                    providerColor: providerColor,
+                LeadingSessionIconHost(
+                    sessionStore: sessionStore,
+                    listVisibility: listVisibility,
+                    session: session,
+                    startedChatsPutAway: startedChatsPutAway,
+                    modelIdentity: resolvedIdentity,
+                    providerIcon: resolvedProviderIcon,
+                    providerColor: resolvedProviderColor,
                     iconSize: iconSize,
                     iconWidth: iconWidth,
                     animation: toolChangeAnimation
@@ -479,31 +513,31 @@ public struct UnifiedSessionRow: View {
                 // One slot: unread outranks pinned, because it asks for
                 // action and a pin is already shown by the row's position.
                 if !presentation.isLozenge {
-                    if let pending = pendingAttention {
+                    if let pending {
                         Image(systemName: pending.isMention ? "at.circle.fill" : "questionmark.bubble.fill")
-                            .font(.ripulIcon(size: 12, weight: .medium))
+                            .font(.ripulIcon(size: 12 * metric, weight: .medium))
                             .foregroundStyle(.tint)
-                            .background(.background, in: RoundedRectangle(cornerRadius: 2))
-                            .offset(x: 4, y: 4)
+                            .modifier(RowBadgeBacking(shape: RoundedRectangle(cornerRadius: 2)))
+                            .offset(x: 4 * metric, y: 4 * metric)
                             .accessibilityLabel(pending.isMention
                                 ? "\(pending.fromName ?? "Someone") mentioned you" : "Needs your answer")
                             .uiKitIdentifier("UnifiedSessionRow.questionIndicator")
                     } else if isUnread {
                         Image(systemName: "envelope")
-                            .font(.ripulIcon(size: 11, weight: .medium))
+                            .font(.ripulIcon(size: 11 * metric, weight: .medium))
                             // .primary, not .white: the backing is
                             // .background, which is white in light mode.
                             .foregroundStyle(.ripul(.text))
-                            .background(.background, in: RoundedRectangle(cornerRadius: 2))
-                            .offset(x: 4, y: 4)
+                            .modifier(RowBadgeBacking(shape: RoundedRectangle(cornerRadius: 2)))
+                            .offset(x: 4 * metric, y: 4 * metric)
                             .accessibilityLabel("Unread reply")
                             .uiKitIdentifier("UnifiedSessionRow.unreadIndicatorEnvelope")
                     } else if isPinned {
                         Image(systemName: "pin.fill")
-                            .font(.ripulIcon(size: 10, weight: .medium))
+                            .font(.ripulIcon(size: 10 * metric, weight: .medium))
                             .foregroundStyle(.ripul(.text))
-                            .background(.background, in: RoundedRectangle(cornerRadius: 2))
-                            .offset(x: 4, y: 4)
+                            .modifier(RowBadgeBacking(shape: RoundedRectangle(cornerRadius: 2)))
+                            .offset(x: 4 * metric, y: 4 * metric)
                             .accessibilityLabel("Pinned")
                             .uiKitIdentifier("UnifiedSessionRow.pinnedIndicator")
                     }
@@ -513,250 +547,121 @@ public struct UnifiedSessionRow: View {
             .modifier(StartedChatsToggle(
                 count: startedChats, isClosed: startedChatsClosed,
                 // Selecting rows owns the tap; the top-bar pill has no family to show.
-                action: startedChats > 0 && !isSelectMode && !presentation.isLozenge ? onToggleStartedChats : nil))
+                action: effectiveToggleStartedChats))
 
-            VStack(alignment: .leading, spacing: compactListRow ? 2 : 3) {
-                // Shared priority chain: in-progress plan > live tool call > completed plan > idle.
-                let subtitleState = SessionSubtitleState.resolve(
-                    activePlan: activePlan,
-                    listPlan: listPlan,
-                    latestToolActivity: latestToolActivity
-                )
-
-                // Decide which lozenge (if any) belongs on the subtitle line.
-                let lozengeContent: SessionTitleLozenge.Content? = {
-                    switch subtitleState {
-                    case .planInProgress(let plan): return .plan(plan)
-                    case .toolActivity(let activity): return .tool(activity)
-                    case .planCompleted(let plan): return .plan(plan)
-                    default: return nil
-                    }
-                }()
-
-                let subtitleDetail = subtitleState.detailText
-
-                // When a plan is driving the row, a concurrent tool call gets
-                // its own additional line below the activeForm.
-                let inlineToolActivity: AgentActivityEvent? = {
-                    guard subtitleState.planIsInProgress else { return nil }
-                    return latestToolActivity
-                }()
-
-                let subtitleKey = subtitleState.subtitleKey(inlineToolActivity: inlineToolActivity)
-
-                // Unread replies use a bold title alongside the envelope.
-                HStack(spacing: 6) {
-                    Text(session.title).ripulText()
-                        .font(titleFont)
-                        .lineLimit(titleLineLimit)
-                        .truncationMode(.tail)
-                        .uiKitIdentifier("UnifiedSessionRow.title")
-                    // Started chats that are put away: how many, so the row
-                    // does not look like a chat by itself. Tinted when one of
-                    // them is working or asking.
-                    if startedChatsClosed, startedChats > 0, !presentation.isLozenge {
-                        let tint: Color = startedChatsNeedLooking ? .accentColor : Color.ripul(.textSecondary)
-                        Text("+\(startedChats)")
-                            .font(.ripul(.caption2, weight: .semibold).monospacedDigit())
-                            .foregroundStyle(tint)
-                            .padding(.horizontal, 6)
-                            .padding(.vertical, 2)
-                            .background(Capsule().fill(tint.opacity(0.14)))
-                            .fixedSize()
-                            .accessibilityLabel("\(startedChats) \(startedChats == 1 ? "chat" : "chats") under it put away")
-                            .uiKitIdentifier("UnifiedSessionRow.startedChatsCount")
-                    }
-                    let typingNames = session.ripulSession?.typingNames ?? []
-                    let isTyping = !typingNames.isEmpty
-                    let personName = isTyping ? typingNames.joined(separator: ", ") : session.ripulSession?.latestReplyAuthorName
-                    if let author = personName, !author.isEmpty {
-                        Spacer(minLength: 0)
-                        SessionReplyAuthorLayout {
-                            HStack(spacing: 2) {
-                                Text(author)
-                                    .lineLimit(1)
-                                    .truncationMode(.tail)
-                                if isTyping {
-                                    Text("…").fixedSize()
-                                }
-                            }
-                            .font(.ripul(.caption2, weight: .semibold))
-                            .foregroundStyle(isTyping ? Color.accentColor : Color.ripul(.textSecondary))
-                            .padding(.horizontal, 6)
-                            .padding(.vertical, 2)
-                            .background {
-                                Capsule()
-                                    .fill(isTyping ? Color.accentColor.opacity(0.18) : Color.ripul(.textSecondary).opacity(0.12))
-                                    .shadow(color: Color.accentColor.opacity(isTyping ? 0.55 : 0), radius: 5)
-                            }
-                        }
-                        .layoutPriority(1)
-                        .accessibilityLabel(isTyping ? "\(author) typing" : "Latest reply from \(author)")
-                        .uiKitIdentifier("UnifiedSessionRow.replyAuthorLozenge")
-                    }
-                }
-                .singleLineSlot(
-                    font: titleStrutFont,
-                    minHeight: presentation.isLozenge ? 16 : (compactListRow ? 19 : 21),
-                    enabled: titleLineLimit == 1
-                )
-
-                // Subtitle row: lozenge (if any) at the start, then the
-                // detail text for the current state, or provider/project/
-                // branch/time as the default fallback.
-                Group {
-                    if lozengeContent != nil || subtitleDetail != nil {
-                        HStack(spacing: 6) {
-                            if let lozengeContent {
-                                SessionTitleLozenge(content: lozengeContent)
-                            }
-                            if let subtitleDetail {
-                                Text(subtitleDetail)
-                                    .font(detailFont)
-                                    .foregroundStyle(.ripul(.textSecondary))
-                                    .lineLimit(1)
-                                    .truncationMode(.middle)
-                                    .contentTransition(.opacity)
-                                    .uiKitIdentifier("UnifiedSessionRow.subtitle.detailText")
-                            }
-                        }
-                    } else {
-                        HStack(spacing: 4) {
-                            // Started by a chat that is not in the list (archived, filtered
-                            // out, or on another Mac): with no row to sit under, say whose it is.
-                            if familyDepth == 0, !presentation.isLozenge, let starter = session.startedBy?.title {
-                                Image(systemName: "arrow.turn.down.right")
-                                    .font(.ripulIcon(.caption2))
-                                    .foregroundStyle(.ripul(.textSecondary))
-                                    .accessibilityLabel("Started by")
-                                Text(starter)
-                                    .font(detailFont)
-                                    .foregroundStyle(.ripul(.textSecondary))
-                                    .lineLimit(1)
-                                    // Whose chat it is outranks its folder and branch for the room there is.
-                                    .layoutPriority(0.5)
-                                    .uiKitIdentifier("UnifiedSessionRow.subtitle.startedBy")
-                                Text("·").foregroundStyle(.ripul(.textSecondary))
-                            }
-                            // Machine icon at the start of the detail row, before the CLI name.
-                            if let machineIcon {
-                                Image(systemName: machineIcon)
-                                    .font(.ripulIcon(.caption2))
-                                    .foregroundStyle(.ripul(.textSecondary))
-                                    .uiKitIdentifier("UnifiedSessionRow.subtitle.machineIcon")
-                            }
-                            Text(modelOrProviderName)
-                                .font(detailFont)
-                                .foregroundStyle(modelIdentity?.color ?? providerColor)
-                                .lineLimit(1)
-                                // The most identifying fact on the line: in the
-                                // top bar's ~150pt slot the project and branch
-                                // truncate before the model name does.
-                                .layoutPriority(1)
-                                .uiKitIdentifier("UnifiedSessionRow.subtitle.providerName")
-
-                            // The starter's name takes the folder's place: the line has room for one of them.
-                            if let project = session.projectName, !hideProjectName,
-                               !(familyDepth == 0 && !presentation.isLozenge && session.startedBy?.title != nil) {
-                                Text("·").foregroundStyle(.ripul(.textSecondary))
-                                    .uiKitIdentifier("UnifiedSessionRow.subtitle.projectSeparator")
-                                Text(project)
-                                    .font(detailFont)
-                                    .foregroundStyle(.ripul(.textSecondary))
-                                    .lineLimit(1)
-                                    .uiKitIdentifier("UnifiedSessionRow.subtitle.projectName")
-                            }
-
-                            if let branch = session.gitBranch, !hideBranch {
-                                Text("·").foregroundStyle(.ripul(.textSecondary))
-                                    .uiKitIdentifier("UnifiedSessionRow.subtitle.branchSeparator")
-                                Image(systemName: "arrow.triangle.branch")
-                                    .font(.ripulIcon(.caption2))
-                                    .foregroundStyle(.ripul(.textSecondary))
-                                    .uiKitIdentifier("UnifiedSessionRow.subtitle.branchIcon")
-                                Text(branch)
-                                    .font(detailFont)
-                                    .foregroundStyle(.ripul(.textSecondary))
-                                    .lineLimit(1)
-                                    .uiKitIdentifier("UnifiedSessionRow.subtitle.branchName")
-                            }
-
-                            // Tag lozenges — after the repo/branch label. Left
-                            // out of the pill: user-authored labels are how you
-                            // pick a session OUT of a list, and they'd eat the
-                            // width the model and project need.
-                            if !presentation.isLozenge {
-                                // Plan link tags are machine identity — the
-                                // plan screen renders that relationship; the
-                                // row never shows the raw key.
-                                ForEach(SessionTagVisibility.userTags(session.tags), id: \.self) { tag in
-                                    TagLozenge(text: tag)
-                                }
-                            }
-                        }
-                        .lineLimit(1)
-                        .truncationMode(.tail)
-                    }
-                }
-                // The unstyled separators otherwise inherit body size and
-                // hold a compact subtitle line taller than its caption text.
-                .font(compactListRow ? detailFont : nil)
-                .singleLineSlot(
-                    font: detailFont,
-                    minHeight: presentation.isLozenge ? 16 : 19
-                )
-                // A new tool animates the icon, the lozenge and this line
-                // (0.175 s): in the session list while it can be seen (on an
-                // iPhone it stays behind an open chat), and in the chat's
-                // top-bar pill. Both were off from 18 October 2026, when every
-                // tool changed the pill's width and morphed the bar's glass;
-                // the pill has filled its slot while the agent works since then,
-                // so its width no longer changes. Measured 23 October in the
-                // session families harness (--pill-demo), a tool every 0.75 s,
-                // the top of the 43-83 a minute a phone saw: animating the pill
-                // adds about 0.3 s of the app's processor in 30 (1%) and
-                // nothing measurable in the render server.
-                .animationWhileSessionListSeen(toolChangeAnimation, value: subtitleKey)
-
-                // Third row: only when a plan is driving the row AND a tool
-                // call is live underneath it. The top-bar pill is two lines
-                // tall, so it keeps the plan line and drops this one, as do
-                // rows that keep one height (the tool is still the icon).
-                if let inlineToolActivity, !presentation.isLozenge, !keepsOneHeight {
+            // The text and the trailing column level on the title line, so the
+            // time sits level with the title and its lozenges however many
+            // lines are under them. The icon stays centred on both lines: the
+            // trailing column is never taller than the text beside it.
+            HStack(alignment: .sessionRowTitleLine, spacing: presentation.isLozenge ? 6 : 12 * metric) {
+                VStack(alignment: .leading, spacing: lineSpacing) {
+                    // Unread replies use a bold title alongside the envelope.
                     HStack(spacing: 6) {
-                        SessionTitleLozenge(content: .tool(inlineToolActivity))
-                        if let toolDetail = inlineToolActivity.detail, !toolDetail.isEmpty {
-                            Text(toolDetail)
-                                .font(.ripul(.caption))
-                                .foregroundStyle(.ripul(.textSecondary))
-                                .lineLimit(1)
-                                .truncationMode(.middle)
-                                .contentTransition(.opacity)
-                                .uiKitIdentifier("UnifiedSessionRow.inlineTool.detailText")
+                        Text(session.title).ripulText()
+                            .font(titleFont(isUnread: isUnread))
+                            .lineLimit(titleLineLimit)
+                            .truncationMode(.tail)
+                            .uiKitIdentifier("UnifiedSessionRow.title")
+                        // Started chats that are put away: how many, so the row
+                        // does not look like a chat by itself. Tinted when one of
+                        // them is working or asking.
+                        if startedChatsClosed, startedChats > 0, !presentation.isLozenge {
+                            let tint: Color = startedChatsNeedLooking ? .accentColor : Color.ripul(.textSecondary)
+                            Text("+\(startedChats)")
+                                .font(.ripul(.caption2, weight: .semibold).monospacedDigit())
+                                .foregroundStyle(tint)
+                                .padding(.horizontal, 6)
+                                .padding(.vertical, 2)
+                                .background {
+                                    #if canImport(UIKit)
+                                    CapsulePillSurface(color: tint.opacity(0.14))
+                                    #else
+                                    Capsule().fill(tint.opacity(0.14))
+                                    #endif
+                                }
+                                .fixedSize()
+                                .accessibilityLabel("\(startedChats) \(startedChats == 1 ? "chat" : "chats") under it put away")
+                                .uiKitIdentifier("UnifiedSessionRow.startedChatsCount")
+                        }
+                        let typingNames = session.ripulSession?.typingNames ?? []
+                        let isTyping = !typingNames.isEmpty
+                        let personName = isTyping ? typingNames.joined(separator: ", ") : session.ripulSession?.latestReplyAuthorName
+                        if let author = personName, !author.isEmpty {
+                            Spacer(minLength: 0)
+                            SessionReplyAuthorLayout {
+                                HStack(spacing: 2) {
+                                    Text(author)
+                                        .lineLimit(1)
+                                        .truncationMode(.tail)
+                                    if isTyping {
+                                        Text("…").fixedSize()
+                                    }
+                                }
+                                .font(.ripul(.caption2, weight: .semibold))
+                                .foregroundStyle(isTyping ? Color.accentColor : Color.ripul(.textSecondary))
+                                .padding(.horizontal, 6)
+                                .padding(.vertical, 2)
+                                .background {
+                                    // Avoid `.shadow(color: .clear, radius: 0)` when idle: even a
+                                    // clear shadow with radius 0 triggers an offscreen `shadowClear`
+                                    // compositing pass on the badge's PortalGroupMarkerView.
+                                    if isTyping {
+                                        Capsule()
+                                            .fill(Color.accentColor.opacity(0.18))
+                                            .shadow(color: Color.accentColor.opacity(0.55), radius: 5)
+                                    } else {
+                                        Capsule()
+                                            .fill(Color.ripul(.textSecondary).opacity(0.12))
+                                    }
+                                }
+                            }
+                            .layoutPriority(1)
+                            .accessibilityLabel(isTyping ? "\(author) typing" : "Latest reply from \(author)")
+                            .uiKitIdentifier("UnifiedSessionRow.replyAuthorLozenge")
                         }
                     }
-                    .transition(.opacity.combined(with: .move(edge: .top)))
-                }
-            }
-            .frame(maxWidth: presentation.isLozenge ? nil : .infinity, alignment: .leading)
-            // The divider under the row starts where the text does, not under
-            // the icon (Peter, 23 October 2026). Without this the list lines
-            // it up with the first text in the row, which is the model's
-            // glyph when the icon is one. A family's dividers read it too
-            // (`glassRowGroupDivider`).
-            .alignmentGuide(.listRowSeparatorLeading) { $0[.leading] }
-            .animationWhileSessionListSeen(toolChangeAnimation, value: hasInlineToolActivity)
+                    .singleLineSlot(
+                        font: titleStrutFont,
+                        minHeight: titleSlotMinHeight,
+                        fillsProposedWidth: !presentation.isLozenge,
+                        enabled: titleLineLimit == 1
+                    )
+                    .alignmentGuide(.sessionRowTitleLine) { $0[VerticalAlignment.center] }
 
-            // List-only trailing chrome. The top-bar pill hugs its content and
-            // sits between two 44pt buttons — there is no room for a running
-            // indicator, tool action buttons or a timestamp, and the chat
-            // screen states all three itself.
-            if !presentation.isLozenge {
-                listTrailingChrome
+                    SessionRowSubtitleSlot(
+                        sessionStore: sessionStore,
+                        listVisibility: listVisibility,
+                        session: session,
+                        presentation: presentation,
+                        compactListRow: compactListRow,
+                        detailFont: detailFont,
+                        familyDepth: familyDepth,
+                        machineIcon: machineIcon,
+                        resolvedName: resolvedName,
+                        resolvedIdentityColor: resolvedIdentity?.color ?? resolvedProviderColor,
+                        hideProjectName: hideProjectName,
+                        hideBranch: hideBranch,
+                        toolChangeAnimation: toolChangeAnimation
+                    )
+                }
+                .frame(maxWidth: presentation.isLozenge ? nil : .infinity, alignment: .leading)
+                // The divider under the row starts where the text does, not under
+                // the icon (Peter, 23 October 2026). Without this the list lines
+                // it up with the first text in the row, which is the model's
+                // glyph when the icon is one. A family's dividers read it too
+                // (`glassRowGroupDivider`).
+                .alignmentGuide(.listRowSeparatorLeading) { $0[.leading] }
+
+                // List-only trailing chrome. The top-bar pill hugs its content and
+                // sits between two 44pt buttons — there is no room for a running
+                // indicator, tool action buttons or a timestamp, and the chat
+                // screen states all three itself.
+                if !presentation.isLozenge {
+                    listTrailingChrome(pendingAttentionCreatedAt: pending?.createdAt)
+                }
             }
         }
-        .padding(.vertical, presentation.isLozenge || compactListRow ? 0 : 2)
-        .clipShape(VerticalRowClipShape(enabled: !presentation.isLozenge))
+        .padding(.vertical, rowVerticalPadding)
         .uiKitIdentifier("UnifiedSessionRow.container")
     }
 
@@ -781,49 +686,487 @@ public struct UnifiedSessionRow: View {
     /// running. When the row itself is idle and only a put-away started chat is
     /// running, uses that running child's model/provider color.
     var runningIndicatorColor: Color {
-        if !sessionStore.isRunning(session),
-           let runningChild = startedChatsPutAway.first(where: { sessionStore.isRunning($0) }) {
+        Self.resolveRunningIndicatorColor(
+            sessionStore: sessionStore,
+            session: session,
+            startedChatsPutAway: startedChatsPutAway,
+            modelIdOverride: modelIdOverride,
+            observed: observesLiveCells
+        )
+    }
+
+    fileprivate static func resolveRunningIndicatorColor(
+        sessionStore: SessionListStore,
+        session: UnifiedSession,
+        startedChatsPutAway: [UnifiedSession],
+        modelIdOverride: String?,
+        observed: Bool
+    ) -> Color {
+        if !sessionStore.isRunning(session, observed: observed),
+           let runningChild = startedChatsPutAway.first(where: { sessionStore.isRunning($0, observed: observed) }) {
             return runningChild.iconColor()
         }
         return session.iconColor(modelIdOverride: modelIdOverride)
     }
-    /// The busy indicator, parked UNDER the timestamp instead of beside it.
-    ///
-    /// Stacked because it is the trailing column's *second* fact, not a
-    /// competitor for the row's horizontal run — every point it took there was
-    /// taken from the title and the tool lozenges, which are what you actually
-    /// read the row for. The timestamp is already the narrowest thing on the
-    /// right, so the icon fits under it for free.
-    ///
-    /// The slot keeps its height whether or not the glyph is in it: a turn
-    /// starting or ending must not resize the row, or a list of live sessions
-    /// twitches every time one of them changes state.
-    ///
-    /// Unread replies are indicated by the bold title and envelope; a chat
-    /// awaiting input may already have been read.
-    ///
-    /// A group chat's icon shares the slot at its trailing edge, so it sits
-    /// under the time and holds still while the busy icon comes and goes
-    /// beside it.
-    ///
-    /// A chat whose started chats are put away is busy while one of them is:
-    /// their rows are not there to say so, and a family that is put away is
-    /// one row.
+
+    fileprivate static func liveToolActivity(
+        of session: UnifiedSession,
+        in sessionStore: SessionListStore,
+        observed: Bool
+    ) -> AgentActivityEvent? {
+        guard let ripul = session.ripulSession else { return nil }
+        if let byTab = sessionStore.latestToolActivityForList(for: ripul.id, observed: observed) { return byTab }
+        return sessionStore.latestToolActivityForList(for: ripul.sourceChatId, observed: observed)
+    }
+
     @ViewBuilder
-    private var runningIndicatorSlot: some View {
-        // The live phase of a chat open here; for one that is not, what its Mac's list said.
-        let ownRunning = sessionStore.isRunning(session)
-        let startedRunning = startedChatsRunning
+    private func listTrailingChrome(pendingAttentionCreatedAt: Double?) -> some View {
+        // Buttons a tool puts on the row, on the title line before the column.
+        SessionRowActionButtonsSlot(
+            sessionStore: sessionStore,
+            listVisibility: listVisibility,
+            session: session,
+            onSessionAction: onSessionAction,
+            actionBox: actionBox
+        )
+
+        // The time over the row's rightmost icon, both on one centre line:
+        // Peter, 17 November 2026, of a time over the group icon ("neither
+        // vertically centered with [the person lozenge] or horizontally centred
+        // with the person icon"), and 19 November 2026, of a row with three
+        // icons ("I want the timer to always stay in the same place, above the
+        // right-hand side icon, but centered above it"). The column's two lines
+        // take the struts and the gap of the title and subtitle beside it, and
+        // the time's is the row's title line. Each item is measured by what it
+        // draws (`TrailingColumnTime`, `TrailingColumnSymbol`,
+        // `RunningIndicatorSymbol`), so the time centres over the rightmost
+        // icon's drawn centre and stays put as tool and running icons come and
+        // go to its left.
+        VStack(alignment: .sessionRowTrailingAnchor, spacing: lineSpacing) {
+            Group {
+                if isArchiving {
+                    HStack(spacing: 6) {
+                        Text("Archiving")
+                            .font(.ripul(.caption))
+                            .foregroundStyle(.ripul(.warning))
+                            .uiKitIdentifier("UnifiedSessionRow.archivingLabel")
+                        RenderServerSpinner(size: Self.busySpinnerSize)
+                            .uiKitIdentifier("UnifiedSessionRow.archivingSpinner")
+                    }
+                    .uiKitIdentifier("UnifiedSessionRow.archivingIndicator")
+                } else if isDeleting {
+                    HStack(spacing: 6) {
+                        Text(isDeletingFromHost ? "Removing from host" : "Removing")
+                            .font(.ripul(.caption))
+                            .foregroundStyle(.ripul(.danger))
+                            .uiKitIdentifier("UnifiedSessionRow.deletingLabel")
+                        RenderServerSpinner(size: Self.busySpinnerSize)
+                            .uiKitIdentifier("UnifiedSessionRow.deletingSpinner")
+                    }
+                    .uiKitIdentifier("UnifiedSessionRow.deletingIndicator")
+                } else {
+                    // Keep the time text in layout while opening (invisible) so
+                    // the trailing slot's width is unchanged when the spinner
+                    // replaces it — otherwise the whole row reflows around the
+                    // narrower spinner as it appears. The spinner is centred
+                    // where the time was, on the trailing anchor.
+                    TrailingTimeOrOpeningSpinner(
+                        sessionStore: sessionStore,
+                        navigationStore: navigationStore,
+                        listVisibility: listVisibility,
+                        session: session,
+                        startedChatsPutAway: startedChatsPutAway,
+                        cachedLastActive: cachedLastActive,
+                        pendingAttentionCreatedAt: pendingAttentionCreatedAt,
+                        isOpening: isOpening
+                    )
+                }
+            }
+            .singleLineSlot(
+                font: titleStrutFont,
+                minHeight: titleSlotMinHeight,
+                alignment: .trailing
+            )
+            .alignmentGuide(.sessionRowTitleLine) { $0[VerticalAlignment.center] }
+            // Archiving and removing put their spinner where the time was, on
+            // the trailing anchor; the words before it hang out to the leading side.
+            .alignmentGuide(.sessionRowTrailingAnchor) { dimensions in
+                isArchiving || isDeleting
+                    ? dimensions[.trailing] - Self.busySpinnerSize / 2
+                    : dimensions[HorizontalAlignment.center]
+            }
+
+            RunningIndicatorSlot(
+                sessionStore: sessionStore,
+                listVisibility: listVisibility,
+                session: session,
+                startedChatsPutAway: startedChatsPutAway,
+                modelIdOverride: modelIdOverride,
+                runningIndicatorIcon: runningIndicatorIcon,
+                pendingMentionCount: pendingMentionCount,
+                isGroupChat: isGroupChat,
+                isTeamShared: isTeamShared,
+                toolChangeAnimation: toolChangeAnimation
+            )
+            .singleLineSlot(
+                font: detailFont,
+                minHeight: Self.listSubtitleMinHeight,
+                alignment: .trailing
+            )
+        }
+        // Room for a time of two letters, so the text beside the column keeps
+        // its width while the first minute's seconds tick ("9s", "10s").
+        .frame(minWidth: 28, alignment: .trailing)
+    }
+
+    private static let busySpinnerSize: CGFloat = 15
+}
+
+/// Live leading-icon host so tool activity or custom icon updates only
+/// re-evaluate the leading icon leaf, and park cleanly while the list is hidden.
+@available(iOS 26.0, macOS 26.0, *)
+private struct LeadingSessionIconHost: View {
+    let sessionStore: SessionListStore
+    let listVisibility: SessionListVisibility?
+    let session: UnifiedSession
+    let startedChatsPutAway: [UnifiedSession]
+    let modelIdentity: ModelIdentity?
+    let providerIcon: String
+    let providerColor: Color
+    let iconSize: CGFloat
+    let iconWidth: CGFloat
+    let animation: Animation?
+
+    var body: some View {
+        let observesLive = listVisibility?.observesLiveCells(for: session.id) ?? true
+        let ownTool = UnifiedSessionRow.liveToolActivity(of: session, in: sessionStore, observed: observesLive)
+        let activeTool = ownTool ?? startedChatsPutAway.lazy.compactMap {
+            UnifiedSessionRow.liveToolActivity(of: $0, in: sessionStore, observed: observesLive)
+        }.first
+        let customIcon = sessionStore.customIcon(for: session, observed: observesLive)
+        LeadingSessionIcon(
+            toolActivity: activeTool,
+            customSessionIcon: customIcon,
+            modelIdentity: modelIdentity,
+            providerIcon: providerIcon,
+            providerColor: providerColor,
+            iconSize: iconSize,
+            iconWidth: iconWidth,
+            animation: animation,
+            canAnimate: listVisibility?.isSeen ?? true
+        )
+    }
+}
+
+/// Live subtitle + optional inline-tool line leaf so TodoWrite plans and tool
+/// streaming update only this slot instead of `UnifiedSessionRow.body`.
+@available(iOS 26.0, macOS 26.0, *)
+private struct SessionRowSubtitleSlot: View {
+    @Environment(\.sessionRowsKeepOneHeight) private var keepsOneHeight
+    let sessionStore: SessionListStore
+    let listVisibility: SessionListVisibility?
+    let session: UnifiedSession
+    let presentation: UnifiedSessionRow.Presentation
+    let compactListRow: Bool
+    let detailFont: Font
+    let familyDepth: Int
+    let machineIcon: String?
+    let resolvedName: String
+    let resolvedIdentityColor: Color
+    let hideProjectName: Bool
+    let hideBranch: Bool
+    let toolChangeAnimation: Animation?
+
+    var body: some View {
+        let observesLive = listVisibility?.observesLiveCells(for: session.id) ?? true
+        let activePlan: TodoState? = {
+            guard let ripul = session.ripulSession else { return nil }
+            if let byTab = sessionStore.visibleTodoState(for: ripul.id, observed: observesLive) { return byTab }
+            return sessionStore.visibleTodoState(for: ripul.sourceChatId, observed: observesLive)
+        }()
+        let listPlan: TodoState? = {
+            guard let ripul = session.ripulSession else { return nil }
+            if let byTab = sessionStore.visibleTodoStateForList(for: ripul.id, observed: observesLive) { return byTab }
+            return sessionStore.visibleTodoStateForList(for: ripul.sourceChatId, observed: observesLive)
+        }()
+        let latestToolActivity = UnifiedSessionRow.liveToolActivity(of: session, in: sessionStore, observed: observesLive)
+        let subtitleState = SessionSubtitleState.resolve(
+            activePlan: activePlan,
+            listPlan: listPlan,
+            latestToolActivity: latestToolActivity
+        )
+        let lozengeContent: SessionTitleLozenge.Content? = {
+            switch subtitleState {
+            case .planInProgress(let plan): return .plan(plan)
+            case .toolActivity(let activity): return .tool(activity)
+            case .planCompleted(let plan): return .plan(plan)
+            default: return nil
+            }
+        }()
+        let subtitleDetail = subtitleState.detailText
+        let inlineToolActivity: AgentActivityEvent? = subtitleState.planIsInProgress ? latestToolActivity : nil
+        let subtitleKey = subtitleState.subtitleKey(inlineToolActivity: inlineToolActivity)
+
+        Group {
+            if lozengeContent != nil || subtitleDetail != nil {
+                HStack(spacing: 6) {
+                    if let lozengeContent {
+                        SessionTitleLozenge(content: lozengeContent)
+                    }
+                    if let subtitleDetail {
+                        Text(subtitleDetail)
+                            .font(detailFont)
+                            .foregroundStyle(.ripul(.textSecondary))
+                            .lineLimit(1)
+                            .truncationMode(.middle)
+                            .contentTransition(.opacity)
+                            .uiKitIdentifier("UnifiedSessionRow.subtitle.detailText")
+                    }
+                }
+            } else {
+                HStack(spacing: 4) {
+                    if familyDepth == 0, !presentation.isLozenge, let starter = session.startedBy?.title {
+                        Image(systemName: "arrow.turn.down.right")
+                            .font(.ripulIcon(.caption2))
+                            .foregroundStyle(.ripul(.textSecondary))
+                            .accessibilityLabel("Started by")
+                        Text(starter)
+                            .font(detailFont)
+                            .foregroundStyle(.ripul(.textSecondary))
+                            .lineLimit(1)
+                            .layoutPriority(0.5)
+                            .uiKitIdentifier("UnifiedSessionRow.subtitle.startedBy")
+                        Text("·").foregroundStyle(.ripul(.textSecondary))
+                    }
+                    if let machineIcon {
+                        Image(systemName: machineIcon)
+                            .font(.ripulIcon(.caption2))
+                            .foregroundStyle(.ripul(.textSecondary))
+                            .uiKitIdentifier("UnifiedSessionRow.subtitle.machineIcon")
+                    }
+                    Text(resolvedName)
+                        .font(detailFont)
+                        .foregroundStyle(resolvedIdentityColor)
+                        .lineLimit(1)
+                        .layoutPriority(1)
+                        .uiKitIdentifier("UnifiedSessionRow.subtitle.providerName")
+
+                    if let project = session.projectName, !hideProjectName,
+                       !(familyDepth == 0 && !presentation.isLozenge && session.startedBy?.title != nil) {
+                        Text("·").foregroundStyle(.ripul(.textSecondary))
+                            .uiKitIdentifier("UnifiedSessionRow.subtitle.projectSeparator")
+                        Text(project)
+                            .font(detailFont)
+                            .foregroundStyle(.ripul(.textSecondary))
+                            .lineLimit(1)
+                            .uiKitIdentifier("UnifiedSessionRow.subtitle.projectName")
+                    }
+
+                    if let branch = session.gitBranch, !hideBranch {
+                        Text("·").foregroundStyle(.ripul(.textSecondary))
+                            .uiKitIdentifier("UnifiedSessionRow.subtitle.branchSeparator")
+                        Image(systemName: "arrow.triangle.branch")
+                            .font(.ripulIcon(.caption2))
+                            .foregroundStyle(.ripul(.textSecondary))
+                            .uiKitIdentifier("UnifiedSessionRow.subtitle.branchIcon")
+                        Text(branch)
+                            .font(detailFont)
+                            .foregroundStyle(.ripul(.textSecondary))
+                            .lineLimit(1)
+                            .uiKitIdentifier("UnifiedSessionRow.subtitle.branchName")
+                    }
+
+                    if !presentation.isLozenge {
+                        ForEach(SessionTagVisibility.userTags(session.tags), id: \.self) { tag in
+                            TagLozenge(text: tag)
+                                .layoutPriority(0.6)
+                        }
+                    }
+                }
+                .lineLimit(1)
+                .truncationMode(.tail)
+            }
+        }
+        .font(compactListRow ? detailFont : nil)
+        .singleLineSlot(
+            font: detailFont,
+            minHeight: presentation.isLozenge ? 16 : UnifiedSessionRow.listSubtitleMinHeight,
+            fillsProposedWidth: !presentation.isLozenge
+        )
+        .animationWhileSessionListSeen(toolChangeAnimation, value: subtitleKey)
+
+        if let inlineToolActivity, !presentation.isLozenge, !keepsOneHeight {
+            HStack(spacing: 6) {
+                SessionTitleLozenge(content: .tool(inlineToolActivity))
+                if let toolDetail = inlineToolActivity.detail, !toolDetail.isEmpty {
+                    Text(toolDetail)
+                        .font(.ripul(.caption))
+                        .foregroundStyle(.ripul(.textSecondary))
+                        .lineLimit(1)
+                        .truncationMode(.middle)
+                        .contentTransition(.opacity)
+                        .uiKitIdentifier("UnifiedSessionRow.inlineTool.detailText")
+                }
+            }
+            .transition(.opacity.combined(with: .move(edge: .top)))
+            .animationWhileSessionListSeen(toolChangeAnimation, value: subtitleKey)
+        }
+    }
+}
+
+/// Live tool-declared action buttons slot so action updates don't re-evaluate `UnifiedSessionRow.body`.
+@available(iOS 26.0, macOS 26.0, *)
+private struct SessionRowActionButtonsSlot: View {
+    let sessionStore: SessionListStore
+    let listVisibility: SessionListVisibility?
+    let session: UnifiedSession
+    let onSessionAction: ((SessionRowAction) -> Void)?
+    let actionBox: SessionRowActionBox?
+
+    var body: some View {
+        let observesLive = listVisibility?.observesLiveCells(for: session.id) ?? true
+        let actions: [SessionRowAction] = {
+            guard let ripul = session.ripulSession else { return [] }
+            return sessionStore.sessionActions(for: ripul.id, observed: observesLive)
+                ?? sessionStore.sessionActions(for: ripul.sourceChatId, observed: observesLive)
+                ?? []
+        }()
+        ForEach(actions) { action in
+            Button {
+                if let onSessionAction {
+                    onSessionAction(action)
+                } else {
+                    actionBox?.onSessionAction?(action, session)
+                }
+            } label: {
+                HStack(spacing: 4) {
+                    if let icon = action.icon {
+                        Image(systemName: icon)
+                            .font(.ripulIcon(.caption2, weight: .semibold))
+                            .uiKitIdentifier("UnifiedSessionRow.actionButton.icon")
+                    }
+                    Text(action.label)
+                        .font(.ripul(.caption2, weight: .semibold))
+                        .uiKitIdentifier("UnifiedSessionRow.actionButton.label")
+                }
+                .foregroundStyle(action.style == .primary ? Color.accentColor : action.style == .destructive ? Color.ripul(.danger) : Color.ripul(.textSecondary))
+                .padding(.horizontal, 8)
+                .padding(.vertical, 2)
+                .modifier(GlassCapsuleBackground())
+            }
+            .uiKitIdentifier("UnifiedSessionRow.actionButton")
+            .buttonStyle(.plain)
+            .transition(.opacity.combined(with: .scale(scale: 0.8)))
+        }
+    }
+}
+
+/// Trailing time + opening spinner leaf. Reads per-row `NavigationStore` cell
+/// locally so setting or clearing `navigatingToSessionId` only touches this leaf.
+@available(iOS 26.0, macOS 26.0, *)
+private struct TrailingTimeOrOpeningSpinner: View {
+    let sessionStore: SessionListStore
+    let navigationStore: NavigationStore?
+    let listVisibility: SessionListVisibility?
+    let session: UnifiedSession
+    let startedChatsPutAway: [UnifiedSession]
+    let cachedLastActive: Date?
+    let pendingAttentionCreatedAt: Double?
+    let isOpening: Bool
+
+    var body: some View {
+        let observesLive = listVisibility?.observesLiveCells(for: session.id) ?? true
+        let navigating = navigationStore?.isNavigating(
+            sessionId: session.id,
+            ripulSessionId: session.ripulSession?.id,
+            observed: observesLive
+        ) ?? false
+        let effectiveOpening = isOpening || navigating
+        ZStack {
+            TrailingColumnTime(
+                sessionStore: sessionStore,
+                listVisibility: listVisibility,
+                session: session,
+                startedChatsPutAway: startedChatsPutAway,
+                cachedLastActive: cachedLastActive,
+                pendingAttentionCreatedAt: pendingAttentionCreatedAt
+            )
+                .opacity(effectiveOpening ? 0 : 1)
+                .accessibilityHidden(effectiveOpening)
+                .uiKitIdentifier("UnifiedSessionRow.timeText")
+            if effectiveOpening {
+                RenderServerSpinner(size: 15)
+                    .uiKitIdentifier("UnifiedSessionRow.openingSpinner")
+            }
+        }
+    }
+}
+
+/// Trailing bottom slot (live tool glyph, running host indicator, mention badge, group/team icons).
+@available(iOS 26.0, macOS 26.0, *)
+private struct RunningIndicatorSlot: View {
+    let sessionStore: SessionListStore
+    let listVisibility: SessionListVisibility?
+    let session: UnifiedSession
+    let startedChatsPutAway: [UnifiedSession]
+    let modelIdOverride: String?
+    let runningIndicatorIcon: String
+    let pendingMentionCount: Int
+    let isGroupChat: Bool
+    let isTeamShared: Bool
+    let toolChangeAnimation: Animation?
+    @ScaledMetric(relativeTo: .caption2) private var symbolPointSize: CGFloat = 11
+
+    var body: some View {
+        let observesLive = listVisibility?.observesLiveCells(for: session.id) ?? true
+        let ownRunning = sessionStore.isRunning(session, observed: observesLive)
+        let startedRunning = startedChatsPutAway.reduce(0) {
+            sessionStore.isRunning($1, observed: observesLive) ? $0 + 1 : $0
+        }
         let isRunning = ownRunning || startedRunning > 0
         let count = pendingMentionCount
-        let activeToolActivity = self.activeToolActivity
+        let ownTool = UnifiedSessionRow.liveToolActivity(of: session, in: sessionStore, observed: observesLive)
+        let activeToolActivity = ownTool ?? startedChatsPutAway.lazy.compactMap {
+            UnifiedSessionRow.liveToolActivity(of: $0, in: sessionStore, observed: observesLive)
+        }.first
         let toolIcon: String? = activeToolActivity != nil
             ? ToolIconMap.symbol(for: activeToolActivity?.toolNameForIcon)
             : nil
+        let indicatorColor = isRunning ? UnifiedSessionRow.resolveRunningIndicatorColor(
+            sessionStore: sessionStore,
+            session: session,
+            startedChatsPutAway: startedChatsPutAway,
+            modelIdOverride: modelIdOverride,
+            observed: observesLive
+        ) : .clear
+        // Drawn width of the rightmost icon in the line (whose ink meets the
+        // line's trailing edge), so the time above centres over it rather than
+        // over the whole row of icons.
+        let rightmostInkWidth: CGFloat? = {
+            if isTeamShared {
+                return SymbolInk.measure("person.3.fill", pointSize: symbolPointSize).inkWidth
+            }
+            if count > 0 {
+                return 18
+            }
+            if isGroupChat {
+                return SymbolInk.measure("person.2.fill", pointSize: symbolPointSize).inkWidth
+            }
+            if isRunning {
+                return RenderServerPulsingSymbol.inkWidth(runningIndicatorIcon)
+            }
+            if let toolIcon {
+                return SymbolInk.measure(toolIcon, pointSize: symbolPointSize).inkWidth
+            }
+            return nil
+        }()
+        // The first and last icons give up the blank outside what they draw,
+        // so the rightmost icon's drawing ends on the trailing edge.
         HStack(spacing: 4) {
             if let toolIcon {
                 TrailingColumnSymbol(
                     systemName: toolIcon,
+                    startsColumn: true,
                     endsColumn: !isRunning && count == 0 && !isGroupChat && !isTeamShared
                 )
                 .modifier(SymbolReplaceWhileSessionListSeen())
@@ -832,20 +1175,15 @@ public struct UnifiedSessionRow: View {
                 .uiKitIdentifier("UnifiedSessionRow.toolIcon")
             }
             if isRunning {
-                // Core Animation, not a SwiftUI symbol effect: see
-                // RenderServerPulsingSymbol for the per-frame cost that has.
-                RunningIndicatorSymbol(systemName: runningIndicatorIcon, color: runningIndicatorColor)
+                RunningIndicatorSymbol(systemName: runningIndicatorIcon, color: indicatorColor,
+                                       startsColumn: toolIcon == nil)
                     .accessibilityElement()
                     .accessibilityLabel(ownRunning ? "Running"
                         : "\(startedRunning) \(startedRunning == 1 ? "chat" : "chats") under it running")
                     .transition(.opacity)
                     .uiKitIdentifier("UnifiedSessionRow.phaseIndicator.running")
             }
-            // A received human mention also proves this is a shared chat,
-            // even when its membership metadata is not available locally.
             if count > 0 {
-                // A notification count replaces the group glyph. Use the
-                // system badge colours: onAccent is dark ink in the dark theme.
                 Text(count > 99 ? "99+" : "\(count)")
                     .font(.ripul(size: 10, weight: .bold).monospacedDigit())
                     .foregroundStyle(.ripul(system: .white))
@@ -857,98 +1195,28 @@ public struct UnifiedSessionRow: View {
                     .accessibilityLabel("Group chat, \(count) unread \(count == 1 ? "mention" : "mentions")")
                     .uiKitIdentifier("UnifiedSessionRow.unreadMentionBadge")
             } else if isGroupChat {
-                TrailingColumnSymbol(systemName: "person.2.fill", endsColumn: !isTeamShared)
+                TrailingColumnSymbol(systemName: "person.2.fill",
+                                     startsColumn: toolIcon == nil && !isRunning, endsColumn: !isTeamShared)
                     .accessibilityLabel("Group chat")
                     .uiKitIdentifier("UnifiedSessionRow.groupChatIcon")
             }
             if isTeamShared {
-                TrailingColumnSymbol(systemName: "person.3.fill", endsColumn: true)
+                TrailingColumnSymbol(systemName: "person.3.fill",
+                                     startsColumn: toolIcon == nil && !isRunning && count == 0 && !isGroupChat,
+                                     endsColumn: true)
                     .accessibilityLabel("Shared with team")
                     .uiKitIdentifier("UnifiedSessionRow.teamSharedIcon")
             }
         }
         .frame(height: 16)
-        .animation(.easeInOut(duration: 0.175), value: isRunning)
-        .animationWhileSessionListSeen(toolChangeAnimation, value: toolIcon)
-    }
-
-    @ViewBuilder
-    private var listTrailingChrome: some View {
-        VStack(alignment: .trailing, spacing: 0) {
-            HStack(spacing: 12) {
-                // Session-row action buttons declared by tools
-                ForEach(sessionActions) { action in
-                    Button {
-                        onSessionAction?(action)
-                    } label: {
-                        HStack(spacing: 4) {
-                            if let icon = action.icon {
-                                Image(systemName: icon)
-                                    .font(.ripulIcon(.caption2, weight: .semibold))
-                                    .uiKitIdentifier("UnifiedSessionRow.actionButton.icon")
-                            }
-                            Text(action.label)
-                                .font(.ripul(.caption2, weight: .semibold))
-                                .uiKitIdentifier("UnifiedSessionRow.actionButton.label")
-                        }
-                        .foregroundStyle(action.style == .primary ? Color.accentColor : action.style == .destructive ? Color.ripul(.danger) : Color.ripul(.textSecondary))
-                        .padding(.horizontal, 8)
-                        .padding(.vertical, 2)
-                        .modifier(GlassCapsuleBackground())
-                    }
-                    .uiKitIdentifier("UnifiedSessionRow.actionButton")
-                    .buttonStyle(.plain)
-                    .transition(.opacity.combined(with: .scale(scale: 0.8)))
-                }
-
-                if isArchiving {
-                    HStack(spacing: 6) {
-                        Text("Archiving")
-                            .font(.ripul(.caption))
-                            .foregroundStyle(.ripul(.warning))
-                            .uiKitIdentifier("UnifiedSessionRow.archivingLabel")
-                        ProgressView().controlSize(.small)
-                            .uiKitIdentifier("UnifiedSessionRow.archivingSpinner")
-                    }
-                    .uiKitIdentifier("UnifiedSessionRow.archivingIndicator")
-                } else if isDeleting {
-                    HStack(spacing: 6) {
-                        Text(isDeletingFromHost ? "Removing from host" : "Removing")
-                            .font(.ripul(.caption))
-                            .foregroundStyle(.ripul(.danger))
-                            .uiKitIdentifier("UnifiedSessionRow.deletingLabel")
-                        ProgressView().controlSize(.small)
-                            .uiKitIdentifier("UnifiedSessionRow.deletingSpinner")
-                    }
-                    .uiKitIdentifier("UnifiedSessionRow.deletingIndicator")
-                } else {
-                    // Keep the time text in layout while opening (invisible) so
-                    // the trailing slot's width is unchanged when the spinner
-                    // replaces it — otherwise the whole row reflows around the
-                    // narrower spinner as it appears. The spinner ends on the
-                    // edge the time and the icons below end on: centred over
-                    // the time's 28-point box, it stopped 7 points short of
-                    // them (Peter, 23 October 2026).
-                    ZStack(alignment: .trailing) {
-                        TrailingColumnTime(date: effectiveLastActive)
-                            .opacity(isOpening ? 0 : 1)
-                            .accessibilityHidden(isOpening)
-                            .uiKitIdentifier("UnifiedSessionRow.timeText")
-                        if isOpening {
-                            ProgressView().controlSize(.small)
-                                .uiKitIdentifier("UnifiedSessionRow.openingSpinner")
-                        }
-                    }
-                }
+        .alignmentGuide(.sessionRowTrailingAnchor) { dimensions in
+            guard let rightmostInkWidth, rightmostInkWidth > 0 else {
+                return dimensions[HorizontalAlignment.center]
             }
-            .singleLineSlot(
-                font: .ripul(.caption2), // theme-mapping: trailing top slot strut matches TrailingColumnTime
-                minHeight: 18,
-                alignment: .trailing
-            )
-
-            runningIndicatorSlot
+            return dimensions[.trailing] - rightmostInkWidth / 2
         }
+        .animationWhileSessionListSeen(.easeInOut(duration: 0.175), value: isRunning)
+        .animationWhileSessionListSeen(toolChangeAnimation, value: toolIcon)
     }
 }
 
@@ -960,11 +1228,17 @@ private struct SingleLineSlotModifier: ViewModifier {
     let font: Font
     var minHeight: CGFloat = 0
     var alignment: Alignment = .leading
+    var fillsProposedWidth: Bool = false
     var enabled: Bool = true
+    @Environment(\.dynamicTypeSize) private var dynamicTypeSize
+    @Environment(\.legibilityWeight) private var legibilityWeight
 
     func body(content: Content) -> some View {
         if enabled {
-            SingleLineSlotLayout(minHeight: minHeight, alignment: alignment) {
+            SingleLineSlotLayout(minHeight: minHeight, alignment: alignment,
+                                 fillsProposedWidth: fillsProposedWidth,
+                                 strutKey: SingleLineStrutHeights.Key(font: font, size: dynamicTypeSize,
+                                                                     bold: legibilityWeight == .bold)) {
                 Text("Ag")
                     .font(font)
                     .lineLimit(1)
@@ -985,27 +1259,119 @@ private extension View {
         font: Font,
         minHeight: CGFloat = 0,
         alignment: Alignment = .leading,
+        fillsProposedWidth: Bool = false,
         enabled: Bool = true
     ) -> some View {
-        modifier(SingleLineSlotModifier(font: font, minHeight: minHeight, alignment: alignment, enabled: enabled))
+        modifier(SingleLineSlotModifier(
+            font: font,
+            minHeight: minHeight,
+            alignment: alignment,
+            fillsProposedWidth: fillsProposedWidth,
+            enabled: enabled
+        ))
     }
 }
 
+private extension VerticalAlignment {
+    /// The middle of a session row's title line. The row's trailing column puts
+    /// the time on it, level with the lozenges beside the title.
+    enum SessionRowTitleLine: AlignmentID {
+        static func defaultValue(in context: ViewDimensions) -> CGFloat { context[VerticalAlignment.center] }
+    }
+
+    static let sessionRowTitleLine = VerticalAlignment(SessionRowTitleLine.self)
+}
+
+private extension HorizontalAlignment {
+    /// The drawn centre of the rightmost icon in a session row's trailing
+    /// column. The time (or opening/archiving spinner) aligns to it so the
+    /// time stays put above the rightmost icon as tool and running icons
+    /// appear and disappear beside it.
+    enum SessionRowTrailingAnchor: AlignmentID {
+        static func defaultValue(in context: ViewDimensions) -> CGFloat { context[HorizontalAlignment.center] }
+    }
+
+    static let sessionRowTrailingAnchor = HorizontalAlignment(SessionRowTrailingAnchor.self)
+}
+
 @available(iOS 17.0, macOS 14.0, *)
-private struct SingleLineSlotLayout: Layout {
+struct SingleLineSlotLayout: Layout {
     let minHeight: CGFloat
     let alignment: Alignment
+    /// When true (list-row title and subtitle inside a full-width VStack), accept
+    /// a finite proposed width directly without measuring `subviews[1]` or caching
+    /// a content width that would go stale when tags, titles, or tool activity change.
+    let fillsProposedWidth: Bool
+    let strutKey: SingleLineStrutHeights.Key
 
-    func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
+    struct Cache {
+        var strutKey: SingleLineStrutHeights.Key?
+        var minHeight: CGFloat?
+        var strutHeight: CGFloat?
+        var lastProposedWidth: CGFloat?
+        var hasMeasuredWidth = false
+        var lastContentWidth: CGFloat = 0
+    }
+
+    func makeCache(subviews: Subviews) -> Cache { Cache() }
+
+    func updateCache(_ cache: inout Cache, subviews: Subviews) {
+        // Keep the cached strut height when font/Dynamic Type/minHeight are unchanged;
+        // invalidate measured content width on subview updates so trailing slots never
+        // hold a stale width when text or icons change, while still caching across
+        // repeated same-width layout passes during scrolling.
+        if cache.strutKey != strutKey || cache.minHeight != minHeight {
+            cache = Cache()
+        } else {
+            cache.hasMeasuredWidth = false
+            cache.lastProposedWidth = nil
+            cache.lastContentWidth = 0
+        }
+    }
+
+    func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout Cache) -> CGSize {
         guard let strut = subviews.first else { return .zero }
-        let strutHeight = max(minHeight, strut.sizeThatFits(.unspecified).height)
-        let contentWidth = subviews.dropFirst().first?.sizeThatFits(
-            ProposedViewSize(width: proposal.width, height: strutHeight)
-        ).width ?? 0
+        let strutHeight: CGFloat
+        if let cached = cache.strutHeight, cache.strutKey == strutKey, cache.minHeight == minHeight {
+            strutHeight = cached
+        } else {
+            let h = max(minHeight, SingleLineStrutHeights.height(for: strutKey) {
+                strut.sizeThatFits(.unspecified).height
+            })
+            cache.strutKey = strutKey
+            cache.minHeight = minHeight
+            cache.strutHeight = h
+            strutHeight = h
+        }
+        if fillsProposedWidth, let proposedWidth = proposal.width, proposedWidth.isFinite {
+            return CGSize(width: proposedWidth, height: strutHeight)
+        }
+        let contentWidth: CGFloat
+        if cache.hasMeasuredWidth && cache.lastProposedWidth == proposal.width {
+            contentWidth = cache.lastContentWidth
+        } else {
+            #if DEBUG
+            // Beside `row.strut`: what measuring the slot's content costs (Peter's Duo put 15 s of
+            // stalls a day in this function, 21 November 2026; the strut was at most 130 ms a minute).
+            let measured = MainThreadSampler.time("row.slotContent") {
+                subviews.dropFirst().first?.sizeThatFits(
+                    ProposedViewSize(width: proposal.width, height: strutHeight)
+                ).width ?? 0
+            }
+            #else
+            let measured = subviews.dropFirst().first?.sizeThatFits(
+                ProposedViewSize(width: proposal.width, height: strutHeight)
+            ).width ?? 0
+            #endif
+            cache.hasMeasuredWidth = true
+            cache.lastProposedWidth = proposal.width
+            cache.lastContentWidth = measured
+            contentWidth = measured
+        }
         return CGSize(width: contentWidth, height: strutHeight)
     }
 
-    func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
+    func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout Cache) {
         guard let strut = subviews.first else { return }
         strut.place(at: bounds.origin, proposal: .unspecified)
         guard subviews.count > 1 else { return }
@@ -1018,19 +1384,54 @@ private struct SingleLineSlotLayout: Layout {
             proposal: contentProposal
         )
     }
+
+    func explicitAlignment(
+        of guide: HorizontalAlignment,
+        in bounds: CGRect,
+        proposal: ProposedViewSize,
+        subviews: Subviews,
+        cache: inout Cache
+    ) -> CGFloat? {
+        guard subviews.count > 1 else { return nil }
+        let contentProposal = ProposedViewSize(width: bounds.width, height: bounds.height)
+        let dimensions = subviews[1].dimensions(in: contentProposal)
+        guard let value = dimensions[explicit: guide] else { return nil }
+        let originX: CGFloat = alignment == .trailing ? bounds.maxX - dimensions.width : bounds.minX
+        return originX + value
+    }
 }
 
-/// Clips the row strictly at its top and bottom edges while leaving horizontal
-/// bleed for the `-8pt` family disclosure chevron and trailing ink alignment.
-private struct VerticalRowClipShape: Shape {
-    var enabled: Bool = true
-    var horizontalBleed: CGFloat = 16
+/// The "Ag" strut's height, measured once per font, Dynamic Type size and bold-text setting
+/// (`NativeChatPerformance.rowStrutCache`). Every layout pass of every row measured it again:
+/// `SingleLineSlotLayout.sizeThatFits` was in 15 s of stalls on Peter's Duo in a day
+/// (21 November 2026), the most of any Ripul frame. The height is the strut's own, so the
+/// pixels are the same.
+enum SingleLineStrutHeights {
+    struct Key: Hashable {
+        let font: Font
+        let size: DynamicTypeSize
+        let bold: Bool
+    }
 
-    func path(in rect: CGRect) -> Path {
-        if enabled {
-            return Path(rect.insetBy(dx: -horizontalBleed, dy: 0))
-        }
-        return Path(rect.insetBy(dx: -horizontalBleed, dy: -horizontalBleed))
+    /// Layout runs on the main thread.
+    nonisolated(unsafe) private static var heights: [Key: CGFloat] = [:]
+
+    static func height(for key: Key, measure: () -> CGFloat) -> CGFloat {
+        #if DEBUG
+        // For the A/B: what the strut's height costs, measured or cached.
+        return MainThreadSampler.time("row.strut") { resolve(key, measure: measure) }
+        #else
+        return resolve(key, measure: measure)
+        #endif
+    }
+
+    private static func resolve(_ key: Key, measure: () -> CGFloat) -> CGFloat {
+        guard NativeChatPerformance.isEnabled(.rowStrutCache) else { return measure() }
+        if let known = heights[key] { return known }
+        let measured = measure()
+        // A strut measured before its font resolved (zero) is not kept.
+        if measured > 0 { heights[key] = measured }
+        return measured
     }
 }
 
@@ -1105,8 +1506,8 @@ struct LeadingSessionIcon: View {
     let iconSize: CGFloat
     let iconWidth: CGFloat
     let animation: Animation?
+    var canAnimate: Bool = true
 
-    @Environment(\.ripulSessionListCanBeSeen) private var listCanBeSeen
     @State private var expiredToolKey: ToolKey?
 
     private var currentToolKey: ToolKey? {
@@ -1158,7 +1559,7 @@ struct LeadingSessionIcon: View {
             }
         }
         .frame(width: iconWidth, height: iconSize)
-        .animation(listCanBeSeen ? animation : nil, value: activeToolIcon)
+        .animationWhileSessionListSeen(animation, value: activeToolIcon)
         .task(id: currentToolKey) {
             guard let key = currentToolKey else {
                 expiredToolKey = nil
@@ -1167,41 +1568,80 @@ struct LeadingSessionIcon: View {
             guard key != expiredToolKey else { return }
             try? await Task.sleep(for: Self.toolDisplayDuration)
             guard !Task.isCancelled else { return }
-            withAnimation(listCanBeSeen ? animation : nil) {
+            withAnimation(canAnimate ? animation : nil) {
                 expiredToolKey = key
             }
         }
     }
 }
 
-/// The time at the top of a row's trailing column, ending on the column's edge
-/// with its last letter rather than its box.
+/// The time at the top of a row's trailing column, as wide as what it draws.
 ///
-/// The column is lined up by what is drawn, not by boxes: a letter ends short
-/// of its box (0.64 to 0.99 points for "s", "m", "h" and "d" in the caption2
-/// system font, CoreText, 23 October 2026), and a symbol's image carries blank
-/// space of its own (`SymbolInk`). Lined up by their boxes, the icons under the
-/// times ended up to a point short of them on Peter's phone.
-/// Views of their own, so the row itself still reads nothing from the environment.
+/// The column is lined up by what is drawn, not by boxes: a letter draws
+/// inside its box with blank either side (`TextInk`: 1.53 points before a "1",
+/// 0.64 to 0.99 after "s", "m", "h" and "d" in the caption2 system font), and a
+/// symbol's image carries blank space of its own (`SymbolInk`). Lined up by
+/// their boxes, the icons under the times ended up to a point short of them on
+/// Peter's phone (23 October 2026), and a time centred over an icon by its box
+/// stood a third of a point off it.
+/// Views of their own, so the row itself still reads nothing from the environment,
+/// and live `lastActive` updates redraw only this timestamp leaf instead of `UnifiedSessionRow.body`.
 private struct TrailingColumnTime: View {
-    let date: Date
-    /// Between the four letters' blanks, scaled with the text.
-    @ScaledMetric(relativeTo: .caption2) private var letterBlank: CGFloat = 0.85
+    let sessionStore: SessionListStore
+    var listVisibility: SessionListVisibility? = nil
+    let session: UnifiedSession
+    let startedChatsPutAway: [UnifiedSession]
+    let cachedLastActive: Date?
+    let pendingAttentionCreatedAt: Double?
+
+    /// Best-known "last active" time. Checks live bridge events, the
+    /// resolved session-id cache (for cold start), and scanner file mtime.
+    ///
+    /// With its started chats put away, the time is the family's: that of
+    /// whichever chat in it was active last. Each is read through its own
+    /// cell, as this row's is, so the time moves with a chat that is working.
+    private var effectiveLastActive: Date {
+        let observesLive = listVisibility?.observesLiveCells(for: session.id) ?? true
+        var best = liveLastActive(of: session, observed: observesLive)
+        for started in startedChatsPutAway { best = max(best, liveLastActive(of: started, observed: observesLive)) }
+        if let t = cachedLastActive { best = max(best, t) }
+        let mentionTime = observesLive
+            ? PendingQuestionStore.shared.latestMentionAt(anyOf: session.attentionKeys)
+            : PendingQuestionStore.shared.latestMentionAtUnobserved(anyOf: session.attentionKeys)
+        if let t = mentionTime { best = max(best, t) }
+        if let createdAt = pendingAttentionCreatedAt { best = max(best, Date(timeIntervalSince1970: createdAt / 1000)) }
+        return best
+    }
+
+    /// A chat's scanned time, moved on by a live event under any of its names.
+    private func liveLastActive(of session: UnifiedSession, observed: Bool) -> Date {
+        var best = session.lastUsed
+        if let ripul = session.ripulSession {
+            if let t = sessionStore.lastActive(for: ripul.id, observed: observed) { best = max(best, t) }
+            if let t = sessionStore.lastActive(for: ripul.sourceChatId, observed: observed) { best = max(best, t) }
+        }
+        for key in session.matchKeys {
+            if let t = sessionStore.lastActive(for: key, observed: observed) { best = max(best, t) }
+        }
+        return best
+    }
 
     var body: some View {
-        RelativeTimeText(date: date)
+        // The column keeps its own least width (`listTrailingChrome`).
+        RelativeTimeText(date: effectiveLastActive, minWidth: nil, inkRole: .caption2)
             .font(.ripul(.caption2))
             .foregroundStyle(.ripul(.textTertiary))
-            .padding(.trailing, -letterBlank)
     }
 }
 
-/// A symbol under the time in a row's trailing column. The last one lets its
-/// image's blank hang past the column's edge, so what it draws ends there;
-/// see `TrailingColumnTime`.
+/// A symbol under the time in a row's trailing column. The first and last in
+/// the line let their image's blank hang outside it, so the line is as wide as
+/// what it draws; see `TrailingColumnTime`.
 private struct TrailingColumnSymbol: View {
     let systemName: String
-    /// Nothing follows it in the column.
+    /// Nothing comes before it in the line.
+    var startsColumn = false
+    /// Nothing follows it in the line.
     let endsColumn: Bool
     /// The size `.caption2` gives a symbol.
     @ScaledMetric(relativeTo: .caption2) private var pointSize: CGFloat = 11
@@ -1211,6 +1651,8 @@ private struct TrailingColumnSymbol: View {
         Image(systemName: systemName)
             .font(.ripulIcon(.caption2))
             .foregroundStyle(.ripul(.textTertiary))
+            .padding(.leading, startsColumn
+                     ? -SymbolInk.leadingBlank(systemName, pointSize: pointSize, layoutDirection: layoutDirection) : 0)
             .padding(.trailing, endsColumn
                      ? -SymbolInk.trailingBlank(systemName, pointSize: pointSize, layoutDirection: layoutDirection) : 0)
     }
@@ -1226,11 +1668,25 @@ private struct TrailingColumnSymbol: View {
 private struct RunningIndicatorSymbol: View {
     let systemName: String
     let color: Color
+    /// Nothing comes before it in the line of icons under the time.
+    var startsColumn = false
     @Environment(\.ripulSessionListCanBeSeen) private var listCanBeSeen
+    @Environment(\.screenIsShown) private var screenIsShown
+
+    /// With `pulsesFollowTab`, the pulse also stops while the Agents tab is behind another: the
+    /// list stays mounted and drawn there, and its pulses drew 30 frames a second under a still
+    /// Settings on the 17 Pro Max (18 November 2026). Re-read when `screenIsShown` changes.
+    private var animates: Bool {
+        listCanBeSeen && (screenIsShown || !NativeChatPerformance.isEnabled(.pulsesFollowTab))
+    }
 
     var body: some View {
-        // On the trailing edge, under the time.
-        RenderServerPulsingSymbol(systemName: systemName, color: color, animates: listCanBeSeen, hugsTrailingEdge: true)
+        // Drawn against its box's trailing edge, so all its blank is before
+        // it: first in the line, it gives that up too, and is as wide as what
+        // it draws.
+        RenderServerPulsingSymbol(systemName: systemName, color: color, animates: animates, hugsTrailingEdge: true)
+            .padding(.leading, startsColumn
+                     ? -RenderServerPulsingSymbol.leadingBlankHuggingTrailingEdge(systemName) : 0)
     }
 }
 
@@ -1243,9 +1699,20 @@ struct WhileSessionListSeenAnimation<Value: Equatable>: ViewModifier {
     let animation: Animation?
     let value: Value
     @Environment(\.ripulSessionListCanBeSeen) private var listCanBeSeen
+    @State private var wasSeen = false
 
     func body(content: Content) -> some View {
-        content.animation(listCanBeSeen ? animation : nil, value: value)
+        // Require `wasSeen` as well as `listCanBeSeen`: when a hidden list is
+        // uncovered (e.g. a deep link landing on the sessions list, or swiping
+        // back from a chat), `listCanBeSeen` flips false -> true in the same
+        // pass that `ListWhileHidden` flushes every row change accumulated
+        // while hidden. Animating that catch-up pass runs a 350-row animated
+        // `UICollectionView` batch diff on the uncover frame; snapping on
+        // uncover and arming `wasSeen` afterwards keeps live seen animations.
+        content
+            .animation(listCanBeSeen && wasSeen ? animation : nil, value: value)
+            .onAppear { wasSeen = listCanBeSeen }
+            .onChange(of: listCanBeSeen) { _, seen in wasSeen = seen }
     }
 }
 
@@ -1277,7 +1744,7 @@ private struct SessionListCanBeSeenKey: EnvironmentKey {
 extension EnvironmentValues {
     /// False while something covers the whole session list (a chat, on a
     /// narrow screen). Looping decorations in the list stop for that long.
-    var ripulSessionListCanBeSeen: Bool {
+    public var ripulSessionListCanBeSeen: Bool {
         get { self[SessionListCanBeSeenKey.self] }
         set { self[SessionListCanBeSeenKey.self] = newValue }
     }

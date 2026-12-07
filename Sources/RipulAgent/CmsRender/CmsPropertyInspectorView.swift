@@ -51,7 +51,7 @@ public struct CmsPropertyInspectorView: View {
     private var blockPickerMenu: some View {
         let current = controller.block(blockId)
         let label = current.flatMap { $0.name ?? $0.slug } ?? current?.type ?? "Inspector"
-        return Menu { MenuIcons {
+        return RipulMenu { MenuIcons {
             ForEach(controller.allBlocks(), id: \.block.id) { entry in
                 Button {
                     runtime.selectedBlockId = entry.block.id
@@ -100,7 +100,7 @@ public struct CmsPropertyInspectorView: View {
         return Form {
             Section("Identity") {
                 Toggle("Hidden", isOn: hiddenBinding(block))
-                Picker("Visible on", selection: visibleOnBinding(block)) {
+                RipulPicker("Visible on", selection: visibleOnBinding(block)) {
                     Text("All").tag(VisibleOnOption.all)
                     Text("Mobile").tag(VisibleOnOption.mobile)
                     Text("Desktop").tag(VisibleOnOption.desktop)
@@ -531,7 +531,7 @@ private struct CmsInspectorFieldRow: View {
                 .labelsHidden()
             }
         } else {
-            Picker(field.label, selection: binding) {
+            RipulPicker(field.label, selection: binding) {
                 ForEach(options, id: \.value) { option in
                     Text(option.label).tag(option.value)
                 }
@@ -540,7 +540,7 @@ private struct CmsInspectorFieldRow: View {
     }
 
     private func refPicker(emptyLabel: String, options: [String]) -> some View {
-        Picker(field.label, selection: Binding<String>(
+        RipulPicker(field.label, selection: Binding<String>(
             get: { field.value(in: props)?.stringValue ?? "" },
             set: { onSet(.string($0)) }
         )) {

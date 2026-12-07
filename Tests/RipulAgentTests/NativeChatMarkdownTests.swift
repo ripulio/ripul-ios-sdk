@@ -3,6 +3,9 @@ import MarkdownUI
 #if os(macOS)
 import AppKit
 import SwiftUI
+#elseif canImport(UIKit)
+import UIKit
+import SwiftUI
 #endif
 @testable import RipulAgent
 
@@ -91,6 +94,37 @@ final class NativeChatMarkdownTests: XCTestCase {
         })
     }
 
+    func testMathPrepareFastPathAndReferenceDefinitions() {
+        let loneDollar = "Cost is $50 in total"
+        XCTAssertEqual(NativeMarkdownMath.prepare(loneDollar), loneDollar)
+
+        let shellAndRef = "Cost is $50 on $PATH\n[guide]: https://example.com/$1\n    let $x = $y"
+        XCTAssertEqual(NativeMarkdownMath.prepare(shellAndRef), shellAndRef)
+
+        let refAndIndented = """
+        [math-ref]: https://example.com?a=$x_1$&b=$y_2$
+            let code = "$a_1$ + $b_2$"
+        Inline $x_1 + y_1$ and \\(z_2\\) and \\[w^2\\].
+        """
+        let prepared = NativeMarkdownMath.prepare(refAndIndented)
+        XCTAssertTrue(prepared.contains("[math-ref]: https://example.com?a=$x_1$&b=$y_2$"))
+        XCTAssertTrue(prepared.contains("    let code = \"$a_1$ + $b_2$\""))
+        XCTAssertEqual(prepared.components(separatedBy: "ripul-math:").count - 1, 3)
+
+        let loneShell = "export PATH=$HOME/bin\necho $?"
+        XCTAssertEqual(NativeMarkdownMath.prepare(loneShell), loneShell)
+    }
+
+    func testCodeBlockSliceLinesPicksWidestProbeWithoutFullCopy() {
+        let sample = (1...120).map { i in
+            i == 42 ? String(repeating: "x", count: 96) : "line \(i)"
+        }.joined(separator: "\n")
+        let sliced = NativeToolCodeBlock.sliceLines(sample, maxLines: 80, collectPrefix: false)
+        XCTAssertEqual(sliced.totalLines, 120)
+        XCTAssertTrue(sliced.prefixLines.isEmpty)
+        XCTAssertEqual(sliced.widthProbe, String(repeating: "x", count: 96))
+    }
+
     #if os(macOS)
     @MainActor
     func testWideTablesAndCodeScrollInsideNarrowMessage() {
@@ -121,6 +155,51 @@ final class NativeChatMarkdownTests: XCTestCase {
             XCTAssertGreaterThan(scroller.bounds.width, 0)
             XCTAssertLessThanOrEqual(scroller.bounds.width, 320.5)
         }
+    }
+    #endif
+
+    #if canImport(UIKit)
+    @MainActor
+    func testListsWithOccludedLinksDisableTextSelectionWhileProseAndPlainListsKeepIt() {
+        func selectionViewCount(for markdown: String) -> Int {
+            let host = UIHostingController(
+                rootView: VStack(alignment: .leading) {
+                    NativeChatMarkdownBody(content: markdown, selectable: true)
+                    Spacer()
+                }
+                .padding(16)
+            )
+            let window = UIWindow(frame: CGRect(x: 0, y: 0, width: 390, height: 844))
+            window.rootViewController = host
+            window.makeKeyAndVisible()
+            host.view.setNeedsLayout()
+            host.view.layoutIfNeeded()
+            RunLoop.main.run(until: Date().addingTimeInterval(0.15))
+            func count(_ view: UIView) -> Int {
+                let here = String(describing: type(of: view)).contains("TextSelectionInteractionView") ? 1 : 0
+                return here + view.subviews.reduce(0) { $0 + count($1) }
+            }
+            let total = count(host.view)
+            window.rootViewController = nil
+            window.isHidden = true
+            return total
+        }
+
+        XCTAssertEqual(selectionViewCount(for: "- [Wikipedia](https://www.wikipedia.org)\n- [NASA](https://www.nasa.gov)"), 0)
+        XCTAssertEqual(selectionViewCount(for: "- [Wikipedia](https://www.wikipedia.org)\n- Plain item below"), 0)
+        XCTAssertEqual(selectionViewCount(for: "1. [One](https://one.example)\n2. [Two](https://two.example)"), 0)
+        XCTAssertEqual(selectionViewCount(for: "- [Parent](https://parent.example)\n  - Plain child"), 0)
+        XCTAssertEqual(selectionViewCount(for: "- [x] [Done](https://done.example)\n- [ ] Open"), 0)
+
+        // Surrounding prose keeps in-place selection while the linked list disables it.
+        XCTAssertEqual(
+            selectionViewCount(for: "Intro paragraph.\n\n- [Wikipedia](https://www.wikipedia.org)\n- [NASA](https://www.nasa.gov)\n\nOutro paragraph."),
+            2
+        )
+
+        // Plain lists and lists whose only link is in the last item keep text selection.
+        XCTAssertEqual(selectionViewCount(for: "- First plain item\n- Second plain item"), 2)
+        XCTAssertEqual(selectionViewCount(for: "- First plain item\n- [Last link](https://www.nasa.gov)"), 2)
     }
     #endif
 }

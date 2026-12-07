@@ -172,4 +172,45 @@ extension AgentBridge {
         }
         return (dict["ok"] as? Bool ?? false, dict["active"] as? String, dict["error"] as? String)
     }
+
+    /// Check recent non-archived Claude chats on a Mac (last `sinceHours`, default 24h)
+    /// that stopped on a rate/usage limit and follow the Mac's active subscription.
+    public func fetchRateLimitedClaudeChats(machineId: String, sinceHours: Int = 24) async -> ClaudeRateLimitedChatsInfo {
+        let reply = await hostAccountCall("__ripulRemoteClaudeRateLimitedChats", [machineId, sinceHours],
+                                          machineId: machineId, missing: "{ ok: false, chats: [], error: 'not ready' }")
+        if let reason = reply.failure() {
+            return ClaudeRateLimitedChatsInfo(ok: false, sinceHours: sinceHours, activeAccount: nil, chats: [], error: reason)
+        }
+        guard let dict = reply.dictionary else {
+            return ClaudeRateLimitedChatsInfo(ok: false, sinceHours: sinceHours, activeAccount: nil, chats: [], error: "Unexpected result")
+        }
+        let chats = (dict["chats"] as? [[String: Any]] ?? []).compactMap(ClaudeRateLimitedChat.from)
+        return ClaudeRateLimitedChatsInfo(
+            ok: dict["ok"] as? Bool ?? false,
+            sinceHours: (dict["sinceHours"] as? NSNumber)?.intValue ?? sinceHours,
+            activeAccount: dict["activeAccount"] as? String,
+            chats: chats,
+            error: dict["error"] as? String
+        )
+    }
+
+    /// Nudge selected rate-limited Claude chats on a Mac to carry on under the
+    /// Mac's newly active subscription.
+    public func resumeRateLimitedClaudeChats(machineId: String, chatIds: [String]) async -> ClaudeResumeRateLimitedInfo {
+        func failed(_ error: String) -> ClaudeResumeRateLimitedInfo {
+            ClaudeResumeRateLimitedInfo(ok: false, resumed: [], skipped: [], failed: [], results: [], error: error)
+        }
+        let reply = await hostAccountCall("__ripulRemoteClaudeResumeRateLimitedChats", [machineId, chatIds],
+                                          machineId: machineId, missing: "{ ok: false, resumed: [], skipped: [], failed: [], results: [], error: 'not ready' }")
+        if let reason = reply.failure() { return failed(reason) }
+        guard let dict = reply.dictionary else { return failed("Unexpected result") }
+        return ClaudeResumeRateLimitedInfo(
+            ok: dict["ok"] as? Bool ?? false,
+            resumed: dict["resumed"] as? [String] ?? [],
+            skipped: (dict["skipped"] as? [[String: Any]] ?? []).compactMap(ClaudeResumeRateLimitedOutcome.from),
+            failed: (dict["failed"] as? [[String: Any]] ?? []).compactMap(ClaudeResumeRateLimitedOutcome.from),
+            results: (dict["results"] as? [[String: Any]] ?? []).compactMap(ClaudeResumeRateLimitedOutcome.from),
+            error: dict["error"] as? String
+        )
+    }
 }

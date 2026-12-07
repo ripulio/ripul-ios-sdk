@@ -1,5 +1,6 @@
 import Foundation
 import Combine
+import QuartzCore
 
 /// Structured task-notification card — mirrors the web's TaskNotificationCard.
 public struct NativeTaskNotification: Equatable {
@@ -241,6 +242,17 @@ public struct NativeAskUser: Equatable {
     public var dateInput: NativeDateInput?
     public var tabs: [NativeMessageTab]?
     public var table: NativeMessageTable?
+    public var discussionMessageCount: Int?
+    /// Display names of the people this question card is addressed to.
+    public var recipients: [String]?
+    /// Display name of the person who answered this question card.
+    public var answeredBy: String?
+    /// True for an owner-only or named-person permission request card.
+    public var isPermission: Bool
+    /// True when the current viewer is not allowed to answer this permission card.
+    public var permissionObserver: Bool
+    /// Status line for permission cards ("Waiting for <approver> to approve" / "<approver>: <choice>").
+    public var permissionStatus: String?
 
     public init(
         question: String,
@@ -260,7 +272,13 @@ public struct NativeAskUser: Equatable {
         actionId: String? = nil,
         dateInput: NativeDateInput? = nil,
         tabs: [NativeMessageTab]? = nil,
-        table: NativeMessageTable? = nil
+        table: NativeMessageTable? = nil,
+        discussionMessageCount: Int? = nil,
+        recipients: [String]? = nil,
+        answeredBy: String? = nil,
+        isPermission: Bool = false,
+        permissionObserver: Bool = false,
+        permissionStatus: String? = nil
     ) {
         self.question = question
         self.options = options
@@ -280,21 +298,18 @@ public struct NativeAskUser: Equatable {
         self.dateInput = dateInput
         self.tabs = tabs
         self.table = table
+        self.discussionMessageCount = discussionMessageCount
+        self.recipients = recipients
+        self.answeredBy = answeredBy
+        self.isPermission = isPermission
+        self.permissionObserver = permissionObserver
+        self.permissionStatus = permissionStatus
     }
 
     /// Answer text that is not already shown by the choices or date picker.
     public var freeTextAnswer: String? {
-        guard completed, dateInput == nil, let answer, !answer.isEmpty else { return nil }
-        func matchesOption(_ value: String) -> Bool {
-            options.contains { $0.value == value || $0.label == value }
-        }
-        if matchesOption(answer) { return nil }
-        // selectedValues mirrors the transport answer, including arbitrary
-        // text. Only suppress text when the choices show the entire answer.
-        let shownByChoices = !selectedValues.isEmpty
-            && selectedValues.allSatisfy(matchesOption)
-            && selectedValues.joined(separator: ", ") == answer
-        return shownByChoices ? nil : answer
+        guard dateInput == nil else { return nil }
+        return answerSummary.text
     }
 }
 
@@ -487,8 +502,13 @@ public struct NativeChatMessage: Identifiable, Equatable {
     }
 
     /// Stable across the initial `add` and every subsequent `update`
-    /// (the web action's correlationId).
-    public let id: String
+    /// (the web action's correlationId). A part of a split message has `<id>#p<n>`
+    /// (`NativeChatMessageParts`).
+    public internal(set) var id: String
+    /// One part of a very tall message split into rows (`splitTallMessages`), else nil.
+    public internal(set) var part: NativeChatMessagePart? = nil
+    /// The whole message a part belongs to, for its actions: copy, reply, share.
+    public var wholeMessage: NativeChatMessage { part?.whole.message ?? self }
     public var chatId: String?
     public var role: Role
     public var content: String
@@ -512,6 +532,7 @@ public struct NativeChatMessage: Identifiable, Equatable {
 
     // Rich fields for NativeChatView:
     public var hiddenInChat: Bool = false
+    public var sidebarThreadId: String? = nil
     public var mergedIntoQuestionId: String? = nil
     public var replyQuote: NativeReplyQuote? = nil
     public var contextTags: [NativeContextTag] = []
@@ -520,13 +541,18 @@ public struct NativeChatMessage: Identifiable, Equatable {
     public var videoAttachments: [NativeChatVideoAttachment] = []
     public var fileAttachments: [NativeChatFileAttachment] = []
     public var isVoice: Bool = false
+    public var isRoom: Bool = false
     public var isGroupChat: Bool = false
     public var isOwnMessage: Bool = true
     public var avatarUrl: String? = nil
     public var senderUserId: String? = nil
     /// Incoming agent messages keep their source chat identity for icons and actions.
     public var senderAgent: NativeChatAgentSender? = nil
+    public var senderNotice: NativeChatNoticeSender? = nil
+    public var trainyardJob: NativeTrainyardJobNotice? = nil
     public var deliveryStatus: String? = nil
+    /// In a room: a line per agent the message asked, with its buttons (drawn instead of `deliveryStatus`).
+    public var roomAgents: [NativeRoomAgentLine] = []
     public var respondent: NativeRespondentInfo? = nil
     public var tabs: [NativeMessageTab] = []
     public var table: NativeMessageTable? = nil
@@ -584,6 +610,7 @@ public struct NativeChatMessage: Identifiable, Equatable {
     var isToolRow: Bool {
         if artefactRef != nil || speech != nil { return false }
         if toolCall != nil { return true }
+        if id.hasPrefix("cli_thinking_") { return false }
         guard role == .assistant,
               content.isEmpty,
               askUser == nil,
@@ -593,6 +620,12 @@ public struct NativeChatMessage: Identifiable, Equatable {
               cliEvent == nil,
               !isNote else { return false }
         if let method, !Self.nonToolMethods.contains(method) {
+            // Standalone CLI/completion thinking rows can arrive with storage method
+            // `llmRequest.toolStatus` and no `toolCall` (e.g. from older web bundles).
+            // Never turn them into phantom `llmRequest.toolStatus` tool chips.
+            if method == "llmRequest.toolStatus", let thinking, !thinking.isEmpty {
+                return false
+            }
             return true
         }
         return false
@@ -600,6 +633,15 @@ public struct NativeChatMessage: Identifiable, Equatable {
 }
 
 // MARK: - Grouped Display Rows for NativeChatView
+
+/// Where a row starts, as the row builder made it: the index in the messages of the
+/// first message it came from, and the builder's last timestamp before that message
+/// (a conversation gap is measured from it). A change near the end rebuilds the rows
+/// from a row's start and keeps the rows before it (`NativeChatMessageStore.rebuildRows`).
+struct NativeChatRowStart: Equatable {
+    let message: Int
+    let previousTimestamp: Double?
+}
 
 public struct NativeChatGap: Equatable, Identifiable {
     public let id: String
@@ -733,13 +775,43 @@ public struct NativeChatLoadingState: Equatable {
 /// WKWebView host on every write. Isolating them here means only the native
 /// scroller observing `bridge.nativeChat` reacts — the host stays untouched.
 ///
-/// IMPORTANT: `messages` is the single `@Published` property mutated on updates
-/// so `objectWillChange` fires at most once per batch/update (verified by
-/// `ThermalWorkTests.testHistoryBatchPublishesOnceAndIdenticalUpdatesDoNotPublish`).
+/// IMPORTANT: each update announces itself once (`announce`, as `messages` is set
+/// or in its place), so `objectWillChange` fires at most once per batch/update
+/// (verified by `ThermalWorkTests.testHistoryBatchPublishesOnceAndIdenticalUpdatesDoNotPublish`).
 /// `rows` is updated synchronously right before `messages` is assigned.
+/// A page of older messages held while the chat list moved, parsed off the main thread
+/// from the moment it is held, so applying it later costs no parsing
+/// (`NativeChatMessageStore.releaseHeldOlderPages`). Its entries are the page's own
+/// immutable dictionaries, only read.
+private final class NativeChatHeldPage: @unchecked Sendable {
+    let entries: [[String: Any]]
+    let truncatedCount: Int
+    let chatId: String?
+    private let lock = NSLock()
+    private var parsedMessages: [NativeChatMessage]?
+
+    init(entries: [[String: Any]], truncatedCount: Int, chatId: String?) {
+        self.entries = entries
+        self.truncatedCount = truncatedCount
+        self.chatId = chatId
+    }
+
+    /// The parsed messages, or nil while the parse still runs (the page is then parsed
+    /// where it is applied, as before).
+    var parsed: [NativeChatMessage]? { lock.withLock { parsedMessages } }
+
+    func store(_ messages: [NativeChatMessage]) { lock.withLock { parsedMessages = messages } }
+}
+
 @MainActor
 public final class NativeChatMessageStore: ObservableObject {
-    @Published public private(set) var messages: [NativeChatMessage] = []
+    public private(set) var messages: [NativeChatMessage] = [] {
+        willSet { announce() }
+        didSet {
+            messagesSubject.send(messages)
+            rowsDidChange.send()
+        }
+    }
     public private(set) var rows: [NativeChatRow] = []
     /// Row IDs mutated by the most recent incremental update (`nil` when all rows were rebuilt).
     public private(set) var lastChangedRowIds: Set<String>? = nil
@@ -751,6 +823,37 @@ public final class NativeChatMessageStore: ObservableObject {
     public func applyLoadingState(_ state: NativeChatLoadingState, chatId: String) {
         guard chatId == currentChatId, state != loadingState else { return }
         loadingState = state
+        announce()
+    }
+
+    /// Each change to the rows, once it is made, for a list that takes them itself
+    /// (`NativeChatView`'s owned list) rather than through a SwiftUI body.
+    public let rowsDidChange = PassthroughSubject<Void, Never>()
+    /// The messages after each update, as `$messages` gave them while `messages` was
+    /// `@Published` (the metadata panel's message search).
+    public var messagesUpdates: AnyPublisher<[NativeChatMessage], Never> { messagesSubject.eraseToAnyPublisher() }
+    private let messagesSubject = CurrentValueSubject<[NativeChatMessage], Never>([])
+
+    /// False while a list takes the rows from `rowsDidChange` (the owned list). Then
+    /// a change that only touches rows announces nothing, and only a change to what the
+    /// chat view draws itself does: the chat, its loading, whether there are rows at all.
+    /// How many older messages are left reaches the load-more banner with the rows. Each announced change re-evaluated the
+    /// whole chat view twice before the list took the row, 20-55 ms of main thread on
+    /// Peter's iPhone 17 Pro Max for every streamed update (11 November 2026).
+    public var announcesRowChanges = true
+    private struct Announced: Equatable {
+        var chatId: String?
+        var loading: NativeChatLoadingState
+        var empty: Bool
+    }
+    private var announced: Announced?
+
+    /// `objectWillChange` for an update, unless only rows changed while a list takes
+    /// them from `rowsDidChange`.
+    private func announce() {
+        let now = Announced(chatId: currentChatId, loading: loadingState, empty: rows.isEmpty)
+        guard announcesRowChanges || now != announced else { return }
+        announced = now
         objectWillChange.send()
     }
 
@@ -759,6 +862,10 @@ public final class NativeChatMessageStore: ObservableObject {
     public var pendingScrollRestoration: NativeChatScrollPosition? = nil
     /// Latest scroll snapshot recorded by `NativeChatView` for syncing back to Web Chat.
     public var lastScrollSnapshot: NativeChatScrollPosition? = nil
+    /// Where the last patch's time went: reading the page's messages, merging them with the
+    /// chat's, and the rows. In the bridge's `nativeChat.patch` mark, so a late frame names it:
+    /// a streamed update of one message cost 2.5-6 ms (iPhone Duo, 15 November 2026).
+    public internal(set) var lastPatchTimings = (parseMs: 0.0, mergeMs: 0.0, rowsMs: 0.0)
     /// Live callback registered by `NativeChatView` to sample the exact scroll offset on toggle-off.
     public var captureLiveScrollSnapshot: (() -> NativeChatScrollPosition?)? = nil
     private var awaitingWebToggleRestore: Bool = false
@@ -795,6 +902,90 @@ public final class NativeChatMessageStore: ObservableObject {
     /// Imperative scroll commands from `AgentBridge` or in-chat interactions.
     public let scrollCommands = PassthroughSubject<NativeChatScrollCommand, Never>()
 
+    /// Resolved view-context / site-key presentation rules for this chat
+    /// (forwarded via `agent-framework:chatPresentation:config`).
+    @Published public private(set) var presentation: NativeChatPresentationConfig = .default
+
+    /// Update presentation rules when changed (rare — once per boot / context change).
+    public func applyPresentation(_ config: NativeChatPresentationConfig) {
+        guard presentation != config else { return }
+        presentation = config
+    }
+
+    // MARK: - A jump to one message, older history paged in
+
+    /// A jump to one message (a question's card, the message a milestone was reached at), waiting while the chat loads
+    /// and older history pages in, a page at a time as each arrives. While Native Chat draws, the page stops its own chat,
+    /// so its jump (`__ripulScrollToChatMessage`) moves nothing on screen: a project's question opened its chat "not
+    /// getting me anywhere near where the question is" (Peter, 25 November 2026).
+    private struct PendingJump {
+        let id: String?
+        let ts: Double?
+        var chatId: String?
+        let until: Date
+        /// How many older messages were left and what the oldest loaded row was when the last page was asked for.
+        var askedAtTruncatedCount: Int?
+        var askedAtFirstMessageId: String?
+    }
+    private var pendingJump: PendingJump?
+    /// Follows the rows only while a jump waits: no jump, no work.
+    private var jumpWatch: AnyCancellable?
+    /// Asks the page for this chat's next older page (`AgentBridge`: `nativeChat:action` `loadMore`).
+    public var requestOlderPage: ((String) -> Void)?
+
+    /// Show the message with this id (a web row's: a question card's is its question id), highlighted, paging older
+    /// history in when it is not loaded. Gives up after 90 seconds, when all of the chat is here without it, or when
+    /// another chat is opened.
+    public func jump(toMessageId id: String) {
+        jump(toMessageId: id, ts: nil)
+    }
+
+    /// Show the message with `id`, or fall back to the row at/before `ts` once loaded history covers `ts`,
+    /// paging older history in until found.
+    public func jump(toMessageId id: String?, ts: Double? = nil) {
+        guard id != nil || ts != nil else { return }
+        pendingJump = PendingJump(id: id, ts: ts, chatId: currentChatId, until: Date().addingTimeInterval(90))
+        jumpWatch = rowsDidChange.sink { [weak self] in self?.continuePendingJump() }
+        continuePendingJump()
+    }
+
+    /// The jump's next step, after each change of the rows: show the message, ask for an older page, wait, or stop.
+    private func continuePendingJump() {
+        guard var jump = pendingJump else { return }
+        if jump.chatId == nil { jump.chatId = currentChatId }
+        guard Date() < jump.until, jump.chatId == nil || jump.chatId == currentChatId else { return endJump() }
+        if let id = jump.id, let rowId = resolveNativeRowId(forWebRowId: id) {
+            endJump()
+            scrollCommands.send(.message(id: rowId, highlight: true))
+            return
+        }
+        if let ts = jump.ts {
+            let earliestTs = messages.first?.timestamp
+            let coversTimestamp = (earliestTs != nil && earliestTs! <= ts)
+                || (loadingState.phase == .ready && truncatedCount == 0)
+            if coversTimestamp, let rowId = resolveNativeRowId(forTimestamp: ts) {
+                endJump()
+                scrollCommands.send(.message(id: rowId, highlight: true))
+                return
+            }
+        }
+        guard loadingState.phase == .ready, let chatId = currentChatId else { pendingJump = jump; return }
+        // All of the chat is here, and the message is not.
+        guard truncatedCount > 0 else { return endJump() }
+        let firstId = messages.first?.id
+        if jump.askedAtTruncatedCount != truncatedCount || jump.askedAtFirstMessageId != firstId {
+            jump.askedAtTruncatedCount = truncatedCount
+            jump.askedAtFirstMessageId = firstId
+            requestOlderPage?(chatId)
+        }
+        pendingJump = jump
+    }
+
+    private func endJump() {
+        pendingJump = nil
+        jumpWatch = nil
+    }
+
     /// id → index into `messages`, so add/update are O(1) instead of O(n).
     private var indexById: [String: Int] = [:]
 
@@ -807,6 +998,93 @@ public final class NativeChatMessageStore: ObservableObject {
     /// Native row id (`NativeChatRow.id`) → web row id (`header_…`, `thinking_…`, `gap_…`, or message id),
     /// kept in sync whenever `rows` changes so `resolveWebRowId(forNativeRowId:)` is O(1).
     private var webRowIdByNativeRowId: [String: String] = [:]
+
+    /// Where each row starts, as the row builder made them (`NativeChatRowStart`), or nil
+    /// when unknown: then the next change rebuilds every row and records them again.
+    private(set) var rowStarts: [NativeChatRowStart]? = nil
+    /// How many changes rebuilt only the rows near the end (for tests).
+    private(set) var tailRebuildCount = 0
+
+    /// The rows for `next` after a change to `dirtyMessageIds` (nil: rebuild every row).
+    /// A change near the end, as a working agent's tool steps and replies are, rebuilds
+    /// the rows from the row before the first changed message and keeps the rest: every
+    /// row was rebuilt for each step, 2-4 ms of main thread in a chat of 200 rows on an
+    /// iPhone 17 Pro Max (11 November 2026). The result equals a full rebuild
+    /// (`NativeChatTailRebuildTests`).
+    private func rebuildRows(from next: [NativeChatMessage], dirtyMessageIds: Set<String>?, incremental: Bool) {
+        if let tail = tailRebuild(next, dirtyMessageIds: dirtyMessageIds) {
+            tailRebuildCount += 1
+            replaceAllRows(tail.rows, dirtyRowIds: incremental ? tail.dirtyRowIds : nil, starts: tail.starts)
+            return
+        }
+        let built = Self.buildRowsAndStarts(from: next, previousRows: rows, dirtyMessageIds: dirtyMessageIds)
+        replaceAllRows(built.rows, dirtyRowIds: incremental ? built.dirtyRowIds : nil, starts: built.starts)
+    }
+
+    /// `-perfOff tailRows` (Debug) or Native Chat Performance's "Update changed rows
+    /// only" off: every change rebuilds every row, for an A/B.
+    static var tailRebuildEnabled: Bool {
+        #if DEBUG
+        if PerfSwitch.isOff("tailRows") { return false }
+        #endif
+        return NativeChatPerformance.isEnabled(.incrementalRows)
+    }
+
+    private func tailRebuild(_ next: [NativeChatMessage], dirtyMessageIds dirty: Set<String>?)
+        -> (rows: [NativeChatRow], starts: [NativeChatRowStart], dirtyRowIds: Set<String>)? {
+        guard Self.tailRebuildEnabled, let dirty, !dirty.isEmpty,
+              let starts = rowStarts, starts.count == rows.count, !rows.isEmpty else { return nil }
+        // The first changed message, looked for from the end, where changes are.
+        var first = next.count
+        var left = dirty.count
+        var index = next.count - 1
+        while index >= 0, left > 0 {
+            if dirty.contains(next[index].id) {
+                first = index
+                left -= 1
+            }
+            index -= 1
+        }
+        // A changed message that is not here (one removed): rebuild everything.
+        guard left == 0 else { return nil }
+        // The last row that starts before it, and with it any row its message also starts.
+        var from = starts.count - 1
+        while from >= 0, starts[from].message >= first { from -= 1 }
+        while from > 0, starts[from - 1].message == starts[from].message { from -= 1 }
+        // From the first row it is a full rebuild.
+        guard from > 0, starts[from].message <= next.count else { return nil }
+        let oldTail = rows[from...]
+        let run = Self.buildRowRun(next, from: starts[from].message, previousTimestamp: starts[from].previousTimestamp,
+                                   previousRows: oldTail, dirtyMessageIds: dirty)
+        // No row id twice, within the rebuilt rows or with a kept one.
+        var seen = Set<String>(minimumCapacity: run.rows.count)
+        for row in run.rows {
+            guard seen.insert(row.id).inserted, (rowIndexById[row.id].map { $0 >= from } ?? true) else { return nil }
+        }
+        // The rows that changed, found as a full rebuild finds them, over the rebuilt rows.
+        var dirtyRows: Set<String> = []
+        if run.rows.count != oldTail.count {
+            var oldById: [String: NativeChatRow] = [:]
+            oldById.reserveCapacity(oldTail.count)
+            for row in oldTail { oldById[row.id] = row }
+            for row in run.rows where oldById[row.id] != row { dirtyRows.insert(row.id) }
+            for old in oldTail where !seen.contains(old.id) { dirtyRows.insert(old.id) }
+        } else {
+            for (old, new) in zip(oldTail, run.rows) {
+                if old.id != new.id {
+                    dirtyRows.insert(old.id)
+                    dirtyRows.insert(new.id)
+                } else if old != new {
+                    dirtyRows.insert(new.id)
+                }
+            }
+        }
+        var kept = Array(rows[..<from])
+        kept.append(contentsOf: run.rows)
+        var keptStarts = Array(starts[..<from])
+        keptStarts.append(contentsOf: run.starts)
+        return (kept, keptStarts, dirtyRows)
+    }
 
     /// Accumulated dirty row IDs since the window coordinator last consumed them.
     private var accumulatedDirtyRowIds: Set<String> = []
@@ -839,8 +1117,10 @@ public final class NativeChatMessageStore: ObservableObject {
         accumulatedDirtyRowIds.removeAll(keepingCapacity: true)
     }
 
-    private func replaceAllRows(_ newRows: [NativeChatRow], dirtyRowIds: Set<String>? = nil) {
+    private func replaceAllRows(_ newRows: [NativeChatRow], dirtyRowIds: Set<String>? = nil,
+                                starts: [NativeChatRowStart]? = nil) {
         rows = newRows
+        rowStarts = starts.flatMap { $0.count == newRows.count ? $0 : nil }
         var nextRowIndex: [String: Int] = [:]
         nextRowIndex.reserveCapacity(newRows.count)
         var nextToolGroupRawIds = Set<String>()
@@ -919,6 +1199,11 @@ public final class NativeChatMessageStore: ObservableObject {
         if rows.contains(where: { $0.id == webRowId }) {
             return webRowId
         }
+        // A split message (`splitTallMessages`) starts at its first part.
+        let firstPart = NativeChatMessageParts.firstPartId(of: webRowId)
+        if rows.contains(where: { $0.id == firstPart }) {
+            return firstPart
+        }
         let rawId: String
         if webRowId.hasPrefix("header_") {
             rawId = String(webRowId.dropFirst("header_".count))
@@ -955,6 +1240,42 @@ public final class NativeChatMessageStore: ObservableObject {
         return nil
     }
 
+    public func resolveNativeRowId(forTimestamp ts: Double) -> String? {
+        var bestUserMatch: (id: String, delta: Double)?
+        for row in rows {
+            if case .user(let msg) = row {
+                let delta = abs(msg.timestamp - ts)
+                if delta <= 2_000, bestUserMatch.map({ delta < $0.delta }) ?? true {
+                    bestUserMatch = (row.id, delta)
+                }
+            }
+        }
+        if let bestUserMatch { return bestUserMatch.id }
+
+        var found: String?
+        for row in rows {
+            guard let rowTs = Self.timestamp(of: row) else { continue }
+            if rowTs <= ts {
+                found = row.id
+            } else if found != nil {
+                break
+            }
+        }
+        return found
+    }
+
+    private static func timestamp(of row: NativeChatRow) -> Double? {
+        switch row {
+        case .user(let msg), .note(let msg), .assistant(let msg), .thinking(let msg),
+             .taskNotification(let msg), .systemStatus(let msg), .error(let msg), .cliEvent(let msg):
+            return msg.timestamp
+        case .toolGroup(let group):
+            return group.updatedAt
+        case .gap(let gap):
+            return gap.timestamp
+        }
+    }
+
     public func containsNativeRowId(_ nativeRowId: String) -> Bool {
         webRowIdByNativeRowId[nativeRowId] != nil
     }
@@ -962,6 +1283,11 @@ public final class NativeChatMessageStore: ObservableObject {
     public func resolveWebRowId(forNativeRowId nativeRowId: String) -> String {
         if let mapped = webRowIdByNativeRowId[nativeRowId] {
             return mapped
+        }
+        // A part of a split message (`splitTallMessages`) is its message to the page.
+        if let mark = nativeRowId.range(of: "#p", options: .backwards),
+           nativeRowId[mark.upperBound...].allSatisfy(\.isNumber) {
+            return resolveWebRowId(forNativeRowId: String(nativeRowId[..<mark.lowerBound]))
         }
         if nativeRowId.hasPrefix("toolGroup:") {
             return "header_" + nativeRowId.dropFirst("toolGroup:".count)
@@ -993,6 +1319,13 @@ public final class NativeChatMessageStore: ObservableObject {
         scrollPosition: [String: Any]? = nil,
         loadingState newLoadingState: NativeChatLoadingState = .ready
     ) {
+        // The page's whole state anew: pages held for the list's rest are stale.
+        dropHeldOlderPages()
+        #if DEBUG
+        // Where a first window's main thread goes: 100 ms on a room's open on Peter's Duo
+        // (18 November 2026), with this method on top of the stack.
+        let timedFrom = DebugProbes.off ? nil : CACurrentMediaTime()
+        #endif
         let incoming = entries.compactMap(Self.parseMessage)
         var dedupById: [String: Int] = [:]
         var unique: [NativeChatMessage] = []
@@ -1055,12 +1388,28 @@ public final class NativeChatMessageStore: ObservableObject {
         truncatedCount = newTruncatedCount
         loadingState = newLoadingState
         if let chatId { currentChatId = chatId }
-        replaceAllRows(Self.buildRows(from: sorted, previousRows: chatChanged ? [] : rows), dirtyRowIds: nil)
+        #if DEBUG
+        let parsedAt = DebugProbes.off ? nil : CACurrentMediaTime()
+        #endif
+        let backfilled = Self.buildRowsAndStarts(from: sorted, previousRows: chatChanged ? [] : rows, dirtyMessageIds: nil)
+        replaceAllRows(backfilled.rows, dirtyRowIds: nil, starts: backfilled.starts)
+        #if DEBUG
+        let rowsAt = DebugProbes.off ? nil : CACurrentMediaTime()
+        defer {
+            if let timedFrom, let parsedAt, let rowsAt {
+                let done = CACurrentMediaTime()
+                PerfJournal.append(String(format: "[BACKFILL] %d entries, %d rows: parse %.1f ms, rows %.1f ms, publish %.1f ms%@",
+                                          entries.count, rows.count, (parsedAt - timedFrom) * 1000, (rowsAt - parsedAt) * 1000,
+                                          (done - rowsAt) * 1000, chatChanged ? ", new chat" : ""))
+            }
+        }
+        #endif
         if #available(iOS 16.0, macOS 14.0, *) {
             NativeChatImagePreloader.shared.preload(messages: sorted)
         }
         if sorted == messages {
-            objectWillChange.send()
+            announce()
+            rowsDidChange.send()
         } else {
             messages = sorted
         }
@@ -1069,7 +1418,57 @@ public final class NativeChatMessageStore: ObservableObject {
         }
     }
 
-    private static func isTerminalStatus(_ status: String?) -> Bool {
+    /// Directly populates the store from typed `NativeChatMessage` values (used by
+    /// native-backed views such as question discussion threads that share `NativeChatView`
+    /// without going through JSON dictionary serialization).
+    public func applyMessages(
+        _ incoming: [NativeChatMessage],
+        chatId: String,
+        loadingState newLoadingState: NativeChatLoadingState = .ready
+    ) {
+        dropHeldOlderPages()
+        var dedupById: [String: Int] = [:]
+        var unique: [NativeChatMessage] = []
+        unique.reserveCapacity(incoming.count)
+        for message in incoming {
+            if let index = dedupById[message.id] {
+                unique[index] = message
+            } else {
+                dedupById[message.id] = unique.count
+                unique.append(message)
+            }
+        }
+        let sorted = unique.enumerated().sorted { lhs, rhs in
+            if lhs.element.timestamp != rhs.element.timestamp {
+                return lhs.element.timestamp < rhs.element.timestamp
+            }
+            return lhs.offset < rhs.offset
+        }.map(\.element)
+
+        let chatChanged = (chatId != currentChatId)
+        let loadingChanged = (newLoadingState != loadingState)
+        guard sorted != messages || truncatedCount != 0 || chatChanged || loadingChanged else { return }
+
+        indexById = [:]
+        indexById.reserveCapacity(sorted.count)
+        for (idx, msg) in sorted.enumerated() {
+            indexById[msg.id] = idx
+        }
+        truncatedCount = 0
+        loadingState = newLoadingState
+        currentChatId = chatId
+
+        let built = Self.buildRowsAndStarts(from: sorted, previousRows: chatChanged ? [] : rows, dirtyMessageIds: nil)
+        replaceAllRows(built.rows, dirtyRowIds: nil, starts: built.starts)
+        if sorted == messages {
+            announce()
+            rowsDidChange.send()
+        } else {
+            messages = sorted
+        }
+    }
+
+    nonisolated private static func isTerminalStatus(_ status: String?) -> Bool {
         guard let lower = status?.lowercased() else { return false }
         switch lower {
         case "complete", "completed", "success", "error", "failed", "cancelled", "canceled", "stopped", "done", "killed", "ended", "orphaned":
@@ -1087,18 +1486,100 @@ public final class NativeChatMessageStore: ObservableObject {
     /// Into an empty store, or with no chat yet, it is the chat's first window
     /// and goes through `applyBackfill`, which restores the reading position.
     /// A patch for another chat than the one shown is not applied.
+    /// Asked when a page of older messages arrives (every one new and older than the
+    /// first held): true keeps it until `releaseHeldOlderPages`. The chat sets it to its
+    /// list moving with more than a screen of rows above the reader: a page applied then
+    /// cost the frame it landed in, the patch 11-13 ms on Peter's Duo (12 November 2026),
+    /// for rows the reader could not reach before the coast ended. Nil holds nothing.
+    public var holdsOlderPages: (() -> Bool)?
+    private var heldOlderPages: [NativeChatHeldPage] = []
+    /// Parses held pages while they wait: released as the reader neared them, a page was
+    /// parsed in the frame it landed in, a 54 ms frame mid-scroll on an iPhone 17 Pro Max
+    /// (15 November 2026), nearly all of it `parseMessage` and its tool calls.
+    private static let heldPageParsing = DispatchQueue(label: "io.ripul.nativeChat.heldPages", qos: .userInitiated)
+    /// Ends a hold nothing released, in case the list never says it rested.
+    private var heldOlderPagesFallback: DispatchWorkItem?
+    /// How long a page waits at most.
+    static let olderPageHoldLimit: TimeInterval = 4
+
+    public var hasHeldOlderPages: Bool { !heldOlderPages.isEmpty }
+
+    /// Applies the pages of older messages held while the list moved, oldest last.
+    public func releaseHeldOlderPages() {
+        heldOlderPagesFallback?.cancel()
+        heldOlderPagesFallback = nil
+        guard !heldOlderPages.isEmpty else { return }
+        let pages = heldOlderPages
+        heldOlderPages = []
+        for page in pages {
+            applyPatch(page.entries, truncatedCount: page.truncatedCount, chatId: page.chatId, holding: false,
+                       parsed: page.parsed)
+        }
+    }
+
+    private func dropHeldOlderPages() {
+        heldOlderPagesFallback?.cancel()
+        heldOlderPagesFallback = nil
+        heldOlderPages = []
+    }
+
+    /// Every entry a message not held yet and older than the first one held: a page of
+    /// history loaded above, which changes nothing the reader sees until they reach it.
+    private func isOlderPage(_ entries: [[String: Any]]) -> Bool {
+        guard !entries.isEmpty, let first = messages.first?.timestamp else { return false }
+        for entry in entries {
+            guard let id = entry["messageId"] as? String, !id.isEmpty, indexById[id] == nil,
+                  let timestamp = (entry["timestamp"] as? NSNumber)?.doubleValue, timestamp < first else { return false }
+        }
+        return true
+    }
+
     public func applyPatch(
         _ entries: [[String: Any]],
         removedIds: [String] = [],
         truncatedCount newTruncatedCount: Int = 0,
         chatId: String? = nil
     ) {
+        applyPatch(entries, removedIds: removedIds, truncatedCount: newTruncatedCount, chatId: chatId, holding: true)
+    }
+
+    /// `parsed`: `entries` already parsed (a held page's, off the main thread).
+    private func applyPatch(
+        _ entries: [[String: Any]],
+        removedIds: [String] = [],
+        truncatedCount newTruncatedCount: Int,
+        chatId: String?,
+        holding: Bool,
+        parsed: [NativeChatMessage]? = nil
+    ) {
+        lastPatchTimings = (0, 0, 0)
         if let chatId, let currentChatId, chatId != currentChatId { return }
         if messages.isEmpty || currentChatId == nil {
             applyBackfill(entries, truncatedCount: newTruncatedCount, chatId: chatId, loadingState: loadingState)
             return
         }
-        let incoming = entries.compactMap(Self.parseMessage)
+        if holding, removedIds.isEmpty, let holds = holdsOlderPages, isOlderPage(entries), holds() {
+            let page = NativeChatHeldPage(entries: entries, truncatedCount: newTruncatedCount, chatId: chatId ?? currentChatId)
+            heldOlderPages.append(page)
+            Self.heldPageParsing.async { page.store(page.entries.compactMap(Self.parseMessage)) }
+            if heldOlderPagesFallback == nil {
+                let fallback = DispatchWorkItem { [weak self] in
+                    MainActor.assumeIsolated { self?.releaseHeldOlderPages() }
+                }
+                heldOlderPagesFallback = fallback
+                DispatchQueue.main.asyncAfter(deadline: .now() + Self.olderPageHoldLimit, execute: fallback)
+            }
+            return
+        }
+        let parseStarted = CACurrentMediaTime()
+        let incoming = parsed ?? entries.compactMap(Self.parseMessage)
+        let mergeStarted = CACurrentMediaTime()
+        lastPatchTimings = ((mergeStarted - parseStarted) * 1000, 0, 0)
+        defer {
+            let ended = CACurrentMediaTime()
+            if lastPatchTimings.mergeMs == 0 { lastPatchTimings.mergeMs = (ended - mergeStarted) * 1000 }
+            else { lastPatchTimings.rowsMs = (ended - mergeStarted) * 1000 - lastPatchTimings.mergeMs }
+        }
         var next = messages
         var changed = false
         var addedAny = false
@@ -1184,6 +1665,7 @@ public final class NativeChatMessageStore: ObservableObject {
         }
 
         truncatedCount = newTruncatedCount
+        lastPatchTimings.mergeMs = max(0.001, (CACurrentMediaTime() - mergeStarted) * 1000)
 
         if incremental, !needsSortAndReindex, !addedAny, !changedIndices.isEmpty,
            tryInPlaceRowUpdate(from: messages, to: next, changedIndices: changedIndices) {
@@ -1191,24 +1673,22 @@ public final class NativeChatMessageStore: ObservableObject {
                 NativeChatImagePreloader.shared.preload(messages: incoming)
             }
             if next == messages {
-                objectWillChange.send()
+                announce()
+                rowsDidChange.send()
             } else {
                 messages = next
             }
             return
         }
 
-        let built = Self.buildRowsWithDirtyIds(
-            from: next,
-            previousRows: rows,
-            dirtyMessageIds: (!incremental || needsSortAndReindex) ? nil : dirtyMessageIds
-        )
-        replaceAllRows(built.rows, dirtyRowIds: incremental ? built.dirtyRowIds : nil)
+        rebuildRows(from: next, dirtyMessageIds: (!incremental || needsSortAndReindex) ? nil : dirtyMessageIds,
+                    incremental: incremental)
         if #available(iOS 16.0, macOS 14.0, *) {
             NativeChatImagePreloader.shared.preload(messages: incoming)
         }
         if next == messages {
-            objectWillChange.send()
+            announce()
+            rowsDidChange.send()
         } else {
             messages = next
         }
@@ -1233,8 +1713,7 @@ public final class NativeChatMessageStore: ObservableObject {
                 var next = messages
                 next[idx] = updated
                 if !incremental || !tryInPlaceRowUpdate(from: messages, to: next, changedIndices: [idx]) {
-                    let built = Self.buildRowsWithDirtyIds(from: next, previousRows: rows, dirtyMessageIds: incremental ? [id] : nil)
-                    replaceAllRows(built.rows, dirtyRowIds: incremental ? built.dirtyRowIds : nil)
+                    rebuildRows(from: next, dirtyMessageIds: incremental ? [id] : nil, incremental: incremental)
                 }
                 messages = next
             }
@@ -1276,8 +1755,7 @@ public final class NativeChatMessageStore: ObservableObject {
             var next = messages
             next[idx] = updated
             if !incremental || !tryInPlaceRowUpdate(from: messages, to: next, changedIndices: [idx]) {
-                let built = Self.buildRowsWithDirtyIds(from: next, previousRows: rows, dirtyMessageIds: incremental ? [messageId] : nil)
-                replaceAllRows(built.rows, dirtyRowIds: incremental ? built.dirtyRowIds : nil)
+                rebuildRows(from: next, dirtyMessageIds: incremental ? [messageId] : nil, incremental: incremental)
             }
             messages = next
         }
@@ -1300,13 +1778,13 @@ public final class NativeChatMessageStore: ObservableObject {
         let incremental = NativeChatPerformance.isEnabled(.incrementalRows)
         if !incremental || !tryInPlaceRowUpdate(from: messages, to: next, changedIndices: changedIndices) {
             let dirtyIds = Set(changedIndices.map { next[$0].id })
-            let built = Self.buildRowsWithDirtyIds(from: next, previousRows: rows, dirtyMessageIds: incremental ? dirtyIds : nil)
-            replaceAllRows(built.rows, dirtyRowIds: incremental ? built.dirtyRowIds : nil)
+            rebuildRows(from: next, dirtyMessageIds: incremental ? dirtyIds : nil, incremental: incremental)
         }
         messages = next
     }
 
     public func clear() {
+        dropHeldOlderPages()
         guard !messages.isEmpty || truncatedCount != 0 || loadingState != .loading else { return }
         loadingState = .loading
         replaceAllRows([], dirtyRowIds: nil)
@@ -1356,12 +1834,8 @@ public final class NativeChatMessageStore: ObservableObject {
                         indexById[item.id] = i
                     }
                 }
-                let built = Self.buildRowsWithDirtyIds(
-                    from: next,
-                    previousRows: rows,
-                    dirtyMessageIds: (!incremental || timestampChanged) ? nil : [merged.id]
-                )
-                replaceAllRows(built.rows, dirtyRowIds: incremental ? built.dirtyRowIds : nil)
+                rebuildRows(from: next, dirtyMessageIds: (!incremental || timestampChanged) ? nil : [merged.id],
+                            incremental: incremental)
                 messages = next
             }
         } else {
@@ -1383,12 +1857,8 @@ public final class NativeChatMessageStore: ObservableObject {
                 indexById[inserted.id] = next.count
                 next.append(inserted)
             }
-            let built = Self.buildRowsWithDirtyIds(
-                from: next,
-                previousRows: rows,
-                dirtyMessageIds: (!incremental || insertedOutOfOrder) ? nil : [inserted.id]
-            )
-            replaceAllRows(built.rows, dirtyRowIds: incremental ? built.dirtyRowIds : nil)
+            rebuildRows(from: next, dirtyMessageIds: (!incremental || insertedOutOfOrder) ? nil : [inserted.id],
+                        incremental: incremental)
             messages = next
         }
     }
@@ -1426,6 +1896,8 @@ public final class NativeChatMessageStore: ObservableObject {
         } else if msg.content.isEmpty && msg.askUser == nil && msg.table == nil && msg.tabs.isEmpty && msg.imageAttachments.isEmpty && msg.videoAttachments.isEmpty {
             if let thinking = msg.thinking, !thinking.isEmpty {
                 return [.thinking(msg)]
+            } else if msg.id.hasPrefix("cli_thinking_") {
+                return []
             } else {
                 return [.assistant(msg)]
             }
@@ -1520,18 +1992,87 @@ public final class NativeChatMessageStore: ObservableObject {
         previousRows: [NativeChatRow] = [],
         dirtyMessageIds: Set<String>? = nil
     ) -> (rows: [NativeChatRow], dirtyRowIds: Set<String>?) {
+        let built = buildRowsAndStarts(from: messages, previousRows: previousRows, dirtyMessageIds: dirtyMessageIds)
+        return (built.rows, built.dirtyRowIds)
+    }
+
+    /// Every row for `messages`, where each starts (nil when rows with the same id were
+    /// dropped, which leaves starts that no longer line up), and the rows that changed
+    /// from `previousRows` when `dirtyMessageIds` says which messages did.
+    static func buildRowsAndStarts(
+        from messages: [NativeChatMessage],
+        previousRows: [NativeChatRow] = [],
+        dirtyMessageIds: Set<String>? = nil
+    ) -> (rows: [NativeChatRow], starts: [NativeChatRowStart]?, dirtyRowIds: Set<String>?) {
         let effectiveDirtyMessageIds = NativeChatPerformance.isEnabled(.incrementalRows) ? dirtyMessageIds : nil
+        let run = buildRowRun(messages, previousRows: previousRows[...], dirtyMessageIds: effectiveDirtyMessageIds)
+        var result = run.rows
+
+        var seenRowIds = Set<String>(minimumCapacity: result.count)
+        var hasDuplicateRowId = false
+        for row in result {
+            if !seenRowIds.insert(row.id).inserted {
+                hasDuplicateRowId = true
+                break
+            }
+        }
+        if hasDuplicateRowId {
+            seenRowIds.removeAll(keepingCapacity: true)
+            result = result.filter { seenRowIds.insert($0.id).inserted }
+            return (result, nil, nil)
+        }
+
+        guard effectiveDirtyMessageIds != nil, !previousRows.isEmpty else {
+            return (result, run.starts, nil)
+        }
+        var dirtyRowIds: Set<String> = []
+        if result.count != previousRows.count {
+            var previousRowById: [String: NativeChatRow] = [:]
+            previousRowById.reserveCapacity(previousRows.count)
+            for row in previousRows { previousRowById[row.id] = row }
+            for row in result {
+                if previousRowById[row.id] != row {
+                    dirtyRowIds.insert(row.id)
+                }
+            }
+            for oldRow in previousRows where !seenRowIds.contains(oldRow.id) {
+                dirtyRowIds.insert(oldRow.id)
+            }
+        } else {
+            for (oldRow, newRow) in zip(previousRows, result) {
+                if oldRow.id != newRow.id {
+                    dirtyRowIds.insert(oldRow.id)
+                    dirtyRowIds.insert(newRow.id)
+                } else if oldRow != newRow {
+                    dirtyRowIds.insert(newRow.id)
+                }
+            }
+        }
+        return (result, run.starts, dirtyRowIds)
+    }
+
+    /// The rows for `messages` from `start` on, with the builder's state at `start` (no
+    /// tool waiting to be grouped, and `previousTimestamp`), and where each row starts.
+    /// `previousRows` are the rows these replace, whose tool groups keep their ids (and,
+    /// when `dirtyMessageIds` says their tools are unchanged, are used as they are).
+    static func buildRowRun(
+        _ messages: [NativeChatMessage],
+        from start: Int = 0,
+        previousTimestamp initialTimestamp: Double? = nil,
+        previousRows: ArraySlice<NativeChatRow>,
+        dirtyMessageIds effectiveDirtyMessageIds: Set<String>?
+    ) -> (rows: [NativeChatRow], starts: [NativeChatRowStart]) {
         var result: [NativeChatRow] = []
+        var starts: [NativeChatRowStart] = []
         result.reserveCapacity(previousRows.count + 4)
+        starts.reserveCapacity(previousRows.count + 4)
         var pendingTools: [NativeChatMessage] = []
-        var previousTimestamp: Double? = nil
+        var pendingStart: NativeChatRowStart? = nil
+        var previousTimestamp: Double? = initialTimestamp
         var existingGroupIdByCallId: [String: String] = [:]
         var existingGroupByCallIds: [[String]: NativeChatToolGroup] = [:]
-        var previousRowById: [String: NativeChatRow] = [:]
-        previousRowById.reserveCapacity(previousRows.count)
         var usedGroupIds: Set<String> = []
         for row in previousRows {
-            previousRowById[row.id] = row
             if case .toolGroup(let group) = row {
                 for callId in group.allCallIds {
                     existingGroupIdByCallId[callId] = group.id
@@ -1551,20 +2092,27 @@ public final class NativeChatMessageStore: ObservableObject {
                !usedGroupIds.contains(reusable.id) {
                 usedGroupIds.insert(reusable.id)
                 result.append(.toolGroup(reusable))
+                if let pendingStart { starts.append(pendingStart) }
             } else if let group = buildToolGroup(
                 from: pendingTools,
                 existingGroupIdByCallId: existingGroupIdByCallId,
                 usedGroupIds: &usedGroupIds
             ) {
                 result.append(.toolGroup(group))
+                if let pendingStart { starts.append(pendingStart) }
             }
             if let lastTs = pendingTools.last?.timestamp, lastTs > 0 {
                 previousTimestamp = lastTs
             }
             pendingTools.removeAll()
+            pendingStart = nil
         }
 
-        for msg in messages {
+        var index = start
+        while index < messages.count {
+            let msg = messages[index]
+            let messageIndex = index
+            index += 1
             if msg.hiddenInChat || msg.mergedIntoQuestionId != nil {
                 continue
             }
@@ -1574,12 +2122,20 @@ public final class NativeChatMessageStore: ObservableObject {
                 if let thinking = msg.thinking, !thinking.isEmpty {
                     flushTools()
                     result.append(.thinking(msg))
+                    starts.append(NativeChatRowStart(message: messageIndex, previousTimestamp: previousTimestamp))
+                }
+                if pendingTools.isEmpty {
+                    pendingStart = NativeChatRowStart(message: messageIndex, previousTimestamp: previousTimestamp)
                 }
                 pendingTools.append(msg)
                 continue
             }
 
             flushTools()
+            // Every row this message makes starts here, before its own timestamp counts.
+            let here = NativeChatRowStart(message: messageIndex, previousTimestamp: previousTimestamp)
+            let rowsBefore = result.count
+            defer { for _ in rowsBefore..<result.count { starts.append(here) } }
 
             // Insert conversation gap before user messages/notes when >= 1 hour or day changed
             if (msg.role == .user || msg.isNote), msg.timestamp > 0 {
@@ -1599,7 +2155,8 @@ public final class NativeChatMessageStore: ObservableObject {
                 }
                 result.append(.note(msg))
             } else if msg.role == .user {
-                result.append(.user(msg))
+                // A very tall message as several rows (`splitTallMessages`): one, unless it is.
+                for part in NativeChatMessageParts.split(msg) { result.append(.user(part)) }
             } else if msg.systemStatus != nil || msg.method == "system-status" {
                 result.append(.systemStatus(msg))
             } else if let cliEvent = msg.cliEvent {
@@ -1614,6 +2171,8 @@ public final class NativeChatMessageStore: ObservableObject {
             } else if msg.content.isEmpty && msg.askUser == nil && msg.table == nil && msg.tabs.isEmpty && msg.imageAttachments.isEmpty && msg.videoAttachments.isEmpty {
                 if let thinking = msg.thinking, !thinking.isEmpty {
                     result.append(.thinking(msg))
+                } else if msg.id.hasPrefix("cli_thinking_") {
+                    continue
                 } else {
                     result.append(.assistant(msg))
                 }
@@ -1623,45 +2182,7 @@ public final class NativeChatMessageStore: ObservableObject {
         }
 
         flushTools()
-
-        var seenRowIds = Set<String>(minimumCapacity: result.count)
-        var hasDuplicateRowId = false
-        for row in result {
-            if !seenRowIds.insert(row.id).inserted {
-                hasDuplicateRowId = true
-                break
-            }
-        }
-        if hasDuplicateRowId {
-            seenRowIds.removeAll(keepingCapacity: true)
-            result = result.filter { seenRowIds.insert($0.id).inserted }
-            return (result, nil)
-        }
-
-        guard effectiveDirtyMessageIds != nil, !previousRows.isEmpty else {
-            return (result, nil)
-        }
-        var dirtyRowIds: Set<String> = []
-        if result.count != previousRows.count {
-            for row in result {
-                if previousRowById[row.id] != row {
-                    dirtyRowIds.insert(row.id)
-                }
-            }
-            for oldRow in previousRows where !seenRowIds.contains(oldRow.id) {
-                dirtyRowIds.insert(oldRow.id)
-            }
-        } else {
-            for (oldRow, newRow) in zip(previousRows, result) {
-                if oldRow.id != newRow.id {
-                    dirtyRowIds.insert(oldRow.id)
-                    dirtyRowIds.insert(newRow.id)
-                } else if oldRow != newRow {
-                    dirtyRowIds.insert(newRow.id)
-                }
-            }
-        }
-        return (result, dirtyRowIds)
+        return (result, starts)
     }
 
     private static func buildToolGroup(
@@ -1874,7 +2395,7 @@ public final class NativeChatMessageStore: ObservableObject {
 
     // MARK: - Wire Parsing
 
-    private static func parseMessage(_ msg: [String: Any]) -> NativeChatMessage? {
+    nonisolated static func parseMessage(_ msg: [String: Any]) -> NativeChatMessage? {
         guard let id = msg["messageId"] as? String, !id.isEmpty else { return nil }
         let role = NativeChatMessage.Role(rawValue: msg["role"] as? String ?? "") ?? .assistant
         let status = msg["status"] as? String
@@ -1897,6 +2418,7 @@ public final class NativeChatMessageStore: ObservableObject {
         )
 
         incoming.hiddenInChat = msg["hiddenInChat"] as? Bool ?? false
+        incoming.sidebarThreadId = msg["sidebarThreadId"] as? String
         incoming.mergedIntoQuestionId = msg["mergedIntoQuestionId"] as? String
         incoming.replyQuote = Self.parseReplyQuote(msg["replyQuote"])
         incoming.contextTags = Self.parseContextTags(msg["contextTags"])
@@ -1909,6 +2431,7 @@ public final class NativeChatMessageStore: ObservableObject {
         }
         incoming.fileAttachments = Self.parseFileAttachments(msg["fileAttachments"])
         incoming.isVoice = msg["isVoice"] as? Bool ?? false
+        incoming.isRoom = (msg["isRoom"] as? Bool) ?? (incoming.chatId?.hasPrefix("room_") ?? false)
         incoming.isGroupChat = msg["isGroupChat"] as? Bool ?? false
         if let own = msg["isOwnMessage"] as? Bool {
             incoming.isOwnMessage = own
@@ -1916,7 +2439,10 @@ public final class NativeChatMessageStore: ObservableObject {
         incoming.avatarUrl = msg["avatarUrl"] as? String
         incoming.senderUserId = msg["senderUserId"] as? String
         incoming.senderAgent = (msg["senderAgent"] as? [String: Any]).flatMap(NativeChatAgentSender.init)
+        incoming.senderNotice = (msg["senderNotice"] as? String).flatMap(NativeChatNoticeSender.init(rawValue:))
+        incoming.trainyardJob = (msg["trainyardJob"] as? [String: Any]).flatMap(NativeTrainyardJobNotice.init(dict:))
         incoming.deliveryStatus = msg["deliveryStatus"] as? String
+        incoming.roomAgents = NativeRoomAgentLine.parse(msg["roomAgents"])
         incoming.respondent = Self.parseRespondent(msg["respondent"])
         incoming.tabs = Self.parseTabs(msg["tabs"])
         incoming.table = Self.parseTable(msg["table"])
@@ -1933,7 +2459,7 @@ public final class NativeChatMessageStore: ObservableObject {
         return incoming
     }
 
-    private static func parseTaskNotification(_ raw: Any?) -> NativeTaskNotification? {
+    nonisolated private static func parseTaskNotification(_ raw: Any?) -> NativeTaskNotification? {
         guard let dict = raw as? [String: Any] else { return nil }
         return NativeTaskNotification(
             taskId: dict["taskId"] as? String,
@@ -1942,7 +2468,7 @@ public final class NativeChatMessageStore: ObservableObject {
         )
     }
 
-    private static func parseAskUser(_ raw: Any?) -> NativeAskUser? {
+    nonisolated private static func parseAskUser(_ raw: Any?) -> NativeAskUser? {
         guard let dict = raw as? [String: Any] else { return nil }
         let question = dict["question"] as? String ?? ""
         let rawOptions = dict["options"] as? [[String: Any]] ?? []
@@ -1978,6 +2504,11 @@ public final class NativeChatMessageStore: ObservableObject {
         let table = parseTable(dict["table"])
         let responseKey = dict["responseKey"] as? String
         let passwordInput = (dict["passwordInput"] as? Bool ?? false) || (responseKey?.hasPrefix("owner_browser_access_secret_") ?? false)
+        let recipients = (dict["recipients"] as? [String])?.filter { !$0.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
+        let answeredBy = (dict["answeredBy"] as? String).flatMap { $0.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? nil : $0 }
+        let isPermission = dict["isPermission"] as? Bool ?? false
+        let permissionObserver = dict["permissionObserver"] as? Bool ?? false
+        let permissionStatus = (dict["permissionStatus"] as? String).flatMap { $0.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? nil : $0 }
         return NativeAskUser(
             question: question,
             options: options,
@@ -1996,11 +2527,17 @@ public final class NativeChatMessageStore: ObservableObject {
             actionId: dict["actionId"] as? String,
             dateInput: dateInput,
             tabs: tabs.isEmpty ? nil : tabs,
-            table: table
+            table: table,
+            discussionMessageCount: dict["discussionMessageCount"] as? Int,
+            recipients: recipients?.isEmpty == false ? recipients : nil,
+            answeredBy: answeredBy,
+            isPermission: isPermission,
+            permissionObserver: permissionObserver,
+            permissionStatus: permissionStatus
         )
     }
 
-    private static func parseReplyQuote(_ raw: Any?) -> NativeReplyQuote? {
+    nonisolated private static func parseReplyQuote(_ raw: Any?) -> NativeReplyQuote? {
         guard let dict = raw as? [String: Any],
               let correlationId = dict["correlationId"] as? String,
               !correlationId.isEmpty else { return nil }
@@ -2011,7 +2548,7 @@ public final class NativeChatMessageStore: ObservableObject {
         )
     }
 
-    private static func parseContextTags(_ raw: Any?) -> [NativeContextTag] {
+    nonisolated private static func parseContextTags(_ raw: Any?) -> [NativeContextTag] {
         guard let list = raw as? [[String: Any]] else { return [] }
         return list.compactMap { item in
             guard let tagName = item["tagName"] as? String else { return nil }
@@ -2021,7 +2558,7 @@ public final class NativeChatMessageStore: ObservableObject {
         }
     }
 
-    private static func parseContextAttachments(_ raw: Any?) -> [NativeContextAttachment] {
+    nonisolated private static func parseContextAttachments(_ raw: Any?) -> [NativeContextAttachment] {
         guard let list = raw as? [[String: Any]] else { return [] }
         return list.enumerated().compactMap { index, item in
             guard let title = item["title"] as? String else { return nil }
@@ -2037,7 +2574,7 @@ public final class NativeChatMessageStore: ObservableObject {
         }
     }
 
-    private static func parseImageAttachments(_ raw: Any?) -> [NativeChatImageAttachment] {
+    nonisolated private static func parseImageAttachments(_ raw: Any?) -> [NativeChatImageAttachment] {
         guard let list = raw as? [[String: Any]] else { return [] }
         return list.compactMap { item in
             guard let id = item["id"] as? String, !id.isEmpty else { return nil }
@@ -2053,7 +2590,7 @@ public final class NativeChatMessageStore: ObservableObject {
         }
     }
 
-    private static func parseFileAttachments(_ raw: Any?) -> [NativeChatFileAttachment] {
+    nonisolated private static func parseFileAttachments(_ raw: Any?) -> [NativeChatFileAttachment] {
         guard let list = raw as? [[String: Any]] else { return [] }
         return list.compactMap { item in
             guard let id = item["id"] as? String, !id.isEmpty else { return nil }
@@ -2066,7 +2603,7 @@ public final class NativeChatMessageStore: ObservableObject {
         }
     }
 
-    private static func parseRespondent(_ raw: Any?) -> NativeRespondentInfo? {
+    nonisolated private static func parseRespondent(_ raw: Any?) -> NativeRespondentInfo? {
         guard let dict = raw as? [String: Any],
               let label = dict["label"] as? String,
               !label.isEmpty else { return nil }
@@ -2093,7 +2630,7 @@ public final class NativeChatMessageStore: ObservableObject {
         )
     }
 
-    private static func parseTabs(_ raw: Any?) -> [NativeMessageTab] {
+    nonisolated private static func parseTabs(_ raw: Any?) -> [NativeMessageTab] {
         guard let list = raw as? [[String: Any]] else { return [] }
         return list.compactMap { item in
             guard let label = item["label"] as? String else { return nil }
@@ -2103,7 +2640,7 @@ public final class NativeChatMessageStore: ObservableObject {
         }
     }
 
-    private static func parseTable(_ raw: Any?) -> NativeMessageTable? {
+    nonisolated private static func parseTable(_ raw: Any?) -> NativeMessageTable? {
         guard let dict = raw as? [String: Any],
               let rawCols = dict["columns"] as? [[String: Any]],
               let rawRows = dict["rows"] as? [[String: Any]] else { return nil }
@@ -2124,7 +2661,7 @@ public final class NativeChatMessageStore: ObservableObject {
         return NativeMessageTable(columns: columns, rows: rows)
     }
 
-    private static func parseArtefactRef(_ raw: Any?) -> NativeArtefactReference? {
+    nonisolated private static func parseArtefactRef(_ raw: Any?) -> NativeArtefactReference? {
         guard let dict = raw as? [String: Any],
               let artefactId = dict["artefactId"] as? String else { return nil }
         let kind = dict["kind"] as? String ?? "artefact_reference/v1"
@@ -2154,7 +2691,7 @@ public final class NativeChatMessageStore: ObservableObject {
         )
     }
 
-    private static func parseSystemStatus(_ raw: Any?) -> NativeSystemStatusInfo? {
+    nonisolated private static func parseSystemStatus(_ raw: Any?) -> NativeSystemStatusInfo? {
         guard let dict = raw as? [String: Any],
               let message = dict["message"] as? String else { return nil }
         return NativeSystemStatusInfo(
@@ -2165,7 +2702,7 @@ public final class NativeChatMessageStore: ObservableObject {
         )
     }
 
-    private static func parseErrorInfo(_ raw: Any?) -> NativeErrorInfo? {
+    nonisolated private static func parseErrorInfo(_ raw: Any?) -> NativeErrorInfo? {
         guard let dict = raw as? [String: Any],
               let message = dict["message"] as? String else { return nil }
         return NativeErrorInfo(
@@ -2175,7 +2712,7 @@ public final class NativeChatMessageStore: ObservableObject {
         )
     }
 
-    private static func parseCliEvent(_ raw: Any?) -> NativeCliEventInfo? {
+    nonisolated private static func parseCliEvent(_ raw: Any?) -> NativeCliEventInfo? {
         guard let dict = raw as? [String: Any],
               let label = dict["label"] as? String else { return nil }
         return NativeCliEventInfo(
@@ -2190,7 +2727,7 @@ public final class NativeChatMessageStore: ObservableObject {
         )
     }
 
-    private static func parseToolCall(_ raw: Any?) -> NativeToolCallSummary? {
+    nonisolated private static func parseToolCall(_ raw: Any?) -> NativeToolCallSummary? {
         guard let dict = raw as? [String: Any],
               let id = dict["id"] as? String else { return nil }
         let toolName = dict["toolName"] as? String ?? "Tool"

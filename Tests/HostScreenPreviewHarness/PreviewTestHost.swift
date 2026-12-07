@@ -120,7 +120,7 @@ private struct ToolDetailsHarnessSurface: View {
                 ]
                 var message: [String: Any] = [
                     "initialCallId": ProcessInfo.processInfo.arguments.first { $0.hasPrefix("--initial-call=") }?.replacingOccurrences(of: "--initial-call=", with: "") ?? NSNull(),
-                    "requestId": "ui-fixture", "title": (fixture["commandPresentation"] as? [String: Any])?["label"] ?? ToolValue.title((fixture["toolName"] as! String).replacingOccurrences(of: "^mcp__ripul_tools_+", with: "", options: .regularExpression)),
+                    "requestId": "ui-fixture", "title": (fixture["commandPresentation"] as? [String: Any])?["label"] ?? ToolValue.title((fixture["toolName"] as! String).replacingOccurrences(of: "^mcp_+ripul_tools_+", with: "", options: .regularExpression)),
                     "calls": (1...count).map { number in [
                         "id": "call-\(number)", "toolName": fixture["toolName"]!, "status": "success",
                         "timestamp": 1_789_106_000_000,
@@ -578,6 +578,7 @@ private struct NativeChatEntryHarnessSurface: View {
                             Button("Hitches") {
                                 hitches.scroller = { [finder] in finder.find() }
                                 hitches.start(seconds: 60)
+                                NativeChatListScroller.debugGestureTotals = .init()
                             }
                                 .accessibilityIdentifier("NativeChatEntryHarness.recordHitches")
                         }
@@ -716,10 +717,11 @@ private struct NativeChatEntryHarnessSurface: View {
         let end = max(-sv.adjustedContentInset.top, sv.contentSize.height + sv.adjustedContentInset.bottom - sv.bounds.height)
         let list = String(describing: type(of: sv)).contains("NativeChatListScroller") ? "owned" : "old"
         return String(format: "chat=%@ fromEnd=%.0f last=%@ drift=%.0f catchUpDrift=%.1f catchUpMoves=%d catchUpFrames=%d "
-                      + "hitchFrames=%d hitches=%d hitchLostMs=%.0f hitchWorstMs=%.0f list=%@",
+                      + "hitchFrames=%d hitches=%d hitchLostMs=%.0f hitchWorstMs=%.0f list=%@ %@",
                       bridge.nativeChat.currentChatId ?? "-", end - sv.contentOffset.y,
                       bridge.nativeChat.rows.last?.id ?? "-", slide.drift, catchUp.drift, catchUp.moves, catchUp.frames,
-                      hitches.frames, hitches.hitches, hitches.lostMs, hitches.worstMs, list)
+                      hitches.frames, hitches.hitches, hitches.lostMs, hitches.worstMs, list,
+                      NativeChatListScroller.debugGestureTotals.summary)
     }
 
     /// A tool call's screenshot card, as the page forwards one: a media-only reply
@@ -787,6 +789,7 @@ private struct NativeChatHarnessSurface: View {
         if ProcessInfo.processInfo.arguments.contains("--scene=2") { return 2 }
         if ProcessInfo.processInfo.arguments.contains("--scene=3") { return 3 }
         if ProcessInfo.processInfo.arguments.contains("--scene=4") { return 4 }
+        if ProcessInfo.processInfo.arguments.contains("--scene=5") { return 5 }
         return 1
     }()
 
@@ -859,6 +862,8 @@ private struct NativeChatHarnessSurface: View {
             bridge.nativeChat.applyBackfill(Self.scene3Entries())
         case 4:
             bridge.nativeChat.applyBackfill(Self.scene4Entries())
+        case 5:
+            bridge.nativeChat.applyBackfill(Self.scene5Entries())
         default:
             bridge.nativeChat.applyBackfill(Self.scene1Entries())
         }
@@ -1049,6 +1054,7 @@ private struct NativeChatHarnessSurface: View {
             "chatId": "chat-demo",
             "role": "assistant",
             "kind": "assistant",
+            "method": "llmRequest.toolStatus",
             "content": "",
             "timestamp": t0 + 6_000,
             "thinking": [
@@ -1247,6 +1253,45 @@ private struct NativeChatHarnessSurface: View {
             "imageAttachments": [
                 ["id": "img-landscape", "mediaType": "image/png", "data": testCard(width: 1600, height: 1000, hue: 0.08),
                  "name": "Landscape test card", "width": 1600, "height": 1000],
+            ] as [[String: Any]],
+        ]
+        return [userMsg, reply]
+    }
+
+    /// Multiple images in a single bubble (`--scene=5` only): three thumbnails in
+    /// the user's message and two images in the reply, to test left/right swiping
+    /// inside the full-screen viewer.
+    private static func scene5Entries() -> [[String: Any]] {
+        let t0: Double = 1_729_800_000_000
+        let userMsg: [String: Any] = [
+            "messageId": "u-gallery",
+            "chatId": "chat-demo",
+            "role": "user",
+            "kind": "user",
+            "content": "Here are three screenshots to compare.",
+            "timestamp": t0,
+            "isOwnMessage": true,
+            "imageAttachments": [
+                ["id": "img-first", "mediaType": "image/png", "data": testCard(width: 900, height: 1800, hue: 0.58),
+                 "name": "First card", "width": 900, "height": 1800],
+                ["id": "img-second", "mediaType": "image/png", "data": testCard(width: 1600, height: 1000, hue: 0.08),
+                 "name": "Second card", "width": 1600, "height": 1000],
+                ["id": "img-third", "mediaType": "image/png", "data": testCard(width: 1200, height: 1200, hue: 0.35),
+                 "name": "Third card", "width": 1200, "height": 1200],
+            ] as [[String: Any]],
+        ]
+        let reply: [String: Any] = [
+            "messageId": "a-gallery",
+            "chatId": "chat-demo",
+            "role": "assistant",
+            "kind": "assistant",
+            "content": "Two reply comparisons.",
+            "timestamp": t0 + 1_000,
+            "imageAttachments": [
+                ["id": "reply-first", "mediaType": "image/png", "data": testCard(width: 1600, height: 1000, hue: 0.72),
+                 "name": "Reply photo 1", "width": 1600, "height": 1000],
+                ["id": "reply-second", "mediaType": "image/png", "data": testCard(width: 900, height: 1800, hue: 0.16),
+                 "name": "Reply photo 2", "width": 900, "height": 1800],
             ] as [[String: Any]],
         ]
         return [userMsg, reply]

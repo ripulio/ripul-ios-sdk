@@ -245,7 +245,7 @@ public struct HostSettingsListScreen: View {
 
     private func load() async {
         machines = await bridge.listMachines().filter {
-            $0.can("cli") && $0.meta?["connection"] != "direct" && $0.teamId == nil
+            $0.can("cli") && $0.meta?["connection"] != "direct" && !$0.isSharedWithMe
         }
         loading = false
     }
@@ -276,7 +276,7 @@ private struct HostSettingRow: View {
             }
         case ("choice", .text(let current)):
             VStack(alignment: .leading, spacing: 4) {
-                Picker(setting.label, selection: Binding(get: { current }, set: { model.set(setting.key, .text($0)) })) {
+                RipulPicker(setting.label, selection: Binding(get: { current }, set: { model.set(setting.key, .text($0)) })) {
                     ForEach(setting.options ?? [], id: \.value) { Text($0.label).tag($0.value) }
                 }
                 if let detail = setting.options?.first(where: { $0.value == current })?.detail ?? setting.detail {

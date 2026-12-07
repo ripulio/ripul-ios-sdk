@@ -182,6 +182,7 @@ private struct CmsGalleryCarousel: View {
             .frame(height: CGFloat(gallery.carouselHeight(width: Double(width), aspect: aspect)))
             .animation(.easeInOut(duration: 0.2), value: aspect)
             .task(id: current) { await measure(current) }
+            // scroll-ok: photo/video carousel pager
             .clipShape(RoundedRectangle(cornerRadius: radius, style: .continuous))
             .overlay {
                 if count > 1 {

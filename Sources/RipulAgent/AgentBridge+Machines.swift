@@ -297,7 +297,7 @@ extension AgentBridge {
     /// an empty list too; `answered` is what tells an empty machine from one
     /// that couldn't be asked. The host lists every session it has, so an
     /// answered scan is authoritative about what exists there.
-    public func listRemoteSessionsAnswer(machineId: String) async -> (sessions: [RemoteSessionInfo], answered: Bool) {
+    public func listRemoteSessionsAnswer(machineId: String, include: [String] = []) async -> (sessions: [RemoteSessionInfo], answered: Bool) {
         // The phone and Catalyst lists end with Older Chats, so a Mac may leave
         // out the chats quiet for two weeks. The Mac host's own window has no
         // such row and is sent every chat.
@@ -306,17 +306,21 @@ extension AgentBridge {
         #else
         let olderPages = false
         #endif
+        let boundedInclude = Array(include.prefix(200))
         let reply = await runPage(
             """
             if (!window.__ripulListRemoteSessions) return {sessions:[], error:'not ready'};
-            const result = await window.__ripulListRemoteSessions(machineId, olderPages ? { olderPages: true } : undefined);
+            const opts = (olderPages || includeIds.length > 0)
+                ? { ...(olderPages ? { olderPages: true } : {}), ...(includeIds.length > 0 ? { include: includeIds } : {}) }
+                : undefined;
+            const result = await window.__ripulListRemoteSessions(machineId, opts);
             if (!result.sessions || result.sessions.length === 0) {
                 console.log('[listRemoteSessions] empty for ' + machineId +
                     ', error=' + (result.error || 'none'));
             }
             return result;
             """,
-            arguments: ["machineId": machineId, "olderPages": olderPages], caller: "listRemoteSessions")
+            arguments: ["machineId": machineId, "olderPages": olderPages, "includeIds": boundedInclude], caller: "listRemoteSessions")
         if reply.isDetached { NSLog("[AgentBridge] listRemoteSessions: webView is nil") }
         guard reply.failure() == nil else { return ([], false) }
         guard let dict = reply.dictionary, let rawSessions = dict["sessions"] as? [[String: Any]] else {
@@ -333,9 +337,137 @@ extension AgentBridge {
             NSLog("[AgentBridge] listRemoteSessions error from JS: %@", error)
             handleConsoleLog("LOG: [AgentBridge] listRemoteSessions(\(machineId)) JS error: \(error)")
         }
-        let parsed = Self.remoteSessions(from: rawSessions, machineId: machineId)
+        let parsed = Self.remoteSessions(from: rawSessions, defaultMachineId: machineId)
         NSLog("[AgentBridge] listRemoteSessions: %d sessions on %@", parsed.count, machineId)
         return (parsed, errorText?.isEmpty ?? true)
+    }
+
+    /// Result of searching one Mac's `HostChatSearch` SQLite FTS5 index.
+    public struct RemoteSearchResult {
+        public let sessions: [RemoteSessionInfo]
+        /// Best matched transcript snippet per session id (present for full-text hits).
+        public let snippetsById: [String: String]
+        /// Session ids that are currently archived on this Mac.
+        public let archivedIds: Set<String>
+        public let error: String?
+    }
+
+    /// Search a Mac host's incremental SQLite FTS5 index across titles, repos,
+    /// branches, and full message text, or run a fast metadata-only lookup by
+    /// `projectName` or `ids`.
+    public func searchRemoteSessions(
+        machineId: String,
+        query: String? = nil,
+        projectName: String? = nil,
+        ids: [String]? = nil,
+        includeArchived: Bool = false,
+        limit: Int = 40
+    ) async -> RemoteSearchResult {
+        var opts: [String: Any] = ["includeArchived": includeArchived, "limit": limit]
+        if let query, !query.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+            opts["query"] = query.trimmingCharacters(in: .whitespacesAndNewlines)
+        }
+        if let projectName, !projectName.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+            opts["projectName"] = projectName.trimmingCharacters(in: .whitespacesAndNewlines)
+        }
+        if let ids, !ids.isEmpty {
+            opts["ids"] = Array(ids.prefix(200))
+        }
+        let reply = await callPage("__ripulSearchRemoteSessions", [machineId, opts],
+                                   .ifMissing("{ sessions: [], error: 'not ready' }"), log: .none)
+        if let failure = reply.failure() {
+            return RemoteSearchResult(sessions: [], snippetsById: [:], archivedIds: [], error: failure)
+        }
+        guard let dict = reply.dictionary, let rawSessions = dict["sessions"] as? [[String: Any]] else {
+            return RemoteSearchResult(sessions: [], snippetsById: [:], archivedIds: [], error: "unexpected reply")
+        }
+        if let error = dict["error"] as? String, !error.isEmpty {
+            return RemoteSearchResult(sessions: [], snippetsById: [:], archivedIds: [], error: error)
+        }
+        var snippetsById: [String: String] = [:]
+        if let rawSnippets = dict["snippetsById"] as? [String: Any] {
+            for (sessionId, value) in rawSnippets {
+                if let list = value as? [[String: Any]],
+                   let first = list.first,
+                   let text = first["text"] as? String, !text.isEmpty {
+                    snippetsById[sessionId] = text
+                }
+            }
+        }
+        let archivedIds = Set((dict["archivedIds"] as? [Any])?.compactMap { $0 as? String } ?? [])
+        return RemoteSearchResult(
+            sessions: Self.remoteSessions(from: rawSessions, defaultMachineId: machineId),
+            snippetsById: snippetsById,
+            archivedIds: archivedIds,
+            error: nil
+        )
+    }
+
+    /// Result of querying the cross-Mac Cloudflare D1 chat catalog (`/v1/chat-catalog`).
+    public struct CatalogQueryResult {
+        public let sessions: [RemoteSessionInfo]
+        public let archivedIds: Set<String>
+        public let next: Date?
+        public let error: String?
+    }
+
+    /// Query the cross-Mac D1 chat catalog (works even when a Mac is asleep or offline).
+    public func queryChatCatalog(
+        query: String? = nil,
+        project: String? = nil,
+        tag: String? = nil,
+        ids: [String]? = nil,
+        machineId: String? = nil,
+        includeArchived: Bool = false,
+        before: Date? = nil,
+        limit: Int = 50
+    ) async -> CatalogQueryResult {
+        var params: [String: Any] = ["limit": limit]
+        if let query, !query.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+            params["q"] = query.trimmingCharacters(in: .whitespacesAndNewlines)
+        }
+        if let project, !project.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+            params["project"] = project.trimmingCharacters(in: .whitespacesAndNewlines)
+        }
+        if let tag, !tag.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+            params["tag"] = tag.trimmingCharacters(in: .whitespacesAndNewlines)
+        }
+        if let ids, !ids.isEmpty {
+            params["ids"] = Array(ids.prefix(200))
+        }
+        if let machineId, !machineId.isEmpty {
+            params["machineId"] = machineId
+        }
+        if includeArchived {
+            params["includeArchived"] = true
+        }
+        if let before {
+            params["before"] = (before.timeIntervalSince1970 * 1000).rounded(.down)
+        }
+        let reply = await callPage("__ripulQueryChatCatalog", [params],
+                                   .ifMissing("{ sessions: [], next: null, error: 'not ready' }"), log: .none)
+        if let failure = reply.failure() {
+            return CatalogQueryResult(sessions: [], archivedIds: [], next: nil, error: failure)
+        }
+        guard let dict = reply.dictionary, let rawSessions = dict["sessions"] as? [[String: Any]] else {
+            return CatalogQueryResult(sessions: [], archivedIds: [], next: nil, error: "unexpected reply")
+        }
+        if let error = dict["error"] as? String, !error.isEmpty {
+            return CatalogQueryResult(sessions: [], archivedIds: [], next: nil, error: error)
+        }
+        var archivedIds: Set<String> = []
+        for item in rawSessions {
+            if item["archived"] as? Bool == true, let id = item["id"] as? String {
+                archivedIds.insert(id)
+            }
+        }
+        let next = (dict["next"] as? Double).map { Date(timeIntervalSince1970: $0 / 1000) }
+        return CatalogQueryResult(
+            sessions: Self.remoteSessions(from: rawSessions, defaultMachineId: nil),
+            archivedIds: archivedIds,
+            next: next,
+            error: nil
+        )
     }
 
     /// A page of a machine's chats last active before some time, newest first.
@@ -363,10 +495,10 @@ extension AgentBridge {
             return OlderSessionsPage(sessions: [], next: nil, error: error)
         }
         let next = (dict["next"] as? Double).map { Date(timeIntervalSince1970: $0 / 1000) }
-        return OlderSessionsPage(sessions: Self.remoteSessions(from: rawSessions, machineId: machineId), next: next, error: nil)
+        return OlderSessionsPage(sessions: Self.remoteSessions(from: rawSessions, defaultMachineId: machineId), next: next, error: nil)
     }
 
-    private static func remoteSessions(from rawSessions: [[String: Any]], machineId: String) -> [RemoteSessionInfo] {
+    private static func remoteSessions(from rawSessions: [[String: Any]], defaultMachineId: String?) -> [RemoteSessionInfo] {
         rawSessions.compactMap { item -> RemoteSessionInfo? in
             guard let id = item["id"] as? String,
                   let sourceChatId = item["sourceChatId"] as? String,
@@ -380,6 +512,7 @@ extension AgentBridge {
             let inferredProvider = rawModel.flatMap { ProviderConstants.byModelId($0) }
             let rawProvider = (item["provider"] as? String) ?? (item["modelType"] as? String) ?? inferredProvider?.providerKey
             let rawProviderLabel = (item["providerLabel"] as? String) ?? inferredProvider?.label
+            let itemMachineId = (item["machineId"] as? String).flatMap { $0.isEmpty ? nil : $0 } ?? defaultMachineId
             return RemoteSessionInfo(
                 id: id,
                 sourceChatId: sourceChatId,
@@ -395,7 +528,7 @@ extension AgentBridge {
                 providerLabel: rawProviderLabel,
                 model: rawModel,
                 hostChatId: item["hostChatId"] as? String,
-                machineId: machineId,
+                machineId: itemMachineId,
                 teamVisibility: item["teamVisibility"] as? String,
                 creatorUserId: item["creatorUserId"] as? String,
                 startedBy: SessionStartedBy(wire: item["startedBy"]),

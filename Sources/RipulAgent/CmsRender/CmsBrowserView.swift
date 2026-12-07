@@ -201,7 +201,7 @@ public struct CmsBrowserView: View {
         return HStack {
             Text(definition.name ?? definition.id)
             Spacer()
-            Menu { MenuIcons {
+            RipulMenu { MenuIcons {
                 Button {
                     visitorKeyByCms[definition.id] = nil
                 } label: {

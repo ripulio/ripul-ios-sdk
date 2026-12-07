@@ -53,7 +53,7 @@ public struct SiteDomainsScreen: View {
         .ripulSheet(item: $editing) { choice in
             NavigationStack { SiteAddressEditor(model: model, address: choice.address, initialCmsId: cmsId) }
         }
-        .confirmationDialog("Disconnect \(removing?.hostname ?? "address")?", isPresented: Binding(get: { removing != nil }, set: { if !$0 { removing = nil } }), titleVisibility: .visible) {
+        .ripulConfirmationDialog("Disconnect \(removing?.hostname ?? "address")?", isPresented: Binding(get: { removing != nil }, set: { if !$0 { removing = nil } }), titleVisibility: .visible) {
             if let address = removing {
                 Button("Disconnect", role: .destructive) {
                     Task { await model.act {
@@ -122,7 +122,7 @@ private struct SiteAddressEditor: View {
             Section {
                 if address != nil { Text(hostname).textSelection(.enabled) }
                 else {
-                    Picker("Domain", selection: $zone) {
+                    RipulPicker("Domain", selection: $zone) {
                         ForEach(model.overview?.zones.filter { $0.status == "active" } ?? []) { Text($0.name).tag($0.name) }
                     }
                     TextField("Subdomain, e.g. bookings", text: $label)
@@ -134,9 +134,9 @@ private struct SiteAddressEditor: View {
                 }
             } header: { Text("Address") } footer: { if address == nil { Text("Leave the subdomain blank to use the domain itself.") } }
             Section {
-                Picker("Site", selection: $site) { ForEach(model.overview?.sites ?? []) { Text($0.name).tag($0.id) } }
+                RipulPicker("Site", selection: $site) { ForEach(model.overview?.sites ?? []) { Text($0.name).tag($0.id) } }
                 if keys.count > 1 {
-                    Picker("Configuration", selection: $key) {
+                    RipulPicker("Configuration", selection: $key) {
                         Text("Choose configuration").tag("")
                         ForEach(keys) { Text($0.name).tag($0.id) }
                     }

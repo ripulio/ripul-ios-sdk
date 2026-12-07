@@ -166,11 +166,6 @@ public struct QuickCommandsSheet: View {
                             }.ripulThemedListRows()
                         }
                     }.ripulThemedList()
-                    #if os(iOS)
-                    .listStyle(.insetGrouped)
-                    #else
-                    .listStyle(.plain)
-                    #endif
                 }
             }
             .searchable(text: $searchText, prompt: "Search commands")
@@ -194,7 +189,7 @@ public struct QuickCommandsSheet: View {
             commands = await bridge.getSlashCommands(showHidden: debugMode)
             isLoading = false
         }
-        .alert("Evict Session DO?", isPresented: $showEvictConfirm, presenting: bridge.activeSession?.sourceChatId) { chatId in
+        .ripulAlert("Evict Session DO?", isPresented: $showEvictConfirm, presenting: bridge.activeSession?.sourceChatId) { chatId in
             Button("Evict", role: .destructive) {
                 Task { await performEvict(chatId: chatId) }
             }
@@ -202,7 +197,7 @@ public struct QuickCommandsSheet: View {
         } message: { chatId in
             Text("Force-restart the SessionChannel DO for \(chatId.suffix(8)). Open clients will drop and reconnect.")
         }
-        .alert("Eviction result", isPresented: Binding(get: { evictStatus != nil }, set: { if !$0 { evictStatus = nil } })) {
+        .ripulAlert("Eviction result", isPresented: Binding(get: { evictStatus != nil }, set: { if !$0 { evictStatus = nil } })) {
             Button("OK", role: .cancel) { evictStatus = nil }
         } message: {
             Text(evictStatus ?? "")
@@ -297,10 +292,7 @@ private struct CommandOptionsView: View {
             .padding(.vertical, 2)
         }.ripulThemedList()
         #if os(iOS)
-        .listStyle(.insetGrouped)
         .navigationBarTitleDisplayMode(.inline)
-        #else
-        .listStyle(.plain)
         #endif
         .navigationTitle(command.command.prefix(1).uppercased() + command.command.dropFirst())
     }

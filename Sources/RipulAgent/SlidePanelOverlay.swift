@@ -94,10 +94,14 @@ public struct SlideEffect: GeometryEffect {
 /// carries the chat's own slide: the views inside take off both (`total`).
 public final class SlideDisplacement {
     public var x: CGFloat = 0
+    /// How far a UIKit transform carries the views beyond `x`: the chat pane's live slide
+    /// (`NativeChatPerformance.liveSlides`) moves it by transform while SwiftUI holds it near
+    /// rest, and `convert(_:to:)` includes transforms.
+    var carried: CGFloat = 0
     /// The slide carrying this one, if any.
     weak var outer: SlideDisplacement?
     /// How far every slide carrying the view has it from where it rests.
-    var total: CGFloat { x + (outer?.total ?? 0) }
+    var total: CGFloat { x + carried + (outer?.total ?? 0) }
     public init() {}
 }
 
@@ -140,31 +144,191 @@ private struct CarriedSlideLayout: Layout {
     }
 }
 
+/// Rounded container size and horizontal safe-area insets read by `CarriedSlide`.
+/// Keeping values rounded to whole points avoids sub-pixel layout churn mid-slide.
+private struct CarriedSlideGeometry: Equatable {
+    let width: CGFloat
+    let height: CGFloat
+    let leading: CGFloat
+    let trailing: CGFloat
+
+    var size: CGSize { CGSize(width: width, height: height) }
+    var edgeInsets: EdgeInsets { EdgeInsets(top: 0, leading: leading, bottom: 0, trailing: trailing) }
+}
+
 /// A slide that knows the slide carrying it, so the views inside take off
 /// both (`SlideDisplacement.total`), and pins the resting horizontal safe area
 /// across the slide so neither SwiftUI nor UIKit reflows the moving page as it
 /// crosses a side safe-area strip (such as the closed iPhone Duo's tab rail).
+@MainActor
+private final class CarriedSlideState {
+    var latestReading: EdgeInsets?
+    var resizingWindow = false
+    var deferredItem: DispatchWorkItem?
+    var settleItems: [DispatchWorkItem] = []
+
+    /// Live inputs mirrored from `CarriedSlide.body` so escaped closures
+    /// (`SizeTransitionReader`'s completion, `settleAfterTurn`, and `take`'s
+    /// deferred item) never read stale pre-turn `ViewModifier` struct copies.
+    var rest: CGFloat = 0
+    var offset: CGFloat = 0
+    var screenIsShown: Bool = true
+    var lastOffsetChangeTime: CFTimeInterval = 0
+    private var hasRecordedOffset = false
+
+    #if os(iOS) && !targetEnvironment(macCatalyst)
+    /// Pose transition geometry tracked so `CarriedSlide` does not apply the coming
+    /// pose's horizontal safe-area insets while the container is still at the old
+    /// pose's bounds (which shrank iPhone 12's 390pt portrait view to 343/296pt and
+    /// widened its 844pt landscape view to 844pt before UIKit resized bounds).
+    var transitionFromSize: CGSize?
+    var transitionTargetSize: CGSize?
+    var transitionStartedAtOrigin = false
+    var transitionCommittedTargetSides = false
+    var pendingTransitionSides: (leading: CGFloat, trailing: CGFloat)?
+
+    func clearTransition() {
+        resizingWindow = false
+        transitionFromSize = nil
+        transitionTargetSize = nil
+        transitionStartedAtOrigin = false
+        transitionCommittedTargetSides = false
+        pendingTransitionSides = nil
+    }
+
+    /// True once the container's measured dimensions have moved closer to the target
+    /// pose than the starting pose (invariant to safe-area subtraction).
+    func hasReachedTargetPose(_ measured: CGSize) -> Bool {
+        guard let from = transitionFromSize, let to = transitionTargetSize else { return false }
+        if abs(to.height - from.height) > 20 {
+            return abs(measured.height - to.height) < abs(measured.height - from.height)
+        }
+        if abs(to.width - from.width) > 20 {
+            return abs(measured.width - to.width) < abs(measured.width - from.width)
+        }
+        return true
+    }
+    #endif
+
+    var restsAtOrigin: Bool { abs(rest) < 0.5 }
+    var atRest: Bool { abs(offset - rest) < 0.5 }
+
+    func syncInputs(rest: CGFloat, offset: CGFloat, screenIsShown: Bool) {
+        self.rest = rest
+        if !hasRecordedOffset {
+            self.offset = offset
+            hasRecordedOffset = true
+        } else if abs(self.offset - offset) >= 0.5 {
+            self.offset = offset
+            lastOffsetChangeTime = CACurrentMediaTime()
+        }
+        self.screenIsShown = screenIsShown
+    }
+
+    var isOffsetQuiet: Bool {
+        CACurrentMediaTime() - lastOffsetChangeTime >= 0.15
+    }
+
+    func cancelDeferred() {
+        deferredItem?.cancel()
+        deferredItem = nil
+    }
+
+    func cancelSettle() {
+        for item in settleItems { item.cancel() }
+        settleItems.removeAll()
+    }
+
+    #if os(iOS) && !targetEnvironment(macCatalyst)
+    private var insetsBySize: [String: (leading: CGFloat, trailing: CGFloat)] = [:]
+
+    private static func key(_ size: CGSize) -> String {
+        "\(Int(size.width.rounded()))x\(Int(size.height.rounded()))"
+    }
+
+    func rememberInsets(_ sides: (leading: CGFloat, trailing: CGFloat), for size: CGSize) {
+        let k = Self.key(size)
+        guard insetsBySize.count < 32 || insetsBySize[k] != nil else { return }
+        insetsBySize[k] = sides
+    }
+
+    func rememberInsetsIfUnset(_ sides: (leading: CGFloat, trailing: CGFloat), for size: CGSize) {
+        guard insetsBySize[Self.key(size)] == nil else { return }
+        rememberInsets(sides, for: size)
+    }
+
+    func insets(for size: CGSize) -> (leading: CGFloat, trailing: CGFloat)? {
+        insetsBySize[Self.key(size)]
+    }
+    #endif
+}
+
+#if os(iOS) && !targetEnvironment(macCatalyst)
+/// Legacy process-wide turn inset cache, used only when `ripul.carriedSlide.liveTurnStateOff`
+/// disables per-instance live turn state.
+@MainActor
+private enum CarriedSlideTurnInsets {
+    private static var bySize: [String: (leading: CGFloat, trailing: CGFloat)] = [:]
+
+    private static func key(_ size: CGSize) -> String {
+        "\(Int(size.width.rounded()))x\(Int(size.height.rounded()))"
+    }
+
+    static func remember(_ sides: (leading: CGFloat, trailing: CGFloat), for size: CGSize) {
+        guard bySize.count < 32 || bySize[key(size)] != nil else { return }
+        bySize[key(size)] = sides
+    }
+
+    static func rememberIfUnset(_ sides: (leading: CGFloat, trailing: CGFloat), for size: CGSize) {
+        guard bySize[key(size)] == nil else { return }
+        remember(sides, for: size)
+    }
+
+    static func insets(for size: CGSize) -> (leading: CGFloat, trailing: CGFloat)? {
+        bySize[key(size)]
+    }
+}
+#endif
+
 private struct CarriedSlide: ViewModifier {
+    /// Revert switch (`ripul://perf?default=ripul.carriedSlide.liveTurnStateOff&value=on`):
+    /// restores the pre-fix stale-struct turn completion and shared static turn cache.
+    private static var usesLiveTurnState: Bool {
+        !UserDefaults.standard.bool(forKey: "ripul.carriedSlide.liveTurnStateOff")
+    }
+
+    /// Revert switch (`ripul://perf?default=ripul.carriedSlide.stableSafeAreaOff&value=on`):
+    /// restores toggling `.ignoresSafeArea` / `Color.clear` on `0,0 <-> non-zero` inset
+    /// flips and committing predicted insets synchronously before bounds resize.
+    private static var usesStableSafeArea: Bool {
+        !UserDefaults.standard.bool(forKey: "ripul.carriedSlide.stableSafeAreaOff")
+    }
+
     let offset: CGFloat
     let rest: CGFloat
     let displacement: SlideDisplacement
     @Environment(\.ripulSlideDisplacement) private var outer
     @Environment(\.displayScale) private var displayScale
+    @Environment(\.screenIsShown) private var screenIsShown
     @State private var leadingSafe: CGFloat = 0
     @State private var trailingSafe: CGFloat = 0
     /// A reading has been taken with nothing carrying the view: from then on
     /// readings wait for rest (`take`).
     @State private var settled = false
-    /// A reading that came while the view was carried, for when it rests.
-    @State private var pending: EdgeInsets?
+    @State private var slideState = CarriedSlideState()
 
     func body(content: Content) -> some View {
         // Plain storage, as `x` is: linking it re-renders nothing.
         if displacement.outer !== outer, outer !== displacement { displacement.outer = outer }
-        let hasHorizontalSafeArea = rest == 0 && (leadingSafe > 0 || trailingSafe > 0)
+        slideState.syncInputs(rest: rest, offset: offset, screenIsShown: screenIsShown)
+        let restsAtOrigin = abs(rest) < 0.5
+        let stableSafeArea = Self.usesStableSafeArea
+        let pinsHorizontalSafeArea = stableSafeArea
+            ? restsAtOrigin
+            : (restsAtOrigin && (leadingSafe > 0 || trailingSafe > 0))
         return CarriedSlideLayout {
             ZStack(alignment: .topLeading) {
-                if hasHorizontalSafeArea {
+                if pinsHorizontalSafeArea {
                     Color.clear
                         .frame(maxWidth: .infinity, maxHeight: .infinity)
                         .allowsHitTesting(false)
@@ -173,45 +337,244 @@ private struct CarriedSlide: ViewModifier {
                 content
             }
             .safeAreaInset(edge: .leading, spacing: 0) {
-                Color.clear.frame(width: rest == 0 ? leadingSafe : 0).allowsHitTesting(false).accessibilityHidden(true)
+                Color.clear.frame(width: restsAtOrigin ? leadingSafe : 0).allowsHitTesting(false).accessibilityHidden(true)
             }
             .safeAreaInset(edge: .trailing, spacing: 0) {
-                Color.clear.frame(width: rest == 0 ? trailingSafe : 0).allowsHitTesting(false).accessibilityHidden(true)
+                Color.clear.frame(width: restsAtOrigin ? trailingSafe : 0).allowsHitTesting(false).accessibilityHidden(true)
             }
         }
         .environment(\.ripulSlideDisplacement, displacement)
         .modifier(SlideEffect(offset: offset, rest: rest, displacement: displacement, scale: displayScale))
-        .ignoresSafeArea(.container, edges: hasHorizontalSafeArea ? .horizontal : [])
+        .ignoresSafeArea(.container, edges: pinsHorizontalSafeArea ? .horizontal : [])
         .background {
             Color.clear
-                .onGeometryChange(for: EdgeInsets.self) { $0.safeAreaInsets } action: { take($0) }
+                .onGeometryChange(for: CarriedSlideGeometry.self) {
+                    CarriedSlideGeometry(
+                        width: $0.size.width.rounded(),
+                        height: $0.size.height.rounded(),
+                        leading: $0.safeAreaInsets.leading.rounded(),
+                        trailing: $0.safeAreaInsets.trailing.rounded()
+                    )
+                } action: { take($0) }
+                #if os(iOS) && !targetEnvironment(macCatalyst)
+                .background(SizeTransitionReader(onTransition: { current, new in
+                    guard current != new else { return nil }
+                    let live = Self.usesLiveTurnState
+                    let stable = Self.usesStableSafeArea
+                    slideState.cancelDeferred()
+                    if live { slideState.cancelSettle() }
+                    let activeShown = live ? slideState.screenIsShown : screenIsShown
+                    let activeAtOrigin = live ? slideState.restsAtOrigin : abs(rest) < 0.5
+                    if settled, activeAtOrigin, activeShown {
+                        if live {
+                            slideState.rememberInsetsIfUnset((leadingSafe, trailingSafe), for: current)
+                        } else {
+                            CarriedSlideTurnInsets.rememberIfUnset((leadingSafe, trailingSafe), for: current)
+                        }
+                    }
+                    slideState.resizingWindow = true
+                    slideState.transitionFromSize = current
+                    slideState.transitionTargetSize = new
+                    slideState.transitionStartedAtOrigin = activeAtOrigin
+                    slideState.transitionCommittedTargetSides = false
+                    let predicted = live ? slideState.insets(for: new) : CarriedSlideTurnInsets.insets(for: new)
+                    if stable {
+                        // Hold the current pose's insets until this container's bounds actually
+                        // move to the target pose, avoiding intermediate 343/296pt or 844pt layouts.
+                        slideState.pendingTransitionSides = (activeShown && activeAtOrigin) ? predicted : nil
+                    } else if activeShown, activeAtOrigin, let known = predicted {
+                        commitSides(leading: known.leading, trailing: known.trailing)
+                    }
+                    return { [slideState] in
+                        slideState.clearTransition()
+                        let endShown = live ? slideState.screenIsShown : screenIsShown
+                        let endAtOrigin = live ? slideState.restsAtOrigin : abs(rest) < 0.5
+                        guard endShown else { return }
+                        guard endAtOrigin else {
+                            // Split mode (`rest != 0`): never retain horizontal safe-area insets
+                            // from an earlier pose or turn; otherwise turning back to single-column
+                            // (`rest == 0`) exposes them as a synthetic container safe area.
+                            if live {
+                                slideState.cancelSettle()
+                                commitSides(leading: 0, trailing: 0)
+                            }
+                            return
+                        }
+                        if let waiting = slideState.latestReading {
+                            apply(waiting, atRest: true)
+                            if !live {
+                                CarriedSlideTurnInsets.remember((waiting.leading.rounded(), waiting.trailing.rounded()), for: new)
+                            }
+                        } else if !live {
+                            CarriedSlideTurnInsets.remember((leadingSafe, trailingSafe), for: new)
+                        }
+                        settleAfterTurn(for: new)
+                    }
+                }))
+                #endif
                 .allowsHitTesting(false)
                 .accessibilityHidden(true)
         }
         .onChange(of: abs(offset - rest) < 0.5) { _, atRest in
-            guard atRest, let waiting = pending else { return }
-            pending = nil
-            take(waiting, atRest: true)
+            guard atRest else { return }
+            flushLatestIfActive(atRest: true)
         }
+        .onChange(of: restsAtOrigin) { _, atOrigin in
+            if atOrigin {
+                flushLatestIfActive(atRest: abs(offset - rest) < 0.5)
+            } else if Self.usesLiveTurnState {
+                slideState.cancelDeferred()
+                slideState.cancelSettle()
+                commitSides(leading: 0, trailing: 0)
+            }
+        }
+        .onChange(of: screenIsShown) { _, shown in
+            guard shown else { return }
+            let notCarriedByOuter = Self.usesLiveTurnState
+                && abs(displacement.outer?.total ?? 0) < 0.5
+                && abs(displacement.carried) < 0.5
+                && slideState.isOffsetQuiet
+            flushLatestIfActive(atRest: abs(offset - rest) < 0.5 || notCarriedByOuter)
+        }
+    }
+
+    #if os(iOS) && !targetEnvironment(macCatalyst)
+    /// The latest reading applied again 0.35 s and 0.9 s after a turn ends, and remembered for the
+    /// size. On the open Duo turned upright the content's first insets are the landscape rail's 84
+    /// kept upright for up to 0.8 s, and the transition ends inside that, so the sides it commits
+    /// can be those, or a reading taken part way. A right reading that comes while the view counts
+    /// as carried waits for a rest that may not come: the chat's composer stayed 84, then 42, past
+    /// the window's right edge until the chat was opened again (Peter's Duo, 23 November 2026, the
+    /// chat's cover in place). Only when not actively sliding.
+    /// `ripul.carriedSlide.settleAfterTurnOff` leaves it out.
+    private func settleAfterTurn(for size: CGSize) {
+        guard !UserDefaults.standard.bool(forKey: "ripul.carriedSlide.settleAfterTurnOff") else { return }
+        let live = Self.usesLiveTurnState
+        if live { slideState.cancelSettle() }
+        for (index, delay) in [0.35, 0.9].enumerated() {
+            let isFinalSettle = index == 1
+            let item = DispatchWorkItem { [slideState, displacement] in
+                guard !slideState.resizingWindow else { return }
+                let shown = live ? slideState.screenIsShown : screenIsShown
+                let atOrigin = live ? slideState.restsAtOrigin : abs(rest) < 0.5
+                guard shown, atOrigin else { return }
+                if live {
+                    // Skip only while an outer slide, live transform, or active drag is moving
+                    // the view; a chat parked off-screen on the session list (`offset == width`)
+                    // is stationary and must drop any interim inset committed at transition end.
+                    guard abs(displacement.outer?.total ?? 0) < 0.5,
+                          abs(displacement.carried) < 0.5,
+                          slideState.atRest || slideState.isOffsetQuiet else { return }
+                } else {
+                    guard abs(offset - rest) < 0.5, abs(displacement.total) < 0.5 else { return }
+                }
+                guard let latest = slideState.latestReading else { return }
+                let leading = latest.leading.rounded(), trailing = latest.trailing.rounded()
+                if leading != leadingSafe || trailing != trailingSafe {
+                    #if DEBUG
+                    PerfJournal.appendMeasurement("[CARRIEDSLIDE] after the turn (+\(delay) s): sides "
+                        + "\(Int(leadingSafe)),\(Int(trailingSafe)) -> \(Int(leading)),\(Int(trailing))")
+                    #endif
+                    apply(latest, atRest: true)
+                }
+                if live {
+                    // Remember only at the final settle (+0.9 s) so interim safe areas never poison the turn cache.
+                    if isFinalSettle {
+                        slideState.rememberInsets((leading, trailing), for: size)
+                    }
+                } else if leading != leadingSafe || trailing != trailingSafe {
+                    CarriedSlideTurnInsets.remember((leading, trailing), for: size)
+                }
+            }
+            if live { slideState.settleItems.append(item) }
+            DispatchQueue.main.asyncAfter(deadline: .now() + delay, execute: item)
+        }
+    }
+    #endif
+
+    private func flushLatestIfActive(atRest: Bool) {
+        let shown = Self.usesLiveTurnState ? slideState.screenIsShown : screenIsShown
+        let atOrigin = Self.usesLiveTurnState ? slideState.restsAtOrigin : abs(rest) < 0.5
+        guard shown, atOrigin, !slideState.resizingWindow,
+              let waiting = slideState.latestReading else { return }
+        apply(waiting, atRest: atRest)
     }
 
     /// The side insets where the view rests. In whole points: under a moving
     /// slide the reading wandered by a sixth of a point either way (84.17,
     /// 83.83), and each one laid the whole page out again under the finger
     /// (the Agents list, a 210 ms stall on the Duo simulator, 5 November
-    /// 2026). Once read at rest, held while anything carries the view.
-    private func take(_ insets: EdgeInsets, atRest: Bool = false) {
-        let leading = insets.leading.rounded(), trailing = insets.trailing.rounded()
-        // At rest by this slide's own offset: its last frame may not have told the displacement yet.
-        let carried = !atRest && abs(displacement.total) >= 0.5
-        if carried && settled {
-            let waiting: EdgeInsets? = leading != leadingSafe || trailing != trailingSafe ? insets : nil
-            if pending != waiting { pending = waiting }
+    /// 2026). Once read at rest, held while anything carries the view or while
+    /// UIKit animates the window's sidebar across a fold/turn.
+    private func take(_ geometry: CarriedSlideGeometry) {
+        let insets = geometry.edgeInsets
+        slideState.latestReading = insets
+        let live = Self.usesLiveTurnState
+        let shown = live ? slideState.screenIsShown : screenIsShown
+        let atOrigin = live ? slideState.restsAtOrigin : abs(rest) < 0.5
+        #if os(iOS) && !targetEnvironment(macCatalyst)
+        if slideState.resizingWindow {
+            guard Self.usesStableSafeArea,
+                  shown, atOrigin,
+                  slideState.transitionStartedAtOrigin,
+                  !slideState.transitionCommittedTargetSides,
+                  slideState.hasReachedTargetPose(geometry.size) else { return }
+            slideState.transitionCommittedTargetSides = true
+            let sides = slideState.pendingTransitionSides ?? (geometry.leading, geometry.trailing)
+            slideState.pendingTransitionSides = nil
+            commitSides(leading: sides.leading, trailing: sides.trailing)
             return
         }
+        #else
+        if slideState.resizingWindow { return }
+        #endif
+        guard shown, atOrigin else { return }
+        if !settled {
+            apply(insets, atRest: false)
+            return
+        }
+        let carried = abs(displacement.total) >= 0.5
+        if carried { return }
+        let leading = insets.leading.rounded(), trailing = insets.trailing.rounded()
+        guard leading != leadingSafe || trailing != trailingSafe else {
+            slideState.cancelDeferred()
+            return
+        }
+        if leadingSafe == 0, trailingSafe == 0, (leading > 0 || trailing > 0) {
+            slideState.cancelDeferred()
+            apply(insets, atRest: false)
+            return
+        }
+        slideState.cancelDeferred()
+        let item = DispatchWorkItem { [slideState] in
+            slideState.deferredItem = nil
+            let deferredShown = live ? slideState.screenIsShown : screenIsShown
+            let deferredAtOrigin = live ? slideState.restsAtOrigin : abs(rest) < 0.5
+            guard !slideState.resizingWindow, deferredShown, deferredAtOrigin,
+                  abs(displacement.total) < 0.5,
+                  let latest = slideState.latestReading else { return }
+            apply(latest, atRest: false)
+        }
+        slideState.deferredItem = item
+        DispatchQueue.main.async(execute: item)
+    }
+
+    private func apply(_ insets: EdgeInsets, atRest: Bool) {
+        let leading = insets.leading.rounded(), trailing = insets.trailing.rounded()
+        let carried = !atRest && abs(displacement.total) >= 0.5
+        if carried && settled { return }
         if !carried && !settled { settled = true }
+        commitSides(leading: leading, trailing: trailing)
+    }
+
+    private func commitSides(leading: CGFloat, trailing: CGFloat) {
         guard leadingSafe != leading || trailingSafe != trailing else { return }
-        SlideResizeWatch.log("CarriedSlide rest \(rest) sides \(leadingSafe),\(trailingSafe) -> \(leading),\(trailing)")
+        let logRest = Self.usesLiveTurnState ? slideState.rest : rest
+        SlideResizeWatch.log("CarriedSlide rest \(logRest) sides \(leadingSafe),\(trailingSafe) -> \(leading),\(trailing)")
+        #if DEBUG
+        PerfJournal.appendMeasurement("[CARRIEDSLIDE] sides \(Int(leadingSafe)),\(Int(trailingSafe)) -> "
+            + "\(Int(leading)),\(Int(trailing)) (rest \(Int(logRest)), carried \(Int(displacement.total)))")
+        #endif
         var transaction = Transaction()
         transaction.disablesAnimations = true
         withTransaction(transaction) {

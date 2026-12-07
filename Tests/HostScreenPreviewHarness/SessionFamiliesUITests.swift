@@ -194,4 +194,70 @@ final class SessionFamiliesUITests: XCTestCase {
         XCTAssertTrue(app.staticTexts["Theme: chat panels"].waitForExistence(timeout: 3))
         app.terminate()
     }
+
+    func testBatchAndContextMenuMoveToPlacesSelectedChats() {
+        continueAfterFailure = false
+        let app = XCUIApplication()
+        app.launchArguments = ["--session-families-ui-tests", "--glass-sessions-list", "--light-appearance"]
+        app.launch()
+
+        let thermals = app.staticTexts["Thermals"]
+        let parser = app.staticTexts["Port the parser to the new grammar"]
+        XCTAssertTrue(thermals.waitForExistence(timeout: 5))
+
+        // Row context menu uses "Move To…" (not "Put Under…") and opens the Move To sheet.
+        thermals.press(forDuration: 1.0)
+        let moveToMenu = app.buttons["Move To…"]
+        XCTAssertTrue(moveToMenu.waitForExistence(timeout: 3))
+        XCTAssertFalse(app.buttons["Put Under…"].exists)
+        moveToMenu.tap()
+
+        XCTAssertTrue(app.navigationBars["Move To"].waitForExistence(timeout: 3))
+        XCTAssertTrue(app.staticTexts["Move “Thermals” to"].exists)
+        app.buttons["Cancel"].firstMatch.tap()
+        XCTAssertTrue(thermals.waitForExistence(timeout: 3))
+
+        // Multi-selecting rows shows Move To alongside Archive and Delete on one horizontal row.
+        app.buttons["Select"].tap()
+        thermals.tap()
+        parser.tap()
+
+        let moveBatch = app.buttons.matching(NSPredicate(format: "label BEGINSWITH %@", "Move To")).firstMatch
+        let archiveBatch = app.buttons.matching(NSPredicate(format: "label BEGINSWITH %@", "Archive")).firstMatch
+        let deleteBatch = app.buttons.matching(NSPredicate(format: "label BEGINSWITH %@", "Delete")).firstMatch
+        XCTAssertTrue(moveBatch.waitForExistence(timeout: 3))
+        XCTAssertTrue(archiveBatch.exists)
+        XCTAssertTrue(deleteBatch.exists)
+
+        let windowWidth = app.windows.firstMatch.frame.width
+        XCTAssertGreaterThanOrEqual(moveBatch.frame.minX, 0, "Move To pill stays inside the leading edge")
+        XCTAssertLessThanOrEqual(deleteBatch.frame.maxX, windowWidth, "Delete pill stays inside the trailing edge")
+        XCTAssertLessThan(abs(moveBatch.frame.midY - archiveBatch.frame.midY), 3, "All three batch pills align on one row")
+        XCTAssertLessThan(abs(archiveBatch.frame.midY - deleteBatch.frame.midY), 3, "All three batch pills align on one row")
+
+        moveBatch.tap()
+        XCTAssertTrue(app.navigationBars["Move To"].waitForExistence(timeout: 3))
+        XCTAssertTrue(app.staticTexts["Move 2 sessions to"].exists)
+        // Selected chats themselves cannot be chosen as the destination.
+        XCTAssertFalse(app.sheets.firstMatch.buttons["Thermals"].exists)
+        XCTAssertFalse(app.sheets.firstMatch.buttons["Port the parser to the new grammar"].exists)
+
+        let targetButton = app.buttons.matching(NSPredicate(format: "label BEGINSWITH %@", "Tool panel renders")).firstMatch
+        XCTAssertTrue(targetButton.waitForExistence(timeout: 3))
+        targetButton.tap()
+
+        XCTAssertTrue(app.buttons["Hide 2 chats under it"].waitForExistence(timeout: 5), "Both selected chats move under the chosen chat")
+        XCTAssertTrue(app.buttons["Select"].exists, "Selection mode clears once Move To completes")
+
+        // Selecting nested chats offers Top Level in Move To so bulk selection can also un-nest them.
+        app.buttons["Select"].tap()
+        app.staticTexts["Thermals"].tap()
+        app.staticTexts["Port the parser to the new grammar"].tap()
+        moveBatch.tap()
+        let topLevel = app.buttons["Top Level"]
+        XCTAssertTrue(topLevel.waitForExistence(timeout: 3))
+        topLevel.tap()
+        XCTAssertFalse(app.buttons["Hide 2 chats under it"].exists, "Top Level moves the selected chats back out")
+        app.terminate()
+    }
 }

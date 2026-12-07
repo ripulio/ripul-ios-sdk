@@ -471,7 +471,7 @@ struct CmsActionButtonBlockView: View {
             primaryLabel: props.string("label") ?? "Add",
             run: runMenuItem))
         .modifier(CmsRecordFormPresenter(runtime: runtime, request: $rowForm))
-        .alert("Confirm", isPresented: $confirming) {
+        .ripulAlert("Confirm", isPresented: $confirming) {
             Button("Cancel", role: .cancel) {}
             Button(acting == nil ? props.string("label") ?? "Run" : "Run") { execute() }
         } message: {
@@ -493,7 +493,7 @@ struct CmsActionButtonBlockView: View {
             )
             }
         }
-        .alert("Couldn't run that", isPresented: Binding(get: { failure != nil }, set: { if !$0 { failure = nil } })) {
+        .ripulAlert("Couldn't run that", isPresented: Binding(get: { failure != nil }, set: { if !$0 { failure = nil } })) {
             Button("OK", role: .cancel) {}
         } message: {
             Text(failure ?? "")

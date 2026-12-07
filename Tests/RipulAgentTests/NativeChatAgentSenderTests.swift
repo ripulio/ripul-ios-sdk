@@ -4,6 +4,29 @@ import Observation
 
 @MainActor
 final class NativeChatAgentSenderTests: XCTestCase {
+    func testAutomaticNoticeIdentitySurvivesBackfillAndPatchesWithoutReclassifyingPeople() throws {
+        let store = NativeChatMessageStore()
+        var answer: [String: Any] = [
+            "messageId": "answer", "role": "user", "method": "user-message",
+            "content": "The answer arrived.", "senderLabel": "Answer", "senderNotice": "answer",
+            "isGroupChat": true, "isOwnMessage": false,
+        ]
+        store.applyBackfill([
+            answer,
+            ["messageId": "train", "role": "user", "senderLabel": "Trainyard", "senderNotice": "trainyard"],
+            ["messageId": "human", "role": "user", "senderLabel": "Answer", "senderUserId": "user_1"],
+        ], chatId: "room")
+        XCTAssertEqual(store.messages.first(where: { $0.id == "answer" })?.senderNotice, .answer)
+        XCTAssertEqual(store.messages.first(where: { $0.id == "train" })?.senderNotice, .trainyard)
+        XCTAssertNil(store.messages.first(where: { $0.id == "human" })?.senderNotice)
+        answer["content"] = "The answer has been received."
+        store.applyPatch([answer], chatId: "room")
+        let message = try XCTUnwrap(store.messages.first(where: { $0.id == "answer" }))
+        XCTAssertEqual(message.senderNotice, .answer)
+        XCTAssertNil(message.senderAgent)
+        XCTAssertEqual(NativeChatReadAloudController.panelText(for: message), "The answer has been received.")
+    }
+
     func testIncomingReplyKeepsItsIdentityQuoteAndSpeechTextAcrossUpdates() throws {
         let store = NativeChatMessageStore()
         var row: [String: Any] = [

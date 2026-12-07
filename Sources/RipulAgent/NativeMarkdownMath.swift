@@ -18,8 +18,14 @@ struct NativeMarkdownMathExpression: Codable, Equatable {
     let display: Bool
     let source: String
 
+    /// The same expression always gives the same address: `JSONEncoder` does not keep
+    /// a struct's key order, so without sorted keys one formula drew under addresses
+    /// that changed from one encoding to the next (11 November 2026: the block split's
+    /// test failed one run in two).
     var url: URL {
-        let data = try! JSONEncoder().encode(self)
+        let encoder = JSONEncoder()
+        encoder.outputFormatting = [.sortedKeys]
+        let data = try! encoder.encode(self)
         let token = data.base64EncodedString().replacingOccurrences(of: "+", with: "-")
             .replacingOccurrences(of: "/", with: "_").replacingOccurrences(of: "=", with: "")
         return URL(string: "ripul-math://expression/" + token)!
@@ -45,7 +51,7 @@ struct NativeMarkdownMathExpression: Codable, Equatable {
 /// literal. Unclosed delimiters during streaming remain ordinary source text.
 enum NativeMarkdownMath {
     static func prepare(_ source: String) -> String {
-        guard source.contains("$") || source.contains("\\(") || source.contains("\\[") else { return source }
+        guard hasPotentialMathDelimiters(source) else { return source }
         let bytes = Array(source.utf8)
         var output: [UInt8] = []
         output.reserveCapacity(bytes.count)
@@ -91,8 +97,7 @@ enum NativeMarkdownMath {
                     fence = (bytes[start], run(start, bytes[start]))
                     append(to: min(lineEnd + 1, bytes.count)); continue
                 }
-                let line = String(decoding: bytes[index..<lineEnd], as: UTF8.self)
-                if line.hasPrefix("    ") || line.hasPrefix("\t") || line.range(of: #"^\s{0,3}\[[^\]]+\]:"#, options: .regularExpression) != nil {
+                if isIndentedCodeOrReferenceDefinition(bytes, from: index, to: lineEnd) {
                     append(to: min(lineEnd + 1, bytes.count)); continue
                 }
             }
@@ -157,6 +162,59 @@ enum NativeMarkdownMath {
     }
 
     private static func isSpace(_ byte: UInt8) -> Bool { [9, 10, 13, 32].contains(byte) }
+
+    /// Fast UTF-8 precheck: valid TeX requires either at least two `$` bytes
+    /// (`$...$` / `$$...$$`), `\( ... \)`, or `\[ ... \]`. Avoids copying the
+    /// whole message UTF-8 buffer when prose or shell output contains a lone `$`.
+    private static func hasPotentialMathDelimiters(_ source: String) -> Bool {
+        var dollarCount = 0
+        var sawOpenParen = false
+        var sawOpenBracket = false
+        let utf8 = source.utf8
+        var idx = utf8.startIndex
+        while idx < utf8.endIndex {
+            let b = utf8[idx]
+            if b == 36 {
+                dollarCount += 1
+                if dollarCount >= 2 { return true }
+            } else if b == 92 {
+                let next = utf8.index(after: idx)
+                guard next < utf8.endIndex else { break }
+                let nb = utf8[next]
+                if nb == 40 { sawOpenParen = true }
+                else if nb == 41, sawOpenParen { return true }
+                else if nb == 91 { sawOpenBracket = true }
+                else if nb == 93, sawOpenBracket { return true }
+                idx = utf8.index(after: next)
+                continue
+            }
+            idx = utf8.index(after: idx)
+        }
+        return false
+    }
+
+    /// Zero-allocation byte check matching `line.hasPrefix("    ") || line.hasPrefix("\t")`
+    /// or a CommonMark reference link definition (`^\s{0,3}\[[^\]]+\]:`).
+    private static func isIndentedCodeOrReferenceDefinition(_ bytes: [UInt8], from start: Int, to end: Int) -> Bool {
+        guard start < end else { return false }
+        if bytes[start] == 9 { return true }
+        if start + 4 <= end,
+           bytes[start] == 32, bytes[start + 1] == 32, bytes[start + 2] == 32, bytes[start + 3] == 32 {
+            return true
+        }
+        var p = start
+        var ws = 0
+        while p < end, ws < 3, bytes[p] == 32 || bytes[p] == 13 || bytes[p] == 11 || bytes[p] == 12 {
+            p += 1
+            ws += 1
+        }
+        guard p < end, bytes[p] == 91 else { return false }
+        var q = p + 1
+        while q < end, bytes[q] != 93 {
+            q += 1
+        }
+        return q > p + 1 && q + 1 < end && bytes[q] == 93 && bytes[q + 1] == 58
+    }
 }
 
 @MainActor

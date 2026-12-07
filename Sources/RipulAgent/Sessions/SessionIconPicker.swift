@@ -260,7 +260,7 @@ public struct SessionIconPicker: View {
     public var body: some View {
         NavigationStack {
             ScrollView {
-                VStack(alignment: .leading, spacing: 20) {
+                LazyVStack(alignment: .leading, spacing: 20) {
                     categoryStrip
 
                     let sections = visibleSections
@@ -292,6 +292,7 @@ public struct SessionIconPicker: View {
                 }
                 .padding(20)
             }
+            .ripulHideScrollEdgeEffects()
             .scrollDismissesKeyboard(.interactively)
             .dismissesKeyboardOnTapAway()
             .searchable(text: $searchText, prompt: "Search icons or SF Symbol name")

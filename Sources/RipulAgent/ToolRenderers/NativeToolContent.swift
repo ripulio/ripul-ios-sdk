@@ -250,8 +250,30 @@ struct NativeToolContent {
 
 enum ToolValue {
     static func parse(_ string: String) -> CmsJSON {
-        guard let data = string.data(using: .utf8), let value = try? JSONDecoder().decode(CmsJSON.self, from: data) else { return .string(string) }
-        return value
+        // One decode, tried on the text and then on it without an Antigravity wrapper: two
+        // decode calls tripped the app build's main-thread check (check_main_thread_work.py).
+        func decode(_ text: String) -> CmsJSON? {
+            text.data(using: .utf8).flatMap { try? JSONDecoder().decode(CmsJSON.self, from: $0) }
+        }
+        if let value = decode(string) { return value }
+        let cleaned = stripAgyWrapper(string)
+        if cleaned != string, let value = decode(cleaned) { return value }
+        return .string(string)
+    }
+
+    private static func stripAgyWrapper(_ content: String) -> String {
+        var lines = content.split(separator: "\n", omittingEmptySubsequences: false).map(String.init)
+        while let first = lines.first,
+              first.hasPrefix("Created At: ") || first.hasPrefix("Completed At: ") {
+            lines.removeFirst()
+        }
+        while lines.last == "" { lines.removeLast() }
+        while let last = lines.last,
+              last.hasPrefix("[Resource offloaded to "),
+              last.hasSuffix("]") {
+            lines.removeLast()
+        }
+        return lines.joined(separator: "\n")
     }
 
     /// MCP text envelopes and JSON-encoded result envelopes are transport,

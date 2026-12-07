@@ -37,7 +37,10 @@ struct NativeToolCodeBlock: View {
     @State private var panelWidth: CGFloat = 0
     @State private var highlighted: AttributedString?
     @State private var highlightedRequest: NativeHighlightRequest?
+    /// The highlight's colours as spans, for the drawn text (`textDrawnOffMain`).
+    @State private var highlightedSpans: [NativeCodeColourSpan] = []
     @Environment(\.colorScheme) private var colorScheme
+    @Environment(\.dynamicTypeSize) private var dynamicTypeSize
 
     var codeScopeKey: String { title ?? identifier }
     var wrapsScopeKey: String { title ?? identifier }
@@ -46,25 +49,44 @@ struct NativeToolCodeBlock: View {
         let currentVisibleLines = _visibleLines.value(subscope: codeScopeKey)
         let currentWraps = _wraps.value(subscope: wrapsScopeKey)
         let clean = !preservesSource && (syntax == nil || syntax == .automatic) ? ToolValue.cleanTerminal(text) : text
-        let lines = clean.components(separatedBy: "\n")
-        let visible = lines.prefix(currentVisibleLines).joined(separator: "\n")
+        let sliced = Self.sliceLines(clean, maxLines: currentVisibleLines, collectPrefix: numbered)
+        let visible = sliced.visible
+        let totalLineCount = sliced.totalLines
         let request = NativeHighlightRequest(source: visible, language: syntax?.language ?? "plaintext", dark: colorScheme == .dark, readLineNumbers: readLineNumbers)
         let attributed = highlightedRequest == request ? (highlighted ?? AttributedString(visible)) : AttributedString(visible)
-        let colouredLines = NativeSourceHighlighting.lines(attributed)
-        let sectionStarts = [0] + Set(commandBreakLines.filter { $0 > 0 && $0 < colouredLines.count }).sorted()
-        let lineCount = "\(lines.count) \(lines.count == 1 ? "line" : "lines")"
+        let needsSplitAttributed = numbered || commandBreakLines.contains(where: { $0 > 0 })
+        let colouredLines = needsSplitAttributed ? NativeSourceHighlighting.lines(attributed) : []
+        let sectionStarts = needsSplitAttributed
+            ? [0] + Set(commandBreakLines.filter { $0 > 0 && $0 < colouredLines.count }).sorted()
+            : [0]
+        let lineCount = "\(totalLineCount) \(totalLineCount == 1 ? "line" : "lines")"
+        #if canImport(UIKit)
+        // The plain path's text drawn (`textDrawnOffMain`): not numbered, one section, not a numbered
+        // read, and no wider or larger than a layer holds. Its unwrapped layout gives the Wrap switch
+        // its width, so the hidden width probe isn't laid out.
+        let drawnSpans = highlightedRequest == request ? highlightedSpans : []
+        let drawnLayout: NativeDrawnCode.Layout? = NativeChatPerformance.isEnabled(.textDrawnOffMain)
+            && !numbered && sectionStarts.count <= 1 && !readLineNumbers
+            ? NativeDrawnCode.layout(visible, spans: drawnSpans, font: NativeDrawnCode.font(for: dynamicTypeSize), wrapWidth: nil)
+            : nil
+        let drawn = drawnLayout.map(NativeDrawnCode.fits) ?? false
+        let measuredTextWidth = drawn ? (drawnLayout?.unwrappedWidth ?? textWidth) : textWidth
+        #else
+        let drawn = false
+        let measuredTextWidth = textWidth
+        #endif
         VStack(alignment: .leading, spacing: compact ? 4 : 10) {
-            if let title { toolbar(title: title, font: titleFont, clean: clean) }
+            if let title { toolbar(title: title, font: titleFont, clean: clean, textWidth: measuredTextWidth) }
             VStack(alignment: .leading, spacing: 8) {
-                if title == nil { toolbar(title: lineCount, font: .ripul(.caption), clean: clean) }
+                if title == nil { toolbar(title: lineCount, font: .ripul(.caption), clean: clean, textWidth: measuredTextWidth) }
                 else if !compact { Text(lineCount).font(.ripul(.caption)).foregroundStyle(.ripul(.textSecondary)) }
                 if numbered {
                     wrapping {
                         LazyVStack(alignment: .leading, spacing: 2) {
-                            ForEach(Array(lines.prefix(currentVisibleLines).enumerated()), id: \.offset) { index, line in
+                            ForEach(Array(sliced.prefixLines.enumerated()), id: \.offset) { index, line in
                                 HStack(alignment: .top, spacing: 10) {
                                     Text("\(firstLine + index)").foregroundStyle(.ripul(.textSecondary)).frame(minWidth: 28, alignment: .trailing)
-                                    Text(line.isEmpty ? AttributedString(" ") : index < colouredLines.count ? colouredLines[index] : AttributedString(line))
+                                    Text(line.isEmpty ? AttributedString(" ") : index < colouredLines.count ? colouredLines[index] : AttributedString(String(line)))
                                         .textSelection(.enabled).fixedSize(horizontal: !currentWraps, vertical: true)
                                         .frame(maxWidth: .infinity, alignment: .leading)
                                 }.font(.ripul(.caption, family: .code))
@@ -109,6 +131,12 @@ struct NativeToolCodeBlock: View {
                     }
                     .accessibilityElement(children: .contain)
                     .accessibilityIdentifier(identifier)
+                } else if drawn {
+                    #if canImport(UIKit)
+                    wrapping {
+                        NativeDrawnCodeText(text: visible, spans: drawnSpans, wraps: currentWraps, identifier: identifier)
+                    }
+                    #endif
                 } else {
                     wrapping {
                         Text(attributed)
@@ -117,8 +145,8 @@ struct NativeToolCodeBlock: View {
                             .accessibilityIdentifier(identifier)
                     }
                 }
-                if lines.count > currentVisibleLines {
-                    Button("Show more (\(lines.count - currentVisibleLines) lines remaining)") {
+                if totalLineCount > currentVisibleLines {
+                    Button("Show more (\(totalLineCount - currentVisibleLines) lines remaining)") {
                         _visibleLines.setValue(currentVisibleLines + 200, subscope: codeScopeKey)
                     }.font(.ripul(.callout))
                 }
@@ -126,18 +154,20 @@ struct NativeToolCodeBlock: View {
             .frame(maxWidth: .infinity, alignment: .leading)
             .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { panelWidth = $0 }
             .overlay(alignment: .topLeading) {
-                // Measure the unwrapped text independently of the toggle, so Wrap
-                // remains available while wrapping and responds to resizing/text updates.
+              if !drawn {
+                // Measure only the widest visible line(s) independently of the toggle,
+                // avoiding a second 80-line TextKit layout pass on every code block mount.
                 HStack(alignment: .top, spacing: numbered ? 10 : 0) {
                     if numbered {
-                        Text("\(firstLine + min(lines.count, currentVisibleLines) - 1)").frame(minWidth: 28)
+                        Text("\(firstLine + min(totalLineCount, currentVisibleLines) - 1)").frame(minWidth: 28)
                     }
-                    Text(visible)
+                    Text(sliced.widthProbe)
                 }
                 .font(.ripul(numbered ? .caption : .callout, family: .code))
                 .fixedSize()
                 .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { textWidth = $0 }
                 .hidden().accessibilityHidden(true).allowsHitTesting(false)
+              }
             }
             .padding(compact ? 10 : 12).background(.ripul(.textQuaternary).opacity(0.5), in: RoundedRectangle(cornerRadius: compact ? 6 : 10))
         }
@@ -145,12 +175,99 @@ struct NativeToolCodeBlock: View {
         .task(id: request) {
             let result = await NativeSourceHighlighting.shared.attributed(request)
             guard !Task.isCancelled else { return }
+            #if canImport(UIKit)
+            let colours = NativeChatPerformance.isEnabled(.textDrawnOffMain) && !request.readLineNumbers
+                ? await NativeSourceHighlighting.shared.colourSpans(request) : []
+            guard !Task.isCancelled else { return }
+            highlightedSpans = colours
+            #endif
             highlighted = result
             highlightedRequest = request
         }
     }
 
-    private func toolbar(title: String, font: Font, clean: String) -> some View {
+    static func sliceLines(
+        _ text: String,
+        maxLines: Int,
+        collectPrefix: Bool
+    ) -> (visible: String, totalLines: Int, prefixLines: [Substring], widthProbe: String) {
+        var totalLines = 1
+        var visibleEnd: String.Index? = maxLines <= 0 ? text.startIndex : nil
+        var lineStart = text.startIndex
+        var prefixLines: [Substring] = []
+        if collectPrefix && maxLines > 0 {
+            prefixLines.reserveCapacity(min(maxLines, 128))
+        }
+        var maxBytesRange: Range<String.Index> = text.startIndex..<text.startIndex
+        var maxBytesCount = -1
+        var maxColsRange: Range<String.Index> = text.startIndex..<text.startIndex
+        var maxColsEstimate = -1
+        var curBytes = 0
+        var curCols = 0
+
+        func considerVisibleLine(_ end: String.Index) {
+            if curBytes > maxBytesCount {
+                maxBytesCount = curBytes
+                maxBytesRange = lineStart..<end
+            }
+            if curCols > maxColsEstimate {
+                maxColsEstimate = curCols
+                maxColsRange = lineStart..<end
+            }
+        }
+
+        let utf8 = text.utf8
+        var idx = utf8.startIndex
+        while idx < utf8.endIndex {
+            let b = utf8[idx]
+            if b == UInt8(ascii: "\n") {
+                if visibleEnd == nil && maxLines > 0 {
+                    considerVisibleLine(idx)
+                    if collectPrefix && prefixLines.count < maxLines {
+                        prefixLines.append(text[lineStart..<idx])
+                    }
+                    if totalLines == maxLines {
+                        visibleEnd = idx
+                    }
+                }
+                totalLines += 1
+                idx = utf8.index(after: idx)
+                if visibleEnd == nil {
+                    lineStart = idx
+                    curBytes = 0
+                    curCols = 0
+                }
+            } else {
+                if visibleEnd == nil && maxLines > 0 {
+                    curBytes += 1
+                    if b == UInt8(ascii: "\t") {
+                        curCols += 8
+                    } else if b < 0x80 {
+                        curCols += 1
+                    } else if b >= 0xC0 {
+                        curCols += 2
+                    }
+                }
+                idx = utf8.index(after: idx)
+            }
+        }
+        if visibleEnd == nil && maxLines > 0 {
+            considerVisibleLine(text.endIndex)
+            if collectPrefix && prefixLines.count < maxLines {
+                prefixLines.append(text[lineStart..<text.endIndex])
+            }
+        }
+        let visible = visibleEnd.map { String(text[..<$0]) } ?? text
+        let widthProbe: String
+        if maxBytesRange == maxColsRange {
+            widthProbe = String(text[maxBytesRange])
+        } else {
+            widthProbe = String(text[maxBytesRange]) + "\n" + String(text[maxColsRange])
+        }
+        return (visible, totalLines, prefixLines, widthProbe)
+    }
+
+    private func toolbar(title: String, font: Font, clean: String, textWidth: CGFloat) -> some View {
         HStack(spacing: 12) {
             Text(title).font(font).accessibilityIdentifier("\(identifier).title")
             Spacer(minLength: 8)

@@ -105,7 +105,7 @@ struct HostScriptsSheet: View {
                 }
             }.ripulThemedList()
             .refreshable { await refresh() }
-            .confirmationDialog(
+            .ripulConfirmationDialog(
                 "Delete “\(pendingDelete?.name ?? "")”?",
                 isPresented: Binding(get: { pendingDelete != nil }, set: { if !$0 { pendingDelete = nil } }),
                 titleVisibility: .visible
@@ -236,7 +236,7 @@ struct HostScriptEditorView: View {
                                 #if os(iOS)
                                 .textInputAutocapitalization(.never)
                                 #endif
-                            Picker("Type", selection: $param.type) {
+                            RipulPicker("Type", selection: $param.type) {
                                 ForEach(HostScriptParameter.types, id: \.self) { Text($0).tag($0) }
                             }
                             .labelsHidden()
@@ -326,10 +326,10 @@ struct HostScriptEditorView: View {
             }
         }
         .interactiveDismissDisabled(isDirty)
-        .confirmationDialog("Discard changes?", isPresented: $confirmDiscard, titleVisibility: .visible) {
+        .ripulConfirmationDialog("Discard changes?", isPresented: $confirmDiscard, titleVisibility: .visible) {
             Button("Discard Changes", role: .destructive) { dismiss() }
         }
-        .confirmationDialog("Delete “\(draft.name)”?", isPresented: $confirmDelete, titleVisibility: .visible) {
+        .ripulConfirmationDialog("Delete “\(draft.name)”?", isPresented: $confirmDelete, titleVisibility: .visible) {
             Button("Delete Script", role: .destructive) { Task { await delete() } }
         } message: {
             Text("This removes it from the host and its tile from the panel.")

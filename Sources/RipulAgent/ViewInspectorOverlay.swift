@@ -10,7 +10,7 @@ let ripulViewExplorerOverlayTag = 0x5249_5055   // "RIPU"
 
 /// Marketing version of the RipulAgent SDK, surfaced in the inspector's copy output as `sdk: …`
 /// so we can always tell which build is actually running on the device. Bump on every release.
-let ripulSDKVersion = "0.7.183"
+let ripulSDKVersion = "0.7.184"
 
 // MARK: - View Inspector Overlay
 //
@@ -31,6 +31,106 @@ let ripulSDKVersion = "0.7.183"
 // registered views and picks the smallest frame containing that point — like the
 // web inspector's elementsFromPoint() finding the tightest data-ui match.
 
+/// Whether `.uiKitIdentifier` puts its marker view in the tree.
+///
+/// Each marker is a `UIViewRepresentable`, and SwiftUI hosts each in three layers (a clip as
+/// wide as its container, a platform-view host and the view). On the 15 Pro Max a session row
+/// held about ten, 30 of its 40 layers (`layerCensus=row`, 17 November 2026), and there are
+/// some 1,900 in the app. With `ripul.uiKitStamps.lazy` on (`ripul://perf?uiKitStamps=lazy`,
+/// from the next launch), markers are made only while something uses them:
+///
+/// - a native tool call (inspect, query, tap, wait, type, scroll…) turns them on and waits
+///   for them to be drawn before it runs (`ready()`, from `AgentBridge.invokeNativeTool`);
+/// - the View Inspector turns them on as it opens;
+/// - any read of the registry keeps them on;
+/// - 60 s with no read takes them out again.
+///
+/// The identifier stays on the accessibility element either way.
+///
+/// On by default since 17 November 2026. On the 15 Pro Max a session row went from 40.3
+/// layers to 12.8, the open's worst main-thread step from 30-62 ms to 23-33, and opening and
+/// swiping back from a chat had about half the "Complex Layer Tree" late frames (101 against
+/// 49 in two interleaved pairs) and 27% less late time; list flicks were level. Every agent
+/// tool and the View Inspector worked from cold. `ripul://perf?uiKitStamps=on` makes markers
+/// always (from the next launch), `default` goes back to this.
+@MainActor
+@Observable
+public final class UIKitIdentifierStamps {
+    public static let shared = UIKitIdentifierStamps()
+    public nonisolated static let lazyKey = "ripul.uiKitStamps.lazy"
+    /// Read once, at launch.
+    public nonisolated static let lazy = UserDefaults.standard.object(forKey: lazyKey) as? Bool ?? true
+    /// Native tools that never read the registry, so they don't turn markers on.
+    public static let toolsThatNeverLookUp: Set<String> = [
+        "open_app_url", "perf_journal", "layer_animations", "touch", "screen_frame",
+    ]
+    /// How long markers stay with nothing reading them.
+    static let quiet: TimeInterval = 60
+    /// Markers are made now. Observed by every marker's slot, so they come and go together.
+    public private(set) var wanted = false
+    @ObservationIgnored private var lastWant: CFTimeInterval = 0
+    @ObservationIgnored private var expiry: DispatchWorkItem?
+
+    /// Called by every registry read: markers on, and kept on for another `quiet` seconds.
+    nonisolated static func want() {
+        guard lazy else { return }
+        if Thread.isMainThread {
+            MainActor.assumeIsolated { shared.keep() }
+        } else {
+            DispatchQueue.main.async { shared.keep() }
+        }
+    }
+
+    /// Markers on, and drawn, before a lookup runs: the frames that add them come first.
+    public static func ready() async {
+        guard lazy else { return }
+        let wasOn = shared.wanted
+        shared.keep()
+        guard !wasOn else { return }
+        // The slots' bodies, the platform views' creation and their first layout, which
+        // registers them: wait until the registry stops growing. A fixed 80 ms left the tab
+        // bar's ids out of a first lookup on the 15 Pro Max (17 November 2026).
+        let started = CACurrentMediaTime()
+        var last = -1
+        while CACurrentMediaTime() - started < 0.6 {
+            try? await Task.sleep(nanoseconds: 50_000_000)
+            let count = UIKitIdentifierRegistry.shared.count
+            if count > 0, count == last { break }
+            last = count
+        }
+        PerfJournal.append(String(format: "[STAMPS] on for a lookup: %d markers in %.0f ms",
+                                  last, (CACurrentMediaTime() - started) * 1000))
+    }
+
+    private func keep() {
+        lastWant = CACurrentMediaTime()
+        if !wanted { wanted = true }
+        guard expiry == nil else { return }
+        scheduleExpiry(after: Self.quiet)
+    }
+
+    private func scheduleExpiry(after delay: TimeInterval) {
+        let work = DispatchWorkItem { [weak self] in
+            MainActor.assumeIsolated {
+                guard let self else { return }
+                self.expiry = nil
+                let idle = CACurrentMediaTime() - self.lastWant
+                if idle >= Self.quiet {
+                    self.wanted = false
+                    PerfJournal.append("[STAMPS] off after \(Int(Self.quiet)) s unread")
+                } else {
+                    self.scheduleExpiry(after: Self.quiet - idle)
+                }
+            }
+        }
+        expiry = work
+        DispatchQueue.main.asyncAfter(deadline: .now() + delay, execute: work)
+    }
+
+    /// Whether a marker is made now.
+    static var makes: Bool { !lazy || shared.wanted }
+}
+
 public final class UIKitIdentifierRegistry {
     public static let shared = UIKitIdentifierRegistry()
     private let map = NSMapTable<UIView, NSString>.weakToStrongObjects()
@@ -39,8 +139,19 @@ public final class UIKitIdentifierRegistry {
         map.setObject(identifier as NSString, forKey: view)
     }
 
+    /// How many registered markers are in a window now.
+    var count: Int {
+        var live = 0
+        let enumerator = map.keyEnumerator()
+        while let view = enumerator.nextObject() as? UIView {
+            if view.window != nil { live += 1 }
+        }
+        return live
+    }
+
     public func identifier(for view: UIView) -> String? {
-        map.object(forKey: view) as String?
+        UIKitIdentifierStamps.want()
+        return map.object(forKey: view) as String?
     }
 
     /// Every live, visible stamp registered under `identifier` (case-insensitive), in the
@@ -58,6 +169,7 @@ public final class UIKitIdentifierRegistry {
     }
 
     private func views(where matches: (String) -> Bool) -> [UIView] {
+        UIKitIdentifierStamps.want()
         var found: [UIView] = []
         let enumerator = map.keyEnumerator()
         while let view = enumerator.nextObject() as? UIView {
@@ -86,15 +198,15 @@ public final class UIKitIdentifierRegistry {
     /// these index-paths lexicographically (from root to leaf) tells us which
     /// view is rendered in front — exactly like comparing layer order in a
     /// depth-first traversal.
-    func bestMatch(at windowPoint: CGPoint) -> (identifier: String, view: UIView)? {
-        matches(at: windowPoint).first
+    func bestMatch(at windowPoint: CGPoint, in targetWindow: UIWindow? = nil) -> (identifier: String, view: UIView)? {
+        matches(at: windowPoint, in: targetWindow).first
     }
 
     /// All registered stamps containing `windowPoint`, front-to-back — the same ordering
     /// `bestMatch` resolves by (frontmost, then tightest). Surfacing the full list lets the
     /// inspector show nested stamps (a row AND its title/subtitle) from a single tap, so
     /// sub-element ids are discoverable even when the finger lands on the outer stamp.
-    func matches(at windowPoint: CGPoint) -> [(identifier: String, view: UIView)] {
+    func matches(at windowPoint: CGPoint, in targetWindow: UIWindow? = nil) -> [(identifier: String, view: UIView)] {
         struct Candidate {
             let view: UIView
             let identifier: String
@@ -102,10 +214,12 @@ public final class UIKitIdentifierRegistry {
             let zPath: [Int]   // root-to-leaf subview indices
         }
 
+        UIKitIdentifierStamps.want()
         var candidates: [Candidate] = []
         let enumerator = map.keyEnumerator()
         while let view = enumerator.nextObject() as? UIView {
             guard let window = view.window, !view.isHidden else { continue }
+            if let targetWindow, window !== targetWindow { continue }
             // Never match the SDK's own chrome. The explorer stamps 19 of its
             // own views — the HUD, the fire pill — and the overlay window is
             // full-screen and aligned with the host's, so a point over any of
@@ -117,9 +231,11 @@ public final class UIKitIdentifierRegistry {
             // did.
             guard window.accessibilityIdentifier != RipulInspection.excludedOverlayWindowIdentifier,
                   !(window is RipulChromeWindow) else { continue }
-            guard !Self.isOccludedByAncestor(view) else { continue }
-            let frame = view.convert(view.bounds, to: nil)
+            let bounds = view.bounds
+            guard bounds.width > 0, bounds.height > 0 else { continue }
+            let frame = view.convert(bounds, to: nil)
             guard frame.contains(windowPoint) else { continue }
+            guard !Self.isOccludedByAncestor(view) else { continue }
             guard let id = map.object(forKey: view) as? String else { continue }
             let area = frame.width * frame.height
             let zPath = Self.zOrderPath(of: view)
@@ -232,7 +348,19 @@ public extension View {
     /// A compound control can expose separate assignments for each of its rendered parts.
     func uiKitIdentifier(_ identifier: String, declaredColours: [RipulDeclaredTokenColor]) -> some View {
         self.accessibilityIdentifier(identifier)
-            .background(UIKitIdentifierStamper(identifier: identifier, tokenColors: declaredColours))
+            .background(UIKitIdentifierStampSlot(identifier: identifier, tokenColors: declaredColours))
+    }
+}
+
+/// The marker, or nothing while `UIKitIdentifierStamps` leaves markers out.
+private struct UIKitIdentifierStampSlot: View {
+    let identifier: String
+    let tokenColors: [RipulDeclaredTokenColor]
+
+    var body: some View {
+        if UIKitIdentifierStamps.makes {
+            UIKitIdentifierStamper(identifier: identifier, tokenColors: tokenColors)
+        }
     }
 }
 
@@ -913,6 +1041,14 @@ class ViewInspectorController: UIView {
     }
 
     override func point(inside point: CGPoint, with event: UIEvent?) -> Bool { capturesTouches && super.point(inside: point, with: event) }
+
+    /// Markers on while the inspector is up, wherever it is mounted (`UIKitIdentifierStamps`):
+    /// its first pick then finds them.
+    override func didMoveToWindow() {
+        super.didMoveToWindow()
+        if window != nil { UIKitIdentifierStamps.want() }
+    }
+
     var onInspect: ((InspectedView) -> Void)?
     var onCursorMoved: ((CGPoint) -> Void)?
     var onDismiss: (() -> Void)?
@@ -1042,6 +1178,7 @@ class ViewInspectorController: UIView {
     /// reselect without moving the reticule — don't change what it reaches.
     private var lastPickPoint: CGPoint?
     private weak var lastPickWindow: UIWindow?
+    private weak var lastHitLeaf: UIView?
     private let tapMaxDuration: TimeInterval = 0.3
 
     override init(frame: CGRect) {
@@ -1079,7 +1216,7 @@ class ViewInspectorController: UIView {
         // The reticle follows the physical cursor even once the selection is
         // locked — it is where the mouse is, not what is selected. `pickAt`
         // itself is the thing that stops while pinned.
-        pickAt(cursorPos)
+        pickAt(cursorPos, isContinuousDrag: gesture.state == .changed)
     }
 
     /// One-shot pointer selection: the click that picked an element also pins
@@ -1264,7 +1401,7 @@ class ViewInspectorController: UIView {
         cursorPos.x = max(0, min(bounds.width - 1, cursorPos.x + dx))
         cursorPos.y = max(0, min(bounds.height - 1, cursorPos.y + dy))
         onCursorMoved?(cursorPos)
-        pickAt(cursorPos)
+        pickAt(cursorPos, isContinuousDrag: true)
     }
 
     override func touchesEnded(_ touches: Set<UITouch>, with event: UIEvent?) {
@@ -1546,6 +1683,7 @@ class ViewInspectorController: UIView {
         pendingPinToggle = nil
         currentTarget = nil; currentHighlightView = nil; currentTokenAnchor = nil
         currentInfo = nil; currentResolution = nil; currentActionable = nil
+        lastHitLeaf = nil
         highlightLayer.path = nil; actionableLayer.path = nil
         session?.pinned = false
         session?.invalidate()
@@ -1565,6 +1703,7 @@ class ViewInspectorController: UIView {
         hostWindow = host
         let info = InspectedView.inspect(view, resolvedIdentifier: selection.info.accessibilityId,
             registryMatchView: selection.info.tokenAnchorView)
+        lastHitLeaf = nil
         currentTarget = view; currentHighlightView = highlight; currentTokenAnchor = info.tokenAnchorView; currentInfo = info
         selectionLocalPoint = selection.localPoint
         currentResolution = ScreenActuationEngine.resolveTap(on: view, matchId: info.accessibilityId,
@@ -1629,7 +1768,7 @@ class ViewInspectorController: UIView {
         onFireOutcome?(outcome.via.map { "via " + $0 } ?? "Not tappable")
     }
 
-    private func pickAt(_ point: CGPoint) {
+    private func pickAt(_ point: CGPoint, isContinuousDrag: Bool = false) {
         guard session?.pinned != true || session?.extending == true, session?.interacting != true else { return }
         // Pick against the HOST window when the explorer runs in its own
         // overlay window (self.window is the overlay, not the host); for
@@ -1710,6 +1849,7 @@ class ViewInspectorController: UIView {
             if let webView = candidate as? WKWebView, let session {
                 currentTarget = nil; currentHighlightView = nil; currentTokenAnchor = nil
                 currentInfo = nil; currentResolution = nil; currentActionable = nil
+                lastHitLeaf = nil
                 highlightLayer.path = nil; actionableLayer.path = nil
                 session.pickWeb(webView, at: convert(point, to: webView))
                 return
@@ -1726,7 +1866,7 @@ class ViewInspectorController: UIView {
         // Spatial lookup: ALL .uiKitIdentifier() stamps at this point, tightest first —
         // the first resolves the identity, the rest are surfaced as `stamps:` so nested
         // sub-element ids are discoverable from one tap.
-        let stampMatches = UIKitIdentifierRegistry.shared.matches(at: windowPoint)
+        let stampMatches = UIKitIdentifierRegistry.shared.matches(at: windowPoint, in: window)
         let match = stampMatches.first
 
         // hitTest can resolve into a DIFFERENT branch than what is visually on
@@ -1769,7 +1909,7 @@ class ViewInspectorController: UIView {
         let resolution = ScreenActuationEngine.resolveTap(
             on: target,
             matchId: ScreenElementFinder.identifier(of: target),
-            matchText: ScreenElementFinder.contentText(of: target),
+            matchText: ScreenElementFinder.singleElementMatchText(of: target),
             at: windowPoint)
         currentResolution = resolution
         currentActionable = resolution.promisedView
@@ -1842,7 +1982,21 @@ class ViewInspectorController: UIView {
             if tryable > 0 { return "untested — \(tryable) accessibility candidate\(tryable == 1 ? "" : "s") a tap will try" }
             return "none — nothing here responds to a tap"
         }()
-        let info = InspectedView.inspect(target, depth: viewDepth(target), resolvedIdentifier: match?.identifier, hitLeaf: hitLeaf, registryStamps: stampMatches.map(\.identifier), registryMatchView: match?.view, actionableSummary: actionableSummary)
+        let stampIds = stampMatches.map(\.identifier)
+        if isContinuousDrag,
+           let prev = currentInfo,
+           prev.view === target,
+           lastHitLeaf === hitLeaf,
+           prev.registryMatchView === match?.view,
+           prev.registryStamps == stampIds,
+           prev.actionableSummary == actionableSummary,
+           prev.frame == target.frame,
+           prev.frameInWindow == target.convert(target.bounds, to: nil) {
+            currentTokenAnchor = prev.tokenAnchorView
+            return
+        }
+        let info = InspectedView.inspect(target, depth: viewDepth(target), resolvedIdentifier: match?.identifier, hitLeaf: hitLeaf, registryStamps: stampIds, registryMatchView: match?.view, actionableSummary: actionableSummary)
+        lastHitLeaf = hitLeaf
         currentTarget = target
         currentTokenAnchor = info.tokenAnchorView
         currentInfo = info
@@ -2166,8 +2320,7 @@ struct InspectorTokenSection: View {
         }
         .padding(8)
         .frame(maxWidth: .infinity, alignment: .leading)
-        .background(Color.pink.opacity(0.10))
-        .clipShape(RoundedRectangle(cornerRadius: 6))
+        .background(Color.pink.opacity(0.10), in: RoundedRectangle(cornerRadius: 6))
         .environment(\.colorScheme, .dark)
         .onReceive(NotificationCenter.default.publisher(for: .ripulThemeDidChange)) { _ in refresh += 1 }
     }
@@ -2457,8 +2610,7 @@ struct TreeNodeRow: View {
             .padding(.leading, CGFloat(node.depth) * 10)
             .frame(minHeight: 28)
             .padding(.vertical, 2)
-            .background(isSelected ? Color.pink.opacity(0.15) : .clear)
-            .clipShape(RoundedRectangle(cornerRadius: 3))
+            .background(isSelected ? Color.pink.opacity(0.15) : .clear, in: RoundedRectangle(cornerRadius: 3))
 
             if isExpanded {
                 ForEach(node.children) { child in
@@ -2649,7 +2801,7 @@ struct InspectorAuditTab: View {
                     .font(.system(size: 10, design: .monospaced))
                     .foregroundStyle(audit.anonymous == 0 ? .green : .red)
                 ScrollView {
-                    VStack(alignment: .leading, spacing: 3) {
+                    LazyVStack(alignment: .leading, spacing: 3) {
                         ForEach(audit.items) { item in row(item) }
                     }
                 }
@@ -2688,7 +2840,7 @@ struct InspectorAuditTab: View {
     }
     private func badge(_ t: String, _ bg: Color) -> some View {
         Text(t).font(.system(size: 10, weight: .semibold, design: .monospaced)).foregroundStyle(.white)
-            .padding(.horizontal, 8).padding(.vertical, 3).background(bg).clipShape(RoundedRectangle(cornerRadius: 5))
+            .padding(.horizontal, 8).padding(.vertical, 3).background(bg, in: RoundedRectangle(cornerRadius: 5))
     }
 
     private func rescan() {
@@ -2777,8 +2929,7 @@ struct InspectorMacroTab: View {
                         .foregroundStyle(.white)
                         .frame(width: 44)
                         .padding(.horizontal, 6).padding(.vertical, 3)
-                        .background(Color.white.opacity(0.12))
-                        .clipShape(RoundedRectangle(cornerRadius: 4))
+                        .background(Color.white.opacity(0.12), in: RoundedRectangle(cornerRadius: 4))
                     Text("s")
                         .font(.system(size: 10, design: .monospaced))
                         .foregroundStyle(.gray)
@@ -2813,8 +2964,7 @@ struct InspectorMacroTab: View {
                 }
                 .buttonStyle(.plain)
                 .foregroundStyle(.white)
-                .background(steps.isEmpty ? Color.gray.opacity(0.3) : Color.red.opacity(0.85))
-                .clipShape(RoundedRectangle(cornerRadius: 6))
+                .background(steps.isEmpty ? Color.gray.opacity(0.3) : Color.red.opacity(0.85), in: RoundedRectangle(cornerRadius: 6))
                 .disabled(steps.isEmpty)
                 .uiKitIdentifier("InspectorMacroTab.stopAndSaveButton")
             } else {
@@ -2834,8 +2984,7 @@ struct InspectorMacroTab: View {
                 }
                 .buttonStyle(.plain)
                 .foregroundStyle(.white)
-                .background(Color.pink.opacity(0.7))
-                .clipShape(RoundedRectangle(cornerRadius: 6))
+                .background(Color.pink.opacity(0.7), in: RoundedRectangle(cornerRadius: 6))
                 .uiKitIdentifier("InspectorMacroTab.startRecordingButton")
             }
 
@@ -2870,8 +3019,7 @@ struct InspectorMacroTab: View {
             }
         }
         .padding(6)
-        .background(Color.white.opacity(0.05))
-        .clipShape(RoundedRectangle(cornerRadius: 6))
+        .background(Color.white.opacity(0.05), in: RoundedRectangle(cornerRadius: 6))
     }
 }
 
@@ -3268,9 +3416,8 @@ struct InspectorHUD: View {
             }
         }
         .frame(width: size.width)
-        .background(.black.opacity(0.88))
-        .background(.ultraThinMaterial)
-        .clipShape(RoundedRectangle(cornerRadius: 10))
+        .background(Color.black.opacity(0.88), in: RoundedRectangle(cornerRadius: 10))
+        .background(.ultraThinMaterial, in: RoundedRectangle(cornerRadius: 10))
         .overlay(
             RoundedRectangle(cornerRadius: 10)
                 .stroke(.white.opacity(0.15), lineWidth: 1)
@@ -3643,9 +3790,9 @@ private struct HudButtonChrome: ViewModifier {
             .background(
                 active
                     ? tone.opacity(0.9)
-                    : (tone == .red ? Color.red.opacity(0.25) : Color.white.opacity(0.12))
+                    : (tone == .red ? Color.red.opacity(0.25) : Color.white.opacity(0.12)),
+                in: RoundedRectangle(cornerRadius: 4)
             )
-            .clipShape(RoundedRectangle(cornerRadius: 4))
             .overlay(
                 RoundedRectangle(cornerRadius: 4)
                     .stroke(
@@ -3785,8 +3932,7 @@ public struct ViewInspectorOverlay: View {
                         .multilineTextAlignment(.center)
                         .padding(.horizontal, 10)
                         .padding(.vertical, 5)
-                        .background(Color.black.opacity(0.8))
-                        .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
+                        .background(Color.black.opacity(0.8), in: RoundedRectangle(cornerRadius: 10, style: .continuous))
                         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
                         .padding(.top, 60)
                         .padding(.horizontal, 16)
@@ -3823,7 +3969,8 @@ public struct ViewInspectorOverlay: View {
                                         height: max(1, containerSize.height * 0.3)),
                     minSize: CGSize(width: 220, height: 180),
                     showsResizeGrip: !folded,
-                    avoidsKeyboard: true
+                    avoidsKeyboard: false,
+                    movesToWindowEdges: true
                 ) { size in
                     InspectorHUD(
                         session: session,
@@ -3932,7 +4079,7 @@ public struct ViewInspectorOverlay: View {
 
         func body(content: Content) -> some View {
             content
-                .confirmationDialog(
+                .ripulConfirmationDialog(
                     pendingRecordTap.map { "Record a step for \(MacroRecorder.describeTarget($0.view))" } ?? "",
                     isPresented: Binding(get: { pendingRecordTap != nil }, set: { if !$0 { pendingRecordTap = nil } }),
                     titleVisibility: .visible
@@ -3950,14 +4097,14 @@ public struct ViewInspectorOverlay: View {
                     }
                     Button("Cancel", role: .cancel) { pendingRecordTap = nil }
                 }
-                .alert("Text to type", isPresented: $showTypeTextAlert) {
+                .ripulAlert("Text to type", isPresented: $showTypeTextAlert) {
                     TextField("Use {{name}} for a value the agent fills in", text: $typeTextInput)
                     Button("Record") { onCommitTypeStep() }
                     Button("Cancel", role: .cancel) { pendingRecordTap = nil; typeTextInput = "" }
                 } message: {
                     Text("This is typed into the field now, and replayed exactly the same way later.")
                 }
-                .alert("Value to set", isPresented: $showSetValueAlert) {
+                .ripulAlert("Value to set", isPresented: $showSetValueAlert) {
                     TextField("09:00 · 2026-08-02 09:00 · on · {{name}}", text: $typeTextInput)
                     Button("Record") { onCommitSetValueStep() }
                     Button("Cancel", role: .cancel) { pendingRecordTap = nil; typeTextInput = "" }
@@ -3965,7 +4112,7 @@ public struct ViewInspectorOverlay: View {
                     Text("Set on the control now, and replayed the same way later. "
                         + "Dates accept ISO8601, \"yyyy-MM-dd HH:mm\" or a bare \"HH:mm\".")
                 }
-                .alert("Couldn't record that step", isPresented: Binding(get: { recordingError != nil }, set: { if !$0 { recordingError = nil } })) {
+                .ripulAlert("Couldn't record that step", isPresented: Binding(get: { recordingError != nil }, set: { if !$0 { recordingError = nil } })) {
                     // The message carries the actuation trace, which is the
                     // whole diagnosis and far too long to retype off a phone
                     // screen — every hand-copied report so far arrived with

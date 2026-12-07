@@ -15,17 +15,20 @@ public struct RipulMetadataColumnWidthKey: PreferenceKey {
 struct DockedMetadataPane<Panel: View>: ViewModifier {
     let panel: Panel
     var isPresented: Bool? = nil
+    var onWidthChange: ((CGFloat) -> Void)? = nil
     @Environment(\.horizontalSizeClass) private var sizeClass
     @State private var preferredWidth: CGFloat = 340
 
     func body(content: Content) -> some View {
         GeometryReader { geometry in
+            let shown = isPresented ?? (sizeClass == .regular)
             let maximumWidth = max(280, min(480, geometry.size.width - 560))
             let paneWidth = min(preferredWidth, maximumWidth)
+            let reportedWidth: CGFloat = shown ? paneWidth + 1 : 0
             HStack(spacing: 0) {
                 content
                     .frame(minWidth: 0, maxWidth: .infinity, maxHeight: .infinity)
-                if isPresented ?? (sizeClass == .regular) {
+                if shown {
                     Rectangle()
                         .fill(.separator)
                         .frame(width: 1)
@@ -43,8 +46,11 @@ struct DockedMetadataPane<Panel: View>: ViewModifier {
                         .frame(width: paneWidth)
                         .frame(maxHeight: .infinity, alignment: .top)
                         .background(Color.ripul(system: .secondarySystemBackground))
-                        .preference(key: RipulMetadataColumnWidthKey.self, value: paneWidth + 1)
+                        .preference(key: RipulMetadataColumnWidthKey.self, value: onWidthChange == nil ? paneWidth + 1 : 0)
                 }
+            }
+            .onChange(of: reportedWidth, initial: true) { _, width in
+                onWidthChange?(width)
             }
         }
         // The previous inspector hosting controller supplied this opaque surface.

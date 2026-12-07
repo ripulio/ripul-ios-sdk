@@ -19,7 +19,7 @@ struct PreviewDockHarness: View {
         RipulPreviewDockLayout(dock: dock) {
             PreviewDockHarnessApp(dock: dock)
                 .overlay { if #available(iOS 26.0, *) { PreviewDockIndicator(dock: dock) } }
-                .overlay { SimulatorHarnessOverlay(state: state).ignoresSafeArea(.container) }
+                .overlay { SimulatorHarnessOverlay(state: state).ignoresSafeArea() }
         }
         .onAppear {
             state.dock = dock

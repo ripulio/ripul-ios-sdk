@@ -76,7 +76,7 @@ struct CmsExtraNightsBlockView: View {
             maxOffers = String(Int(block.props.double("defaultMaxOffers") ?? 2))
         }
         .task { await load() }
-        .alert("Send \(picked.count) offer\(picked.count == 1 ? "" : "s")?", isPresented: $confirming) {
+        .ripulAlert("Send \(picked.count) offer\(picked.count == 1 ? "" : "s")?", isPresented: $confirming) {
             Button("Cancel", role: .cancel) {}
             Button("Send") { Task { await run(preview: false, picked: picked) } }
         } message: {

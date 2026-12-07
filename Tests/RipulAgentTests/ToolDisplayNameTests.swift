@@ -7,6 +7,9 @@ final class ToolDisplayNameTests: XCTestCase {
         for (name, expected) in [
             ("mcp__ripul_tools__device_evaluate", "Device evaluate"),
             ("mcp__ripul_tools_host_console_logs", "Host console logs"),
+            ("mcp_ripul_tools_host_console_logs", "Host console logs"),
+            ("functions.mcp_ripul_tools_device_evaluate", "Device evaluate"),
+            ("mcp_ripul_permissions_ask_user", "Ask user"),
             ("host_console_logs", "Host console logs"),
             ("Device EVALUATE", "Device evaluate"),
             ("Read", "Read"),

@@ -141,6 +141,21 @@ class FullBleedWebView: WKWebView {
             : scroll.contentSize.width > scroll.bounds.width + 1
     }
 
+    /// Suppresses UIKit/WebKit scroll-edge blur effects while the web view is
+    /// covered by the opaque native chat scroller, keeping the web view itself
+    /// live for bridge relays and timers.
+    var suppressScrollEdgeEffects = false {
+        didSet {
+            guard oldValue != suppressScrollEdgeEffects else { return }
+            #if !targetEnvironment(macCatalyst)
+            applyScrollEdgeEffects()
+            if !suppressScrollEdgeEffects, hasTopClearance == nil {
+                scheduleScrollEdgeUpdate()
+            }
+            #endif
+        }
+    }
+
     /// Fires on the main queue, outside any SwiftUI update, when the row the
     /// native top bar occupies moves (see `WindowTopChromeLayout`) after the
     /// first measurement. The bridge re-injects the web clearance under it.
@@ -151,9 +166,27 @@ class FullBleedWebView: WKWebView {
     private var edgeUpdateScheduled = false
     private var hasTopClearance: Bool?
 
+    private func applyScrollEdgeEffects() {
+        guard #available(iOS 26.0, *) else { return }
+        let hideTop = suppressScrollEdgeEffects || !(hasTopClearance ?? true)
+        if scrollView.topEdgeEffect.isHidden != hideTop {
+            scrollView.topEdgeEffect.isHidden = hideTop
+        }
+        if scrollView.bottomEdgeEffect.isHidden != suppressScrollEdgeEffects {
+            scrollView.bottomEdgeEffect.isHidden = suppressScrollEdgeEffects
+        }
+        if scrollView.leftEdgeEffect.isHidden != suppressScrollEdgeEffects {
+            scrollView.leftEdgeEffect.isHidden = suppressScrollEdgeEffects
+        }
+        if scrollView.rightEdgeEffect.isHidden != suppressScrollEdgeEffects {
+            scrollView.rightEdgeEffect.isHidden = suppressScrollEdgeEffects
+        }
+    }
+
     override func didMoveToWindow() {
         super.didMoveToWindow()
         hasTopClearance = nil
+        applyScrollEdgeEffects()
         scheduleScrollEdgeUpdate()
     }
 
@@ -164,6 +197,7 @@ class FullBleedWebView: WKWebView {
 
     override func layoutSubviews() {
         super.layoutSubviews()
+        applyScrollEdgeEffects()
         scheduleScrollEdgeUpdate()
     }
 
@@ -182,12 +216,13 @@ class FullBleedWebView: WKWebView {
             }
             self.lastTopClearance = clearance
             let hasClearance = window.safeAreaInsets.top > 0
-            guard hasClearance != self.hasTopClearance else { return }
-            self.hasTopClearance = hasClearance
-            // UIKit/WebKit own the blur, including CSS overflow content. Only
-            // suppress the status-region effect when there is no top clearance;
-            // individual floating controls retain their own glass.
-            self.scrollView.topEdgeEffect.isHidden = !hasClearance
+            if hasClearance != self.hasTopClearance {
+                self.hasTopClearance = hasClearance
+            }
+            // UIKit/WebKit own the blur, including CSS overflow content. Suppress
+            // the edge effect when there is no top clearance or while covered by
+            // the native chat scroller.
+            self.applyScrollEdgeEffects()
         }
     }
     #endif

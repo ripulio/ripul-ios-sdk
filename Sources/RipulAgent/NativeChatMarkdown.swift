@@ -1,5 +1,10 @@
 import SwiftUI
 import MarkdownUI
+#if canImport(UIKit)
+import UIKit
+#elseif canImport(AppKit)
+import AppKit
+#endif
 
 /// Parse the whole document together: reference links and code inside a list or
 /// quote depend on surrounding blocks. Cache the parsed tree, not fragments.
@@ -11,14 +16,26 @@ enum NativeChatMarkdownDocument {
 
     nonisolated(unsafe) private static let cache: NSCache<NSString, Box> = {
         let cache = NSCache<NSString, Box>()
-        cache.countLimit = 128
-        cache.totalCostLimit = 8 * 1024 * 1024
+        cache.countLimit = 1024
+        cache.totalCostLimit = 24 * 1024 * 1024
         return cache
     }()
 
     static func parse(_ source: String, contextMentions: Bool = false) -> MarkdownContent {
         let key = "\(contextMentions)\u{0}\(source)" as NSString
-        if let hit = cache.object(forKey: key) { return hit.content }
+        if let hit = cache.object(forKey: key) {
+            MainThreadSampler.count("markdown.parse.hit")
+            return hit.content
+        }
+        #if DEBUG
+        // How long a row's text takes to parse when it is not cached, under `timed:` in
+        // [PERFMIN]: a fling through a long chat measured single rows at 10-24 ms on an
+        // iPhone 15 Pro Max (11 November 2026).
+        let started = DebugProbes.off ? nil : CFAbsoluteTimeGetCurrent()
+        defer {
+            if let started { MainThreadSampler.record("markdown.parse", ms: (CFAbsoluteTimeGetCurrent() - started) * 1000) }
+        }
+        #endif
         let display = displaySource(source, contextMentions: contextMentions)
         let content = MarkdownContent(NativeMarkdownMath.prepare(display))
         // Account approximately for the source key and the parsed text/tree.
@@ -249,14 +266,21 @@ enum NativeChatMarkdownBlocks {
         }
         return .paragraph
     }
-}
-
-private extension View {
-    /// A top-level block's margins, from the one table the block cut spaces by.
-    func markdownMargin(_ kind: NativeChatMarkdownBlocks.Kind) -> some View {
-        let margins = NativeChatMarkdownBlocks.margins(kind)
-        return markdownMargin(top: margins.top, bottom: margins.bottom)
+    private static func margin(_ kind: Kind) -> BlockMargin {
+        let value = margins(kind)
+        return BlockMargin(top: value.top, bottom: value.bottom)
     }
+
+    static let blockMargins = MarkdownBlockMargins(
+        heading: margin(.heading),
+        paragraph: margin(.paragraph),
+        blockquote: margin(.quote),
+        codeBlock: margin(.code),
+        list: margin(.list),
+        listItem: BlockMargin(top: 2, bottom: 2),
+        table: margin(.table),
+        thematicBreak: margin(.rule)
+    )
 }
 
 @available(iOS 16.0, macOS 14.0, *)
@@ -266,14 +290,30 @@ struct NativeChatMarkdownBody: View, Equatable {
     private let document: MarkdownContent?
     private let blocks: [NativeChatMarkdownBlocks.Block]
     private let themeVersion: Int
+    /// Whether the text can be selected; nil follows Native Chat Performance > Select
+    /// text in messages (`NativeChatMarkdownBench` sets it, to time both).
+    private let selectable: Bool?
+    /// Paragraphs and headings drawn off SwiftUI's text (`textDrawnOffMain`), block by block.
+    private let drawsText: Bool
     @ScaledMetric(relativeTo: .body) private var mathFontSize: CGFloat = 14.5
 
     /// - Parameter streamsByBlock: lay out a block at a time (`-perfOn mdBlocks`),
     ///   for text that grows while it streams.
-    init(content: String, contextMentions: Bool = false, streamsByBlock: Bool = false) {
+    init(
+        content: String,
+        contextMentions: Bool = false,
+        streamsByBlock: Bool = false,
+        selectable: Bool? = nil
+    ) {
         self.content = content
         self.contextMentions = contextMentions
-        if streamsByBlock && PerfSwitch.isOn("mdBlocks") {
+        self.selectable = selectable
+        #if canImport(UIKit)
+        self.drawsText = NativeChatPerformance.isEnabled(.textDrawnOffMain)
+        #else
+        self.drawsText = false
+        #endif
+        if drawsText || (streamsByBlock && PerfSwitch.isOn("mdBlocks")) {
             self.document = nil
             self.blocks = NativeChatMarkdownBlocks.split(content)
         } else {
@@ -286,18 +326,26 @@ struct NativeChatMarkdownBody: View, Equatable {
     static func == (lhs: Self, rhs: Self) -> Bool {
         lhs.content == rhs.content && lhs.contextMentions == rhs.contextMentions
             && lhs.themeVersion == rhs.themeVersion
+            && lhs.selectable == rhs.selectable
+            && lhs.drawsText == rhs.drawsText
             && (lhs.document == nil) == (rhs.document == nil)
     }
 
     var body: some View {
-        rendered
+        let content = rendered
             .markdownTheme(NativeChatMarkdownTheme.theme)
+            .markdownBlockMargins(NativeChatMarkdownBlocks.blockMargins)
             // The web chat uses marked's breaks:true. Keep authored newlines.
             .markdownSoftBreakMode(.lineBreak)
             .markdownImageProvider(NativeChatMarkdownTheme.mathImageProvider(fontSize: mathFontSize))
             .markdownInlineImageFlow()
             .frame(maxWidth: .infinity, alignment: .leading)
-            .textSelection(.enabled)
+        // Settings > Debug > Native Chat Performance > Select text in messages.
+        if selectable ?? NativeChatPerformance.isEnabled(.textSelection) {
+            content.textSelection(.enabled)
+        } else {
+            content
+        }
     }
 
     @ViewBuilder private var rendered: some View {
@@ -305,17 +353,87 @@ struct NativeChatMarkdownBody: View, Equatable {
             Markdown(document)
         } else {
             VStack(alignment: .leading, spacing: 0) {
-                ForEach(blocks) { block in
-                    NativeChatMarkdownBlockView(source: block.source, contextMentions: contextMentions,
-                                                themeVersion: themeVersion)
-                        .equatable()
-                        // Code blocks and tables key their state by position
-                        // in their own document, which starts again in each block.
-                        .nativeChatRowStateScope("block:\(block.id)")
-                        .padding(.top, block.spacingAbove)
+                if drawsText {
+                    ForEach(drawnRuns) { run in
+                        runView(run)
+                            .padding(.top, run.spacingAbove)
+                    }
+                } else {
+                    ForEach(blocks) { block in
+                        markdownBlock(block)
+                            .padding(.top, block.spacingAbove)
+                    }
                 }
             }
         }
+    }
+}
+
+@available(iOS 16.0, macOS 14.0, *)
+extension NativeChatMarkdownBody {
+    /// Neighbouring blocks drawn alike (`textDrawnOffMain`): drawn ones as one view, the others as
+    /// one MarkdownUI document again, spaced inside as MarkdownUI spaces a whole message. Its id is
+    /// its first block's, which stays as text is appended.
+    struct DrawnRun: Identifiable {
+        let id: Int
+        let drawn: Bool
+        let blocks: [NativeChatMarkdownBlocks.Block]
+        var spacingAbove: CGFloat { blocks.first?.spacingAbove ?? 0 }
+    }
+
+    fileprivate var drawnRuns: [DrawnRun] {
+        var runs: [DrawnRun] = []
+        for block in blocks {
+            #if canImport(UIKit)
+            let drawn = NativeChatDrawnText.paragraphs(block.source, contextMentions: contextMentions) != nil
+            #else
+            let drawn = false
+            #endif
+            if let last = runs.last, last.drawn == drawn {
+                runs[runs.count - 1] = DrawnRun(id: last.id, drawn: drawn, blocks: last.blocks + [block])
+            } else {
+                runs.append(DrawnRun(id: block.id, drawn: drawn, blocks: [block]))
+            }
+        }
+        return runs
+    }
+
+    @ViewBuilder fileprivate func runView(_ run: DrawnRun) -> some View {
+        #if canImport(UIKit)
+        let _ = MainThreadSampler.count(run.drawn ? "drawnText.run.drawn" : "drawnText.run.markdown")
+        if run.drawn {
+            NativeChatDrawnTextBlock(
+                parts: run.blocks.map { NativeChatDrawnText.Part(source: $0.source, spacingAbove: $0.spacingAbove) },
+                contextMentions: contextMentions, themeVersion: themeVersion)
+        } else {
+            markdownRun(run)
+        }
+        #else
+        markdownRun(run)
+        #endif
+    }
+
+    /// The run's blocks as one document: the split keeps every block's text whole, so joined they
+    /// read as the message read there.
+    private func markdownRun(_ run: DrawnRun) -> some View {
+        // Each block's source carries the message's reference definitions after its text; the
+        // run takes them once.
+        let definitions = run.blocks.lazy.compactMap { block in
+            block.source == block.text ? nil : String(block.source.dropFirst(block.text.count + 2))
+        }.first
+        let source = run.blocks.map(\.text).joined(separator: "\n\n") + (definitions.map { "\n\n" + $0 } ?? "")
+        return NativeChatMarkdownBlockView(source: source, contextMentions: contextMentions, themeVersion: themeVersion)
+            .equatable()
+            .nativeChatRowStateScope("block:\(run.id)")
+    }
+
+    fileprivate func markdownBlock(_ block: NativeChatMarkdownBlocks.Block) -> some View {
+        NativeChatMarkdownBlockView(source: block.source, contextMentions: contextMentions,
+                                    themeVersion: themeVersion)
+            .equatable()
+            // Code blocks and tables key their state by position
+            // in their own document, which starts again in each block.
+            .nativeChatRowStateScope("block:\(block.id)")
     }
 }
 
@@ -349,20 +467,28 @@ private struct NativeChatMarkdownBlockView: View, Equatable {
 @available(iOS 16.0, macOS 14.0, *)
 enum NativeChatMarkdownTheme {
     private static let lock = NSLock()
-    nonisolated(unsafe) private static var cachedTheme: (version: Int, theme: Theme)?
+    nonisolated(unsafe) private static var cachedThemes: (version: Int, themes: [Bool: Theme])?
     nonisolated(unsafe) private static var cachedMathProviders: [CGFloat: (version: Int, provider: NativeMarkdownMathImageProvider)] = [:]
 
     static var theme: Theme {
+        theme(fastCellStyle: true)
+    }
+
+    static func theme(fastCellStyle: Bool) -> Theme {
         let version = RipulTheme.version
         lock.lock()
-        if let hit = cachedTheme, hit.version == version {
+        if let hit = cachedThemes, hit.version == version, let cached = hit.themes[fastCellStyle] {
             lock.unlock()
-            return hit.theme
+            return cached
         }
         lock.unlock()
-        let built = buildTheme()
+        let built = buildTheme(fastCellStyle: fastCellStyle)
         lock.lock()
-        cachedTheme = (version, built)
+        if cachedThemes?.version == version {
+            cachedThemes?.themes[fastCellStyle] = built
+        } else {
+            cachedThemes = (version, [fastCellStyle: built])
+        }
         lock.unlock()
         return built
     }
@@ -383,7 +509,7 @@ enum NativeChatMarkdownTheme {
         return built
     }
 
-    private static func buildTheme() -> Theme {
+    private static func buildTheme(fastCellStyle: Bool) -> Theme {
         Theme.basic
             .text {
                 FontSize(14.5)
@@ -399,132 +525,378 @@ enum NativeChatMarkdownTheme {
                 FontSize(.em(0.88))
                 BackgroundColor(Color.ripul(.text).opacity(0.08))
             }
-            .heading1 { heading($0) }
-            .heading2 { heading($0) }
-            .heading3 { heading($0) }
-            .heading4 { heading($0) }
-            .heading5 { heading($0) }
-            .heading6 { heading($0) }
-            .paragraph { configuration in
-                configuration.label
-                    .fixedSize(horizontal: false, vertical: true)
-                    .relativeLineSpacing(.em(0.2))
-                    .markdownMargin(.paragraph)
-            }
-            .list { configuration in
-                configuration.label.markdownMargin(.list)
-            }
-            .listItem { configuration in
-                configuration.label.markdownMargin(top: 2, bottom: 2)
-            }
-            .blockquote { configuration in
-                configuration.label
-                    .markdownTextStyle { ForegroundColor(.ripul(.textSecondary)) }
-                    .padding(.leading, 14)
-                    .overlay(alignment: .leading) {
-                        RoundedRectangle(cornerRadius: 1.5)
-                            .fill(Color.ripul(.separator))
-                            .frame(width: 3)
-                    }
-                    .markdownMargin(.quote)
-            }
-            .codeBlock { configuration in
-                NativeMarkdownFencedBlock(source: configuration.content, language: configuration.language)
-                .nativeChatRowStateScope("code:" + configuration.blockPath.map(String.init).joined(separator: "."))
-                .markdownMargin(.code)
-            }
-            .table { configuration in
-                NativeChatMarkdownTable(configuration: configuration)
-            }
-            .tableCell { configuration in
-                NativeChatMarkdownTableCell(configuration: configuration)
-            }
-            .thematicBreak {
-                Rectangle()
+            .headings(fontWeight: .semibold, fontSize: .em(1.1), lineSpacing: .em(0.15))
+            .paragraph(lineSpacing: .em(0.2))
+            .blockquote { blockquoteBase($0) }
+            .codeBlock { codeBlockBase($0) }
+            .table { makeTable($0, fastCellStyle: fastCellStyle) }
+            .tableCell { NativeChatMarkdownTableCell(configuration: $0) }
+            .thematicBreak { thematicBreakBase() }
+    }
+
+    static func makeTable(_ configuration: BlockConfiguration, fastCellStyle: Bool) -> some View {
+        NativeChatMarkdownTable(configuration: configuration, fastCellStyle: fastCellStyle)
+    }
+
+    private static func blockquoteBase(_ configuration: BlockConfiguration) -> some View {
+        configuration.label
+            .markdownTextStyle { ForegroundColor(.ripul(.textSecondary)) }
+            .padding(.leading, 14)
+            .overlay(alignment: .leading) {
+                RoundedRectangle(cornerRadius: 1.5)
                     .fill(Color.ripul(.separator))
-                    .frame(height: 1)
-                    .markdownMargin(.rule)
+                    .frame(width: 3)
             }
     }
 
-    private static func heading(_ configuration: BlockConfiguration) -> some View {
-        configuration.label
-            .markdownTextStyle {
-                FontWeight(.semibold)
-                FontSize(.em(1.1))
-            }
-            .relativeLineSpacing(.em(0.15))
-            .markdownMargin(.heading)
+    private static func codeBlockBase(_ configuration: CodeBlockConfiguration) -> some View {
+        NativeMarkdownFencedBlock(source: configuration.content, language: configuration.language)
+            .nativeChatRowStateScope("code:" + configuration.blockPath.map(String.init).joined(separator: "."))
     }
+
+    private static func thematicBreakBase() -> some View {
+        Rectangle()
+            .fill(Color.ripul(.separator))
+            .frame(height: 1)
+    }
+}
+
+private final class NativeTableViewportState {
+    var availableWidth: CGFloat = 0
+    var placedWidth: CGFloat = 0
+    var contentWidth: CGFloat = 0
+    var measuredAtAvailableWidth: CGFloat?
+    /// Width at which the last unconstrained-height (`proposal.height == nil`) sizing query measured the table.
+    /// `Layout` parents that pass a concrete `height` during `subview.place` can trigger a late `ScrollView`
+    /// measurement at `placedWidth` without updating the parent's already-chosen row height.
+    var sizedAtAvailableWidth: CGFloat?
+    var scheduledResizeWidth: CGFloat?
+    var lastUnsettledMeasuredWidth: CGFloat?
 }
 
 @available(iOS 16.0, macOS 14.0, *)
 private struct NativeChatMarkdownTable: View {
     let configuration: BlockConfiguration
+    let fastCellStyle: Bool
     @Environment(\.markdownBlockPath) private var blockPath
     @NativeRowState("table.width") private var widthMode = NativeChatTableWidth.balanced
-    @State private var availableWidth: CGFloat = 0
-    @State private var contentWidth: CGFloat = 0
+    @State private var viewport = NativeTableViewportState()
+    @State private var resizeRevision = 0
     @ScaledMetric(relativeTo: .body) private var columnScale = 1.0
+
+    private static let directCellStyle = MarkdownTableCellStyle(
+        headerFontWeight: .semibold,
+        lineSpacing: .em(0.2),
+        padding: EdgeInsets(top: 7, leading: 10, bottom: 7, trailing: 10)
+    )
 
     private var tableKey: String { blockPath.map(String.init).joined(separator: ".") }
 
     var body: some View {
         let mode = _widthMode.value(subscope: tableKey)
-        ScrollView(.horizontal) {
-            configuration.label
-                .markdownTableLayout(.adaptive(
-                    availableWidth: availableWidth * mode.viewportMultiplier,
-                    minimumColumnWidth: mode.minimumColumnWidth * columnScale,
-                    maximumColumnWidth: mode.maximumColumnWidth * columnScale,
-                    overflow: .minimum
-                ))
-                .markdownTableBorderStyle(.init(color: .ripul(.separator)))
-                .markdownTableBackgroundStyle(.alternatingRows(
-                    Color.clear, Color.ripul(.text).opacity(0.035),
-                    header: Color.ripul(.text).opacity(0.06)
-                ))
-                .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { contentWidth = $0 }
-        }
-        .overlay(alignment: .topTrailing) {
-            Menu {
-                Picker("Table width", selection: _widthMode.binding(subscope: tableKey)) {
-                    ForEach(NativeChatTableWidth.allCases, id: \.self) { mode in
-                        Text(mode.title).tag(mode)
-                    }
+        let _ = resizeRevision
+        NativeTableViewportLayout(
+            viewport: viewport,
+            onViewportResize: { DispatchQueue.main.async { resizeRevision &+= 1 } }
+        ) {
+            ScrollView(.horizontal) {
+                configuration.label
+                    .markdownTableLayout(.adaptive(
+                        availableWidth: {
+                            let width = viewport.placedWidth > 0 ? viewport.placedWidth : viewport.availableWidth
+                            viewport.measuredAtAvailableWidth = width
+                            if let scheduled = viewport.scheduledResizeWidth, abs(scheduled - width) <= 0.5 {
+                                viewport.scheduledResizeWidth = nil
+                            }
+                            return width * mode.viewportMultiplier
+                        },
+                        minimumColumnWidth: mode.minimumColumnWidth * columnScale,
+                        maximumColumnWidth: mode.maximumColumnWidth * columnScale,
+                        overflow: .minimum,
+                        onMeasureWidth: { viewport.contentWidth = $0 }
+                    ))
+                    .markdownTableCellStyle(fastCellStyle ? Self.directCellStyle : nil)
+                    .markdownTableBorderStyle(.init(color: .ripul(.separator)))
+                    .markdownTableBackgroundStyle(.alternatingRows(
+                        Color.clear, Color.ripul(.text).opacity(0.035),
+                        header: Color.ripul(.text).opacity(0.06)
+                    ))
+            }
+            NativeTableWidthControl(
+                tableKey: tableKey,
+                mode: mode,
+                onSelect: { selected in
+                    _widthMode.setValue(selected, subscope: tableKey)
                 }
-                .pickerStyle(.inline)
-            } label: {
-                Image(systemName: "arrow.left.and.right")
-                    .font(.ripulIcon(size: 11, weight: .medium))
-                    .foregroundStyle(.ripul(.textSecondary))
-                    .frame(width: 28, height: 18)
-                    .background(Color.ripul(.surface), in: Capsule())
-                    .overlay(Capsule().strokeBorder(Color.ripul(.separator), lineWidth: 1))
-                    // A compact mark with a larger touch target.
-                    .frame(width: 44, height: 44, alignment: .top)
-                    .contentShape(Rectangle())
-            }
-            .menuStyle(.borderlessButton)
-            .buttonStyle(.plain)
-            .menuIndicator(.hidden)
-            .fixedSize()
-            .accessibilityLabel("Table width")
-            .accessibilityValue(mode.title)
-            .accessibilityIdentifier("NativeChat.table.width.\(tableKey)")
-            .help("Table width: \(mode.title)")
-            // Straddle the border within the existing table margin; short
-            // tables end before the viewport's trailing edge.
-            .offset(x: -max(0, availableWidth - contentWidth), y: -8)
+            )
         }
-        .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { width in
-            if width.isFinite, width > 0, abs(width - availableWidth) > 0.5 {
-                availableWidth = width
-            }
-        }
-        .markdownMargin(.table)
     }
 }
+
+@available(iOS 16.0, macOS 14.0, *)
+private struct NativeTableViewportLayout: Layout {
+    let viewport: NativeTableViewportState
+    let onViewportResize: () -> Void
+
+    func explicitAlignment(
+        of guide: HorizontalAlignment,
+        in bounds: CGRect,
+        proposal: ProposedViewSize,
+        subviews: Subviews,
+        cache: inout Void
+    ) -> CGFloat? {
+        nil
+    }
+
+    func explicitAlignment(
+        of guide: VerticalAlignment,
+        in bounds: CGRect,
+        proposal: ProposedViewSize,
+        subviews: Subviews,
+        cache: inout Void
+    ) -> CGFloat? {
+        nil
+    }
+
+    func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout Void) -> CGSize {
+        guard let scroll = subviews.first else { return .zero }
+        if viewport.placedWidth <= 0, let width = proposal.width, width.isFinite, width > 0 {
+            viewport.availableWidth = width
+        }
+        let size = scroll.sizeThatFits(proposal)
+        if proposal.height == nil {
+            viewport.sizedAtAvailableWidth = viewport.measuredAtAvailableWidth
+        }
+        return size
+    }
+
+    func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout Void) {
+        guard let scroll = subviews.first else { return }
+        let sizedWidth = viewport.sizedAtAvailableWidth ?? viewport.measuredAtAvailableWidth
+        if bounds.width.isFinite, bounds.width > 0 {
+            viewport.placedWidth = bounds.width
+            viewport.availableWidth = bounds.width
+        }
+        scroll.place(
+            at: bounds.origin,
+            anchor: .topLeading,
+            proposal: ProposedViewSize(width: bounds.width, height: bounds.height)
+        )
+        if bounds.width.isFinite, bounds.width > 0, let measuredWidth = sizedWidth {
+            if abs(measuredWidth - bounds.width) <= 0.5 {
+                viewport.lastUnsettledMeasuredWidth = nil
+            } else if viewport.lastUnsettledMeasuredWidth.map({ abs($0 - bounds.width) > 0.5 }) ?? true,
+                      viewport.scheduledResizeWidth.map({ abs($0 - bounds.width) > 0.5 }) ?? true {
+                viewport.lastUnsettledMeasuredWidth = measuredWidth
+                viewport.scheduledResizeWidth = bounds.width
+                onViewportResize()
+            }
+        }
+        if subviews.count > 1 {
+            let contentWidth = viewport.contentWidth > 0 ? viewport.contentWidth : bounds.width
+            let trailingX = bounds.maxX - max(0, bounds.width - contentWidth)
+            subviews[1].place(
+                at: CGPoint(x: trailingX, y: bounds.minY - 8),
+                anchor: .topTrailing,
+                proposal: ProposedViewSize(width: 44, height: 44)
+            )
+        }
+    }
+}
+
+@available(iOS 16.0, macOS 14.0, *)
+private struct NativeTableWidthControl: View {
+    let tableKey: String
+    let mode: NativeChatTableWidth
+    let onSelect: (NativeChatTableWidth) -> Void
+
+    var body: some View {
+        ZStack(alignment: .top) {
+            Image(systemName: "arrow.left.and.right")
+                .font(.ripulIcon(size: 11, weight: .medium))
+                .foregroundStyle(.ripul(.textSecondary))
+                .frame(width: 28, height: 18)
+                .background(Color.ripul(.surface), in: Capsule())
+                .overlay(Capsule().strokeBorder(Color.ripul(.separator), lineWidth: 1))
+                .allowsHitTesting(false)
+                .accessibilityHidden(true)
+            NativeTableWidthMenuTrigger(
+                tableKey: tableKey,
+                mode: mode,
+                onSelect: onSelect
+            )
+        }
+        .frame(width: 44, height: 44, alignment: .top)
+    }
+}
+
+#if canImport(UIKit)
+@available(iOS 16.0, *)
+private struct NativeTableWidthMenuTrigger: UIViewRepresentable {
+    let tableKey: String
+    let mode: NativeChatTableWidth
+    let onSelect: (NativeChatTableWidth) -> Void
+
+    final class Coordinator {
+        var mode: NativeChatTableWidth
+        var onSelect: (NativeChatTableWidth) -> Void
+
+        init(mode: NativeChatTableWidth, onSelect: @escaping (NativeChatTableWidth) -> Void) {
+            self.mode = mode
+            self.onSelect = onSelect
+        }
+    }
+
+    func makeCoordinator() -> Coordinator {
+        Coordinator(mode: mode, onSelect: onSelect)
+    }
+
+    func makeUIView(context: Context) -> UIButton {
+        let coordinator = context.coordinator
+        let button = UIButton(type: .custom)
+        button.showsMenuAsPrimaryAction = true
+        button.menu = UIMenu(title: "Table width", children: [
+            UIDeferredMenuElement.uncached { [weak coordinator] completion in
+                guard let coordinator else {
+                    completion([])
+                    return
+                }
+                let current = coordinator.mode
+                let actions = NativeChatTableWidth.allCases.map { option in
+                    UIAction(
+                        title: option.title,
+                        state: option == current ? .on : .off
+                    ) { _ in
+                        coordinator.onSelect(option)
+                    }
+                }
+                completion(actions)
+            }
+        ])
+        applyAccessibility(to: button)
+        return button
+    }
+
+    func updateUIView(_ button: UIButton, context: Context) {
+        context.coordinator.mode = mode
+        context.coordinator.onSelect = onSelect
+        applyAccessibility(to: button)
+    }
+
+    func sizeThatFits(_ proposal: ProposedViewSize, uiView: UIButton, context: Context) -> CGSize? {
+        CGSize(width: 44, height: 44)
+    }
+
+    private func applyAccessibility(to button: UIButton) {
+        button.accessibilityLabel = "Table width"
+        button.accessibilityValue = mode.title
+        button.accessibilityIdentifier = "NativeChat.table.width.\(tableKey)"
+    }
+}
+#elseif canImport(AppKit)
+@available(macOS 14.0, *)
+private struct NativeTableWidthMenuTrigger: NSViewRepresentable {
+    let tableKey: String
+    let mode: NativeChatTableWidth
+    let onSelect: (NativeChatTableWidth) -> Void
+
+    func makeNSView(context: Context) -> LazyTableWidthNSButton {
+        let button = LazyTableWidthNSButton(frame: NSRect(x: 0, y: 0, width: 44, height: 44))
+        button.configure(tableKey: tableKey, mode: mode, onSelect: onSelect)
+        return button
+    }
+
+    func updateNSView(_ button: LazyTableWidthNSButton, context: Context) {
+        button.configure(tableKey: tableKey, mode: mode, onSelect: onSelect)
+    }
+
+    func sizeThatFits(_ proposal: ProposedViewSize, nsView: LazyTableWidthNSButton, context: Context) -> CGSize? {
+        CGSize(width: 44, height: 44)
+    }
+}
+
+@available(macOS 14.0, *)
+private final class LazyTableWidthNSButton: NSButton {
+    private var currentMode: NativeChatTableWidth = .balanced
+    private var onSelect: ((NativeChatTableWidth) -> Void)?
+
+    override init(frame frameRect: NSRect) {
+        super.init(frame: frameRect)
+        isBordered = false
+        isTransparent = true
+        title = ""
+        imagePosition = .noImage
+    }
+
+    @available(*, unavailable)
+    required init?(coder: NSCoder) {
+        fatalError("init(coder:) has not been implemented")
+    }
+
+    func configure(
+        tableKey: String,
+        mode: NativeChatTableWidth,
+        onSelect: @escaping (NativeChatTableWidth) -> Void
+    ) {
+        self.currentMode = mode
+        self.onSelect = onSelect
+        setAccessibilityLabel("Table width")
+        setAccessibilityValue(mode.title)
+        setAccessibilityIdentifier("NativeChat.table.width.\(tableKey)")
+        toolTip = "Table width: \(mode.title)"
+        if let menu {
+            syncStates(in: menu)
+        }
+    }
+
+    override func mouseDown(with event: NSEvent) {
+        openMenu()
+    }
+
+    override func performClick(_ sender: Any?) {
+        openMenu()
+    }
+
+    private func openMenu() {
+        let built = buildMenu()
+        self.menu = built
+        built.popUp(positioning: nil, at: NSPoint(x: 0, y: bounds.height), in: self)
+    }
+
+    private func buildMenu() -> NSMenu {
+        let menu = NSMenu(title: "Table width")
+        for option in NativeChatTableWidth.allCases {
+            let item = NSMenuItem(
+                title: option.title,
+                action: #selector(selectOption(_:)),
+                keyEquivalent: ""
+            )
+            item.target = self
+            item.representedObject = option.rawValue
+            item.state = option == currentMode ? .on : .off
+            menu.addItem(item)
+        }
+        return menu
+    }
+
+    private func syncStates(in menu: NSMenu) {
+        for item in menu.items {
+            if let raw = item.representedObject as? String,
+               let option = NativeChatTableWidth(rawValue: raw) {
+                item.state = option == currentMode ? .on : .off
+            }
+        }
+    }
+
+    @objc private func selectOption(_ sender: NSMenuItem) {
+        guard let raw = sender.representedObject as? String,
+              let option = NativeChatTableWidth(rawValue: raw) else { return }
+        currentMode = option
+        if let menu { syncStates(in: menu) }
+        onSelect?(option)
+    }
+}
+#endif
 
 /// Width budgets for a table; never change the enclosing message's width.
 enum NativeChatTableWidth: String, CaseIterable {

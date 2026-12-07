@@ -22,7 +22,7 @@ struct NativeChatSpeech: Equatable {
     init?(_ call: ToolCallDetail) {
         let name = call.toolName
             .replacingOccurrences(of: "^functions[._]+", with: "", options: .regularExpression)
-            .replacingOccurrences(of: "^mcp__ripul_tools_+", with: "", options: .regularExpression)
+            .replacingOccurrences(of: "^mcp_+ripul_tools_+", with: "", options: .regularExpression)
         guard name == "device_speak" || name == "host_speak" else { return nil }
         let args = call.renderArguments?.objectValue ?? ToolValue.parse(call.arguments).objectValue
         guard let words = args?.string("text")?.trimmingCharacters(in: .whitespacesAndNewlines),

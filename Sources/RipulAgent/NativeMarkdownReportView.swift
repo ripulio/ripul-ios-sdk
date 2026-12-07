@@ -245,7 +245,7 @@ private struct ReportExportMenu: View {
     let report: NativeMarkdownReport
     var identifier = "NativeMarkdown.report.export"
     var body: some View {
-        Menu {
+        RipulMenu {
             ShareLink(item: NativeReportDocumentExport(report: report), preview: SharePreview(report.title)) { Text(report.download) }
             ShareLink(item: NativeReportCSVExport(report: report), preview: SharePreview(report.title)) { Text("Spreadsheet (CSV)") }
         } label: { Label("Export", systemImage: "square.and.arrow.up") }

@@ -7,6 +7,59 @@ import UIKit
 import AppKit
 #endif
 
+/// The load-more banner's state (`NativeChatView.loadMore`).
+@MainActor
+final class NativeChatLoadMoreState: ObservableObject {
+    @Published var isLoading = false
+    @Published var truncatedCount: Int
+    init(truncatedCount: Int) { self.truncatedCount = truncatedCount }
+}
+
+/// The owned list's load-more banner, drawn from its own state, so a page of older rows
+/// redraws this and nothing else. The same banner the old scroller draws inline.
+struct NativeChatLoadMoreBanner: View {
+    @ObservedObject var state: NativeChatLoadMoreState
+    let onTap: () -> Void
+
+    var body: some View {
+        Button(action: onTap) {
+            HStack(spacing: 8) {
+                if state.isLoading {
+                    RenderServerSpinner(size: 16)
+                }
+                Text(state.isLoading ? "Loading earlier messages…" : "Load \(state.truncatedCount) more messages")
+                    .font(.ripul(.footnote, weight: .medium))
+                    .foregroundStyle(.ripul(.textSecondary))
+            }
+            .frame(maxWidth: .infinity)
+            .padding(.vertical, 8)
+            .padding(.horizontal, 12)
+            .background(
+                RoundedRectangle(cornerRadius: 8, style: .continuous)
+                    .fill(Color.ripul(.text).opacity(0.05))
+            )
+        }
+        .buttonStyle(.plain)
+        .disabled(state.isLoading)
+        .accessibilityIdentifier("NativeChatView.loadMore")
+    }
+}
+
+#if os(iOS)
+/// The owned list's rows, by reference (`NativeChatView.ownedRows`), and a count of
+/// their changes: the list keeps the newest rows it was given, whichever way they came.
+@MainActor
+private final class NativeChatOwnedRows {
+    private(set) var rows: [NativeChatRow]
+    private(set) var generation: UInt64 = 0
+    init(rows: [NativeChatRow]) { self.rows = rows }
+    func set(_ new: [NativeChatRow]) {
+        rows = new
+        generation &+= 1
+    }
+}
+#endif
+
 private struct NativeChatFileReferenceGroup: Identifiable {
     let id = UUID()
     let references: [NativeChatFileReference]
@@ -36,16 +89,37 @@ public struct NativeChatView: View {
     private let bottomInset: CGFloat
     private let foldedBottomInset: CGFloat?
     private let fold: ComposerFoldState?
+    /// True for the primary chat viewport; false for secondary scoped views such as a
+    /// question discussion thread so they never clobber the main chat's scroll button,
+    /// web scroll sync, reply target, or tab-rail gutters.
+    private let syncsMainChat: Bool
+    /// Optional replacement empty state shown when the store is ready with no rows.
+    private let emptyStateView: AnyView?
 
     @State private var activeToolbarMessageId: String? = nil
     @State private var highlightedMessageId: String? = nil
-    @State private var zoomedImage: NativeChatImageAttachment? = nil
+    @State private var zoomedGallery: NativeChatImageGallery? = nil
     @State private var fileReferences: NativeChatFileReferenceGroup?
     @State private var pendingFileReference: (href: String, chatId: String)?
     @State private var pendingLoadMoreAnchorId: String? = nil
-    @State private var isLoadingMore: Bool = false
+    /// The load-more banner's own state: loading, and how many older messages are left.
+    /// Held, not observed: the banner observes it, so a page of older rows being asked for
+    /// and landing redraws the banner, not this whole view (two redraws, 44 ms, as the
+    /// request went out, and part of a 161 ms freeze as the page landed, on an iPhone 17
+    /// Pro Max, 11 November 2026). This body hears only whether the banner is there.
+    @State private var loadMore: NativeChatLoadMoreState
+    @State private var bannerShown: Bool
+    /// Bumped as the banner changes while the old scroller draws it in this body.
+    @State private var bannerRevision = 0
+    private var isLoadingMore: Bool {
+        get { loadMore.isLoading }
+        nonmutating set { setBanner(isLoading: newValue, count: loadMore.truncatedCount) }
+    }
     @State private var displayedRows: [NativeChatRow]
-    @State private var displayedTruncatedCount: Int
+    private var displayedTruncatedCount: Int {
+        get { loadMore.truncatedCount }
+        nonmutating set { setBanner(isLoading: loadMore.isLoading, count: newValue) }
+    }
     @State private var rowActions = NativeChatRowActions()
     /// Made once for the view's life, with its coordinator: `StateObject` runs
     /// its closure only the first time. A coordinator made in `init` was made,
@@ -58,7 +132,11 @@ public struct NativeChatView: View {
     /// rows are held and drawn when it is shown. A chat left open behind Home
     /// drew each streamed message as it came, 58-102 ms frames under a finger
     /// scrolling Home on Peter's Duo (5 November 2026; docs/main-thread.md, rule 5).
-    @Environment(\.screenIsShown) private var screenIsShown
+    /// Read through `ScreenShownTracker` (`screenShownLeaves`): nothing the body draws depends
+    /// on it, only its handlers, so a tab switch need not re-run the chat.
+    @State private var shownBox = ScreenShownBox()
+    @State private var shownRenders = 0
+    private var screenIsShown: Bool { shownBox.shown }
     /// How thinking is shown, the page's setting. Handed to each row rather
     /// than read from the environment, so the rows' `.equatable()` gate sees it.
     @State private var thinkingMode: ThinkingDisplayMode
@@ -80,33 +158,51 @@ public struct NativeChatView: View {
     /// Until when new rows wait for the composer's clearance to finish dropping.
     @State private var ownedHoldUntil: CFTimeInterval = 0
     @State private var ownedFlushScheduled = false
+    /// The rows the owned list shows, held, not observed: a streamed update reaches the
+    /// list through `NativeChatListHandle.setRows` and runs no body on the way. As
+    /// `displayedRows` (state) each update ran this body twice, 20-55 ms on an iPhone 17
+    /// Pro Max while an agent streamed (11 November 2026). Only whether there are rows
+    /// at all is state (`ownedRowsEmpty`), for the empty and loading overlays.
+    @State private var ownedRows: NativeChatOwnedRows
+    @State private var ownedRowsEmpty: Bool
     #endif
 
     public init(store: NativeChatMessageStore, bridge: AgentBridge? = nil, topInset: CGFloat = 0, bottomInset: CGFloat = 0) {
         self.init(store: store, bridge: bridge, topInset: topInset, bottomInset: bottomInset,
-                  foldedBottomInset: nil, fold: nil)
+                  foldedBottomInset: nil, fold: nil, syncsMainChat: true, emptyStateView: nil)
     }
 
     init(store: NativeChatMessageStore, bridge: AgentBridge?, topInset: CGFloat, bottomInset: CGFloat,
-         foldedBottomInset: CGFloat?, fold: ComposerFoldState?) {
+         foldedBottomInset: CGFloat?, fold: ComposerFoldState?,
+         syncsMainChat: Bool = true, emptyStateView: AnyView? = nil) {
         self.store = store
         self.bridge = bridge
         self.topInset = topInset
         self.bottomInset = bottomInset
         self.foldedBottomInset = foldedBottomInset
         self.fold = fold
+        self.syncsMainChat = syncsMainChat
+        self.emptyStateView = emptyStateView
+        let initialRows = NativeChatPresentationFilter.visibleRows(store.rows, presentation: store.presentation)
         self._thinkingMode = State(initialValue: bridge?.navigationStore.thinkingDisplayMode ?? .open)
-        self._displayedRows = State(initialValue: store.rows)
-        self._displayedTruncatedCount = State(initialValue: store.truncatedCount)
-        self._windowBand = StateObject(wrappedValue: NativeChatWindowBand(rows: store.rows))
+        self._displayedRows = State(initialValue: initialRows)
+        self._loadMore = State(initialValue: NativeChatLoadMoreState(truncatedCount: store.truncatedCount))
+        self._bannerShown = State(initialValue: store.truncatedCount > 0)
+        self._windowBand = StateObject(wrappedValue: NativeChatWindowBand(rows: initialRows))
         #if os(iOS)
         self._usesOwnedList = State(initialValue: Self.ownedListSetting)
         self._ownedChatId = State(initialValue: store.currentChatId)
+        self._ownedRows = State(initialValue: NativeChatOwnedRows(rows: initialRows))
+        self._ownedRowsEmpty = State(initialValue: initialRows.isEmpty)
+        #if !targetEnvironment(macCatalyst)
+        self._ownedRailEdges = State(initialValue: syncsMainChat ? SystemTabRail.initialChatRailEdges(in: bridge?.hostingWindow) : [])
+        #endif
         #endif
     }
 
     public var body: some View {
         let _ = ChatSlideProbe.markBody("NativeChatView") { Self._printChanges() }
+        let _ = shownRenders
         scroller
             .environment(\.openURL, OpenURLAction { url in
                 if let reference = NativeChatContextMentions.reference(in: url), let bridge {
@@ -116,6 +212,10 @@ public struct NativeChatView: View {
                         "chatId": store.currentChatId ?? "",
                         "ref": reference,
                     ])
+                    return .handled
+                }
+                if let chatLink = RipulChatLink.parse(url) {
+                    NotificationCenter.default.post(name: .ripulOpenAppURL, object: chatLink.openChatURL)
                     return .handled
                 }
                 if bridge != nil, let references = NativeChatFileReferences.references(in: url) {
@@ -129,6 +229,10 @@ public struct NativeChatView: View {
                     return .handled
                 }
                 if RipulSecureConnection.open(url) { return .handled }
+                if url.scheme == "ripul", url.host == "claude-account" {
+                    NotificationCenter.default.post(name: .ripulOpenAppURL, object: url)
+                    return .handled
+                }
                 if let scheme = url.scheme?.lowercased(), ["http", "https", "mailto", "tel"].contains(scheme) {
                     #if os(iOS)
                     UIApplication.shared.open(url)
@@ -138,11 +242,15 @@ public struct NativeChatView: View {
                     return .handled
                     #endif
                 }
+                if let bridge, let linkOpenDelegate = bridge.linkOpenDelegate {
+                    linkOpenDelegate.agentBridge(bridge, didRequestOpenLink: url)
+                    return .handled
+                }
                 return .systemAction
             })
-            .ripulSheet(item: $zoomedImage) { attachment in
-                NativeChatImageZoomSheet(attachment: attachment) {
-                    zoomedImage = nil
+            .ripulSheet(item: $zoomedGallery) { gallery in
+                NativeChatImageZoomSheet(gallery: gallery) {
+                    zoomedGallery = nil
                 }
             }
             .ripulSheet(item: $fileReferences, onDismiss: {
@@ -177,7 +285,7 @@ public struct NativeChatView: View {
         .overlay(alignment: .top) {
             // Retry is an empty-load state. A stale failure from a background
             // refresh must never cover a conversation that is already readable.
-            if !displayedRows.isEmpty, store.loadingState.phase == .loading {
+            if !rowsEmpty, store.loadingState.phase == .loading {
                 loadingState
                     .padding(12)
                     .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 12))
@@ -204,9 +312,12 @@ public struct NativeChatView: View {
         .onChange(of: store.rows) { _, newRows in
             handleStoreRowsChanged(newRows)
         }
+        .onChange(of: store.presentation) { _, _ in
+            handlePresentationChanged()
+        }
         // Shown again: the rows held while it was not, once a slide that
         // brings it in has landed, so the catch-up is not drawn mid-slide.
-        .onChange(of: screenIsShown) { _, shown in
+        .screenShownTracker(shownBox, policy: .never, renders: $shownRenders) { shown in
             guard shown else { return }
             ChatSlideProbe.afterSlide("nativeChat.catchUp") { flushHeldRows() }
         }
@@ -250,6 +361,14 @@ public struct NativeChatView: View {
         return foldedBottomInset
     }
 
+    /// Whether the list on screen has no rows.
+    private var rowsEmpty: Bool {
+        #if os(iOS)
+        if usesOwnedList { return ownedRowsEmpty }
+        #endif
+        return displayedRows.isEmpty
+    }
+
     /// The owned list is on (iPhone and Catalyst, unless switched off).
     private var ownsList: Bool {
         #if os(iOS)
@@ -274,15 +393,15 @@ public struct NativeChatView: View {
     private func scrollView(proxy: ScrollViewProxy) -> some View {
         rowActions.configure(
             onToggleToolbar: { id in toggleToolbar(for: id) },
-            onReply: { msg in startReply(to: msg) },
+            onReply: syncsMainChat ? { msg in startReply(to: msg) } : nil,
             onScrollToMessage: { targetId in scrollToMessage(id: targetId, highlight: true, proxy: proxy) },
             onNavigateUserMessage: { id, dir in navigateUserMessage(from: id, direction: dir, proxy: proxy) },
-            onZoomImage: { img in zoomedImage = img }
+            onZoomImage: { images, index in zoomedGallery = NativeChatImageGallery(attachments: images, initialIndex: index) }
         )
         return ScrollView {
             scrollContent
         }
-        .modifier(NativeChatScrollActivity(model: bridge?.scrollButton))
+        .modifier(NativeChatScrollActivity(model: syncsMainChat ? bridge?.scrollButton : nil))
         #if os(iOS) && !targetEnvironment(macCatalyst)
         // A turn of the phone: only the rows near the screen are laid out inside it
         // (`beginSizeTransition`). Not on the Mac, where a drag passes every width.
@@ -322,42 +441,51 @@ public struct NativeChatView: View {
     private var ownedList: some View {
         rowActions.configure(
             onToggleToolbar: { id in toggleToolbar(for: id) },
-            onReply: { msg in startReply(to: msg) },
+            onReply: syncsMainChat ? { msg in startReply(to: msg) } : nil,
             onScrollToMessage: { targetId in showOwnedMessage(id: targetId, highlight: true) },
             onNavigateUserMessage: { id, dir in navigateOwnedUserMessage(from: id, direction: dir) },
-            onZoomImage: { img in zoomedImage = img }
+            onZoomImage: { images, index in zoomedGallery = NativeChatImageGallery(attachments: images, initialIndex: index) }
         )
         return OwnedListClearance(content: ownedListContent, handle: listHandle,
                                   foldedBottomInset: foldedBottomInset, fold: fold,
                                   onFold: { holdOwnedRowsWhileClearanceDrops(seconds: 0.4) })
             .reportRailEdges { edges in
+                guard syncsMainChat else { return }
                 if ownedRailEdges != edges { ownedRailEdges = edges }
             }
             .overlay(alignment: .top) {
-                if displayedRows.isEmpty {
-                    Group {
-                        if store.loadingState.phase == .ready {
-                            emptyState
-                        } else {
-                            loadingState
-                                .frame(maxWidth: .infinity)
-                                .padding(.top, 60)
-                        }
+                if ownedRowsEmpty {
+                    if store.loadingState.phase != .ready || !store.presentation.welcomeReady {
+                        loadingState
+                            .frame(maxWidth: .infinity)
+                            .padding(.top, 60 + NativeChatListScroller.edgePadding + (topInset > 0 ? topInset + NativeChatListScroller.rowSpacing : 0))
+                            .padding(.horizontal, RailGutters.standard)
+                    } else if emptyStateView == nil && store.presentation.showsWelcomeScreen {
+                        NativeChatWelcomeView(
+                            presentation: store.presentation,
+                            topInset: topInset,
+                            bottomInset: bottomInset,
+                            onSelectPrompt: handleWelcomePromptSelection
+                        )
+                        .frame(maxWidth: .infinity, maxHeight: .infinity)
+                    } else {
+                        emptyState
+                            .padding(.top, NativeChatListScroller.edgePadding + (topInset > 0 ? topInset + NativeChatListScroller.rowSpacing : 0))
+                            .padding(.horizontal, RailGutters.standard)
                     }
-                    .padding(.top, NativeChatListScroller.edgePadding + (topInset > 0 ? topInset + NativeChatListScroller.rowSpacing : 0))
-                    .padding(.horizontal, RailGutters.standard)
                 }
             }
             .onAppear { handleOwnedAppear() }
+            // Each change to the rows, as it is made: the store announces only what
+            // this body draws (`announcesRowChanges`), so the rows come this way.
+            .onReceive(store.rowsDidChange) { _ in
+                handleStoreRowsChanged(store.rows)
+            }
             .onChange(of: store.currentChatId) { oldID, _ in
                 handleOwnedChatChanged(previousChatID: oldID)
             }
             .onReceive(store.scrollCommands) { command in
                 handleOwnedScrollCommand(command)
-            }
-            // A turn later: the first value arrives as SwiftUI subscribes, mid-update.
-            .onReceive(listHandle.$isFollowing.removeDuplicates().receive(on: DispatchQueue.main)) { following in
-                updatePinnedToBottom(following)
             }
             .onReceive(NotificationCenter.default.publisher(for: UIResponder.keyboardWillHideNotification)) { _ in
                 holdOwnedRowsWhileClearanceDrops(seconds: 0.45)
@@ -389,14 +517,16 @@ public struct NativeChatView: View {
     private var ownedListContent: NativeChatListScroller.Content {
         var content = NativeChatListScroller.Content()
         content.chatId = ownedChatId
-        content.rows = displayedRows
+        content.rows = ownedRows.rows
+        content.rowsGeneration = ownedRows.generation
         var states: [String: Int] = [:]
         if let id = activeToolbarMessageId { states[id, default: 0] |= 1 }
         if let id = highlightedMessageId { states[id, default: 0] |= 2 }
         content.rowStates = states
-        if displayedTruncatedCount > 0 || isLoadingMore {
-            content.header = AnyView(loadMoreBanner)
-            content.headerKey = "\(displayedTruncatedCount)|\(isLoadingMore)"
+        if bannerShown {
+            // Redraws itself from `loadMore`; one key, so the list hosts it once.
+            content.header = AnyView(NativeChatLoadMoreBanner(state: loadMore, onTap: { requestLoadMore() }))
+            content.headerKey = "banner"
         }
         content.topInset = topInset
         content.bottomInset = bottomInset
@@ -404,6 +534,7 @@ public struct NativeChatView: View {
         content.trailingGutter = ownedRailEdges.contains(.trailing) ? 0 : RailGutters.standard
         content.textMetrics = Self.windowMetrics(windowTextSize, thinkingMode)
         let store = store, bridge = bridge, actions = rowActions, thinking = thinkingMode
+        let presentation = store.presentation
         let toolbar = activeToolbarMessageId, highlighted = highlightedMessageId
         content.makeRow = { row in
             AnyView(NativeChatRowContainerView(
@@ -411,6 +542,7 @@ public struct NativeChatView: View {
                 isToolbarOpen: toolbar == row.id,
                 isHighlighted: highlighted == row.id,
                 thinkingMode: thinking,
+                presentation: presentation,
                 store: store,
                 bridge: bridge,
                 actions: actions
@@ -421,6 +553,13 @@ public struct NativeChatView: View {
     }
 
     private func handleOwnedAppear() {
+        #if !targetEnvironment(macCatalyst)
+        if syncsMainChat, ownedRailEdges.isEmpty {
+            let initialEdges = SystemTabRail.initialChatRailEdges(in: listHandle.scroller?.window ?? bridge?.hostingWindow)
+            if !initialEdges.isEmpty { ownedRailEdges = initialEdges }
+        }
+        #endif
+        store.announcesRowChanges = false
         // The web chat can change the setting (its panels' close button folds
         // them all) while this view is away; catch up whenever it is shown.
         if let bridge { Task { await bridge.syncShowThinking() } }
@@ -428,9 +567,38 @@ public struct NativeChatView: View {
         listHandle.onUserScroll = {
             if activeToolbarMessageId != nil { activeToolbarMessageId = nil }
         }
-        listHandle.onRest = { syncOwnedPositionToWeb() }
-        listHandle.onScrollActivityChanged = { [weak model = bridge?.scrollButton] moving in
-            if model?.isScrolling != moving { model?.isScrolling = moving }
+        listHandle.onRest = {
+            syncOwnedPositionToWeb()
+            store.releaseHeldOlderPages()
+        }
+        // A page of older messages that arrives while the reader scrolls, with rows still
+        // above them, waits for the rest or for the reader to come near the top.
+        listHandle.olderRowsAreHeld = { [weak store] in store?.hasHeldOlderPages ?? false }
+        listHandle.onOlderRowsNeeded = { [weak store] in store?.releaseHeldOlderPages() }
+        store.holdsOlderPages = { [weak listHandle] in listHandle?.holdsOlderRows ?? false }
+        if syncsMainChat {
+            listHandle.onFollowingChanged = { [weak bridge, weak store, weak listHandle] following in
+                let empty = store?.rows.isEmpty ?? true
+                let shouldShow = !following && !empty
+                let reason = empty ? "rowsEmpty" : (listHandle?.latestFollowingReason ?? "layout")
+                bridge?.scrollButton.set(
+                    show: shouldShow,
+                    unreadCount: shouldShow ? nil : 0,
+                    reason: reason,
+                    context: listHandle?.debugDiagnosticSummary
+                )
+            }
+            listHandle.onScrollActivityChanged = { [weak model = bridge?.scrollButton, weak listHandle] moving in
+                model?.set(
+                    isScrolling: moving,
+                    reason: listHandle?.latestScrollActivityReason ?? "activity",
+                    context: listHandle?.debugDiagnosticSummary
+                )
+            }
+            bridge?.scrollButton.debugDiagnosticContext = { [weak listHandle] in
+                listHandle?.debugDiagnosticSummary ?? ""
+            }
+            listHandle.syncScrollActivity(reason: "appear")
         }
         listHandle.onTrace = { [weak bridge] line in bridge?.handleConsoleLog(line) }
         let handle = listHandle, store = store, bridge = bridge
@@ -441,12 +609,16 @@ public struct NativeChatView: View {
         if displayedTruncatedCount != store.truncatedCount {
             displayedTruncatedCount = store.truncatedCount
         }
+        let alreadyPositioned = listHandle.hasPositioned(chatId: store.currentChatId)
         publishOwnedRows(store.rows)
         if let pending = store.pendingScrollRestoration {
             store.pendingScrollRestoration = nil
             restoreOwned(pending)
-        } else {
-            listHandle.enter()
+        } else if !alreadyPositioned {
+            listHandle.enter(reason: "appear")
+        }
+        if syncsMainChat {
+            syncOwnedScrollButton(reason: "appear")
         }
     }
 
@@ -455,7 +627,7 @@ public struct NativeChatView: View {
         isLoadingMore = false
         // Initial identity hydration can retain the very same mounted messages.
         // A genuine switch (including an unrelated first backfill) starts fresh.
-        let previousIDs = Set(displayedRows.map(\.id))
+        let previousIDs = Set(ownedRows.rows.map(\.id))
         let isHydration = previousChatID == nil && store.rows.contains { previousIDs.contains($0.id) }
         if !isHydration { rowActions.rowStateRegistry.clear() }
         displayedTruncatedCount = store.truncatedCount
@@ -470,29 +642,64 @@ public struct NativeChatView: View {
     /// Rows as they come: the list keeps what is on screen still through any change,
     /// so nothing is held for a coast, a jump or a restoration. Only a send's clearance
     /// drop holds them, for the sent message's glide.
-    private func publishOwnedRows(_ rows: [NativeChatRow]) {
+    private func publishOwnedRows(_ rawRows: [NativeChatRow], forceRefresh: Bool = false) {
+        let rows = NativeChatPresentationFilter.visibleRows(rawRows, presentation: store.presentation)
         let chatId = store.currentChatId
         let sameChat = chatId == ownedChatId
-        if sameChat, !displayedRows.isEmpty, CACurrentMediaTime() < ownedHoldUntil {
+        if sameChat, !forceRefresh, !ownedRows.rows.isEmpty, CACurrentMediaTime() < ownedHoldUntil {
             publishOwnedRowsAfterClearanceDrop()
             return
         }
         if !sameChat { ownedChatId = chatId }
-        guard displayedRows != rows else { return }
-        // The person's own message at the tail: the chat follows again.
-        if sameChat, let last = rows.last, last.id != displayedRows.last?.id,
-           case .user(let message) = last, message.isOwnMessage {
-            listHandle.scrollToBottom(animated: true)
+        // The rows that changed since the list last took rows, from the store (nil: any
+        // may have, compare them all). The list compares only these with what it holds.
+        let changed = forceRefresh ? nil : store.consumeDirtyRowIds()
+        if sameChat, !forceRefresh {
+            if let changed {
+                guard !changed.isEmpty || rows.count != ownedRows.rows.count else { return }
+            } else {
+                guard ownedRows.rows != rows else { return }
+            }
         }
-        displayedRows = rows
+        // The person's own newly appended message at the tail: the chat follows again,
+        // unless the reader is actively scrolling away or the tail merely reverted to an earlier row.
+        if sameChat, let last = rows.last, last.id != ownedRows.rows.last?.id,
+           case .user(let message) = last,
+           message.isOwnMessage, message.senderAgent == nil, message.senderNotice == nil,
+           !ownedRows.rows.contains(where: { $0.id == last.id }),
+           !listHandle.isReaderScrollingNow {
+            listHandle.scrollToBottom(animated: true, reason: "ownMessage")
+        }
+        ownedRows.set(rows)
+        let emptinessChanged = ownedRowsEmpty != rows.isEmpty
+        if emptinessChanged { ownedRowsEmpty = rows.isEmpty }
+        #if !targetEnvironment(macCatalyst)
+        if syncsMainChat, ownedRailEdges.isEmpty {
+            let initialEdges = SystemTabRail.initialChatRailEdges(in: listHandle.scroller?.window ?? bridge?.hostingWindow)
+            if !initialEdges.isEmpty {
+                ownedRailEdges = initialEdges
+                listHandle.scroller?.update(ownedListContent)
+            }
+        }
+        #endif
+        listHandle.setRows(rows, chatId: chatId, generation: ownedRows.generation,
+                           changedRowIDs: sameChat ? changed : nil)
+        if syncsMainChat, (emptinessChanged || !sameChat) {
+            let reason = emptinessChanged ? (rows.isEmpty ? "rowsEmpty" : "rowsFilled") : "chatChanged"
+            syncOwnedScrollButton(reason: reason)
+        }
+    }
+
+    private func syncOwnedScrollButton(following: Bool? = nil, reason: String = "sync") {
+        updatePinnedToBottom(following ?? listHandle.isFollowingNow, reason: reason)
     }
 
     private func handleOwnedScrollCommand(_ command: NativeChatScrollCommand) {
         switch command {
         case .enter:
-            listHandle.enter()
+            listHandle.enter(reason: "command.enter")
         case .bottom(let animated):
-            listHandle.scrollToBottom(animated: animated)
+            listHandle.scrollToBottom(animated: animated, reason: "command.bottom")
         case .userMessage(let direction):
             let userIds = ownedUserMessageIds()
             guard let target = direction == "down" ? userIds.last : userIds.first else { return }
@@ -510,15 +717,17 @@ public struct NativeChatView: View {
         store.lastScrollSnapshot = position
         guard !position.following, let webRowId = position.webRowId,
               let rowID = store.resolveNativeRowId(forWebRowId: webRowId) else {
-            listHandle.enter()
+            listHandle.enter(reason: "restore.following")
             return
         }
         listHandle.hold(rowID: rowID, screenOffset: position.offset, chatId: position.chatId)
     }
 
     private func showOwnedMessage(id: String, highlight: Bool) {
-        listHandle.show(rowID: id, chatId: store.currentChatId)
-        if highlight { highlightMessage(id: id) }
+        // A split message (`splitTallMessages`) is shown from its first part.
+        let rowID = store.rows.contains(where: { $0.id == id }) ? id : NativeChatMessageParts.firstPartId(of: id)
+        listHandle.show(rowID: rowID, chatId: store.currentChatId)
+        if highlight { highlightMessage(id: rowID) }
     }
 
     private func navigateOwnedUserMessage(from currentId: String, direction: String) {
@@ -530,7 +739,7 @@ public struct NativeChatView: View {
 
     private func ownedUserMessageIds() -> [String] {
         store.rows.compactMap { row -> String? in
-            if case .user(let message) = row { return message.id }
+            if case .user(let message) = row, message.part?.isFirst ?? true { return message.id }
             return nil
         }
     }
@@ -550,6 +759,7 @@ public struct NativeChatView: View {
     }
 
     private func syncOwnedPositionToWeb() {
+        guard syncsMainChat else { return }
         guard let snapshot = Self.ownedSnapshot(store: store, bridge: bridge, handle: listHandle) else { return }
         store.lastScrollSnapshot = snapshot
         bridge?.send(NativeChatScrollCoordinator.syncPayload(snapshot))
@@ -559,12 +769,24 @@ public struct NativeChatView: View {
     private func handleDisappear() {
         #if os(iOS)
         if usesOwnedList {
+            // Row changes stay unannounced. This view is the store's only observer, and
+            // out of sight it is often still alive (its tab under Home, the bubble): turned
+            // back on here, every streamed patch re-evaluated it whole for a chat no one
+            // could see, 13-18 ms each, the commonest late frame of Home's flings on Peter's
+            // Duo (12 November 2026). Its rows come from `rowsDidChange` and wait while it
+            // is not shown; shown again, it takes them (`handleOwnedAppear`).
+            listHandle.resetScrollActivity(reason: "disappear")
+            if syncsMainChat, bridge?.scrollButton.isScrolling == true {
+                bridge?.scrollButton.set(isScrolling: false, reason: "disappear",
+                                         context: listHandle.debugDiagnosticSummary)
+            }
             syncOwnedPositionToWeb()
             return
         }
         #endif
+        store.announcesRowChanges = true
         scrollCoordinator.stopFollowAnimation()
-        if let snap = scrollCoordinator.captureSnapshot() {
+        if syncsMainChat, let snap = scrollCoordinator.captureSnapshot() {
             store.lastScrollSnapshot = snap
             scrollCoordinator.sendSyncToWeb(snap)
         }
@@ -580,11 +802,43 @@ public struct NativeChatView: View {
         if !isHydration { rowActions.rowStateRegistry.clear() }
         scrollCoordinator.resetForChatSwitch()
         displayedTruncatedCount = store.truncatedCount
-        displayedRows = store.rows
+        displayedRows = NativeChatPresentationFilter.visibleRows(store.rows, presentation: store.presentation)
         // The window takes the new chat's rows before it plans its end, so the
         // last chat's tail is never the band the new chat opens on.
         scrollCoordinator.updateWindowRows(displayedRows)
         consumePendingRestorationOrScrollBottom(proxy: proxy)
+    }
+
+    private func handlePresentationChanged() {
+        #if os(iOS)
+        if usesOwnedList {
+            listHandle.scroller?.update(ownedListContent)
+            publishOwnedRows(store.rows, forceRefresh: true)
+            return
+        }
+        #endif
+        let filtered = NativeChatPresentationFilter.visibleRows(store.rows, presentation: store.presentation)
+        if displayedRows != filtered {
+            displayedRows = filtered
+            scrollCoordinator.updateWindowRows(filtered)
+        }
+    }
+
+    private func handleWelcomePromptSelection(_ prompt: NativeChatWelcomePrompt) {
+        guard let bridge else { return }
+        var payload: [String: Any] = [
+            "type": "agent-framework:nativeChat:action",
+            "op": "chooseWelcomePrompt",
+            "chatId": store.currentChatId ?? bridge.currentSourceChatId ?? "",
+            "title": prompt.title,
+            "example": prompt.example,
+            "immediateSubmit": prompt.immediateSubmit,
+            "openImagePicker": prompt.openImagePicker,
+        ]
+        if let eventName = prompt.eventName {
+            payload["eventName"] = eventName
+        }
+        bridge.send(payload)
     }
 
     private func handleTruncatedCountChanged(_ newCount: Int) {
@@ -623,7 +877,7 @@ public struct NativeChatView: View {
         scrollCoordinator.requestFollow()
     }
 
-    private func handleStoreRowsChanged(_ newRows: [NativeChatRow]) {
+    private func handleStoreRowsChanged(_ rawRows: [NativeChatRow]) {
         if isLoadingMore {
             isLoadingMore = false
         }
@@ -636,10 +890,11 @@ public struct NativeChatView: View {
         if usesOwnedList {
             // Nothing is held: the list keeps what is on screen still through any change.
             if displayedTruncatedCount != store.truncatedCount { displayedTruncatedCount = store.truncatedCount }
-            publishOwnedRows(newRows)
+            publishOwnedRows(rawRows)
             return
         }
         #endif
+        let newRows = NativeChatPresentationFilter.visibleRows(rawRows, presentation: store.presentation)
         if scrollCoordinator.shouldHoldRowPublication {
             store.invalidateDirtyRowTracking()
             scrollCoordinator.scheduleFlushHeldRowsAtRest()
@@ -671,16 +926,24 @@ public struct NativeChatView: View {
             if topInset > 0 {
                 Color.clear.frame(height: topInset)
             }
+            let _ = bannerRevision
             if displayedTruncatedCount > 0 || isLoadingMore {
                 loadMoreBanner
             }
             if displayedRows.isEmpty {
-                if store.loadingState.phase == .ready {
-                    emptyState
-                } else {
+                if store.loadingState.phase != .ready || !store.presentation.welcomeReady {
                     loadingState
                         .frame(maxWidth: .infinity)
                         .padding(.top, 60)
+                } else if emptyStateView == nil && store.presentation.showsWelcomeScreen {
+                    NativeChatWelcomeView(
+                        presentation: store.presentation,
+                        topInset: 0,
+                        bottomInset: bottomInset,
+                        onSelectPrompt: handleWelcomePromptSelection
+                    )
+                } else {
+                    emptyState
                 }
             } else {
                 if windowBand.snapshot.enabled {
@@ -735,6 +998,7 @@ public struct NativeChatView: View {
     }
 
     private func handleAppear(proxy: ScrollViewProxy) {
+        store.announcesRowChanges = true
         scrollCoordinator.bindRowStateRegistry(rowActions.rowStateRegistry)
         scrollCoordinator.configureWindow(rows: displayedRows, publication: windowBand)
         scrollCoordinator.windowTextMetrics = Self.windowMetrics(windowTextSize, thinkingMode)
@@ -744,7 +1008,7 @@ public struct NativeChatView: View {
         if let bridge { Task { await bridge.syncShowThinking() } }
         scrollCoordinator.configure(
             store: store,
-            bridge: bridge,
+            bridge: syncsMainChat ? bridge : nil,
             topInset: topInset,
             onPinnedChange: { pinned in updatePinnedToBottom(pinned) },
             onNearTopLoadMore: { force in requestLoadMore(force: force) },
@@ -753,7 +1017,7 @@ public struct NativeChatView: View {
                 publishStoreRows()
                 // A jump that follows needs the held rows in the window now,
                 // not at SwiftUI's next update.
-                scrollCoordinator.updateWindowRows(store.rows)
+                scrollCoordinator.updateWindowRows(visibleRows)
             }
         )
         let coordinator = scrollCoordinator
@@ -763,8 +1027,8 @@ public struct NativeChatView: View {
         if displayedTruncatedCount != store.truncatedCount {
             displayedTruncatedCount = store.truncatedCount
         }
-        if displayedRows != store.rows {
-            displayedRows = store.rows
+        if displayedRows != visibleRows {
+            displayedRows = visibleRows
         }
         if !displayedRows.isEmpty {
             consumePendingRestorationOrScrollBottom(proxy: proxy)
@@ -810,12 +1074,14 @@ public struct NativeChatView: View {
 
     private func chatRows(_ rows: [NativeChatRow]) -> some View {
         let markerOnly = scrollCoordinator.useMarkerFrames
+        let presentation = store.presentation
         return ForEach(rows) { row in
             NativeChatRowContainerView(
                 row: row,
                 isToolbarOpen: activeToolbarMessageId == row.id,
                 isHighlighted: highlightedMessageId == row.id,
                 thinkingMode: thinkingMode,
+                presentation: presentation,
                 store: store,
                 bridge: bridge,
                 actions: rowActions
@@ -841,12 +1107,11 @@ public struct NativeChatView: View {
     }
 
     private func toggleToolbar(for messageId: String) {
-        withAnimation(.easeInOut(duration: 0.15)) {
-            if activeToolbarMessageId == messageId {
-                activeToolbarMessageId = nil
-            } else {
-                activeToolbarMessageId = messageId
-            }
+        // The edit menu's springs (`NativeEdgeMetrics`). The pills carry their own
+        // too, for rows hosted where this transaction does not reach.
+        let closing = activeToolbarMessageId == messageId
+        withAnimation(closing ? NativeEdgeMetrics.dismissSpring : NativeEdgeMetrics.revealSpring) {
+            activeToolbarMessageId = closing ? nil : messageId
         }
     }
 
@@ -958,19 +1223,21 @@ public struct NativeChatView: View {
         }
     }
 
-    private func updatePinnedToBottom(_ pinned: Bool) {
-        if pinned {
-            if bridge?.scrollButton.show != false {
-                bridge?.scrollButton.show = false
-            }
-            if bridge?.scrollButton.unreadCount != 0 {
-                bridge?.scrollButton.unreadCount = 0
-            }
-        } else if !store.rows.isEmpty {
-            if bridge?.scrollButton.show != true {
-                bridge?.scrollButton.show = true
-            }
-        }
+    private func updatePinnedToBottom(_ pinned: Bool, reason: String = "sync") {
+        guard syncsMainChat else { return }
+        let shouldShow = !pinned && !store.rows.isEmpty
+        let effectiveReason = store.rows.isEmpty ? "rowsEmpty" : reason
+        #if os(iOS)
+        let context = usesOwnedList ? listHandle.debugDiagnosticSummary : nil
+        #else
+        let context: String? = nil
+        #endif
+        bridge?.scrollButton.set(
+            show: shouldShow,
+            unreadCount: shouldShow ? nil : 0,
+            reason: effectiveReason,
+            context: context
+        )
     }
 
     /// A chat that is entered (a switch, its first rows, the view appearing, the
@@ -997,8 +1264,12 @@ public struct NativeChatView: View {
         #endif
         // Rows held through a coast stay held when they only change what is
         // below the screen of a reader away from the tail.
-        if scrollCoordinator.holdsTailChange(from: displayedRows, to: store.rows) { return }
+        if scrollCoordinator.holdsTailChange(from: displayedRows, to: visibleRows) { return }
         publishStoreRows()
+    }
+
+    private var visibleRows: [NativeChatRow] {
+        NativeChatPresentationFilter.visibleRows(store.rows, presentation: store.presentation)
     }
 
     private func publishStoreRows() {
@@ -1011,8 +1282,8 @@ public struct NativeChatView: View {
             return
         }
         #endif
-        if displayedRows != store.rows {
-            displayedRows = store.rows
+        if displayedRows != visibleRows {
+            displayedRows = visibleRows
         }
     }
 
@@ -1039,6 +1310,10 @@ public struct NativeChatView: View {
     private static let composerGapTrim: CGFloat = 25
 
     private func requestLoadMore(force: Bool = false) {
+        guard syncsMainChat else { return }
+        #if DEBUG && os(iOS)
+        if DebugFreeze.rows { return }
+        #endif
         guard (force || store.truncatedCount > 0), !isLoadingMore else { return }
         isLoadingMore = true
         #if !os(iOS)
@@ -1056,6 +1331,17 @@ public struct NativeChatView: View {
                 scrollCoordinator.scheduleAutoLoadCheck(delay: 0.25)
             }
         }
+    }
+
+    /// The banner's state, changed in one place: the banner follows by itself; this body
+    /// only when the banner comes or goes, or when the old scroller draws it inline.
+    private func setBanner(isLoading: Bool, count: Int) {
+        guard loadMore.isLoading != isLoading || loadMore.truncatedCount != count else { return }
+        loadMore.isLoading = isLoading
+        loadMore.truncatedCount = count
+        let shown = count > 0 || isLoading
+        if bannerShown != shown { bannerShown = shown }
+        if !ownsList { bannerRevision &+= 1 }
     }
 
     private var loadMoreBanner: some View {
@@ -1090,7 +1376,7 @@ public struct NativeChatView: View {
                     .font(.ripulIcon(size: 24))
                     .foregroundStyle(.ripul(.textSecondary))
             } else if store.loadingState.fraction == nil {
-                ProgressView()
+                RenderServerSpinner(size: 18)
                     .accessibilityLabel("Loading chat")
             }
             Text(store.loadingState.label)
@@ -1110,7 +1396,7 @@ public struct NativeChatView: View {
                     .foregroundStyle(.ripul(.textSecondary))
                     .monospacedDigit()
             }
-            if store.loadingState.phase == .failed, let bridge {
+            if syncsMainChat, store.loadingState.phase == .failed, let bridge {
                 Button("Retry") {
                     guard let chatId = store.currentChatId else { return }
                     store.applyLoadingState(.loading, chatId: chatId)
@@ -1125,18 +1411,23 @@ public struct NativeChatView: View {
         .accessibilityIdentifier("NativeChatView.loading")
     }
 
+    @ViewBuilder
     private var emptyState: some View {
-        VStack(spacing: 10) {
-            Image(systemName: "bubble.left.and.bubble.right")
-                .font(.ripulIcon(size: 28))
-                .foregroundStyle(.ripul(.textTertiary))
-            Text("No messages in this conversation yet.")
-                .accessibilityIdentifier("NativeChatView.empty")
-                .font(.ripul(.subheadline))
-                .foregroundStyle(.ripul(.textSecondary))
+        if let emptyStateView {
+            emptyStateView
+        } else {
+            VStack(spacing: 10) {
+                Image(systemName: "bubble.left.and.bubble.right")
+                    .font(.ripulIcon(size: 28))
+                    .foregroundStyle(.ripul(.textTertiary))
+                Text(store.presentation.emptyText ?? "No messages in this conversation yet.")
+                    .accessibilityIdentifier("NativeChatView.empty")
+                    .font(.ripul(.subheadline))
+                    .foregroundStyle(.ripul(.textSecondary))
+            }
+            .frame(maxWidth: .infinity)
+            .padding(.top, 60)
         }
-        .frame(maxWidth: .infinity)
-        .padding(.top, 60)
     }
 }
 
@@ -1168,9 +1459,29 @@ private struct OwnedListClearance: View {
         var clearance = content
         if let folded { clearance.bottomInset = folded }
         return NativeChatList(content: clearance, handle: handle)
+            .modifier(ChatListScrollEdgeEffectModifier())
             .onChange(of: folded) { _, folded in
                 if let folded, folded < content.bottomInset { onFold() }
             }
+    }
+}
+
+private struct ChatListScrollEdgeEffectModifier: ViewModifier {
+    @State private var hidden = !NativeChatPerformance.isEnabled(.scrollEdgeEffects)
+
+    func body(content: Content) -> some View {
+        Group {
+            if #available(iOS 26.0, *) {
+                content.scrollEdgeEffectHidden(hidden, for: .all)
+            } else {
+                content
+            }
+        }
+        // perf-ok: event-driven debug switch toggle for scrollEdgeEffects
+        .onReceive(NotificationCenter.default.publisher(for: NativeChatPerformance.changed)) { _ in
+            let next = !NativeChatPerformance.isEnabled(.scrollEdgeEffects)
+            if next != hidden { hidden = next }
+        }
     }
 }
 #endif
@@ -1202,16 +1513,16 @@ final class NativeChatRowActions {
     var onReply: ((NativeChatMessage) -> Void)?
     var onScrollToMessage: ((String) -> Void)?
     var onNavigateUserMessage: ((String, String) -> Void)?
-    var onZoomImage: ((NativeChatImageAttachment) -> Void)?
+    var onZoomImage: (([NativeChatImageAttachment], Int) -> Void)?
 
     init() {}
 
     func configure(
         onToggleToolbar: @escaping (String) -> Void,
-        onReply: @escaping (NativeChatMessage) -> Void,
+        onReply: ((NativeChatMessage) -> Void)?,
         onScrollToMessage: @escaping (String) -> Void,
         onNavigateUserMessage: @escaping (String, String) -> Void,
-        onZoomImage: @escaping (NativeChatImageAttachment) -> Void
+        onZoomImage: @escaping ([NativeChatImageAttachment], Int) -> Void
     ) {
         self.onToggleToolbar = onToggleToolbar
         self.onReply = onReply
@@ -1227,6 +1538,7 @@ struct NativeChatRowContainerView: View, Equatable {
     let isToolbarOpen: Bool
     let isHighlighted: Bool
     var thinkingMode: ThinkingDisplayMode = .open
+    var presentation: NativeChatPresentationConfig = .default
     let store: NativeChatMessageStore
     let bridge: AgentBridge?
     let actions: NativeChatRowActions
@@ -1240,6 +1552,7 @@ struct NativeChatRowContainerView: View, Equatable {
             && lhs.isToolbarOpen == rhs.isToolbarOpen
             && lhs.isHighlighted == rhs.isHighlighted
             && lhs.thinkingMode == rhs.thinkingMode
+            && lhs.presentation == rhs.presentation
     }
 
     /// The open panel's close button folds every chat's thinking, as the web's
@@ -1266,27 +1579,30 @@ struct NativeChatRowContainerView: View, Equatable {
         case .gap(let gap):
             NativeConversationGapView(gap: gap)
         case .toolGroup(let group):
-            NativeToolGroupRowView(group: group, bridge: bridge)
+            NativeToolGroupRowView(group: group, bridge: bridge, presentation: presentation)
         case .thinking(let msg):
             // Draws nothing when thinking is hidden; the window then treats
             // the row as one without a slot.
-            NativeThinkingPeerView(
-                thinking: msg.thinking ?? "",
-                isStreaming: msg.isThinkingStreaming,
-                mode: thinkingMode,
-                onSetMode: setThinkingMode
-            )
+            if !presentation.hidesThinking {
+                NativeThinkingPeerView(
+                    thinking: msg.thinking ?? "",
+                    isStreaming: msg.isThinkingStreaming,
+                    mode: thinkingMode,
+                    onSetMode: setThinkingMode
+                )
+            }
         case .user(let msg):
             NativeUserMessageRowView(
                 message: msg,
                 bridge: bridge,
+                presentation: presentation,
                 isToolbarOpen: isToolbarOpen,
                 isHighlighted: isHighlighted,
                 onToggleToolbar: { actions.onToggleToolbar?(msg.id) },
-                onReply: { actions.onReply?(msg) },
+                onReply: actions.onReply.map { cb in { cb(msg.wholeMessage) } },
                 onScrollToMessage: { targetId in actions.onScrollToMessage?(targetId) },
                 onNavigateUserMessage: { direction in actions.onNavigateUserMessage?(msg.id, direction) },
-                onZoomImage: { img in actions.onZoomImage?(img) }
+                onZoomImage: { images, index in actions.onZoomImage?(images, index) }
             )
         case .note(let msg):
             NativeUserNoteRowView(
@@ -1300,13 +1616,14 @@ struct NativeChatRowContainerView: View, Equatable {
                 message: msg,
                 store: store,
                 bridge: bridge,
+                presentation: presentation,
                 isToolbarOpen: isToolbarOpen,
                 isHighlighted: isHighlighted,
                 thinkingMode: thinkingMode,
                 onSetThinkingMode: setThinkingMode,
                 onToggleToolbar: { actions.onToggleToolbar?(msg.id) },
-                onReply: { actions.onReply?(msg) },
-                onZoomImage: { img in actions.onZoomImage?(img) }
+                onReply: actions.onReply.map { cb in { cb(msg) } },
+                onZoomImage: { images, index in actions.onZoomImage?(images, index) }
             )
         case .taskNotification(let msg):
             if let tn = msg.taskNotification {
@@ -1318,7 +1635,7 @@ struct NativeChatRowContainerView: View, Equatable {
             NativeErrorRowView(message: msg)
         case .cliEvent(let msg):
             if let event = msg.cliEvent {
-                NativeCliEventSeamRowView(messageId: msg.id, event: event)
+                NativeCliEventSeamRowView(messageId: msg.id, event: event, bridge: bridge, chatId: msg.chatId ?? store.currentChatId)
             }
         }
     }
@@ -1354,22 +1671,54 @@ private struct NativeConversationGapView: View {
 
 // MARK: - 2. Tool Group Row (NativeToolStripContent + TaskRuns + AgentComms)
 
+@MainActor
+private final class LazyToolStripStoreHolder {
+    private var cached: NativeToolStripStore?
+    var store: NativeToolStripStore {
+        if let cached { return cached }
+        let s = NativeToolStripStore()
+        cached = s
+        return s
+    }
+}
+
 @available(iOS 16.0, macOS 14.0, *)
 struct NativeToolGroupRowView: View {
     let group: NativeChatToolGroup
     let bridge: AgentBridge?
+    var presentation: NativeChatPresentationConfig = .default
 
     @Environment(\.nativeChatRowStateContext) private var rowStateContext
-    @StateObject private var fallbackStripStore = NativeToolStripStore()
+    @Environment(\.nativeChatRowPresence) private var rowPresence
+    @State private var fallbackStoreHolder = LazyToolStripStoreHolder()
 
     private var activeStripStore: NativeToolStripStore {
         rowStateContext.registry?.toolStripStore(forRow: rowStateContext.rowId, group: group)
-            ?? fallbackStripStore
+            ?? fallbackStoreHolder.store
+    }
+
+    private var hiddenWorkingLabel: String {
+        let total = group.tools.count
+        let pending = group.tools.filter {
+            let s = ($0.status ?? "").lowercased()
+            return s == "running" || s == "pending" || s == "in_progress"
+        }.count
+        let completed = max(0, total - pending)
+        return presentation.formattedWorkingLabel(total: total, completed: completed, pending: pending)
     }
 
     var body: some View {
+        if presentation.hideToolCalls {
+            NativeChatWorkingSign(label: hiddenWorkingLabel)
+                .accessibilityIdentifier("NativeChat.toolGroup.\(group.id)")
+        } else {
+            expandedToolsBody
+        }
+    }
+
+    private var expandedToolsBody: some View {
         let stripStore = activeStripStore
-        VStack(alignment: .leading, spacing: 6) {
+        return VStack(alignment: .leading, spacing: 6) {
             if !group.tools.isEmpty {
                 NativeToolStripContent(store: stripStore)
                     .frame(minHeight: 44)
@@ -1377,6 +1726,7 @@ struct NativeToolGroupRowView: View {
 
             ForEach(group.taskRuns) { item in
                 NativeChatTaskRunEmbedView(item: item) {
+                    guard presentation.toolCallExpandable else { return }
                     let currentGroup = stripStore.latestGroup ?? group
                     Self.openToolDetails(for: currentGroup, initialCallId: item.id, bridge: bridge)
                 }
@@ -1388,6 +1738,7 @@ struct NativeToolGroupRowView: View {
                     bridge: bridge,
                     chatId: group.chatId
                 ) {
+                    guard presentation.toolCallExpandable else { return }
                     let currentGroup = stripStore.latestGroup ?? group
                     Self.openToolDetails(for: currentGroup, initialCallId: commsItem.id, bridge: bridge)
                 }
@@ -1402,9 +1753,19 @@ struct NativeToolGroupRowView: View {
         .onDisappear {
             stripStore.hide()
         }
+        // The row hidden far from the screen and shown again, where `onDisappear` and
+        // `onAppear` do not run (`NativeChatRowPresence`).
+        .onChange(of: rowPresence?.isShown ?? true) { _, shown in
+            if shown {
+                syncStripStore(for: group)
+                bindStripHandler(to: stripStore, group: group, presentIfNeeded: true)
+            } else {
+                stripStore.hide()
+            }
+        }
         .onChange(of: group) { oldGroup, newGroup in
             let store = rowStateContext.registry?.toolStripStore(forRow: rowStateContext.rowId, group: newGroup)
-                ?? fallbackStripStore
+                ?? fallbackStoreHolder.store
             if oldGroup.tools != newGroup.tools
                 || oldGroup.updatedAt != newGroup.updatedAt
                 || oldGroup.id != newGroup.id
@@ -1428,9 +1789,10 @@ struct NativeToolGroupRowView: View {
         presentIfNeeded: Bool
     ) {
         store.latestGroup = targetGroup
+        let expandable = presentation.toolCallExpandable
         let handler: ([String: Any]) -> Void = { [weak store] event in
             let currentGroup = store?.latestGroup ?? targetGroup
-            Self.handleStripEvent(event, for: currentGroup, bridge: bridge)
+            Self.handleStripEvent(event, for: currentGroup, bridge: bridge, expandable: expandable)
         }
         if presentIfNeeded || !store.isPresented {
             store.present(send: handler)
@@ -1442,11 +1804,13 @@ struct NativeToolGroupRowView: View {
     static func handleStripEvent(
         _ event: [String: Any],
         for group: NativeChatToolGroup,
-        bridge: AgentBridge?
+        bridge: AgentBridge?,
+        expandable: Bool = true
     ) {
         guard let type = event["type"] as? String else { return }
         if type == "agent-framework:toolStrip:select",
            let toolId = event["toolId"] as? String {
+            guard expandable else { return }
             let matchingIds = group.callIdsByToolId[toolId] ?? [toolId]
             let latestCallId = matchingIds.last ?? toolId
             openToolDetails(for: group, initialCallId: latestCallId, bridge: bridge)
@@ -1855,13 +2219,14 @@ private struct NativeThinkingPeerView: View {
         .padding(.leading, 13)
         .padding([.trailing, .vertical], 10)
         .frame(maxWidth: .infinity, alignment: .leading)
-        .background(Color.ripul(.info).opacity(0.08))
+        .background(Color.ripul(.info).opacity(0.08), in: RoundedRectangle(cornerRadius: 8, style: .continuous))
         .overlay(alignment: .leading) {
-            Rectangle()
+            RoundedRectangle(cornerRadius: 1.5)
                 .fill(Color.ripul(.info))
                 .frame(width: 3)
+                .padding(.vertical, 4)
+                .padding(.leading, 2)
         }
-        .clipShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
         // A container of its own, so the close button keeps its identifier.
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier("NativeChat.thinking.content")
@@ -1885,27 +2250,106 @@ private struct NativeThinkingPeerView: View {
 private struct NativeUserMessageRowView: View {
     let message: NativeChatMessage
     let bridge: AgentBridge?
+    var presentation: NativeChatPresentationConfig = .default
     let isToolbarOpen: Bool
     let isHighlighted: Bool
     let onToggleToolbar: () -> Void
-    let onReply: () -> Void
+    let onReply: (() -> Void)?
     let onScrollToMessage: (String) -> Void
     let onNavigateUserMessage: (String) -> Void
-    let onZoomImage: (NativeChatImageAttachment) -> Void
+    let onZoomImage: ([NativeChatImageAttachment], Int) -> Void
+
+    private var customBubbleColor: ParsedCSSColor? {
+        ParsedCSSColor.parse(presentation.effectiveUserBubbleBackgroundHex)
+    }
+
+    private var bubbleRadius: CGFloat {
+        presentation.resolvedCornerRadius ?? 10
+    }
 
     @NativeRowState("user.expandedTagId") private var expandedTagId: String? = nil
+    /// The pills a tap shows, as this row animates them.
+    private var pills = NativeEdgePills()
 
-    private var showsGroupIncomingAvatar: Bool {
-        message.isGroupChat && !message.isOwnMessage
+    private var isAgentOrNotice: Bool {
+        message.senderAgent != nil || message.senderNotice != nil
+    }
+
+    /// In a room, real people align right with their user avatar and messages from
+    /// other chats / agents / notices align left.
+    private var isRoomHumanMessage: Bool {
+        message.isRoom && !isAgentOrNotice
+    }
+
+    private var showsLeadingAvatar: Bool {
+        if message.isRoom { return isAgentOrNotice }
+        return message.isGroupChat && !message.isOwnMessage
+    }
+
+    private var showsAdaptiveAvatarLayout: Bool {
+        showsLeadingAvatar || isRoomHumanMessage
+    }
+
+    /// Rooms omit the outer vertical cyan bar on chat bubbles; quoted messages inside keep theirs.
+    private var showsBubbleStripe: Bool {
+        !message.isRoom
+    }
+
+    private var showsBubbleAccentTint: Bool {
+        !(message.isRoom && showsLeadingAvatar)
+    }
+
+    /// A tap on the bubble opens or closes its pills; one that opens them is the
+    /// point they grow from, as the edit menu grows from its selection.
+    private func toggleToolbar(at location: CGPoint) {
+        pills.set(!isToolbarOpen, from: location.x)
+        onToggleToolbar()
     }
 
     var body: some View {
-        VStack(alignment: showsGroupIncomingAvatar ? .leading : .trailing, spacing: 4) {
-            if showsGroupIncomingAvatar {
-                let senderText = (message.senderLabel ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
-                NativeAdaptiveGroupBubbleLayout(hasSender: !senderText.isEmpty) {
-                    groupBubbleChrome
-                    if let sender = message.senderAgent {
+        VStack(alignment: showsLeadingAvatar ? .leading : .trailing, spacing: 4) {
+            if let job = message.trainyardJob {
+                trainyardJobRow(job)
+            } else if message.isRoom {
+                let senderText = NativeRoomTabBubbleLayout.cleanSenderLabel(message.senderLabel, isRoom: true)
+                NativeRoomTabBubbleLayout(
+                    alignment: showsLeadingAvatar ? .leading : .trailing,
+                    showsSideAvatar: isRoomHumanMessage,
+                    hasTab: !senderText.isEmpty
+                ) {
+                    wholeAdaptiveBubbleChrome(leading: showsLeadingAvatar)
+                    if isRoomHumanMessage {
+                        NativeParticipantAvatarView(
+                            name: senderText.isEmpty ? "Participant" : senderText,
+                            avatarUrl: message.avatarUrl,
+                            identity: message.senderUserId ?? (senderText.isEmpty ? "Participant" : senderText),
+                            size: 30
+                        )
+                    } else {
+                        Color.clear.frame(width: 0, height: 0)
+                    }
+                    bubbleInnerContent(includeSenderHeader: false)
+                        .contentShape(Rectangle())
+                        .nativeRowTap { toggleToolbar(at: $0) }
+                    if !senderText.isEmpty {
+                        roomSenderCutInTab(senderText: senderText)
+                    } else {
+                        Color.clear.frame(width: 0, height: 0)
+                    }
+                }
+            } else if showsAdaptiveAvatarLayout, let part = message.part, !part.isFirst {
+                partAdaptiveBubble(part, leading: showsLeadingAvatar)
+            } else if showsAdaptiveAvatarLayout {
+                let senderText = NativeRoomTabBubbleLayout.cleanSenderLabel(message.senderLabel, isRoom: false)
+                NativeAdaptiveGroupBubbleLayout(
+                    alignment: showsLeadingAvatar ? .leading : .trailing,
+                    hasSender: !senderText.isEmpty,
+                    showsStripe: showsBubbleStripe
+                ) {
+                    adaptiveBubbleChrome(leading: showsLeadingAvatar)
+                    if let sender = message.senderNotice {
+                        NativeChatNoticeAvatar(sender: sender)
+                    } else if let sender = message.senderAgent {
                         NativeChatAgentAvatar(sender: sender, sessionList: bridge?.sessionList)
                     } else {
                         NativeParticipantAvatarView(
@@ -1921,96 +2365,213 @@ private struct NativeUserMessageRowView: View {
                         .lineLimit(1)
                     bubbleInnerContent(includeSenderHeader: false)
                         .contentShape(Rectangle())
-                        .onTapGesture {
-                            onToggleToolbar()
-                        }
+                        .nativeRowTap { toggleToolbar(at: $0) }
                 }
             } else {
                 HStack(alignment: .bottom, spacing: 8) {
                     Spacer(minLength: 44)
-                    bubbleCard
+                    if let part = message.part { partBubbleCard(part) } else { bubbleCard }
                 }
             }
         }
         .modifier(NativeSwipeToReplyModifier(onTrigger: onReply))
+        .edgePills(pills, follow: isToolbarOpen)
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier("NativeChat.userMessage.\(message.id)")
     }
 
-    private var groupBubbleChrome: some View {
-        HStack(spacing: 0) {
-            Rectangle()
-                .fill(Color.ripul(.accent).opacity(0.75))
-                .frame(width: 3)
-            Spacer(minLength: 0)
+    @ViewBuilder
+    private func trainyardJobRow(_ job: NativeTrainyardJobNotice) -> some View {
+        VStack(alignment: .leading, spacing: 4) {
+            HStack(spacing: 6) {
+                NativeChatNoticeAvatar(sender: .trainyard)
+                    .frame(width: 24, height: 24)
+                Text("Trainyard")
+                    .font(.ripul(.caption, weight: .semibold))
+                    .foregroundStyle(.ripul(.textSecondary))
+                    .lineLimit(1)
+            }
+            NativeTrainyardJobNoticeCard(
+                job: job,
+                isHighlighted: isHighlighted,
+                onToggleToolbar: { toggleToolbar(at: $0) }
+            )
+            .overlay(alignment: .topLeading) { edgeActions(from: .leading) }
+            .overlay(alignment: .bottomTrailing) { edgeTime }
         }
-        .background(
-            RoundedRectangle(cornerRadius: 10, style: .continuous)
-                .fill(Color.ripul(.surface))
-                .overlay(
-                    RoundedRectangle(cornerRadius: 10, style: .continuous)
-                        .fill(Color.ripul(.accent).opacity(0.08))
-                )
-        )
-        .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
-        .overlay(
-            RoundedRectangle(cornerRadius: 10, style: .continuous)
-                .strokeBorder(bubbleStroke, lineWidth: isHighlighted ? 2 : 1)
-        )
-        // An incoming bubble's actions start from its left edge, so a short one
-        // does not push them off the screen.
-        .overlay(alignment: .topLeading) {
-            if isToolbarOpen { edgeActions(from: .leading) }
+        .frame(maxWidth: .infinity, alignment: .leading)
+    }
+
+    /// Top-edge sender tab cut into a room bubble's border, matching the assistant
+    /// card's respondent notch (`NativeEdgeCutIn`). Stays in layout when actions open
+    /// so short bubbles never shift width, fading out cleanly in step with the pills.
+    @ViewBuilder
+    private func roomSenderCutInTab(senderText: String) -> some View {
+        let accentTint: Color = showsBubbleAccentTint ? Color.ripul(.accent).opacity(0.08) : .clear
+        let labelTint: Color = {
+            if let sender = message.senderAgent { return sender.accentColor }
+            if let sender = message.senderNotice { return sender.tintColor }
+            return Color.ripul(.accent)
+        }()
+        NativeEdgeCutIn(edge: .top, ground: Color.ripul(.surface), tint: accentTint, outline: bubbleStroke) {
+            HStack(spacing: 4) {
+                if let sender = message.senderNotice {
+                    Image(systemName: sender.symbol)
+                        .font(.ripulIcon(size: 10, weight: .semibold))
+                        .foregroundStyle(sender.tintColor)
+                } else if let sender = message.senderAgent {
+                    NativeChatAgentIcon(sender: sender, sessionList: bridge?.sessionList, size: 11)
+                        .frame(width: 13, height: 13)
+                }
+                Text(senderText)
+                    .font(.ripul(size: 11, weight: .medium))
+                    .tracking(0.11)
+                    .foregroundStyle(labelTint)
+                    .lineLimit(1)
+            }
         }
-        .overlay(alignment: .bottomTrailing) { edgeTime }
-        .contentShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
-        .onTapGesture {
-            onToggleToolbar()
+        .opacity(pills.shown ? 0 : 1)
+        .animation(pills.shown ? NativeEdgeMetrics.revealSpring : NativeEdgeMetrics.dismissSpring, value: pills.shown)
+        .allowsHitTesting(false)
+        .accessibilityIdentifier("NativeChat.roomSenderTab.\(message.id)")
+    }
+
+    @ViewBuilder
+    private func adaptiveBubbleChrome(leading: Bool) -> some View {
+        if let part = message.part {
+            // The first part of a split message (`splitTallMessages`): square below, and drawn
+            // on through the list's gap to the next part.
+            NativeMessagePartChrome(first: true, last: part.isLast, stroke: bubbleStroke,
+                                    lineWidth: isHighlighted ? 2 : 1, stripeLeading: leading,
+                                    showsStripe: showsBubbleStripe, showsAccentTint: showsBubbleAccentTint)
+                .padding(.bottom, part.isLast ? 0 : -(10 + 2))
+                .mask(Rectangle().padding(.bottom, part.isLast ? 0 : -(10 + 1)))
+                .overlay(alignment: leading ? .topLeading : .topTrailing) { edgeActions(from: leading ? .leading : .trailing) }
+                .contentShape(Rectangle())
+                .nativeRowTap { toggleToolbar(at: $0) }
+        } else {
+            wholeAdaptiveBubbleChrome(leading: leading)
         }
     }
 
+    /// A later part of a split adaptive-avatar message: full width under the first part's header.
+    private func partAdaptiveBubble(_ part: NativeChatMessagePart, leading: Bool) -> some View {
+        let gap: CGFloat = 10
+        let stripeInset: CGFloat = showsBubbleStripe ? 3 : 0
+        return bubbleInnerContent(includeSenderHeader: false)
+            .padding(.leading, leading ? 12 + stripeInset : 12)
+            .padding(.trailing, leading ? 12 : 12 + stripeInset)
+            .padding(.bottom, part.isLast ? 10 : 0)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .background(alignment: .top) {
+                NativeMessagePartChrome(first: false, last: part.isLast, stroke: bubbleStroke,
+                                        lineWidth: isHighlighted ? 2 : 1, stripeLeading: leading,
+                                        showsStripe: showsBubbleStripe, showsAccentTint: showsBubbleAccentTint)
+                    .padding(.top, -2)
+                    .padding(.bottom, part.isLast ? 0 : -(gap + 2))
+                    .mask(Rectangle().padding(.bottom, part.isLast ? 0 : -(gap + 1)))
+            }
+            .overlay(alignment: leading ? .topLeading : .topTrailing) { edgeActions(from: leading ? .leading : .trailing) }
+            .overlay(alignment: .bottomTrailing) { if part.isLast { edgeTime } }
+            .contentShape(Rectangle())
+            .nativeRowTap { toggleToolbar(at: $0) }
+    }
+
+    private func wholeAdaptiveBubbleChrome(leading: Bool) -> some View {
+        NativeAdaptiveBubbleChromeView(
+            leading: leading,
+            showsStripe: showsBubbleStripe && customBubbleColor == nil,
+            showsAccentTint: showsBubbleAccentTint && customBubbleColor == nil,
+            stroke: bubbleStroke,
+            lineWidth: isHighlighted ? 2 : 1,
+            customFill: customBubbleColor?.swiftUIColor,
+            cornerRadius: bubbleRadius
+        )
+        // Anchor tap-revealed actions on the bubble's own edge so short bubbles
+        // never push them off the screen.
+        .overlay(alignment: leading ? .topLeading : .topTrailing) { edgeActions(from: leading ? .leading : .trailing) }
+        .overlay(alignment: .bottomTrailing) { edgeTime }
+        .contentShape(RoundedRectangle(cornerRadius: bubbleRadius, style: .continuous))
+        .nativeRowTap { toggleToolbar(at: $0) }
+    }
+
     private var bubbleCard: some View {
-        HStack(spacing: 0) {
-            if showsGroupIncomingAvatar {
-                Rectangle()
+        let customFill = customBubbleColor
+        let showsStripe = showsBubbleStripe && customFill == nil
+        return HStack(spacing: 0) {
+            if showsStripe && showsLeadingAvatar {
+                RoundedRectangle(cornerRadius: 1.5)
                     .fill(Color.ripul(.accent).opacity(0.75))
                     .frame(width: 3)
+                    .padding(.vertical, 5)
+                    .padding(.leading, 3)
             }
 
             bubbleInnerContent(includeSenderHeader: true)
                 .padding(.horizontal, 12)
                 .padding(.vertical, 10)
 
-            if !showsGroupIncomingAvatar {
-                Rectangle()
+            if showsStripe && !showsLeadingAvatar {
+                RoundedRectangle(cornerRadius: 1.5)
                     .fill(Color.ripul(.accent))
                     .frame(width: 3)
+                    .padding(.vertical, 5)
+                    .padding(.trailing, 3)
             }
         }
-        .background(
-            RoundedRectangle(cornerRadius: 10, style: .continuous)
-                .fill(Color.ripul(.surface))
-                .overlay(
-                    RoundedRectangle(cornerRadius: 10, style: .continuous)
-                        .fill(Color.ripul(.accent).opacity(0.08))
-                )
-        )
-        .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
+        .background {
+            if let customFill {
+                RoundedRectangle(cornerRadius: bubbleRadius, style: .continuous)
+                    .fill(customFill.swiftUIColor)
+            } else {
+                RoundedRectangle(cornerRadius: bubbleRadius, style: .continuous)
+                    .fill(Color.ripul(.surface))
+                    .overlay(
+                        RoundedRectangle(cornerRadius: bubbleRadius, style: .continuous)
+                            .fill(Color.ripul(.accent).opacity(0.08))
+                    )
+            }
+        }
         .overlay(
-            RoundedRectangle(cornerRadius: 10, style: .continuous)
+            RoundedRectangle(cornerRadius: bubbleRadius, style: .continuous)
                 .strokeBorder(bubbleStroke, lineWidth: isHighlighted ? 2 : 1)
         )
         // What a tap reveals, on the bubble's edges as the web chat has them:
         // over the bubble, so it never moves. Anchored at its right, running left
         // past a short bubble rather than squeezing into it.
-        .overlay(alignment: .topTrailing) {
-            if isToolbarOpen { edgeActions(from: .trailing) }
-        }
+        .overlay(alignment: .topTrailing) { edgeActions(from: .trailing) }
         .overlay(alignment: .bottomTrailing) { edgeTime }
-        .contentShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
-        .onTapGesture {
-            onToggleToolbar()
-        }
+        .contentShape(RoundedRectangle(cornerRadius: bubbleRadius, style: .continuous))
+        .nativeRowTap { toggleToolbar(at: $0) }
+    }
+
+    /// One part of a split message (`splitTallMessages`): the bubble's top corners on the
+    /// first part, its bottom corners on the last, and between parts the bubble drawn on
+    /// through the list's gap below, so the parts read as one bubble. Only plain-text
+    /// messages are split, so a part's content is its text.
+    private func partBubbleCard(_ part: NativeChatMessagePart) -> some View {
+        // The list's gap between rows (`NativeChatListScroller.rowSpacing`, iOS only).
+        let gap: CGFloat = 10
+        let trailingInset: CGFloat = showsBubbleStripe ? 15 : 12
+        return bubbleInnerContent(includeSenderHeader: part.isFirst)
+            .padding(.leading, 12)
+            .padding(.trailing, trailingInset)
+            .padding(.top, part.isFirst ? 10 : 0)
+            .padding(.bottom, part.isLast ? 10 : 0)
+            .background(alignment: .top) {
+                NativeMessagePartChrome(first: part.isFirst, last: part.isLast,
+                                        stroke: bubbleStroke, lineWidth: isHighlighted ? 2 : 1,
+                                        showsStripe: showsBubbleStripe, showsAccentTint: showsBubbleAccentTint)
+                    .padding(.top, part.isFirst ? 0 : -2)
+                    .padding(.bottom, part.isLast ? 0 : -(gap + 2))
+                    // A point into the next part: rows land on fractional points, and stopping
+                    // at the gap left a hairline of background at the join (Test iPhone 12).
+                    .mask(Rectangle().padding(.bottom, part.isLast ? 0 : -(gap + 1)))
+            }
+            .overlay(alignment: .topTrailing) { edgeActions(from: .trailing) }
+            .overlay(alignment: .bottomTrailing) { if part.isLast { edgeTime } }
+            .contentShape(Rectangle())
+            .nativeRowTap { toggleToolbar(at: $0) }
     }
 
     private var bubbleStroke: Color {
@@ -2018,34 +2579,42 @@ private struct NativeUserMessageRowView: View {
     }
 
     /// The actions on the bubble's top edge, at their own width from one side.
+    /// Only the pills come and go, so they grow about their own span.
     private func edgeActions(from side: HorizontalEdge) -> some View {
-        HStack(spacing: 6) { userActions }
-            .fixedSize()
-            .padding(side == .leading ? .leading : .trailing, 10)
-            // Centred on the top edge. An overlay shown behind an `if` drops its
-            // alignment guides, so it is moved by half a pill instead.
-            .offset(y: -NativeEdgeMetrics.pillHeight / 2)
-            .transition(.opacity)
-            .accessibilityElement(children: .contain)
-            .accessibilityIdentifier("NativeChat.userToolbar.\(message.id)")
+        ZStack {
+            if pills.mounted {
+                HStack(spacing: 6) { userActions }
+                    .fixedSize()
+                    .edgePillsReveal(pills)
+                    .accessibilityElement(children: .contain)
+                    .accessibilityIdentifier("NativeChat.userToolbar.\(message.id)")
+            }
+        }
+        .padding(side == .leading ? .leading : .trailing, 10)
+        // Centred on the top edge. An overlay's alignment guides do not reach what
+        // it shows behind an `if`, so it is moved by half a pill instead. A later part of a
+        // split message (`splitTallMessages`) has the part above over its top edge, which
+        // would cover half the pills, so there they sit just inside it.
+        .offset(y: message.part.map { !$0.isFirst } ?? false ? 6 : -NativeEdgeMetrics.pillHeight / 2)
     }
 
     @ViewBuilder
     private var edgeTime: some View {
-        if isToolbarOpen && message.timestamp > 0 {
+        if pills.shown && message.timestamp > 0 {
             NativeEdgeTime(timestamp: message.timestamp, ground: Color.ripul(.surface),
-                           tint: Color.ripul(.accent).opacity(0.08), outline: bubbleStroke)
+                           tint: showsBubbleAccentTint ? Color.ripul(.accent).opacity(0.08) : .clear,
+                           outline: bubbleStroke)
         }
     }
 
     @ViewBuilder
     private func bubbleInnerContent(includeSenderHeader: Bool) -> some View {
         VStack(alignment: .leading, spacing: 8) {
-            if includeSenderHeader, showsGroupIncomingAvatar, let sender = message.senderLabel, !sender.isEmpty {
+            if includeSenderHeader, showsLeadingAvatar, let sender = message.senderLabel, !sender.isEmpty {
                 Text(sender)
                     .font(.ripul(.caption, weight: .semibold))
                     .foregroundStyle(.ripul(.accent))
-            } else if let sender = message.senderLabel, !sender.isEmpty, message.isGroupChat, !showsGroupIncomingAvatar {
+            } else if let sender = message.senderLabel, !sender.isEmpty, message.isGroupChat, !showsAdaptiveAvatarLayout {
                 HStack(spacing: 4) {
                     Text(sender)
                         .font(.ripul(.caption2, weight: .semibold))
@@ -2072,9 +2641,11 @@ private struct NativeUserMessageRowView: View {
                     onScrollToMessage(quote.correlationId)
                 } label: {
                     HStack(spacing: 0) {
-                        Rectangle()
+                        RoundedRectangle(cornerRadius: 1.5)
                             .fill(Color.ripul(.accent))
                             .frame(width: 3)
+                            .padding(.vertical, 3)
+                            .padding(.leading, 3)
                         VStack(alignment: .leading, spacing: 2) {
                             if let sender = quote.senderDisplayName, !sender.isEmpty {
                                 Text(sender)
@@ -2095,7 +2666,6 @@ private struct NativeUserMessageRowView: View {
                         RoundedRectangle(cornerRadius: 6, style: .continuous)
                             .fill(Color.ripul(.text).opacity(0.05))
                     )
-                    .clipShape(RoundedRectangle(cornerRadius: 6, style: .continuous))
                 }
                 .buttonStyle(.plain)
                 .accessibilityIdentifier("NativeChat.replyQuote.\(quote.correlationId)")
@@ -2105,9 +2675,9 @@ private struct NativeUserMessageRowView: View {
             if !message.imageAttachments.isEmpty {
                 ScrollView(.horizontal, showsIndicators: false) {
                     HStack(spacing: 8) {
-                        ForEach(message.imageAttachments) { img in
+                        ForEach(Array(message.imageAttachments.enumerated()), id: \.element.id) { index, img in
                             NativeChatAttachmentThumbnail(attachment: img) {
-                                onZoomImage(img)
+                                onZoomImage(message.imageAttachments, index)
                             }
                         }
                     }
@@ -2182,8 +2752,14 @@ private struct NativeUserMessageRowView: View {
 
             // Message prose
             if !message.content.isEmpty {
-                NativeChatMarkdownBody(content: message.content, contextMentions: true)
-                    .equatable()
+                if customBubbleColor?.prefersLightText == true {
+                    NativeChatMarkdownBody(content: message.content, contextMentions: true)
+                        .equatable()
+                        .environment(\.colorScheme, .dark)
+                } else {
+                    NativeChatMarkdownBody(content: message.content, contextMentions: true)
+                        .equatable()
+                }
             }
 
             // Context picked in the composer, after the words as on the web
@@ -2192,8 +2768,11 @@ private struct NativeUserMessageRowView: View {
                     .nativeChatRowStateScope("contextAttachment:\(attachment.id)")
             }
 
-            // Agent / scheduled delivery status caption
-            if let status = message.deliveryStatus, !status.isEmpty {
+            // In a room: a line per agent the message asked, with Pause, Play and Stop.
+            if !message.roomAgents.isEmpty, let bridge {
+                NativeRoomAgentLinesView(lines: message.roomAgents, chatId: message.chatId, bridge: bridge)
+            } else if let status = message.deliveryStatus, !status.isEmpty {
+                // Agent / scheduled delivery status caption
                 Text(status)
                     .font(.ripul(.caption))
                     .foregroundStyle(.ripul(.textSecondary))
@@ -2204,7 +2783,8 @@ private struct NativeUserMessageRowView: View {
     /// What a tap on the bubble reveals on its top edge.
     @ViewBuilder
     private var userActions: some View {
-        NativeMessageActions(message: message, bridge: bridge, includesSpeech: message.senderAgent != nil, onReply: onReply)
+        // A part's actions are its whole message's (`splitTallMessages`).
+        NativeMessageActions(message: message.wholeMessage, bridge: bridge, includesSpeech: message.senderAgent != nil, onReply: onReply)
 
         if message.senderAgent == nil {
             NativeBubbleActionLozenge(
@@ -2313,7 +2893,6 @@ struct NativeContextAttachmentCard: View {
             }
         }
         .background(.ripul(.surface), in: RoundedRectangle(cornerRadius: 8, style: .continuous))
-        .clipShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
         .overlay(
             RoundedRectangle(cornerRadius: 8, style: .continuous)
                 .strokeBorder(.ripul(.separator), lineWidth: 1)
@@ -2333,13 +2912,30 @@ private struct NativeAssistantMessageRowView: View {
     let message: NativeChatMessage
     let store: NativeChatMessageStore
     let bridge: AgentBridge?
+    var presentation: NativeChatPresentationConfig = .default
     let isToolbarOpen: Bool
     let isHighlighted: Bool
     let thinkingMode: ThinkingDisplayMode
     let onSetThinkingMode: (ThinkingDisplayMode) -> Void
     let onToggleToolbar: () -> Void
-    let onReply: () -> Void
-    let onZoomImage: (NativeChatImageAttachment) -> Void
+    let onReply: (() -> Void)?
+    let onZoomImage: ([NativeChatImageAttachment], Int) -> Void
+
+    private var canvasGround: Color {
+        Color(cssColor: presentation.effectiveCanvasBackgroundHex) ?? Color.ripul(.canvas)
+    }
+
+    private var resolvedCardGround: Color {
+        Color(cssColor: presentation.panelBackgroundColor) ?? Self.cardGround
+    }
+
+    private var cardRadius: CGFloat {
+        presentation.resolvedCornerRadius ?? 8
+    }
+
+    private var canRevealRespondentMeta: Bool {
+        presentation.respondentLabelMode == .model && message.respondent != nil
+    }
 
     @NativeRowState("assistant.showRespondentMeta") private var showRespondentMeta = false
     @NativeRowState("assistant.selectedTabIndex") private var selectedTabIndex = 0
@@ -2347,6 +2943,15 @@ private struct NativeAssistantMessageRowView: View {
     @NativeRowState("assistant.multiSelectedValues") private var multiSelectedValues: Set<String> = []
     @NativeRowState("assistant.selectedDate", affectsHeight: false) private var selectedDate: Date = Date()
     @State private var passwordText: String = ""
+    /// The pills a tap shows, as this row animates them.
+    private var pills = NativeEdgePills()
+
+    /// A tap on the card opens or closes its pills; one that opens them is the point
+    /// they grow from, as the edit menu grows from its selection.
+    private func toggleToolbar(at location: CGPoint) {
+        pills.set(!isToolbarOpen, from: location.x)
+        onToggleToolbar()
+    }
 
     private var effectiveTabs: [NativeMessageTab] {
         if !message.tabs.isEmpty { return message.tabs }
@@ -2358,12 +2963,12 @@ private struct NativeAssistantMessageRowView: View {
     }
 
     private var isHighContext: Bool {
-        (message.respondent?.contextPercent ?? 0) >= 90
+        presentation.respondentLabelMode == .model && (message.respondent?.contextPercent ?? 0) >= 90
     }
 
-    /// This turn's thinking, unless the setting hides it.
+    /// This turn's thinking, unless the setting or presentation hides it.
     private var shownThinking: String? {
-        guard thinkingMode != .none, let thinking = message.thinking, !thinking.isEmpty else { return nil }
+        guard !presentation.hidesThinking, thinkingMode != .none, let thinking = message.thinking, !thinking.isEmpty else { return nil }
         return thinking
     }
 
@@ -2393,8 +2998,8 @@ private struct NativeAssistantMessageRowView: View {
     private var cardBody: some View {
         VStack(alignment: .leading, spacing: 4) {
             VStack(alignment: .leading, spacing: 10) {
-                // Expandable turn metadata panel (opened via respondent lozenge in toolbar or top notch)
-                if showRespondentMeta, let resp = message.respondent {
+                // Expandable turn metadata panel (opened via respondent lozenge in toolbar or top notch; 'model' mode only)
+                if showRespondentMeta, canRevealRespondentMeta, let resp = message.respondent {
                     respondentMetadataPanel(resp)
                         .transition(.opacity.combined(with: .move(edge: .top)))
                 }
@@ -2409,44 +3014,22 @@ private struct NativeAssistantMessageRowView: View {
                     )
                 }
 
-                // Tab bar when message carries structured tabs
-                if !effectiveTabs.isEmpty {
-                    ScrollView(.horizontal, showsIndicators: false) {
-                        HStack(spacing: 6) {
-                            ForEach(Array(effectiveTabs.enumerated()), id: \.offset) { idx, tab in
-                                Button {
-                                    selectedTabIndex = idx
-                                } label: {
-                                    Text(tab.label)
-                                        .font(.ripul(.caption, weight: selectedTabIndex == idx ? .semibold : .regular))
-                                        .foregroundStyle(selectedTabIndex == idx ? Color.ripul(.text) : Color.ripul(.textSecondary))
-                                        .padding(.horizontal, 10)
-                                        .padding(.vertical, 5)
-                                        .background(
-                                            Capsule()
-                                                .fill(selectedTabIndex == idx ? Color.ripul(.accent).opacity(0.18) : Color.ripul(.text).opacity(0.05))
-                                        )
-                                }
-                                .buttonStyle(.plain)
-                            }
-                        }
-                    }
-
-                    let clampedIdx = min(max(0, selectedTabIndex), effectiveTabs.count - 1)
-                    let activeTab = effectiveTabs[clampedIdx]
-                    if activeTab.markdown {
-                        NativeChatMarkdownBody(content: activeTab.content, streamsByBlock: true)
-                            .equatable()
-                            .nativeChatRowStateScope("tab:\(clampedIdx)")
-                    } else {
-                        NativeToolCodeBlock(text: activeTab.content, title: activeTab.label, syntax: .automatic)
-                            .nativeChatRowStateScope("tab:\(clampedIdx)")
-                    }
+                if message.askUser?.hasRecordedAnswer != true {
+                    structuredMessageTabs
                 }
 
                 // Main prose or Interactive Question
                 if let ask = message.askUser {
-                    interactiveQuestionSection(ask)
+                    if ask.hasRecordedAnswer {
+                        NativeAnsweredQuestionView(ask: ask, messageId: message.id) {
+                            structuredMessageTabs
+                            if let table = effectiveTable {
+                                NativeChatStructuredTableView(table: table, options: [], disabled: true) { _ in }
+                            }
+                        }
+                    } else {
+                        interactiveQuestionSection(ask)
+                    }
                 } else if !message.content.isEmpty {
                     NativeChatMarkdownBody(content: message.content, streamsByBlock: true)
                         .equatable()
@@ -2462,8 +3045,8 @@ private struct NativeAssistantMessageRowView: View {
                     }
                 }
 
-                // Structured Table when present
-                if let table = effectiveTable {
+                // Answered questions keep their table with the original context.
+                if let table = effectiveTable, message.askUser?.hasRecordedAnswer != true {
                     NativeChatStructuredTableView(table: table, options: message.askUser?.options ?? [],
                                                   disabled: (message.askUser?.completed ?? false) || (message.askUser?.submitting ?? false)) { option in
                         if let ask = message.askUser { selectOption(option, ask: ask) }
@@ -2499,22 +3082,24 @@ private struct NativeAssistantMessageRowView: View {
                 }
             }
             .padding(.horizontal, 12)
-            .padding(.top, 14)
+            .padding(.top, presentation.respondentLabelMode == .hidden ? 10 : 14)
             .padding(.bottom, 10)
             .frame(maxWidth: .infinity, alignment: .leading)
             .background(
-                RoundedRectangle(cornerRadius: 8, style: .continuous)
-                    .fill(Self.cardGround)
+                RoundedRectangle(cornerRadius: cardRadius, style: .continuous)
+                    .fill(resolvedCardGround)
             )
             .overlay(
-                RoundedRectangle(cornerRadius: 8, style: .continuous)
+                RoundedRectangle(cornerRadius: cardRadius, style: .continuous)
                     .strokeBorder(cardStroke, lineWidth: isHighlighted ? 2 : 1)
             )
             // The respondent label, and what a tap reveals, on the card's edges as
             // the web chat has them: over the card, so it never moves.
             .overlay(alignment: .top) {
-                NativeEdgeActions(showsActions: isToolbarOpen) {
-                    if isToolbarOpen || showRespondentMeta {
+                NativeEdgeActions(mounted: pills.mounted, shown: pills.shown, tapX: pills.tapX) {
+                    if presentation.respondentLabelMode == .hidden {
+                        EmptyView()
+                    } else if pills.shown || (showRespondentMeta && canRevealRespondentMeta) {
                         respondentActionLozenge
                     } else {
                         respondentNotchLabel
@@ -2526,18 +3111,17 @@ private struct NativeAssistantMessageRowView: View {
                 .accessibilityIdentifier("NativeChat.assistantToolbar.\(message.id)")
             }
             .overlay(alignment: .bottomTrailing) {
-                if isToolbarOpen && message.timestamp > 0 {
-                    NativeEdgeTime(timestamp: message.timestamp, ground: Color.ripul(.canvas),
-                                   tint: Self.cardGround, outline: cardStroke)
+                if pills.shown && message.timestamp > 0 {
+                    NativeEdgeTime(timestamp: message.timestamp, ground: canvasGround,
+                                   tint: resolvedCardGround, outline: cardStroke)
                 }
             }
-            .padding(.top, NativeEdgeMetrics.pillHeight / 2)
-            .contentShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
-            .onTapGesture {
-                onToggleToolbar()
-            }
+            .padding(.top, presentation.respondentLabelMode == .hidden ? 0 : NativeEdgeMetrics.pillHeight / 2)
+            .contentShape(RoundedRectangle(cornerRadius: cardRadius, style: .continuous))
+            .nativeRowTap { toggleToolbar(at: $0) }
         }
         .modifier(NativeSwipeToReplyModifier(onTrigger: onReply))
+        .edgePills(pills, follow: isToolbarOpen)
         .onAppear {
             if let answered = message.askUser?.selectedValues, !answered.isEmpty {
                 multiSelectedValues = Set(answered)
@@ -2548,25 +3132,73 @@ private struct NativeAssistantMessageRowView: View {
     }
 
     @ViewBuilder
+    private var structuredMessageTabs: some View {
+        if !effectiveTabs.isEmpty {
+            ScrollView(.horizontal, showsIndicators: false) {
+                HStack(spacing: 6) {
+                    ForEach(Array(effectiveTabs.enumerated()), id: \.offset) { idx, tab in
+                        Button {
+                            selectedTabIndex = idx
+                        } label: {
+                            Text(tab.label)
+                                .font(.ripul(.caption, weight: selectedTabIndex == idx ? .semibold : .regular))
+                                .foregroundStyle(selectedTabIndex == idx ? Color.ripul(.text) : Color.ripul(.textSecondary))
+                                .padding(.horizontal, 10)
+                                .padding(.vertical, 5)
+                                .background(
+                                    Capsule()
+                                        .fill(selectedTabIndex == idx ? Color.ripul(.accent).opacity(0.18) : Color.ripul(.text).opacity(0.05))
+                                )
+                        }
+                        .buttonStyle(.plain)
+                    }
+                }
+            }
+
+            let clampedIdx = min(max(0, selectedTabIndex), effectiveTabs.count - 1)
+            let activeTab = effectiveTabs[clampedIdx]
+            if activeTab.markdown {
+                NativeChatMarkdownBody(content: activeTab.content, streamsByBlock: true)
+                    .equatable()
+                    .nativeChatRowStateScope("tab:\(clampedIdx)")
+            } else {
+                NativeToolCodeBlock(text: activeTab.content, title: activeTab.label, syntax: .automatic)
+                    .nativeChatRowStateScope("tab:\(clampedIdx)")
+            }
+        }
+    }
+
+    @ViewBuilder
     private var respondentNotchLabel: some View {
+        let isCustom = presentation.respondentLabelMode == .custom
         let resp = message.respondent
-        let identity = ModelIdentity.resolve(modelId: resp?.modelId ?? resp?.label ?? message.senderLabel)
-        let label = resp?.label ?? identity?.label ?? message.senderLabel ?? "Assistant"
-        let glyph = identity?.glyph ?? resp?.icon ?? "✦"
-        let tintColor = identity?.color ?? Color.ripul(.textSecondary)
+        let identity = isCustom ? nil : ModelIdentity.resolve(modelId: resp?.modelId ?? resp?.label ?? message.senderLabel)
+        let label = isCustom
+            ? (presentation.respondentLabelText ?? "Assistant")
+            : (resp?.label ?? identity?.label ?? message.senderLabel ?? "Assistant")
+        let glyph: String? = isCustom
+            ? presentation.respondentLabelIcon
+            : (identity?.glyph ?? resp?.icon ?? "✦")
+        let tintColor = isCustom
+            ? (Color(cssColor: presentation.respondentLabelColor) ?? Color.ripul(.textSecondary))
+            : (identity?.color ?? Color.ripul(.textSecondary))
 
         // At rest, the web chat's compact label: cut into the card's top edge in
         // the card's own fill, only its raised half outlined, in the card's border
         // colour. A patch of the page's colour cut a square hole into the card
         // instead (Peter, 27 Oct 2026). A tap on the card opens it into the pill.
-        NativeEdgeCutIn(edge: .top, ground: Color.ripul(.canvas), tint: Self.cardGround, outline: cardStroke) {
+        NativeEdgeCutIn(edge: .top, ground: canvasGround, tint: resolvedCardGround, outline: cardStroke) {
             HStack(spacing: 4) {
-                respondentGlyph(glyph, size: 10, tint: tintColor)
+                if let glyph, !glyph.isEmpty {
+                    respondentGlyph(glyph, size: 10, tint: tintColor)
+                } else if message.askUser?.submitting == true && message.askUser?.completed != true {
+                    respondentGlyph("", size: 10, tint: tintColor)
+                }
                 Text(label)
                     .font(.ripul(size: 11, weight: .medium))
                     .tracking(0.11)
                     .foregroundStyle(tintColor)
-                if let pct = resp?.contextPercent, pct >= 90 {
+                if !isCustom, let pct = resp?.contextPercent, pct >= 90 {
                     Text("\(pct)%")
                         .font(.ripul(size: 10, weight: .medium))
                         .monospacedDigit()
@@ -2574,6 +3206,7 @@ private struct NativeAssistantMessageRowView: View {
                 }
             }
         }
+        .transition(NativeEdgeMetrics.replacedByPills)
         .accessibilityIdentifier("NativeChat.respondentNotch.\(message.id)")
     }
 
@@ -2585,9 +3218,7 @@ private struct NativeAssistantMessageRowView: View {
     private func respondentGlyph(_ glyph: String, size: CGFloat, tint: Color) -> some View {
         ZStack {
             if let ask = message.askUser, ask.submitting && !ask.completed {
-                ProgressView()
-                    .controlSize(.mini)
-                    .tint(tint)
+                RenderServerSpinner(color: tint, size: 12)
                     .accessibilityLabel("Sending answer")
                     .accessibilityIdentifier("NativeChat.askUser.sending.\(message.id)")
             } else {
@@ -2608,36 +3239,49 @@ private struct NativeAssistantMessageRowView: View {
 
     @ViewBuilder
     private var respondentActionLozenge: some View {
+        let isCustom = presentation.respondentLabelMode == .custom
         let resp = message.respondent
-        let identity = ModelIdentity.resolve(modelId: resp?.modelId ?? resp?.label ?? message.senderLabel)
-        let label = resp?.label ?? identity?.label ?? message.senderLabel ?? "Assistant"
-        let glyph = identity?.glyph ?? resp?.icon ?? "✦"
-        let tintColor = identity?.color ?? Color.ripul(.textSecondary)
+        let identity = isCustom ? nil : ModelIdentity.resolve(modelId: resp?.modelId ?? resp?.label ?? message.senderLabel)
+        let label = isCustom
+            ? (presentation.respondentLabelText ?? "Assistant")
+            : (resp?.label ?? identity?.label ?? message.senderLabel ?? "Assistant")
+        let glyph: String? = isCustom
+            ? presentation.respondentLabelIcon
+            : (identity?.glyph ?? resp?.icon ?? "✦")
+        let tintColor = isCustom
+            ? (Color(cssColor: presentation.respondentLabelColor) ?? Color.ripul(.textSecondary))
+            : (identity?.color ?? Color.ripul(.textSecondary))
+        let revealable = canRevealRespondentMeta
 
-        // Opened, the web chat's full pill: the family's height, outlined in the
-        // model's colour, with a chevron when the turn's details can be shown.
+        // Opened, the web chat's full pill: the family's height, in the model's
+        // colour, with a chevron when the turn's details can be shown. Glass, like
+        // the actions beside it, from iOS 26 and macOS 26; outlined before that.
         Button {
-            if resp != nil {
+            if revealable {
                 withAnimation(.easeInOut(duration: 0.18)) {
                     showRespondentMeta.toggle()
                 }
             }
         } label: {
             HStack(spacing: 4) {
-                respondentGlyph(glyph, size: 12, tint: tintColor)
+                if let glyph, !glyph.isEmpty {
+                    respondentGlyph(glyph, size: 12, tint: tintColor)
+                } else if message.askUser?.submitting == true && message.askUser?.completed != true {
+                    respondentGlyph("", size: 12, tint: tintColor)
+                }
                 Text(label)
                     .font(.ripul(size: 12, weight: .semibold))
                     .tracking(0.24)
                     .foregroundStyle(tintColor)
                 // Only when it calls for attention, as the web's pill shows none:
                 // with it, the actions no longer fit beside the pill on a phone.
-                if let pct = resp?.contextPercent, pct >= 75 {
+                if !isCustom, let pct = resp?.contextPercent, pct >= 75 {
                     Text("\(pct)%")
                         .font(.ripul(size: 10, weight: .medium))
                         .monospacedDigit()
                         .foregroundStyle(pct >= 90 ? Color.ripul(.danger) : Color.ripul(.warning))
                 }
-                if resp != nil {
+                if revealable {
                     Image(systemName: showRespondentMeta ? "chevron.up" : "chevron.down")
                         .font(.ripulIcon(size: 8, weight: .bold))
                         .foregroundStyle(tintColor.opacity(0.7))
@@ -2646,16 +3290,12 @@ private struct NativeAssistantMessageRowView: View {
             .padding(.leading, 7)
             .padding(.trailing, 8)
             .frame(height: NativeEdgeMetrics.pillHeight)
-            .background(
-                Capsule()
-                    .fill(Color.ripul(.surface))
-                    .overlay(
-                        Capsule().strokeBorder(identity.map { $0.color.opacity(showRespondentMeta ? 0.6 : 0.4) } ?? Color.ripul(.separator), lineWidth: 1)
-                    )
-            )
+            .modifier(NativeEdgePillSurface(
+                outline: (isCustom ? Color(cssColor: presentation.respondentLabelColor)?.opacity(0.45) : identity.map { $0.color.opacity(showRespondentMeta ? 0.6 : 0.4) }) ?? Color.ripul(.separator) // theme-mapping: the outline it had, moved into NativeEdgePillSurface
+            ))
         }
-        .buttonStyle(.plain)
-        .transition(.opacity)
+        .buttonStyle(NativeEdgePillButtonStyle())
+        .transition(NativeEdgeMetrics.reveal(from: pills.tapX))
         .accessibilityIdentifier("NativeChat.respondentLozenge.\(message.id)")
     }
 
@@ -2688,6 +3328,15 @@ private struct NativeAssistantMessageRowView: View {
             }
             if let cost = resp.costUsd, cost > 0 {
                 metaRow(label: "Cost", value: String(format: "$%.4f", cost), monospaced: true)
+            }
+            if let chatSummary = bridge?.chatCost.summary(for: message.chatId ?? bridge?.currentSourceChatId),
+               chatSummary.hasDisplayableContent {
+                if !chatSummary.bubbleMetadataValue.isEmpty {
+                    metaRow(label: chatSummary.bubbleMetadataLabel, value: chatSummary.bubbleMetadataValue, monospaced: true)
+                }
+                if let rateLimitDetail = chatSummary.rateLimitDetailText {
+                    metaRow(label: "Rate limit", value: rateLimitDetail, monospaced: true)
+                }
             }
 
             HStack(spacing: 8) {
@@ -2757,12 +3406,35 @@ private struct NativeAssistantMessageRowView: View {
     @ViewBuilder
     private func interactiveQuestionSection(_ ask: NativeAskUser) -> some View {
         VStack(alignment: .leading, spacing: 10) {
+            if ask.permissionObserver {
+                Label(ask.permissionStatus ?? "Waiting for approval", systemImage: "lock.shield")
+                    .font(.ripul(.caption, weight: .semibold))
+                    .foregroundStyle(.ripul(.warning))
+                    .padding(.horizontal, 10)
+                    .padding(.vertical, 4)
+                    .background(Color.ripul(.warning).opacity(0.14), in: Capsule())
+                    .lineLimit(1)
+                    .accessibilityIdentifier("NativeChat.askUser.permissionStatus.\(message.id)")
+            } else if let recipients = ask.recipients, !recipients.isEmpty {
+                let label = "For \(ListFormatter.localizedString(byJoining: recipients))\(ask.isPermission ? " · Approval" : "")"
+                let tint: Color = ask.isPermission ? Color.ripul(.warning) : Color.ripul(.textSecondary)
+                let bg: Color = ask.isPermission ? Color.ripul(.warning).opacity(0.14) : Color.ripul(.text).opacity(0.08)
+                Label(label, systemImage: ask.isPermission ? "lock.shield" : "person.fill")
+                    .font(.ripul(.caption, weight: .semibold))
+                    .foregroundStyle(tint)
+                    .padding(.horizontal, 10)
+                    .padding(.vertical, 4)
+                    .background(bg, in: Capsule())
+                    .lineLimit(1)
+                    .accessibilityIdentifier("NativeChat.askUser.recipients.\(message.id)")
+            }
+
             if !ask.question.isEmpty {
                 NativeChatMarkdownBody(content: ask.question)
                     .equatable()
             }
 
-            if !ask.options.isEmpty {
+            if !ask.permissionObserver && !ask.options.isEmpty {
                 VStack(alignment: .leading, spacing: 8) {
                     ForEach(ask.options) { opt in
                         questionOptionRow(opt, ask: ask)
@@ -2788,7 +3460,7 @@ private struct NativeAssistantMessageRowView: View {
                 }
             }
 
-            if let dateInput = ask.dateInput {
+            if !ask.permissionObserver, let dateInput = ask.dateInput {
                 if ask.completed, let ans = ask.answer, !ans.isEmpty {
                     HStack(spacing: 6) {
                         Image(systemName: "calendar.badge.checkmark")
@@ -2821,7 +3493,7 @@ private struct NativeAssistantMessageRowView: View {
                 }
             }
 
-            if ask.passwordInput && !ask.completed {
+            if !ask.permissionObserver && ask.passwordInput && !ask.completed {
                 HStack(spacing: 8) {
                     SecureField("Enter password or secret…", text: $passwordText)
                         .textFieldStyle(.roundedBorder)
@@ -2857,20 +3529,34 @@ private struct NativeAssistantMessageRowView: View {
                     .accessibilityIdentifier("NativeChat.askUser.error.\(message.id)")
             }
 
-            // Typed reply summary when completed and not already represented by a selected option or date picker
-            if let answer = ask.freeTextAnswer {
-                HStack(spacing: 6) {
-                    Image(systemName: "checkmark.circle.fill")
-                        .font(.ripulIcon(size: 13))
-                        .foregroundStyle(.ripul(.success))
-                    Text("Answered: \(answer)")
-                        .font(.ripul(.caption, weight: .medium))
-                        .foregroundStyle(.ripul(.textSecondary))
-                        .lineLimit(2)
+            #if os(iOS)
+            if !ask.passwordInput,
+               let responseKey = ask.responseKey, !responseKey.isEmpty,
+               !responseKey.hasPrefix("owner_browser_access_"),
+               let activeBridge = bridge,
+               let chatId = message.chatId ?? activeBridge.currentSourceChatId, !chatId.isEmpty {
+                Button {
+                    let firstLine = ask.question.split(separator: "\n", maxSplits: 1).first.map(String.init) ?? ""
+                    let title = firstLine.isEmpty ? "Question discussion" : String(firstLine.prefix(100))
+                    let req = QuestionThreadOpenRequest(
+                        chatId: chatId,
+                        questionId: responseKey,
+                        title: title,
+                        question: ask.question,
+                        fallbackFormThreadId: ask.threadId,
+                        fallbackFormActionId: ask.actionId
+                    )
+                    QuestionThreadWindow.show(bridge: activeBridge, request: req)
+                } label: {
+                    Label(QuestionThreadRules.inChatDiscussLabel(count: ask.discussionMessageCount, completed: ask.completed),
+                          systemImage: "bubble.left.and.bubble.right")
+                        .font(.ripul(.caption, weight: .semibold))
                 }
-                .padding(.top, 2)
-                .accessibilityIdentifier("NativeChat.askUser.answered.\(message.id)")
+                .buttonStyle(.borderless)
+                .foregroundStyle(Color.accentColor)
+                .accessibilityIdentifier("NativeChat.askUser.discuss.\(message.id)")
             }
+            #endif
         }
     }
 
@@ -3019,6 +3705,8 @@ private struct NativeUserNoteRowView: View {
 
     @NativeRowState("note.isExpanded") private var isExpanded = false
     @State private var copiedFeedback = false
+    /// The pills a tap shows, as this row animates them.
+    private var pills = NativeEdgePills()
 
     private let noteAccent = Color(red: 0.58, green: 0.39, blue: 0.85) // theme-exempt: distinct user note and artefact badge accent
 
@@ -3036,83 +3724,122 @@ private struct NativeUserNoteRowView: View {
     }
 
     private var noteCard: some View {
-        VStack(alignment: .leading, spacing: 4) {
-            HStack(spacing: 0) {
-                Rectangle()
-                    .fill(noteAccent)
-                    .frame(width: 3)
-
-                VStack(alignment: .leading, spacing: 4) {
-                    HStack(spacing: 6) {
-                        Image(systemName: "note.text")
-                            .font(.ripulIcon(size: 11))
-                            .foregroundStyle(noteAccent)
-                        Text(message.senderLabel ?? "Note")
-                            .font(.ripul(.caption, weight: .semibold))
-                            .foregroundStyle(noteAccent)
-                        Spacer()
-                        if message.content.count > 140 {
-                            Button(isExpanded ? "Show less" : "Show more") {
-                                withAnimation(.easeInOut(duration: 0.18)) { isExpanded.toggle() }
-                            }
-                            .font(.ripul(.caption2, weight: .medium))
-                            .foregroundStyle(noteAccent)
-                            .buttonStyle(.plain)
-                        }
-                    }
-
-                    Text(message.content)
-                        .font(.ripul(.callout))
-                        .foregroundStyle(.ripul(.text))
-                        .lineLimit(isExpanded ? nil : 3)
-                        .fixedSize(horizontal: false, vertical: true)
-                }
-                .padding(.horizontal, 10)
-                .padding(.vertical, 8)
+        let showsRightRoomAvatar = message.isRoom
+        let showsLeftGroupAvatar = !message.isRoom && message.isGroupChat && !message.isOwnMessage
+        let alignRight = message.isRoom || (message.isGroupChat && message.isOwnMessage)
+        return HStack(alignment: .bottom, spacing: 8) {
+            if alignRight {
+                Spacer(minLength: 44)
             }
-            .background(
-                RoundedRectangle(cornerRadius: 8, style: .continuous)
-                    .fill(noteAccent.opacity(0.08))
-            )
-            .clipShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
-            .overlay(
-                RoundedRectangle(cornerRadius: 8, style: .continuous)
-                    .strokeBorder(noteAccent.opacity(0.25), lineWidth: 1)
-            )
-            // What a tap reveals, cut into the note's top edge at its right as the
-            // web chat's note has it: over the note, so it never moves.
-            .overlay(alignment: .topTrailing) {
-                if isToolbarOpen {
-                    HStack(spacing: 6) {
-                        NativeBubbleActionLozenge(
-                            title: isExpanded ? "Collapse" : "Expand",
-                            systemImage: isExpanded ? "arrow.down.right.and.arrow.up.left" : "arrow.up.left.and.arrow.down.right"
-                        ) {
-                            withAnimation(.easeInOut(duration: 0.18)) { isExpanded.toggle() }
-                        }
-                        NativeBubbleActionLozenge(
-                            title: copiedFeedback ? "Copied" : "Copy",
-                            systemImage: copiedFeedback ? "checkmark" : "doc.on.doc",
-                            isActive: copiedFeedback
-                        ) {
-                            copyToClipboard(message.content)
-                            copiedFeedback = true
-                            Task { @MainActor in
-                                try? await Task.sleep(nanoseconds: 1_200_000_000)
-                                copiedFeedback = false
+            if showsLeftGroupAvatar {
+                NativeParticipantAvatarView(
+                    name: message.senderLabel ?? "Participant",
+                    avatarUrl: message.avatarUrl,
+                    identity: message.senderUserId ?? message.senderLabel ?? "Participant",
+                    size: 30
+                )
+                .frame(width: 30, height: 30)
+            }
+            VStack(alignment: .leading, spacing: 4) {
+                HStack(spacing: 0) {
+                    if !message.isRoom {
+                        Rectangle()
+                            .fill(noteAccent)
+                            .frame(width: 3)
+                    }
+
+                    VStack(alignment: .leading, spacing: 4) {
+                        HStack(spacing: 6) {
+                            Image(systemName: "note.text")
+                                .font(.ripulIcon(size: 11))
+                                .foregroundStyle(noteAccent)
+                            Text(message.senderLabel ?? "Note")
+                                .font(.ripul(.caption, weight: .semibold))
+                                .foregroundStyle(noteAccent)
+                            Spacer()
+                            if message.content.count > 140 {
+                                Button(isExpanded ? "Show less" : "Show more") {
+                                    withAnimation(.easeInOut(duration: 0.18)) { isExpanded.toggle() }
+                                }
+                                .font(.ripul(.caption2, weight: .medium))
+                                .foregroundStyle(noteAccent)
+                                .buttonStyle(.plain)
                             }
                         }
+
+                        Text(message.content)
+                            .font(.ripul(.callout))
+                            .foregroundStyle(.ripul(.text))
+                            .lineLimit(isExpanded ? nil : 3)
+                            .fixedSize(horizontal: false, vertical: true)
                     }
-                    .fixedSize()
+                    .padding(.horizontal, 10)
+                    .padding(.vertical, 8)
+                }
+                .background(
+                    RoundedRectangle(cornerRadius: 8, style: .continuous)
+                        .fill(noteAccent.opacity(0.08))
+                )
+                .overlay(
+                    RoundedRectangle(cornerRadius: 8, style: .continuous)
+                        .strokeBorder(noteAccent.opacity(0.25), lineWidth: 1)
+                )
+                // What a tap reveals, cut into the note's top edge at its right as the
+                // web chat's note has it: over the note, so it never moves. Only the
+                // pills come and go, so they grow about their own span.
+                .overlay(alignment: .topTrailing) {
+                    ZStack {
+                        if pills.mounted {
+                            notePills
+                                .fixedSize()
+                                .edgePillsReveal(pills)
+                        }
+                    }
                     .padding(.trailing, 10)
                     .offset(y: -NativeEdgeMetrics.pillHeight / 2)
-                    .transition(.opacity)
+                }
+                .contentShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
+                .nativeRowTap { location in
+                    pills.set(!isToolbarOpen, from: location.x)
+                    onToggleToolbar()
                 }
             }
-            .contentShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
-            .onTapGesture { onToggleToolbar() }
+            if showsRightRoomAvatar {
+                NativeParticipantAvatarView(
+                    name: message.senderLabel ?? "Participant",
+                    avatarUrl: message.avatarUrl,
+                    identity: message.senderUserId ?? message.senderLabel ?? "Participant",
+                    size: 30
+                )
+                .frame(width: 30, height: 30)
+            }
         }
+        .edgePills(pills, follow: isToolbarOpen)
         .accessibilityIdentifier("NativeChat.userNote.\(message.id)")
+    }
+
+    /// The note's pills: open it in full, copy it.
+    private var notePills: some View {
+        HStack(spacing: 6) {
+            NativeBubbleActionLozenge(
+                title: isExpanded ? "Collapse" : "Expand",
+                systemImage: isExpanded ? "arrow.down.right.and.arrow.up.left" : "arrow.up.left.and.arrow.down.right"
+            ) {
+                withAnimation(.easeInOut(duration: 0.18)) { isExpanded.toggle() }
+            }
+            NativeBubbleActionLozenge(
+                title: copiedFeedback ? "Copied" : "Copy",
+                systemImage: copiedFeedback ? "checkmark" : "doc.on.doc",
+                isActive: copiedFeedback
+            ) {
+                copyToClipboard(message.content)
+                copiedFeedback = true
+                Task { @MainActor in
+                    try? await Task.sleep(nanoseconds: 1_200_000_000)
+                    copiedFeedback = false
+                }
+            }
+        }
     }
 }
 
@@ -4057,7 +4784,6 @@ private struct NativeArtefactCardContentView: View {
             RoundedRectangle(cornerRadius: 12, style: .continuous)
                 .fill(Color.ripul(.surface))
         )
-        .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
         .overlay(
             RoundedRectangle(cornerRadius: 12, style: .continuous)
                 .strokeBorder(Color.ripul(.separator), lineWidth: 1)
@@ -4333,7 +5059,21 @@ private struct NativeErrorRowView: View {
 private struct NativeCliEventSeamRowView: View {
     let messageId: String
     let event: NativeCliEventInfo
+    let bridge: AgentBridge?
+    let chatId: String?
+    /// A coding agent's sign-in notice: Sign in to <agent> and Send again under it (NativeAgentSignIn).
+    private let signIn: NativeAgentSignIn?
     @NativeRowState("cliEvent.expanded") private var expanded = false
+    @State private var sending = false
+    @Environment(\.openURL) private var openURL
+
+    init(messageId: String, event: NativeCliEventInfo, bridge: AgentBridge? = nil, chatId: String? = nil) {
+        self.messageId = messageId
+        self.event = event
+        self.bridge = bridge
+        self.chatId = chatId
+        signIn = event.kind == "signin" ? NativeAgentSignIn(rawJson: event.rawJson) : nil
+    }
 
     private var accentColor: Color {
         switch event.accent {
@@ -4420,6 +5160,27 @@ private struct NativeCliEventSeamRowView: View {
                     .padding(.horizontal, 10)
             }
 
+            // Straight to that agent's accounts on that Mac, then the message again (Peter, 11 November 2026:
+            // "a card in chat (for all sign ins) so we can take them straight into account sign up").
+            if let signIn, !signIn.resolved {
+                HStack(spacing: 8) {
+                    Button {
+                        if let link = signIn.accountLink { openURL(link) }
+                    } label: {
+                        Label("Sign in to \(signIn.agentName)", systemImage: "person.badge.key")
+                    }
+                    .buttonStyle(.borderedProminent)
+                    .accessibilityIdentifier("NativeChat.signIn.open.\(messageId)")
+                    Button(sending ? "Sending…" : "Send again") { sendAgain() }
+                        .buttonStyle(.bordered)
+                        .disabled(sending || bridge == nil)
+                        .accessibilityIdentifier("NativeChat.signIn.sendAgain.\(messageId)")
+                }
+                .controlSize(.small)
+                .font(.ripul(.caption, weight: .semibold)) // theme-mapping: new; the notice's buttons, as its caption
+                .padding(.horizontal, 10)
+            }
+
             if expanded, let rawJson = event.rawJson, !rawJson.isEmpty {
                 NativeToolCodeBlock(text: rawJson, title: event.label, titleFont: .ripul(.caption), syntax: .json)
                     .padding(.horizontal, 4)
@@ -4427,6 +5188,21 @@ private struct NativeCliEventSeamRowView: View {
         }
         .padding(.vertical, 4)
         .accessibilityIdentifier("NativeChat.cliEvent.\(messageId)")
+    }
+
+    /// The web side sends the message the agent never answered, once, and marks the notice
+    /// (nativeChatMessageForwarder `sendSignInOn`); the notice then reads "can reply again" and its
+    /// buttons go. If nothing comes back, the button is offered again after a while.
+    private func sendAgain() {
+        guard let bridge, !sending else { return }
+        sending = true
+        bridge.send([
+            "type": "agent-framework:nativeChat:action",
+            "op": "sendSignInOn",
+            "chatId": chatId ?? bridge.currentSourceChatId ?? "",
+            "messageId": messageId,
+        ])
+        DispatchQueue.main.asyncAfter(deadline: .now() + 15) { sending = false }
     }
 }
 
@@ -4482,6 +5258,7 @@ private struct NativeChatStructuredTableView: View {
                     }
                 }
             }
+            // scroll-ok: clips striped table rows to border
             .clipShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
             .overlay(
                 RoundedRectangle(cornerRadius: 8, style: .continuous)
@@ -4498,66 +5275,256 @@ private struct NativeParticipantAvatarView: View {
     let identity: String
     var size: CGFloat = 32
 
-    private static let palette: [Color] = [
-        Color(red: 0.286, green: 0.416, blue: 0.624), // theme-exempt: deterministic participant avatar palette
-        Color(red: 0.604, green: 0.298, blue: 0.439), // theme-exempt: deterministic participant avatar palette
-        Color(red: 0.224, green: 0.490, blue: 0.451), // theme-exempt: deterministic participant avatar palette
-        Color(red: 0.518, green: 0.376, blue: 0.631), // theme-exempt: deterministic participant avatar palette
-        Color(red: 0.573, green: 0.396, blue: 0.157), // theme-exempt: deterministic participant avatar palette
-        Color(red: 0.298, green: 0.447, blue: 0.510), // theme-exempt: deterministic participant avatar palette
-    ]
-
-    private var fill: Color {
-        var hash: Int32 = 0
-        for scalar in identity.unicodeScalars {
-            hash = (hash &* 31) &+ Int32(bitPattern: scalar.value)
-        }
-        let idx = Int(abs(Int64(hash)) % Int64(Self.palette.count))
-        return Self.palette[idx]
-    }
-
-    private var initials: String {
-        let words = name.split { $0.isWhitespace }.map(String.init)
-        if words.count > 1, let first = words.first?.first, let last = words.last?.first {
-            return "\(first)\(last)".uppercased()
-        }
-        return String((words.first ?? "?").prefix(2)).uppercased()
-    }
-
     var body: some View {
-        GeometryReader { geo in
-            let d = min(geo.size.width, geo.size.height) > 0 ? min(geo.size.width, geo.size.height) : size
-            ZStack {
-                Circle().fill(fill)
-                if let avatarUrl, let url = URL(string: avatarUrl) {
-                    AsyncImage(url: url) { image in
-                        image.resizable().scaledToFill()
-                    } placeholder: {
-                        Text(initials)
-                            .font(.ripul(size: d * 0.36, weight: .semibold))
-                            .foregroundStyle(.ripul(system: .white))
-                    }
-                } else {
-                    Text(initials)
-                        .font(.ripul(size: d * 0.36, weight: .semibold))
-                        .foregroundStyle(.ripul(system: .white))
-                }
-            }
-            .frame(width: d, height: d)
-            .clipShape(Circle())
-        }
-        .frame(idealWidth: size, idealHeight: size)
-        .accessibilityLabel(name)
+        RipulAvatarView(
+            name: name,
+            avatarUrl: avatarUrl,
+            identity: identity,
+            size: size
+        )
     }
 }
 
-/// Adaptive layout for incoming group messages: measures the bubble at both the
-/// side-by-side width (next to the avatar) and the full underneath width, and
+/// Background fill, rounded outline, and optional inner vertical accent stripe for
+/// `NativeAdaptiveGroupBubbleLayout`. Uses a `ZStack` of `RoundedRectangle` shapes so
+/// it always expands to the full proposed bubble `(width, height)` even when `showsStripe`
+/// is `false` (an `HStack` containing only a `Spacer` collapses to height 0).
+struct NativeAdaptiveBubbleChromeView: View {
+    let leading: Bool
+    let showsStripe: Bool
+    let showsAccentTint: Bool
+    let stroke: Color
+    let lineWidth: CGFloat
+    var customFill: Color? = nil
+    var cornerRadius: CGFloat = 10
+
+    private var shape: RoundedRectangle {
+        RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
+    }
+
+    var body: some View {
+        ZStack {
+            if let customFill {
+                shape.fill(customFill)
+            } else {
+                shape.fill(Color.ripul(.surface))
+                if showsAccentTint {
+                    shape.fill(Color.ripul(.accent).opacity(0.08))
+                }
+            }
+            if showsStripe {
+                HStack(spacing: 0) {
+                    if leading {
+                        RoundedRectangle(cornerRadius: 1.5)
+                            .fill(Color.ripul(.accent).opacity(0.75))
+                            .frame(width: 3)
+                            .padding(.vertical, 5)
+                            .padding(.leading, 3)
+                        Spacer(minLength: 0)
+                    } else {
+                        Spacer(minLength: 0)
+                        RoundedRectangle(cornerRadius: 1.5)
+                            .fill(Color.ripul(.accent))
+                            .frame(width: 3)
+                            .padding(.vertical, 5)
+                            .padding(.trailing, 3)
+                    }
+                }
+            }
+            shape.strokeBorder(stroke, lineWidth: lineWidth)
+        }
+    }
+}
+
+/// Layout for room chat bubbles with a sender tab cut into the top border:
+/// - Left-aligned agent / other-chat / notice bubbles: icon + name sit in a top-left
+///   `NativeEdgeCutIn` tab (no floating header above or icon gutter beside).
+/// - Right-aligned human bubbles: sender name sits in a top-right `NativeEdgeCutIn`
+///   tab while the person's 30pt circular photo avatar stays beside the bubble on the right.
+/// Subviews (always 4): `[0: chrome, 1: avatar, 2: content, 3: tab]`.
+@available(iOS 16.0, macOS 14.0, *)
+struct NativeRoomTabBubbleLayout: Layout {
+    var alignment: HorizontalAlignment
+    var showsSideAvatar: Bool
+    var hasTab: Bool
+
+    private let sideAvatarSize: CGFloat = 30
+    private let avatarGap: CGFloat = 8
+    private let oppositeMargin: CGFloat = 36
+    private let topClearance: CGFloat = NativeEdgeMetrics.pillHeight / 2
+    private let padX: CGFloat = 12
+    private let padTop: CGFloat = 14
+    private let padBottom: CGFloat = 10
+    private let tabEdgeInset: CGFloat = 10
+
+    /// Drops the redundant "(sent a message)" suffix everywhere, and all
+    /// agent-comms parenthetical suffixes inside rooms.
+    static func cleanSenderLabel(_ raw: String?, isRoom: Bool) -> String {
+        let trimmed = (raw ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { return "" }
+        let suffixes = isRoom
+            ? [" (sent a message)", " (replied)", " (sent a task)"]
+            : [" (sent a message)"]
+        for suffix in suffixes where trimmed.hasSuffix(suffix) {
+            return String(trimmed.dropLast(suffix.count)).trimmingCharacters(in: .whitespacesAndNewlines)
+        }
+        return trimmed
+    }
+
+    struct Metrics {
+        var totalWidth: CGFloat
+        var totalHeight: CGFloat
+        var bubbleSize: CGSize
+        var contentSize: CGSize
+        var tabSize: CGSize
+    }
+
+    struct Cache {
+        var width: CGFloat?
+        var alignment: HorizontalAlignment?
+        var showsSideAvatar: Bool?
+        var hasTab: Bool?
+        var metrics: Metrics?
+    }
+
+    func makeCache(subviews: Subviews) -> Cache { Cache() }
+    func updateCache(_ cache: inout Cache, subviews: Subviews) { cache = Cache() }
+
+    private func computeMetrics(proposal: ProposedViewSize, subviews: Subviews) -> Metrics {
+        let totalWidth = max(200, proposal.width ?? 340)
+        guard subviews.count == 4 else {
+            return Metrics(totalWidth: totalWidth, totalHeight: 44, bubbleSize: .zero, contentSize: .zero, tabSize: .zero)
+        }
+        let contentView = subviews[2]
+        let tabView = subviews[3]
+        let maxBubbleWidth = showsSideAvatar
+            ? max(140, totalWidth - sideAvatarSize - avatarGap - oppositeMargin)
+            : totalWidth
+        let maxTabWidth = max(60, maxBubbleWidth - tabEdgeInset * 2)
+        let tabSize = hasTab
+            ? tabView.sizeThatFits(ProposedViewSize(width: maxTabWidth, height: NativeEdgeMetrics.cutInHeight))
+            : .zero
+        let maxContentWidth = max(80, maxBubbleWidth - padX * 2)
+        let contentSize = contentView.sizeThatFits(ProposedViewSize(width: maxContentWidth, height: nil))
+        let minTabBubbleWidth = hasTab ? (tabSize.width + tabEdgeInset * 2 + 8) : 0
+        let bubbleWidth = min(maxBubbleWidth, max(contentSize.width + padX * 2, minTabBubbleWidth))
+        let bubbleHeight = padTop + contentSize.height + padBottom
+        let bodyHeight = max(showsSideAvatar ? sideAvatarSize : 0, bubbleHeight)
+        return Metrics(
+            totalWidth: totalWidth,
+            totalHeight: topClearance + bodyHeight,
+            bubbleSize: CGSize(width: bubbleWidth, height: bubbleHeight),
+            contentSize: contentSize,
+            tabSize: tabSize
+        )
+    }
+
+    private func metrics(_ proposal: ProposedViewSize, _ subviews: Subviews, _ cache: inout Cache) -> Metrics {
+        guard NativeChatPerformance.isEnabled(.groupBubbleCache) else {
+            return computeMetrics(proposal: proposal, subviews: subviews)
+        }
+        let width = max(200, proposal.width ?? 340)
+        if cache.width == width,
+           cache.alignment == alignment,
+           cache.showsSideAvatar == showsSideAvatar,
+           cache.hasTab == hasTab,
+           let kept = cache.metrics {
+            return kept
+        }
+        let measured = computeMetrics(proposal: proposal, subviews: subviews)
+        cache = Cache(width: width, alignment: alignment, showsSideAvatar: showsSideAvatar, hasTab: hasTab, metrics: measured)
+        return measured
+    }
+
+    func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout Cache) -> CGSize {
+        let m = metrics(proposal, subviews, &cache)
+        return CGSize(width: m.totalWidth, height: m.totalHeight)
+    }
+
+    func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout Cache) {
+        guard subviews.count == 4 else { return }
+        let m = metrics(ProposedViewSize(width: bounds.width, height: bounds.height), subviews, &cache)
+        let chromeView = subviews[0]
+        let avatarView = subviews[1]
+        let contentView = subviews[2]
+        let tabView = subviews[3]
+        let isTrailing = alignment == .trailing
+
+        let bubbleX: CGFloat
+        if isTrailing {
+            if showsSideAvatar {
+                let avatarX = bounds.maxX - sideAvatarSize
+                let avatarY = bounds.maxY - sideAvatarSize
+                avatarView.place(
+                    at: CGPoint(x: avatarX, y: avatarY),
+                    anchor: .topLeading,
+                    proposal: ProposedViewSize(width: sideAvatarSize, height: sideAvatarSize)
+                )
+                bubbleX = avatarX - avatarGap - m.bubbleSize.width
+            } else {
+                avatarView.place(at: bounds.origin, anchor: .topLeading, proposal: ProposedViewSize(width: 0, height: 0))
+                bubbleX = bounds.maxX - m.bubbleSize.width
+            }
+        } else {
+            if showsSideAvatar {
+                let avatarY = bounds.maxY - sideAvatarSize
+                avatarView.place(
+                    at: CGPoint(x: bounds.minX, y: avatarY),
+                    anchor: .topLeading,
+                    proposal: ProposedViewSize(width: sideAvatarSize, height: sideAvatarSize)
+                )
+                bubbleX = bounds.minX + sideAvatarSize + avatarGap
+            } else {
+                avatarView.place(at: bounds.origin, anchor: .topLeading, proposal: ProposedViewSize(width: 0, height: 0))
+                bubbleX = bounds.minX
+            }
+        }
+
+        let bubbleY = bounds.maxY - m.bubbleSize.height
+        chromeView.place(
+            at: CGPoint(x: bubbleX, y: bubbleY),
+            anchor: .topLeading,
+            proposal: ProposedViewSize(width: m.bubbleSize.width, height: m.bubbleSize.height)
+        )
+        contentView.place(
+            at: CGPoint(x: bubbleX + padX, y: bubbleY + padTop),
+            anchor: .topLeading,
+            proposal: ProposedViewSize(width: max(0, m.bubbleSize.width - padX * 2), height: m.contentSize.height)
+        )
+        if hasTab {
+            let tabW = min(m.tabSize.width, max(40, m.bubbleSize.width - tabEdgeInset * 2))
+            let tabH = m.tabSize.height > 0 ? m.tabSize.height : NativeEdgeMetrics.cutInHeight
+            let tabX = isTrailing
+                ? (bubbleX + m.bubbleSize.width - tabEdgeInset - tabW)
+                : (bubbleX + tabEdgeInset)
+            let tabY = bubbleY - tabH * 0.5
+            tabView.place(
+                at: CGPoint(x: tabX, y: tabY),
+                anchor: .topLeading,
+                proposal: ProposedViewSize(width: tabW, height: tabH)
+            )
+        } else {
+            tabView.place(at: bounds.origin, anchor: .topLeading, proposal: ProposedViewSize(width: 0, height: 0))
+        }
+    }
+}
+
+/// Adaptive layout for avatar-bearing group and room messages: measures the bubble at
+/// both the side-by-side width (next to the avatar) and the full underneath width, and
 /// converts to placing the bubble underneath the `[Avatar + Sender]` header row
 /// when and only when doing so results in net-net less vertical height.
+/// Supports both `.leading` (incoming group / agent room posts) and `.trailing`
+/// (human messages in rooms).
 @available(iOS 16.0, macOS 14.0, *)
-private struct NativeAdaptiveGroupBubbleLayout: Layout {
+struct NativeAdaptiveGroupBubbleLayout: Layout {
+    var alignment: HorizontalAlignment = .leading
     var hasSender: Bool
+    var showsStripe: Bool = true
+
+    /// Text taller than this underneath is laid out underneath without measuring it beside the
+    /// avatar (`groupBubbleMeasuresOnce`): a fifth narrower adds at least this much over the
+    /// header's 28 pt.
+    static let measuresOnceAbove: CGFloat = 200
 
     private let sideAvatarSize: CGFloat = 30
     private let headerAvatarSize: CGFloat = 24
@@ -4570,7 +5537,9 @@ private struct NativeAdaptiveGroupBubbleLayout: Layout {
     private let padY: CGFloat = 10
     private let senderSpacing: CGFloat = 6
 
-    private struct Metrics {
+    private var stripeInset: CGFloat { showsStripe ? stripeWidth : 0 }
+
+    struct Metrics {
         var useUnderneath: Bool
         var totalWidth: CGFloat
         var totalHeight: CGFloat
@@ -4599,23 +5568,41 @@ private struct NativeAdaptiveGroupBubbleLayout: Layout {
         }
         let senderView = subviews[2]
         let contentView = subviews[3]
+        let stripe = stripeInset
 
         let maxSideBubbleWidth = max(140, totalWidth - sideAvatarSize - avatarGap - trailingSpacer)
-        let maxSideContentWidth = max(80, maxSideBubbleWidth - stripeWidth - padX * 2)
+        let maxSideContentWidth = max(80, maxSideBubbleWidth - stripe - padX * 2)
         let senderSize = hasSender
             ? senderView.sizeThatFits(ProposedViewSize(width: maxSideContentWidth, height: nil))
             : .zero
+        // Tall text always lays out shorter underneath its sender, so it is measured only there
+        // (`groupBubbleMeasuresOnce`): beside the avatar the text is about a fifth narrower and
+        // so taller by far more than the header's line. On the 17 Pro Max a relayed agent
+        // message's row cost 8-16 ms against 3-5 ms for its text alone (22 November 2026).
+        if NativeChatPerformance.isEnabled(.groupBubbleMeasuresOnce) {
+            let maxUnderContentWidth = max(120, totalWidth - stripe - padX * 2)
+            let under = contentView.sizeThatFits(ProposedViewSize(width: maxUnderContentWidth, height: nil))
+            if under.height > Self.measuresOnceAbove {
+                let headerHeight = max(headerAvatarSize, senderSize.height)
+                let bubble = CGSize(width: min(totalWidth, under.width + stripe + padX * 2), height: padY * 2 + under.height)
+                return Metrics(useUnderneath: true, totalWidth: totalWidth,
+                               totalHeight: headerHeight + headerBottomGap + bubble.height,
+                               sideBubbleSize: .zero, sideContentSize: .zero,
+                               underBubbleSize: bubble, underContentSize: under,
+                               senderSize: senderSize, headerHeight: headerHeight)
+            }
+        }
         let sideContentSize = contentView.sizeThatFits(ProposedViewSize(width: maxSideContentWidth, height: nil))
         let sideInnerWidth = max(senderSize.width, sideContentSize.width)
-        let sideBubbleWidth = min(maxSideBubbleWidth, sideInnerWidth + stripeWidth + padX * 2)
+        let sideBubbleWidth = min(maxSideBubbleWidth, sideInnerWidth + stripe + padX * 2)
         let sideSenderBlock = hasSender ? (senderSize.height + senderSpacing) : 0
         let sideBubbleHeight = padY * 2 + sideSenderBlock + sideContentSize.height
         let sideTotalHeight = max(sideAvatarSize, sideBubbleHeight)
 
         let maxUnderBubbleWidth = totalWidth
-        let maxUnderContentWidth = max(120, maxUnderBubbleWidth - stripeWidth - padX * 2)
+        let maxUnderContentWidth = max(120, maxUnderBubbleWidth - stripe - padX * 2)
         let underContentSize = contentView.sizeThatFits(ProposedViewSize(width: maxUnderContentWidth, height: nil))
-        let underBubbleWidth = min(maxUnderBubbleWidth, underContentSize.width + stripeWidth + padX * 2)
+        let underBubbleWidth = min(maxUnderBubbleWidth, underContentSize.width + stripe + padX * 2)
         let underBubbleHeight = padY * 2 + underContentSize.height
         let headerHeight = max(headerAvatarSize, senderSize.height)
         let underTotalHeight = headerHeight + headerBottomGap + underBubbleHeight
@@ -4635,63 +5622,127 @@ private struct NativeAdaptiveGroupBubbleLayout: Layout {
         )
     }
 
-    func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
-        let m = computeMetrics(proposal: proposal, subviews: subviews)
+    /// The sizes measured for one width, from sizing to placing (`groupBubbleCache`).
+    /// Cleared whenever the subviews change.
+    struct Cache {
+        var width: CGFloat?
+        var alignment: HorizontalAlignment?
+        var showsStripe: Bool?
+        var metrics: Metrics?
+    }
+
+    func makeCache(subviews: Subviews) -> Cache { Cache() }
+
+    func updateCache(_ cache: inout Cache, subviews: Subviews) { cache = Cache() }
+
+    /// The metrics for `proposal`: kept from the last measurement at the same width when
+    /// `groupBubbleCache` is on, so placing does not measure the text at both widths again.
+    private func metrics(_ proposal: ProposedViewSize, _ subviews: Subviews, _ cache: inout Cache) -> Metrics {
+        guard NativeChatPerformance.isEnabled(.groupBubbleCache) else {
+            return computeMetrics(proposal: proposal, subviews: subviews)
+        }
+        let width = max(200, proposal.width ?? 340)
+        if cache.width == width, cache.alignment == alignment, cache.showsStripe == showsStripe, let kept = cache.metrics {
+            return kept
+        }
+        let measured = computeMetrics(proposal: proposal, subviews: subviews)
+        cache = Cache(width: width, alignment: alignment, showsStripe: showsStripe, metrics: measured)
+        return measured
+    }
+
+    func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout Cache) -> CGSize {
+        let m = metrics(proposal, subviews, &cache)
         return CGSize(width: m.totalWidth, height: m.totalHeight)
     }
 
-    func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
+    func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout Cache) {
         guard subviews.count == 4 else { return }
-        let m = computeMetrics(proposal: ProposedViewSize(width: bounds.width, height: bounds.height), subviews: subviews)
+        let m = metrics(ProposedViewSize(width: bounds.width, height: bounds.height), subviews, &cache)
         let chromeView = subviews[0]
         let avatarView = subviews[1]
         let senderView = subviews[2]
         let contentView = subviews[3]
+        let isTrailing = alignment == .trailing
+        let leadingStripe = isTrailing ? 0 : stripeInset
+        let stripe = stripeInset
 
         if m.useUnderneath {
             let avatarY = bounds.minY + (m.headerHeight - headerAvatarSize) * 0.5
-            avatarView.place(
-                at: CGPoint(x: bounds.minX, y: avatarY),
-                anchor: .topLeading,
-                proposal: ProposedViewSize(width: headerAvatarSize, height: headerAvatarSize)
-            )
-            if hasSender {
-                let senderY = bounds.minY + (m.headerHeight - m.senderSize.height) * 0.5
-                senderView.place(
-                    at: CGPoint(x: bounds.minX + headerAvatarSize + headerAvatarGap, y: senderY),
+            let maxSenderW = max(60, bounds.width - headerAvatarSize - headerAvatarGap)
+            if isTrailing {
+                let avatarX = bounds.maxX - headerAvatarSize
+                avatarView.place(
+                    at: CGPoint(x: avatarX, y: avatarY),
                     anchor: .topLeading,
-                    proposal: ProposedViewSize(width: max(60, bounds.width - headerAvatarSize - headerAvatarGap), height: m.senderSize.height)
+                    proposal: ProposedViewSize(width: headerAvatarSize, height: headerAvatarSize)
                 )
+                if hasSender {
+                    let senderY = bounds.minY + (m.headerHeight - m.senderSize.height) * 0.5
+                    let senderW = min(m.senderSize.width, maxSenderW)
+                    senderView.place(
+                        at: CGPoint(x: avatarX - headerAvatarGap - senderW, y: senderY),
+                        anchor: .topLeading,
+                        proposal: ProposedViewSize(width: senderW, height: m.senderSize.height)
+                    )
+                } else {
+                    senderView.place(at: bounds.origin, anchor: .topLeading, proposal: ProposedViewSize(width: 0, height: 0))
+                }
             } else {
-                senderView.place(at: bounds.origin, anchor: .topLeading, proposal: ProposedViewSize(width: 0, height: 0))
+                avatarView.place(
+                    at: CGPoint(x: bounds.minX, y: avatarY),
+                    anchor: .topLeading,
+                    proposal: ProposedViewSize(width: headerAvatarSize, height: headerAvatarSize)
+                )
+                if hasSender {
+                    let senderY = bounds.minY + (m.headerHeight - m.senderSize.height) * 0.5
+                    senderView.place(
+                        at: CGPoint(x: bounds.minX + headerAvatarSize + headerAvatarGap, y: senderY),
+                        anchor: .topLeading,
+                        proposal: ProposedViewSize(width: maxSenderW, height: m.senderSize.height)
+                    )
+                } else {
+                    senderView.place(at: bounds.origin, anchor: .topLeading, proposal: ProposedViewSize(width: 0, height: 0))
+                }
             }
+            let bubbleX = isTrailing ? (bounds.maxX - m.underBubbleSize.width) : bounds.minX
             let bubbleY = bounds.minY + m.headerHeight + headerBottomGap
             chromeView.place(
-                at: CGPoint(x: bounds.minX, y: bubbleY),
+                at: CGPoint(x: bubbleX, y: bubbleY),
                 anchor: .topLeading,
                 proposal: ProposedViewSize(width: m.underBubbleSize.width, height: m.underBubbleSize.height)
             )
             contentView.place(
-                at: CGPoint(x: bounds.minX + stripeWidth + padX, y: bubbleY + padY),
+                at: CGPoint(x: bubbleX + leadingStripe + padX, y: bubbleY + padY),
                 anchor: .topLeading,
-                proposal: ProposedViewSize(width: m.underBubbleSize.width - stripeWidth - padX * 2, height: m.underContentSize.height)
+                proposal: ProposedViewSize(width: m.underBubbleSize.width - stripe - padX * 2, height: m.underContentSize.height)
             )
         } else {
             let avatarY = bounds.minY + m.totalHeight - sideAvatarSize
-            avatarView.place(
-                at: CGPoint(x: bounds.minX, y: avatarY),
-                anchor: .topLeading,
-                proposal: ProposedViewSize(width: sideAvatarSize, height: sideAvatarSize)
-            )
-            let bubbleX = bounds.minX + sideAvatarSize + avatarGap
+            let bubbleX: CGFloat
+            if isTrailing {
+                let avatarX = bounds.maxX - sideAvatarSize
+                avatarView.place(
+                    at: CGPoint(x: avatarX, y: avatarY),
+                    anchor: .topLeading,
+                    proposal: ProposedViewSize(width: sideAvatarSize, height: sideAvatarSize)
+                )
+                bubbleX = avatarX - avatarGap - m.sideBubbleSize.width
+            } else {
+                avatarView.place(
+                    at: CGPoint(x: bounds.minX, y: avatarY),
+                    anchor: .topLeading,
+                    proposal: ProposedViewSize(width: sideAvatarSize, height: sideAvatarSize)
+                )
+                bubbleX = bounds.minX + sideAvatarSize + avatarGap
+            }
             let bubbleY = bounds.minY + m.totalHeight - m.sideBubbleSize.height
             chromeView.place(
                 at: CGPoint(x: bubbleX, y: bubbleY),
                 anchor: .topLeading,
                 proposal: ProposedViewSize(width: m.sideBubbleSize.width, height: m.sideBubbleSize.height)
             )
-            let innerX = bubbleX + stripeWidth + padX
-            let innerW = m.sideBubbleSize.width - stripeWidth - padX * 2
+            let innerX = bubbleX + leadingStripe + padX
+            let innerW = m.sideBubbleSize.width - stripe - padX * 2
             var contentY = bubbleY + padY
             if hasSender {
                 senderView.place(
@@ -4719,6 +5770,200 @@ private enum NativeEdgeMetrics {
     static let pillHeight: CGFloat = 22
     /// A compact label cut into an edge at rest: the respondent label, the time.
     static let cutInHeight: CGFloat = 16
+
+    // How the pills come and go: as the system's edit menu (Cut, Copy, Paste) does.
+    // Measured on iOS 27 with `layer_animations` trace on `_UIEditMenuListView`
+    // (11 Nov 2026): it grows from a fifth of its size and clear to its own, about
+    // the point on its edge facing the selection, scale and opacity on one spring
+    // (fitted: response 0.266 s, damping 0.88, settled in about 220 ms, 0.3 %
+    // overshoot); it shrinks back into that point the same way, a little slower
+    // (response 0.322 s, damping 0.86). Its size changes, not only its look: the
+    // glass is drawn at each size, as `UIKit` draws the menu's.
+
+    /// The size the pills grow from and shrink back to.
+    static let revealScale: CGFloat = 0.2
+    static let revealSpring = Animation.spring(response: 0.266, dampingFraction: 0.88)
+    static let dismissSpring = Animation.spring(response: 0.322, dampingFraction: 0.86)
+
+    /// The point the pills grow out of: where the tap landed across them, held to
+    /// their own span (the menu grows from the selection, or the nearest end of
+    /// itself), on their middle, which sits on the bubble's edge. Both in global
+    /// coordinates; with no tap, their middle.
+    static func revealAnchor(tapX: CGFloat?, in frame: CGRect) -> UnitPoint {
+        guard let tapX, frame.width > 0 else { return .center }
+        return UnitPoint(x: min(max((tapX - frame.minX) / frame.width, 0), 1), y: 0.5)
+    }
+
+    /// The respondent pill's coming and going, each way with its own spring. It holds
+    /// no `Menu`, so a transition is safe for it (`NativeEdgePills`).
+    @available(iOS 17.0, macOS 14.0, *)
+    static func reveal(from tapX: CGFloat?) -> some Transition {
+        AsymmetricTransition(
+            insertion: NativeEdgePillReveal(tapX: tapX).animation(revealSpring),
+            removal: NativeEdgePillReveal(tapX: tapX).animation(dismissSpring)
+        )
+    }
+
+    /// What the pills replace, or what shows beside them (the resting label, the
+    /// time): a fade in step with them.
+    static let besidePills = AnyTransition.asymmetric(
+        insertion: .opacity.animation(revealSpring),
+        removal: .opacity.animation(dismissSpring)
+    )
+    static let replacedByPills = AnyTransition.asymmetric(
+        insertion: .opacity.animation(dismissSpring),
+        removal: .opacity.animation(revealSpring)
+    )
+
+    /// Liquid Glass, from iOS 26 and macOS 26, as the system's edit menu is.
+    static var usesGlass: Bool {
+        if #available(iOS 26.0, macOS 26.0, *) { return true }
+        return false
+    }
+}
+
+/// A row's tap-revealed pills: mounted hidden, then grown in; shrunk, then dropped.
+/// Kept by the row and animated in its own transaction, with the reveal effect left on
+/// while they are mounted, for two things measured in ThermalChecks
+/// `ChatEdgePillRevealTests` (11 Nov 2026):
+/// - A row is hosted in its own controller (`NativeChatListRowMarkerView`): the chat's
+///   `withAnimation` never reaches it, and its new `rootView` arrives in a layout pass
+///   run without animation, so pills shown straight from `isToolbarOpen` came and went
+///   in one frame.
+/// - The Speak pill is a `Menu`, which UIKit draws in a view of its own. When the pills
+///   came and went by a transition, that view was laid out at the window's corner for a
+///   frame as each insertion ended. A lab `Menu` pill did it with either kind of
+///   transition, and never with the effect left on.
+@available(iOS 17.0, macOS 14.0, *)
+private struct NativeEdgePills: DynamicProperty {
+    /// What was last asked for.
+    @State private var wanted = false
+    /// Whether the pills exist: from an opening until its closing has finished.
+    @State private(set) var mounted = false
+    /// Whether they are out, as the reveal animates it.
+    @State private(set) var shown = false
+    /// Where the tap that opened them landed, in global x: they grow out of it.
+    @State private(set) var tapX: CGFloat? = nil
+
+    /// Grows them out of `tapX`, or shrinks them back into where they grew from.
+    func set(_ show: Bool, from tapX: CGFloat? = nil) {
+        let wasWanted = wanted
+        wanted = show
+        if show {
+            guard !wasWanted else { return }
+            if mounted {
+                // Called back while closing: they turn round where they are.
+                withAnimation(NativeEdgeMetrics.revealSpring) { shown = true }
+            } else {
+                if let tapX { self.tapX = tapX }
+                // Mounted hidden, then grown on the next turn, so the growth has a start.
+                mounted = true
+                DispatchQueue.main.async {
+                    guard wanted, !shown else { return }
+                    withAnimation(NativeEdgeMetrics.revealSpring) { shown = true }
+                }
+            }
+        } else {
+            guard wasWanted else { return }
+            withAnimation(NativeEdgeMetrics.dismissSpring, completionCriteria: .logicallyComplete) {
+                shown = false
+            } completion: {
+                if !wanted { mounted = false }
+            }
+        }
+    }
+
+    /// A row that comes back with its toolbar open shows its pills at once.
+    func appear(open: Bool) {
+        guard wanted != open || mounted != open || shown != open else { return }
+        wanted = open
+        mounted = open
+        shown = open
+    }
+}
+
+@available(iOS 17.0, macOS 14.0, *)
+private extension View {
+    /// Keeps a row's pills with the chat's open toolbar (`isToolbarOpen`): another row
+    /// opening, or the chat scrolling, closes them as a tap on this row would.
+    func edgePills(_ pills: NativeEdgePills, follow isOpen: Bool) -> some View {
+        onAppear { pills.appear(open: isOpen) }
+            .onChange(of: isOpen) { _, open in pills.set(open) }
+    }
+
+    /// Pills mounted for as long as `pills` holds them, growing and shrinking by the
+    /// reveal effect, which stays on (see `NativeEdgePills`).
+    func edgePillsReveal(_ pills: NativeEdgePills) -> some View {
+        modifier(NativeEdgePillRevealEffect(shown: pills.shown, tapX: pills.tapX))
+    }
+}
+
+/// A tap's pills growing out of where it landed and shrinking back into it, as the
+/// system's edit menu does (`NativeEdgeMetrics`). Applied to the pills from outside:
+/// each pill's glass is inside, so it scales and fades with them, as the menu's
+/// does under its own transform; nothing over a glass view reaches its glass.
+@available(iOS 17.0, macOS 14.0, *)
+private struct NativeEdgePillReveal: Transition {
+    let tapX: CGFloat?
+
+    func body(content: Content, phase: TransitionPhase) -> some View {
+        content.modifier(NativeEdgePillRevealEffect(shown: phase.isIdentity, tapX: tapX))
+    }
+}
+
+@available(iOS 17.0, macOS 14.0, *)
+private struct NativeEdgePillRevealEffect: ViewModifier {
+    let shown: Bool
+    let tapX: CGFloat?
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+    func body(content: Content) -> some View {
+        // With Reduce Motion they only fade, as the system's own menus do.
+        let scale = shown || reduceMotion ? 1 : NativeEdgeMetrics.revealScale
+        let opacity: Double = shown ? 1 : 0
+        content.visualEffect { [tapX] effect, proxy in
+            effect
+                .scaleEffect(scale, anchor: NativeEdgeMetrics.revealAnchor(tapX: tapX, in: proxy.frame(in: .global)))
+                .opacity(opacity)
+        }
+        // Out of reach while hidden or on their way.
+        .allowsHitTesting(shown)
+        .accessibilityHidden(!shown)
+    }
+}
+
+/// A pill's ground: Liquid Glass from iOS 26 and macOS 26, interactive so it
+/// answers the finger as the system's glass buttons do; before that, the bubble's
+/// surface with a hairline, as the web chat draws it.
+@available(iOS 16.0, macOS 14.0, *)
+private struct NativeEdgePillSurface: ViewModifier {
+    /// The hairline before glass.
+    let outline: Color
+
+    func body(content: Content) -> some View {
+        if #available(iOS 26.0, macOS 26.0, *) {
+            // Untinted: the words carry any colour, so the glass stays glass.
+            content
+                .contentShape(Capsule())
+                .ripulGlassEffect(.regular.interactive(), in: .capsule, site: "pill")
+        } else {
+            content.background(
+                Capsule()
+                    .fill(Color.ripul(.surface)) // theme-mapping: the pills' fill before glass, moved here unchanged
+                    .overlay(Capsule().strokeBorder(outline, lineWidth: 1))
+            )
+        }
+    }
+}
+
+/// A pill's press: the glass answers the finger itself, so nothing dims its words;
+/// before glass, the plain style's dimming.
+@available(iOS 16.0, macOS 14.0, *)
+private struct NativeEdgePillButtonStyle: ButtonStyle {
+    func makeBody(configuration: Configuration) -> some View {
+        configuration.label
+            .opacity(configuration.isPressed && !NativeEdgeMetrics.usesGlass ? 0.6 : 1)
+    }
 }
 
 /// What a tap on a bubble reveals, cut into its top edge as the web chat's
@@ -4726,14 +5971,20 @@ private enum NativeEdgeMetrics {
 /// right-aligned, scrolling on their own when they do not fit. Drawn over the
 /// bubble, so opening them moves nothing: a row above it pushed the bubble down
 /// (Peter, 27 Oct 2026).
-@available(iOS 16.0, macOS 14.0, *)
+@available(iOS 17.0, macOS 14.0, *)
 private struct NativeEdgeActions<Leading: View, Actions: View>: View {
-    let showsActions: Bool
+    /// The row's `NativeEdgePills`, as values: a view holding the property itself would
+    /// get state of its own.
+    let mounted: Bool
+    let shown: Bool
+    let tapX: CGFloat?
     let leading: Leading
     let actions: Actions
 
-    init(showsActions: Bool, @ViewBuilder leading: () -> Leading, @ViewBuilder actions: () -> Actions) {
-        self.showsActions = showsActions
+    init(mounted: Bool, shown: Bool, tapX: CGFloat?, @ViewBuilder leading: () -> Leading, @ViewBuilder actions: () -> Actions) {
+        self.mounted = mounted
+        self.shown = shown
+        self.tapX = tapX
         self.leading = leading()
         self.actions = actions()
     }
@@ -4741,16 +5992,20 @@ private struct NativeEdgeActions<Leading: View, Actions: View>: View {
     var body: some View {
         HStack(spacing: 8) {
             leading
-            if showsActions {
-                ViewThatFits(in: .horizontal) {
-                    HStack(spacing: 6) { actions }
-                    ScrollView(.horizontal, showsIndicators: false) {
+            // The frame stays when the pills go, so they grow and shrink inside it
+            // about their own span, not the row's.
+            ZStack(alignment: .trailing) {
+                if mounted {
+                    ViewThatFits(in: .horizontal) {
                         HStack(spacing: 6) { actions }
+                        ScrollView(.horizontal, showsIndicators: false) {
+                            HStack(spacing: 6) { actions }
+                        }
                     }
+                    .modifier(NativeEdgePillRevealEffect(shown: shown, tapX: tapX))
                 }
-                .frame(maxWidth: .infinity, alignment: .trailing)
-                .transition(.opacity)
             }
+            .frame(maxWidth: .infinity, alignment: .trailing)
         }
         .padding(.horizontal, 10)
         .frame(maxWidth: .infinity, alignment: .leading)
@@ -4813,7 +6068,7 @@ private struct NativeEdgeTime: View {
         // Centred on the bottom edge. Shown behind an `if`, an overlay drops
         // its alignment guides, so it is moved by half its height instead.
         .offset(y: NativeEdgeMetrics.cutInHeight / 2)
-        .transition(.opacity)
+        .transition(NativeEdgeMetrics.besidePills)
         .accessibilityIdentifier("NativeChat.time")
     }
 }
@@ -4824,16 +6079,18 @@ private struct NativeMessageActions: View {
     let message: NativeChatMessage
     let bridge: AgentBridge?
     let includesSpeech: Bool
-    let onReply: () -> Void
+    let onReply: (() -> Void)?
     @State private var copiedFeedback = false
 
     var body: some View {
         let copyText = message.askUser?.question.isEmpty == false ? (message.askUser?.question ?? "") : message.content
-        NativeBubbleActionLozenge(
-            title: "Reply",
-            systemImage: "arrowshape.turn.up.left",
-            action: onReply
-        )
+        if let onReply {
+            NativeBubbleActionLozenge(
+                title: "Reply",
+                systemImage: "arrowshape.turn.up.left",
+                action: onReply
+            )
+        }
 
         NativeBubbleActionLozenge(
             title: copiedFeedback ? "Copied" : "Copy",
@@ -4864,7 +6121,7 @@ private struct NativeMessageSpeakLozenge: View {
     var body: some View {
         let phase = readAloud.state(for: message.id)
         if phase == .idle {
-            Menu {
+            RipulMenu {
                 Button {
                     readAloud.play(message: message, mode: .quick, bridge: bridge)
                 } label: {
@@ -4882,7 +6139,7 @@ private struct NativeMessageSpeakLozenge: View {
                     isActive: false
                 )
             }
-            .buttonStyle(.plain)
+            .buttonStyle(NativeEdgePillButtonStyle())
             .accessibilityLabel("Speak")
         } else {
             NativeBubbleActionLozenge(
@@ -4913,7 +6170,7 @@ private struct NativeBubbleActionLozenge: View {
                 isActive: isActive
             )
         }
-        .buttonStyle(.plain)
+        .buttonStyle(NativeEdgePillButtonStyle())
         .accessibilityLabel(accessibilityLabel ?? title ?? "Action")
     }
 }
@@ -4934,40 +6191,72 @@ private struct NativeBubbleActionLozengeLabel: View {
                     .tracking(0.22)
             }
         }
-        .foregroundStyle(isActive ? Color.ripul(.success) : Color.ripul(.textSecondary))
+        .foregroundStyle(wordsStyle)
         .padding(.horizontal, title != nil ? 8 : 7)
         .frame(height: NativeEdgeMetrics.pillHeight)
-        .background(
-            Capsule()
-                .fill(Color.ripul(.surface))
-                .overlay(
-                    Capsule()
-                        .strokeBorder(isActive ? Color.ripul(.success).opacity(0.5) : Color.ripul(.separator), lineWidth: 1)
-                )
-        )
+        .modifier(NativeEdgePillSurface(
+            outline: isActive ? Color.ripul(.success).opacity(0.5) : Color.ripul(.separator) // theme-mapping: the outline it had, moved into NativeEdgePillSurface
+        ))
+    }
+
+    /// On glass the words are the label colour as a style, as the edit menu's are, so
+    /// the glass's vibrancy reaches them; before glass, the web's secondary grey.
+    private var wordsStyle: AnyShapeStyle {
+        if isActive { return AnyShapeStyle(Color.ripul(.success)) } // theme-mapping: the active colour it had
+        return NativeEdgeMetrics.usesGlass ? AnyShapeStyle(.ripul(.text)) : AnyShapeStyle(Color.ripul(.textSecondary)) // theme-mapping: label colour on glass, as the edit menu's words; secondary as before without it
+    }
+}
+
+/// A message's tap that shows its toolbar, at the tap's place in the window. One
+/// modifier, so the A/B of a message's gestures (`debugRowGesturesOff`) reaches each.
+@available(iOS 17.0, macOS 14.0, *)
+struct NativeRowTapModifier: ViewModifier {
+    let action: (CGPoint) -> Void
+
+    func body(content: Content) -> some View {
+        #if DEBUG
+        if NativeChatPerformance.debugRowGesturesOff.contains("tap") {
+            content
+        } else {
+            content.onTapGesture(coordinateSpace: .global, perform: action)
+        }
+        #else
+        content.onTapGesture(coordinateSpace: .global, perform: action)
+        #endif
+    }
+}
+
+@available(iOS 17.0, macOS 14.0, *)
+extension View {
+    func nativeRowTap(perform action: @escaping (CGPoint) -> Void) -> some View {
+        modifier(NativeRowTapModifier(action: action))
     }
 }
 
 @available(iOS 16.0, macOS 14.0, *)
 private struct NativeSwipeToReplyModifier: ViewModifier {
-    let onTrigger: () -> Void
+    let onTrigger: (() -> Void)?
 
     @State private var dragOffset: CGFloat = 0
     @State private var armed: Bool = false
     private let threshold: CGFloat = 56
 
     func body(content: Content) -> some View {
-        ZStack(alignment: .leading) {
-            if dragOffset > 6 {
-                Image(systemName: "arrowshape.turn.up.left.fill")
-                    .font(.ripulIcon(size: 14, weight: .semibold))
-                    .foregroundStyle(armed ? Color.accentColor : Color.ripul(.textTertiary))
-                    .scaleEffect(min(1.15, max(0.6, dragOffset / threshold)))
-                    .opacity(min(1.0, Double(dragOffset / (threshold * 0.8))))
-                    .padding(.leading, 8)
-            }
+        if onTrigger == nil {
+            content
+        } else {
+            ZStack(alignment: .leading) {
+                if dragOffset > 6 {
+                    Image(systemName: "arrowshape.turn.up.left.fill")
+                        .font(.ripulIcon(size: 14, weight: .semibold))
+                        .foregroundStyle(armed ? Color.accentColor : Color.ripul(.textTertiary))
+                        .scaleEffect(min(1.15, max(0.6, dragOffset / threshold)))
+                        .opacity(min(1.0, Double(dragOffset / (threshold * 0.8))))
+                        .padding(.leading, 8)
+                }
 
-            swipeable(content.offset(x: dragOffset))
+                swipeable(content.offset(x: dragOffset))
+            }
         }
     }
 
@@ -4982,7 +6271,15 @@ private struct NativeSwipeToReplyModifier: ViewModifier {
             // flick (a swipe log showed the scroll's pan never began on bubbles,
             // 26 Oct 2026). This pan fails at
             // once unless the drag is rightward and mostly sideways.
+            #if DEBUG
+            if NativeChatPerformance.debugRowGesturesOff.contains("swipe") {
+                view
+            } else {
+                view.gesture(NativeReplySwipeGesture(onChanged: dragChanged, onEnded: dragEnded))
+            }
+            #else
             view.gesture(NativeReplySwipeGesture(onChanged: dragChanged, onEnded: dragEnded))
+            #endif
         } else {
             view.simultaneousGesture(dragGesture)
         }
@@ -5024,7 +6321,7 @@ private struct NativeSwipeToReplyModifier: ViewModifier {
             armed = false
         }
         if shouldFire {
-            onTrigger()
+            onTrigger?()
         }
     }
 }
@@ -5039,6 +6336,7 @@ private struct NativeChatAttachmentThumbnail: View {
         Button(action: onTap) {
             NativeChatAttachmentImage(attachment: attachment)
                 .frame(width: maxSide, height: maxSide * 0.75)
+                // scroll-ok: single attachment image frame
                 .clipShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
                 .overlay(
                     RoundedRectangle(cornerRadius: 8, style: .continuous)
@@ -5063,6 +6361,7 @@ final class NativeChatImagePreloader {
 
     private static let dimensionsDefaultsKey = "ripul.nativeChat.imageDimensions.v1"
     private static let maxPersistedDimensions = 500
+    private static let persistQueue = DispatchQueue(label: "io.ripul.chatImageDimensions", qos: .utility)
     private let cache = NSCache<NSString, PlatformImage>()
     private var knownSizes: [String: CGSize] = [:]
     private var knownSizeOrder: [String] = []
@@ -5110,16 +6409,17 @@ final class NativeChatImagePreloader {
     private func schedulePersistKnownSizes() {
         persistWorkItem?.cancel()
         let snapshot = knownSizes
+        let defaultsKey = Self.dimensionsDefaultsKey
         let item = DispatchWorkItem {
             var serialized: [String: [Double]] = [:]
             serialized.reserveCapacity(snapshot.count)
             for (k, s) in snapshot {
                 serialized[k] = [Double(s.width), Double(s.height)]
             }
-            UserDefaults.standard.set(serialized, forKey: Self.dimensionsDefaultsKey)
+            UserDefaults.standard.set(serialized, forKey: defaultsKey)
         }
         persistWorkItem = item
-        DispatchQueue.main.asyncAfter(deadline: .now() + 0.5, execute: item)
+        Self.persistQueue.asyncAfter(deadline: .now() + 0.5, execute: item)
     }
 
     func cachedImage(for attachment: NativeChatImageAttachment) -> PlatformImage? {
@@ -5129,13 +6429,8 @@ final class NativeChatImagePreloader {
             return hit
         }
         if let raw = attachment.data, !raw.isEmpty {
-            let base64 = raw.hasPrefix("data:") ? (raw.components(separatedBy: ",").last ?? raw) : raw
-            if let data = Data(base64Encoded: base64, options: .ignoreUnknownCharacters),
-               let img = PlatformImage(data: data) {
-                cache.setObject(img, forKey: key as NSString)
-                recordKnownSize(img.size, forKey: key)
-                return img
-            }
+            startDecodeIfNeeded(rawBase64: raw, key: key)
+            return nil
         }
         if let urlStr = attachment.url, let url = URL(string: urlStr) {
             startFetchIfNeeded(url: url, key: key)
@@ -5154,6 +6449,43 @@ final class NativeChatImagePreloader {
         }
     }
 
+    nonisolated private static func prepareDecodedImage(_ data: Data) async -> PlatformImage? {
+        guard let img = PlatformImage(data: data) else { return nil }
+        #if os(iOS)
+        return await img.byPreparingForDisplay() ?? img
+        #else
+        return img
+        #endif
+    }
+
+    private func startDecodeIfNeeded(rawBase64: String, key: String) {
+        guard !inFlightKeys.contains(key) else { return }
+        inFlightKeys.insert(key)
+        Task.detached(priority: .userInitiated) {
+            let decoded: PlatformImage? = await {
+                let slice: Substring
+                if rawBase64.hasPrefix("data:"), let comma = rawBase64.firstIndex(of: ",") {
+                    slice = rawBase64[rawBase64.index(after: comma)...]
+                } else {
+                    slice = rawBase64[...]
+                }
+                guard let data = Data(base64Encoded: String(slice), options: .ignoreUnknownCharacters) else {
+                    return nil
+                }
+                return await Self.prepareDecodedImage(data)
+            }()
+            await MainActor.run {
+                let loader = NativeChatImagePreloader.shared
+                loader.inFlightKeys.remove(key)
+                if let decoded {
+                    loader.cache.setObject(decoded, forKey: key as NSString)
+                    loader.recordKnownSize(decoded.size, forKey: key)
+                    loader.keyLoaded.send(key)
+                }
+            }
+        }
+    }
+
     private func startFetchIfNeeded(url: URL, key: String) {
         guard !inFlightKeys.contains(key) else { return }
         inFlightKeys.insert(key)
@@ -5161,12 +6493,12 @@ final class NativeChatImagePreloader {
             let decoded: PlatformImage? = await {
                 let request = URLRequest(url: url)
                 if let cachedResp = URLCache.shared.cachedResponse(for: request),
-                   let img = PlatformImage(data: cachedResp.data) {
+                   let img = await Self.prepareDecodedImage(cachedResp.data) {
                     return img
                 }
                 do {
                     let (data, _) = try await URLSession.shared.data(from: url)
-                    return PlatformImage(data: data)
+                    return await Self.prepareDecodedImage(data)
                 } catch {
                     return nil
                 }
@@ -5253,10 +6585,12 @@ private struct NativeChatScrollActivity: ViewModifier {
             content
                 .onScrollPhaseChange { _, phase in
                     let moving = phase != .idle
-                    if model?.isScrolling != moving { model?.isScrolling = moving }
+                    model?.set(isScrolling: moving, reason: "swiftuiScrollPhase")
                 }
                 .onDisappear {
-                    if model?.isScrolling == true { model?.isScrolling = false }
+                    if model?.isScrolling == true {
+                        model?.set(isScrolling: false, reason: "swiftuiDisappear")
+                    }
                 }
         } else {
             content
@@ -5901,6 +7235,38 @@ final class NativeChatScrollCoordinator: NSObject {
         scheduleWindowGrowth(after: 0.6)
     }
 
+    /// A chat's first band, opened at its end (`openTailBand`): the rows on screen and
+    /// one screen either side, at most 24, as a turn of the phone keeps. The rest come
+    /// in at rest a few rows a step. Every row of a chat up to 80 rows used to mount in
+    /// the frame its history landed: 44 rows cost a 244 ms stall on Peter's Duo, 198 ms
+    /// of it the commit (19 November 2026). Nil mounts every row, as before.
+    private func openTailPlan() -> NativeChatWindowModel.Plan? {
+        // First rows since the switch: a cold chat's first history comes empty and its
+        // rows in the next one.
+        guard windowPlan?.range.isEmpty ?? true, !windowRows.isEmpty else { return nil }
+        let on = NativeChatPerformance.isEnabled(.openTailBand)
+        guard on, NativeChatPerformance.isEnabled(.steadyBand), windowRows.count > 24, isPinnedToBottom,
+              windowTargetID == nil, !windowRecovery, activeRestoration == nil, !isRestoring else {
+            #if DEBUG
+            // Each open says what it mounted, so an A/B can tell which opens took the band.
+            PerfJournal.appendMeasurement("[OPENBAND] \(on ? "on" : "off"): all \(windowRows.count) rows"
+                + (on ? " (pinned=\(isPinnedToBottom) restoring=\(activeRestoration != nil || isRestoring))" : ""))
+            #endif
+            return nil
+        }
+        let plan = windowModel.restPlan(viewport: windowViewport(), direction: .stationary,
+                                        ahead: 1, behind: 1, cap: 24)
+        #if DEBUG
+        PerfJournal.appendMeasurement("[OPENBAND] on: rows \(plan.range.lowerBound)..\(plan.range.upperBound) of \(windowRows.count)")
+        #endif
+        guard plan.range.count < windowRows.count else { return nil }
+        windowTurnBand = true
+        windowGrowthStepsThisRest = 0
+        ChatSlideProbe.mark("open: chat band \(plan.range.lowerBound)..\(plan.range.upperBound) of \(windowRows.count)")
+        scheduleWindowGrowth(after: 0.6)
+        return plan
+    }
+
     /// At rest, grow the band toward the rest band a few rows at a time, nearest the
     /// screen first, so the next fling finds its rows mounted and measured, and their
     /// height corrections land while nothing moves. A touch stops it; the band then
@@ -5910,6 +7276,11 @@ final class NativeChatScrollCoordinator: NSObject {
         let turnLeft = windowTurnUntil - CACurrentMediaTime()
         if turnLeft > 0 {
             scheduleWindowGrowth(after: turnLeft)
+            return
+        }
+        // An open opened at its tail (`openTailBand`) grows once its slide has ended.
+        if NativeChatPerformance.isEnabled(.openTailBand), RipulChatLayerState.openingChat {
+            scheduleWindowGrowth(after: 0.15)
             return
         }
         // Following a chat whose rows change, a band grown while it was quiet shrinks
@@ -5991,7 +7362,15 @@ final class NativeChatScrollCoordinator: NSObject {
         if let chosen {
             plan = chosen
         } else if windowRows.count <= 80 && !windowTurnBand {
+            #if os(iOS)
+            if let tail = openTailPlan() {
+                plan = tail
+            } else {
+                plan = windowModel.geometry(for: 0..<windowRows.count)
+            }
+            #else
             plan = windowModel.geometry(for: 0..<windowRows.count)
+            #endif
         } else {
             #if os(iOS)
             let viewport = windowViewport()
@@ -8249,13 +9628,13 @@ private struct NativeChatRowMarkerRepresentable: UIViewRepresentable {
 @available(iOS 16.0, macOS 14.0, *)
 private struct NativeAssistantImagesView: View {
     let attachments: [NativeChatImageAttachment]
-    let onZoomImage: (NativeChatImageAttachment) -> Void
+    let onZoomImage: ([NativeChatImageAttachment], Int) -> Void
 
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
-            ForEach(attachments) { img in
+            ForEach(Array(attachments.enumerated()), id: \.element.id) { index, img in
                 Button {
-                    onZoomImage(img)
+                    onZoomImage(attachments, index)
                 } label: {
                     NativeChatProportionalImage(attachment: img)
                 }
@@ -8280,6 +9659,7 @@ private struct NativeChatProportionalImage: View {
         let _ = loadedRevision
         let key = preloader.cacheKey(for: attachment)
         imageContent
+            // scroll-ok: single attachment image frame
             .clipShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
             .overlay(
                 RoundedRectangle(cornerRadius: 8, style: .continuous)

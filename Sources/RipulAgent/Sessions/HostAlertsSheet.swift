@@ -37,6 +37,10 @@ public struct HostAlert: Decodable, Identifiable, Equatable, Sendable {
     /// page): its fix is signing Xcode in, from the phone, in Xcode's own window.
     public var isXcodeSignIn: Bool { id == "fleet:signing" || id.hasPrefix("fleet:signing:") }
 
+    /// A Mac whose Ripul Host web page is signed out of Ripul (`ripul-signin`
+    /// or `fleet:ripul-signin`): its fix is a one-tap phone-granted sign-in.
+    public var isRipulSignIn: Bool { id == "ripul-signin" || id == "fleet:ripul-signin" }
+
     var icon: String {
         switch severity {
         case .critical: return "exclamationmark.octagon.fill"
@@ -113,7 +117,7 @@ public struct HostAlertsSheet: View {
                     Button("Done") { dismiss() }.uiKitIdentifier("HostAlertsSheet.done")
                 }
             }
-            .confirmationDialog(confirming?.actionTitle ?? "", isPresented: Binding(
+            .ripulConfirmationDialog(confirming?.actionTitle ?? "", isPresented: Binding(
                 get: { confirming != nil }, set: { if !$0 { confirming = nil } }
             ), titleVisibility: .visible, presenting: confirming) { alert in
                 Button(alert.actionTitle ?? "Run", role: .destructive) { run(alert) }
@@ -148,7 +152,19 @@ public struct HostAlertsSheet: View {
                     .font(.ripul(.caption))
                     .foregroundStyle(.ripul(.textSecondary))
             }
-            if alert.isXcodeSignIn, let url = xcodeSignInURL {
+            if alert.isRipulSignIn, let machineId, PendingQuestionStore.shared.signInMac != nil {
+                HStack(spacing: 8) {
+                    Button {
+                        signInRipul(alert, machineId: machineId)
+                    } label: {
+                        Label("Sign in to Ripul", systemImage: "person.badge.key")
+                    }
+                    .buttonStyle(.bordered)
+                    .disabled(running != nil)
+                    .uiKitIdentifier("HostAlertsSheet.ripulSignIn")
+                    if running == alert.id { ProgressView().controlSize(.small) }
+                }
+            } else if alert.isXcodeSignIn, let url = xcodeSignInURL {
                 // The app opens Xcode's sign-in on the Mac and shows its window (XcodeSignIn.swift in the app).
                 Button {
                     dismiss()
@@ -192,6 +208,20 @@ public struct HostAlertsSheet: View {
         parts.host = "xcode-signin"
         parts.queryItems = [URLQueryItem(name: "machine", value: machineId), URLQueryItem(name: "name", value: machineName)]
         return parts.url
+    }
+
+    private func signInRipul(_ alert: HostAlert, machineId: String) {
+        guard let handler = PendingQuestionStore.shared.signInMac else { return }
+        running = alert.id
+        Task {
+            let error = await handler(machineId, machineName)
+            running = nil
+            if let error {
+                outcomes[alert.id] = (error, false)
+            } else {
+                outcomes[alert.id] = ("Sign-in sent — \(machineName) signs back in within seconds.", true)
+            }
+        }
     }
 
     private func run(_ alert: HostAlert) {

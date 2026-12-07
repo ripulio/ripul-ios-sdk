@@ -289,7 +289,7 @@ private struct SecureConnectionSheet: View {
         VStack(alignment: .leading, spacing: 14) {
             Label("API access", systemImage: "network").font(.ripul(.subheadline, weight: .semibold))
             if !details.isPermissions {
-                Picker("API access", selection: $model.access) {
+                RipulPicker("API access", selection: $model.access) {
                     Text("Save only · configure later").tag(SecureConnectionAccess.stored)
                     if !details.connection.operations.isEmpty {
                         Text("Only requested operations").tag(SecureConnectionAccess.restricted)

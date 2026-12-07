@@ -40,6 +40,7 @@ public struct SessionMetadataPanel: View {
     let bridge: AgentBridge
     let session: ChatSession?
     @Binding private var editRequest: EditRequest?
+    private let onDismiss: (() -> Void)?
     @State private var selectedTab: Tab = .messages
     @State private var editorToReveal: Editor?
     @State private var editorRevision = 0
@@ -53,6 +54,11 @@ public struct SessionMetadataPanel: View {
     @State private var anchorsError: String?
     @State private var anchorReload = 0
     @State private var anchorSourceMessages: [NativeChatMessage] = []
+    @State private var anchorsNextCursor: String?
+    @State private var anchorsComplete = false
+    @State private var anchorsLoadingOlder = false
+    @State private var anchorsNeedAllHistory = false
+    @State private var seenAnchorCursors = Set<String>()
     @State private var scheduleList: (chatId: String, schedules: [AgentBridge.ChatSchedule])?
     @State private var attentionList: (chatId: String, items: [AgentBridge.ReadingItem])?
 
@@ -77,10 +83,11 @@ public struct SessionMetadataPanel: View {
     @State private var addingNote = false
     @State private var noteDraft = ""
 
-    public init(bridge: AgentBridge, session: ChatSession?, editRequest: Binding<EditRequest?> = .constant(nil)) {
+    public init(bridge: AgentBridge, session: ChatSession?, editRequest: Binding<EditRequest?> = .constant(nil), onDismiss: (() -> Void)? = nil) {
         self.bridge = bridge
         self.session = session
         self._editRequest = editRequest
+        self.onDismiss = onDismiss
     }
 
     public var body: some View {
@@ -119,6 +126,7 @@ public struct SessionMetadataPanel: View {
                         .padding(.top, 8)
                         .padding(.bottom, 32)
                     }
+                    .ripulHideScrollEdgeEffects()
                     .id(selectedTab)
                     .task(id: editorRevision) {
                         guard selectedTab == .details, let editor = editorToReveal else { return }
@@ -165,6 +173,11 @@ public struct SessionMetadataPanel: View {
             noteDraft = ""
             editorToReveal = nil
             focusedEditor = nil
+            anchorsNextCursor = nil
+            anchorsComplete = false
+            anchorsLoadingOlder = false
+            anchorsNeedAllHistory = false
+            seenAnchorCursors = []
             if debugExpanded { Task { await loadStorage() } }
             await loadMetadata(chatId)
         }
@@ -178,11 +191,15 @@ public struct SessionMetadataPanel: View {
         // Keep deduplication in view state: rebuilding a Combine chain here
         // can resubscribe and replay @Published on every Mac panel redraw.
         // Incrementing the task ID on that replay creates a render loop.
-        .onReceive(bridge.nativeChat.$messages) { messages in
+        .onReceive(bridge.nativeChat.messagesUpdates) { messages in
             let userMessages = messages.filter { $0.role == .user }
             guard anchorSourceMessages != userMessages else { return }
             anchorSourceMessages = userMessages
-            anchorReload += 1
+            if anchors.isEmpty {
+                anchorReload += 1
+            } else if let chatId = session?.sourceChatId {
+                Task { await refreshLocalAnchors(chatId) }
+            }
         }
         .task(id: session?.sourceChatId) {
             guard let chatId = session?.sourceChatId else { return }
@@ -196,9 +213,13 @@ public struct SessionMetadataPanel: View {
         // chat settled. Either way the anchor list may have grown, the agent
         // may have recorded a milestone, made commits or set a schedule, and
         // a schedule's run may have started.
-        .onChange(of: bridge.isAgentRunning) {
+        .onReceive(bridge.turnState.$isRunning.removeDuplicates().dropFirst()) { _ in
             guard let chatId = session?.sourceChatId else { return }
-            anchorReload += 1
+            if anchors.isEmpty {
+                anchorReload += 1
+            } else {
+                Task { await refreshLocalAnchors(chatId) }
+            }
             Task { await refreshMetadata(chatId) }
             Task { await loadSchedules(chatId) }
             Task { await loadAttention(chatId) }
@@ -225,6 +246,13 @@ public struct SessionMetadataPanel: View {
 
     @ViewBuilder
     private var detailSections: some View {
+        // The project it is in, and Add to Project (Projects, Peter, 23 November 2026). The iPhone's and
+        // Catalyst's: the Mac host is a server.
+        #if os(iOS)
+        if let session {
+            ChatProjectSection(chatId: session.hostChatId ?? session.sourceChatId)
+        }
+        #endif
         attentionSection
         milestonesSection
         shortcutsSection
@@ -310,10 +338,49 @@ public struct SessionMetadataPanel: View {
     }
 
     /// Initial retries cover page startup; later history publications restart
-    /// this task. Cancellation also prevents a late reply replacing a newer load.
+    /// this task when the chat has no loaded anchors yet. Uses cached/local
+    /// messages first so recent messages appear immediately, then fetches page 1
+    /// from the newest-first index and loads older pages on demand.
     private func loadAnchors(_ chatId: String, waitForChat: Bool = false) async {
-        anchorsLoading = true
+        if let cached = bridge.cachedHumanChatAnchors(for: chatId), !cached.messages.isEmpty {
+            if anchorList?.chatId != chatId || anchorList?.anchors != cached.messages {
+                anchorList = (chatId, cached.messages)
+            }
+            anchorsNextCursor = cached.nextCursor
+            anchorsComplete = cached.complete
+            anchorsLoading = false
+        } else {
+            anchorsLoading = anchorList?.chatId != chatId || anchorList?.anchors.isEmpty != false
+        }
         anchorsError = nil
+
+        var initialRemotePage: AgentBridge.HumanChatAnchorPage?
+        if let localPage = await bridge.getHumanChatAnchorPage(sessionId: chatId, cursor: nil, localOnly: true) {
+            guard !Task.isCancelled else { return }
+            if localPage.localOnly {
+                if !localPage.messages.isEmpty {
+                    let merged = Self.mergeAnchors(existing: anchorList?.chatId == chatId ? anchorList?.anchors ?? [] : [],
+                                                   incoming: localPage.messages)
+                    if anchorList?.chatId != chatId || anchorList?.anchors != merged {
+                        anchorList = (chatId, merged)
+                    }
+                    anchorsLoading = false
+                }
+                if localPage.complete {
+                    anchorsNextCursor = nil
+                    anchorsComplete = true
+                    anchorsLoading = false
+                    bridge.cacheHumanChatAnchors(anchorList?.chatId == chatId ? anchorList?.anchors ?? [] : localPage.messages,
+                                                 nextCursor: nil, complete: true, for: chatId)
+                    return
+                }
+            } else {
+                // Older web page or test double that ignores `localOnly`: reuse this response directly as remote page 1.
+                initialRemotePage = localPage
+            }
+        }
+        guard !Task.isCancelled else { return }
+
         var failed = false
         for attempt in 0..<(waitForChat ? 5 : 1) {
             if attempt > 0 { try? await Task.sleep(nanoseconds: 1_000_000_000) }
@@ -322,21 +389,43 @@ public struct SessionMetadataPanel: View {
             var seenCursors = Set<String>()
             repeat {
                 guard !Task.isCancelled else { return }
-                guard let page = await bridge.getHumanChatAnchorPage(sessionId: chatId, cursor: cursor) else {
+                let page: AgentBridge.HumanChatAnchorPage?
+                if attempt == 0, cursor == nil, let preloaded = initialRemotePage {
+                    initialRemotePage = nil
+                    page = preloaded
+                } else {
+                    if let cursor, !seenCursors.insert(cursor).inserted {
+                        failed = true
+                        break
+                    }
+                    page = await bridge.getHumanChatAnchorPage(sessionId: chatId, cursor: cursor, localOnly: false)
+                }
+                guard let page else {
                     failed = true
                     break
                 }
                 guard !Task.isCancelled else { return }
                 failed = false
-                if anchorList?.chatId != chatId || anchorList?.anchors != page.messages {
-                    anchorList = (chatId, page.messages)
+                let existing = anchorList?.chatId == chatId ? anchorList?.anchors ?? [] : []
+                let nextAnchors = existing.isEmpty ? page.messages : Self.mergeAnchors(existing: existing, incoming: page.messages)
+                if anchorList?.chatId != chatId || anchorList?.anchors != nextAnchors {
+                    anchorList = (chatId, nextAnchors)
                 }
                 cursor = page.nextCursor
-                if let cursor, !seenCursors.insert(cursor).inserted {
+                if let cursor, seenCursors.contains(cursor) {
                     failed = true
                     break
                 }
+                anchorsNextCursor = cursor
+                anchorsComplete = page.complete || cursor == nil
+                seenAnchorCursors = seenCursors
+                bridge.cacheHumanChatAnchors(nextAnchors, nextCursor: cursor, complete: anchorsComplete, for: chatId)
+
                 if cursor == nil, page.complete || !page.messages.isEmpty {
+                    anchorsLoading = false
+                    return
+                }
+                if cursor != nil, !page.messages.isEmpty, !anchorsNeedAllHistory {
                     anchorsLoading = false
                     return
                 }
@@ -345,6 +434,78 @@ public struct SessionMetadataPanel: View {
         guard !Task.isCancelled else { return }
         anchorsLoading = false
         if failed { anchorsError = "Couldn’t load saved messages. Please try reloading." }
+    }
+
+    /// Fetches the next older saved message page (or drains all remaining pages when `loadAll` is true).
+    private func loadMoreAnchors(_ chatId: String, loadAll: Bool = false) async {
+        if loadAll { anchorsNeedAllHistory = true }
+        guard session?.sourceChatId == chatId, !anchorsLoadingOlder, !anchorsComplete,
+              var cursor = anchorsNextCursor else { return }
+        anchorsLoadingOlder = true
+        anchorsError = nil
+        var seenCursors = seenAnchorCursors
+        repeat {
+            guard !Task.isCancelled, session?.sourceChatId == chatId else { return }
+            guard seenCursors.insert(cursor).inserted else {
+                anchorsLoadingOlder = false
+                anchorsComplete = true
+                anchorsNextCursor = nil
+                return
+            }
+            seenAnchorCursors = seenCursors
+            guard let page = await bridge.getHumanChatAnchorPage(sessionId: chatId, cursor: cursor, localOnly: false) else {
+                guard !Task.isCancelled, session?.sourceChatId == chatId else { return }
+                anchorsLoadingOlder = false
+                anchorsError = "Couldn’t load saved messages. Please try reloading."
+                return
+            }
+            guard !Task.isCancelled, session?.sourceChatId == chatId else { return }
+            let existing = anchorList?.chatId == chatId ? anchorList?.anchors ?? [] : []
+            let nextAnchors = existing.isEmpty ? page.messages : Self.mergeAnchors(existing: existing, incoming: page.messages)
+            if anchorList?.chatId != chatId || anchorList?.anchors != nextAnchors {
+                anchorList = (chatId, nextAnchors)
+            }
+            let next = page.nextCursor
+            anchorsNextCursor = next
+            anchorsComplete = page.complete || next == nil
+            bridge.cacheHumanChatAnchors(nextAnchors, nextCursor: next, complete: anchorsComplete, for: chatId)
+            guard let next else { break }
+            cursor = next
+            if !loadAll && !anchorsNeedAllHistory && !page.messages.isEmpty {
+                break
+            }
+        } while true
+        anchorsLoadingOlder = false
+    }
+
+    /// Merges newly arrived local user messages into the current list without resetting remote paging.
+    private func refreshLocalAnchors(_ chatId: String) async {
+        guard let page = await bridge.getHumanChatAnchorPage(sessionId: chatId, cursor: nil, localOnly: true),
+              page.localOnly else { return }
+        guard !Task.isCancelled, session?.sourceChatId == chatId else { return }
+        let current = anchorList?.chatId == chatId ? anchorList?.anchors ?? [] : []
+        let merged = Self.mergeAnchors(existing: current, incoming: page.messages)
+        if anchorList?.chatId != chatId || anchorList?.anchors != merged {
+            anchorList = (chatId, merged)
+            bridge.cacheHumanChatAnchors(merged, nextCursor: anchorsNextCursor, complete: anchorsComplete, for: chatId)
+        }
+    }
+
+    private static func mergeAnchors(
+        existing: [AgentBridge.HumanChatAnchor],
+        incoming: [AgentBridge.HumanChatAnchor]
+    ) -> [AgentBridge.HumanChatAnchor] {
+        guard !existing.isEmpty else { return incoming }
+        guard !incoming.isEmpty else { return existing }
+        var byId: [String: AgentBridge.HumanChatAnchor] = [:]
+        for item in existing { byId[item.correlationId] = item }
+        for item in incoming { byId[item.correlationId] = item }
+        return byId.values.sorted {
+            let lhs = $0.timestamp?.timeIntervalSince1970 ?? 0
+            let rhs = $1.timestamp?.timeIntervalSince1970 ?? 0
+            if lhs != rhs { return lhs < rhs }
+            return $0.correlationId < $1.correlationId
+        }
     }
 
     /// The anchors for the chat on screen. A reply that lands for a chat
@@ -383,7 +544,10 @@ public struct SessionMetadataPanel: View {
             SessionAttentionSection(
                 items: list.items,
                 isExpanded: $attentionExpanded,
-                onJump: { bridge.scrollToMessage($0) },
+                onJump: {
+                    bridge.scrollToMessage($0)
+                    onDismiss?()
+                },
                 onClear: clearAttention
             )
         }
@@ -399,7 +563,8 @@ public struct SessionMetadataPanel: View {
                 story: metadata?.story,
                 latestAnchor: anchors.last,
                 isExpanded: $milestonesExpanded,
-                patch: patch
+                patch: patch,
+                onJumpDismiss: onDismiss
             )
         }
     }
@@ -415,7 +580,10 @@ public struct SessionMetadataPanel: View {
                 patch: patch,
                 canEditLinks: !metadata.isChatMember,
                 canUnpin: metadata.canUnpin,
-                onJump: { bridge.scrollToMessage($0) }
+                onJump: {
+                    bridge.scrollToMessage($0)
+                    onDismiss?()
+                }
             )
         }
     }
@@ -533,18 +701,33 @@ public struct SessionMetadataPanel: View {
     /// Full messages, with the same rich text as the chat and a jump back to it.
     @ViewBuilder
     private var messagesSection: some View {
-        if session?.sourceChatId != nil {
+        if let chatId = session?.sourceChatId {
             SessionMessagesSection(
                 anchors: anchors,
                 searchText: $messagesSearch,
                 isLoading: anchorsLoading,
                 error: anchorsError,
-                onReload: { anchorReload += 1 },
+                hasMoreOlder: anchorsNextCursor != nil && !anchorsComplete,
+                isLoadingOlder: anchorsLoadingOlder,
+                onReload: {
+                    anchorsNextCursor = nil
+                    anchorsComplete = false
+                    seenAnchorCursors = []
+                    anchorReload += 1
+                },
+                onLoadOlder: {
+                    Task { await loadMoreAnchors(chatId, loadAll: false) }
+                },
+                onRequireAllHistory: {
+                    anchorsNeedAllHistory = true
+                    Task { await loadMoreAnchors(chatId, loadAll: true) }
+                },
                 onJump: { id in
                     bridge.scrollToChatAnchor(correlationId: id, ts: anchors.first { $0.id == id }?.timestamp.map { $0.timeIntervalSince1970 * 1000 })
+                    onDismiss?()
                 }
             )
-            .id(session?.sourceChatId)
+            .id(chatId)
         }
     }
 

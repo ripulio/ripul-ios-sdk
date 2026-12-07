@@ -67,8 +67,7 @@ public final class RipulSessionListModel {
             unifiedSessionsRevision &+= 1
             refreshActiveRow()
             unifiedSessionsUnobserved = unifiedSessions
-            let summary = ChatsSummary(unifiedSessions)
-            if summary != chatsSummary { chatsSummary = summary }
+            publishChatsSummary()
             let ids = Set(unifiedSessions.map(\.id))
             if ids != unifiedSessionIds {
                 unifiedSessionIds = ids
@@ -109,13 +108,79 @@ public final class RipulSessionListModel {
     public private(set) var activeRow: UnifiedSession?
     public private(set) var activeRowProjectPath: String?
 
+    /// `chatsSummary` for the rows as they are once any scroll or slide rests (at once when
+    /// nothing moves): Home reads it, behind a chat as often as not, and a chat starting or
+    /// ending a turn redrew Home under a finger scrolling that chat, 20-37 ms frames on
+    /// Peter's Duo (`HomeScreen.body{chatsSummary changed}`, 13 November 2026).
+    private func publishChatsSummary() {
+        ChatSlideProbe.afterSlide("sessionModel.chatsSummary") { [weak self] in
+            guard let self else { return }
+            let summary = ChatsSummary(self.unifiedSessions)
+            if summary != self.chatsSummary { self.chatsSummary = summary }
+        }
+    }
+
+    /// The chat `activeRow` was last found for.
+    @ObservationIgnored private var activeRowSessionId: String?
+
+    /// The chat on screen changing its row (its status, its title) waits for a scroll or
+    /// slide to rest, as the lists' own changes do: published under the finger, it
+    /// re-evaluated the whole agent screen mid-scroll (`AgentScreen.body{activeRow
+    /// changed}`, Peter's Duo, 13 November 2026). Another chat's row, a chat opened, is
+    /// found at once.
     private func refreshActiveRow() {
+        guard bridge.activeSessionId == activeRowSessionId else { applyActiveRow(); return }
+        ChatSlideProbe.afterSlide("sessionModel.activeRow") { [weak self] in self?.applyActiveRow() }
+    }
+
+    private func applyActiveRow() {
         let activeId = bridge.activeSessionId
+        activeRowSessionId = activeId
         let chat = bridge.sessions.first { $0.id == activeId }
-        let row = chat.flatMap { chat in unifiedSessions.first { $0.represents(chat) } }
-        if row != activeRow { activeRow = row }
-        let path = activeId.flatMap { id in unifiedSessions.first { $0.ripulSession?.id == id }?.projectPath }
-        if path != activeRowProjectPath { activeRowProjectPath = path }
+        // The tabs publish whenever any of them changes, a streaming chat's size
+        // several times a second: nothing to find again unless the rows or what
+        // the open tab is have changed.
+        let identity = ActiveRowIdentity(rowsRevision: unifiedSessionsRevision, activeId: activeId,
+                                          tabId: chat?.id, sourceChatId: chat?.sourceChatId, hostChatId: chat?.hostChatId)
+        guard identity != activeRowIdentity else { return }
+        activeRowIdentity = identity
+        // `timed: list.activeRow` in [PERFMIN]: what finding it costs now.
+        MainThreadSampler.time("list.activeRow") {
+            let index = rowIndex()
+            let row = chat.flatMap { index.row(representing: $0, in: unifiedSessions) }
+            if row != activeRow { activeRow = row }
+            let path = activeId.flatMap { index.firstRow(forTab: $0, in: unifiedSessions)?.projectPath }
+            if path != activeRowProjectPath { activeRowProjectPath = path }
+        }
+    }
+
+    private struct ActiveRowIdentity: Equatable {
+        let rowsRevision: Int
+        let activeId: String?
+        let tabId: String?
+        let sourceChatId: String?
+        let hostChatId: String?
+    }
+    @ObservationIgnored private var activeRowIdentity: ActiveRowIdentity?
+
+    /// Which row each of the rows' names first belongs to, built once per change of
+    /// the rows. Finding the open chat's row scanned every row and hashed each of
+    /// its names on the main thread (204-207 ms, Peter's Duo, 16 November 2026).
+    @ObservationIgnored private var builtRowIndex: (revision: Int, index: UnifiedSessionIndex)?
+
+    private func rowIndex() -> UnifiedSessionIndex {
+        if let built = builtRowIndex, built.revision == unifiedSessionsRevision { return built.index }
+        let index = UnifiedSessionIndex(unifiedSessions)
+        builtRowIndex = (unifiedSessionsRevision, index)
+        return index
+    }
+
+    /// The first row standing for `chat`, as `first { $0.represents(chat) }` finds
+    /// it, from the index. Reads `unifiedSessions`, so a view body calling it
+    /// follows the rows as it did with the scan.
+    public func row(representing chat: ChatSession) -> UnifiedSession? {
+        let rows = unifiedSessions
+        return rowIndex().row(representing: chat, in: rows)
     }
     /// The account's machines. Stored on every fetch but announced only when
     /// something a view shows changes — see `MachineDisplayKey`. Every host
@@ -124,10 +189,12 @@ public final class RipulSessionListModel {
     /// for a timestamp nothing displays. `lastSeenAt` must still be stored
     /// fresh: `isOnline` is derived from it. The key carries `isOnline`
     /// itself, so a host going stale (or coming back) still publishes.
+    /// Kept in `stableOrder`, whatever order they came in.
     public private(set) var machines: [RemoteMachine] {
         get { _ = machinesRevision; return storedMachines }
         set {
-            let key = newValue.map(MachineDisplayKey.init)
+            let ordered = Self.stableOrder(newValue)
+            let key = ordered.map(MachineDisplayKey.init)
             if key != publishedMachinesKey {
                 #if DEBUG
                 MachineDisplayKey.countChanges(from: publishedMachinesKey, to: key)
@@ -136,8 +203,29 @@ public final class RipulSessionListModel {
                 machinesRevision &+= 1
                 machinesRevisionUnobserved &+= 1
             }
-            storedMachines = newValue
+            storedMachines = ordered
         }
+    }
+    /// Online Macs first, then by name, then by id. The relay lists Macs by
+    /// their last heartbeat, newest first, so with several Macs online the
+    /// order changed on nearly every 30 s poll, and the key, compared in
+    /// order, published the Macs each time: Home, both session lists and the
+    /// agent screen drawn again with nothing on screen changed, every 30 s
+    /// (about 110 ms on an iPhone 15 Pro Max, 60 ms on the Duo, 11 November
+    /// 2026). Lists of Macs also stop changing places on their own.
+    static func stableOrder(_ machines: [RemoteMachine]) -> [RemoteMachine] {
+        guard machines.count > 1 else { return machines }
+        return machines
+            .map { (online: $0.isOnline, machine: $0) }
+            .sorted { a, b in
+                if a.online != b.online { return a.online }
+                switch a.machine.displayName.localizedStandardCompare(b.machine.displayName) {
+                case .orderedAscending: return true
+                case .orderedDescending: return false
+                case .orderedSame: return a.machine.machineId < b.machine.machineId
+                }
+            }
+            .map(\.machine)
     }
     /// The tracked part of `machines`: moves only when a displayed field changes.
     private var machinesRevision = 0
@@ -155,13 +243,19 @@ public final class RipulSessionListModel {
         /// Duo, each redrawing Home and both session lists (130 ms, 5 November
         /// 2026), with nothing on screen seen to change.
         static func countChanges(from old: [MachineDisplayKey], to new: [MachineDisplayKey]) {
+        guard !DebugProbes.off else { return }
             let before = Dictionary(old.map { ($0.machineId, $0) }, uniquingKeysWith: { a, _ in a })
             if old.count != new.count { MainThreadSampler.count("machines.count") }
+            if old.count == new.count, old.map(\.machineId) != new.map(\.machineId) {
+                MainThreadSampler.count("machines.order")
+            }
             for machine in new {
                 guard let was = before[machine.machineId] else { MainThreadSampler.count("machines.added"); continue }
                 if was.isOnline != machine.isOnline { MainThreadSampler.count("machines.isOnline") }
                 if was.displayName != machine.displayName { MainThreadSampler.count("machines.displayName") }
-                if was.teamName != machine.teamName || was.teamRole != machine.teamRole || was.shared != machine.shared {
+                if was.userId != machine.userId || was.roomId != machine.roomId { MainThreadSampler.count("machines.room") }
+                if was.teamId != machine.teamId || was.teamName != machine.teamName || was.teamRole != machine.teamRole
+                    || was.shared != machine.shared {
                     MainThreadSampler.count("machines.team")
                 }
                 if was.alerts != machine.alerts { MainThreadSampler.count("machines.alerts") }
@@ -224,7 +318,13 @@ public final class RipulSessionListModel {
         remoteScanInFlight = false
         if isLoadingRemoteSessions { isLoadingRemoteSessions = false }
     }
-    public var openingUnifiedSessionId: String?
+    public var openingUnifiedSessionId: String? {
+        didSet {
+            #if os(iOS)
+            RipulChatLayerState.openingChat = openingUnifiedSessionId != nil
+            #endif
+        }
+    }
     public var archivingUnifiedSessionId: String?
     public var deletingUnifiedSessionId: String?
     public var leavingUnifiedSessionId: String?
@@ -301,6 +401,10 @@ public final class RipulSessionListModel {
     /// two weeks (Older Chats brings it back), not a missing scan — see
     /// `UnifiedSession.build(confirmedMachineNames:)`.
     @ObservationIgnored private var answeredMachineIds: Set<String> = []
+    /// Machines whose cached remote scan was restored on launch. Treated as
+    /// confirmed until a live scan answers so stale local tabs do not flash
+    /// onto screen for ~1s and disappear when the first scan arrives.
+    @ObservationIgnored private var cachedRemoteMachineIds: Set<String> = []
     /// Chats past each Mac's newest list, by machine, fetched a page at a time
     /// by Older Chats at the end of the list. For this run only and never
     /// cached: a launch shows each Mac's newest list, and the list stays that
@@ -308,6 +412,10 @@ public final class RipulSessionListModel {
     @ObservationIgnored private var olderSessionsByMachineId: [String: [RemoteSessionInfo]] = [:]
     /// Where each Mac's next older page starts. A Mac with none starts now.
     @ObservationIgnored private var olderCursorByMachineId: [String: Date] = [:]
+    /// Cursor and exhaustion state for the cross-Mac D1 chat catalog fallback
+    /// (covers asleep/offline Macs when scrolling older chats).
+    @ObservationIgnored private var catalogOlderCursor: Date?
+    @ObservationIgnored private var catalogOlderExhausted = false
     /// Rows only an older page gave, which the row cache leaves out.
     @ObservationIgnored private var olderOnlyIds: Set<String> = []
     /// Macs that have given all their older chats.
@@ -316,6 +424,32 @@ public final class RipulSessionListModel {
     /// Said under Older Chats when the last load brought nothing new because
     /// a Mac did not answer or cannot list older chats yet.
     public private(set) var olderSessionsNote: String?
+
+    // MARK: - Cross-Mac live search & filter hydration
+
+    /// Live cross-Mac search matches (HostChatSearch FTS5 + D1 catalog fallback).
+    public private(set) var remoteSearchSessions: [UnifiedSession] = []
+    /// First matched transcript snippet per session id for full-text hits.
+    public private(set) var remoteSearchSnippetsById: [String: String] = [:]
+    /// Session ids returned by remote search that are archived on their Mac.
+    public private(set) var remoteSearchArchivedIds: Set<String> = []
+    /// Active query currently searched across Macs.
+    public private(set) var remoteSearchQuery: String = ""
+    /// True while a live cross-Mac FTS5 + D1 search request is in flight.
+    public private(set) var isSearchingRemote = false
+    /// Whether live search includes `.archive/` sessions.
+    public var searchIncludesArchived = false
+    /// Bumped whenever remote search results, snippets, or archived toggle change.
+    public private(set) var remoteSearchRevision = 0
+    /// True while older matches for an active Tag or Project filter are loading.
+    public private(set) var isLoadingFilterMatches = false
+    /// Every non-internal tag known on the account (including tags whose only
+    /// chats are older than the newest-list cutoff), so they stay pickable in
+    /// the filter menu and trigger on-demand lookup when selected.
+    public private(set) var allKnownTags: [String] = []
+    @ObservationIgnored private var searchTask: Task<Void, Never>?
+    @ObservationIgnored private var fetchedFilterKeys: Set<String> = []
+    @ObservationIgnored private var hydratedPinnedKeys: Set<String> = []
     /// Local ChatSession IDs we just closed via bridge.closeSession. Keeps them
     /// hidden from the unified list until the web app removes the tab, so a
     /// flaky archive-all can't resurrect rows as orphan locals.
@@ -340,6 +474,8 @@ public final class RipulSessionListModel {
     @ObservationIgnored private var initialLoadTask: Task<Void, Never>?
     @ObservationIgnored private var sessionOpenTask: Task<Void, Never>?
     @ObservationIgnored private var sessionOpenRequestID: UUID?
+    /// The open under way is a window's restore of its last chat (`openSession(restore:)`).
+    @ObservationIgnored private var openingIsRestore = false
     @ObservationIgnored private var hasRefreshedAfterAuth = false
 
     // MARK: - Dependencies
@@ -421,7 +557,7 @@ public final class RipulSessionListModel {
         self.cache = cache
         self.dataSource = dataSource
 
-        self.storedMachines = RemoteMachine.loadCached(cache: cache)
+        self.storedMachines = Self.stableOrder(RemoteMachine.loadCached(cache: cache))
         self.publishedMachinesKey = storedMachines.map(MachineDisplayKey.init)
         self.hasSuccessfulMachinesResponse =
             cache.bool(forKey: "ripul.hasSuccessfulMachinesFetch")
@@ -530,8 +666,9 @@ public final class RipulSessionListModel {
         // waits for a slide or scroll to rest: the hold that kept the two saves
         // (42 and 81 KB on the main thread, 90 ms under the finger on an iPhone
         // Duo) out of a scroll is gone with the cost (5 November 2026).
+        // The store sends only when a time changed: no `removeDuplicates`, which compared
+        // every chat's time for each of an agent's events (14 November 2026).
         lastActiveTimeCancellable = bridge.sessionList.lastActiveTimeSubject
-            .removeDuplicates()
             .throttle(for: .seconds(2), scheduler: DispatchQueue.main, latest: true)
             .sink { [weak self] dict in self?.saveLastActiveTimes(dict) }
 
@@ -543,7 +680,7 @@ public final class RipulSessionListModel {
             object: nil, queue: .main
         ) { [weak self] _ in
             guard let self else { return }
-            self.saveLastActiveTimes(bridge.sessionList.lastActiveTimeByChatId)
+            self.saveLastActiveTimes(bridge.sessionList.lastActiveTimeByChatId, immediate: true)
         })
         #endif
 
@@ -609,14 +746,22 @@ public final class RipulSessionListModel {
             if var rows = remoteSessionsByMachineId[machine.machineId] {
                 for index in rows.indices {
                     let row = rows[index]
-                    guard [row.id, row.sourceChatId, row.hostChatId ?? ""].contains(where: { UnifiedSession.canonicalKey($0) == key }) else { continue }
+                    let matches = UnifiedSession.canonicalKey(row.id) == key
+                        || (row.sourceChatId != row.id && UnifiedSession.canonicalKey(row.sourceChatId) == key)
+                        || (row.hostChatId.map { UnifiedSession.canonicalKey($0) == key } ?? false)
+                    guard matches else { continue }
                     let next = Self.patching(row, patch: patch)
                     if next != row { rows[index] = next; changed = true }
                 }
                 if changed {
                     remoteSessionsByMachineId[machine.machineId] = rows
-                    reflowRemoteSessions()
-                    rebuildUnifiedSessions()
+                    // The merged list is rebuilt whole, about 30 ms on an iPhone 17 Pro Max: while
+                    // a chat or a list is scrolled it waits for the rest, as one rebuild for every
+                    // change meanwhile (15 November 2026). Still the whole list, not the one row.
+                    ChatSlideProbe.afterSlide("sessionModel.remoteRebuild") { [weak self] in
+                        self?.reflowRemoteSessions()
+                        self?.rebuildUnifiedSessions()
+                    }
                 }
             }
         }
@@ -686,11 +831,31 @@ public final class RipulSessionListModel {
                     factsDirty = true
                     break
                 }
+                let tagsChanged = sessionTagsByKey != facts.tags
                 sessionTagsByKey = facts.tags
-                sessionPlacements = facts.placedUnder
-                cache.set(facts.placedUnder, forKey: Self.sessionPlacementsCacheKey)
-                rebuildUnifiedSessions()
+                let knownTags = Array(Set(
+                    facts.tags.values.flatMap { $0 }.filter { !SessionTagVisibility.isInternal($0) }
+                )).sorted { $0.localizedCaseInsensitiveCompare($1) == .orderedAscending }
+                if allKnownTags != knownTags { allKnownTags = knownTags }
+                if sessionPlacements != facts.placedUnder {
+                    sessionPlacements = facts.placedUnder
+                    let cache = self.cache
+                    let placedUnder = facts.placedUnder
+                    Self.cacheWriteQueue.async {
+                        cache.set(placedUnder, forKey: Self.sessionPlacementsCacheKey)
+                    }
+                }
+                if tagsChanged {
+                    rebuildUnifiedSessions()
+                }
                 if let icons = facts.icons { bridge.applyServerSessionIcons(icons, rows: unifiedSessionsUnobserved) }
+                if let pins = facts.pins {
+                    bridge.applyServerSessionPins(pins, rows: unifiedSessionsUnobserved)
+                    let activePinKeys = pins.compactMap { $0.value ? $0.key : nil }
+                    if !activePinKeys.isEmpty {
+                        Task { [weak self] in await self?.hydrateMissingPinnedSessions(activePinKeys) }
+                    }
+                }
             }
         }
         factsTask = task
@@ -728,15 +893,57 @@ public final class RipulSessionListModel {
         }
     }
 
-    private func saveLastActiveTimes(_ dict: [String: Date]) {
-        // Save the raw chatId-keyed dict for bridge restore.
-        if savedLastActiveTimes != dict {
-            Self.persistTimes(dict, forKey: Self.lastActiveTimeCacheKey, cache: cache)
-            savedLastActiveTimes = dict
+    @ObservationIgnored private var persistTimesWork: DispatchWorkItem?
+    @ObservationIgnored private var pendingLastActiveByChat: [String: Date]?
+    @ObservationIgnored private var pendingLastActiveBySession: [String: Date]?
+    private static let persistTimesDebounce: TimeInterval = 15
+
+    private func saveLastActiveTimes(_ dict: [String: Date], immediate: Bool = false) {
+        if immediate {
+            persistTimesWork?.cancel()
+            persistTimesWork = nil
+            pendingLastActiveByChat = nil
+            pendingLastActiveBySession = nil
+            if savedLastActiveTimes != dict {
+                Self.persistTimes(dict, forKey: Self.lastActiveTimeCacheKey, cache: cache)
+                savedLastActiveTimes = dict
+            }
+            resolveAndSaveBySessionId(immediate: true)
+            return
         }
-        // Also resolve to sessionId-keyed cache for cold start (when
-        // ripulSession is nil and matchKeys may not overlap with chatIds).
-        resolveAndSaveBySessionId()
+        ChatSlideProbe.afterSlide("sessionList.lastActive") { [weak self] in
+            guard let self else { return }
+            if self.savedLastActiveTimes != dict {
+                self.savedLastActiveTimes = dict
+                self.pendingLastActiveByChat = dict
+                self.scheduleDebouncedPersistTimes()
+            }
+            self.resolveAndSaveBySessionId(immediate: false)
+        }
+    }
+
+    private func scheduleDebouncedPersistTimes() {
+        persistTimesWork?.cancel()
+        let work = DispatchWorkItem { [weak self] in
+            ChatSlideProbe.afterSlide("sessionList.lastActivePersist") {
+                self?.flushPendingLastActiveTimes()
+            }
+        }
+        persistTimesWork = work
+        DispatchQueue.main.asyncAfter(deadline: .now() + Self.persistTimesDebounce, execute: work)
+    }
+
+    private func flushPendingLastActiveTimes() {
+        persistTimesWork?.cancel()
+        persistTimesWork = nil
+        if let chatTimes = pendingLastActiveByChat {
+            pendingLastActiveByChat = nil
+            Self.persistTimes(chatTimes, forKey: Self.lastActiveTimeCacheKey, cache: cache)
+        }
+        if let sessionTimes = pendingLastActiveBySession {
+            pendingLastActiveBySession = nil
+            Self.persistTimes(sessionTimes, forKey: Self.lastActiveBySessionIdCacheKey, cache: cache)
+        }
     }
 
     /// Encoded and written off the main thread, in order with the row cache's
@@ -751,26 +958,57 @@ public final class RipulSessionListModel {
 
     /// Map chatId timestamps → UnifiedSession.id timestamps using the
     /// current session list (which has ripulSession matched).
-    private func resolveAndSaveBySessionId() {
-        var updated = lastActiveBySessionId
-        for session in unifiedSessions {
+    ///
+    /// Worked out off the main thread: it visits every row's names, every couple of
+    /// seconds while an agent works. The answer is taken only if nothing has replaced
+    /// the map since (a restore, a sign-out) and no newer answer is on its way.
+    private func resolveAndSaveBySessionId(immediate: Bool = false) {
+        let rows = unifiedSessionsUnobserved
+        let times = bridge.sessionList.lastActiveTimeByChatId
+        let previous = lastActiveBySessionId
+        let storeRevision = lastActive.revision
+        lastActiveResolveGeneration &+= 1
+        let generation = lastActiveResolveGeneration
+        Self.cacheWriteQueue.async { [weak self] in
+            let updated = Self.lastActiveBySessionId(rows: rows, times: times, previous: previous)
+            guard updated != previous else { return }
+            DispatchQueue.main.async {
+                MainActor.assumeIsolated {
+                    guard let self, generation == self.lastActiveResolveGeneration,
+                          self.lastActive.revision == storeRevision else { return }
+                    self.lastActive.mergeLive(updated)
+                    if immediate {
+                        Self.persistTimes(updated, forKey: Self.lastActiveBySessionIdCacheKey, cache: self.cache)
+                    } else {
+                        self.pendingLastActiveBySession = updated
+                        self.scheduleDebouncedPersistTimes()
+                    }
+                }
+            }
+        }
+    }
+    @ObservationIgnored private var lastActiveResolveGeneration = 0
+
+    nonisolated private static func lastActiveBySessionId(
+        rows: [UnifiedSession], times: [String: Date], previous: [String: Date]
+    ) -> [String: Date] {
+        var updated = previous
+        for session in rows {
             var best: Date = updated[session.id] ?? .distantPast
             // Check via ripulSession (live matched)
             if let ripul = session.ripulSession {
-                if let t = bridge.sessionList.lastActiveTimeByChatId[ripul.id] { best = max(best, t) }
-                if let t = bridge.sessionList.lastActiveTimeByChatId[ripul.sourceChatId] { best = max(best, t) }
+                if let t = times[ripul.id] { best = max(best, t) }
+                if let t = times[ripul.sourceChatId] { best = max(best, t) }
             }
             // Check via matchKeys
             for key in session.matchKeys {
-                if let t = bridge.sessionList.lastActiveTimeByChatId[key] { best = max(best, t) }
+                if let t = times[key] { best = max(best, t) }
             }
             if best > .distantPast {
                 updated[session.id] = best
             }
         }
-        guard updated != lastActiveBySessionId else { return }
-        lastActive.mergeLive(updated)
-        Self.persistTimes(updated, forKey: Self.lastActiveBySessionIdCacheKey, cache: cache)
+        return updated
     }
 
     deinit {
@@ -984,10 +1222,11 @@ public final class RipulSessionListModel {
 
         // Fetch all machines in parallel. Update per-machine so sessions from
         // not-yet-responded machines are preserved (no visual disappearance).
+        let includeIds = buildSessionListIncludeIds()
         await withTaskGroup(of: (String, [RemoteSessionInfo], Bool).self) { group in
             for machine in onlineMachines {
                 group.addTask {
-                    let answer = await self.bridge.listRemoteSessionsAnswer(machineId: machine.machineId)
+                    let answer = await self.bridge.listRemoteSessionsAnswer(machineId: machine.machineId, include: includeIds)
                     return (machine.machineId, answer.sessions, answer.answered)
                 }
             }
@@ -1200,28 +1439,329 @@ public final class RipulSessionListModel {
     static let olderPageSize = 50
 
     /// Whether Older Chats has anything left to fetch: a Mac this device can
-    /// reach that has not given all its chats.
+    /// reach that has not given all its chats, or the cross-Mac D1 catalog
+    /// (covers asleep/offline Macs).
     public var hasMoreOlderSessions: Bool {
-        dataSource == nil && scannableMachines.contains { !olderExhaustedMachineIds.contains($0.machineId) }
+        guard dataSource == nil else { return false }
+        if scannableMachines.contains(where: { !olderExhaustedMachineIds.contains($0.machineId) }) {
+            return true
+        }
+        return !machines.isEmpty && !catalogOlderExhausted
     }
 
-    /// Whether Older Chats has fetched every reachable Mac's chats.
+    /// Whether Older Chats has fetched every reachable Mac's chats (and the catalog).
     public var hasLoadedAllOlderSessions: Bool {
-        !olderExhaustedMachineIds.isEmpty && !hasMoreOlderSessions
+        (!olderExhaustedMachineIds.isEmpty || catalogOlderExhausted) && !hasMoreOlderSessions
     }
 
-    /// Fetch the next page of older chats from every Mac that has more, and add
-    /// them to the list. A page can hold only chats the list shows already (an
-    /// open tab keeps its chat in the newest list however old it is), so a Mac
-    /// is asked again, up to four pages, until it gives half a page of new ones.
-    /// With a search (`matching`), a Mac is read on until a chat it gives
-    /// matches, up to twenty pages: the person is looking for one chat, and a
-    /// tap that stopped at four pages took three taps to reach three weeks back
-    /// on Studio (21 October 2026).
+    /// Collect canonical IDs (pinned + unread) that the Mac host should guarantee
+    /// in its newest session list regardless of age or recency rank.
+    private func buildSessionListIncludeIds() -> [String] {
+        var seen = Set<String>()
+        var out: [String] = []
+        func add(_ raw: String) {
+            let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+            guard !trimmed.isEmpty, !trimmed.hasPrefix("mac_") else { return }
+            let key: String = {
+                if let colon = trimmed.firstIndex(of: ":") {
+                    let prefix = String(trimmed[..<colon])
+                    if ["claude-cli", "codex-cli", "codex-shared-cli", "antigravity-cli"].contains(prefix) {
+                        return trimmed
+                    }
+                }
+                return UnifiedSession.canonicalKey(trimmed)
+            }()
+            guard !key.isEmpty, seen.insert(key).inserted else { return }
+            out.append(key)
+        }
+        for key in bridge.sessionList.pinnedChatKeysUnobserved.sorted() { add(key) }
+        for key in bridge.sessionList.unreadChatIds.sorted() { add(key) }
+        return Array(out.prefix(150))
+    }
+
+    /// Hydrate any server-pinned chats missing from the currently loaded lists
+    /// (e.g. a pinned chat older than 14 days on an asleep Mac) from D1 + online Macs.
+    private func hydrateMissingPinnedSessions(_ pinnedKeys: [String]) async {
+        guard dataSource == nil else { return }
+        var present = Set<String>()
+        for row in remoteSessions {
+            present.insert(UnifiedSession.canonicalKey(row.id))
+            present.insert(UnifiedSession.canonicalKey(row.sourceChatId))
+            present.insert(UnifiedSession.cliUuid(for: row.sourceChatId))
+            if let host = row.hostChatId {
+                present.insert(UnifiedSession.canonicalKey(host))
+                present.insert(UnifiedSession.cliUuid(for: host))
+            }
+        }
+        let missing = pinnedKeys.filter { raw in
+            let canon = UnifiedSession.canonicalKey(raw)
+            guard !canon.isEmpty, !canon.hasPrefix("mac_"), !hydratedPinnedKeys.contains(canon) else { return false }
+            return !present.contains(canon) && !present.contains(UnifiedSession.cliUuid(for: canon))
+        }
+        guard !missing.isEmpty else { return }
+        for k in missing { hydratedPinnedKeys.insert(UnifiedSession.canonicalKey(k)) }
+
+        var fetched: [RemoteSessionInfo] = []
+        let online = scannableMachines
+        await withTaskGroup(of: [RemoteSessionInfo].self) { group in
+            group.addTask {
+                await self.bridge.queryChatCatalog(ids: missing, includeArchived: false, limit: 100).sessions
+            }
+            for machine in online {
+                group.addTask {
+                    await self.bridge.searchRemoteSessions(machineId: machine.machineId, ids: missing, includeArchived: false, limit: 100).sessions
+                }
+            }
+            for await batch in group { fetched.append(contentsOf: batch) }
+        }
+        mergeHydratedSessions(fetched)
+    }
+
+    /// Merge hydrated sessions (from pins, tag/project filters, or D1 catalog) into
+    /// `olderSessionsByMachineId` and rebuild the list when new rows arrive.
+    private func mergeHydratedSessions(_ incoming: [RemoteSessionInfo]) {
+        guard !incoming.isEmpty else { return }
+        var addedAny = false
+        for session in incoming {
+            let bucketId = session.machineId ?? "catalog"
+            var bucket = olderSessionsByMachineId[bucketId] ?? []
+            if !bucket.contains(where: { $0.id == session.id }) {
+                bucket.append(session)
+                olderSessionsByMachineId[bucketId] = bucket
+                addedAny = true
+            }
+        }
+        if addedAny {
+            reflowRemoteSessions()
+            rebuildUnifiedSessions()
+        }
+    }
+
+    /// Live debounced cross-Mac search across online Macs (`HostChatSearch` FTS5:
+    /// titles, repos, branches, and full message text) plus the D1 catalog
+    /// (covering sleeping/offline Macs).
+    public func updateRemoteSearch(query: String, includeArchived: Bool? = nil) {
+        if let includeArchived {
+            searchIncludesArchived = includeArchived
+        }
+        let trimmed = query.trimmingCharacters(in: .whitespacesAndNewlines)
+        searchTask?.cancel()
+        searchTask = nil
+
+        guard dataSource == nil, trimmed.count >= 2 else {
+            let hadState = !remoteSearchSessions.isEmpty || !remoteSearchSnippetsById.isEmpty
+                || !remoteSearchArchivedIds.isEmpty || isSearchingRemote || !remoteSearchQuery.isEmpty
+            remoteSearchQuery = trimmed
+            remoteSearchSessions = []
+            remoteSearchSnippetsById = [:]
+            remoteSearchArchivedIds = []
+            isSearchingRemote = false
+            if hadState { remoteSearchRevision &+= 1 }
+            return
+        }
+
+        let incArchived = searchIncludesArchived
+        let togglingArchived = includeArchived != nil
+        if togglingArchived {
+            remoteSearchQuery = trimmed
+            isSearchingRemote = true
+            remoteSearchRevision &+= 1
+        }
+
+        searchTask = Task { [weak self] in
+            // 200 ms debounce so typing stays smooth without firing or rebuilding
+            // the session list on every keystroke.
+            if !togglingArchived {
+                try? await Task.sleep(nanoseconds: 200_000_000)
+                guard let self, !Task.isCancelled else { return }
+                self.remoteSearchQuery = trimmed
+                if !self.isSearchingRemote {
+                    self.isSearchingRemote = true
+                }
+                self.remoteSearchRevision &+= 1
+            }
+            guard let self, !Task.isCancelled else { return }
+
+            let online = self.scannableMachines
+            var byId: [String: RemoteSessionInfo] = [:]
+            var snippets: [String: String] = [:]
+            var archivedIds: Set<String> = []
+
+            // Run online FTS5 searches and cross-Mac D1 catalog lookup in parallel.
+            enum SearchPiece {
+                case mac(AgentBridge.RemoteSearchResult)
+                case catalog(AgentBridge.CatalogQueryResult)
+            }
+            var macResults: [AgentBridge.RemoteSearchResult] = []
+            var catalogResult: AgentBridge.CatalogQueryResult?
+
+            await withTaskGroup(of: SearchPiece.self) { group in
+                for machine in online {
+                    group.addTask {
+                        .mac(await self.bridge.searchRemoteSessions(
+                            machineId: machine.machineId,
+                            query: trimmed,
+                            includeArchived: incArchived,
+                            limit: 35
+                        ))
+                    }
+                }
+                group.addTask {
+                    .catalog(await self.bridge.queryChatCatalog(
+                        query: trimmed,
+                        includeArchived: incArchived,
+                        limit: 40
+                    ))
+                }
+                for await piece in group {
+                    switch piece {
+                    case .mac(let r): macResults.append(r)
+                    case .catalog(let c): catalogResult = c
+                    }
+                }
+            }
+            guard !Task.isCancelled else { return }
+
+            // Prefer live HostChatSearch hits (richer snippets & live run state),
+            // then fill gaps from the D1 catalog (sleeping/offline Macs).
+            for res in macResults {
+                for s in res.sessions {
+                    if byId[s.id] == nil { byId[s.id] = s }
+                }
+                for (id, text) in res.snippetsById where snippets[id] == nil {
+                    snippets[id] = text
+                }
+                archivedIds.formUnion(res.archivedIds)
+            }
+            if let cat = catalogResult {
+                for s in cat.sessions where byId[s.id] == nil {
+                    byId[s.id] = s
+                }
+                for id in cat.archivedIds where byId[id] != nil && !macResults.contains(where: { $0.sessions.contains(where: { $0.id == id }) && !$0.archivedIds.contains(id) }) {
+                    archivedIds.insert(id)
+                }
+            }
+
+            let mergedRemote = Array(byId.values).sorted {
+                ($0.lastModified ?? $0.createdAt) > ($1.lastModified ?? $1.createdAt)
+            }
+            var machineNames: [String: String] = [:]
+            for s in mergedRemote {
+                if let mid = s.machineId,
+                   let name = self.machines.first(where: { $0.machineId == mid })?.displayName {
+                    machineNames[s.id] = name
+                }
+            }
+            let built = UnifiedSession.build(
+                from: mergedRemote,
+                localSessions: [],
+                machineNames: machineNames,
+                tagsByKey: self.sessionTagsByKey
+            )
+
+            guard !Task.isCancelled else { return }
+            let changed = self.remoteSearchSessions.map(\.id) != built.map(\.id)
+                || self.remoteSearchSnippetsById != snippets
+                || self.remoteSearchArchivedIds != archivedIds
+                || self.isSearchingRemote != false
+            self.remoteSearchSessions = built
+            self.remoteSearchSnippetsById = snippets
+            self.remoteSearchArchivedIds = archivedIds
+            self.isSearchingRemote = false
+            if changed {
+                self.remoteSearchRevision &+= 1
+            }
+        }
+    }
+
+    /// Restore an archived search hit on its Mac host and open it immediately.
+    public func restoreAndOpenArchivedSession(
+        _ session: UnifiedSession,
+        onSelect: @escaping @MainActor (ChatSession) async -> Void,
+        onDismiss: @escaping () -> Void
+    ) {
+        guard let machineId = session.machineId else {
+            openSession(session, onSelect: onSelect, onDismiss: onDismiss)
+            return
+        }
+        openingUnifiedSessionId = session.id
+        Task { [weak self] in
+            guard let self else { return }
+            let result = await self.bridge.restoreArchivedSession(machineId: machineId, sessionId: session.id)
+            if result.success {
+                self.remoteSearchArchivedIds.remove(session.id)
+                self.recentlyArchivedIds.remove(session.id)
+                self.remoteSearchRevision &+= 1
+                self.openSession(session, onSelect: onSelect, onDismiss: onDismiss)
+            } else {
+                self.openingUnifiedSessionId = nil
+                self.openSessionError = result.error ?? "Could not restore archived chat."
+            }
+        }
+    }
+
+    /// Load older chats matching a selected Tag or Project filter from both
+    /// online Macs (`HostChatSearch`) and the cross-Mac D1 catalog.
+    public func ensureFilteredSessionsLoaded(tag: String?, project: String?) async {
+        guard dataSource == nil else { return }
+        let cleanTag = tag?.trimmingCharacters(in: .whitespacesAndNewlines)
+        let cleanProject = project?.trimmingCharacters(in: .whitespacesAndNewlines)
+        let hasTag = cleanTag?.isEmpty == false
+        let hasProject = cleanProject?.isEmpty == false
+        guard hasTag || hasProject else { return }
+
+        let filterKey = "tag:\(cleanTag?.lowercased() ?? "")|project:\(cleanProject?.lowercased() ?? "")"
+        guard fetchedFilterKeys.insert(filterKey).inserted else { return }
+
+        isLoadingFilterMatches = true
+        defer { isLoadingFilterMatches = false }
+
+        // Resolve locally known chat IDs carrying this tag so online Macs can
+        // answer immediately via HostChatSearch even before D1 finishes syncing.
+        let tagIds: [String]? = if let cleanTag, !cleanTag.isEmpty {
+            sessionTagsByKey.compactMap { (key, tags) -> String? in
+                tags.contains(where: { $0.caseInsensitiveCompare(cleanTag) == .orderedSame }) ? key : nil
+            }
+        } else {
+            nil
+        }
+
+        let online = scannableMachines
+        var fetched: [RemoteSessionInfo] = []
+        await withTaskGroup(of: [RemoteSessionInfo].self) { group in
+            group.addTask {
+                await self.bridge.queryChatCatalog(
+                    project: hasProject ? cleanProject : nil,
+                    tag: hasTag ? cleanTag : nil,
+                    includeArchived: false,
+                    limit: 80
+                ).sessions
+            }
+            if hasProject || (tagIds?.isEmpty == false) {
+                for machine in online {
+                    group.addTask {
+                        await self.bridge.searchRemoteSessions(
+                            machineId: machine.machineId,
+                            projectName: hasProject ? cleanProject : nil,
+                            ids: (tagIds?.isEmpty == false) ? tagIds : nil,
+                            includeArchived: false,
+                            limit: 60
+                        ).sessions
+                    }
+                }
+            }
+            for await batch in group { fetched.append(contentsOf: batch) }
+        }
+        mergeHydratedSessions(fetched)
+    }
+
+    /// Fetch the next page of older chats from every Mac that has more (plus the
+    /// cross-Mac D1 catalog for sleeping/offline Macs), and add them to the list.
     public func loadOlderSessions(matching query: String? = nil) async {
         guard dataSource == nil, !isLoadingOlderSessions else { return }
         let targets = scannableMachines.filter { !olderExhaustedMachineIds.contains($0.machineId) }
-        guard !targets.isEmpty else { return }
+        let shouldQueryCatalog = !machines.isEmpty && !catalogOlderExhausted && (query == nil || targets.isEmpty)
+        guard !targets.isEmpty || shouldQueryCatalog else { return }
         isLoadingOlderSessions = true
         defer { isLoadingOlderSessions = false }
         let listed = Set(remoteSessions.map(\.id))
@@ -1230,34 +1770,86 @@ public final class RipulSessionListModel {
         var added = 0
         var unanswered: [String] = []
         var needUpdate: [String] = []
-        await withTaskGroup(of: OlderFetch.self) { group in
+
+        enum OlderOutcome {
+            case mac(OlderFetch)
+            case catalog(AgentBridge.CatalogQueryResult)
+        }
+
+        // Start catalog paging from the oldest currently-loaded session timestamp
+        // (or cursor) so infinite scroll extends seamlessly backward in time.
+        let catalogBefore: Date = catalogOlderCursor
+            ?? remoteSessions.compactMap({ $0.lastModified ?? $0.createdAt }).min()
+            ?? started
+
+        await withTaskGroup(of: OlderOutcome.self) { group in
             for machine in targets {
                 let start = olderCursorByMachineId[machine.machineId] ?? started
-                group.addTask { await self.fetchOlder(machineId: machine.machineId, from: start, listed: listed, matching: matches) }
-            }
-            for await fetch in group {
-                if !fetch.sessions.isEmpty {
-                    var bucket = olderSessionsByMachineId[fetch.machineId] ?? []
-                    let held = Set(bucket.map(\.id))
-                    bucket += fetch.sessions.filter { !held.contains($0.id) }
-                    olderSessionsByMachineId[fetch.machineId] = bucket
+                group.addTask {
+                    .mac(await self.fetchOlder(machineId: machine.machineId, from: start, listed: listed, matching: matches))
                 }
-                added += fetch.newCount
-                if let cursor = fetch.cursor { olderCursorByMachineId[fetch.machineId] = cursor }
-                if fetch.exhausted { olderExhaustedMachineIds.insert(fetch.machineId) }
-                if let error = fetch.error {
-                    let name = machines.first { $0.machineId == fetch.machineId }?.displayName ?? "A Mac"
-                    // The host's own words for a Mac app from before older pages.
-                    if error.contains("Ripul Host") { needUpdate.append(name) } else { unanswered.append(name) }
+            }
+            if shouldQueryCatalog {
+                group.addTask {
+                    .catalog(await self.bridge.queryChatCatalog(
+                        query: query,
+                        includeArchived: false,
+                        before: catalogBefore,
+                        limit: Self.olderPageSize
+                    ))
+                }
+            }
+            for await outcome in group {
+                switch outcome {
+                case .mac(let fetch):
+                    if !fetch.sessions.isEmpty {
+                        var bucket = olderSessionsByMachineId[fetch.machineId] ?? []
+                        let held = Set(bucket.map(\.id))
+                        bucket += fetch.sessions.filter { !held.contains($0.id) }
+                        olderSessionsByMachineId[fetch.machineId] = bucket
+                    }
+                    added += fetch.newCount
+                    if let cursor = fetch.cursor { olderCursorByMachineId[fetch.machineId] = cursor }
+                    if fetch.exhausted { olderExhaustedMachineIds.insert(fetch.machineId) }
+                    if let error = fetch.error {
+                        let name = machines.first { $0.machineId == fetch.machineId }?.displayName ?? "A Mac"
+                        // The host's own words for a Mac app from before older pages.
+                        if error.contains("Ripul Host") { needUpdate.append(name) } else { unanswered.append(name) }
+                    }
+                case .catalog(let cat):
+                    guard cat.error == nil else { continue }
+                    let fresh = cat.sessions.filter { !listed.contains($0.id) }
+                    for s in cat.sessions {
+                        let bucketId = s.machineId ?? "catalog"
+                        var bucket = olderSessionsByMachineId[bucketId] ?? []
+                        if !bucket.contains(where: { $0.id == s.id }) {
+                            bucket.append(s)
+                            olderSessionsByMachineId[bucketId] = bucket
+                        }
+                    }
+                    added += fresh.count
+                    if let next = cat.next, next < catalogBefore {
+                        catalogOlderCursor = next
+                    } else {
+                        catalogOlderExhausted = true
+                    }
                 }
             }
         }
         let note = added > 0 ? nil : Self.olderSessionsNote(needUpdate: needUpdate.sorted(), unanswered: unanswered.sorted())
         if olderSessionsNote != note { olderSessionsNote = note }
-        bridge.handleConsoleLog("LOG: [OlderChats] \(targets.count) machines\(query == nil ? "" : " (search)"), \(added) new rows, "
+        bridge.handleConsoleLog("LOG: [OlderChats] \(targets.count) machines\(shouldQueryCatalog ? "+catalog" : "")\(query == nil ? "" : " (search)"), \(added) new rows, "
             + "\(needUpdate.count) need an update, \(unanswered.count) unanswered, \(Int(Date().timeIntervalSince(started) * 1000))ms")
-        reflowRemoteSessions()
-        rebuildUnifiedSessions()
+        let applyOlder = { [weak self] in
+            guard let self else { return }
+            self.reflowRemoteSessions()
+            self.rebuildUnifiedSessions()
+        }
+        if added > 0 {
+            ChatSlideProbe.afterSlide("sessionModel.olderRebuild", applyOlder)
+        } else {
+            applyOlder()
+        }
     }
 
     /// Why a tap on Older Chats brought nothing, in one or two sentences.
@@ -1348,11 +1940,25 @@ public final class RipulSessionListModel {
         machines = []
         unifiedSessions = []
         remoteSessionsByMachineId = [:]
+        cachedRemoteMachineIds = []
+        answeredMachineIds = []
         olderSessionsByMachineId = [:]
         olderCursorByMachineId = [:]
+        catalogOlderCursor = nil
+        catalogOlderExhausted = false
         olderOnlyIds = []
         olderExhaustedMachineIds = []
         olderSessionsNote = nil
+        searchTask?.cancel()
+        searchTask = nil
+        remoteSearchSessions = []
+        remoteSearchSnippetsById = [:]
+        remoteSearchArchivedIds = []
+        remoteSearchQuery = ""
+        isSearchingRemote = false
+        fetchedFilterKeys = []
+        hydratedPinnedKeys = []
+        allKnownTags = []
         remoteSessions = []
         archivedSessions = []
         hasSuccessfulMachinesResponse = false
@@ -1415,10 +2021,11 @@ public final class RipulSessionListModel {
         }
         // The setter decides whether views hear about it (display changes
         // only); the fresh heartbeat is still stored and cached.
-        if fetched != machines {
+        let ordered = Self.stableOrder(fetched)
+        if ordered != machines {
             ChatSlideProbe.mark("machines stored")
-            machines = fetched
-            RemoteMachine.saveToCache(fetched, cache: cache)
+            machines = ordered
+            RemoteMachine.saveToCache(ordered, cache: cache)
         }
     }
 
@@ -1437,7 +2044,8 @@ public final class RipulSessionListModel {
             }
             // On the 30s poll: publish only what changed (RipulAgentScreen
             // observes this model and re-renders on every write).
-            if machines != snapshot.machines { machines = snapshot.machines }
+            let ordered = Self.stableOrder(snapshot.machines)
+            if machines != ordered { machines = ordered }
             if !hasSuccessfulMachinesResponse { hasSuccessfulMachinesResponse = true }
             hasLoadedRemoteSessions = true
             reflowRemoteSessions()
@@ -1449,14 +2057,49 @@ public final class RipulSessionListModel {
         }
     }
 
+    /// An explicit request (a link, Siri, a notification) for the chat a window's restore is
+    /// already opening makes its own selection once the restore has selected, with the tab the
+    /// restore prepared, so the chat slides in over the list the request showed. Dropped as a
+    /// repeat instead, the restore landed as a restore, without a slide: `ripul://open-chat` sent
+    /// about 300 ms into a cold launch's restore of the same chat left the Test iPhone 12 on the
+    /// Agents list with the chat off the screen beside it (24 November 2026, obs_mwuaqhsl). Taking
+    /// the restore over instead (cancelled, the chat opened again) failed in one launch of two:
+    /// the second open asked the page before its open function was there ("not ready") and no
+    /// chat came, where the restore had used the tab already in hand. Proven on the 12 (6fa16a533,
+    /// ABBA, the restore held 6 s by `ripul.debug.holdLaunchRestore` and the link sent inside it):
+    /// off, the chat stayed off the screen both times (six layout mismatches each); on, the chat
+    /// slid in both times (about 700 ms, none). On by default, stored inverted:
+    /// `ripul://perf?default=ripul.sessions.requestFollowsRestoreOff&value=on` turns it off.
+    static var requestFollowsRestore: Bool {
+        !UserDefaults.standard.bool(forKey: "ripul.sessions.requestFollowsRestoreOff")
+    }
+
+    /// Selections that wait for the open under way: a request for the chat a restore is opening
+    /// (`requestFollowsRestore`), each run with the restore's tab after its own selection.
+    @ObservationIgnored private var selectionsAfterOpen: [@MainActor (ChatSession) async -> Void] = []
+
+    /// `restore`: a window reopening its last chat, which lands without a slide.
+    /// `request`: an explicit request, which follows a restore of the same chat already under
+    /// way rather than being dropped as a repeat (`requestFollowsRestore`).
     func openSession(
         _ session: UnifiedSession,
+        restore: Bool = false,
+        request: Bool = false,
         onSelect: @escaping @MainActor (ChatSession) async -> Void,
         onDismiss: @escaping () -> Void
     ) {
         // Repeated taps on the same request are harmless. A DIFFERENT row is
         // new intent, not a duplicate: cancel the old continuation immediately.
-        guard openingUnifiedSessionId != session.id else { return }
+        if openingUnifiedSessionId == session.id {
+            guard request else { return }
+            let follows = openingIsRestore && Self.requestFollowsRestore
+            PerfJournal.append("[OPENREQ] \(session.id.suffix(8)) asked for while \(openingIsRestore ? "a restore" : "an open") of it is under way: "
+                + (follows ? "selected again after the restore" : "dropped as a repeat"))
+            if follows { selectionsAfterOpen.append(onSelect) }
+            return
+        }
+        // Whatever waited for the open being replaced goes with it.
+        selectionsAfterOpen.removeAll()
         // Opening the chat is reading it, so a mention in it is done with.
         // The tab's host chat id too: a saved row may not carry it.
         let own = Set(session.readStateKeys)
@@ -1466,6 +2109,7 @@ public final class RipulSessionListModel {
         let requestID = UUID()
         sessionOpenRequestID = requestID
         openingUnifiedSessionId = session.id
+        openingIsRestore = restore
         bridge.navigatingToSessionId = nil
         openSessionError = nil
         bridge.logSessionStartMarker("ios.open_session_start", extra: "sessionId=\(session.id)")
@@ -1477,6 +2121,8 @@ public final class RipulSessionListModel {
                     openingUnifiedSessionId = nil
                     sessionOpenTask = nil
                     sessionOpenRequestID = nil
+                    openingIsRestore = false
+                    selectionsAfterOpen.removeAll()
                 }
             }
             do {
@@ -1491,6 +2137,13 @@ public final class RipulSessionListModel {
                 // The callback runs in this task so cancellation reaches it too.
                 await onSelect(tab)
                 try Task.checkCancellation()
+                // A request for this chat that came while it was being restored: its own
+                // selection now, with this tab, rather than a second open of the chat.
+                while sessionOpenRequestID == requestID, !selectionsAfterOpen.isEmpty {
+                    let selection = selectionsAfterOpen.removeFirst()
+                    await selection(tab)
+                    try Task.checkCancellation()
+                }
                 if dataSource == nil, session.machineName != nil {
                     // Catch up after the slide, as before. These chat-scoped
                     // writes must not hold the opening indicator or block taps.
@@ -1669,27 +2322,69 @@ public final class RipulSessionListModel {
         }
     }
 
-    // MARK: - Placing a chat under another
+    // MARK: - Moving chats under another
 
     /// Keep a chat under another in the list, by the person's choice. `parent`
     /// nil with `byItself` takes it out from under whatever it is under;
     /// nil without forgets the choice, which puts a chat an agent started back
     /// under its starter. Shown at once, and put back if the save fails.
     func placeSession(_ session: UnifiedSession, under parent: UnifiedSession?, byItself: Bool = false) {
-        guard dataSource == nil else { return }
-        let key = session.metadataKey
+        placeSessions([session], under: parent, byItself: byItself)
+    }
+
+    /// Move one or more chats under `parent` (or out to top level when `parent`
+    /// is nil and `byItself` is true) in a single optimistic list update,
+    /// deferring the facts-changed notification until the whole batch settles
+    /// so an early server read cannot overwrite in-flight siblings.
+    func placeSessions(_ sessions: [UnifiedSession], under parent: UnifiedSession?, byItself: Bool = false) {
+        guard dataSource == nil, !sessions.isEmpty else { return }
         let value: String? = parent.map(\.metadataKey) ?? (byItself ? "" : nil)
-        let before = sessionPlacements[key]
-        guard before != value else { return }
-        sessionPlacements[key] = value
-        cache.set(sessionPlacements, forKey: Self.sessionPlacementsCacheKey)
+        var next = sessionPlacements
+        var pending: [(session: UnifiedSession, key: String, before: String?)] = []
+        var seenKeys = Set<String>()
+        for session in sessions {
+            let key = session.metadataKey
+            guard seenKeys.insert(key).inserted else { continue }
+            let before = next[key]
+            guard before != value else { continue }
+            next[key] = value
+            pending.append((session, key, before))
+        }
+        guard !pending.isEmpty else { return }
+        sessionPlacements = next
+        let cache = self.cache
+        Self.cacheWriteQueue.async {
+            cache.set(next, forKey: Self.sessionPlacementsCacheKey)
+        }
 
         Task {
-            guard await bridge.setSessionPlacement(sessionId: key, under: value) else {
-                sessionPlacements[key] = before
-                cache.set(sessionPlacements, forKey: Self.sessionPlacementsCacheKey)
-                openSessionError = "Could not move “\(session.title)”. It is back where it was."
-                return
+            var failed: [(session: UnifiedSession, key: String, before: String?)] = []
+            var anySucceeded = false
+            for item in pending {
+                if await bridge.setSessionPlacement(sessionId: item.key, under: value, notify: false) {
+                    anySucceeded = true
+                } else {
+                    failed.append(item)
+                }
+            }
+            if !failed.isEmpty {
+                var reverted = sessionPlacements
+                for item in failed {
+                    reverted[item.key] = item.before
+                }
+                sessionPlacements = reverted
+                let snapshot = reverted
+                Self.cacheWriteQueue.async {
+                    cache.set(snapshot, forKey: Self.sessionPlacementsCacheKey)
+                }
+                if failed.count == 1, let only = failed.first {
+                    openSessionError = "Could not move “\(only.session.title)”. It is back where it was."
+                } else {
+                    openSessionError = "Could not move \(failed.count) sessions. They are back where they were."
+                }
+            }
+            if anySucceeded {
+                NotificationCenter.default.post(name: .ripulSessionListFactsChanged, object: bridge)
             }
         }
     }
@@ -2399,6 +3094,7 @@ public final class RipulSessionListModel {
             byMachine = byMachine.filter { visible.contains($0.key) }
         }
         remoteSessionsByMachineId = byMachine
+        cachedRemoteMachineIds = Set(byMachine.compactMap { $0.value.isEmpty ? nil : $0.key })
         reflowRemoteSessions()
         log("debug_timeline \(elapsed()) restored \(remoteSessions.count) remote sessions across \(byMachine.count) machines")
     }
@@ -2533,6 +3229,7 @@ public final class RipulSessionListModel {
         let recentlyClosedLocalIds: Set<String>
         let confirmedMachineNames: Set<String>
         let tagsByKey: [String: [String]]
+        let pinnedKeys: Set<String>
         let previousRows: [UnifiedSession]
         let pickedModels: [String: String]
         let keepOpenFlagWhenUnmatched: Bool
@@ -2545,6 +3242,10 @@ public final class RipulSessionListModel {
         let liveLocalIds = Set(bridge.sessions.map(\.id))
         recentlyClosedLocalIds = recentlyClosedLocalIds.intersection(liveLocalIds)
         let remote = remoteSessions
+        // Treat both live-answered machines and cached-scan machines as confirmed
+        // so stale local tabs from an earlier session do not flash on screen
+        // during the ~1s before the first live scan arrives.
+        let confirmedIds = answeredMachineIds.union(cachedRemoteMachineIds)
         return RebuildInputs(
             remoteSessions: remote,
             localSessions: dataSource == nil ? bridge.sessions : bridge.sessions.filter { tab in
@@ -2552,8 +3253,9 @@ public final class RipulSessionListModel {
             },
             machineNames: derivedMachineNames(),
             recentlyClosedLocalIds: recentlyClosedLocalIds,
-            confirmedMachineNames: Set(machines.filter { answeredMachineIds.contains($0.machineId) }.map(\.displayName)),
+            confirmedMachineNames: Set(machines.filter { confirmedIds.contains($0.machineId) }.map(\.displayName)),
             tagsByKey: sessionTagsByKey,
+            pinnedKeys: bridge.sessionList.pinnedChatKeysUnobserved,
             previousRows: unifiedSessions,
             // Read once, not once per row: resolving a pick used to re-read
             // (and re-bridge from the plist) the picker dictionary per row.
@@ -2570,7 +3272,8 @@ public final class RipulSessionListModel {
             machineNames: inputs.machineNames,
             recentlyClosedLocalIds: inputs.recentlyClosedLocalIds,
             confirmedMachineNames: inputs.confirmedMachineNames,
-            tagsByKey: inputs.tagsByKey
+            tagsByKey: inputs.tagsByKey,
+            pinnedKeys: inputs.pinnedKeys
         )
         // Merge each freshly-built row over the row it replaces, so a source
         // that doesn't carry a field can't blank it. `build` is a total
@@ -2707,6 +3410,10 @@ public final class RipulSessionListModel {
     private func rematchLocalSessions() {
         let beforeOpen = unifiedSessions.filter(\.isOpenInRipul).count
         var localByKey: [String: ChatSession] = [:]
+        // Mirror `UnifiedSession.build`'s SHA-256 CLI-UUID lookup so `dept_*` and
+        // `chat_*` tabs stay attached during light rematches instead of detaching
+        // and triggering full rebuilds on every session update.
+        var localByCliUuid: [String: ChatSession] = [:]
         for s in bridge.sessions {
             localByKey[s.id] = s
             localByKey[s.sourceChatId] = s
@@ -2720,6 +3427,11 @@ public final class RipulSessionListModel {
                     localByKey[String(host.dropFirst(4))] = s
                 }
             }
+            let identitySource = s.hostChatId ?? s.sourceChatId
+            let uuid = UnifiedSession.cliUuid(for: identitySource)
+            if localByCliUuid[uuid] == nil {
+                localByCliUuid[uuid] = s
+            }
         }
         var updated = unifiedSessions
         var changed = false
@@ -2732,6 +3444,15 @@ public final class RipulSessionListModel {
                 }
             }
             if match == nil { match = localByKey[updated[i].id] }
+            if match == nil {
+                for key in updated[i].matchKeys {
+                    if let found = localByCliUuid[UnifiedSession.cliUuid(for: key)] {
+                        match = found
+                        break
+                    }
+                }
+            }
+            if match == nil { match = localByCliUuid[UnifiedSession.cliUuid(for: updated[i].id)] }
             let matchChanged = match?.id != updated[i].ripulSession?.id
             let replyAuthorChanged = match?.latestReplyAuthorName != updated[i].ripulSession?.latestReplyAuthorName
                 || match?.typingNames != updated[i].ripulSession?.typingNames

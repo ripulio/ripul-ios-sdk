@@ -17,7 +17,7 @@ import Foundation
 /// documents re-targets it. True MDI would mount every open document at once,
 /// which for chats means a WKWebView apiece. The thumbnails are what make the
 /// set feel simultaneously open; the shell keeps only one of each alive.
-public struct SwitcherDocument: Identifiable, Equatable, Codable {
+public struct SwitcherDocument: Identifiable, Equatable, Codable, Sendable {
     /// `chat:<id>`, `repo:<name>`, `file:<path>` — or a bare tab name for the
     /// singletons (`settings`, `todos`), which can only ever have one instance.
     public let id: String

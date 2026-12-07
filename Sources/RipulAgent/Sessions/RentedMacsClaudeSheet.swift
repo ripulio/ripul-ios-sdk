@@ -52,6 +52,7 @@ public struct RentedMacsClaudeSheet: View {
                 .padding()
                 .frame(maxWidth: .infinity, alignment: .leading)
             }
+            .ripulHideScrollEdgeEffects()
             .navigationTitle("Claude for Rented Macs")
             #if os(iOS)
             .navigationBarTitleDisplayMode(.inline)
@@ -102,7 +103,7 @@ public struct RentedMacsClaudeSheet: View {
                 Button("Forget", role: .destructive) { confirmForget = true }
                     .font(.ripul(.subheadline))
                     .uiKitIdentifier("RentedMacsClaudeSheet.kept.forget")
-                    .confirmationDialog("Forget the approval?", isPresented: $confirmForget, titleVisibility: .visible) {
+                    .ripulConfirmationDialog("Forget the approval?", isPresented: $confirmForget, titleVisibility: .visible) {
                         Button("Forget", role: .destructive) { Task { await forget() } }
                     } message: {
                         Text("It is deleted from \(machine.displayName). Macs already rented keep their copy until they are handed back.")

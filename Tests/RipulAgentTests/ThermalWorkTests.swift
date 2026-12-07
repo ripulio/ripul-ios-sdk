@@ -937,6 +937,27 @@ final class ThermalWorkTests: XCTestCase {
     }
 
     @MainActor
+    func testImagePreloaderDecodesInlineBase64OffMainAndNotifiesOnCompletion() async {
+        let preloader = NativeChatImagePreloader.shared
+        let onePixelPNG = "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg=="
+        let uniqueId = "inline-b64-" + UUID().uuidString
+        let att = NativeChatImageAttachment(id: uniqueId, mediaType: "image/png", data: onePixelPNG)
+        let key = preloader.cacheKey(for: att)
+
+        let loaded = expectation(description: "inline base64 decoded off main")
+        let sub = preloader.keyLoaded.sink { loadedKey in
+            if loadedKey == key { loaded.fulfill() }
+        }
+        defer { sub.cancel() }
+
+        // First call schedules off-main decode instead of blocking main.
+        XCTAssertNil(preloader.cachedImage(for: att))
+        await fulfillment(of: [loaded], timeout: 2)
+        XCTAssertNotNil(preloader.cachedImage(for: att))
+        XCTAssertEqual(preloader.knownSize(for: att)?.width, 1)
+    }
+
+    @MainActor
     func testRowStateRegistryPreservesUserStateAndStoresAcrossRemounts() {
         let registry = NativeChatRowStateRegistry(maxEntries: 3)
         var changedRowIds: [String] = []

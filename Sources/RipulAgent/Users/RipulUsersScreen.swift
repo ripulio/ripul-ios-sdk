@@ -178,26 +178,14 @@ struct RipulUserAvatar: View {
     let user: RipulPlatformUser
 
     var body: some View {
-        ZStack {
-            Circle().fill(.tint.opacity(0.15))
-            if let imageURL = user.imageURL, let url = URL(string: imageURL) {
-                AsyncImage(url: url) { image in
-                    image.resizable().scaledToFill()
-                } placeholder: {
-                    initials
-                }
-                .clipShape(Circle())
-            } else {
-                initials
-            }
-        }
+        RipulAvatarView(
+            name: user.displayName,
+            avatarUrl: user.imageURL,
+            identity: user.id,
+            size: 34,
+            tintedFallback: true
+        )
         .frame(width: 34, height: 34)
-    }
-
-    private var initials: some View {
-        Text(user.initials)
-            .font(.ripul(.caption, weight: .semibold))
-            .foregroundStyle(.tint)
     }
 }
 
@@ -290,7 +278,7 @@ struct RipulUserDetailView: View {
         .overlay {
             if saving { ProgressView().controlSize(.large) }
         }
-        .confirmationDialog(
+        .ripulConfirmationDialog(
             "Set \(user.displayName) to \(Self.tierLabel(pendingTier ?? ""))?",
             isPresented: Binding(get: { pendingTier != nil }, set: { if !$0 { pendingTier = nil } }),
             titleVisibility: .visible,
@@ -304,7 +292,7 @@ struct RipulUserDetailView: View {
                  ? "Ends any manual plan. Billing events apply normally again."
                  : "Marked as set by an admin: their own Stripe or Apple events can raise it but won't lower it. No charge is made.")
         }
-        .confirmationDialog(
+        .ripulConfirmationDialog(
             pendingRole == "admin" ? "Make \(user.displayName) a platform admin?" : "Remove admin from \(user.displayName)?",
             isPresented: Binding(get: { pendingRole != nil }, set: { if !$0 { pendingRole = nil } }),
             titleVisibility: .visible,
@@ -318,7 +306,7 @@ struct RipulUserDetailView: View {
                  ? "Admins bypass every team check and reach site keys, the model catalog, accounts and billing."
                  : "They keep their subscription tier and lose every admin surface.")
         }
-        .alert(
+        .ripulAlert(
             "Couldn't change the plan",
             isPresented: Binding(get: { errorMessage != nil }, set: { if !$0 { errorMessage = nil } })
         ) {

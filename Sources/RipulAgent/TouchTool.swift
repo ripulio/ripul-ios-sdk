@@ -18,7 +18,8 @@ public struct TouchTool: NativeTool {
         + "goes through UIKit's own touch handling, so gesture recognizers, SwiftUI, tab bars and scroll "
         + "views react as to a finger. Use it for gestures (swipe to scroll, drag, long press), for an exact "
         + "spot, or where tap_element reports an element isn't tappable. A short swipe duration flings, a "
-        + "long one drags. The result names what was under the finger; confirm the effect with "
+        + "long one drags. The result names what was under the finger for a tap or long press (not for a "
+        + "swipe or pinch, so a measured scroll is not slowed); confirm the effect with "
         + "wait_for_element or inspect_screen. Debug builds of the app only."
     public let inputSchema: [String: Any] = ToolSchema.object(
         .stringEnum("action", "What the finger does",
@@ -27,7 +28,7 @@ public struct TouchTool: NativeTool {
         .number("y", "Where the finger lands: y in window points", required: true),
         .number("toX", "swipe: where the finger lifts, x"),
         .number("toY", "swipe: where the finger lifts, y"),
-        .number("fingers", "swipe: 1 (default) or 2, side by side 60 points apart"),
+        .number("fingers", "swipe: 1 (default) to 5, side by side (60 points apart for 2, 52 for 3+)"),
         .number("duration", "Seconds: long_press hold (default 0.8), swipe or pinch travel (default 0.25)"),
         .number("from", "pinch: how far apart the two fingers start, in points (default 80)"),
         .number("to", "pinch: how far apart they end, in points (default 240)"),
@@ -65,8 +66,14 @@ public struct TouchTool: NativeTool {
         guard bounds.contains(point) else {
             return ["success": false, "error": "(\(x), \(y)) is outside the window (\(Int(bounds.width))x\(Int(bounds.height)))"]
         }
-        let under = Self.describeHit(window.hitTest(point, with: nil))
-        var result: [String: Any] = ["action": action, "point": ["x": x, "y": y], "under": under]
+        // A swipe or pinch does not say what is under it: the window's hit test (SwiftUI's,
+        // through every responder under the point) held the main thread 10-20 ms, before
+        // the drag a late frame at its start and after it a late frame in its coast, in
+        // every Instruments recording of a measured scroll (17 Pro Max, 15 November 2026).
+        let describes = action != "swipe" && action != "pinch"
+        var result: [String: Any] = ["action": action, "point": ["x": x, "y": y]]
+        if describes { result["under"] = Self.describeHit(window.hitTest(point, with: nil)) }
+        Self.keepAwake()
         do {
             switch action {
             case "tap": try await TouchSynthesizer.tap(at: point, in: window)
@@ -79,9 +86,12 @@ public struct TouchTool: NativeTool {
                 }
                 let end = CGPoint(x: min(max(toX, 0), bounds.maxX - 1), y: min(max(toY, 0), bounds.maxY - 1))
                 let duration = Double(number("duration") ?? 0.25)
-                if number("fingers") == 2 {
-                    try await TouchSynthesizer.twoFingerDrag(from: point, to: end, in: window, duration: duration)
-                    result["fingers"] = 2
+                let fingerCount = min(max(Int((number("fingers") ?? 1).rounded()), 1), TouchSynthesizer.mostFingers)
+                if fingerCount >= 2 {
+                    let spread: CGFloat = fingerCount >= 3 ? 52 : 60
+                    try await TouchSynthesizer.multiFingerDrag(count: fingerCount, from: point, to: end,
+                                                               spread: spread, in: window, duration: duration)
+                    result["fingers"] = fingerCount
                 } else {
                     try await TouchSynthesizer.drag(from: point, to: end, in: window, duration: duration)
                 }
@@ -108,6 +118,23 @@ public struct TouchTool: NativeTool {
     }
 
     #if canImport(UIKit)
+    /// The phone stays awake while an agent drives it, and ten minutes after its last touch.
+    /// A touch made here does not count as using the phone: a test phone locked itself a
+    /// minute into each round of measured scrolls, and dropped off its connection with it
+    /// (iPhone 17 Pro Max, 14-15 November 2026). Real touches are in Debug and developer
+    /// builds only, so this is too.
+    @MainActor private static var awakeUntilIdle: DispatchWorkItem?
+    static let staysAwake: TimeInterval = 600
+
+    @MainActor
+    private static func keepAwake() {
+        UIApplication.shared.isIdleTimerDisabled = true
+        awakeUntilIdle?.cancel()
+        let idle = DispatchWorkItem { MainActor.assumeIsolated { UIApplication.shared.isIdleTimerDisabled = false } }
+        awakeUntilIdle = idle
+        DispatchQueue.main.asyncAfter(deadline: .now() + staysAwake, execute: idle)
+    }
+
     /// What a finger at the point would hit: class and identifier, for the agent to check it aimed right.
     @MainActor
     static func describeHit(_ view: UIView?) -> [String: Any] {

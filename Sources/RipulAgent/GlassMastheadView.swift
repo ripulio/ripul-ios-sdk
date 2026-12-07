@@ -114,10 +114,10 @@ struct GlassCapsuleModifier: ViewModifier {
                 let style: Glass = glassStyle == "regular" ? .regular : .clear
                 if let tintColor {
                     content
-                        .glassEffect(style.tint(tintColor.opacity(0.3)), in: .capsule)
+                        .ripulGlassEffect(style.tint(tintColor.opacity(0.3)), in: .capsule, site: "masthead")
                 } else {
                     content
-                        .glassEffect(style, in: .capsule)
+                        .ripulGlassEffect(style, in: .capsule, site: "masthead")
                 }
             }
         } else {

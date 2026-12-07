@@ -290,7 +290,7 @@ public struct RipulBillingScreen: View {
             } else {
                 if model.siteKeys.count > 1 {
                     Section {
-                        Picker("Site key", selection: $model.selectedSiteKeyId) {
+                        RipulPicker("Site key", selection: $model.selectedSiteKeyId) {
                             ForEach(model.siteKeys) { key in
                                 Text(key.name).tag(Optional(key.id))
                             }
@@ -320,7 +320,7 @@ public struct RipulBillingScreen: View {
                 }
             }
         }
-        .confirmationDialog(
+        .ripulConfirmationDialog(
             "Delete rule \u{201C}\(deleteTarget?.name ?? "")\u{201D}?",
             isPresented: Binding(
                 get: { deleteTarget != nil },
@@ -462,7 +462,7 @@ public struct RipulBillingScreen: View {
         }
         .disabled(model.unbinding)
         .uiKitIdentifier("RipulBilling.startOver")
-        .confirmationDialog(
+        .ripulConfirmationDialog(
             "Start over with a different Stripe account?",
             isPresented: $confirmingUnbind,
             titleVisibility: .visible
@@ -692,7 +692,7 @@ struct RipulBillingRuleEditorView: View {
             Section {
                 TextField("Name", text: $input.name)
                     .uiKitIdentifier("RipulBilling.editor.name")
-                Picker("Status", selection: $input.status) {
+                RipulPicker("Status", selection: $input.status) {
                     Text("Draft").tag("draft")
                     Text("Active").tag("active")
                 }
@@ -703,7 +703,7 @@ struct RipulBillingRuleEditorView: View {
             } }.ripulThemedListRows()
 
             Section {
-                Picker("Subject query", selection: $input.subjectQuery) {
+                RipulPicker("Subject query", selection: $input.subjectQuery) {
                     Text("None").tag("")
                     ForEach(model.cmsRefs?.queries ?? []) { query in
                         Text(query.name).tag(query.id)
@@ -725,13 +725,13 @@ struct RipulBillingRuleEditorView: View {
             } }.ripulThemedListRows()
 
             Section {
-                Picker("Relationship", selection: $input.quantityRelationshipId) {
+                RipulPicker("Relationship", selection: $input.quantityRelationshipId) {
                     Text("None").tag("")
                     ForEach(model.cmsRefs?.relationships ?? []) { rel in
                         Text("\(rel.name) (\(rel.fromQuery) \u{2192} \(rel.toQuery))").tag(rel.id)
                     }
                 }
-                Picker("Aggregation", selection: $input.quantityAgg) {
+                RipulPicker("Aggregation", selection: $input.quantityAgg) {
                     Text("Count").tag("count")
                     Text("Sum").tag("sum")
                     Text("Average").tag("avg")
@@ -832,7 +832,7 @@ struct RipulBillingRuleEditorView: View {
             didLoad = true
             if let rule { input = RipulBillingRuleInput(rule: rule) }
         }
-        .confirmationDialog(
+        .ripulConfirmationDialog(
             "Same subject, different Price",
             isPresented: $confirmOverlap,
             titleVisibility: .visible
@@ -916,7 +916,7 @@ struct RipulBillingPlanSheet: View {
                         .frame(width: 70)
                         .uiKitIdentifier("RipulBillingPlan.currency")
                 }
-                Picker("Billed", selection: $interval) {
+                RipulPicker("Billed", selection: $interval) {
                     Text("Monthly").tag("month")
                     Text("Yearly").tag("year")
                 }

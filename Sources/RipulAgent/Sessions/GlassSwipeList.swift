@@ -158,9 +158,8 @@ public struct GlassSwipeList<Data: RandomAccessCollection, ID: Hashable, Row: Vi
                     .glassSwipeActions(swipe(item))
             }
         }
-        .listStyle(.plain)
+        .ripulThemedList(.customChrome)
         .scrollDisabled(true)
-        .scrollContentBackground(.hidden)
         .contentMargins(.vertical, 0, for: .scrollContent)
         .environment(\.defaultMinListRowHeight, 0)
         #if os(iOS)

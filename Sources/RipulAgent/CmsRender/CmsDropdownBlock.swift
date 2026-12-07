@@ -66,8 +66,8 @@ struct CmsDropdownBlockView: View {
     var body: some View {
         let options = options
         LabeledContent {
-            Menu {
-                Picker(label.isEmpty ? placeholder : label, selection: selection) {
+            RipulMenu {
+                RipulPicker(label.isEmpty ? placeholder : label, selection: selection) {
                     ForEach(options, id: \.value) { option in
                         Text(option.label).tag(option.value)
                     }

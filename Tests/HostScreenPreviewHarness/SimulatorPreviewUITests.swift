@@ -164,23 +164,38 @@ final class SimulatorPreviewUITests: XCTestCase {
         // status bar...
         let opened = toolbar.frame
         XCTAssertGreaterThan(opened.minY, app.frame.minY + 60)
-        // ...and goes over it, up to the status bar (Peter, 3 November 2026),
-        // where the system would take the toolbar's touches.
+        // ...and goes over it all the way to the very top of the screen, with no
+        // artificial safe-area or toolbar boundary.
         let screen = app.coordinate(withNormalizedOffset: .zero)
-        screen.withOffset(CGVector(dx: minimise.frame.midX, dy: minimise.frame.midY))
-            .press(forDuration: 0.1, thenDragTo: screen.withOffset(CGVector(dx: minimise.frame.midX, dy: app.frame.minY + 10)))
+        screen.withOffset(CGVector(dx: surface.frame.midX, dy: surface.frame.midY))
+            .press(forDuration: 0.1, thenDragTo: screen.withOffset(CGVector(dx: surface.frame.midX, dy: app.frame.minY + 10)))
         usleep(600_000)
         XCTAssertTrue(minimise.exists, "the drag pressed Minimise")
-        XCTAssertEqual(toolbar.frame.minY, opened.minY - 52 - 8, accuracy: 2)
-        // Then, by the toolbar it is still moved by, over the bottom bar and
-        // the home indicator, right to the foot of the screen.
-        screen.withOffset(CGVector(dx: minimise.frame.midX, dy: minimise.frame.midY))
-            .press(forDuration: 0.1, thenDragTo: screen.withOffset(CGVector(dx: minimise.frame.midX, dy: app.frame.maxY - 10)))
+        XCTAssertEqual(toolbar.frame.minY, app.frame.minY, accuracy: 2)
+        // All the way to the leading and trailing edges of the container too.
+        screen.withOffset(CGVector(dx: surface.frame.midX, dy: surface.frame.midY))
+            .press(forDuration: 0.1, thenDragTo: screen.withOffset(CGVector(dx: app.frame.minX + 5, dy: surface.frame.midY)))
+        usleep(600_000)
+        XCTAssertEqual(toolbar.frame.minX, app.frame.minX, accuracy: 2)
+        screen.withOffset(CGVector(dx: surface.frame.midX, dy: surface.frame.midY))
+            .press(forDuration: 0.1, thenDragTo: screen.withOffset(CGVector(dx: app.frame.maxX - 5, dy: surface.frame.midY)))
+        usleep(600_000)
+        XCTAssertEqual(toolbar.frame.maxX, app.frame.maxX, accuracy: 2)
+        // Then over the bottom bar and the home indicator, right to the foot of the screen.
+        screen.withOffset(CGVector(dx: surface.frame.midX, dy: surface.frame.midY))
+            .press(forDuration: 0.1, thenDragTo: screen.withOffset(CGVector(dx: surface.frame.midX, dy: app.frame.maxY - 10)))
         usleep(600_000)
         XCTAssertTrue(minimise.exists, "the drag pressed Minimise")
         XCTAssertEqual(surface.frame.maxY, app.frame.maxY, accuracy: 2)
         // Still the size it opened at: the grip and the pinch size it, not the move.
         XCTAssertEqual(toolbar.frame.width, opened.width, accuracy: 1)
+        // Pinching outward expands the simulator all the way to the full container bounds.
+        surface.pinch(withScale: 4, velocity: 1)
+        usleep(400_000)
+        let expanded = surface.frame
+        let fillsWidth = abs(expanded.width - app.frame.width) <= 4
+        let fillsHeight = abs(expanded.height - app.frame.height) <= 4
+        XCTAssertTrue(fillsWidth || fillsHeight, "Pinching outward should fill the container (\(expanded) in \(app.frame))")
         let attachment = XCTAttachment(screenshot: app.screenshot()); attachment.lifetime = .keepAlways; add(attachment)
     }
 

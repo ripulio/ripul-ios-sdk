@@ -755,6 +755,111 @@ public struct ClaudeAccountSwitchInfo {
     public let error: String?
 }
 
+/// One recent Claude chat on a Mac host whose latest turn stopped on a usage/rate limit.
+public struct ClaudeRateLimitedChat: Identifiable, Equatable {
+    public let chatId: String
+    public let sessionId: String?
+    public let title: String
+    public let projectName: String?
+    public let gitBranch: String?
+    public let model: String?
+    public let failedAt: Date
+    public let reason: String
+    /// `"resend"` when the prompt never ran; `"continue"` when the turn stopped partway.
+    public let resume: String
+    /// When a "Carry on at reset" schedule is pending for this limit (cancelled if nudged now).
+    public let scheduledWakeAt: Date?
+
+    public var id: String { chatId }
+
+    public init(
+        chatId: String,
+        sessionId: String? = nil,
+        title: String,
+        projectName: String? = nil,
+        gitBranch: String? = nil,
+        model: String? = nil,
+        failedAt: Date,
+        reason: String,
+        resume: String = "continue",
+        scheduledWakeAt: Date? = nil
+    ) {
+        self.chatId = chatId
+        self.sessionId = sessionId
+        self.title = title
+        self.projectName = projectName
+        self.gitBranch = gitBranch
+        self.model = model
+        self.failedAt = failedAt
+        self.reason = reason
+        self.resume = resume
+        self.scheduledWakeAt = scheduledWakeAt
+    }
+
+    static func from(dict: [String: Any]) -> ClaudeRateLimitedChat? {
+        guard let chatId = dict["chatId"] as? String, !chatId.isEmpty else { return nil }
+        let title = (dict["title"] as? String).flatMap { $0.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? nil : $0 } ?? "Claude chat"
+        let failedAtMs = (dict["failedAt"] as? NSNumber)?.doubleValue ?? 0
+        let failedAt = failedAtMs > 0 ? Date(timeIntervalSince1970: failedAtMs / 1000) : Date()
+        let scheduledWakeMs = (dict["scheduledWakeAt"] as? NSNumber)?.doubleValue
+        let scheduledWakeAt = scheduledWakeMs.flatMap { $0 > 0 ? Date(timeIntervalSince1970: $0 / 1000) : nil }
+        return ClaudeRateLimitedChat(
+            chatId: chatId,
+            sessionId: dict["sessionId"] as? String,
+            title: title,
+            projectName: dict["projectName"] as? String,
+            gitBranch: dict["gitBranch"] as? String,
+            model: dict["model"] as? String,
+            failedAt: failedAt,
+            reason: (dict["reason"] as? String).flatMap { $0.isEmpty ? nil : $0 } ?? "Claude reached its usage limit.",
+            resume: (dict["resume"] as? String) ?? "continue",
+            scheduledWakeAt: scheduledWakeAt
+        )
+    }
+}
+
+/// Result of checking a Mac host for recent rate-limited Claude chats.
+public struct ClaudeRateLimitedChatsInfo {
+    public let ok: Bool
+    public let sinceHours: Int
+    public let activeAccount: String?
+    public let chats: [ClaudeRateLimitedChat]
+    public let error: String?
+}
+
+/// Per-chat outcome when nudging selected rate-limited Claude chats to carry on.
+public struct ClaudeResumeRateLimitedOutcome: Identifiable, Equatable {
+    public let chatId: String
+    /// `"resumed"`, `"skipped"`, or `"failed"`.
+    public let status: String
+    public let sent: String?
+    public let cancelledSchedule: Bool
+    public let reason: String?
+
+    public var id: String { chatId }
+
+    static func from(dict: [String: Any]) -> ClaudeResumeRateLimitedOutcome? {
+        guard let chatId = dict["chatId"] as? String, !chatId.isEmpty else { return nil }
+        return ClaudeResumeRateLimitedOutcome(
+            chatId: chatId,
+            status: (dict["status"] as? String) ?? "failed",
+            sent: dict["sent"] as? String,
+            cancelledSchedule: dict["cancelledSchedule"] as? Bool ?? false,
+            reason: dict["reason"] as? String
+        )
+    }
+}
+
+/// Aggregate result of nudging selected rate-limited Claude chats on a Mac host.
+public struct ClaudeResumeRateLimitedInfo {
+    public let ok: Bool
+    public let resumed: [String]
+    public let skipped: [ClaudeResumeRateLimitedOutcome]
+    public let failed: [ClaudeResumeRateLimitedOutcome]
+    public let results: [ClaudeResumeRateLimitedOutcome]
+    public let error: String?
+}
+
 public struct ConsoleLogEntry: Identifiable, Codable {
     public let id: UUID
     public let timestamp: Date

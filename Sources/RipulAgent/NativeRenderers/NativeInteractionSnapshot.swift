@@ -5,6 +5,8 @@ struct NativeInteractionSnapshot: Decodable {
   struct Option: Decodable { let index: Int; let label: String; let description: String }
   struct Tab: Decodable { let title: String; let content: String }
   struct Row: Decodable { let cells: [String]; let optionIndex: Int; let link: String }
+  /// The agent marked the question as a decision (D10 in Projects): its level, its name, and its title in the log.
+  struct Decision: Decodable { let level: String; let title: String; let levelName: String? }
   struct DateInput: Decodable {
     let includeTime: Bool?
     let minDate: String?
@@ -30,6 +32,19 @@ struct NativeInteractionSnapshot: Decodable {
   let tabs: [Tab]
   let headers: [String]
   let rows: [Row]
+  /// A picked choice is sent with OK (Peter, 24 November 2026: two steps). Absent from an older web build: one tap.
+  let confirmAnswer: Bool?
+  /// True when the card can jump into a sidebar discussion thread.
+  let canDiscuss: Bool?
+  /// Number of sidebar thread messages recorded for this card, when non-zero.
+  let discussionMessageCount: Int?
+  let decision: Decision?
+  /// Display names of the people this question card is addressed to.
+  let recipients: [String]?
+  /// Display name of the person who answered this question card.
+  let answeredBy: String?
+  /// True for an owner-only or named-person permission request card.
+  let isPermission: Bool?
 
   static func decode(_ value: [String: Any]) throws -> Self {
     let snapshot = try JSONDecoder().decode(Self.self, from: JSONSerialization.data(withJSONObject: value))

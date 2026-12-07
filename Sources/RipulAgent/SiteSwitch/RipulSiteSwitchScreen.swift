@@ -261,7 +261,7 @@ final class RipulSiteSwitchMarker {
             .buttonStyle(.plain)
             .accessibilityLabel("Pointed at Ripul site \(name). Reset to \(compiledName).")
             .uiKitIdentifier("RipulSiteSwitch.marker")
-            .confirmationDialog("Pointed at \(name)", isPresented: $confirming, titleVisibility: .visible) {
+            .ripulConfirmationDialog("Pointed at \(name)", isPresented: $confirming, titleVisibility: .visible) {
                 Button("Reset to \(compiledName)") { RipulSiteSwitch.reset() }
                 Button("Keep \(name)", role: .cancel) {}
             } message: {

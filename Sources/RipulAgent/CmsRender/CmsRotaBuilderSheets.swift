@@ -134,7 +134,7 @@ struct CmsRotaPlanSheet: View {
                 }
             }
             .onDelete { idx in update { p in p.shifts.remove(atOffsets: idx) } }
-            Menu {
+            RipulMenu {
                 ForEach(Self.presets, id: \.name) { pr in
                     Button("\(pr.name) \(Rota.timeRange(pr.start, pr.end))") {
                         update { p in
@@ -269,7 +269,7 @@ struct CmsRotaPlanShiftForm: View {
                         Stepper("With it: \(s.skillPeople)", value: Binding(get: { s.skillPeople }, set: { v in update { $0.skillPeople = v } }), in: 0...20)
                     }
                     if model.sites.count > 1 {
-                        Picker("Site", selection: text(\.siteId)) {
+                        RipulPicker("Site", selection: text(\.siteId)) {
                             Text("Any site").tag("")
                             ForEach(model.sites, id: \.id) { x in Text(x.name).tag(x.id) }
                         }
@@ -301,13 +301,13 @@ struct CmsRotaSpecialDayForm: View {
         Form {
             if let d = day {
                 let dates = Rota.datesBetween(model.period.start, model.period.end)
-                Picker("Day", selection: Binding(get: { d.date }, set: { v in update { $0.date = v } })) {
+                RipulPicker("Day", selection: Binding(get: { d.date }, set: { v in update { $0.date = v } })) {
                     ForEach(dates, id: \.self) { x in Text(Rota.dayLabelShort(x)).tag(x) }
                 }
                 TextField("What's on", text: Binding(get: { d.label }, set: { v in update { $0.label = v } }))
                 Stepper("\(d.extra > 0 ? "+" : "")\(d.extra) \(abs(d.extra) == 1 ? "person" : "people")",
                         value: Binding(get: { d.extra }, set: { v in update { $0.extra = v } }), in: -9...20)
-                Picker("On", selection: Binding(get: { d.shiftId }, set: { v in update { $0.shiftId = v } })) {
+                RipulPicker("On", selection: Binding(get: { d.shiftId }, set: { v in update { $0.shiftId = v } })) {
                     Text("Every shift").tag("")
                     ForEach(model.plan.shifts) { s in Text(s.name.isEmpty ? Rota.timeRange(s.start, s.end) : s.name).tag(s.id) }
                 }
@@ -417,7 +417,7 @@ struct CmsRotaShiftEditor: View {
         NavigationStack {
             Form {
                 Section {
-                    Picker("Who", selection: $s.code) {
+                    RipulPicker("Who", selection: $s.code) {
                         Text("Open shift").tag("")
                         ForEach(model.shown) { p in
                             let r = model.blockedReason(p, for: s)
@@ -427,12 +427,12 @@ struct CmsRotaShiftEditor: View {
                     if let p = person, let r = model.blockedReason(p, for: s) {
                         Label("\(p.name) \(r).", systemImage: "exclamationmark.triangle").font(.system(size: 13.5)).foregroundColor(theme.warning)
                     }
-                    Picker("Day", selection: $s.date) {
+                    RipulPicker("Day", selection: $s.date) {
                         ForEach(dates.contains(s.date) ? dates : [s.date] + dates, id: \.self) { d in Text(Rota.dayLabelShort(d)).tag(d) }
                     }
                 }
                 Section {
-                    Picker("Shift", selection: Binding(get: { s.typeId }, set: { id in
+                    RipulPicker("Shift", selection: Binding(get: { s.typeId }, set: { id in
                         s.typeId = id
                         if let t = types.first(where: { $0.id == id }) {
                             s.start = t.start; s.end = t.end; s.breakMinutes = t.breakMinutes
@@ -448,7 +448,7 @@ struct CmsRotaShiftEditor: View {
                                displayedComponents: .hourAndMinute)
                     Stepper("Break \(s.breakMinutes) min", value: $s.breakMinutes, in: 0...120, step: 5)
                     if model.sites.count > 1 {
-                        Picker("Site", selection: $s.siteId) {
+                        RipulPicker("Site", selection: $s.siteId) {
                             Text("Any site").tag("")
                             ForEach(model.sites, id: \.id) { x in Text(x.name).tag(x.id) }
                         }
@@ -487,7 +487,7 @@ struct CmsRotaShiftEditor: View {
                     .disabled(!model.busyText.isEmpty || s.start == s.end)
                 }
             }
-            .confirmationDialog("Remove this shift?", isPresented: $confirmRemove, titleVisibility: .visible) {
+            .ripulConfirmationDialog("Remove this shift?", isPresented: $confirmRemove, titleVisibility: .visible) {
                 Button("Remove", role: .destructive) { if let old = editing.shift { model.removeShift(old) } }
             }
         }

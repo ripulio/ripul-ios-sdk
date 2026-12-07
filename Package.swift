@@ -30,8 +30,8 @@ let package = Package(
         .plugin(name: "RipulThemeRedirect", targets: ["RipulThemeRedirect"]),
     ],
     dependencies: [
-        // See docs/native-chat-markdown.md and the fork's RIPUL.md.
-        .package(url: "https://github.com/ripulio/swift-markdown-ui.git", exact: "2.4.2-ripul.5"),
+        // See docs/native-chat-markdown.md and ARCHITECTURE.md in ripulio/swift-markdown-ui.
+        .package(url: "https://github.com/ripulio/swift-markdown-ui.git", from: "2.6.1"),
         // Share MarkdownUI's parser when locating display-only context mentions.
         .package(url: "https://github.com/swiftlang/swift-cmark", from: "0.4.0"),
         .package(url: "https://github.com/mgriebling/SwiftMath.git", exact: "1.7.3"),
@@ -58,6 +58,7 @@ let package = Package(
                 "RipulLiveActivity",
                 .product(name: "MarkdownUI", package: "swift-markdown-ui"),
                 .product(name: "cmark-gfm", package: "swift-cmark"),
+                .product(name: "cmark-gfm-extensions", package: "swift-cmark"),
                 .product(name: "SwiftMath", package: "SwiftMath"),
                 .product(name: "MermaidRender", package: "MermaidKit"),
                 .product(name: "MermaidLayout", package: "MermaidKit"),

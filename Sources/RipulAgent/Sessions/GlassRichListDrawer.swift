@@ -65,6 +65,9 @@ final class RowDrawer {
     /// A view of the list's to find its collection view from: SwiftUI gives
     /// no way to it.
     weak var probe: UIView?
+    /// Synced by `RowDrawerProbe` so `GlassRichList` itself never subscribes to
+    /// `@Environment(\.ripulSessionListCanBeSeen)`.
+    var listCanBeSeen = true
     private weak var list: UICollectionView?
     private weak var locatedFrom: UIView?
     /// From the update that changed the rows until the picture has gone.
@@ -423,17 +426,20 @@ struct RowDrawerProbe: UIViewRepresentable {
         let view = UIView()
         view.isUserInteractionEnabled = false
         drawer.probe = view
+        drawer.listCanBeSeen = context.environment.ripulSessionListCanBeSeen
         return view
     }
 
     func updateUIView(_ view: UIView, context: Context) {
         drawer.probe = view
+        drawer.listCanBeSeen = context.environment.ripulSessionListCanBeSeen
     }
 }
 #else
 /// No drawer where the list is AppKit's: rows are simply where they go.
 @MainActor
 final class RowDrawer {
+    var listCanBeSeen = true
     var isRunning: Bool { false }
 }
 #endif

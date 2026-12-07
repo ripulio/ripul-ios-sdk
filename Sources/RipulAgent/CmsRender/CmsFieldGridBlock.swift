@@ -205,7 +205,7 @@ struct CmsFieldGridBlockView: View {
     /// Record picker title mode — a native Menu whose pick drives the
     /// query's SHARED selection (the Record Navigator cursor model).
     private func recordPicker(rows: [[String: CmsJSON]], current: [String: CmsJSON]?) -> some View {
-        Menu { MenuIcons {
+        RipulMenu { MenuIcons {
             ForEach(Array(rows.enumerated()), id: \.offset) { _, row in
                 Button {
                     runtime.setSelectedRows(querySlug, rows: [row])
@@ -380,6 +380,7 @@ struct CmsFieldGridBlockView: View {
             CmsChainImage(candidates: row.map { CmsCalendarDecorations.imageCandidates($0, chain) } ?? [], fit: fit)
                 .frame(width: shape == "circle" ? 120 : nil, height: 120)
                 .frame(maxWidth: shape == "circle" ? nil : .infinity)
+                // scroll-ok: single image field thumbnail
                 .clipShape(RoundedRectangle(cornerRadius: shape == "circle" ? 60 : shape == "square" ? 0 : 8, style: .continuous))
         } else if shape == "circle" {
             imageContent(urlString: urlString, fit: fit)
@@ -390,6 +391,7 @@ struct CmsFieldGridBlockView: View {
             imageContent(urlString: urlString, fit: fit)
                 .frame(maxWidth: .infinity)
                 .frame(height: 120)
+                // scroll-ok: single image field thumbnail
                 .clipShape(RoundedRectangle(cornerRadius: shape == "square" ? 0 : 8, style: .continuous))
                 .overlay(
                     RoundedRectangle(cornerRadius: shape == "square" ? 0 : 8, style: .continuous)

@@ -30,6 +30,15 @@ final class ModelIdentityParityTests: XCTestCase {
         XCTAssertEqual(ModelIdentity.resolve(modelId: "kimi-for-coding")?.label, "Kimi for Coding")
     }
 
+    func testResolvesAmazonErgoAcrossCatalogAndStreamIds() {
+        let cli = ModelIdentity.resolve(modelId: "claude-cli-raw-openrouter-ergo")
+        XCTAssertEqual(cli?.label, "Amazon Ergo")
+        XCTAssertEqual(cli?.colorHex, "#FF9900")
+        XCTAssertEqual(cli?.glyph, "◆")
+        XCTAssertEqual(ModelIdentity.resolve(modelId: "amazon/ergo-1.0")?.label, "Amazon Ergo")
+        XCTAssertEqual(ModelIdentity.resolve(modelId: "openrouter-amazon-ergo-1-0")?.label, "Amazon Ergo")
+    }
+
     func testResolvesClaudeTiersFromCatalogIds() {
         // Just the model, never the CLI name.
         XCTAssertEqual(ModelIdentity.resolve(modelId: "claude-cli-raw-opus")?.label, "Opus")
@@ -57,6 +66,22 @@ final class ModelIdentityParityTests: XCTestCase {
         XCTAssertEqual(ModelIdentity.resolve(modelId: "codex-cli-raw-gpt-5.4-mini")?.label, "GPT 5.4 Mini")
         XCTAssertEqual(ModelIdentity.resolve(modelId: "gemini-2.5-pro")?.label, "Gemini 2.5 Pro")
         XCTAssertEqual(ModelIdentity.resolve(modelId: "antigravity-cli-raw-gemini-3.5-flash")?.label, "Gemini 3.5 Flash")
+        XCTAssertEqual(ModelIdentity.resolve(modelId: "gemini-4-neon-xhigh")?.label, "Gemini 4 Neon Xhigh")
+    }
+
+    func testDistinguishesOrchestratorVariantsBeforeGemini() {
+        let neon = ModelIdentity.resolve(modelId: "gemini-pro-orchestrator-neon")
+        XCTAssertEqual(neon?.label, "Orchestrator (Neon)")
+        XCTAssertEqual(neon?.colorHex, "#8B5CF6")
+        XCTAssertEqual(neon?.glyph, "❖")
+
+        XCTAssertEqual(ModelIdentity.resolve(modelId: "gemini-pro-orchestrator-carbon")?.label, "Orchestrator (Carbon)")
+        XCTAssertEqual(ModelIdentity.resolve(modelId: "gemini-pro-orchestrator-argon")?.label, "Orchestrator (Argon)")
+        XCTAssertEqual(ModelIdentity.resolve(modelId: "gemini-pro-orchestrator")?.label, "Orchestrator (Carbon)")
+        XCTAssertEqual(ModelIdentity.resolve(modelId: "antigravity-cli-raw-gemini-pro-orchestrator")?.label, "Orchestrator (Carbon)")
+        XCTAssertEqual(ModelIdentity.resolve(modelId: "antigravity-cli-raw-gemini-pro-orchestrator-argon")?.label, "Orchestrator (Argon)")
+        XCTAssertEqual(ModelIdentity.resolve(modelId: "antigravity-cli-raw-orchestrator")?.label, "Orchestrator")
+        XCTAssertEqual(ModelIdentity.resolve(modelId: "antigravity-cli-raw-gemini-pro-orchestrator-neon")?.label, "Orchestrator (Neon)")
     }
 
     func testUnmergedAntigravitySessionResolvesProviderAndModelInUnifiedSessionBuild() {

@@ -154,7 +154,7 @@ struct ElementTextEditor: View {
                 }
             }
         }
-        .alert("New shared text token", isPresented: $naming) {
+        .ripulAlert("New shared text token", isPresented: $naming) {
             TextField("Token name", text: $name)
             Button("Create") {
                 perform {

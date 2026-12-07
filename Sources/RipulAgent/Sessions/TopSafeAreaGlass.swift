@@ -52,7 +52,7 @@ public struct TopSafeAreaGlass: View {
         Rectangle().fill(.regularMaterial)
         #else
         if #available(iOS 26.0, macOS 26.0, *) {
-            Rectangle().fill(.clear).glassEffect(.clear, in: .rect)
+            Rectangle().fill(.clear).ripulGlassEffect(.clear, in: .rect, site: "top")
         } else {
             Rectangle().fill(.ultraThinMaterial).opacity(0.6)
         }

@@ -239,7 +239,9 @@ private struct RipulWordmarkLayers: UIViewRepresentable {
                 animation.duration = breath.duration
                 animation.autoreverses = true
                 animation.repeatCount = .infinity
+                animation.isRemovedOnCompletion = false
                 animation.timingFunction = CAMediaTimingFunction(name: .easeInEaseOut)
+                animation.preferredFrameRateRange = CAFrameRateRange(minimum: 10, maximum: 24, preferred: 15)
                 return animation
             }
             layer.add(back("transform.scale", Double(breath.scale.lowerBound), Double(breath.scale.upperBound)), forKey: "breath.scale")

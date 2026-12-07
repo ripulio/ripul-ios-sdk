@@ -331,6 +331,7 @@ private struct CmsGuestAddOnsList: View {
             if let image = addOn.image, let url = URL(string: image) {
                 AsyncImage(url: url) { $0.resizable().scaledToFill() } placeholder: { Color.ripul(.surfaceSunken) }
                     .frame(width: 64, height: 64)
+                    // scroll-ok: single add-on thumbnail
                     .clipShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
             }
             VStack(alignment: .leading, spacing: 4) {

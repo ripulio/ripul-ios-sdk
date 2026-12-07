@@ -485,7 +485,7 @@ private struct CmsOfferSheet: View {
     var body: some View {
         let onBrand = runtime.theme.primaryContrast
         ScrollView {
-            VStack(alignment: .leading, spacing: 0) {
+            LazyVStack(alignment: .leading, spacing: 0) {
                 VStack(alignment: .leading, spacing: 4) {
                     sheetPicture
                         .frame(width: 88, height: 88)

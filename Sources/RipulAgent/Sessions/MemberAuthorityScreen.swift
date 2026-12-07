@@ -259,7 +259,7 @@ public struct MemberAuthorityScreen: View {
 
     private var levelSection: some View {
         Section {
-            Picker("Their requests may use", selection: Binding(get: { model.level }, set: { model.setLevel($0) })) {
+            RipulPicker("Their requests may use", selection: Binding(get: { model.level }, set: { model.setLevel($0) })) {
                 Text("Nothing standing").tag("ask")
                 Text("Only what I choose").tag("named")
                 Text("Everything, as me").tag("acts-as-me")
@@ -346,7 +346,7 @@ public struct MemberAuthorityScreen: View {
                 Text("The Mac listed no folders.").foregroundStyle(.ripul(.textSecondary))
             }
             ForEach(model.folders) { folder in
-                Picker(selection: Binding(get: { model.step(for: folder.path) }, set: { model.setStep($0, for: folder.path) })) {
+                RipulPicker(selection: Binding(get: { model.step(for: folder.path) }, set: { model.setStep($0, for: folder.path) })) {
                     ForEach(MemberFolderStep.allCases) { Text($0.label).tag($0) }
                 } label: {
                     VStack(alignment: .leading, spacing: 2) {
@@ -397,7 +397,7 @@ public struct MemberAuthorityScreen: View {
 
     private var restSection: some View {
         Section {
-            Picker("Anything else", selection: Binding(get: { model.refusesTheRest }, set: { model.setRefusesTheRest($0) })) {
+            RipulPicker("Anything else", selection: Binding(get: { model.refusesTheRest }, set: { model.setRefusesTheRest($0) })) {
                 Text("Ask me").tag(false)
                 Text("Refuse").tag(true)
             }

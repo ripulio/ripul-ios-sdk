@@ -230,7 +230,7 @@ struct CmsFileLibraryBlockView: View {
             uploadWeek = nil
             if case .success(let urls) = result { Task { await upload(urls, week: week) } }
         }
-        .confirmationDialog("Delete \(confirmDelete?.filename ?? "this file")?", isPresented: Binding(get: { confirmDelete != nil }, set: { if !$0 { confirmDelete = nil } }), titleVisibility: .visible) {
+        .ripulConfirmationDialog("Delete \(confirmDelete?.filename ?? "this file")?", isPresented: Binding(get: { confirmDelete != nil }, set: { if !$0 { confirmDelete = nil } }), titleVisibility: .visible) {
             Button("Delete", role: .destructive) { if let f = confirmDelete { Task { await remove(f) } } }
             Button("Keep", role: .cancel) {}
         }
@@ -385,7 +385,7 @@ struct CmsFileLibraryBlockView: View {
                         if p.files.isEmpty {
                             Text("Upload a rota to check this period").font(.system(size: 12.5)).opacity(0.85)
                         } else {
-                            Menu {
+                            RipulMenu {
                                 ForEach(periodAsks, id: \.self) { a in Button(a.label) { ask(a, period: p) } }
                             } label: {
                                 Label("Ask wac", systemImage: "sparkles")
@@ -504,7 +504,7 @@ struct CmsFileLibraryBlockView: View {
                 Text(detail.filter { !$0.isEmpty }.joined(separator: " · ")).font(.system(size: 12.5))
                     .foregroundColor(runtime.theme.textSecondary).lineLimit(2)
                 if !fileAsks.isEmpty {
-                    Menu {
+                    RipulMenu {
                         ForEach(fileAsks, id: \.self) { a in Button(a.label) { ask(a, file: f, week: week) } }
                     } label: {
                         Label("Ask wac", systemImage: "sparkles").font(.system(size: 13, weight: .semibold))
@@ -516,7 +516,7 @@ struct CmsFileLibraryBlockView: View {
                 }
             }
             Spacer(minLength: 0)
-            Menu {
+            RipulMenu {
                 Button { Task { await open(f) } } label: { Label("Open", systemImage: "eye") }
                 if listing.delete && (props.bool("allowDelete") ?? true) {
                     Button(role: .destructive) { confirmDelete = f } label: { Label("Delete", systemImage: "trash") }

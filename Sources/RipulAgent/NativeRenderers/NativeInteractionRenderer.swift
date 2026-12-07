@@ -5,6 +5,7 @@ import MarkdownUI
 
 private struct NativeInteractionResponsePresentation: Equatable {
   let selected: Set<Int>
+  let picked: Int?
   let sending: Bool
   let completed: Bool
   let disabled: Bool
@@ -15,6 +16,8 @@ private struct NativeInteractionResponsePresentation: Equatable {
 @MainActor private final class NativeInteractionState: ObservableObject {
   @Published var snapshot: NativeInteractionSnapshot?
   @Published var selected: Set<Int> = []
+  /// A choice picked on a card that confirms, waiting for OK.
+  @Published var picked: Int?
   @Published var date = Date()
   @Published var text = ""
   @Published var awaitingSubmission = false
@@ -24,7 +27,7 @@ private struct NativeInteractionResponsePresentation: Equatable {
   var sizeChanged: (() -> Void)?
   var disabled: Bool { snapshot?.disabled != false || awaitingSubmission || snapshot?.expectsResponse != true }
   var responsePresentation: NativeInteractionResponsePresentation {
-    .init(selected: selected, sending: snapshot?.busy == true || awaitingSubmission,
+    .init(selected: selected, picked: picked, sending: snapshot?.busy == true || awaitingSubmission,
           completed: snapshot?.completed == true, disabled: disabled,
           answer: snapshot?.answer ?? "", error: snapshot?.error ?? "")
   }
@@ -38,9 +41,38 @@ private struct NativeInteractionResponsePresentation: Equatable {
     if snapshot.multiSelect {
       if selected.contains(index) { selected.remove(index) } else { selected.insert(index) }
       edit("selection", ["indices": selected.sorted()])
+    } else if snapshot.confirmAnswer == true {
+      picked = index
     } else {
       selected = [index]
       submit("choose", ["index": index])
+    }
+  }
+  /// The picks, in the card's order: what OK sends.
+  var pickedIndices: [Int] {
+    guard let snapshot else { return [] }
+    return snapshot.multiSelect ? selected.sorted() : picked.map { [$0] } ?? []
+  }
+  func isChosen(_ index: Int) -> Bool { selected.contains(index) || picked == index }
+  /// OK: the pick goes as a tap on it would have.
+  func confirmPicked() {
+    guard !disabled, let snapshot else { return }
+    if snapshot.multiSelect {
+      guard !selected.isEmpty else { return }
+      submit("submitSelection", ["indices": selected.sorted()])
+    } else if let picked, snapshot.options.indices.contains(picked) {
+      selected = [picked]
+      submit("choose", ["index": picked])
+    }
+  }
+  /// Cancel: the pick is taken back.
+  func cancelPicked() {
+    guard !disabled, let snapshot else { return }
+    if snapshot.multiSelect {
+      selected = []
+      edit("selection", ["indices": [Int]()])
+    } else {
+      picked = nil
     }
   }
   func submit(_ action: String, _ values: [String: Any]) {
@@ -91,6 +123,7 @@ private struct NativeInteractionResponsePresentation: Equatable {
       state.editSequence = next.editSequence
     }
     if next.disabled || !next.error.isEmpty { state.awaitingSubmission = false }
+    if next.completed || !next.options.indices.contains(state.picked ?? 0) { state.picked = nil }
     state.snapshot = next
   }
   func sizeThatFits(width: CGFloat) -> CGSize {
@@ -141,6 +174,30 @@ private struct NativeInteractionPanel: View {
           Label(snapshot.severity.capitalized, systemImage: snapshot.severity == "success" ? "checkmark.circle" : "exclamationmark.triangle")
             .font(.ripul(.caption)).foregroundStyle(snapshot.severity == "error" ? Color.ripul(.danger) : Color.ripul(.textSecondary))
         }
+        if let decision = snapshot.decision {
+          // Marked as a decision by its agent (D10 in Projects): the answer is kept as one.
+          Label("Decision · \(decision.levelName ?? decision.level.capitalized)", systemImage: "arrow.triangle.branch")
+            .font(.ripul(.caption, weight: .semibold))
+            .foregroundStyle(Color.accentColor)
+            .padding(.horizontal, 10)
+            .padding(.vertical, 4)
+            .background(Color.accentColor.opacity(0.14), in: Capsule())
+            .lineLimit(1)
+            .accessibilityIdentifier("NativeInteraction.decision")
+        }
+        if let recipients = snapshot.recipients, !recipients.isEmpty {
+          let label = "For \(ListFormatter.localizedString(byJoining: recipients))\(snapshot.isPermission == true ? " · Approval" : "")"
+          let tint: Color = snapshot.isPermission == true ? Color.ripul(.warning) : Color.ripul(.textSecondary)
+          let bg: Color = snapshot.isPermission == true ? Color.ripul(.warning).opacity(0.14) : Color.ripul(.text).opacity(0.08)
+          Label(label, systemImage: snapshot.isPermission == true ? "lock.shield" : "person.fill")
+            .font(.ripul(.caption, weight: .semibold))
+            .foregroundStyle(tint)
+            .padding(.horizontal, 10)
+            .padding(.vertical, 4)
+            .background(bg, in: Capsule())
+            .lineLimit(1)
+            .accessibilityIdentifier("NativeInteraction.recipients")
+        }
         Markdown(snapshot.question).textSelection(.enabled)
           .accessibilityIdentifier("NativeInteraction.question")
         tabContent(snapshot)
@@ -150,7 +207,7 @@ private struct NativeInteractionPanel: View {
             ForEach(snapshot.options, id: \.index) { option in
               Button { state.choose(option.index) } label: {
                 HStack(alignment: .top, spacing: 10) {
-                  Image(systemName: state.selected.contains(option.index)
+                  Image(systemName: state.isChosen(option.index)
                     ? (snapshot.multiSelect ? "checkmark.square.fill" : "checkmark.circle.fill")
                     : (snapshot.multiSelect ? "square" : "circle"))
                   VStack(alignment: .leading, spacing: 4) {
@@ -160,12 +217,14 @@ private struct NativeInteractionPanel: View {
                   Spacer(minLength: 0)
                 }.frame(maxWidth: .infinity, alignment: .leading).padding(.vertical, 5)
               }
-              .modifier(NativeInteractionButtonStyle(prominent: state.selected.contains(option.index)))
+              .modifier(NativeInteractionButtonStyle(prominent: state.isChosen(option.index)))
               .disabled(state.disabled)
               .accessibilityIdentifier("NativeInteraction.option.\(option.index)")
-              .accessibilityAddTraits(state.selected.contains(option.index) ? .isSelected : [])
+              .accessibilityAddTraits(state.isChosen(option.index) ? .isSelected : [])
             }
-            if snapshot.multiSelect && snapshot.expectsResponse && !snapshot.completed {
+            if snapshot.confirmAnswer == true && snapshot.expectsResponse && !snapshot.completed {
+              confirmation(snapshot)
+            } else if snapshot.multiSelect && snapshot.expectsResponse && !snapshot.completed {
               Button("Submit selection") {
                 focused = false
                 state.submit("submitSelection", ["indices": state.selected.sorted()])
@@ -216,7 +275,8 @@ private struct NativeInteractionPanel: View {
         if snapshot.busy || state.awaitingSubmission {
           ProgressView("Sending answer…").font(.ripul(.caption))
         } else if snapshot.completed && snapshot.expectsResponse {
-          Label("Answered", systemImage: "checkmark.circle").font(.ripul(.caption)).foregroundStyle(.ripul(.textSecondary))
+          let answeredLabel = snapshot.answeredBy.flatMap { $0.isEmpty ? nil : "Answered by \($0)" } ?? "Answered"
+          Label(answeredLabel, systemImage: "checkmark.circle").font(.ripul(.caption)).foregroundStyle(.ripul(.textSecondary))
         }
         if !snapshot.answer.isEmpty {
           Label { Text(snapshot.answer).ripulText().textSelection(.enabled) } icon: { Image(systemName: "arrowshape.turn.up.left") }
@@ -225,6 +285,19 @@ private struct NativeInteractionPanel: View {
         if !snapshot.error.isEmpty {
           Text(snapshot.error).foregroundStyle(.ripul(.danger)).font(.ripul(.callout))
             .accessibilityIdentifier("NativeInteraction.error")
+        }
+        if snapshot.canDiscuss == true {
+          Button {
+            focused = false
+            state.event?(["action": "discuss"])
+          } label: {
+            Label(QuestionThreadRules.inChatDiscussLabel(count: snapshot.discussionMessageCount, completed: snapshot.completed),
+                  systemImage: "bubble.left.and.bubble.right")
+              .font(.ripul(.caption, weight: .semibold))
+          }
+          .buttonStyle(.borderless)
+          .foregroundStyle(Color.accentColor)
+          .accessibilityIdentifier("NativeInteraction.discuss")
         }
       }
     }
@@ -240,9 +313,54 @@ private struct NativeInteractionPanel: View {
     .keyboardDoneButton(when: focused) { focused = false }
   }
 
+  /// What a pick commits to, sent only with OK; Cancel takes it back. Peter, 24 November 2026: "answering a question in
+  /// the ux needs to be tow steps (even for a multi choice). Tap answers, card shows an ok or cancel, then tap ok, and you
+  /// see what you are committing to". A card marked as a decision says where its answer is kept.
+  @ViewBuilder private func confirmation(_ snapshot: NativeInteractionSnapshot) -> some View {
+    let labels = state.pickedIndices.compactMap { index in snapshot.options.first { $0.index == index }?.label }
+    if labels.isEmpty {
+      if snapshot.multiSelect {
+        Text("Choose any that apply, then OK.").font(.ripul(.caption)).foregroundStyle(.ripul(.textSecondary))
+          .accessibilityIdentifier("NativeInteraction.chooseHint")
+      }
+    } else {
+      VStack(alignment: .leading, spacing: 8) {
+        Text(snapshot.decision == nil ? "Send this answer?" : "Keep this as your decision?")
+          .font(.ripul(.caption, weight: .semibold)).foregroundStyle(.ripul(.textSecondary))
+          .accessibilityIdentifier("NativeInteraction.confirmTitle")
+        ForEach(Array(labels.enumerated()), id: \.offset) { _, label in
+          Label(label, systemImage: "checkmark").fontWeight(.semibold)
+            .accessibilityIdentifier("NativeInteraction.confirmChoice")
+        }
+        if let decision = snapshot.decision {
+          Text("Kept in the project's decision log as a \((decision.levelName ?? decision.level).lowercased()): \(decision.title)")
+            .font(.ripul(.caption)).foregroundStyle(.ripul(.textSecondary))
+            .accessibilityIdentifier("NativeInteraction.decisionNote")
+        }
+        HStack(spacing: 10) {
+          Button { state.cancelPicked() } label: { Text("Cancel").frame(maxWidth: .infinity) }
+            .modifier(NativeInteractionButtonStyle())
+            .disabled(state.disabled)
+            .accessibilityIdentifier("NativeInteraction.cancelAnswer")
+          Button {
+            focused = false
+            state.confirmPicked()
+          } label: { Text("OK").frame(maxWidth: .infinity) }
+            .modifier(NativeInteractionButtonStyle(prominent: true))
+            .disabled(state.disabled)
+            .accessibilityIdentifier("NativeInteraction.confirmAnswer")
+        }
+      }
+      .padding(12).frame(maxWidth: .infinity, alignment: .leading)
+      .background(.ripul(.textQuaternary), in: RoundedRectangle(cornerRadius: 12))
+      .accessibilityElement(children: .contain)
+      .accessibilityIdentifier("NativeInteraction.confirm")
+    }
+  }
+
   @ViewBuilder private func tabContent(_ snapshot: NativeInteractionSnapshot) -> some View {
     if snapshot.tabs.count > 1 {
-      Picker("Details", selection: $activeTab) {
+      RipulPicker("Details", selection: $activeTab) {
         ForEach(snapshot.tabs.indices, id: \.self) { index in Text(snapshot.tabs[index].title).tag(index) }
       }.pickerStyle(.menu).accessibilityIdentifier("NativeInteraction.tabs")
     }
@@ -264,8 +382,8 @@ private struct NativeInteractionPanel: View {
               }
             }
             if row.optionIndex >= 0 {
-              Button(state.selected.contains(row.optionIndex) ? "Selected" : "Select") { state.choose(row.optionIndex) }
-                .modifier(NativeInteractionButtonStyle(prominent: state.selected.contains(row.optionIndex)))
+              Button(state.isChosen(row.optionIndex) ? "Selected" : "Select") { state.choose(row.optionIndex) }
+                .modifier(NativeInteractionButtonStyle(prominent: state.isChosen(row.optionIndex)))
                 .disabled(state.disabled)
             }
             if let url = URL(string: row.link), ["https", "http"].contains(url.scheme?.lowercased() ?? "") {

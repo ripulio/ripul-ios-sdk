@@ -256,7 +256,7 @@ public struct MachineRowExpandable: View {
     @State private var alertSignIn: AlertSignIn?
     private struct AlertSignIn: Identifiable { let profile: String; var id: String { profile } }
     @State private var vitals: MachineVitals?
-    @AppStorage(MachineVitalsPreferences.defaultsKey) private var showMachineVitals = false
+    @StoredDefault(MachineVitalsPreferences.defaultsKey) private var showMachineVitals = false
     @Environment(\.ripulSessionListModel) private var listModel
     @Environment(\.ripulSessionListCanBeSeen) private var listCanBeSeen
     @Environment(\.scenePhase) private var scenePhase
@@ -445,7 +445,7 @@ public struct MachineRowExpandable: View {
                 }
             }
         }
-        .alert("Confirm Action",
+        .ripulAlert("Confirm Action",
                isPresented: Binding(
                    get: { showDestructiveConfirm != nil },
                    set: { if !$0 { showDestructiveConfirm = nil } }
@@ -702,6 +702,7 @@ public struct MachineRowExpandable: View {
                     }
                 )
         }
+        .ripulHideScrollEdgeEffects()
         .frame(maxHeight: expandedHeightCeiling)
         // Scrolling stays ENABLED at all times. Gating it on the measured
         // height (`scrollDisabled(measured <= cap)`) deadlocks against dynamic
@@ -946,7 +947,7 @@ public struct MachineRowExpandable: View {
             tint: Color.ripul(.textSecondary),
             defaultPlacement: .row,
             available: actionable && hostAuthBridge != nil
-                && machine.meta?["connection"] != "direct" && machine.teamId == nil
+                && machine.meta?["connection"] != "direct" && !machine.isSharedWithMe
         ) {
             showHostSettings = true
         })

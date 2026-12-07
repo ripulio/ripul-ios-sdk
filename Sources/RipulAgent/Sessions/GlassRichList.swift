@@ -137,8 +137,14 @@ public enum GlassRichListLayout {
     /// A real `List`. Supports swipe. REQUIRES a container that gives it
     /// height, and supplies its own pull-to-refresh.
     case list
-    /// A `LazyVStack` with separators, for embedding inside a `ScrollView`.
-    /// No swipe; the enclosing scroller owns pull-to-refresh.
+    /// A plain `VStack` with separators, every row built once, for a short
+    /// list embedded in a `ScrollView` (Home's Jump back in, twenty
+    /// conversations at most). No swipe; the enclosing scroller owns
+    /// pull-to-refresh. It was a `LazyVStack`, which built its rows as they
+    /// scrolled in and measured them again: with Home's lazy grids, flinging
+    /// back up Home on an iPhone 15 Pro Max took 35-64 ms frames building rows
+    /// and moved the page 45 pt for two frames (12 November 2026). A long list
+    /// belongs in `.list`.
     case stack
 }
 
@@ -189,6 +195,12 @@ public struct GlassRichList<Item: Identifiable, Row: View, Swipe: View, RowMenu:
     private let items: [Item]
     private let emptyState: GlassListEmptyState?
     private let layout: GlassRichListLayout
+    /// In a glass panel drawn behind its content, the separators take the colour glass gave
+    /// them (`RipulColorRole.rowSeparator`); elsewhere the list's own.
+    @Environment(\.onGlassPanelBehind) private var onGlassPanelBehind
+    /// A row also answers to its accessibility activation, where a pointer of the app's
+    /// own presses things that way (a monitor's, `RipulPointerActions`).
+    @Environment(\.ripulPointerOpensRows) private var pointerOpensRows
     private let activity: (Item) -> GlassRowActivity
     private let isSelecting: Bool
     private let selectedIds: Set<Item.ID>
@@ -231,13 +243,11 @@ public struct GlassRichList<Item: Identifiable, Row: View, Swipe: View, RowMenu:
     @State private var revealMemory = RevealMemory()
     /// Draws rows opening and closing (`revealsRowChanges`).
     @State private var drawer = RowDrawer()
-    /// On an iPhone the list stays behind an open chat: nothing moves there.
-    @Environment(\.ripulSessionListCanBeSeen) private var listCanBeSeen
 
     private final class RevealMemory {
         /// The rows' ids as the list last drew them: a change of the owner's
         /// token is drawn from these to the rows it gives now.
-        var ids: [AnyHashable] = []
+        var ids: [Item.ID] = []
         /// The owner's token the rows on screen were drawn for.
         var appliedToken: AnyHashable?
         /// The list has been drawn once, so there is something to open from.
@@ -251,6 +261,10 @@ public struct GlassRichList<Item: Identifiable, Row: View, Swipe: View, RowMenu:
         /// Whether what is carried may be dropped on this row.
         let canDrop: (String, Item) -> Bool
         let onDrop: (String, Item) -> Void
+        /// Optional external binding mirroring whether a row drag from this list
+        /// is currently in the air. Writing `false` from outside (e.g. after a
+        /// drop lands on an external drop target) ends the list's drag session.
+        let isDragging: Binding<Bool>?
     }
 
     /// The row a drag is over now.
@@ -294,6 +308,9 @@ public struct GlassRichList<Item: Identifiable, Row: View, Swipe: View, RowMenu:
         dropGeometry.inTheAir = false
         dropGeometry.rows.removeAll()
         if isDragging { isDragging = false }
+        if dragging?.isDragging?.wrappedValue == true {
+            dragging?.isDragging?.wrappedValue = false
+        }
         if dropTargetId != nil { dropTargetId = nil }
         if draggedPayload != nil { draggedPayload = nil }
     }
@@ -379,13 +396,16 @@ public struct GlassRichList<Item: Identifiable, Row: View, Swipe: View, RowMenu:
     ///   - canDrop: Whether what is carried may be dropped on a row. A row it
     ///     may not be dropped on does not light up.
     ///   - onDrop: What was carried, and the row it was dropped on.
+    ///   - isDragging: Optional binding updated while a row from this list is in
+    ///     the air; setting it to `false` ends the drag cleanly.
     public func draggableRows(
         payload: @escaping (Item) -> String?,
         canDrop: @escaping (String, Item) -> Bool = { _, _ in true },
-        onDrop: @escaping (String, Item) -> Void
+        onDrop: @escaping (String, Item) -> Void,
+        isDragging: Binding<Bool>? = nil
     ) -> GlassRichList {
         var list = self
-        list.dragging = RowDragging(payload: payload, canDrop: canDrop, onDrop: onDrop)
+        list.dragging = RowDragging(payload: payload, canDrop: canDrop, onDrop: onDrop, isDragging: isDragging)
         return list
     }
 
@@ -525,21 +545,37 @@ public struct GlassRichList<Item: Identifiable, Row: View, Swipe: View, RowMenu:
         revealToken != nil && revealMemory.primed && revealToken != revealMemory.appliedToken
     }
 
-    private var rowSlots: [RowSlot] {
-        if revealToken != nil { noteRowChanges() }
-        let hiddenBottomSeparatorIds = idsBeforeOrInsideGroup
-        return items.map { item in
-            RowSlot(item: item, slice: groupSlice?(item), hidesBottomSeparator: hiddenBottomSeparatorIds.contains(item.id),
-                    divider: joinsNext?(item) != true)
+    private func rowSlots(itemIds: [Item.ID]) -> [RowSlot] {
+        if revealToken != nil { noteRowChanges(ids: itemIds) }
+        guard !items.isEmpty else { return [] }
+        if let groupSlice {
+            let slices = items.map(groupSlice)
+            let count = items.count
+            var slots: [RowSlot] = []
+            slots.reserveCapacity(count)
+            for index in 0..<count {
+                let item = items[index]
+                let slice = slices[index]
+                let hidesBottomSeparator = slice != nil || (index + 1 < count && slices[index + 1] == .top)
+                slots.append(RowSlot(item: item, slice: slice, hidesBottomSeparator: hidesBottomSeparator,
+                                     divider: joinsNext?(item) != true))
+            }
+            return slots
         }
+        var slots: [RowSlot] = []
+        slots.reserveCapacity(items.count)
+        for item in items {
+            slots.append(RowSlot(item: item, slice: nil, hidesBottomSeparator: false,
+                                 divider: joinsNext?(item) != true))
+        }
+        return slots
     }
 
     /// Keeps up with the rows the list draws. When the owner has opened or
     /// closed some since, the drawer pictures the list before it changes:
     /// this runs while the body is built, and the list on screen is still the
     /// list as it was.
-    private func noteRowChanges() {
-        let ids = items.map { AnyHashable($0.id) }
+    private func noteRowChanges(ids: [Item.ID]) {
         defer {
             revealMemory.ids = ids
             revealMemory.appliedToken = revealToken
@@ -548,7 +584,9 @@ public struct GlassRichList<Item: Identifiable, Row: View, Swipe: View, RowMenu:
         guard revealMemory.primed else { return }
         #if canImport(UIKit)
         if revealToken != revealMemory.appliedToken {
-            if layout == .list && listCanBeSeen { drawer.begin(old: revealMemory.ids, new: ids) }
+            if layout == .list && drawer.listCanBeSeen {
+                drawer.begin(old: revealMemory.ids.map(AnyHashable.init), new: ids.map(AnyHashable.init))
+            }
         } else if drawer.isRunning && ids != revealMemory.ids {
             // Rows moved for some other reason while the drawer ran: they
             // are where they go.
@@ -571,19 +609,21 @@ public struct GlassRichList<Item: Identifiable, Row: View, Swipe: View, RowMenu:
     /// drag, and builds rows the List would not.
     private var list: some View {
         let opensOrCloses = rowsOpenOrClose
-        let slots = rowSlots
+        let itemIds = items.map(\.id)
+        let slots = rowSlots(itemIds: itemIds)
         return List {
             ForEach(slots) { slot in
                 let item = slot.item
                 let slice = slot.slice
+                // A row's top must be one view whatever it holds. `RowDrag` is an
+                // `if`: on the outside of the row it made the List build every row on
+                // each redraw of the list, all 300 in the test (21 inside), about 200
+                // on Peter's Duo each time the session list was drawn again
+                // (GlassRichListRowBuildTests, 16 November 2026). Inside the divider's
+                // layout, which is one view, it costs nothing; the tap, swipe, menu
+                // and the list's row settings stay outermost, where the List reads them.
                 row(item)
-                    .glassRowGroupDivider(slot.showsGroupDivider)
                     .contentShape(Rectangle())
-                    .onTapGesture { tapped(item) }
-                    .swipeActions(edge: .trailing, allowsFullSwipe: false) {
-                        if !isSelecting { swipe(item) }
-                    }
-                    .contextMenu { MenuIcons { if !isSelecting { DeferredRowMenu { rowMenu(item) } } }}
                     .modifier(RowDrag(
                         payload: dragging?.payload(item),
                         enabled: dragging != nil,
@@ -599,10 +639,23 @@ public struct GlassRichList<Item: Identifiable, Row: View, Swipe: View, RowMenu:
                             dropGeometry.inTheAir = true
                             draggedPayload = carried
                             isDragging = true
+                            dragging?.isDragging?.wrappedValue = true
                             return generation
                         },
                         registerProvider: { dropGeometry.activeProvider = $0 },
                         ended: { generation in endDrag(generation: generation) }))
+                    // With the panel's glass around the list, the separators ran to the
+                    // panel's edge; behind, the list stops them near the row's text (11 points
+                    // short, measured on the 17 Pro Max). Out to the edge as they were.
+                    .glassRowGroupDivider(slot.showsGroupDivider,
+                                          separatorReach: onGlassPanelBehind ? GlassRowGroupBackground.listRowInsets(for: slice).trailing : nil)
+                    .contentShape(Rectangle())
+                    .onTapGesture { tapped(item) }
+                    .overlay { if pointerOpensRows { PointerRowTarget(open: { tapped(item) }, menu: { DeferredRowMenu { rowMenu(item) } }) } }
+                    .swipeActions(edge: .trailing, allowsFullSwipe: false) {
+                        if !isSelecting { swipe(item) }
+                    }
+                    .contextMenu { MenuIcons { if !isSelecting { DeferredRowMenu { rowMenu(item) } } }}
                     // Only while a row is being dragged: a row that says where
                     // it is on every frame of a scroll would cost the scroll.
                     .background {
@@ -623,6 +676,7 @@ public struct GlassRichList<Item: Identifiable, Row: View, Swipe: View, RowMenu:
                     .listRowInsets(GlassRowGroupBackground.listRowInsets(for: slice))
                     .listRowSeparator(slot.hidesBottomSeparator ? .hidden : .automatic,
                                       edges: slice == .top ? .all : .bottom)
+                    .listRowSeparatorTint(onGlassPanelBehind ? Color.ripul(.rowSeparator) : nil) // theme-mapping: the separator colour glass drew, as a role of its own
             }
         }
         #if canImport(UIKit)
@@ -632,18 +686,22 @@ public struct GlassRichList<Item: Identifiable, Row: View, Swipe: View, RowMenu:
         // well: a family's box is whole from the first frame, and no row is
         // drawn a frame at a time by the main thread.
         .transaction { if drawer.isRunning { $0.disablesAnimations = true } }
-        .listStyle(.plain)
-        .scrollContentBackground(.hidden)
+        .ripulThemedList(.customChrome)
         .modifier(ScrollHold(key: "list.\(identifierPrefix)"))
         .onChange(of: activeToken) { _, _ in
             // The owner confirmed (or something else moved the active row);
             // drop the override so the highlight follows the real value.
             optimisticActiveId = nil
         }
+        .onChange(of: dragging?.isDragging?.wrappedValue ?? false) { _, active in
+            if !active, isDragging || dropGeometry.inTheAir {
+                endDrag()
+            }
+        }
         #if os(iOS)
         .scrollDismissesKeyboard(.interactively)
         #endif
-        .animationWhileSessionListSeen(reorderAnimation(rowsOpenOrClose: opensOrCloses), value: items.map(\.id))
+        .animationWhileSessionListSeen(reorderAnimation(rowsOpenOrClose: opensOrCloses), value: itemIds)
         .refreshable {
             if let onRefresh { await onRefresh() }
         }
@@ -714,12 +772,16 @@ public struct GlassRichList<Item: Identifiable, Row: View, Swipe: View, RowMenu:
     ///
     /// Same tap dispatch, same selection and activity tinting, same context
     /// menu as `list` — only the container and the separators differ, plus the
-    /// absence of swipe (which `List` alone provides).
+    /// absence of swipe (which `List` alone provides). Not lazy: see `.stack`.
     private var stack: some View {
         let opensOrCloses = rowsOpenOrClose
-        let slots = rowSlots
-        let verticalPadding: CGFloat = 10
-        return LazyVStack(spacing: 0) {
+        let itemIds = items.map(\.id)
+        let slots = rowSlots(itemIds: itemIds)
+        // The list layout's insets, so stacked rows (Home's Jump back in, a project's Chats tab) sit as
+        // close as the Agents screen's (Peter, 25 November 2026: "a lot of wasted vertical space between the
+        // rows"); they had 10 points above and below each row against the list's 4.
+        let verticalPadding = GlassRowGroupBackground.listRowInsets(for: nil).top
+        return VStack(spacing: 0) {
             ForEach(slots) { slot in
                 let item = slot.item
                 let slice = slot.slice
@@ -736,6 +798,7 @@ public struct GlassRichList<Item: Identifiable, Row: View, Swipe: View, RowMenu:
                     }
                     .contentShape(Rectangle())
                     .onTapGesture { tapped(item) }
+                    .overlay { if pointerOpensRows { PointerRowTarget(open: { tapped(item) }, menu: { DeferredRowMenu { rowMenu(item) } }) } }
                     .contextMenu { MenuIcons { if !isSelecting { DeferredRowMenu { rowMenu(item) } } }}
                     // A stacked row has no cell of its own, so the row's UIKit
                     // identifiers (`uiKitIdentifier`) have nothing to attach to:
@@ -744,29 +807,8 @@ public struct GlassRichList<Item: Identifiable, Row: View, Swipe: View, RowMenu:
                     .accessibilityIdentifier("\(identifierPrefix).row")
             }
         }
-        .animationWhileSessionListSeen(reorderAnimation(rowsOpenOrClose: opensOrCloses), value: items.map(\.id))
+        .animationWhileSessionListSeen(reorderAnimation(rowsOpenOrClose: opensOrCloses), value: itemIds)
         .onChange(of: activeToken) { _, _ in optimisticActiveId = nil }
-    }
-
-    /// Rows whose native bottom separator is suppressed: any row inside a
-    /// bordered family group (the group draws its own internal dividers and
-    /// bottom border) and the standalone row immediately above a group's top.
-    private var idsBeforeOrInsideGroup: Set<Item.ID> {
-        Self.idsBeforeOrInsideGroup(items, groupSlice)
-    }
-
-    private static func idsBeforeOrInsideGroup(_ items: [Item], _ groupSlice: ((Item) -> GlassRowGroupSlice?)?) -> Set<Item.ID> {
-        guard let groupSlice else { return [] }
-        var ids = Set<Item.ID>()
-        for index in items.indices {
-            let item = items[index]
-            if groupSlice(item) != nil {
-                ids.insert(item.id)
-            } else if index + 1 < items.count, groupSlice(items[index + 1]) == .top {
-                ids.insert(item.id)
-            }
-        }
-        return ids
     }
 
     /// Selection beats activity beats rest — a row being archived while
@@ -857,9 +899,12 @@ public extension View {
     /// - Parameters:
     ///   - shows: The row has a divider below it.
     ///   - footInset: How far below the row its cell ends.
+    ///   - separatorReach: How far past the row's trailing edge the list's own separator
+    ///     runs; nil leaves it where the list puts it.
     func glassRowGroupDivider(_ shows: Bool,
-                              footInset: CGFloat = GlassRowGroupBackground.listRowInsets(for: nil).bottom) -> some View {
-        GroupFootDividerLayout(footInset: footInset) {
+                              footInset: CGFloat = GlassRowGroupBackground.listRowInsets(for: nil).bottom,
+                              separatorReach: CGFloat? = nil) -> some View {
+        GroupFootDividerLayout(footInset: footInset, separatorReach: separatorReach) {
             self
             Rectangle()
                 .fill(Color.ripul(.text).opacity(0.08)) // theme-mapping: GlassRowGroupBackground's divider, moved here unchanged
@@ -876,6 +921,8 @@ public extension View {
 @available(iOS 17.0, macOS 14.0, *)
 private struct GroupFootDividerLayout: Layout {
     let footInset: CGFloat
+    /// The list's separator ends this far past the row's trailing edge (`listRowSeparatorTrailing`).
+    var separatorReach: CGFloat?
 
     func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
         subviews.first?.sizeThatFits(proposal) ?? .zero
@@ -893,7 +940,8 @@ private struct GroupFootDividerLayout: Layout {
 
     func explicitAlignment(of guide: HorizontalAlignment, in bounds: CGRect, proposal: ProposedViewSize,
                            subviews: Subviews, cache: inout ()) -> CGFloat? {
-        subviews.first?.dimensions(in: ProposedViewSize(bounds.size))[explicit: guide]
+        if guide == .listRowSeparatorTrailing, let separatorReach { return bounds.width + separatorReach }
+        return subviews.first?.dimensions(in: ProposedViewSize(bounds.size))[explicit: guide]
     }
 
     func explicitAlignment(of guide: VerticalAlignment, in bounds: CGRect, proposal: ProposedViewSize,
@@ -1305,5 +1353,50 @@ private struct ScrollHold: ViewModifier {
         } else {
             content
         }
+    }
+}
+
+private struct RipulPointerOpensRowsKey: EnvironmentKey {
+    static let defaultValue = false
+}
+
+private struct RipulScalesWithTextKey: EnvironmentKey {
+    static let defaultValue = false
+}
+
+public extension EnvironmentValues {
+    /// Rows grow their own sizes (icons, badges, gaps) with the text, not only the text: set on
+    /// the monitor an iPhone draws on, whose large text is Dynamic Type (the app's
+    /// MonitorDeskMode.swift). Off, a phone's rows keep their sizes at any text size.
+    var ripulScalesWithText: Bool {
+        get { self[RipulScalesWithTextKey.self] }
+        set { self[RipulScalesWithTextKey.self] = newValue }
+    }
+
+    /// The glass lists' rows also answer to accessibility activation, for a pointer the app
+    /// draws itself on a screen nobody can touch (the monitor an iPhone draws on, where iOS
+    /// delivers no touches). A row opens on a tap gesture, which only a finger can press.
+    var ripulPointerOpensRows: Bool {
+        get { self[RipulPointerOpensRowsKey.self] }
+        set { self[RipulPointerOpensRowsKey.self] = newValue }
+    }
+}
+
+/// A row-sized element over a row, whose activation is the row's tap and whose actions are
+/// the row's own context menu, for a right click (`RipulPointerActions.actions(at:in:)`).
+/// Larger than anything inside the row, so a pointer on a button within it (a family's
+/// fold) presses that first.
+struct PointerRowTarget<Menu: View>: View {
+    let open: () -> Void
+    @ViewBuilder let menu: () -> Menu
+
+    var body: some View {
+        Color.clear
+            .allowsHitTesting(false)
+            .accessibilityElement()
+            .accessibilityLabel("Open")
+            .accessibilityAddTraits(.isButton)
+            .accessibilityAction { open() }
+            .accessibilityActions { menu() }
     }
 }

@@ -119,8 +119,20 @@ struct WindowSafeAreaTopReader: UIViewRepresentable {
             scheduleReport()
         }
 
+        /// The window's size and safe area at the last layout that read them. Every read
+        /// is of the window, so a pass that only moved or resized this view changes
+        /// nothing it reports: the composer carries one, and the bars' fold resized it in
+        /// every frame, each scheduling a read and three more after it (13 November 2026).
+        private var laidOutWindowSize: CGSize?
+        private var laidOutWindowInsets: UIEdgeInsets?
+
         override func layoutSubviews() {
             super.layoutSubviews()
+            guard let window else { return }
+            let size = window.bounds.size, insets = window.safeAreaInsets
+            guard size != laidOutWindowSize || insets != laidOutWindowInsets else { return }
+            laidOutWindowSize = size
+            laidOutWindowInsets = insets
             scheduleReport()
         }
 

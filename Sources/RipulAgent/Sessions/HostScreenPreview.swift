@@ -29,6 +29,9 @@ final class HostScreenPreviewState: NSObject, ObservableObject {
         }
     }
     private(set) var isAgentExpanded = false
+    /// One of the panel's own gestures (move, grip resize, pinch) has it or
+    /// just let go: buttons ignore presses meanwhile.
+    var gestureHoldsButtons = false
     private var isApplicationActive: Bool
     private let hostWindow: () -> UIWindow?
     private var timer: Timer?
@@ -176,20 +179,21 @@ private struct HostScreenPreviewView: View {
                     store: state.store,
                     aspectRatio: ratio,
                     contentInsets: UIEdgeInsets(top: 52, left: 0, bottom: 88, right: 0),
-                    avoidsKeyboard: true,
-                    keepsTrailingEdge: true
+                    avoidsKeyboard: false,
+                    movesToWindowEdges: true,
+                    keepsTrailingEdge: true,
+                    pinchesToResize: !state.isCollapsed
                 ) { size in
                     // The panel hugs its content and keeps the expanded size,
                     // so minimising never overwrites the resize setting.
-                    let availableHeight = geometry.size.height - state.hostSafeArea.top - state.hostSafeArea.bottom - 156
-                    let width = max(56, min(size.width, geometry.size.width - 32, max(56, availableHeight * ratio)))
+                    let width = max(56, min(size.width, geometry.size.width, max(56, geometry.size.height * ratio)))
                     // Minimises into the button at its top-right, as the simulator and browser panels do.
                     FloatingPanelCollapse(collapsed: state.isCollapsed, expanded: CGSize(width: width, height: width / ratio),
                                           animation: reduceMotion ? nil : .spring(response: 0.38, dampingFraction: 0.88)) {
                         ZStack(alignment: .topTrailing) {
                             HostScreenPreviewImage(frame: state.frame)
                                 .background(Color.ripul(.canvas)) // theme-mapping: unchanged, moved into the collapse helper
-                            Button { state.isCollapsed = true } label: {
+                            Button { if !state.gestureHoldsButtons { state.isCollapsed = true } } label: {
                                 Image(systemName: "minus")
                                     .font(.ripulIcon(size: 13, weight: .semibold)) // theme-mapping: drawn a touch smaller, as the simulator panel's (14 Oct 2026)
                                     .frame(width: 36, height: 36)
@@ -203,11 +207,12 @@ private struct HostScreenPreviewView: View {
                             .uiKitIdentifier("RipulDevConsole.hostPreview.minimize")
                         }
                         .frame(width: width, height: width / ratio)
+                        // scroll-ok: single host screen preview frame
                         .clipShape(RoundedRectangle(cornerRadius: 18))
                         .glassEffect(.regular, in: RoundedRectangle(cornerRadius: 18))
                         .shadow(color: Color.ripul(system: .black).opacity(0.18), radius: 10, y: 3) // theme-mapping: the panel's shadow unchanged, now on the panel and its minimised button apart
                     } minimised: {
-                        Button { state.isCollapsed = false } label: {
+                        Button { if !state.gestureHoldsButtons { state.isCollapsed = false } } label: {
                             Image(systemName: "pip")
                                 .font(.ripulIcon(size: 22, weight: .medium)) // theme-mapping: unchanged, moved into the collapse helper
                                 .frame(width: 56, height: 56)
@@ -221,10 +226,11 @@ private struct HostScreenPreviewView: View {
                         .shadow(color: Color.ripul(system: .black).opacity(0.18), radius: 10, y: 3) // theme-mapping: the panel's shadow unchanged, now on the panel and its minimised button apart
                     }
                 }
+                .onGesture { [state] in state.gestureHoldsButtons = $0 }
                 .id(ratio)
             }
         }
-        .ignoresSafeArea(.container)
+        .ignoresSafeArea()
     }
 }
 
@@ -232,18 +238,22 @@ private struct HostScreenPreviewView: View {
 /// root decide which touches it owns. Filtering SwiftUI's provisional hit by
 /// ancestry can reject visible buttons and send their taps to the agent below.
 final class HostScreenPreviewPassthroughView: UIView {
+    /// The panel's root, which says when it arrives (`RipulFloatingPanelRootView`).
+    /// Searched for instead, every touch anywhere in the app walked all of this
+    /// overlay's views first, in the frame it landed in (part of a 22 ms touch on the
+    /// iPhone 17 Pro Max, 14 November 2026).
+    weak var panel: RipulFloatingPanelRootView?
+
     override func hitTest(_ point: CGPoint, with event: UIEvent?) -> UIView? {
-        func panelHit(in view: UIView) -> UIView? {
-            guard !view.isHidden, view.alpha > 0.01, view.isUserInteractionEnabled else { return nil }
-            if let panel = view as? RipulFloatingPanelRootView {
-                return panel.hitTest(panel.convert(point, from: self), with: event)
-            }
-            for child in view.subviews.reversed() {
-                if let hit = panelHit(in: child) { return hit }
-            }
-            return nil
+        guard let panel, panel.window != nil, panel.window === window else { return nil }
+        // Shown all the way up: a hidden or clear ancestor keeps its touches.
+        var view: UIView? = panel
+        while let current = view, current !== self {
+            guard !current.isHidden, current.alpha > 0.01, current.isUserInteractionEnabled else { return nil }
+            view = current.superview
         }
-        return panelHit(in: self)
+        guard view === self else { return nil }
+        return panel.hitTest(panel.convert(point, from: self), with: event)
     }
 }
 
@@ -263,6 +273,7 @@ final class HostScreenPreviewController: UIViewController {
     override func viewDidLoad() {
         super.viewDidLoad()
         let host = UIHostingController(rootView: HostScreenPreviewView(state: state).ripulThemeRoot())
+        host.safeAreaRegions = []
         host.view.backgroundColor = .clear
         addChild(host)
         host.view.frame = view.bounds

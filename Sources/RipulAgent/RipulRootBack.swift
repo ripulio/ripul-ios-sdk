@@ -46,8 +46,26 @@ public struct RipulRootBack: Equatable {
     }
 }
 
+/// The host's way back for the Agents screen, read live. A chat on its own
+/// layer (Ripul's `ChatOwnLayer`) is drawn by another hosting controller,
+/// with a copy of the host's environment taken when the host last drew it: a
+/// way back set after that (a chat opened from Projects) never reached the
+/// chat's back button, which went to the list (23 November 2026). The screen
+/// reads a source in its body, so it follows the host's changes wherever it
+/// is drawn (an `@Observable` source is observed).
+@MainActor
+public protocol RipulRootBackSource: AnyObject {
+    /// Where the Agents screen's back goes now, or nil for its own (the
+    /// sidebar, or the chat's list).
+    var agentScreenRootBack: RipulRootBack? { get }
+}
+
 private struct RipulRootBackKey: EnvironmentKey {
     static let defaultValue: RipulRootBack? = nil
+}
+
+private struct RipulRootBackSourceKey: EnvironmentKey {
+    static let defaultValue: (any RipulRootBackSource)? = nil
 }
 
 extension EnvironmentValues {
@@ -56,5 +74,13 @@ extension EnvironmentValues {
     public var ripulRootBack: RipulRootBack? {
         get { self[RipulRootBackKey.self] }
         set { self[RipulRootBackKey.self] = newValue }
+    }
+
+    /// The host's live way back for the Agents screen (`RipulRootBackSource`).
+    /// Where a host gives one, the screen takes its way back from it rather
+    /// than from `ripulRootBack`.
+    public var ripulRootBackSource: (any RipulRootBackSource)? {
+        get { self[RipulRootBackSourceKey.self] }
+        set { self[RipulRootBackSourceKey.self] = newValue }
     }
 }

@@ -1,7 +1,7 @@
 import Foundation
 
 public enum CodingAccountProvider: String, CaseIterable, Identifiable, Sendable {
-    case claude, codex, antigravity
+    case claude, codex, antigravity, openrouter
 
     public var id: String { rawValue }
 
@@ -10,6 +10,7 @@ public enum CodingAccountProvider: String, CaseIterable, Identifiable, Sendable 
         case .claude: return "Claude"
         case .codex: return "Codex"
         case .antigravity: return "Antigravity"
+        case .openrouter: return "OpenRouter"
         }
     }
 
@@ -19,6 +20,7 @@ public enum CodingAccountProvider: String, CaseIterable, Identifiable, Sendable 
         case .claude: return "Claude billing & account"
         case .codex: return "ChatGPT billing & account"
         case .antigravity: return "Google AI plan & billing"
+        case .openrouter: return "OpenRouter credits & keys"
         }
     }
 
@@ -41,6 +43,8 @@ public enum CodingAccountProvider: String, CaseIterable, Identifiable, Sendable 
                 if let url = chooser.url { return url }
             }
             return URL(string: plan)!
+        case .openrouter:
+            return URL(string: "https://openrouter.ai/settings/keys")!
         }
     }
 }
@@ -92,11 +96,17 @@ struct CodingAccountEntry: Identifiable {
         // Codex IDs include the upstream workspace ID and user ID. The same
         // email can have separate personal and business accounts.
         if provider == .codex { return "codex/id/\(localId)" }
+        if provider == .openrouter {
+            let trimmed = name.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+            return trimmed.isEmpty ? "openrouter/account" : "openrouter/label/\(trimmed)"
+        }
         if let email = normalizedEmail { return "\(provider.rawValue)/email/\(email)" }
         if let pendingLink { return pendingLink.accountId }
         return "\(provider.rawValue)/profile/\(id)"
     }
-    var isUnidentified: Bool { provider != .codex && normalizedEmail == nil && pendingLink == nil }
+    var isUnidentified: Bool {
+        provider != .codex && provider != .openrouter && normalizedEmail == nil && pendingLink == nil
+    }
     var normalizedEmail: String? { CodingAccountEmail.normalized(email) }
 }
 

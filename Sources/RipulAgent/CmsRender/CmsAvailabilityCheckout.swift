@@ -98,7 +98,7 @@ struct CmsAvailabilityCheckout: View {
                 HStack(alignment: .top, spacing: 16) {
                     VStack(alignment: .leading, spacing: 0) {
                         Text("Adults").cmsSiteFont("caption", 12, relativeTo: .caption).foregroundStyle(.ripul(.textSecondary))
-                        Picker("Adults", selection: Binding(
+                        RipulPicker("Adults", selection: Binding(
                             get: { choice.adults },
                             set: { n in var c = choice; c.adults = n; c.children = min(c.children, unit.maxGuests - n); choices[unit.key] = c })) {
                             ForEach(1...max(1, unit.maxGuests), id: \.self) { Text("\($0)").tag($0) }
@@ -106,7 +106,7 @@ struct CmsAvailabilityCheckout: View {
                     }
                     VStack(alignment: .leading, spacing: 0) {
                         Text("Children").cmsSiteFont("caption", 12, relativeTo: .caption).foregroundStyle(.ripul(.textSecondary))
-                        Picker("Children", selection: Binding(
+                        RipulPicker("Children", selection: Binding(
                             get: { choice.children },
                             set: { n in var c = choice; c.children = n; choices[unit.key] = c })) {
                             ForEach(0...max(0, unit.maxGuests - choice.adults), id: \.self) { Text("\($0)").tag($0) }

@@ -76,7 +76,7 @@ struct CmsWebsiteBookingsBlockView: View {
             } onBack: { cancelling = nil }
             .environmentObject(runtime)
         }
-        .alert(lodgifyTitle, isPresented: Binding(get: { cancellingLodgify != nil }, set: { if !$0 { cancellingLodgify = nil } }),
+        .ripulAlert(lodgifyTitle, isPresented: Binding(get: { cancellingLodgify != nil }, set: { if !$0 { cancellingLodgify = nil } }),
                presenting: cancellingLodgify) { booking in
             Button("Back", role: .cancel) { cancellingLodgify = nil }
             Button(lodgifyConfirm(booking), role: .destructive) {

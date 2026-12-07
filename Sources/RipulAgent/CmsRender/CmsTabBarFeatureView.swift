@@ -674,7 +674,7 @@ struct CmsTabBarFeatureOverlay: View {
         Group {
             if case .menu(let json)? = r.act, let menu = CmsButtonMenu(json) {
                 // The system's menu, from the disc (native-first).
-                Menu {
+                RipulMenu {
                     ForEach(menu.items) { item in
                         Button { runMenuItem(item) } label: {
                             if let symbol = CmsButtonMenu.symbolName(item.symbol) {
@@ -990,7 +990,7 @@ private struct CmsTabBarFeatureRunnerPresenter: ViewModifier {
 
     func body(content: Content) -> some View {
         content
-            .alert(label, isPresented: Binding(get: { runner.confirm != nil }, set: { if !$0 { runner.confirm = nil } })) {
+            .ripulAlert(label, isPresented: Binding(get: { runner.confirm != nil }, set: { if !$0 { runner.confirm = nil } })) {
                 Button("Cancel", role: .cancel) {}
                 Button(label) {
                     if let c = runner.confirm { Task { await runner.execute(c.slug, params: c.params, runtime: runtime) } }
@@ -1020,7 +1020,7 @@ private struct CmsTabBarFeatureRunnerPresenter: ViewModifier {
                     }
                 }
             }
-            .alert("Couldn't run that", isPresented: Binding(get: { runner.failure != nil }, set: { if !$0 { runner.failure = nil } })) {
+            .ripulAlert("Couldn't run that", isPresented: Binding(get: { runner.failure != nil }, set: { if !$0 { runner.failure = nil } })) {
                 Button("OK", role: .cancel) {}
             } message: {
                 Text(runner.failure ?? "")

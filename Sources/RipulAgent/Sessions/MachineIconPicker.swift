@@ -43,7 +43,7 @@ struct MachineIconPicker: View {
     var body: some View {
         NavigationView {
             ScrollView {
-                VStack(alignment: .leading, spacing: 20) {
+                LazyVStack(alignment: .leading, spacing: 20) {
                     ForEach(Self.availableIcons, id: \.section) { group in
                         VStack(alignment: .leading, spacing: 10) {
                             Text(group.section)
@@ -63,6 +63,7 @@ struct MachineIconPicker: View {
                 }
                 .padding(20)
             }
+            .ripulHideScrollEdgeEffects()
             .navigationTitle("Icon for \(machineName)")
             #if os(iOS)
             .navigationBarTitleDisplayMode(.inline)

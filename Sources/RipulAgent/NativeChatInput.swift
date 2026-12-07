@@ -168,8 +168,35 @@ public struct ChatSuggestion: Identifiable {
     public let token: String
     /// The chat's own icon, as its row in the chat list shows it: the one given it, else its provider's.
     public let icon: String?
-    public init(id: String, name: String, description: String? = nil, token: String, icon: String? = nil) {
-        self.id = id; self.name = name; self.description = description; self.token = token; self.icon = icon
+    public let chatId: String?
+    public let sessionId: String?
+    public let machineId: String?
+    /// In a room the row offers Mention and Pin: a pinned chat gets every
+    /// message sent there while the room is in Agent mode.
+    public let pinnable: Bool
+    public let pinned: Bool
+    public init(
+        id: String,
+        name: String,
+        description: String? = nil,
+        token: String,
+        icon: String? = nil,
+        chatId: String? = nil,
+        sessionId: String? = nil,
+        machineId: String? = nil,
+        pinnable: Bool = false,
+        pinned: Bool = false
+    ) {
+        self.id = id
+        self.name = name
+        self.description = description
+        self.token = token
+        self.icon = icon
+        self.chatId = chatId
+        self.sessionId = sessionId
+        self.machineId = machineId
+        self.pinnable = pinnable
+        self.pinned = pinned
     }
 }
 
@@ -284,7 +311,13 @@ private enum AtClassToggles {
 @available(iOS 16.0, *)
 public struct NativeChatInput: View {
     @Environment(\.ripulComposerChrome) private var composerChrome
-    @Environment(\.composerCollapse) private var composerCollapse
+    /// Never read in the body: it doesn't change, only its `isResting` does.
+    @Environment(\.composerChromeRest) private var chromeRest
+    // Nothing of the bars' fold is read here: `composerCollapse` changes in every frame of
+    // a fold and rebuilt all of this in each (13 November 2026). The fold is drawn by
+    // `ComposerFoldHStack` and friends, and the editor reads `composerFolding` itself.
+    @Environment(\.composerRecentAtProbe) private var recentAtProbe
+    @Environment(\.composerModeProbe) private var modeProbe
     @State private var composerFocused = false
     private var chromeInteraction: Bool {
         composerFocused || isDictating || showPhotoPicker || showCamera || showHistorySheet
@@ -295,15 +328,22 @@ public struct NativeChatInput: View {
     @Binding var selectedPhotos: [PhotosPickerItem]
     let isAgentRunning: Bool
     let isAgentPaused: Bool
+    let isAwaitingQuestion: Bool
     var waitingPlaceholder: String?
     let onSubmit: (String) -> Void
     var onTypingChange: ((Bool) -> Void)?
     @ObservedObject var contextStore: RipulComposerContextStore
     var contextSessionID: String?
     var contextOptions: [RipulComposerContext]
+    @ObservedObject var recentAtStore: RipulRecentAtMentionsStore
     /// Send a human note (not sent to agent, for human-to-human communication).
     var onSubmitNote: (() -> Void)?
     var conversationMode: String
+    /// Inline mode switcher shown inside the composer button row when present.
+    var conversationModeControl: RipulComposerConversationMode?
+    /// A room: it sends as Group, but shows its agents' work as an agent chat shows its own
+    /// (`RipulRoomComposerStore`): the shimmering status, Pause, then Play and Stop.
+    var showsAgentStatusInGroup: Bool = false
     /// The message being replied to, shown above the field until sent or cancelled.
     var replyTarget: RipulReplyTarget?
     var onCancelReply: (() -> Void)?
@@ -340,6 +380,9 @@ public struct NativeChatInput: View {
     /// When provided, the `@` overlay shows a "Branches" section; picking one
     /// inserts its `[context: …]` token, resolved to live branch facts at send.
     var onQueryChats: ((String) async -> [ChatSuggestion])?
+    /// Pin or unpin a chat from its row under @ in a room. Returns what to tell
+    /// the person: that it is pinned, or why not.
+    var onPinChat: ((ChatSuggestion, Bool) async -> String)?
     var onQueryBranches: ((String) async -> [BranchSuggestion])?
     /// Optional callback to fetch teammates not yet in this chat. When provided,
     /// the `@` overlay shows a "Team" section under People; picking one inserts
@@ -372,7 +415,23 @@ public struct NativeChatInput: View {
     /// whether voice mode actually started — on refusal (voice profile off)
     /// the mic falls back to dictation. Nil = dictation only.
     var onEnterVoiceMode: ((Bool) -> Bool)?
+    /// Optional override for the idle placeholder text (e.g. inside a question thread).
+    var idlePlaceholderText: String? = nil
+    /// Whether the composer shows the `+` attachment/actions menu and accepts dropped/pasted attachments.
+    var allowsAttachments: Bool = true
+    /// Whether the composer shows the context picker button.
+    var showsContextPicker: Bool = true
+    /// Whether recent `@` mention shortcut pills show inside the composer bar.
+    var showsRecentAtShortcuts: Bool = true
     @State private var isDictating = false
+    /// `NativeChatPerformance.composerOneGlass`, taken again when a switch changes.
+    @State private var oneGlass = NativeChatPerformance.isEnabled(.composerOneGlass)
+    /// `NativeChatPerformance.composerPlain`, for measuring.
+    @State private var plainComposer = NativeChatPerformance.isEnabled(.composerPlain)
+    /// `NativeChatPerformance.composerPlainButtons`: the buttons' and pills' glass alone gone.
+    @State private var plainButtons = NativeChatPerformance.isEnabled(.composerPlainButtons)
+    /// `NativeChatPerformance.composerFilledButtons`: the buttons' and pills' glass drawn as fills.
+    @State private var filledButtons = NativeChatPerformance.isEnabled(.composerFilledButtons)
     @State private var dictationBase = ""
     @State private var microphoneWarning: String?
     @State private var showPhotoPicker = false
@@ -402,6 +461,7 @@ public struct NativeChatInput: View {
     @State private var teammateSuggestions: [TeammateSuggestion] = []
     /// Outcome of the last teammate invitation, shown briefly above the field.
     @State private var atNotice: String?
+    @State private var atNoticeSymbol = "person.badge.plus"
     @State private var atNoticeTask: Task<Void, Never>?
     /// Classes hidden via the toggle chips (persisted in UserDefaults).
     @State private var hiddenClasses: Set<String> = Set(AtClassToggleSpec.all.filter { AtClassToggles.isHidden($0.key) }.map(\.key))
@@ -416,11 +476,28 @@ public struct NativeChatInput: View {
     @State private var contextAliases: [String: String] = [:]
     /// The people and agents picked from @ in this draft, as they read in the field: drawn as mentions.
     @State private var pickedMentions: [String] = []
+    /// Shortcuts tapped in this draft, promoted to MRU front when sent.
+    @State private var usedRecentAtMentions: [RipulRecentAtMention] = []
     /// Window-space top of the composer body and top-chrome clearance so the
     /// `@` and `/` suggestion overlays never grow up under the top safe area or
     /// floating top bar on small screens or with the onscreen keyboard open.
+    /// Set only while an overlay shows, so the overlay follows the composer: the
+    /// latest top is kept in `composerTopSeen`, which redraws nothing. Set in every
+    /// move, it rebuilt all of the composer twice in each frame of the bars' fold
+    /// (13 November 2026, iPhone 17 Pro Max).
     @State private var composerTopY: CGFloat = 0
+    @State private var composerTopSeen = ComposerTopSeen()
     @State private var topChrome = WindowTopChromeClearance()
+
+    /// Where the composer's top was last seen, held by reference so a move redraws nothing.
+    private final class ComposerTopSeen { var y: CGFloat = 0 }
+
+    /// The latest top for the overlays. `composerTopY` is read as well, so an overlay that
+    /// shows is redrawn as the composer moves.
+    private var overlayComposerTopY: CGFloat {
+        _ = composerTopY
+        return composerTopSeen.y
+    }
 
     static func suggestionListMaxHeight(composerTopY: CGFloat, topChrome: WindowTopChromeClearance, reservedHeight: CGFloat) -> CGFloat {
         guard composerTopY > 0 else { return 280 }
@@ -433,11 +510,11 @@ public struct NativeChatInput: View {
 
     private var atScrollMaxHeight: CGFloat {
         // Reserve 36pt for the pinned classToggleRow above the scroll list.
-        Self.suggestionListMaxHeight(composerTopY: composerTopY, topChrome: topChrome, reservedHeight: 36)
+        Self.suggestionListMaxHeight(composerTopY: overlayComposerTopY, topChrome: topChrome, reservedHeight: 36)
     }
 
     private var slashScrollMaxHeight: CGFloat {
-        Self.suggestionListMaxHeight(composerTopY: composerTopY, topChrome: topChrome, reservedHeight: 0)
+        Self.suggestionListMaxHeight(composerTopY: overlayComposerTopY, topChrome: topChrome, reservedHeight: 0)
     }
 
     private var isTwoRow: Bool { (chatInputLayout ?? "twoRow") == "twoRow" }
@@ -449,11 +526,14 @@ public struct NativeChatInput: View {
         selectedPhotos: Binding<[PhotosPickerItem]>,
         isAgentRunning: Bool = false,
         isAgentPaused: Bool = false,
+        isAwaitingQuestion: Bool = false,
         waitingPlaceholder: String? = nil,
         onSubmit: @escaping (String) -> Void,
         onTypingChange: ((Bool) -> Void)? = nil,
         onSubmitNote: (() -> Void)? = nil,
         conversationMode: String = "agent",
+        conversationModeControl: RipulComposerConversationMode? = nil,
+        showsAgentStatusInGroup: Bool = false,
         replyTarget: RipulReplyTarget? = nil,
         onCancelReply: (() -> Void)? = nil,
         runningSendLabel: String = "Send",
@@ -476,6 +556,7 @@ public struct NativeChatInput: View {
         onQueryTeammates: (() async -> [TeammateSuggestion])? = nil,
         onInviteTeammate: ((TeammateSuggestion) async -> String?)? = nil,
         onQueryChats: ((String) async -> [ChatSuggestion])? = nil,
+        onPinChat: ((ChatSuggestion, Bool) async -> String)? = nil,
         onQueryBranches: ((String) async -> [BranchSuggestion])? = nil,
         addressedParticipants: Binding<[String]> = .constant([]),
         onFocusChanged: ((Bool) -> Void)? = nil,
@@ -484,20 +565,28 @@ public struct NativeChatInput: View {
         onSubmitSlashCommand: ((String) -> Void)? = nil,
         speechProvider: Any? = nil,
         onEnterVoiceMode: ((Bool) -> Bool)? = nil,
+        idlePlaceholderText: String? = nil,
+        allowsAttachments: Bool = true,
+        showsContextPicker: Bool = true,
+        showsRecentAtShortcuts: Bool = true,
         contextStore: RipulComposerContextStore? = nil,
         contextSessionID: String? = nil,
-        contextOptions: [RipulComposerContext] = RipulComposerContext.standard
+        contextOptions: [RipulComposerContext] = RipulComposerContext.standard,
+        recentAtStore: RipulRecentAtMentionsStore? = nil
     ) {
         self._text = text
         self._imageAttachments = imageAttachments
         self._selectedPhotos = selectedPhotos
         self.isAgentRunning = isAgentRunning
         self.isAgentPaused = isAgentPaused
+        self.isAwaitingQuestion = isAwaitingQuestion
         self.waitingPlaceholder = waitingPlaceholder
         self.onSubmit = onSubmit
         self.onTypingChange = onTypingChange
         self.onSubmitNote = onSubmitNote
         self.conversationMode = conversationMode
+        self.conversationModeControl = conversationModeControl
+        self.showsAgentStatusInGroup = showsAgentStatusInGroup
         self.replyTarget = replyTarget
         self.onCancelReply = onCancelReply
         self.runningSendLabel = runningSendLabel
@@ -518,6 +607,7 @@ public struct NativeChatInput: View {
         self.onPickElement = onPickElement
         self.onQueryParticipants = onQueryParticipants
         self.onQueryChats = onQueryChats
+        self.onPinChat = onPinChat
         self.onQueryBranches = onQueryBranches
         self.onQueryTeammates = onQueryTeammates
         self.onInviteTeammate = onInviteTeammate
@@ -528,15 +618,20 @@ public struct NativeChatInput: View {
         self.onSubmitSlashCommand = onSubmitSlashCommand
         self.speechProvider = speechProvider
         self.onEnterVoiceMode = onEnterVoiceMode
+        self.idlePlaceholderText = idlePlaceholderText
+        self.allowsAttachments = allowsAttachments
+        self.showsContextPicker = showsContextPicker
+        self.showsRecentAtShortcuts = showsRecentAtShortcuts
         self.contextStore = contextStore ?? RipulComposerContextStore()
         self.contextSessionID = contextSessionID
         self.contextOptions = contextOptions
+        self.recentAtStore = recentAtStore ?? .shared
     }
 
     /// Dropped images and files join the attachments, four at a time like
     /// the picker. Anything that cannot be attached is named in the alert.
     private func attachDroppedFiles(_ providers: [NSItemProvider]) {
-        guard !providers.isEmpty else { return }
+        guard allowsAttachments, !providers.isEmpty else { return }
         guard providers.count <= 4 else {
             attachmentError = "Drop up to four files or images at a time."
             return
@@ -671,19 +766,39 @@ public struct NativeChatInput: View {
                 toggleDictation()
             }
         }
+        let style = mainButtonGlass
         return Image(systemName: isDictating ? "mic.fill" : "mic")
             .font(.ripulIcon(size: size == 40 ? 18 : 16, weight: .bold))
-            .foregroundStyle(isDictating ? Color.ripul(.danger) : Color.accentColor)
+            .foregroundStyle(ComposerButtonLook.mainGlyph(isDictating ? Color.ripul(.danger) : Color.accentColor, style: style))
             .frame(width: size, height: size)
             .contentShape(Circle())
-            .modifier(GlassCircleModifier(glassStyle: "clear"))
+            .modifier(GlassCircleModifier(glassStyle: style ?? "clear"))
             .gesture(longPress.exclusively(before: doubleTap.exclusively(before: singleTap)))
             .accessibilityAddTraits(.isButton)
             .accessibilityLabel("Microphone")
             .accessibilityIdentifier("NativeChatInput.microphone")
     }
 
+    /// The glass of every button and pill in the two-row composer, so they all match: a fill in
+    /// the chosen look with `composerFilledButtons` ("filled", the default Peter chose on 16
+    /// November 2026, which wins over every older switch), none with `composerPlainButtons`,
+    /// `composerPlain` or `composerOneGlass` alone ("identity"), else clear glass (nil).
+    private var innerButtonGlass: String? {
+        guard isTwoRow else { return nil }
+        // The chosen look wins over the switches measured before it (`ComposerButtonLook.oldSwitches`).
+        if filledButtons { return "filled" }
+        if plainButtons || plainComposer || oneGlass { return "identity" }
+        return nil
+    }
+
+    /// The microphone's and send button's: the others' style, marked as the main action so the
+    /// `accent` look fills them (`ComposerButtonLook`).
+    private var mainButtonGlass: String? {
+        innerButtonGlass == "filled" ? "filledMain" : innerButtonGlass
+    }
+
     public var body: some View {
+        let _ = ChatSlideProbe.markBody("NativeChatInput") { Self._printChanges() }
         VStack(spacing: 4) {
             if let atNotice {
                 atNoticeBanner(atNotice)
@@ -705,8 +820,29 @@ public struct NativeChatInput: View {
                     singleRowBody
                 }
             }
-            .onGeometryChange(for: CGFloat.self) { $0.frame(in: .global).minY } action: { composerTopY = $0 }
-            .background(WindowTopChrome { topChrome = $0 })
+            .onAppear {
+                if let recentAtProbe { recentAtProbe.submitAction = { submitMessage() } }
+            }
+            .onChange(of: text) { _ in
+                if let recentAtProbe { recentAtProbe.submitAction = { submitMessage() } }
+            }
+            .onReceive(NotificationCenter.default.publisher(for: NativeChatPerformance.changed)) { _ in
+                let now = NativeChatPerformance.isEnabled(.composerOneGlass)
+                if oneGlass != now { oneGlass = now }
+                let plain = NativeChatPerformance.isEnabled(.composerPlain)
+                if plainComposer != plain { plainComposer = plain }
+                let buttons = NativeChatPerformance.isEnabled(.composerPlainButtons)
+                if plainButtons != buttons { plainButtons = buttons }
+                let filled = NativeChatPerformance.isEnabled(.composerFilledButtons)
+                if filledButtons != filled { filledButtons = filled }
+            }
+            .modifier(ComposerWindowPlace(
+                watches: !NativeChatPerformance.isEnabled(.composerQuietGeometry) || showAtSuggestions || showSlashMenu,
+                onTop: { top in
+                    composerTopSeen.y = top
+                    if (showAtSuggestions || showSlashMenu), composerTopY != top { composerTopY = top }
+                },
+                onTopChrome: { topChrome = $0 }))
             #if targetEnvironment(macCatalyst)
             // The labels already draw circular glass. Mac idiom's automatic
             // button style adds a second, rectangular bezel around them.
@@ -729,14 +865,20 @@ public struct NativeChatInput: View {
         .animation(composerChrome == nil ? .easeInOut(duration: 0.15) : nil, value: textHeight)
         .animation(.easeInOut(duration: 0.2), value: imageAttachments.count)
         .onChange(of: chromeInteraction) { active in
+            // A chat resting under the list (`ComposerChromeRest`) doesn't hold the bar open.
+            guard chromeRest?.isResting != true else { return }
             composerChrome?.setInteraction("input", active: active)
         }
-        .onAppear { composerChrome?.setInteraction("input", active: chromeInteraction) }
+        .onAppear {
+            guard chromeRest?.isResting != true else { return }
+            composerChrome?.setInteraction("input", active: chromeInteraction)
+        }
         .onChange(of: composerChrome != nil) { _ in
             composerChrome?.setInteraction("input", active: chromeInteraction)
         }
         .onDisappear { composerChrome?.setInteraction("input", active: false) }
         .onChange(of: contextSessionID) { _ in
+            usedRecentAtMentions = []
             dismissAtOverlay()
         }
         .onChange(of: text) { newValue in
@@ -744,6 +886,7 @@ public struct NativeChatInput: View {
                 messageHistory?.composerModality = "keyboard"
                 contextAliases = [:]
                 pickedMentions = []
+                usedRecentAtMentions = []
             }
             if isDictating && newValue.isEmpty {
                 dictationBase = ""
@@ -762,7 +905,7 @@ public struct NativeChatInput: View {
         .photosPicker(isPresented: $showPhotoPicker, selection: $selectedPhotos, maxSelectionCount: 4, matching: .images)
         .fileImporter(isPresented: $showFilePicker, allowedContentTypes: FileAttachmentHelper.allowedContentTypes,
                       allowsMultipleSelection: true) { attachChosenFiles($0) }
-        .alert("Couldn't attach", isPresented: Binding(
+        .ripulAlert("Couldn't attach", isPresented: Binding(
             get: { attachmentError != nil },
             set: { if !$0 { attachmentError = nil } }
         )) {
@@ -790,7 +933,10 @@ public struct NativeChatInput: View {
     private func handleAtDetection(_ value: String) {
         guard onQueryFiles != nil || onQueryElements != nil || onPickElement != nil || onQueryParticipants != nil || onQueryBranches != nil || onQueryChats != nil || onQueryTeammates != nil else { return }
 
-        guard let atRange = value.range(of: "@", options: .backwards) else {
+        // Only `@` within 120 chars of the end can open suggestions; bound the backward scan
+        // so large drafts or runaway key repeats stay O(1) on the main thread.
+        let tailStart = value.index(value.endIndex, offsetBy: -122, limitedBy: value.startIndex) ?? value.startIndex
+        guard let atRange = value[tailStart...].range(of: "@", options: .backwards) else {
             dismissAtOverlay()
             return
         }
@@ -1013,6 +1159,7 @@ public struct NativeChatInput: View {
         if !addressedParticipants.contains(suggestion.id) {
             addressedParticipants.append(suggestion.id)
         }
+        recentAtStore.record(.person(id: suggestion.id, name: suggestion.name), inSession: contextSessionID)
         dismissAtOverlay()
     }
 
@@ -1027,6 +1174,10 @@ public struct NativeChatInput: View {
         if !addressedParticipants.contains(suggestion.id) {
             addressedParticipants.append(suggestion.id)
         }
+        recentAtStore.record(
+            .person(id: suggestion.id, name: suggestion.name, inviteEmail: suggestion.email),
+            inSession: contextSessionID
+        )
         dismissAtOverlay()
         guard let onInviteTeammate else { return }
         let who = suggestion.name.replacingOccurrences(of: "_", with: " ")
@@ -1045,7 +1196,89 @@ public struct NativeChatInput: View {
         if let triggerIdx = atTriggerIndex {
             text = String(text[text.startIndex..<triggerIdx]) + alias + " "
         } else { text += alias + " " }
+        recentAtStore.record(
+            .chat(
+                name: suggestion.name,
+                token: suggestion.token,
+                chatID: suggestion.chatId,
+                sessionID: suggestion.sessionId,
+                machineID: suggestion.machineId,
+                icon: suggestion.icon
+            ),
+            inSession: contextSessionID
+        )
         dismissAtOverlay()
+    }
+
+    private func insertRecentAtMention(_ item: RipulRecentAtMention) {
+        switch item.kind {
+        case .person:
+            let mention = "@" + Self.mentionToken(item.name)
+            if let triggerIdx = atTriggerIndex {
+                let before = String(text[text.startIndex..<triggerIdx])
+                text = before + mention + " "
+            } else {
+                let gap = text.isEmpty || text.last?.isWhitespace == true ? "" : " "
+                text += gap + mention + " "
+            }
+            pickedMentions.append(mention)
+            if let pid = item.participantID, !addressedParticipants.contains(pid) {
+                addressedParticipants.append(pid)
+            }
+            if !usedRecentAtMentions.contains(where: { $0.key == item.key }) {
+                usedRecentAtMentions.append(item)
+            }
+            dismissAtOverlay()
+            if let email = item.inviteEmail, let pid = item.participantID, let onInviteTeammate {
+                let queryParticipants = onQueryParticipants
+                let teammate = TeammateSuggestion(id: pid, name: item.name, email: email)
+                let who = item.name.replacingOccurrences(of: "_", with: " ")
+                Task {
+                    if let queryParticipants {
+                        let currentParticipants = await queryParticipants()
+                        if currentParticipants.contains(where: { $0.id == pid }) {
+                            return
+                        }
+                    }
+                    let error = await onInviteTeammate(teammate)
+                    await MainActor.run {
+                        showAtNotice(error.map { "Couldn't invite \(who): \($0)" } ?? "Invited \(who) to this chat")
+                    }
+                }
+            }
+        case .chat:
+            guard let token = item.token else { return }
+            let alias = ContextMentionAliasing.uniqueAlias(for: item.name, token: token, aliases: contextAliases)
+            contextAliases[alias] = token
+            if let triggerIdx = atTriggerIndex {
+                let before = String(text[text.startIndex..<triggerIdx])
+                text = before + alias + " "
+            } else {
+                let gap = text.isEmpty || text.last?.isWhitespace == true ? "" : " "
+                text += gap + alias + " "
+            }
+            if !usedRecentAtMentions.contains(where: { $0.key == item.key }) {
+                usedRecentAtMentions.append(item)
+            }
+            dismissAtOverlay()
+        }
+    }
+
+    private func promoteUsedRecentAtMentions(in expandedText: String) {
+        guard !usedRecentAtMentions.isEmpty else { return }
+        for item in usedRecentAtMentions {
+            switch item.kind {
+            case .person:
+                let mention = "@" + Self.mentionToken(item.name)
+                if text.contains(mention) {
+                    recentAtStore.record(item, inSession: contextSessionID)
+                }
+            case .chat:
+                if let token = item.token, expandedText.contains(token) {
+                    recentAtStore.record(item, inSession: contextSessionID)
+                }
+            }
+        }
     }
 
     private func selectBranchSuggestion(_ suggestion: BranchSuggestion) {
@@ -1080,6 +1313,7 @@ public struct NativeChatInput: View {
         onTypingChange?(false)
         guard !composerActionPending else { return }
         let expanded = ContextMentionAliasing.expand(text, using: contextAliases)
+        promoteUsedRecentAtMentions(in: expanded)
         onSubmit(expanded)
     }
 
@@ -1120,24 +1354,57 @@ public struct NativeChatInput: View {
     }
 
     private func chatRow(_ suggestion: ChatSuggestion) -> some View {
-        Button { selectChatSuggestion(suggestion) } label: {
-            HStack(spacing: 8) {
-                Image(systemName: suggestion.icon ?? "bubble.left.and.bubble.right")
-                    .foregroundStyle(.ripul(.textSecondary)).frame(width: 20)
-                VStack(alignment: .leading, spacing: 2) {
-                    Text(suggestion.name).font(.ripul(size: 14, weight: .medium))
-                        .foregroundStyle(.ripul(.text)).lineLimit(2)
-                    if let description = suggestion.description {
-                        Text(description).font(.ripul(size: 11))
-                            .foregroundStyle(.ripul(.textSecondary)).lineLimit(2)
+        HStack(spacing: 6) {
+            Button { selectChatSuggestion(suggestion) } label: {
+                HStack(spacing: 8) {
+                    Image(systemName: suggestion.icon ?? "bubble.left.and.bubble.right")
+                        .foregroundStyle(.ripul(.textSecondary)).frame(width: 20)
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text(suggestion.name).font(.ripul(size: 14, weight: .medium))
+                            .foregroundStyle(.ripul(.text)).lineLimit(2)
+                        if let description = suggestion.description {
+                            Text(description).font(.ripul(size: 11))
+                                .foregroundStyle(.ripul(.textSecondary)).lineLimit(2)
+                        }
                     }
+                    Spacer()
                 }
-                Spacer()
+                .padding(.leading, 12).padding(.trailing, suggestion.pinnable && onPinChat != nil ? 0 : 12)
+                .padding(.vertical, 8).contentShape(Rectangle())
             }
-            .padding(.horizontal, 12).padding(.vertical, 8).contentShape(Rectangle())
+            .buttonStyle(.plain)
+            .accessibilityIdentifier("Composer.chatSuggestion")
+            // In a room (Peter, 16 November 2026): Mention asks it with this
+            // message, Pin gives it every message while the room is in Agent mode.
+            if suggestion.pinnable, onPinChat != nil {
+                HStack(spacing: 6) {
+                    Button("Mention") { selectChatSuggestion(suggestion) }
+                        .accessibilityIdentifier("Composer.chatSuggestion.mention")
+                    Button { pinChatSuggestion(suggestion) } label: {
+                        Label(suggestion.pinned ? "Unpin" : "Pin", systemImage: suggestion.pinned ? "pin.slash" : "pin")
+                    }
+                    .accessibilityIdentifier("Composer.chatSuggestion.pin")
+                }
+                .buttonStyle(.bordered)
+                .buttonBorderShape(.capsule)
+                .controlSize(.small)
+                .font(.ripul(size: 12, weight: .semibold))
+                .padding(.trailing, 12)
+            }
         }
-        .buttonStyle(.plain)
-        .accessibilityIdentifier("Composer.chatSuggestion")
+    }
+
+    /// Pin on a chat's row: nothing is typed, the `@` search goes, and a line
+    /// above the field says what the pin does or why it could not be made.
+    private func pinChatSuggestion(_ suggestion: ChatSuggestion) {
+        guard let onPinChat else { return }
+        let pin = !suggestion.pinned
+        if let triggerIdx = atTriggerIndex { text = String(text[text.startIndex..<triggerIdx]) }
+        dismissAtOverlay()
+        Task {
+            let message = await onPinChat(suggestion, pin)
+            await MainActor.run { showAtNotice(message, symbol: pin ? "pin" : "pin.slash") }
+        }
     }
 
     private func branchRow(_ suggestion: BranchSuggestion) -> some View {
@@ -1340,8 +1607,7 @@ public struct NativeChatInput: View {
                 }
             }
         }
-        .background(.ultraThinMaterial)
-        .clipShape(RoundedRectangle(cornerRadius: 12))
+        .background(.ultraThinMaterial, in: RoundedRectangle(cornerRadius: 12))
         .shadow(color: Color.ripul(system: .black).opacity(0.15), radius: 8, y: -2)
         .padding(.horizontal, 16)
     }
@@ -1453,7 +1719,7 @@ public struct NativeChatInput: View {
     /// the invitation the last teammate pick sent.
     private func atNoticeBanner(_ message: String) -> some View {
         HStack(spacing: 8) {
-            Image(systemName: "person.badge.plus")
+            Image(systemName: atNoticeSymbol)
                 .foregroundStyle(.ripul(.textSecondary))
             Text(message)
                 .font(.ripul(size: 12))
@@ -1463,14 +1729,14 @@ public struct NativeChatInput: View {
         }
         .padding(.horizontal, 12)
         .padding(.vertical, 8)
-        .background(.ultraThinMaterial)
-        .clipShape(RoundedRectangle(cornerRadius: 10))
+        .background(.ultraThinMaterial, in: RoundedRectangle(cornerRadius: 10))
         .padding(.horizontal, 16)
         .accessibilityIdentifier("NativeChatInput.at.notice")
     }
 
-    private func showAtNotice(_ message: String) {
+    private func showAtNotice(_ message: String, symbol: String = "person.badge.plus") {
         atNoticeTask?.cancel()
+        atNoticeSymbol = symbol
         withAnimation { atNotice = message }
         atNoticeTask = Task {
             try? await Task.sleep(nanoseconds: 4_000_000_000)
@@ -1641,8 +1907,7 @@ public struct NativeChatInput: View {
                 .frame(maxHeight: slashScrollMaxHeight)
             }
         }
-        .background(.ultraThinMaterial)
-        .clipShape(RoundedRectangle(cornerRadius: 12))
+        .background(.ultraThinMaterial, in: RoundedRectangle(cornerRadius: 12))
         .shadow(color: Color.ripul(system: .black).opacity(0.15), radius: 8, y: -2)
         .padding(.horizontal, 16)
     }
@@ -1738,10 +2003,39 @@ public struct NativeChatInput: View {
 
     // MARK: - Single Row Layout (default)
 
+    private var hasDraftContent: Bool {
+        !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+            || !imageAttachments.isEmpty
+            || !contextStore.attachments(for: contextSessionID).isEmpty
+    }
+
+    private var recentAtShortcuts: [RipulRecentAtMention] {
+        guard showsRecentAtShortcuts else { return [] }
+        return recentAtStore.shortcuts(forSession: contextSessionID, limit: 2)
+    }
+
+    private var twoRowShortcutClearance: CGFloat {
+        let baseGap: CGFloat = 72
+        if !isAgentRunning && !isAgentPaused && !hasDraftContent {
+            let idleSendWidth: CGFloat = (onSubmitNote != nil ? 84 : 40) + 8
+            return baseGap + idleSendWidth
+        }
+        return baseGap
+    }
+
+    private var singleRowMinimumEditorWidth: CGFloat {
+        let baseEditorWidth: CGFloat = 240
+        if !isAgentRunning && !isAgentPaused && !hasDraftContent {
+            let idleSendWidth: CGFloat = (onSubmitNote != nil ? 76 : 36) + 8
+            return baseEditorWidth + idleSendWidth
+        }
+        return baseEditorWidth
+    }
+
     private var singleRowBody: some View {
         ChatInputGlassGroup {
-            HStack(alignment: .bottom, spacing: 8 * (1 - composerCollapse)) {
-                if !BundledAgentRuntime.isEnabled { plusMenuButton.modifier(ComposerFold(horizontal: true)) }
+            ComposerFoldHStack(alignment: .bottom, spacing: 8) {
+                if !BundledAgentRuntime.isEnabled && allowsAttachments { plusMenuButton.modifier(ComposerFold(horizontal: true)) }
 
                 // Group adjacent glass surfaces so they share the same sampling region.
                 VStack(spacing: 0) {
@@ -1752,18 +2046,57 @@ public struct NativeChatInput: View {
                         }
                         if !imageAttachments.isEmpty { imageThumbsRow }
                     }.modifier(ComposerFold())
-                    HStack(spacing: 4 * (1 - composerCollapse)) {
-
-                        textInputView
-                        if !BundledAgentRuntime.isEnabled { ComposerContextButton(store: contextStore, session: contextSessionID, options: contextOptions, size: 36).modifier(ComposerFold(horizontal: true)) }
-                        if dictationAvailable {
-                            micButton(size: 36).modifier(ComposerFold(horizontal: true))
+                    ComposerSingleRowBarLayout(minEditorWidth: 120, spacing: 4) {
+                        ComposerFoldShortcuts(
+                            minimumLeadingWidth: singleRowMinimumEditorWidth,
+                            spacing: 4
+                        ) {
+                            textInputView
+                            ComposerRecentAtFittingPills(
+                                shortcuts: recentAtShortcuts,
+                                height: 30,
+                                glassStyle: "clear",
+                                onSelect: insertRecentAtMention
+                            )
+                            .modifier(ComposerFold(horizontal: true))
                         }
-                        actionButton.modifier(ComposerFold(horizontal: true))
+                        .composerToolbarRole(.shortcuts)
+                        if !BundledAgentRuntime.isEnabled && showsContextPicker {
+                            ComposerContextButton(store: contextStore, session: contextSessionID, options: contextOptions, size: 36)
+                                .modifier(ComposerFold(horizontal: true))
+                                .composerToolbarRole(.leading)
+                        }
+                        if dictationAvailable {
+                            micButton(size: 36)
+                                .modifier(ComposerFold(horizontal: true))
+                                .composerToolbarRole(.leading)
+                        }
+                        if let conversationModeControl {
+                            ComposerConversationModeCluster(
+                                config: conversationModeControl,
+                                height: 36,
+                                glassStyle: "clear"
+                            )
+                            .modifier(ComposerFold(horizontal: true))
+                            .composerToolbarRole(.modeSwitcher)
+                        }
+                        probedActionButton(actionButton)
+                            .modifier(ComposerFold(horizontal: true))
+                            .composerToolbarRole(.trailing)
+                    }
+                    .coordinateSpace(name: "ComposerTwoRowButtonBar")
+                    .overlay {
+                        if let modeProbe {
+                            Color.clear
+                                .allowsHitTesting(false)
+                                .onGeometryChange(for: CGRect.self) { $0.frame(in: .named("ComposerTwoRowButtonBar")) } action: {
+                                    modeProbe.rowBounds = $0
+                                }
+                        }
                     }
                 }
-                .padding(.vertical, 6 * composerCollapse)
-                .modifier(GlassChatInputBackground(glassStyle: resolvedChatInputGlassStyle))
+                .modifier(ComposerFoldPadding(edges: .vertical, length: 6))
+                .modifier(GlassChatInputBackground(glassStyle: resolvedChatInputGlassStyle, oneGlass: oneGlass, plain: plainComposer))
                 .modifier(WaitingGlowModifier(isActive: agentWaiting))
 
                 historyMenuButton.modifier(ComposerFold(horizontal: true))
@@ -1775,7 +2108,7 @@ public struct NativeChatInput: View {
 
     private var twoRowBody: some View {
         ChatInputGlassGroup {
-            VStack(spacing: 6 * (1 - composerCollapse)) {
+            ComposerFoldVStack(spacing: 6) {
                 // Full-width text area
                 VStack(spacing: 0) {
                     VStack(spacing: 0) {
@@ -1790,23 +2123,56 @@ public struct NativeChatInput: View {
                 }
 
                 // Buttons row below (inside the shared glass bounding box)
-                HStack(spacing: 8) {
-                    if !BundledAgentRuntime.isEnabled { plusMenuButton }
-                    historyMenuButton
-
-                    ComposerContextButton(store: contextStore, session: contextSessionID, options: contextOptions, size: 40)
-                    if dictationAvailable {
-                        micButton(size: 40)
+                ComposerTwoRowButtonBarLayout(shortcutClearance: twoRowShortcutClearance, spacing: 8) {
+                    if !BundledAgentRuntime.isEnabled && allowsAttachments {
+                        plusMenuButton.composerToolbarRole(.leading)
                     }
-                    Spacer()
-                    twoRowActionButton
+                    historyMenuButton.composerToolbarRole(.leading)
+
+                    if showsContextPicker {
+                        ComposerContextButton(store: contextStore, session: contextSessionID, options: contextOptions, size: 40,
+                                              glassStyle: innerButtonGlass ?? "clear")
+                            .composerToolbarRole(.leading)
+                    }
+                    if dictationAvailable {
+                        micButton(size: 40).composerToolbarRole(.leading)
+                    }
+                    if !recentAtShortcuts.isEmpty {
+                        ComposerRecentAtFittingPills(
+                            shortcuts: recentAtShortcuts,
+                            height: 36,
+                            glassStyle: innerButtonGlass ?? "clear",
+                            onSelect: insertRecentAtMention
+                        )
+                        .composerToolbarRole(.shortcuts)
+                    }
+                    if let conversationModeControl {
+                        ComposerConversationModeCluster(
+                            config: conversationModeControl,
+                            height: 40,
+                            glassStyle: innerButtonGlass ?? "clear"
+                        )
+                        .composerToolbarRole(.modeSwitcher)
+                    }
+                    probedActionButton(twoRowActionButton)
+                        .composerToolbarRole(.trailing)
+                }
+                .coordinateSpace(name: "ComposerTwoRowButtonBar")
+                .overlay {
+                    if let modeProbe {
+                        Color.clear
+                            .allowsHitTesting(false)
+                            .onGeometryChange(for: CGRect.self) { $0.frame(in: .named("ComposerTwoRowButtonBar")) } action: {
+                                modeProbe.rowBounds = $0
+                            }
+                    }
                 }
                 .padding(.horizontal, 8)
                 .padding(.bottom, 6)
                 .modifier(ComposerFold())
             }
-            .padding(.vertical, 6 * composerCollapse)
-            .modifier(GlassChatInputBackground(glassStyle: resolvedChatInputGlassStyle))
+            .modifier(ComposerFoldPadding(edges: .vertical, length: 6))
+            .modifier(GlassChatInputBackground(glassStyle: resolvedChatInputGlassStyle, oneGlass: oneGlass, plain: plainComposer))
             .modifier(WaitingGlowModifier(isActive: agentWaiting))
         }
     }
@@ -1814,7 +2180,7 @@ public struct NativeChatInput: View {
     // MARK: - Shared Subviews
 
     private var plusMenuButton: some View {
-        Menu { MenuIcons {
+        RipulMenu { MenuIcons {
             Button {
                 showCamera = true
             } label: {
@@ -1869,7 +2235,7 @@ public struct NativeChatInput: View {
                 .foregroundStyle(.ripul(.text))
                 .frame(width: 40, height: 40)
                 .contentShape(Circle())
-                .modifier(GlassCircleModifier(glassStyle: isTwoRow ? nil : resolvedChatInputGlassStyle))
+                .modifier(GlassCircleModifier(glassStyle: isTwoRow ? innerButtonGlass : resolvedChatInputGlassStyle))
         }
         #if targetEnvironment(macCatalyst)
         .menuStyle(.button)
@@ -1885,7 +2251,18 @@ public struct NativeChatInput: View {
     }
 
     private var agentWaiting: Bool {
-        isAgentRunning && !isAgentPaused && conversationMode != "group"
+        // A room's agent that waits its turn or for its owner shimmers too, with no Pause to press.
+        if showsAgentStatusInGroup { return !isAgentPaused && !(waitingPlaceholder ?? "").isEmpty }
+        return isAgentRunning && !isAgentPaused && !isAwaitingQuestion && conversationMode != "group"
+    }
+
+    /// The empty field's words when nothing shimmers. A room whose agent is paused says who paused it.
+    private var idlePlaceholder: String {
+        if showsAgentStatusInGroup, isAgentPaused, let label = waitingPlaceholder, !label.isEmpty { return label }
+        if let custom = idlePlaceholderText, !custom.isEmpty { return custom }
+        if conversationMode == "group" { return "Message the group · @Agent to ask" }
+        if isAwaitingQuestion { return "Answer the question…" }
+        return isAgentPaused ? "Agent is paused, add new instruction…" : "Message..."
     }
 
     // ChatTextView's font size (semibold), so the working status sits exactly
@@ -1921,7 +2298,7 @@ public struct NativeChatInput: View {
             mentions: Array(contextAliases.keys) + pickedMentions,
             // While waiting, the UIKit placeholder is blanked and the
             // shimmering SwiftUI overlay below renders the copy instead.
-            placeholder: agentWaiting ? "" : conversationMode == "group" ? "Message the group · @Agent to ask" : isAgentPaused ? "Agent is paused, add new instruction…" : "Message...",
+            placeholder: agentWaiting ? "" : idlePlaceholder,
             onSubmit: {
                 // This callback is a hardware-keyboard command (including
                 // iPhone Mirroring). Keep focus for the next message. The
@@ -1945,6 +2322,7 @@ public struct NativeChatInput: View {
                 onFocusChanged?(focused)
             },
             onPasteImages: { images in
+                guard allowsAttachments else { return false }
                 let attachments = images.compactMap { PhotoAttachmentHelper.makeAttachment(from: $0) }
                 guard !attachments.isEmpty else { return false }
                 imageAttachments.append(contentsOf: attachments)
@@ -1956,10 +2334,9 @@ public struct NativeChatInput: View {
             },
             onRecallHistory: { up in recallHistory(up: up) },
             suggestionsOpen: showAtSuggestions,
-            onSuggestionKey: { handleSuggestionKey($0) },
-            freezesHeight: composerCollapse > 0
+            onSuggestionKey: { handleSuggestionKey($0) }
         )
-        .frame(maxWidth: .infinity, minHeight: textHeight + (36 - textHeight) * composerCollapse, maxHeight: textHeight + (36 - textHeight) * composerCollapse, alignment: .leading)
+        .modifier(ComposerFoldEditorFrame(textHeight: textHeight))
         .overlay(alignment: .topLeading) {
             if agentWaiting && text.isEmpty {
                 ComposerWaitingStatusLabel(
@@ -1978,9 +2355,57 @@ public struct NativeChatInput: View {
     }
 
     @ViewBuilder
+    private func probedActionButton<Content: View>(_ content: Content) -> some View {
+        if let modeProbe {
+            content
+                .onGeometryChange(for: CGRect.self) { $0.frame(in: .named("ComposerTwoRowButtonBar")) } action: { frame in
+                    modeProbe.trailingFrame = frame.width > 0.5 ? frame : .zero
+                }
+        } else {
+            content
+        }
+    }
+
+    @ViewBuilder
     private var actionButton: some View {
         let hasContent = !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || !imageAttachments.isEmpty || !contextStore.attachments(for: contextSessionID).isEmpty
-        if isAgentRunning && !isAgentPaused {
+        if isAwaitingQuestion {
+            HStack(spacing: 4) {
+                if hasContent, let onSubmitNote {
+                    noteButton(size: 36, onTap: onSubmitNote, glassStyle: "clear")
+                }
+                if hasContent {
+                    Button {
+                        dismissKeyboard()
+                        submitMessage()
+                    } label: {
+                        Image(systemName: "arrow.up")
+                            .accessibilityLabel("Answer question")
+                            .font(.ripulIcon(size: 16, weight: .bold))
+                            .foregroundStyle(Color.accentColor)
+                            .frame(width: 36, height: 36)
+                            .contentShape(Circle())
+                            .modifier(GlassCircleModifier(glassStyle: "clear"))
+                    }
+                }
+                if let onStop {
+                    Button {
+                        dismissKeyboard()
+                        onStop()
+                    } label: {
+                        Image(systemName: "stop.fill")
+                            .accessibilityLabel("Stop")
+                            .font(.ripulIcon(size: 16, weight: .bold))
+                            .foregroundStyle(.ripul(.danger))
+                            .frame(width: 36, height: 36)
+                            .contentShape(Circle())
+                            .modifier(GlassCircleModifier(glassStyle: "clear"))
+                    }
+                    .transition(.scale.combined(with: .opacity))
+                }
+            }
+            .padding(.trailing, 4)
+        } else if isAgentRunning && !isAgentPaused {
             HStack(spacing: 4) {
                 if hasContent {
                     ComposerActionButtons(actions: composerActions, pending: composerActionPending, onAction: onComposerAction)
@@ -1991,16 +2416,18 @@ public struct NativeChatInput: View {
                 if hasContent {
                     sendButton(size: 36, glassStyle: "clear")
                 }
-                Button {
-                    dismissKeyboard()
-                    onPause?()
-                } label: {
-                    Image(systemName: "pause.fill")
-                        .font(.ripulIcon(size: 16, weight: .bold))
-                        .foregroundStyle(.ripul(.warning))
-                        .frame(width: 36, height: 36)
-                        .contentShape(Circle())
-                        .modifier(GlassCircleModifier(glassStyle: "clear"))
+                if let onPause {
+                    Button {
+                        dismissKeyboard()
+                        onPause()
+                    } label: {
+                        Image(systemName: "pause.fill")
+                            .font(.ripulIcon(size: 16, weight: .bold))
+                            .foregroundStyle(.ripul(.warning))
+                            .frame(width: 36, height: 36)
+                            .contentShape(Circle())
+                            .modifier(GlassCircleModifier(glassStyle: "clear"))
+                    }
                 }
             }
             .padding(.trailing, 4)
@@ -2080,17 +2507,18 @@ public struct NativeChatInput: View {
     // for CLI sessions (or injects it as mid-run context for in-process agents).
     // The composer action "After this task" is the explicit wait.
     private func sendButton(size: CGFloat, glassStyle: String?) -> some View {
-        Button {
+        let style = glassStyle == "filled" ? "filledMain" : glassStyle
+        return Button {
             dismissKeyboard()
             submitMessage()
         } label: {
             Image(systemName: "arrow.up")
                         .accessibilityLabel(runningSendLabel)
                 .font(.ripulIcon(size: size == 40 ? 18 : 16, weight: .bold))
-                .foregroundStyle(Color.accentColor)
+                .foregroundStyle(ComposerButtonLook.mainGlyph(Color.accentColor, style: style))
                 .frame(width: size, height: size)
                 .contentShape(Circle())
-                .modifier(GlassCircleModifier(glassStyle: glassStyle))
+                .modifier(GlassCircleModifier(glassStyle: style))
         }
         .help(runningSendLabel)
         .disabled(composerActionPending)
@@ -2099,36 +2527,76 @@ public struct NativeChatInput: View {
     @ViewBuilder
     private var twoRowActionButton: some View {
         let hasContent = !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || !imageAttachments.isEmpty || !contextStore.attachments(for: contextSessionID).isEmpty
-        if isAgentRunning && !isAgentPaused {
+        if isAwaitingQuestion {
+            HStack(spacing: 4) {
+                if hasContent, let onSubmitNote {
+                    noteButton(size: 40, onTap: onSubmitNote, glassStyle: innerButtonGlass)
+                        .transition(.scale.combined(with: .opacity))
+                }
+                if hasContent {
+                    Button {
+                        dismissKeyboard()
+                        submitMessage()
+                    } label: {
+                        Image(systemName: "arrow.up")
+                            .accessibilityLabel("Answer question")
+                            .font(.ripulIcon(size: 18, weight: .bold))
+                            .foregroundStyle(Color.accentColor)
+                            .frame(width: 40, height: 40)
+                            .contentShape(Circle())
+                            .modifier(GlassCircleModifier(glassStyle: innerButtonGlass))
+                    }
+                    .transition(.scale.combined(with: .opacity))
+                }
+                if let onStop {
+                    Button {
+                        dismissKeyboard()
+                        onStop()
+                    } label: {
+                        Image(systemName: "stop.fill")
+                            .accessibilityLabel("Stop")
+                            .font(.ripulIcon(size: 18, weight: .bold))
+                            .foregroundStyle(.ripul(.danger))
+                            .frame(width: 40, height: 40)
+                            .contentShape(Circle())
+                            .modifier(GlassCircleModifier(glassStyle: innerButtonGlass))
+                    }
+                    .transition(.scale.combined(with: .opacity))
+                }
+            }
+        } else if isAgentRunning && !isAgentPaused {
             HStack(spacing: 4) {
                 if hasContent {
-                    ComposerActionButtons(actions: composerActions, pending: composerActionPending, onAction: onComposerAction)
+                    ComposerActionButtons(actions: composerActions, pending: composerActionPending, onAction: onComposerAction,
+                                          glassStyle: innerButtonGlass ?? "clear")
                 }
                 if hasContent, let onSubmitNote {
-                    noteButton(size: 40, onTap: onSubmitNote, glassStyle: nil)
+                    noteButton(size: 40, onTap: onSubmitNote, glassStyle: innerButtonGlass)
                         .transition(.scale.combined(with: .opacity))
                 }
                 if hasContent {
-                    sendButton(size: 40, glassStyle: nil)
+                    sendButton(size: 40, glassStyle: innerButtonGlass)
                         .transition(.scale.combined(with: .opacity))
                 }
-                Button {
-                    dismissKeyboard()
-                    onPause?()
-                } label: {
-                    Image(systemName: "pause.fill")
-                        .font(.ripulIcon(size: 18, weight: .bold))
-                        .foregroundStyle(.ripul(.warning))
-                        .frame(width: 40, height: 40)
-                        .contentShape(Circle())
-                        .modifier(GlassCircleModifier(glassStyle: nil))
+                if let onPause {
+                    Button {
+                        dismissKeyboard()
+                        onPause()
+                    } label: {
+                        Image(systemName: "pause.fill")
+                            .font(.ripulIcon(size: 18, weight: .bold))
+                            .foregroundStyle(.ripul(.warning))
+                            .frame(width: 40, height: 40)
+                            .contentShape(Circle())
+                            .modifier(GlassCircleModifier(glassStyle: innerButtonGlass))
+                    }
+                    .transition(.scale.combined(with: .opacity))
                 }
-                .transition(.scale.combined(with: .opacity))
             }
         } else if isAgentPaused && isAgentRunning {
             HStack(spacing: 4) {
                 if hasContent, let onSubmitNote {
-                    noteButton(size: 40, onTap: onSubmitNote, glassStyle: nil)
+                    noteButton(size: 40, onTap: onSubmitNote, glassStyle: innerButtonGlass)
                         .transition(.scale.combined(with: .opacity))
                 }
                 Button {
@@ -2140,7 +2608,7 @@ public struct NativeChatInput: View {
                         .foregroundStyle(.ripul(.success))
                         .frame(width: 40, height: 40)
                         .contentShape(Circle())
-                        .modifier(GlassCircleModifier(glassStyle: nil))
+                        .modifier(GlassCircleModifier(glassStyle: innerButtonGlass))
                 }
                 .transition(.scale.combined(with: .opacity))
                 if let onStop {
@@ -2154,7 +2622,7 @@ public struct NativeChatInput: View {
                             .foregroundStyle(.ripul(.danger))
                             .frame(width: 40, height: 40)
                             .contentShape(Circle())
-                            .modifier(GlassCircleModifier(glassStyle: nil))
+                            .modifier(GlassCircleModifier(glassStyle: innerButtonGlass))
                     }
                     .transition(.scale.combined(with: .opacity))
                 }
@@ -2162,7 +2630,7 @@ public struct NativeChatInput: View {
         } else if isAgentPaused || hasContent {
             HStack(spacing: 4) {
                 if let onSubmitNote {
-                    noteButton(size: 40, onTap: onSubmitNote, glassStyle: nil)
+                    noteButton(size: 40, onTap: onSubmitNote, glassStyle: innerButtonGlass)
                         .transition(.scale.combined(with: .opacity))
                 }
                 Button {
@@ -2175,7 +2643,7 @@ public struct NativeChatInput: View {
                         .foregroundStyle(Color.accentColor)
                         .frame(width: 40, height: 40)
                         .contentShape(Circle())
-                        .modifier(GlassCircleModifier(glassStyle: nil))
+                        .modifier(GlassCircleModifier(glassStyle: innerButtonGlass))
                 }
                 .transition(.scale.combined(with: .opacity))
             }
@@ -2193,7 +2661,7 @@ public struct NativeChatInput: View {
                     .foregroundStyle(.ripul(.text))
                     .frame(width: 40, height: 40)
                     .contentShape(Circle())
-                    .modifier(GlassCircleModifier(glassStyle: isTwoRow ? nil : resolvedChatInputGlassStyle))
+                    .modifier(GlassCircleModifier(glassStyle: isTwoRow ? innerButtonGlass : resolvedChatInputGlassStyle))
             }
             .ripulSheet(isPresented: $showHistorySheet) {
                 HistorySheet(history: history) { msg in
@@ -2216,6 +2684,7 @@ public struct NativeChatInput: View {
                                 .resizable()
                                 .scaledToFill()
                                 .frame(width: 56, height: 56)
+                                // scroll-ok: single 56pt attachment thumbnail
                                 .clipShape(RoundedRectangle(cornerRadius: 8))
                         } else {
                             fileChip(attachment)
@@ -2265,20 +2734,29 @@ public struct NativeChatInput: View {
 
 @available(macOS 14.0, *)
 public struct NativeChatInput: View {
+    @Environment(\.composerRecentAtProbe) private var recentAtProbe
+    @Environment(\.composerModeProbe) private var modeProbe
     @Binding var text: String
     @Binding var imageAttachments: [NativeImageAttachment]
     @Binding var selectedPhotos: [PhotosPickerItem]
     let isAgentRunning: Bool
     let isAgentPaused: Bool
+    let isAwaitingQuestion: Bool
     var waitingPlaceholder: String?
     let onSubmit: (String) -> Void
     var onTypingChange: ((Bool) -> Void)?
     @ObservedObject var contextStore: RipulComposerContextStore
     var contextSessionID: String?
     var contextOptions: [RipulComposerContext]
+    @ObservedObject var recentAtStore: RipulRecentAtMentionsStore
     /// Send a human note (not sent to agent, for human-to-human communication).
     var onSubmitNote: (() -> Void)?
     var conversationMode: String
+    /// Inline mode switcher shown inside the composer button row when present.
+    var conversationModeControl: RipulComposerConversationMode?
+    /// A room: it sends as Group, but shows its agents' work as an agent chat shows its own
+    /// (`RipulRoomComposerStore`): the shimmering status, Pause, then Play and Stop.
+    var showsAgentStatusInGroup: Bool = false
     /// The message being replied to, shown above the field until sent or cancelled.
     var replyTarget: RipulReplyTarget?
     var onCancelReply: (() -> Void)?
@@ -2327,6 +2805,14 @@ public struct NativeChatInput: View {
     /// whether voice mode actually started — on refusal (voice profile off)
     /// the mic falls back to dictation. Nil = dictation only.
     var onEnterVoiceMode: ((Bool) -> Bool)?
+    /// Optional override for the idle placeholder text (e.g. inside a question thread).
+    var idlePlaceholderText: String? = nil
+    /// Whether the composer shows the `+` attachment/actions menu and accepts dropped/pasted attachments.
+    var allowsAttachments: Bool = true
+    /// Whether the composer shows the context picker button.
+    var showsContextPicker: Bool = true
+    /// Whether recent `@` mention shortcut pills show inside the composer bar.
+    var showsRecentAtShortcuts: Bool = true
     @State private var isDictating = false
     @State private var dictationBase = ""
     @State private var microphoneWarning: String?
@@ -2357,6 +2843,8 @@ public struct NativeChatInput: View {
     @State private var hiddenClasses: Set<String> = Set(AtClassToggleSpec.all.filter { AtClassToggles.isHidden($0.key) }.map(\.key))
     /// Composer-visible alias → the `[context: …]` token it stands in for.
     @State private var contextAliases: [String: String] = [:]
+    /// Shortcuts tapped in this draft, promoted to MRU front when sent.
+    @State private var usedRecentAtMentions: [RipulRecentAtMention] = []
 
     private var isTwoRow: Bool { (chatInputLayout ?? "twoRow") == "twoRow" }
     private var resolvedChatInputGlassStyle: String { chatInputGlassStyle ?? "clear" }
@@ -2367,11 +2855,14 @@ public struct NativeChatInput: View {
         selectedPhotos: Binding<[PhotosPickerItem]>,
         isAgentRunning: Bool = false,
         isAgentPaused: Bool = false,
+        isAwaitingQuestion: Bool = false,
         waitingPlaceholder: String? = nil,
         onSubmit: @escaping (String) -> Void,
         onTypingChange: ((Bool) -> Void)? = nil,
         onSubmitNote: (() -> Void)? = nil,
         conversationMode: String = "agent",
+        conversationModeControl: RipulComposerConversationMode? = nil,
+        showsAgentStatusInGroup: Bool = false,
         replyTarget: RipulReplyTarget? = nil,
         onCancelReply: (() -> Void)? = nil,
         runningSendLabel: String = "Send",
@@ -2397,20 +2888,28 @@ public struct NativeChatInput: View {
         onFocusChanged: ((Bool) -> Void)? = nil,
         speechProvider: Any? = nil,
         onEnterVoiceMode: ((Bool) -> Bool)? = nil,
+        idlePlaceholderText: String? = nil,
+        allowsAttachments: Bool = true,
+        showsContextPicker: Bool = true,
+        showsRecentAtShortcuts: Bool = true,
         contextStore: RipulComposerContextStore? = nil,
         contextSessionID: String? = nil,
-        contextOptions: [RipulComposerContext] = RipulComposerContext.standard
+        contextOptions: [RipulComposerContext] = RipulComposerContext.standard,
+        recentAtStore: RipulRecentAtMentionsStore? = nil
     ) {
         self._text = text
         self._imageAttachments = imageAttachments
         self._selectedPhotos = selectedPhotos
         self.isAgentRunning = isAgentRunning
         self.isAgentPaused = isAgentPaused
+        self.isAwaitingQuestion = isAwaitingQuestion
         self.waitingPlaceholder = waitingPlaceholder
         self.onSubmit = onSubmit
         self.onTypingChange = onTypingChange
         self.onSubmitNote = onSubmitNote
         self.conversationMode = conversationMode
+        self.conversationModeControl = conversationModeControl
+        self.showsAgentStatusInGroup = showsAgentStatusInGroup
         self.replyTarget = replyTarget
         self.onCancelReply = onCancelReply
         self.runningSendLabel = runningSendLabel
@@ -2436,9 +2935,14 @@ public struct NativeChatInput: View {
         self.onFocusChanged = onFocusChanged
         self.speechProvider = speechProvider
         self.onEnterVoiceMode = onEnterVoiceMode
+        self.idlePlaceholderText = idlePlaceholderText
+        self.allowsAttachments = allowsAttachments
+        self.showsContextPicker = showsContextPicker
+        self.showsRecentAtShortcuts = showsRecentAtShortcuts
         self.contextStore = contextStore ?? RipulComposerContextStore()
         self.contextSessionID = contextSessionID
         self.contextOptions = contextOptions
+        self.recentAtStore = recentAtStore ?? .shared
     }
 
     // MARK: - @ Mention Suggestions
@@ -2448,7 +2952,10 @@ public struct NativeChatInput: View {
     private func handleAtDetection(_ value: String) {
         guard onQueryFiles != nil || onQueryElements != nil || onQueryParticipants != nil || onQueryBranches != nil || onQueryChats != nil || onQueryTeammates != nil else { return }
 
-        guard let atRange = value.range(of: "@", options: .backwards) else {
+        // Only `@` within 120 chars of the end can open suggestions; bound the backward scan
+        // so large drafts or runaway key repeats stay O(1) on the main thread.
+        let tailStart = value.index(value.endIndex, offsetBy: -122, limitedBy: value.startIndex) ?? value.startIndex
+        guard let atRange = value[tailStart...].range(of: "@", options: .backwards) else {
             dismissAtOverlay()
             return
         }
@@ -2630,6 +3137,7 @@ public struct NativeChatInput: View {
         if !addressedParticipants.contains(suggestion.id) {
             addressedParticipants.append(suggestion.id)
         }
+        recentAtStore.record(.person(id: suggestion.id, name: suggestion.name), inSession: contextSessionID)
         dismissAtOverlay()
     }
 
@@ -2643,6 +3151,10 @@ public struct NativeChatInput: View {
         if !addressedParticipants.contains(suggestion.id) {
             addressedParticipants.append(suggestion.id)
         }
+        recentAtStore.record(
+            .person(id: suggestion.id, name: suggestion.name, inviteEmail: suggestion.email),
+            inSession: contextSessionID
+        )
         dismissAtOverlay()
         guard let onInviteTeammate else { return }
         let who = suggestion.name.replacingOccurrences(of: "_", with: " ")
@@ -2661,7 +3173,88 @@ public struct NativeChatInput: View {
         if let triggerIdx = atTriggerIndex {
             text = String(text[text.startIndex..<triggerIdx]) + alias + " "
         } else { text += alias + " " }
+        recentAtStore.record(
+            .chat(
+                name: suggestion.name,
+                token: suggestion.token,
+                chatID: suggestion.chatId,
+                sessionID: suggestion.sessionId,
+                machineID: suggestion.machineId,
+                icon: suggestion.icon
+            ),
+            inSession: contextSessionID
+        )
         dismissAtOverlay()
+    }
+
+    private func insertRecentAtMention(_ item: RipulRecentAtMention) {
+        switch item.kind {
+        case .person:
+            let mention = "@" + Self.mentionToken(item.name)
+            if let triggerIdx = atTriggerIndex {
+                let before = String(text[text.startIndex..<triggerIdx])
+                text = before + mention + " "
+            } else {
+                let gap = text.isEmpty || text.last?.isWhitespace == true ? "" : " "
+                text += gap + mention + " "
+            }
+            if let pid = item.participantID, !addressedParticipants.contains(pid) {
+                addressedParticipants.append(pid)
+            }
+            if !usedRecentAtMentions.contains(where: { $0.key == item.key }) {
+                usedRecentAtMentions.append(item)
+            }
+            dismissAtOverlay()
+            if let email = item.inviteEmail, let pid = item.participantID, let onInviteTeammate {
+                let queryParticipants = onQueryParticipants
+                let teammate = TeammateSuggestion(id: pid, name: item.name, email: email)
+                let who = item.name.replacingOccurrences(of: "_", with: " ")
+                Task {
+                    if let queryParticipants {
+                        let currentParticipants = await queryParticipants()
+                        if currentParticipants.contains(where: { $0.id == pid }) {
+                            return
+                        }
+                    }
+                    let error = await onInviteTeammate(teammate)
+                    await MainActor.run {
+                        showAtNotice(error.map { "Couldn't invite \(who): \($0)" } ?? "Invited \(who) to this chat")
+                    }
+                }
+            }
+        case .chat:
+            guard let token = item.token else { return }
+            let alias = ContextMentionAliasing.uniqueAlias(for: item.name, token: token, aliases: contextAliases)
+            contextAliases[alias] = token
+            if let triggerIdx = atTriggerIndex {
+                let before = String(text[text.startIndex..<triggerIdx])
+                text = before + alias + " "
+            } else {
+                let gap = text.isEmpty || text.last?.isWhitespace == true ? "" : " "
+                text += gap + alias + " "
+            }
+            if !usedRecentAtMentions.contains(where: { $0.key == item.key }) {
+                usedRecentAtMentions.append(item)
+            }
+            dismissAtOverlay()
+        }
+    }
+
+    private func promoteUsedRecentAtMentions(in expandedText: String) {
+        guard !usedRecentAtMentions.isEmpty else { return }
+        for item in usedRecentAtMentions {
+            switch item.kind {
+            case .person:
+                let mention = "@" + Self.mentionToken(item.name)
+                if text.contains(mention) {
+                    recentAtStore.record(item, inSession: contextSessionID)
+                }
+            case .chat:
+                if let token = item.token, expandedText.contains(token) {
+                    recentAtStore.record(item, inSession: contextSessionID)
+                }
+            }
+        }
     }
 
     private func selectBranchSuggestion(_ suggestion: BranchSuggestion) {
@@ -2696,6 +3289,7 @@ public struct NativeChatInput: View {
         onTypingChange?(false)
         guard !composerActionPending else { return }
         let expanded = ContextMentionAliasing.expand(text, using: contextAliases)
+        promoteUsedRecentAtMentions(in: expanded)
         onSubmit(expanded)
     }
 
@@ -2901,8 +3495,7 @@ public struct NativeChatInput: View {
                 .frame(maxHeight: 280)
             }
         }
-        .background(.ultraThinMaterial)
-        .clipShape(RoundedRectangle(cornerRadius: 12))
+        .background(.ultraThinMaterial, in: RoundedRectangle(cornerRadius: 12))
         .shadow(color: Color.ripul(system: .black).opacity(0.15), radius: 8, y: -2)
         .padding(.horizontal, 16)
     }
@@ -2993,8 +3586,7 @@ public struct NativeChatInput: View {
         }
         .padding(.horizontal, 12)
         .padding(.vertical, 8)
-        .background(.ultraThinMaterial)
-        .clipShape(RoundedRectangle(cornerRadius: 10))
+        .background(.ultraThinMaterial, in: RoundedRectangle(cornerRadius: 10))
         .padding(.horizontal, 16)
         .accessibilityIdentifier("NativeChatInput.at.notice")
     }
@@ -3075,6 +3667,12 @@ public struct NativeChatInput: View {
                 singleRowBody
             }
         }
+        .onAppear {
+            if let recentAtProbe { recentAtProbe.submitAction = { submitMessage() } }
+        }
+        .onChange(of: text) { _ in
+            if let recentAtProbe { recentAtProbe.submitAction = { submitMessage() } }
+        }
         .overlay(alignment: .top) {
             if showAtSuggestions {
                 unifiedSuggestionsOverlay
@@ -3089,6 +3687,7 @@ public struct NativeChatInput: View {
         .animation(.easeInOut(duration: 0.2), value: imageAttachments.count)
         .animation(.easeInOut(duration: 0.2), value: isAgentRunning)
         .onChange(of: contextSessionID) { _ in
+            usedRecentAtMentions = []
             dismissAtOverlay()
         }
         .animation(.easeInOut(duration: 0.2), value: isTwoRow)
@@ -3096,6 +3695,7 @@ public struct NativeChatInput: View {
             if newValue.isEmpty {
                 messageHistory?.composerModality = "keyboard"
                 contextAliases = [:]
+                usedRecentAtMentions = []
             }
             if isDictating && newValue.isEmpty {
                 dictationBase = ""
@@ -3238,10 +3838,39 @@ public struct NativeChatInput: View {
             .accessibilityIdentifier("NativeChatInput.microphone")
     }
 
+    private var hasDraftContent: Bool {
+        !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+            || !imageAttachments.isEmpty
+            || !contextStore.attachments(for: contextSessionID).isEmpty
+    }
+
+    private var recentAtShortcuts: [RipulRecentAtMention] {
+        guard showsRecentAtShortcuts else { return [] }
+        return recentAtStore.shortcuts(forSession: contextSessionID, limit: 2)
+    }
+
+    private var twoRowShortcutClearance: CGFloat {
+        let baseGap: CGFloat = 72
+        if !isAgentRunning && !isAgentPaused && !hasDraftContent {
+            let idleSendWidth: CGFloat = (onSubmitNote != nil ? 84 : 40) + 8
+            return baseGap + idleSendWidth
+        }
+        return baseGap
+    }
+
+    private var singleRowMinimumEditorWidth: CGFloat {
+        let baseEditorWidth: CGFloat = 240
+        if !isAgentRunning && !isAgentPaused && !hasDraftContent {
+            let idleSendWidth: CGFloat = (onSubmitNote != nil ? 78 : 40) + 8
+            return baseEditorWidth + idleSendWidth
+        }
+        return baseEditorWidth
+    }
+
     private var singleRowBody: some View {
         ChatInputGlassGroup {
             HStack(alignment: .bottom, spacing: 8) {
-                if !BundledAgentRuntime.isEnabled { plusMenuButton }
+                if !BundledAgentRuntime.isEnabled && allowsAttachments { plusMenuButton }
 
                 VStack(spacing: 0) {
                     ComposerContextChips(store: contextStore, session: contextSessionID)
@@ -3251,14 +3880,47 @@ public struct NativeChatInput: View {
                     if !imageAttachments.isEmpty {
                         imageThumbsRow
                     }
-                    HStack(spacing: 4) {
-
-                        textInputView
-                        if !BundledAgentRuntime.isEnabled { ComposerContextButton(store: contextStore, session: contextSessionID, options: contextOptions, size: 36) }
-                        if dictationAvailable {
-                            micButton(size: 36)
+                    ComposerSingleRowBarLayout(minEditorWidth: 120, spacing: 4) {
+                        ComposerSingleRowShortcutsLayout(
+                            minimumLeadingWidth: singleRowMinimumEditorWidth,
+                            spacing: 4
+                        ) {
+                            textInputView
+                            ComposerRecentAtFittingPills(
+                                shortcuts: recentAtShortcuts,
+                                height: 30,
+                                glassStyle: "clear",
+                                onSelect: insertRecentAtMention
+                            )
                         }
-                        actionButton
+                        .composerToolbarRole(.shortcuts)
+                        if !BundledAgentRuntime.isEnabled && showsContextPicker {
+                            ComposerContextButton(store: contextStore, session: contextSessionID, options: contextOptions, size: 36)
+                                .composerToolbarRole(.leading)
+                        }
+                        if dictationAvailable {
+                            micButton(size: 36).composerToolbarRole(.leading)
+                        }
+                        if let conversationModeControl {
+                            ComposerConversationModeCluster(
+                                config: conversationModeControl,
+                                height: 36,
+                                glassStyle: "clear"
+                            )
+                            .composerToolbarRole(.modeSwitcher)
+                        }
+                        probedActionButton(actionButton)
+                            .composerToolbarRole(.trailing)
+                    }
+                    .coordinateSpace(name: "ComposerTwoRowButtonBar")
+                    .overlay {
+                        if let modeProbe {
+                            Color.clear
+                                .allowsHitTesting(false)
+                                .onGeometryChange(for: CGRect.self) { $0.frame(in: .named("ComposerTwoRowButtonBar")) } action: {
+                                    modeProbe.rowBounds = $0
+                                }
+                        }
                     }
                 }
                 .frame(minHeight: 40)
@@ -3289,16 +3951,48 @@ public struct NativeChatInput: View {
                 .frame(minHeight: 40)
 
                 // Buttons row below (inside the shared glass bounding box)
-                HStack(spacing: 8) {
-                    if !BundledAgentRuntime.isEnabled { plusMenuButton }
-                    historyMenuButton
-
-                    ComposerContextButton(store: contextStore, session: contextSessionID, options: contextOptions, size: 40)
-                    if dictationAvailable {
-                        micButton(size: 40)
+                ComposerTwoRowButtonBarLayout(shortcutClearance: twoRowShortcutClearance, spacing: 8) {
+                    if !BundledAgentRuntime.isEnabled && allowsAttachments {
+                        plusMenuButton.composerToolbarRole(.leading)
                     }
-                    Spacer()
-                    twoRowActionButton
+                    historyMenuButton.composerToolbarRole(.leading)
+
+                    if showsContextPicker {
+                        ComposerContextButton(store: contextStore, session: contextSessionID, options: contextOptions, size: 40)
+                            .composerToolbarRole(.leading)
+                    }
+                    if dictationAvailable {
+                        micButton(size: 40).composerToolbarRole(.leading)
+                    }
+                    if !recentAtShortcuts.isEmpty {
+                        ComposerRecentAtFittingPills(
+                            shortcuts: recentAtShortcuts,
+                            height: 36,
+                            glassStyle: "clear",
+                            onSelect: insertRecentAtMention
+                        )
+                        .composerToolbarRole(.shortcuts)
+                    }
+                    if let conversationModeControl {
+                        ComposerConversationModeCluster(
+                            config: conversationModeControl,
+                            height: 40,
+                            glassStyle: "clear"
+                        )
+                        .composerToolbarRole(.modeSwitcher)
+                    }
+                    probedActionButton(twoRowActionButton)
+                        .composerToolbarRole(.trailing)
+                }
+                .coordinateSpace(name: "ComposerTwoRowButtonBar")
+                .overlay {
+                    if let modeProbe {
+                        Color.clear
+                            .allowsHitTesting(false)
+                            .onGeometryChange(for: CGRect.self) { $0.frame(in: .named("ComposerTwoRowButtonBar")) } action: {
+                                modeProbe.rowBounds = $0
+                            }
+                    }
                 }
                 .padding(.horizontal, 8)
                 .padding(.bottom, 6)
@@ -3311,7 +4005,7 @@ public struct NativeChatInput: View {
     // MARK: - Shared Subviews
 
     private var plusMenuButton: some View {
-        Menu { MenuIcons {
+        RipulMenu { MenuIcons {
             Button {
                 showPhotoPicker = true
             } label: {
@@ -3346,13 +4040,58 @@ public struct NativeChatInput: View {
     }
 
     private var agentWaiting: Bool {
-        isAgentRunning && !isAgentPaused && conversationMode != "group"
+        // A room's agent that waits its turn or for its owner shimmers too, with no Pause to press.
+        if showsAgentStatusInGroup { return !isAgentPaused && !(waitingPlaceholder ?? "").isEmpty }
+        return isAgentRunning && !isAgentPaused && !isAwaitingQuestion && conversationMode != "group"
+    }
+
+    /// The empty field's words when nothing shimmers. A room whose agent is paused says who paused it.
+    private var idlePlaceholder: String {
+        if showsAgentStatusInGroup, isAgentPaused, let label = waitingPlaceholder, !label.isEmpty { return label }
+        if let custom = idlePlaceholderText, !custom.isEmpty { return custom }
+        if conversationMode == "group" { return "Message the group · @Agent to ask" }
+        if isAwaitingQuestion { return "Answer the question…" }
+        return isAgentPaused ? "Agent is paused, add new instruction…" : "Message..."
+    }
+
+    /// Guard macOS SwiftUI `TextField(..., axis: .vertical)` (`NSTextFieldCell`) against
+    /// runaway identical key repeats (e.g. a physically stuck key on an unattended Mac host)
+    /// or unbounded pastes that stall CoreText and `AG::LayoutDescriptor::Compare` on main.
+    private static let macRunawayRepeatLimit = 512
+    private static let macMaxComposerCharacters = 64_000
+
+    static func clampMacComposerInput(_ value: String) -> String? {
+        var working = value[...]
+        var changed = false
+        if working.count > macMaxComposerCharacters {
+            working = working.prefix(macMaxComposerCharacters)
+            changed = true
+        }
+        if working.count > macRunawayRepeatLimit, let last = working.last {
+            var cursor = working.endIndex
+            var run = 0
+            while cursor > working.startIndex {
+                let prev = working.index(before: cursor)
+                if working[prev] == last {
+                    cursor = prev
+                    run += 1
+                } else {
+                    break
+                }
+            }
+            if run > macRunawayRepeatLimit {
+                let trimEnd = working.index(cursor, offsetBy: macRunawayRepeatLimit)
+                working = working[..<trimEnd]
+                changed = true
+            }
+        }
+        return changed ? String(working) : nil
     }
 
     private var textInputView: some View {
         // While waiting, the TextField placeholder is blanked and the
         // shimmering overlay below renders the copy instead.
-        TextField(agentWaiting ? "" : conversationMode == "group" ? "Message the group · @Agent to ask" : isAgentPaused ? "Agent is paused, add new instruction…" : "Message...", text: $text, axis: .vertical)
+        TextField(agentWaiting ? "" : idlePlaceholder, text: $text, axis: .vertical)
             .textFieldStyle(.plain)
             .lineLimit(1...5)
             .focused($isFocused)
@@ -3376,7 +4115,11 @@ public struct NativeChatInput: View {
                 submitMessage()
             }
             .onChange(of: text) { newValue in
-                if isFocused { onTypingChange?(!newValue.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty) }
+                if let clamped = Self.clampMacComposerInput(newValue) {
+                    text = clamped
+                    return
+                }
+                if isFocused { onTypingChange?(newValue.contains(where: { !$0.isWhitespace })) }
                 handleAtDetection(newValue)
             }
     }
@@ -3396,9 +4139,55 @@ public struct NativeChatInput: View {
     }
 
     @ViewBuilder
+    private func probedActionButton<Content: View>(_ content: Content) -> some View {
+        if let modeProbe {
+            content
+                .onGeometryChange(for: CGRect.self) { $0.frame(in: .named("ComposerTwoRowButtonBar")) } action: { frame in
+                    modeProbe.trailingFrame = frame.width > 0.5 ? frame : .zero
+                }
+        } else {
+            content
+        }
+    }
+
+    @ViewBuilder
     private var actionButton: some View {
         let hasContent = !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || !imageAttachments.isEmpty || !contextStore.attachments(for: contextSessionID).isEmpty
-        if isAgentRunning && !isAgentPaused {
+        if isAwaitingQuestion {
+            HStack(spacing: 4) {
+                if hasContent, let onSubmitNote {
+                    macNoteButton(onTap: onSubmitNote)
+                }
+                if hasContent {
+                    Button {
+                        submitMessage()
+                    } label: {
+                        Image(systemName: "arrow.up")
+                            .accessibilityLabel("Answer question")
+                            .font(.ripulIcon(size: 14, weight: .bold))
+                            .foregroundStyle(.ripul(.onAccent))
+                            .frame(width: 34, height: 28)
+                            .background(Color.accentColor, in: Capsule())
+                    }
+                    .buttonStyle(.plain)
+                }
+                if let onStop {
+                    Button {
+                        onStop()
+                    } label: {
+                        Image(systemName: "stop.fill")
+                            .accessibilityLabel("Stop")
+                            .font(.ripulIcon(size: 14, weight: .bold))
+                            .foregroundStyle(.ripul(.onAccent))
+                            .frame(width: 34, height: 28)
+                            .background(Color.ripul(.danger), in: Capsule())
+                    }
+                    .buttonStyle(.plain)
+                }
+            }
+            .transition(.scale.combined(with: .opacity))
+            .padding(.trailing, 6)
+        } else if isAgentRunning && !isAgentPaused {
             HStack(spacing: 4) {
                 if hasContent {
                     ComposerActionButtons(actions: composerActions, pending: composerActionPending, onAction: onComposerAction)
@@ -3419,16 +4208,18 @@ public struct NativeChatInput: View {
                     }
                     .buttonStyle(.plain)
                 }
-                Button {
-                    onPause?()
-                } label: {
-                    Image(systemName: "pause.fill")
-                        .font(.ripulIcon(size: 14, weight: .bold))
-                        .foregroundStyle(.ripul(.onAccent))
-                        .frame(width: 34, height: 28)
-                        .background(Color.ripul(.warning), in: Capsule())
+                if let onPause {
+                    Button {
+                        onPause()
+                    } label: {
+                        Image(systemName: "pause.fill")
+                            .font(.ripulIcon(size: 14, weight: .bold))
+                            .foregroundStyle(.ripul(.onAccent))
+                            .frame(width: 34, height: 28)
+                            .background(Color.ripul(.warning), in: Capsule())
+                    }
+                    .buttonStyle(.plain)
                 }
-                .buttonStyle(.plain)
             }
             .transition(.scale.combined(with: .opacity))
             .padding(.trailing, 6)
@@ -3488,7 +4279,50 @@ public struct NativeChatInput: View {
     @ViewBuilder
     private var twoRowActionButton: some View {
         let hasContent = !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || !imageAttachments.isEmpty || !contextStore.attachments(for: contextSessionID).isEmpty
-        if isAgentRunning && !isAgentPaused {
+        if isAwaitingQuestion {
+            HStack(spacing: 4) {
+                if hasContent, let onSubmitNote {
+                    Button { onSubmitNote() } label: {
+                        Image(systemName: "bubble.left.fill")
+                            .font(.ripulIcon(size: 18, weight: .bold))
+                            .foregroundStyle(.ripul(system: .systemPurple))
+                            .frame(width: 40, height: 40)
+                            .contentShape(Circle())
+                            .modifier(GlassCircleModifier(glassStyle: nil))
+                    }
+                    .buttonStyle(.plain)
+                    .transition(.scale.combined(with: .opacity))
+                }
+                if hasContent {
+                    Button { submitMessage() } label: {
+                        Image(systemName: "arrow.up")
+                            .accessibilityLabel("Answer question")
+                            .font(.ripulIcon(size: 18, weight: .bold))
+                            .foregroundStyle(Color.accentColor)
+                            .frame(width: 40, height: 40)
+                            .contentShape(Circle())
+                            .modifier(GlassCircleModifier(glassStyle: nil))
+                    }
+                    .buttonStyle(.plain)
+                    .transition(.scale.combined(with: .opacity))
+                }
+                if let onStop {
+                    Button {
+                        onStop()
+                    } label: {
+                        Image(systemName: "stop.fill")
+                            .accessibilityLabel("Stop")
+                            .font(.ripulIcon(size: 18, weight: .bold))
+                            .foregroundStyle(.ripul(.danger))
+                            .frame(width: 40, height: 40)
+                            .contentShape(Circle())
+                            .modifier(GlassCircleModifier(glassStyle: nil))
+                    }
+                    .buttonStyle(.plain)
+                    .transition(.scale.combined(with: .opacity))
+                }
+            }
+        } else if isAgentRunning && !isAgentPaused {
             HStack(spacing: 4) {
                 if hasContent {
                     ComposerActionButtons(actions: composerActions, pending: composerActionPending, onAction: onComposerAction)
@@ -3518,18 +4352,20 @@ public struct NativeChatInput: View {
                     .buttonStyle(.plain)
                     .transition(.scale.combined(with: .opacity))
                 }
-                Button {
-                    onPause?()
-                } label: {
-                    Image(systemName: "pause.fill")
-                        .font(.ripulIcon(size: 18, weight: .bold))
-                        .foregroundStyle(.ripul(.warning))
-                        .frame(width: 40, height: 40)
-                        .contentShape(Circle())
-                        .modifier(GlassCircleModifier(glassStyle: nil))
+                if let onPause {
+                    Button {
+                        onPause()
+                    } label: {
+                        Image(systemName: "pause.fill")
+                            .font(.ripulIcon(size: 18, weight: .bold))
+                            .foregroundStyle(.ripul(.warning))
+                            .frame(width: 40, height: 40)
+                            .contentShape(Circle())
+                            .modifier(GlassCircleModifier(glassStyle: nil))
+                    }
+                    .buttonStyle(.plain)
+                    .transition(.scale.combined(with: .opacity))
                 }
-                .buttonStyle(.plain)
-                .transition(.scale.combined(with: .opacity))
             }
         } else if isAgentPaused {
             HStack(spacing: 4) {
@@ -3639,6 +4475,7 @@ public struct NativeChatInput: View {
                             .resizable()
                             .scaledToFill()
                             .frame(width: 56, height: 56)
+                            // scroll-ok: single 56pt attachment thumbnail
                             .clipShape(RoundedRectangle(cornerRadius: 8))
 
                         Button {
@@ -3836,11 +4673,18 @@ public enum ComposerFrost {
 @available(iOS 15.0, macOS 14.0, *)
 public struct GlassChatInputBackground: ViewModifier {
     public var glassStyle: String? // "regular", "clear", or "identity"
+    /// `NativeChatPerformance.composerOneGlass`: the frosting is the glass's own
+    /// (`.regular`), not a material under clear glass, so one backdrop, not two.
+    public var oneGlass: Bool
+    /// `NativeChatPerformance.composerPlain`: a solid card, no glass, for measuring.
+    public var plain: Bool
     /// Read here, so a change in UX Settings reaches every composer at once.
-    @AppStorage(ComposerFrost.defaultsKey) private var frost = ComposerFrost.standard
+    @StoredDefault(ComposerFrost.defaultsKey) private var frost = ComposerFrost.standard
 
-    public init(glassStyle: String? = nil) {
+    public init(glassStyle: String? = nil, oneGlass: Bool = false, plain: Bool = false) {
         self.glassStyle = glassStyle
+        self.oneGlass = oneGlass
+        self.plain = plain
     }
 
     public func body(content: Content) -> some View {
@@ -3848,15 +4692,27 @@ public struct GlassChatInputBackground: ViewModifier {
         if #available(iOS 26.0, *) {
             if glassStyle == "identity" {
                 content
+            } else if plain {
+                content.background(RoundedRectangle(cornerRadius: 22).fill(.ripul(.surface)))
             } else {
-                let style: Glass = glassStyle == "regular" ? .regular : .clear
+                // With one glass, a frosted composer is regular glass, which frosts by
+                // itself, rather than clear glass over a material of its own.
+                let frostedByGlass = oneGlass && ComposerFrost.materialOpacity(frost) > 0
+                let style: Glass = glassStyle == "regular" || frostedByGlass ? .regular : .clear
                 content
                     // Keep the readability blur inside the same shape as the
                     // composer glass, never across the surrounding chat lane.
                     .background {
-                        if glassStyle != "regular" { frosting }
+                        if glassStyle != "regular" { frosting(material: !frostedByGlass) }
                     }
-                    .glassEffect(style, in: .rect(cornerRadius: 22))
+                    .ripulGlassEffect(style, in: .rect(cornerRadius: 22), site: "composer")
+                    // For measuring (`opaqueGlassSites=composerBacked`): the chat's own ground under
+                    // the glass, so no message shows through and the glass sits over still content.
+                    .background {
+                        if DebugGlass.isOpaque("composerBacked") {
+                            RoundedRectangle(cornerRadius: 22).fill(Color.ripul(.canvas))
+                        }
+                    }
             }
         } else {
             content
@@ -3871,9 +4727,10 @@ public struct GlassChatInputBackground: ViewModifier {
     #if os(iOS)
     /// The material, then the card colour, as far as the chosen frosting takes them.
     /// A layer at nothing is left out, so clear glass carries no blur to draw.
-    @ViewBuilder private var frosting: some View {
+    /// `material`: false when the glass frosts by itself (`oneGlass`), leaving the card.
+    @ViewBuilder private func frosting(material drawsMaterial: Bool) -> some View {
         let shape = RoundedRectangle(cornerRadius: 22)
-        let material = ComposerFrost.materialOpacity(frost)
+        let material = drawsMaterial ? ComposerFrost.materialOpacity(frost) : 0
         let card = ComposerFrost.cardOpacity(frost)
         ZStack {
             if material > 0 { shape.fill(.ultraThinMaterial).opacity(material) }
@@ -3929,8 +4786,49 @@ extension ChatTextView: UITextPasteDelegate {
     }
 }
 
+/// Pluggable custom `inputView` hook for Ripul's chat composer (`ChatTextView`).
+/// Returning `nil` keeps Apple's standard system keyboard.
+@MainActor
+public enum RipulComposerKeyboard {
+    /// Factory called for each chat composer `UITextView` along with its current
+    /// `inputView`. Return `current` to keep the existing custom keyboard, a new
+    /// `UIView` to attach one, or `nil` to use Apple's system keyboard.
+    public static var inputViewProvider: ((_ textView: UITextView, _ current: UIView?) -> UIView?)? {
+        didSet { reloadActiveEditors() }
+    }
+
+    fileprivate static let editors = NSHashTable<ChatTextView>.weakObjects()
+
+    /// Re-evaluates `inputViewProvider` for every mounted chat composer so
+    /// toggling Settings or tapping the system-keyboard key takes effect at once.
+    public static func reloadActiveEditors() {
+        for editor in editors.allObjects {
+            editor.refreshCustomInputView()
+        }
+    }
+}
+
 /// UITextView subclass that suppresses the iOS autofill toolbar above the keyboard.
 class ChatTextView: UITextView {
+    /// Applies the optional custom `inputView` from `RipulComposerKeyboard`.
+    /// Only swaps and calls `reloadInputViews()` when the view identity changes.
+    func refreshCustomInputView() {
+        let desired = RipulComposerKeyboard.inputViewProvider?(self, inputView)
+        guard desired !== inputView else { return }
+        inputView = desired
+        let usesCustom = desired != nil
+        autocorrectionType = usesCustom ? .no : .yes
+        spellCheckingType = usesCustom ? .no : .yes
+        if window != nil {
+            reloadInputViews()
+        }
+    }
+
+    override func becomeFirstResponder() -> Bool {
+        refreshCustomInputView()
+        return super.becomeFirstResponder()
+    }
+
     /// Return true only after images have become composer attachments. Reading
     /// clipboard contents happens in the explicit Paste action, never on focus.
     var onPasteImages: (([UIImage]) -> Bool)?
@@ -4119,6 +5017,9 @@ struct NoAutofillTextView: UIViewRepresentable {
     var onRecallHistory: ((_ up: Bool) -> Void)?
     var suggestionsOpen = false
     var onSuggestionKey: ((ChatTextView.SuggestionKey) -> Void)?
+    /// Holds the measured height still. The field is held still too while the bars'
+    /// fold is under way (`composerFolding`), read in `updateUIView`, so the composer
+    /// around it is not redrawn as a fold starts and ends.
     var freezesHeight = false
 
     private let minHeight: CGFloat = 36
@@ -4174,13 +5075,18 @@ struct NoAutofillTextView: UIViewRepresentable {
             coordinator.recalcHeight(textView)
         }
 
+        RipulComposerKeyboard.editors.add(textView)
+        textView.refreshCustomInputView()
+
         return textView
     }
 
     func updateUIView(_ textView: ChatTextView, context: Context) {
-        let wasFrozen = context.coordinator.parent.freezesHeight
+        let frozen = freezesHeight || context.environment.composerFolding
+        let wasFrozen = context.coordinator.frozen
         context.coordinator.parent = self
-        if wasFrozen && !freezesHeight { context.coordinator.recalcHeight(textView) }
+        context.coordinator.frozen = frozen
+        if wasFrozen && !frozen { context.coordinator.recalcHeight(textView) }
         textView.onPasteImages = onPasteImages
         if (textView.onDropFiles == nil) != (onDropFiles == nil) { textView.onDropFiles = onDropFiles }
         textView.onReturnKey = onSubmit
@@ -4208,6 +5114,8 @@ struct NoAutofillTextView: UIViewRepresentable {
 
     class Coordinator: NSObject, UITextViewDelegate {
         var parent: NoAutofillTextView
+        /// The height is held still (`freezesHeight`, or the bars' fold under way).
+        var frozen = false
         var placeholderLabel: UILabel?
 
         private weak var themedTextView: UITextView?
@@ -4235,7 +5143,7 @@ struct NoAutofillTextView: UIViewRepresentable {
         }
 
         func recalcHeight(_ textView: UITextView) {
-            guard !parent.freezesHeight else { return }
+            guard !frozen else { return }
             let width = textView.bounds.width
             // Before the first layout the wrap width is unknown — any measure
             // would be garbage (one giant line). Skip; the width-change hook
@@ -4252,7 +5160,7 @@ struct NoAutofillTextView: UIViewRepresentable {
                       parent.maxHeight)
             if target != parent.height {
                 DispatchQueue.main.async {
-                    guard !self.parent.freezesHeight else { return }
+                    guard !self.frozen else { return }
                     self.parent.height = target
                 }
             }
@@ -4356,3 +5264,28 @@ struct CameraPicker: UIViewControllerRepresentable {
     }
 }
 #endif // os(iOS)
+
+#if os(iOS)
+/// Where the composer sits in the window, for its @ and slash menus' height: its top, and the
+/// window's top chrome. Read only while `watches`.
+///
+/// Either read ties the composer to the window's geometry, and its hosting view then laid out
+/// again in every frame a slide moved it: 50 passes on each chat open on the 15 Pro Max, 29 ms,
+/// and about 100 on each swipe back, 40 ms (17 November 2026). With
+/// `NativeChatPerformance.composerQuietGeometry`, only while a menu is open.
+private struct ComposerWindowPlace: ViewModifier {
+    let watches: Bool
+    let onTop: (CGFloat) -> Void
+    let onTopChrome: (WindowTopChromeClearance) -> Void
+
+    func body(content: Content) -> some View {
+        if watches {
+            content
+                .onGeometryChange(for: CGFloat.self) { $0.frame(in: .global).minY } action: { onTop($0) }
+                .background(WindowTopChrome(onChange: onTopChrome))
+        } else {
+            content
+        }
+    }
+}
+#endif

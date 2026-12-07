@@ -355,7 +355,7 @@ public struct RipulSolutionsScreen: View {
                     showingBilling = true
                 }
             }
-            .confirmationDialog(
+            .ripulConfirmationDialog(
                 "Include end-user tools?",
                 isPresented: $confirmAbsorption,
                 titleVisibility: .visible
@@ -370,7 +370,7 @@ public struct RipulSolutionsScreen: View {
                 // Side-effect honesty (phase 2 §4): never masquerade as a sandbox.
                 Text("These tools act on this device's real data — pickers present real UI, create/update tools write real records. The setting resets when this session ends.")
             }
-            .alert(
+            .ripulAlert(
                 "Name collision",
                 isPresented: Binding(
                     get: { absorptionCollisions != nil },
@@ -545,6 +545,7 @@ public struct RipulSolutionsScreen: View {
             .padding(.top, 8)
             .padding(.bottom, 24)
         }
+        .ripulHideScrollEdgeEffects()
         .frame(maxWidth: .infinity, maxHeight: .infinity)
     }
 

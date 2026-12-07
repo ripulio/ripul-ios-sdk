@@ -14,7 +14,7 @@ public struct RipulLocalPreferencesSection: View {
             NavigationLink { VoiceSettingsScreen(tokenProvider: tokenProvider) } label: {
                 Label("Voice", systemImage: "waveform")
             }.uiKitIdentifier("ProfileScreen.preferences.voice")
-            Picker(selection: $theme) {
+            RipulPicker(selection: $theme) {
                 Text("Auto (System)").tag("auto")
                 Text("Dark Gradient").tag("darkGradient")
                 Text("Dark Flat").tag("darkFlat")

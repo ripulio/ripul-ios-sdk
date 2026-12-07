@@ -366,10 +366,10 @@ private struct CmsRotaPersonEditor: View {
                     }
                 }
                 Section("Shifts") {
-                    Picker("Preferred shift", selection: Binding(get: { form["preferred_shift"] ?? "any" }, set: { form["preferred_shift"] = $0 })) {
+                    RipulPicker("Preferred shift", selection: Binding(get: { form["preferred_shift"] ?? "any" }, set: { form["preferred_shift"] = $0 })) {
                         ForEach([("any", "Any"), ("early", "Early"), ("middle", "Middle"), ("late", "Late"), ("night", "Night")], id: \.0) { Text($0.1).tag($0.0) }
                     }
-                    Picker("Shift length", selection: Binding(get: { form["shift_length"] ?? "any" }, set: { form["shift_length"] = $0 })) {
+                    RipulPicker("Shift length", selection: Binding(get: { form["shift_length"] ?? "any" }, set: { form["shift_length"] = $0 })) {
                         ForEach([("any", "No preference"), ("longer", "Longer shifts, fewer days"), ("shorter", "Shorter shifts, more days")], id: \.0) { Text($0.1).tag($0.0) }
                     }
                     TextField("Skills", text: Binding(get: { form["skills"] ?? "" }, set: { form["skills"] = $0 }))
@@ -381,7 +381,7 @@ private struct CmsRotaPersonEditor: View {
                 Section("Usual week") {
                     ForEach(CmsRotaTeamBlockView.weekdays, id: \.self) { d in
                         let day = week[d] ?? CmsRotaTeamBlockView.Day()
-                        Picker(CmsRotaTeamBlockView.weekdayLabel[d]!, selection: Binding(get: { day.kind }, set: { week[d]?.kind = $0; if $0 == "between", (week[d]?.from ?? "").isEmpty { week[d]?.from = "09:00"; week[d]?.to = "17:00" } })) {
+                        RipulPicker(CmsRotaTeamBlockView.weekdayLabel[d]!, selection: Binding(get: { day.kind }, set: { week[d]?.kind = $0; if $0 == "between", (week[d]?.from ?? "").isEmpty { week[d]?.from = "09:00"; week[d]?.to = "17:00" } })) {
                             ForEach(CmsRotaTeamBlockView.kinds, id: \.self) { Text(CmsRotaTeamBlockView.kindLabel[$0]!).tag($0) }
                         }
                         if day.kind == "between" {
@@ -411,13 +411,13 @@ private struct CmsRotaPersonEditor: View {
                     }
                     DatePicker("First day off", selection: $offFrom, displayedComponents: .date)
                     DatePicker("Last day", selection: $offTo, in: offFrom..., displayedComponents: .date)
-                    Picker("Kind", selection: $offKind) {
+                    RipulPicker("Kind", selection: $offKind) {
                         ForEach(["holiday", "sick", "unpaid", "training", "unavailable", "extra", "other"], id: \.self) { Text(kindLabel($0)).tag($0) }
                     }
-                    Picker("Part", selection: $offPart) {
+                    RipulPicker("Part", selection: $offPart) {
                         Text("All day").tag("all_day"); Text("Morning").tag("am"); Text("Afternoon").tag("pm")
                     }
-                    Picker("Status", selection: $offStatus) { Text("Approved").tag("approved"); Text("Requested").tag("requested") }
+                    RipulPicker("Status", selection: $offStatus) { Text("Approved").tag("approved"); Text("Requested").tag("requested") }
                     TextField("Note", text: $offNote)
                     Button("Add time off") { Task { await addOff() } }
                 }

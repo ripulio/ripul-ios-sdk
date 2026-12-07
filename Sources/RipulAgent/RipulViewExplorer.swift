@@ -317,6 +317,8 @@ public enum RipulViewExplorer {
     @discardableResult
     public static func present(in window: UIWindow? = nil, recording: Bool = false, bridge: AgentBridge? = nil) -> Bool {
         guard !SecureInputProtection.isActive else { return false }
+        // Its picks read `.uiKitIdentifier` markers, which a lazy build makes only on demand.
+        UIKitIdentifierStamps.want()
         guard let requested = window ?? RipulChrome.appWindow(),
               let scene = requested.windowScene,
               let target = canInspect(requested) ? requested : RipulChrome.appWindow(in: scene)

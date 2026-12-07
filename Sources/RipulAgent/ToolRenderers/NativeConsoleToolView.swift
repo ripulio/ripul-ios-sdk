@@ -55,8 +55,8 @@ private struct NativeConsoleBrowser: View {
                     .foregroundStyle(.ripul(.textSecondary))
                     .accessibilityIdentifier("NativeTool.logs.matchCount")
                 Spacer()
-                Menu { MenuIcons {
-                    Picker("Order", selection: $newestFirst) {
+                RipulMenu { MenuIcons {
+                    RipulPicker("Order", selection: $newestFirst) {
                         Text("Newest first").tag(true)
                         Text("Oldest first").tag(false)
                     }

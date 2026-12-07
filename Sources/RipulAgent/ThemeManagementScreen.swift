@@ -425,7 +425,7 @@ public struct RipulThemeManagementScreen: View {
         .navigationBarTitleDisplayMode(.inline)
         .toolbar {
             ToolbarItem(placement: .topBarLeading) {
-                Menu { MenuIcons {
+                RipulMenu { MenuIcons {
                     Button("Reload server version", role: .destructive) { confirmReload = true }
                         .disabled(model.themeID == nil || model.busy)
                 }} label: { Image(systemName: "ellipsis.circle") }
@@ -435,10 +435,10 @@ public struct RipulThemeManagementScreen: View {
         .onReceive(NotificationCenter.default.publisher(for: .ripulThemeDidChange)) { _ in model.captureChanges() }
         .ripulSheet(isPresented: $showSource) { sourceEditor }
         .ripulSheet(isPresented: $reviewPublish) { ThemePublishReviewScreen(model: model) }
-        .confirmationDialog("Replace this draft with the server version?", isPresented: $confirmReload, titleVisibility: .visible) {
+        .ripulConfirmationDialog("Replace this draft with the server version?", isPresented: $confirmReload, titleVisibility: .visible) {
             Button("Reload and replace draft", role: .destructive) { Task { await model.reloadServer() } }
         }
-        .confirmationDialog("Restore this version?", isPresented: Binding(
+        .ripulConfirmationDialog("Restore this version?", isPresented: Binding(
             get: { pendingRestore != nil }, set: { if !$0 { pendingRestore = nil } }
         ), titleVisibility: .visible, presenting: pendingRestore) { version in
             Button("Restore to draft", role: .destructive) { Task { await model.restore(version) } }

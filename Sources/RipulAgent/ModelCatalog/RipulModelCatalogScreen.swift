@@ -156,7 +156,7 @@ public struct RipulModelCatalogScreen: View {
         .navigationBarTitleDisplayMode(.inline)
         .toolbar {
             ToolbarItem(placement: .topBarLeading) {
-                Menu { MenuIcons {
+                RipulMenu { MenuIcons {
                     Button {
                         Task { await model.load() }
                     } label: {
@@ -207,7 +207,7 @@ public struct RipulModelCatalogScreen: View {
                 Task { await model.load() }
             }
         }
-        .confirmationDialog(
+        .ripulConfirmationDialog(
             "Delete \(deleting?.name ?? "model")?",
             isPresented: Binding(
                 get: { deleting != nil },
@@ -225,7 +225,7 @@ public struct RipulModelCatalogScreen: View {
         } message: {
             Text("Removes the catalog entry for every client. A system built-in can't be deleted — disable it instead.")
         }
-        .alert(
+        .ripulAlert(
             "Couldn't update the catalog",
             isPresented: Binding(
                 get: { model.errorMessage != nil && !model.models.isEmpty },
@@ -255,7 +255,7 @@ public struct RipulModelCatalogScreen: View {
 
     private func defaultRow(_ label: String, slot: String, current: String) -> some View {
         let candidates = model.models.filter(\.enabled).sorted { $0.name < $1.name }
-        return Picker(label, selection: Binding(
+        return RipulPicker(label, selection: Binding(
             get: { current },
             set: { picked in
                 guard picked != current else { return }

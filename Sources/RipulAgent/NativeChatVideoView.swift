@@ -39,6 +39,7 @@ final class NativeChatVideoPlayback: ObservableObject {
 struct NativeChatVideoView: View {
     let attachment: NativeChatVideoAttachment
     @StateObject private var playback = NativeChatVideoPlayback()
+    @Environment(\.nativeChatRowPresence) private var presence
 
     private var aspect: CGFloat {
         guard let w = attachment.width, let h = attachment.height, w > 0, h > 0 else { return 1.6 }
@@ -79,8 +80,11 @@ struct NativeChatVideoView: View {
         }
         .aspectRatio(aspect, contentMode: .fit)
         .frame(maxWidth: min(640, 480 * aspect))
+        // scroll-ok: single video player frame
         .clipShape(RoundedRectangle(cornerRadius: 8))
         .onDisappear { playback.stop() }
+        // Its row hidden far from the screen, where `onDisappear` does not run.
+        .onChange(of: presence?.isShown ?? true) { _, shown in if !shown { playback.stop() } }
         .onChange(of: attachment.url) { _ in playback.stop() }
     }
 }
@@ -100,8 +104,7 @@ struct NativeChatChoiceImage: View {
         }
         .frame(maxWidth: 260)
         .frame(height: 140)
-        .background(Color.ripul(.text).opacity(0.04))
-        .clipShape(RoundedRectangle(cornerRadius: 6))
+        .background(Color.ripul(.text).opacity(0.04), in: RoundedRectangle(cornerRadius: 6))
         .accessibilityIdentifier("NativeChat.askUser.picture")
     }
 }

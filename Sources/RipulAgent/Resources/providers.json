@@ -82,7 +82,10 @@
       "modelPrefixes": [
         "antigravity-cli"
       ],
-      "defaultModelId": "antigravity-cli-raw-default"
+      "defaultModelId": "antigravity-cli-raw-default",
+      "composerActions": [
+        "steer"
+      ]
     },
     {
       "id": "shell",

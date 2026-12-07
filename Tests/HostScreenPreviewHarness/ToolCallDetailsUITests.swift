@@ -1069,6 +1069,104 @@ final class ToolCallDetailsUITests: XCTestCase {
         XCTAssertTrue(picture.waitForNonExistence(timeout: 5))
     }
 
+    func testNativeChatImageViewerSwipesBetweenBubbleImages() {
+        continueAfterFailure = false
+        let app = XCUIApplication()
+        app.launchArguments = ["--native-chat-ui-tests", "--scene=5"]
+        app.launch()
+
+        // Tapping the middle thumbnail of a 3-image user bubble opens directly on
+        // that image ("2 of 3"), fitted at its own shape.
+        let secondThumb = app.buttons["Second card"]
+        XCTAssertTrue(secondThumb.waitForExistence(timeout: 5))
+        secondThumb.tap()
+
+        let viewer = app.scrollViews["NativeChat.imageViewer"]
+        let picture = viewer.images["NativeChat.imageViewer.image"]
+        let counter = app.staticTexts["NativeChat.imageViewer.counter"]
+        XCTAssertTrue(picture.waitForExistence(timeout: 5))
+        XCTAssertEqual(picture.label, "Second card")
+        XCTAssertEqual(counter.label, "2 of 3")
+        assertFitted(picture, in: viewer, aspect: 1.6)
+        attachScreenshot(app, "Image gallery: opened on 2 of 3")
+
+        // Swipe left advances to the third image (square 1:1).
+        viewer.swipeLeft()
+        XCTAssertTrue(app.staticTexts["3 of 3"].waitForExistence(timeout: 5))
+        XCTAssertEqual(picture.label, "Third card")
+        assertFitted(picture, in: viewer, aspect: 1.0)
+        attachScreenshot(app, "Image gallery: swiped left to 3 of 3")
+
+        // Swiping left past the last image stays on 3 of 3.
+        viewer.swipeLeft()
+        _ = settledFrame(of: picture)
+        XCTAssertEqual(counter.label, "3 of 3")
+        XCTAssertEqual(picture.label, "Third card")
+
+        // Swiping right twice cycles back through 2 of 3 to 1 of 3 (portrait 0.5).
+        viewer.swipeRight()
+        XCTAssertTrue(app.staticTexts["2 of 3"].waitForExistence(timeout: 5))
+        XCTAssertEqual(picture.label, "Second card")
+        viewer.swipeRight()
+        XCTAssertTrue(app.staticTexts["1 of 3"].waitForExistence(timeout: 5))
+        XCTAssertEqual(picture.label, "First card")
+        assertFitted(picture, in: viewer, aspect: 0.5)
+        attachScreenshot(app, "Image gallery: swiped right to 1 of 3")
+
+        // Swiping right past the first image stays on 1 of 3.
+        viewer.swipeRight()
+        _ = settledFrame(of: picture)
+        XCTAssertEqual(counter.label, "1 of 3")
+        XCTAssertEqual(picture.label, "First card")
+
+        // Advance back to the wide second card, zoom in, and verify that swiping
+        // left pans the zoomed picture rather than flipping to the third card.
+        viewer.swipeLeft()
+        XCTAssertTrue(app.staticTexts["2 of 3"].waitForExistence(timeout: 5))
+        XCTAssertEqual(picture.label, "Second card")
+        assertFitted(picture, in: viewer, aspect: 1.6)
+
+        viewer.pinch(withScale: 3, velocity: 4)
+        let zoomed = settledFrame(of: picture)
+        XCTAssertGreaterThan(zoomed.width, viewer.frame.width * 1.8)
+
+        viewer.swipeLeft()
+        let panned = settledFrame(of: picture)
+        XCTAssertEqual(counter.label, "2 of 3", "Horizontal pan while zoomed must not switch images")
+        XCTAssertEqual(picture.label, "Second card")
+        XCTAssertLessThan(panned.minX, zoomed.minX - 40)
+
+        // While zoomed in a gallery, swiping down still keeps the sheet open.
+        viewer.swipeDown(velocity: .fast)
+        _ = settledFrame(of: picture)
+        XCTAssertTrue(picture.exists)
+        XCTAssertEqual(picture.label, "Second card")
+
+        // Double-tap resets to fit, restoring both swipe-to-page and swipe-down-to-close.
+        viewer.doubleTap()
+        assertFitted(picture, in: viewer, aspect: 1.6)
+        viewer.swipeLeft()
+        XCTAssertTrue(app.staticTexts["3 of 3"].waitForExistence(timeout: 5))
+        XCTAssertEqual(picture.label, "Third card")
+
+        viewer.swipeDown(velocity: .fast)
+        XCTAssertTrue(picture.waitForNonExistence(timeout: 5))
+
+        // Assistant multi-image bubbles also swipe between their images.
+        let replyOne = app.buttons["Reply photo 1"]
+        XCTAssertTrue(replyOne.waitForExistence(timeout: 5))
+        replyOne.tap()
+        XCTAssertTrue(picture.waitForExistence(timeout: 5))
+        XCTAssertEqual(picture.label, "Reply photo 1")
+        XCTAssertEqual(counter.label, "1 of 2")
+        viewer.swipeLeft()
+        XCTAssertTrue(app.staticTexts["2 of 2"].waitForExistence(timeout: 5))
+        XCTAssertEqual(picture.label, "Reply photo 2")
+        assertFitted(picture, in: viewer, aspect: 0.5)
+        app.buttons["NativeChat.imageViewer.done"].tap()
+        XCTAssertTrue(picture.waitForNonExistence(timeout: 5))
+    }
+
     func testNativeChatFirstMessageStartsBelowTheBar() {
         continueAfterFailure = false
         let app = XCUIApplication()
@@ -1302,13 +1400,25 @@ final class ToolCallDetailsUITests: XCTestCase {
         scrollHitchRounds([("rows in content views", ["-perfOff", "rowController"]), ("rows in hosting controllers", [])])
     }
 
-    private func scrollHitchRounds(_ variants: [(String, [String])]) {
+    /// The same flings with far rows taken out of the window, as before 12 November
+    /// 2026 (`hiddenFarRows` off), and hidden in it: what a far row's return costs, split
+    /// by `[LISTPERF]`'s attach counts (going into the window, then its layout). On the
+    /// first run, a simulator's iPhone 12: 1.5-2 ms a return out of the window (half of it
+    /// SwiftUI laying the row out again, forced or not), 0.1 ms hidden in it.
+    func testNativeChatScrollHitchesFarRowReturn() {
+        scrollHitchRounds([("far rows out of the window", ["-ripul.nativeChatPerf.hiddenFarRows", "NO"]),
+                           ("far rows hidden in the window", ["-ripul.nativeChatPerf.hiddenFarRows", "YES"])], rounds: 3)
+    }
+
+    private func scrollHitchRounds(_ variants: [(String, [String])], rounds: Int = 2) {
         continueAfterFailure = true
-        for round in 1...2 {
+        for round in 1...rounds {
             for (name, arguments) in variants {
                 let state = scrollHitches(arguments: arguments)
+                let attach = ["attaches", "attachMs", "maxAttachMs", "insertMs", "moveMs", "attachLayoutMs", "detaches", "detachMs", "maxDetachMs"]
+                    .map { "\($0)=\(state[$0] ?? "-")" }.joined(separator: " ")
                 print("[SCROLLHITCH] round \(round) \(name): hitches=\(state["hitches"] ?? "-") lostMs=\(state["hitchLostMs"] ?? "-") "
-                      + "worstMs=\(state["hitchWorstMs"] ?? "-") frames=\(state["hitchFrames"] ?? "-")")
+                      + "worstMs=\(state["hitchWorstMs"] ?? "-") frames=\(state["hitchFrames"] ?? "-") \(attach)")
                 XCTAssertGreaterThan(Int(state["hitchFrames"] ?? "") ?? 0, 100, "\(name): no frames recorded: \(state)")
             }
         }

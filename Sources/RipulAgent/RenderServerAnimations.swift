@@ -67,26 +67,79 @@ struct RenderServerShimmerBand: View {
 /// 2026-09-26) that was 24-26% CPU against 13-14% with it off, 67% of
 /// main-thread samples in RenderBox. So the symbol is drawn once and pulsed by
 /// Core Animation; do not animate it with a symbol effect.
-struct RenderServerPulsingSymbol: View {
-    var systemName: String
-    var color: Color
+public struct RenderServerPulsingSymbol: View {
+    public var systemName: String
+    public var color: Color
     /// False where the symbol cannot be seen: it is then drawn still.
-    var animates = true
+    public var animates = true
     /// Draws the symbol so that what it draws meets the box's trailing edge,
-    /// instead of sitting in its middle, for a column whose items end on one
-    /// edge (the session list's time, spinner and icons). Symbols differ in
+    /// instead of sitting in its middle, for a column lined up by what is
+    /// drawn (the session list's time, spinner and icons). Symbols differ in
     /// width and carry blank space inside their images (`SymbolInk`), so a
     /// centred one stopped short of the time above it: by 2 points for a Mac,
     /// 5 for a phone.
-    var hugsTrailingEdge = false
+    public var hugsTrailingEdge = false
+    public var pointSize: CGFloat = 12
+    public var canvasWidth: CGFloat = 18
+    public var canvasHeight: CGFloat = 16
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.layoutDirection) private var layoutDirection
 
-    var body: some View {
+    public init(
+        systemName: String,
+        color: Color,
+        animates: Bool = true,
+        hugsTrailingEdge: Bool = false,
+        pointSize: CGFloat = 12,
+        canvasWidth: CGFloat = 18,
+        canvasHeight: CGFloat = 16
+    ) {
+        self.systemName = systemName
+        self.color = color
+        self.animates = animates
+        self.hugsTrailingEdge = hugsTrailingEdge
+        self.pointSize = pointSize
+        self.canvasWidth = canvasWidth
+        self.canvasHeight = canvasHeight
+    }
+
+    public var body: some View {
         PulsingSymbolRepresentable(systemName: systemName, color: color, animates: animates && !reduceMotion,
-                                   placement: !hugsTrailingEdge ? .centre : layoutDirection == .rightToLeft ? .left : .right)
-            .frame(width: 18, height: 16)
+                                   placement: !hugsTrailingEdge ? .centre : layoutDirection == .rightToLeft ? .left : .right,
+                                   pointSize: pointSize)
+            .frame(width: canvasWidth, height: canvasHeight)
             .allowsHitTesting(false)
+    }
+
+    /// The width of what the symbol draws inside its canvas, in points: scaled
+    /// as `symbolRect` scales it.
+    @MainActor
+    static func inkWidth(
+        _ systemName: String,
+        pointSize: CGFloat = 12,
+        canvasWidth: CGFloat = 18,
+        canvasHeight: CGFloat = 16
+    ) -> CGFloat {
+        // The image `rasterisedSymbol` draws, scaled as `symbolRect` scales it.
+        let image = SymbolInk.measure(systemName, pointSize: pointSize, weight: .medium)
+        guard image.width > 0, image.height > 0 else { return 0 }
+        let fit = min(1, canvasWidth / image.width, canvasHeight / image.height)
+        return image.inkWidth * fit
+    }
+
+    /// With `hugsTrailingEdge`, the blank between the box's leading edge and
+    /// what the symbol draws, in points: the session list takes it off the
+    /// box when the symbol is first in the icons under a row's time.
+    @MainActor
+    static func leadingBlankHuggingTrailingEdge(
+        _ systemName: String,
+        pointSize: CGFloat = 12,
+        canvasWidth: CGFloat = 18,
+        canvasHeight: CGFloat = 16
+    ) -> CGFloat {
+        let drawn = inkWidth(systemName, pointSize: pointSize, canvasWidth: canvasWidth, canvasHeight: canvasHeight)
+        guard drawn > 0 else { return 0 }
+        return max(0, canvasWidth - drawn)
     }
 }
 
@@ -99,17 +152,22 @@ struct RenderServerPulsingSymbol: View {
 /// thinking row's spinner, off the screen, cost 5-7% of a core with the app
 /// idle (simulator, 26 October 2026). This one steps eight times a second (no
 /// more than the loop limit), and only while it can be seen (`canBeDrawn`).
-struct RenderServerSpinner: View {
-    var color: Color = .ripul(.textSecondary)
-    var size: CGFloat = 14
+public struct RenderServerSpinner: View {
+    public var color: Color = .ripul(.textSecondary)
+    public var size: CGFloat = 14
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     // Settings > Debug > Native Chat Performance > Paced spinners: off draws
     // the system spinner these replaced, to compare. Read here so a change
     // redraws the spinners already on screen.
-    @AppStorage(NativeChatPerformance.allKey) private var allNew = true
-    @AppStorage(NativeChatPerformance.key(.pacedSpinners)) private var paced = true
+    @StoredDefault(NativeChatPerformance.allKey) private var allNew = true
+    @StoredDefault(NativeChatPerformance.key(.pacedSpinners)) private var paced = true
 
-    var body: some View {
+    public init(color: Color = .ripul(.textSecondary), size: CGFloat = 14) {
+        self.color = color
+        self.size = size
+    }
+
+    public var body: some View {
         if allNew && paced {
             SpinnerRepresentable(color: color, animates: !reduceMotion)
                 .frame(width: size, height: size)
@@ -168,7 +226,9 @@ private let turnLoopFramesPerSecond: Float = 30
 
 /// The session list's running indicator shares the smooth 30 fps rate and
 /// only runs while the list can be seen.
-private let listIndicatorFramesPerSecond: Float = 30
+private var listIndicatorFramesPerSecond: Float {
+    NativeChatPerformance.isEnabled(.listPulseHalfRate) ? 15 : 30
+}
 
 /// The shimmer on waiting text: a smooth sweep, then a rest, for as long as it waits.
 private let shimmerFramesPerSecond: Float = 30
@@ -209,6 +269,19 @@ private func paced(_ animation: CABasicAnimation, shipped: Float = turnLoopFrame
         animation.preferredFrameRateRange = CAFrameRateRange(minimum: max(1, limit / 2), maximum: limit, preferred: limit)
     }
     return animation
+}
+
+/// The frames a stepping loop (the spinner, the waiting glyph) asks for. Its own step rate,
+/// or with `NativeChatPerformance.sharedLoopFrames` the composer glow's rate, so a running
+/// chat's loops land on the same frames: each still steps at its own rate on the glow's
+/// frames, and the render server draws about 12 frames a second instead of about 29 (the
+/// spinner's 8, the glow's 12 and the glyph's 7 fell on different frames; 15 Pro Max, 16
+/// November 2026).
+private func steppingLoopRate(ownRate: Float) -> Float {
+    let limit = PerfSwitch.loopFramesPerSecond ?? turnLoopFramesPerSecond
+    guard NativeChatPerformance.isEnabled(.sharedLoopFrames) else { return min(ownRate, limit) }
+    let capped = !PerfSwitch.isOff("slowLoops") && NativeChatPerformance.isEnabled(.slowLoops)
+    return capped ? min(limit, glowFramesPerSecond) : limit
 }
 
 // MARK: - Layer views
@@ -253,8 +326,7 @@ private final class SpinnerLayerView: PlatformLayerView {
         #endif
         CATransaction.commit()
 
-        let limit = PerfSwitch.loopFramesPerSecond ?? turnLoopFramesPerSecond
-        let rate = min(spinnerStepsPerSecond, limit)
+        let rate = steppingLoopRate(ownRate: spinnerStepsPerSecond)
         guard animates, canBeDrawn, !PerfSwitch.loopsAreOff, !PerfSwitch.isOff("spinner") else {
             spokes.removeAnimation(forKey: "spin")
             runningRate = nil
@@ -279,35 +351,95 @@ private final class SpinnerLayerView: PlatformLayerView {
 }
 
 private final class PulsingSymbolLayerView: PlatformLayerView {
-    /// Filled with the colour and masked to the symbol, so the glyph tints like
-    /// a template image without a raster per colour.
+    /// Drawn directly as a pre-tinted raster image so the layer needs no
+    /// `CALayer.mask` offscreen pass in the render server on every frame.
     let tint = CALayer()
-    let glyph = CALayer()
     var systemName = ""
     var animates = true
     var placement = SymbolPlacement.centre
-    private var drawn: (name: String, size: CGSize, placement: SymbolPlacement)?
+    var pointSize: CGFloat = 12
+    #if os(iOS)
+    var symbolColor: UIColor = .ripul(.text)
+    #else
+    var symbolColor: NSColor = .ripul(.text)
+    #endif
+    private struct DrawnKey: Equatable {
+        let name: String
+        let width: CGFloat
+        let height: CGFloat
+        let placement: SymbolPlacement
+        let pointSize: CGFloat
+        let r: CGFloat
+        let g: CGFloat
+        let b: CGFloat
+        let a: CGFloat
+        let scale: CGFloat
+    }
+    private var drawn: DrawnKey?
+    private var runningRate: Float?
 
     override func setUpLayer() {
-        tint.mask = glyph
+        tint.contentsGravity = .center
         hostLayer.addSublayer(tint)
+        #if os(iOS)
+        if #available(iOS 17.0, *) {
+            registerForTraitChanges([UITraitUserInterfaceStyle.self]) { (view: PulsingSymbolLayerView, _) in
+                view.setNeedsLayout()
+            }
+        }
+        #endif
     }
+
+    #if !os(iOS)
+    override func viewDidChangeEffectiveAppearance() {
+        super.viewDidChangeEffectiveAppearance()
+        needsLayout = true
+    }
+    #endif
 
     override func layoutLayer() {
         let bounds = hostLayer.bounds
         guard bounds.width > 0, bounds.height > 0 else { return }
+        #if os(iOS)
+        let resolved = symbolColor.resolvedColor(with: traitCollection)
+        let scale = window?.screen.scale ?? traitCollection.displayScale
+        var r: CGFloat = 0, g: CGFloat = 0, b: CGFloat = 0, a: CGFloat = 0
+        resolved.getRed(&r, green: &g, blue: &b, alpha: &a)
+        #else
+        var resolved = symbolColor
+        effectiveAppearance.performAsCurrentDrawingAppearance {
+            resolved = symbolColor.usingColorSpace(.sRGB) ?? symbolColor
+        }
+        let scale = window?.backingScaleFactor ?? NSScreen.main?.backingScaleFactor ?? 2
+        var r: CGFloat = 0, g: CGFloat = 0, b: CGFloat = 0, a: CGFloat = 0
+        if let srgb = resolved.usingColorSpace(.sRGB) {
+            srgb.getRed(&r, green: &g, blue: &b, alpha: &a)
+        }
+        #endif
+        let key = DrawnKey(name: systemName, width: bounds.width, height: bounds.height,
+                           placement: placement, pointSize: pointSize,
+                           r: r, g: g, b: b, a: a, scale: scale)
+
         CATransaction.begin()
         CATransaction.setDisableActions(true)
         tint.frame = bounds
-        glyph.frame = tint.bounds
-        if drawn?.name != systemName || drawn?.size != bounds.size || drawn?.placement != placement {
-            glyph.contents = rasterisedSymbol(systemName, pointSize: 12, canvas: bounds.size, placement: placement)
-            drawn = (systemName, bounds.size, placement)
+        tint.contentsScale = scale
+        if drawn != key {
+            tint.contents = rasterisedSymbol(systemName, pointSize: pointSize, canvas: bounds.size,
+                                             placement: placement, color: resolved, scale: scale)
+            drawn = key
         }
         tint.opacity = animates ? 0.35 : 1
         CATransaction.commit()
+
+        let rate = PerfSwitch.loopFramesPerSecond ?? listIndicatorFramesPerSecond
+        guard animates, canBeDrawn, !PerfSwitch.loopsAreOff, !PerfSwitch.isOff("listPulse") else {
+            tint.removeAnimation(forKey: "pulse")
+            runningRate = nil
+            return
+        }
+        if runningRate == rate, tint.animation(forKey: "pulse") != nil { return }
         tint.removeAnimation(forKey: "pulse")
-        guard animates, canBeDrawn, !PerfSwitch.loopsAreOff, !PerfSwitch.isOff("listPulse") else { return }
         let pulse = CABasicAnimation(keyPath: "opacity")
         pulse.fromValue = 0.35
         pulse.toValue = 1
@@ -319,6 +451,7 @@ private final class PulsingSymbolLayerView: PlatformLayerView {
         // Survives the view leaving and re-entering a window.
         pulse.isRemovedOnCompletion = false
         tint.add(paced(pulse, shipped: listIndicatorFramesPerSecond), forKey: "pulse")
+        runningRate = rate
     }
 }
 
@@ -353,6 +486,17 @@ private final class PulseStrokeLayerView: PlatformLayerView {
         hostLayer.addSublayer(shape)
     }
 
+    /// What the running pulse was started with. A new size needs only a new path:
+    /// started again in every layout, the pulse put a new animation on the render
+    /// server in each frame the composer moved, all through the bars' fold
+    /// (13 November 2026). A changed setting, rate or visibility starts it again.
+    private struct Pulse: Equatable {
+        let low: Float, high: Float, duration: CFTimeInterval, runs: Bool
+        /// The loop limit `paced` gives it, so a new Working Animations rate restarts it.
+        let rate: Float?, capped: Bool
+    }
+    private var started: Pulse?
+
     override func layoutLayer() {
         let inset = lineWidth / 2
         let rect = hostLayer.bounds.insetBy(dx: inset, dy: inset)
@@ -363,6 +507,12 @@ private final class PulseStrokeLayerView: PlatformLayerView {
         shape.path = CGPath(roundedRect: rect, cornerWidth: max(0, cornerRadius - inset),
                             cornerHeight: max(0, cornerRadius - inset), transform: nil)
         CATransaction.commit()
+        let wanted = Pulse(low: low, high: high, duration: duration,
+                           runs: animates && canBeDrawn && !PerfSwitch.loopsAreOff,
+                           rate: PerfSwitch.loopFramesPerSecond,
+                           capped: !PerfSwitch.isOff("slowLoops") && NativeChatPerformance.isEnabled(.slowLoops))
+        guard wanted != started || (wanted.runs && shape.animation(forKey: "pulse") == nil) else { return }
+        started = wanted
         restart()
     }
 
@@ -528,12 +678,15 @@ private struct PulseStrokeRepresentable: UIViewRepresentable {
 }
 
 private struct PulsingSymbolRepresentable: UIViewRepresentable {
-    var systemName: String, color: Color, animates: Bool, placement: SymbolPlacement
+    var systemName: String, color: Color, animates: Bool, placement: SymbolPlacement, pointSize: CGFloat
     func makeUIView(context: Context) -> PulsingSymbolLayerView { PulsingSymbolLayerView(frame: .zero) }
     func updateUIView(_ view: PulsingSymbolLayerView, context: Context) {
-        view.tint.backgroundColor = UIColor(color).cgColor
-        if view.systemName != systemName || view.animates != animates || view.placement != placement {
-            view.systemName = systemName; view.animates = animates; view.placement = placement; view.setNeedsLayout()
+        let nextColor = UIColor(color)
+        if view.systemName != systemName || view.animates != animates || view.placement != placement
+            || view.pointSize != pointSize || !view.symbolColor.isEqual(nextColor) {
+            view.symbolColor = nextColor
+            view.systemName = systemName; view.animates = animates; view.placement = placement; view.pointSize = pointSize
+            view.setNeedsLayout()
         }
     }
 }
@@ -579,8 +732,7 @@ private final class GlyphCycleLayerView: PlatformLayerView {
         glyph.contentsScale = scale
         glyph.contents = frames.first
         CATransaction.commit()
-        let stepRate = Float(1 / step)
-        let rate = min(stepRate, PerfSwitch.loopFramesPerSecond ?? turnLoopFramesPerSecond)
+        let rate = steppingLoopRate(ownRate: Float(1 / step))
         guard animates, frames.count > 1, canBeDrawn, !PerfSwitch.loopsAreOff, !PerfSwitch.isOff("shimmer") else {
             glyph.removeAnimation(forKey: "cycle")
             runningRate = nil
@@ -654,14 +806,17 @@ private struct SpinnerRepresentable: UIViewRepresentable {
     }
 }
 
-/// The symbol drawn into a `canvas`-sized image at screen scale, for use as a
-/// mask: only its alpha matters.
-private func rasterisedSymbol(_ name: String, pointSize: CGFloat, canvas: CGSize, placement: SymbolPlacement) -> CGImage? {
+/// The symbol drawn pre-tinted into a `canvas`-sized image at screen scale so no
+/// `CALayer.mask` offscreen pass is needed.
+private func rasterisedSymbol(_ name: String, pointSize: CGFloat, canvas: CGSize,
+                              placement: SymbolPlacement, color: UIColor, scale: CGFloat) -> CGImage? {
     let configuration = UIImage.SymbolConfiguration(pointSize: pointSize, weight: .medium)
     guard let symbol = UIImage(systemName: name, withConfiguration: configuration) else { return nil }
     let rect = symbolRect(symbol, in: canvas, placement: placement)
-    return UIGraphicsImageRenderer(size: canvas).image { _ in
-        symbol.withTintColor(.black, renderingMode: .alwaysOriginal).draw(in: rect)  // theme-exempt: a mask, only its alpha is used
+    let format = UIGraphicsImageRendererFormat()
+    format.scale = scale
+    return UIGraphicsImageRenderer(size: canvas, format: format).image { _ in
+        symbol.withTintColor(color, renderingMode: .alwaysOriginal).draw(in: rect)
     }.cgImage
 }
 
@@ -710,12 +865,15 @@ private struct PulseStrokeRepresentable: NSViewRepresentable {
 }
 
 private struct PulsingSymbolRepresentable: NSViewRepresentable {
-    var systemName: String, color: Color, animates: Bool, placement: SymbolPlacement
+    var systemName: String, color: Color, animates: Bool, placement: SymbolPlacement, pointSize: CGFloat
     func makeNSView(context: Context) -> PulsingSymbolLayerView { PulsingSymbolLayerView(frame: .zero) }
     func updateNSView(_ view: PulsingSymbolLayerView, context: Context) {
-        view.tint.backgroundColor = NSColor(color).cgColor
-        if view.systemName != systemName || view.animates != animates || view.placement != placement {
-            view.systemName = systemName; view.animates = animates; view.placement = placement; view.needsLayout = true
+        let nextColor = NSColor(color)
+        if view.systemName != systemName || view.animates != animates || view.placement != placement
+            || view.pointSize != pointSize || !view.symbolColor.isEqual(nextColor) {
+            view.symbolColor = nextColor
+            view.systemName = systemName; view.animates = animates; view.placement = placement; view.pointSize = pointSize
+            view.needsLayout = true
         }
     }
 }
@@ -729,21 +887,28 @@ private struct SpinnerRepresentable: NSViewRepresentable {
     }
 }
 
-/// The symbol drawn into a `canvas`-sized image at screen scale, for use as a
-/// mask: only its alpha matters.
-private func rasterisedSymbol(_ name: String, pointSize: CGFloat, canvas: CGSize, placement: SymbolPlacement) -> CGImage? {
+/// The symbol drawn pre-tinted into a `canvas`-sized image at backing scale so no
+/// `CALayer.mask` offscreen pass is needed.
+private func rasterisedSymbol(_ name: String, pointSize: CGFloat, canvas: CGSize,
+                              placement: SymbolPlacement, color: NSColor, scale: CGFloat) -> CGImage? {
     let configuration = NSImage.SymbolConfiguration(pointSize: pointSize, weight: .medium)
     guard let symbol = NSImage(systemSymbolName: name, accessibilityDescription: nil)?
         .withSymbolConfiguration(configuration) else { return nil }
-    let scale = NSScreen.main?.backingScaleFactor ?? 2
-    guard let bitmap = CGContext(data: nil, width: Int((canvas.width * scale).rounded(.up)),
-                                 height: Int((canvas.height * scale).rounded(.up)), bitsPerComponent: 8,
+    guard let bitmap = CGContext(data: nil, width: max(1, Int((canvas.width * scale).rounded(.up))),
+                                 height: max(1, Int((canvas.height * scale).rounded(.up))), bitsPerComponent: 8,
                                  bytesPerRow: 0, space: CGColorSpaceCreateDeviceRGB(),
                                  bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue) else { return nil }
     bitmap.scaleBy(x: scale, y: scale)
+    let rect = symbolRect(symbol, in: canvas, placement: placement)
     NSGraphicsContext.saveGraphicsState()
     NSGraphicsContext.current = NSGraphicsContext(cgContext: bitmap, flipped: false)
-    symbol.draw(in: symbolRect(symbol, in: canvas, placement: placement))
+    let tinted = NSImage(size: symbol.size, flipped: false) { bounds in
+        symbol.draw(in: bounds)
+        color.set()
+        bounds.fill(using: .sourceIn)
+        return true
+    }
+    tinted.draw(in: rect)
     NSGraphicsContext.restoreGraphicsState()
     return bitmap.makeImage()
 }
@@ -755,6 +920,68 @@ private struct ShimmerBandRepresentable: NSViewRepresentable {
         let colour = NSColor(highlight)
         view.gradient.colors = [colour.withAlphaComponent(0).cgColor, colour.cgColor, colour.withAlphaComponent(0).cgColor]
         if view.duration != duration { view.duration = duration; view.needsLayout = true }
+    }
+}
+#endif
+
+#if os(iOS) && DEBUG
+/// `ripul://perf?touchCensus=1`: where the window's running pulses and the system's flex pan
+/// recognisers live, as `[TOUCHCENSUS]` lines. On the 17 Pro Max (18 November 2026) a session
+/// row's pulse kept a still Settings at 30 renders a second with the Agents screen not drawn,
+/// and each touch's second whole-window hit test came from a `_UIFlexInteractionPanGestureRecognizer`'s
+/// `_shouldBegin`; this names their screens. Debug builds only.
+public enum TouchCensus {
+    @MainActor public static func log() {
+        guard !DebugProbes.off else { return }
+        let windows = UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.flatMap(\.windows)
+        var pulses = 0, flex = 0
+        var recognisers: [String: Int] = [:]
+        func controllers(_ view: UIView) -> String {
+            var names: [String] = []
+            var responder: UIResponder? = view
+            while let next = responder, names.count < 4 {
+                if let controller = next as? UIViewController {
+                    names.append(String(String(describing: type(of: controller)).prefix(70)))
+                }
+                responder = next.next
+            }
+            return names.joined(separator: " < ")
+        }
+        func chain(_ view: UIView) -> String {
+            var parts: [String] = []
+            var current: UIView? = view
+            var depth = 0
+            while let each = current, depth < 60 {
+                let kind = String(describing: type(of: each))
+                if let id = each.accessibilityIdentifier, !id.isEmpty { parts.append("#\(id.prefix(50))") }
+                else if kind.contains("Hosting") || kind.contains("Collection") || kind.contains("Scroll")
+                            || kind.contains("Transition") || kind.contains("Tab") { parts.append(String(kind.prefix(50))) }
+                if each.alpha < 0.01 || each.isHidden { parts.append("(hidden: \(each.isHidden) alpha \(each.alpha))") }
+                current = each.superview
+                depth += 1
+            }
+            return parts.prefix(12).joined(separator: " < ")
+        }
+        func visit(_ view: UIView, in window: UIWindow) {
+            for recogniser in view.gestureRecognizers ?? [] {
+                let name = String(describing: type(of: recogniser))
+                recognisers[name, default: 0] += 1
+                if name.contains("Flex") {
+                    flex += 1
+                    let frame = view.convert(view.bounds, to: window)
+                    PerfJournal.append("[TOUCHCENSUS] flex \(name) enabled=\(recogniser.isEnabled) on \(type(of: view)) frame=\(Int(frame.minX)),\(Int(frame.minY)) \(Int(frame.width))x\(Int(frame.height)) | \(chain(view)) | \(controllers(view))")
+                }
+            }
+            if let pulse = view as? PulsingSymbolLayerView, pulse.tint.animation(forKey: "pulse") != nil {
+                pulses += 1
+                let frame = view.convert(view.bounds, to: window)
+                PerfJournal.append("[TOUCHCENSUS] pulse \(pulse.systemName) at \(Int(frame.minX)),\(Int(frame.minY)) canBeDrawn=\(pulse.canBeDrawn) | \(chain(view)) | \(controllers(view))")
+            }
+            for sub in view.subviews { visit(sub, in: window) }
+        }
+        for window in windows { visit(window, in: window) }
+        let top = recognisers.sorted { $0.value > $1.value }.prefix(14).map { "\($0.key)×\($0.value)" }.joined(separator: ", ")
+        PerfJournal.append("[TOUCHCENSUS] windows=\(windows.count) runningPulses=\(pulses) flexRecognisers=\(flex) | \(top)")
     }
 }
 #endif

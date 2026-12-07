@@ -16,6 +16,8 @@ public struct ProviderDef: Codable {
 
     // Not in JSON, but useful downstream
     public let webIcon: String?
+    /// Pre-parsed SwiftUI colour so row bodies never re-scan hex strings.
+    public let resolvedColor: Color
 
     /// Whether this provider represents a CLI (has a providerKey).
     public var isCli: Bool { providerKey != nil }
@@ -41,7 +43,9 @@ public struct ProviderDef: Codable {
         label = try c.decode(String.self, forKey: .label)
         fullLabel = try c.decodeIfPresent(String.self, forKey: .fullLabel)
         keywords = try c.decode([String].self, forKey: .keywords)
-        color = try c.decode(String.self, forKey: .color)
+        let colorHex = try c.decode(String.self, forKey: .color)
+        color = colorHex
+        resolvedColor = Color(hex: colorHex)  // theme-exempt: a provider's colour is data
         sfSymbol = try c.decode(String.self, forKey: .sfSymbol)
         modelPrefixes = try c.decode([String].self, forKey: .modelPrefixes)
         defaultModelId = try c.decodeIfPresent(String.self, forKey: .defaultModelId)
@@ -83,6 +87,21 @@ public enum ProviderConstants {
 
     public static let providers: [ProviderDef] = data.providers
     public static let defaultLabel: String = data.defaultLabel
+    private static let defaultFallbackColor: Color = Color(hex: data.defaultColor)  // theme-exempt: a provider's colour is data
+    private static let byProviderKeyIndex: [String: ProviderDef] = {
+        var index: [String: ProviderDef] = [:]
+        for p in providers {
+            if let key = p.providerKey, index[key] == nil { index[key] = p }
+        }
+        return index
+    }()
+    private static let byLabelIndex: [String: ProviderDef] = {
+        var index: [String: ProviderDef] = [:]
+        for p in providers where index[p.label] == nil { index[p.label] = p }
+        return index
+    }()
+    private static let keywordProviders: [ProviderDef] = providers.filter { !$0.keywords.isEmpty }
+    private static let fallbackProvider: ProviderDef? = providers.first(where: { $0.keywords.isEmpty })
 
     // MARK: Well-known providers
 
@@ -122,7 +141,7 @@ public enum ProviderConstants {
 
     /// Look up a CLI provider by its providerKey (e.g. "claude-cli").
     public static func byProviderKey(_ key: String) -> ProviderDef? {
-        providers.first { $0.providerKey == key }
+        byProviderKeyIndex[key]
     }
 
     /// Infer CLI provider from a model ID string (e.g. "antigravity-cli-raw-default" → antigravity).
@@ -134,7 +153,7 @@ public enum ProviderConstants {
     /// Whether a providerKey or provider string refers to a CLI provider.
     public static func isCliProvider(_ key: String?) -> Bool {
         guard let key else { return false }
-        return providers.contains { $0.providerKey == key }
+        return byProviderKeyIndex[key] != nil
     }
 
     /// Default model ID for a CLI provider (e.g. "claude-cli" → "claude-cli-raw-sonnet").
@@ -156,31 +175,30 @@ public enum ProviderConstants {
         let label = providerLabel ?? ""
 
         // 1. Exact match on providerKey (e.g. "claude-cli")
-        if let match = providers.first(where: { $0.providerKey == raw }) {
+        if !raw.isEmpty, let match = byProviderKeyIndex[raw] {
             return match
         }
         // 2. Exact match on label (e.g. "Claude")
-        if let match = providers.first(where: { $0.label == label }) {
+        if !label.isEmpty, let match = byLabelIndex[label] {
             return match
         }
         // 3. Keyword match (case-insensitive)
-        let combined = (raw + " " + label).lowercased()
-        for p in providers where !p.keywords.isEmpty {
-            if p.keywords.contains(where: { combined.contains($0) }) {
-                return p
+        if !raw.isEmpty || !label.isEmpty {
+            let combined = (raw + " " + label).lowercased()
+            for p in keywordProviders {
+                if p.keywords.contains(where: { combined.contains($0) }) {
+                    return p
+                }
             }
         }
         // 4. Default provider (ripul — the one with no keywords)
-        return providers.first(where: { $0.keywords.isEmpty })
+        return fallbackProvider
     }
 
     // MARK: Convenience accessors
 
     public static func color(for provider: String?, providerLabel: String?) -> Color {
-        guard let def = resolve(provider: provider, providerLabel: providerLabel) else {
-            return Color(hex: data.defaultColor)  // theme-exempt: a provider's colour is data
-        }
-        return Color(hex: def.color)  // theme-exempt: a provider's colour is data
+        resolve(provider: provider, providerLabel: providerLabel)?.resolvedColor ?? defaultFallbackColor
     }
 
     public static func icon(for provider: String?, providerLabel: String?) -> String {
@@ -196,9 +214,28 @@ public enum ProviderConstants {
 
 public extension Color {
     init(hex: String) {
-        let cleaned = hex.trimmingCharacters(in: CharacterSet(charactersIn: "#"))
         var rgb: UInt64 = 0
-        Scanner(string: cleaned).scanHexInt64(&rgb)
+        var started = false
+        for byte in hex.utf8 {
+            if !started && (byte == 0x23 || byte == 0x20 || byte == 0x09 || byte == 0x0A || byte == 0x0D) {
+                continue
+            }
+            let digit: UInt64
+            switch byte {
+            case 0x30...0x39: digit = UInt64(byte - 0x30)
+            case 0x41...0x46: digit = UInt64(byte - 0x41 + 10)
+            case 0x61...0x66: digit = UInt64(byte - 0x61 + 10)
+            default:
+                self.init(
+                    red: Double((rgb >> 16) & 0xFF) / 255,
+                    green: Double((rgb >> 8) & 0xFF) / 255,
+                    blue: Double(rgb & 0xFF) / 255
+                )
+                return
+            }
+            started = true
+            rgb = (rgb << 4) | digit
+        }
         self.init(
             red: Double((rgb >> 16) & 0xFF) / 255,
             green: Double((rgb >> 8) & 0xFF) / 255,

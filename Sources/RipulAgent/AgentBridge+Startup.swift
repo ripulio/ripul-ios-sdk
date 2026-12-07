@@ -97,9 +97,46 @@ extension AgentBridge {
             ? "Startup reached the 2-minute foreground limit."
             : "No startup progress was detected for 30 seconds."
         loadErrorDetails = "\(reason) Stage: \(stage) Retry to try again; your cached downloads and sign-in are preserved."
-        handleConsoleLog("WARN: [STARTUP_LOAD] \(reason) stage=\(stage) progress=\(attachedWebView?.estimatedProgress ?? 0) auth=\(auth ?? "not-required")")
+        let timeoutLog = "[STARTUP_LOAD] \(reason) stage=\(stage) progress=\(attachedWebView?.estimatedProgress ?? 0) auth=\(auth ?? "not-required") url=\(attachedWebView?.url?.absoluteString ?? "nil") hasItem=\(attachedWebView?.backForwardList.currentItem != nil)"
+        handleConsoleLog("WARN: " + timeoutLog)
+        PerfJournal.append(timeoutLog)
         // Keep observing: late completion can still dismiss the error. Never
         // interrupt a potentially active download or clear its cache here.
+    }
+
+    /// A committed, non-blank URL currently held by `webView`, or nil when the
+    /// initial navigation failed provisionally, is still pending, or landed on
+    /// `about:blank`. WebKit silently ignores `reload()` and `reloadFromOrigin()`
+    /// whenever `backForwardList.currentItem == nil`.
+    func committedURL(of webView: WKWebView) -> URL? {
+        guard webView.backForwardList.currentItem != nil,
+              let url = webView.url,
+              url.scheme != "about" else {
+            return nil
+        }
+        return url
+    }
+
+    /// Return `url` with a fresh `_cb` query parameter so WebKit issues a real
+    /// HTML fetch while preserving cached content-hashed JS/CSS bundles.
+    static func cacheBustedURL(_ url: URL, timestampMs: Int64 = Int64(Date().timeIntervalSince1970 * 1000)) -> URL {
+        guard var components = URLComponents(url: url, resolvingAgainstBaseURL: true) else {
+            return url
+        }
+        var items = (components.queryItems ?? []).filter { $0.name != "_cb" }
+        items.append(URLQueryItem(name: "_cb", value: "\(timestampMs)"))
+        components.queryItems = items
+        return components.url ?? url
+    }
+
+    /// Bump the startup preparation generation when Retry is tapped before a
+    /// `WKWebView` has attached (e.g. during a stalled first-launch site-key
+    /// validation or failed standalone runtime start).
+    func retryStartupPreparation(reason: String) {
+        startupPreparationGeneration += 1
+        let msg = "[STARTUP] \(reason) with nil webView — retrying preparation (#\(startupPreparationGeneration))"
+        NSLog("[AgentBridge] %@", msg)
+        PerfJournal.append(msg)
     }
 
     func stopStartupResourceObservation() {
@@ -148,20 +185,48 @@ extension AgentBridge {
 
     /// Reload the web view, clearing any load error.
     public func reload() {
-        guard let webView = attachedWebView else {
-            NSLog("[AgentBridge] Cannot reload — webView is nil")
-            return
-        }
+        let wasConnected = isConnected
         beginStartupMonitoring()
         isConnected = false
         isThemeReady = false
         initialStatusSyncComplete = false
         composerActions.clear()
         composerGoals.clear()
+        roomComposer.clear()
         resetLifecycleState()
         jsErrorMessages = []
         jsErrorDebounce?.cancel()
-        webView.reload()
+
+        guard let webView = attachedWebView else {
+            retryStartupPreparation(reason: "reload")
+            return
+        }
+
+        let committed = committedURL(of: webView)
+        // WebKit's `reload()` and `reloadFromOrigin()` are silent no-ops when
+        // `backForwardList.currentItem == nil` — which happens whenever the
+        // initial provisional navigation failed (e.g. offline/DNS right after a
+        // device restart or install) OR is still hung. When startup hasn't
+        // connected yet (including a committed proxy 502/503 page or blank
+        // document), stop any stuck request and load a fresh cache-busted HTML
+        // request to `initialURL` (preserving cached hashed JS bundles).
+        if committed == nil || !wasConnected, let targetURL = (!wasConnected ? (initialURL ?? committed) : (committed ?? initialURL)) {
+            let freshURL = Self.cacheBustedURL(targetURL)
+            let msg = "[STARTUP] reload via fresh load (committed=\(committed != nil) wasConnected=\(wasConnected) loading=\(webView.isLoading))"
+            NSLog("[AgentBridge] %@", msg)
+            PerfJournal.append(msg)
+            webView.stopLoading()
+            webView.load(URLRequest(url: freshURL))
+            return
+        }
+
+        PerfJournal.append("[STARTUP] reload via webView.reload() (committed=\(committed != nil) wasConnected=\(wasConnected))")
+        if webView.reload() == nil, let fallbackURL = initialURL ?? committed {
+            let freshURL = Self.cacheBustedURL(fallbackURL)
+            PerfJournal.append("[STARTUP] webView.reload() returned nil — falling back to fresh load")
+            webView.stopLoading()
+            webView.load(URLRequest(url: freshURL))
+        }
     }
 
     /// Clear cached resources (JS, CSS, images) and reload the web view.
@@ -181,8 +246,9 @@ extension AgentBridge {
         ]
         let store = attachedWebView?.configuration.websiteDataStore ?? WKWebsiteDataStore.default()
         store.removeData(ofTypes: cacheTypes, modifiedSince: .distantPast) { [weak self] in
-            guard let self, let webView = self.attachedWebView else {
-                NSLog("[AgentBridge] Cannot reload — webView is nil")
+            guard let self else { return }
+            guard let webView = self.attachedWebView else {
+                self.retryStartupPreparation(reason: "clearCacheAndReload")
                 return
             }
             NSLog("[AgentBridge] Cache cleared, performing fresh load (not reloadFromOrigin)")
@@ -193,20 +259,15 @@ extension AgentBridge {
             // clear the HTTP cache. A unique URL forces a real network fetch.
             // Once the HTML loads fresh, it references new content-hashed JS
             // filenames, so the entire bundle chain is guaranteed fresh.
-            if let url = target ?? webView.url,
-               var components = URLComponents(url: url, resolvingAgainstBaseURL: true) {
-                var items = components.queryItems ?? []
-                items.removeAll { $0.name == "_cb" }
-                items.append(URLQueryItem(name: "_cb", value: "\(Int(Date().timeIntervalSince1970))"))
-                components.queryItems = items
-                if let bustURL = components.url {
-                    var request = URLRequest(url: bustURL)
-                    request.cachePolicy = .reloadIgnoringLocalAndRemoteCacheData
-                    webView.load(request)
-                } else {
-                    webView.reloadFromOrigin()
-                }
+            if let url = target ?? self.committedURL(of: webView) ?? self.initialURL {
+                let bustURL = Self.cacheBustedURL(url)
+                var request = URLRequest(url: bustURL)
+                request.cachePolicy = .reloadIgnoringLocalAndRemoteCacheData
+                PerfJournal.append("[STARTUP] clearCacheAndReload via fresh load")
+                webView.stopLoading()
+                webView.load(request)
             } else {
+                PerfJournal.append("[STARTUP] clearCacheAndReload fallback to reloadFromOrigin (no URL)")
                 webView.reloadFromOrigin()
             }
         }
@@ -219,16 +280,19 @@ extension AgentBridge {
         let allTypes = WKWebsiteDataStore.allWebsiteDataTypes()
         let store = attachedWebView?.configuration.websiteDataStore ?? WKWebsiteDataStore.default()
         store.removeData(ofTypes: allTypes, modifiedSince: .distantPast) { [weak self] in
-            guard let webView = self?.attachedWebView else {
+            guard let self else { return }
+            guard let webView = self.attachedWebView else {
+                self.retryStartupPreparation(reason: "clearAllDataAndReload")
                 return
             }
             NSLog("[AgentBridge] All website data cleared, performing fresh load")
-            self?.isConnected = false
-            self?.isThemeReady = false
+            self.isConnected = false
+            self.isThemeReady = false
             // Use a fresh URLRequest to bypass WKWebView's ES module cache
-            if let url = webView.url {
-                var request = URLRequest(url: url)
+            if let url = self.committedURL(of: webView) ?? self.initialURL {
+                var request = URLRequest(url: Self.cacheBustedURL(url))
                 request.cachePolicy = .reloadIgnoringLocalAndRemoteCacheData
+                webView.stopLoading()
                 webView.load(request)
             } else {
                 webView.reloadFromOrigin()
