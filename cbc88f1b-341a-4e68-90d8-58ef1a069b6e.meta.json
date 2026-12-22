@@ -491,6 +491,12 @@
       "sha": "75eb170e40fef7d480e36ec31f743bf577b61319",
       "subject": "Remove an example that is not part of the SDK",
       "timestamp": "2026-12-22T22:52:38.000Z"
+    },
+    {
+      "repo": "wac-words-out",
+      "sha": "c7a1239f2c9cf0e00e26df1de10a987a209bcd00",
+      "subject": "feat(cms): a site's own words, set once for the whole site",
+      "timestamp": "2026-12-22T22:57:03.000Z"
     }
   ],
   "composerGoal": "Bringing core CMS work back",
@@ -707,5 +713,5 @@
   ],
   "shortcuts": [],
   "tags": [],
-  "updatedAt": "2026-12-22T22:57:07.069Z"
+  "updatedAt": "2026-12-22T22:57:27.455Z"
 }
