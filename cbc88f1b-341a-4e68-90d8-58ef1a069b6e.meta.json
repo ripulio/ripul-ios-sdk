@@ -1,0 +1,711 @@
+{
+  "commits": [
+    {
+      "repo": "native-preview-lab",
+      "sha": "cf51c9675d9ac6481af650d8b270137edb833747",
+      "subject": "fix(ios-sdk): the Live Activity's link is defined on Mac Catalyst too, where the widgets' sync uses it",
+      "timestamp": "2026-12-22T16:41:34.000Z"
+    },
+    {
+      "repo": "native-preview-lab",
+      "sha": "2ba5a12273d92573628e9fe085a66fc95e26478d",
+      "subject": "lab(WACNext): its iPhone screens on a Mac at any phone size, with no simulator",
+      "timestamp": "2026-12-22T16:41:34.000Z"
+    },
+    {
+      "repo": "ripul",
+      "sha": "10e016df63a9bc61ff4c35140fc3780bf48489c2",
+      "subject": "docs(memories): WAC Next's iPhone screens on a Mac at any phone size, and why not inside Catalyst",
+      "timestamp": "2026-12-22T16:42:13.000Z"
+    },
+    {
+      "repo": "ripul",
+      "sha": "2d45ce3b2f85be4b7555c90c3cb6f5bc2ca925c8",
+      "subject": "docs(memories): WAC Next's iPhone screens on a Mac at any phone size, and why not inside Catalyst",
+      "timestamp": "2026-12-22T16:42:20.000Z"
+    },
+    {
+      "repo": "ripul",
+      "sha": "a6d4cc1604f36a8a5ed96932c8a89e8fe4738ea0",
+      "subject": "docs(memories): a CMS preview inside the Catalyst app works for a site's own pages; what needs work, and what crashes",
+      "timestamp": "2026-12-22T16:47:30.000Z"
+    },
+    {
+      "repo": "native-preview-lab",
+      "sha": "500b23b5215359f9272007f3d8cdcb140354c798",
+      "subject": "lab(WACNext): popovers and sheets kept inside a phone frame, in a Mac Catalyst app",
+      "timestamp": "2026-12-22T16:58:17.000Z"
+    },
+    {
+      "repo": "ripul",
+      "sha": "3d914d532bd55f2700e785cc59d20211e92f1953",
+      "subject": "docs(memories): how to keep popovers and sheets inside a phone frame in the Catalyst app",
+      "timestamp": "2026-12-22T16:58:20.000Z"
+    },
+    {
+      "repo": "native-preview-lab",
+      "sha": "a19b4fcf1c926422520e181ea023de66c1c3ad4f",
+      "subject": "lab(WACNext): iOS's own popovers, sheets, tab bar and wheels in a phone inside a Mac app, held to an iPhone's placements",
+      "timestamp": "2026-12-22T17:21:59.000Z"
+    },
+    {
+      "repo": "ripul",
+      "sha": "f6efe75165e46e7b59ff7112601b520025e096ab",
+      "subject": "docs(memories): iOS's own pop-ups, tab bar and wheels can be drawn in a phone inside the Catalyst app",
+      "timestamp": "2026-12-22T17:22:24.000Z"
+    },
+    {
+      "repo": "ripul",
+      "sha": "2f238bf36fb8834255a1fa8b3f19451c78f4e9d5",
+      "subject": "docs(memories): the Mac app never goes to the App Store, so private functions are fine in it",
+      "timestamp": "2026-12-22T17:31:27.000Z"
+    },
+    {
+      "repo": "cms-phone-preview",
+      "sha": "2a5b3fd7b02d75615cdbfdc833fa5949064072e5",
+      "subject": "feat(cms,catalyst): preview a site's iPhone screens inside the Mac app, at any phone's size",
+      "timestamp": "2026-12-22T18:05:31.000Z"
+    },
+    {
+      "repo": "sites",
+      "sha": "8b6b16c0f4303dc4018d531b251e8cd88b722b21",
+      "subject": "wip(sites): the native editor's model: a site's document, its outline and every block the web knows",
+      "timestamp": "2026-12-22T18:22:21.000Z"
+    },
+    {
+      "repo": "sites",
+      "sha": "db8769b669915cf7a6cbf5d42ebe0ef8e7395b61",
+      "subject": "feat(sites): empty places have a line of their own in the outline, to drop on and add to",
+      "timestamp": "2026-12-22T18:23:42.000Z"
+    },
+    {
+      "repo": "cms-phone-preview",
+      "sha": "c73b6d14a6225f3a08f8a2e359b08fed7d59fa30",
+      "subject": "fix(cms,catalyst): measure the phone's stage without GeometryReader, as the build requires",
+      "timestamp": "2026-12-22T18:24:35.000Z"
+    },
+    {
+      "repo": "cms-phone-preview",
+      "sha": "ed04a9e5d2a96ab8cb570b57e619ad3c5f292f47",
+      "subject": "test(cms,catalyst): the phone preview's check against a real iPhone, its register entries and its document",
+      "timestamp": "2026-12-22T18:27:38.000Z"
+    },
+    {
+      "repo": "sites",
+      "sha": "2333bbcc59232cbdb0dfccf594ec1de8a938e143",
+      "subject": "feat(sites): a working session on a site: undo, a draft made on the first change, saves that never overwrite someone else's, and publishing",
+      "timestamp": "2026-12-22T18:30:31.000Z"
+    },
+    {
+      "repo": "sites",
+      "sha": "45b39d8c22c102652867ae8d8e58fcc0663df9de",
+      "subject": "feat(cms): a light site list, for the apps' Sites screen (?summary=true)",
+      "timestamp": "2026-12-22T18:31:31.000Z"
+    },
+    {
+      "repo": "cms-phone-preview",
+      "sha": "91cabfc2c7e718094efad6806ede411eef09304e",
+      "subject": "test(cms,catalyst): the phone preview's check fits on any Mac's screen",
+      "timestamp": "2026-12-22T18:35:12.000Z"
+    },
+    {
+      "repo": "sites",
+      "sha": "1bdf4043c7f696ab33204837ed72820c4342061e",
+      "subject": "wip(sites): a site can be handed to its views, blocks say where they are, and a dragged block knows where it lands",
+      "timestamp": "2026-12-22T18:36:38.000Z"
+    },
+    {
+      "repo": "cms-phone-preview",
+      "sha": "2a5888b8ad370fed127d732475b878b09ac4e5c8",
+      "subject": "test(cms,catalyst): press the preview's own buttons by position",
+      "timestamp": "2026-12-22T18:38:28.000Z"
+    },
+    {
+      "repo": "cms-phone-preview",
+      "sha": "e7d962213937d5eaa3358727822418a7f2087c5e",
+      "subject": "feat(cms,catalyst): preview a site's iPhone screens inside the Mac app, at any phone's size",
+      "timestamp": "2026-12-22T18:38:30.000Z"
+    },
+    {
+      "repo": "cms-phone-preview",
+      "sha": "5653c7e1c238bd5592548046a766ea8d1c4c85e1",
+      "subject": "fix(cms,catalyst): measure the phone's stage without GeometryReader, as the build requires",
+      "timestamp": "2026-12-22T18:38:31.000Z"
+    },
+    {
+      "repo": "cms-phone-preview",
+      "sha": "3982b7692ee240f0974f3b1ce9395b8542649e57",
+      "subject": "test(cms,catalyst): the phone preview's check against a real iPhone, its register entries and its document",
+      "timestamp": "2026-12-22T18:38:32.000Z"
+    },
+    {
+      "repo": "cms-phone-preview",
+      "sha": "99f40a826cab16cfab65a8f96391ae6641e0d08b",
+      "subject": "test(cms,catalyst): the phone preview's check fits on any Mac's screen",
+      "timestamp": "2026-12-22T18:38:32.000Z"
+    },
+    {
+      "repo": "cms-phone-preview",
+      "sha": "9484ad48353657a0b8e05125c16c437106cef12b",
+      "subject": "test(cms,catalyst): press the preview's own buttons by position",
+      "timestamp": "2026-12-22T18:38:33.000Z"
+    },
+    {
+      "repo": "cms-phone-preview",
+      "sha": "ddba685b97b37d902524fb4bccbe4e0aa4e77ea4",
+      "subject": "feat(cms,catalyst): preview a site's iPhone screens inside the Mac app, at any phone's size",
+      "timestamp": "2026-12-22T18:40:54.000Z"
+    },
+    {
+      "repo": "cms-phone-preview",
+      "sha": "fbb5447c19f3110fe57d73d3369620896d8a9da0",
+      "subject": "fix(cms,catalyst): measure the phone's stage without GeometryReader, as the build requires",
+      "timestamp": "2026-12-22T18:40:54.000Z"
+    },
+    {
+      "repo": "cms-phone-preview",
+      "sha": "1c4b373217c65d751313dfdbd3da6e4b15b20a07",
+      "subject": "test(cms,catalyst): the phone preview's check against a real iPhone, its register entries and its document",
+      "timestamp": "2026-12-22T18:40:55.000Z"
+    },
+    {
+      "repo": "cms-phone-preview",
+      "sha": "8cf28b50f5bbd18984497db4e8494910c5ce133b",
+      "subject": "test(cms,catalyst): the phone preview's check fits on any Mac's screen",
+      "timestamp": "2026-12-22T18:40:55.000Z"
+    },
+    {
+      "repo": "cms-phone-preview",
+      "sha": "1d64eb7a957acd3b25e66163d645888d504a4f5f",
+      "subject": "test(cms,catalyst): press the preview's own buttons by position",
+      "timestamp": "2026-12-22T18:40:56.000Z"
+    },
+    {
+      "repo": "sites",
+      "sha": "6752b568c36d6b0e7113dcd42ac56714b2307787",
+      "subject": "wip(sites): the workspace, one draft on many phones",
+      "timestamp": "2026-12-22T18:41:07.000Z"
+    },
+    {
+      "repo": "sites",
+      "sha": "96395ff61fee42195b3d5c6c5c1c0e99e4a40c34",
+      "subject": "wip(sites): the native editor's model: a site's document, its outline and every block the web knows",
+      "timestamp": "2026-12-22T18:41:08.000Z"
+    },
+    {
+      "repo": "sites",
+      "sha": "200dcf0754787e950ad4fa021b12d813ff422de6",
+      "subject": "feat(sites): empty places have a line of their own in the outline, to drop on and add to",
+      "timestamp": "2026-12-22T18:41:08.000Z"
+    },
+    {
+      "repo": "sites",
+      "sha": "49636974a74ce5f8ea8634a023dc0acbcd508eb8",
+      "subject": "feat(sites): a working session on a site: undo, a draft made on the first change, saves that never overwrite someone else's, and publishing",
+      "timestamp": "2026-12-22T18:41:08.000Z"
+    },
+    {
+      "repo": "sites",
+      "sha": "e336cfec820e665ce5d6c05046f2a90e0ab5534e",
+      "subject": "feat(cms): a light site list, for the apps' Sites screen (?summary=true)",
+      "timestamp": "2026-12-22T18:41:09.000Z"
+    },
+    {
+      "repo": "sites",
+      "sha": "7fd56d0dd1d457fa8157714b4241f37f7ed1e5a8",
+      "subject": "wip(sites): a site can be handed to its views, blocks say where they are, and a dragged block knows where it lands",
+      "timestamp": "2026-12-22T18:41:09.000Z"
+    },
+    {
+      "repo": "sites",
+      "sha": "6daeed0f59ebced90caf0d4b8f27f707ad7aaddd",
+      "subject": "wip(sites): the workspace, one draft on many phones",
+      "timestamp": "2026-12-22T18:41:09.000Z"
+    },
+    {
+      "repo": "sites",
+      "sha": "6465cb9f37892f9dc97a53c27044f6c2551c75f8",
+      "subject": "wip(sites): every setting has an editor, the desk of phones, and editing on the phone itself",
+      "timestamp": "2026-12-22T18:46:43.000Z"
+    },
+    {
+      "repo": "sites",
+      "sha": "1920b233f759a375ae8e2ab97c949375aca697ef",
+      "subject": "wip(sites): the section's screens, before their first compile",
+      "timestamp": "2026-12-22T18:55:05.000Z"
+    },
+    {
+      "repo": "sites",
+      "sha": "54863c6237b70ff95fc8217211e7976126b89168",
+      "subject": "wip(sites): the section in the sidebar, More and Home; drafts asked about on opening; its document",
+      "timestamp": "2026-12-22T18:57:54.000Z"
+    },
+    {
+      "repo": "sites",
+      "sha": "e2587e2ec29c2c4f5e6c63988a59adcd2c2dad35",
+      "subject": "fix(cms,catalyst): a time field no longer stops the Mac app, in a phone preview or out of one",
+      "timestamp": "2026-12-22T18:58:42.000Z"
+    },
+    {
+      "repo": "sites",
+      "sha": "3bc9125a85bf6ba845cbdec6822e2facef36f488",
+      "subject": "feat(sites): the desk works: several live phones, one draft, blocks selected and dragged on them; a slot for tools",
+      "timestamp": "2026-12-22T19:11:16.000Z"
+    },
+    {
+      "repo": "sites",
+      "sha": "52065322ac91e6e8096f1a41e536e8529bd13171",
+      "subject": "feat(sites): what is picked follows the page as it scrolls, and a block picked in the list comes into view",
+      "timestamp": "2026-12-22T19:18:50.000Z"
+    },
+    {
+      "repo": "sites",
+      "sha": "b6ba08191bef60a3ecb755d5fed8e9c5c0519994",
+      "subject": "fix(cms,ios): a page's large title closes as the page scrolls under it again",
+      "timestamp": "2026-12-22T19:34:23.000Z"
+    },
+    {
+      "repo": "sites",
+      "sha": "2b7c8de86224a305b0f55fd067e05f8f6b7fcbd2",
+      "subject": "feat(sites): pictures in the list, style menus, an invitation on an empty page, and the iPhone's sheets in turn",
+      "timestamp": "2026-12-22T19:47:37.000Z"
+    },
+    {
+      "repo": "sites",
+      "sha": "35294414abf743c6e4cda2db64aaad782941d413",
+      "subject": "wip(sites): the native editor's model: a site's document, its outline and every block the web knows",
+      "timestamp": "2026-12-22T19:47:39.000Z"
+    },
+    {
+      "repo": "sites",
+      "sha": "b4d63cc17aa5675405cf06af047d2e2e654d0bc9",
+      "subject": "feat(sites): empty places have a line of their own in the outline, to drop on and add to",
+      "timestamp": "2026-12-22T19:47:39.000Z"
+    },
+    {
+      "repo": "sites",
+      "sha": "262325c25a895d808dc3a6455f59678f7d9fd496",
+      "subject": "feat(sites): a working session on a site: undo, a draft made on the first change, saves that never overwrite someone else's, and publishing",
+      "timestamp": "2026-12-22T19:47:39.000Z"
+    },
+    {
+      "repo": "sites",
+      "sha": "dba81b3c3f3116e85ebdce315680cf3a911e503a",
+      "subject": "feat(cms): a light site list, for the apps' Sites screen (?summary=true)",
+      "timestamp": "2026-12-22T19:47:40.000Z"
+    },
+    {
+      "repo": "sites",
+      "sha": "2b337a65b760061899d7668c7f5eeb3b618a4a0a",
+      "subject": "wip(sites): a site can be handed to its views, blocks say where they are, and a dragged block knows where it lands",
+      "timestamp": "2026-12-22T19:47:40.000Z"
+    },
+    {
+      "repo": "sites",
+      "sha": "895902777cb9af46beb70cf9066e833cfc2db8b8",
+      "subject": "wip(sites): the workspace, one draft on many phones",
+      "timestamp": "2026-12-22T19:47:40.000Z"
+    },
+    {
+      "repo": "sites",
+      "sha": "d452b0dccdbc84953b90e48fc68be881eacaf25f",
+      "subject": "wip(sites): every setting has an editor, the desk of phones, and editing on the phone itself",
+      "timestamp": "2026-12-22T19:47:41.000Z"
+    },
+    {
+      "repo": "sites",
+      "sha": "4ffb6e52b3f15f0c6a5bf19fd7928343e964c277",
+      "subject": "wip(sites): the section's screens, before their first compile",
+      "timestamp": "2026-12-22T19:47:41.000Z"
+    },
+    {
+      "repo": "sites",
+      "sha": "81eb8ebd508a4b8bbe0520712ae8a5bef6e0b8ab",
+      "subject": "wip(sites): the section in the sidebar, More and Home; drafts asked about on opening; its document",
+      "timestamp": "2026-12-22T19:47:41.000Z"
+    },
+    {
+      "repo": "sites",
+      "sha": "fab52a5d2752672b64ecfce20c8d8acbe0f64794",
+      "subject": "fix(cms,catalyst): a time field no longer stops the Mac app, in a phone preview or out of one",
+      "timestamp": "2026-12-22T19:47:42.000Z"
+    },
+    {
+      "repo": "sites",
+      "sha": "1984306be20ffe115c5bf53964ab6c3de0a5fb31",
+      "subject": "feat(sites): the desk works: several live phones, one draft, blocks selected and dragged on them; a slot for tools",
+      "timestamp": "2026-12-22T19:47:42.000Z"
+    },
+    {
+      "repo": "sites",
+      "sha": "b9c9abb2516e69bafd476f60b9cef778c76b272a",
+      "subject": "feat(sites): what is picked follows the page as it scrolls, and a block picked in the list comes into view",
+      "timestamp": "2026-12-22T19:47:42.000Z"
+    },
+    {
+      "repo": "sites",
+      "sha": "5fdb64386ebcad858cc8c5844582e3b4ef22f001",
+      "subject": "fix(cms,ios): a page's large title closes as the page scrolls under it again",
+      "timestamp": "2026-12-22T19:47:42.000Z"
+    },
+    {
+      "repo": "sites",
+      "sha": "03166173c86fea04d2dc92bcea98976ff3e7d441",
+      "subject": "feat(sites): pictures in the list, style menus, an invitation on an empty page, and the iPhone's sheets in turn",
+      "timestamp": "2026-12-22T19:47:43.000Z"
+    },
+    {
+      "repo": "sites",
+      "sha": "904bd22adc754ba19252665c65ad5981bcec73d6",
+      "subject": "perf(sites): a theme tried on one phone is decoded off the main thread",
+      "timestamp": "2026-12-22T19:48:42.000Z"
+    },
+    {
+      "repo": "sites",
+      "sha": "4d431b9d99c1a473ce9e1c56e3f607b839640a46",
+      "subject": "feat(sites): one sheet at a time on the iPhone, and phones that step behind the app's own pages",
+      "timestamp": "2026-12-22T20:05:03.000Z"
+    },
+    {
+      "repo": "sites",
+      "sha": "7a6f545cedc7a9a965fab4293df05d3b038a2f4d",
+      "subject": "docs(sites): the list's pictures, one sheet at a time, phones behind the app's own pages; a width that can't stop an app",
+      "timestamp": "2026-12-22T20:06:11.000Z"
+    },
+    {
+      "repo": "sites",
+      "sha": "c8ab398ac7bda834c13a5f809ed20c19e3ef3f9c",
+      "subject": "test(cms): the app shell's UI tests say what key they need",
+      "timestamp": "2026-12-22T20:08:39.000Z"
+    },
+    {
+      "repo": "sites",
+      "sha": "291ddf63165a6cced9e8278dab0b35bd685dd113",
+      "subject": "test(cms): the block catalogue's test type-checks beside the others",
+      "timestamp": "2026-12-22T20:10:46.000Z"
+    },
+    {
+      "repo": "sites",
+      "sha": "8388388eae5b526b495241a339b3f8f7cb10e4d6",
+      "subject": "fix(cms,ios): VoiceOver and UI tests can read a CMS page again",
+      "timestamp": "2026-12-22T20:16:15.000Z"
+    },
+    {
+      "repo": "sites",
+      "sha": "920dd0bea0802c43abc693887d463b22b140f154",
+      "subject": "fix(cms,ios): a tab opened from More shows its page",
+      "timestamp": "2026-12-22T20:26:52.000Z"
+    },
+    {
+      "repo": "sites",
+      "sha": "0d61299287cf36f5eec519c8045ae122eba2b551",
+      "subject": "fix(cms,ios): a second tap on a tab rests exactly at the top",
+      "timestamp": "2026-12-22T20:32:53.000Z"
+    },
+    {
+      "repo": "sites",
+      "sha": "fab5784a50f1a57b584e8bd8f8938a055d617c6d",
+      "subject": "test(cms): the re-tap test judges by the bar",
+      "timestamp": "2026-12-22T20:35:07.000Z"
+    },
+    {
+      "repo": "sites",
+      "sha": "0e436ba5cd240711bf05428e42f71fbacd08e861",
+      "subject": "fix(cms,ios): a page's title closes as it scrolls, VoiceOver can read it, and a tab under More shows it",
+      "timestamp": "2026-12-22T20:35:10.000Z"
+    },
+    {
+      "repo": "sites",
+      "sha": "617f72c53a7be0ac09395dbbc838fdc9072f3524",
+      "subject": "fix(cms,catalyst): a time field no longer stops the Mac app, in a phone preview or out of one",
+      "timestamp": "2026-12-22T20:35:11.000Z"
+    },
+    {
+      "repo": "sites",
+      "sha": "3b3a9a1278fdfb1e0e6a870b0608a21d8bf2d7ba",
+      "subject": "feat(cms): a light site list, and every block's settings written out for the apps",
+      "timestamp": "2026-12-22T20:35:11.000Z"
+    },
+    {
+      "repo": "sites",
+      "sha": "06372e2068ed67a0432b1b863a512bad0f7b7953",
+      "subject": "feat(sites): the CMS in the apps: a site's real iPhone screens on a desk of live phones, to look at and change",
+      "timestamp": "2026-12-22T20:35:12.000Z"
+    },
+    {
+      "repo": "sites",
+      "sha": "3bae07a1c7746e2f1a4d1a4fdf03c6b854b95bc1",
+      "subject": "fix(cms,ios): the round tab button is found in its own phone when several share a screen",
+      "timestamp": "2026-12-22T20:43:21.000Z"
+    },
+    {
+      "repo": "sites",
+      "sha": "d800e45c560c50682197b9f5c95789cab9fe029a",
+      "subject": "feat(app): Sites in the sidebar and More, in the copy of the site the apps start from",
+      "timestamp": "2026-12-22T20:44:10.000Z"
+    },
+    {
+      "repo": "sites",
+      "sha": "0c6ff02df435542efecfc2def168106d7f788b6c",
+      "subject": "fix(cms): a save from the apps keeps the order of the site's keys",
+      "timestamp": "2026-12-22T21:01:58.000Z"
+    },
+    {
+      "repo": "sites",
+      "sha": "8c676d69e753a2ff88e2cd026c5a00618b6f7a8f",
+      "subject": "fix(sites): changes save by themselves, and coming back reads what others changed",
+      "timestamp": "2026-12-22T21:09:46.000Z"
+    },
+    {
+      "repo": "sites",
+      "sha": "63cd279ba482b051dc4d95d13751fe54394fd269",
+      "subject": "fix(sites): changes save by themselves, and coming back reads what others changed",
+      "timestamp": "2026-12-22T21:09:48.000Z"
+    },
+    {
+      "repo": "sites",
+      "sha": "945961e626f9a1170b0f6238cd52677d240aea48",
+      "subject": "feat(sites): Publish says what changed in the site's words, and asks about each clash",
+      "timestamp": "2026-12-22T21:40:52.000Z"
+    },
+    {
+      "repo": "sites",
+      "sha": "e94c0af4052041433b846dd4136d3f6aace64bba",
+      "subject": "fix(ios-sdk): a public release never carries a customer's app",
+      "timestamp": "2026-12-22T22:21:23.000Z"
+    },
+    {
+      "repo": "sites",
+      "sha": "65b5d7f60463561bb499079f8039407f6b855090",
+      "subject": "docs(plans): one core CMS: what comes back from WAC Next's branch, in what order, and what stays the customer's",
+      "timestamp": "2026-12-22T22:40:38.000Z"
+    },
+    {
+      "repo": "sites",
+      "sha": "2673304b08f57bccd5af2549ccd2825c845757f8",
+      "subject": "wip(ios-sdk): CmsAppView joined: main's shell, with the branch's own-page feature button, links, sessions and offline",
+      "timestamp": "2026-12-22T22:43:21.000Z"
+    },
+    {
+      "repo": "ripul-ios-sdk",
+      "sha": "75eb170e40fef7d480e36ec31f743bf577b61319",
+      "subject": "Remove an example that is not part of the SDK",
+      "timestamp": "2026-12-22T22:52:38.000Z"
+    }
+  ],
+  "composerGoal": "Bringing core CMS work back",
+  "contributors": [
+    {
+      "clientId": "web-user_3AONWcmlO5RS8dj3lRzQZtYXFxA",
+      "clientType": "web",
+      "displayName": "Peter Maude",
+      "firstSeenAt": "2026-12-22T16:10:26.936Z",
+      "lastSeenAt": "2026-12-22T22:40:58.353Z"
+    }
+  ],
+  "createdAt": "2026-12-22T16:10:26.799Z",
+  "deployments": [
+    {
+      "id": "dep_mxywvw6s_51bx",
+      "target": "macos",
+      "timestamp": "2026-12-22T16:21:55.290Z"
+    },
+    {
+      "id": "dep_mxywvwfc_xsug",
+      "target": "macos",
+      "timestamp": "2026-12-22T16:21:55.359Z"
+    },
+    {
+      "id": "dep_mxyxerkz_dr44",
+      "target": "macos",
+      "timestamp": "2026-12-22T16:36:35.526Z"
+    },
+    {
+      "id": "dep_mxyzd0v3_ffqh",
+      "target": "macos",
+      "timestamp": "2026-12-22T17:31:13.804Z"
+    },
+    {
+      "id": "dep_mxyzd158_scsj",
+      "target": "macos",
+      "timestamp": "2026-12-22T17:31:13.916Z"
+    },
+    {
+      "id": "dep_mxyzecmr_ixe5",
+      "target": "macos",
+      "timestamp": "2026-12-22T17:32:15.387Z"
+    },
+    {
+      "id": "dep_mxz0cu38_nvyi",
+      "target": "macos",
+      "timestamp": "2026-12-22T17:59:04.299Z"
+    },
+    {
+      "id": "dep_mxz1btv4_9tmj",
+      "target": "macos",
+      "timestamp": "2026-12-22T18:26:16.969Z"
+    },
+    {
+      "id": "dep_mxz4uar0_q9c5",
+      "target": "macos",
+      "timestamp": "2026-12-22T20:04:37.468Z"
+    },
+    {
+      "id": "dep_mxz4uay0_pvfz",
+      "target": "macos",
+      "timestamp": "2026-12-22T20:04:37.737Z"
+    },
+    {
+      "id": "dep_mxz4umha_s396",
+      "target": "macos",
+      "timestamp": "2026-12-22T20:04:52.694Z"
+    },
+    {
+      "id": "dep_mxz4umrw_hvyo",
+      "target": "macos",
+      "timestamp": "2026-12-22T20:04:53.064Z"
+    },
+    {
+      "id": "dep_mxz68du8_2r41",
+      "target": "ios",
+      "timestamp": "2026-12-22T20:43:34.277Z"
+    },
+    {
+      "id": "dep_mxz6azoz_g3ep",
+      "target": "ios",
+      "timestamp": "2026-12-22T20:45:35.911Z"
+    },
+    {
+      "id": "dep_mxz76470_mt8u",
+      "target": "ios",
+      "timestamp": "2026-12-22T21:09:48.114Z"
+    },
+    {
+      "id": "dep_mxz764ja_lmo7",
+      "target": "ios",
+      "timestamp": "2026-12-22T21:09:48.643Z"
+    },
+    {
+      "id": "dep_mxz767rq_qt8v",
+      "target": "ios",
+      "timestamp": "2026-12-22T21:09:52.721Z"
+    },
+    {
+      "id": "dep_mxz76870_3203",
+      "target": "ios",
+      "timestamp": "2026-12-22T21:09:53.364Z"
+    },
+    {
+      "id": "dep_mxz8a3vx_f0fm",
+      "target": "ios",
+      "timestamp": "2026-12-22T21:40:54.571Z"
+    },
+    {
+      "id": "dep_mxz8a4d7_9ltn",
+      "target": "ios",
+      "timestamp": "2026-12-22T21:40:54.647Z"
+    },
+    {
+      "id": "dep_mxz8a6xk_lgow",
+      "target": "ios",
+      "timestamp": "2026-12-22T21:40:57.909Z"
+    }
+  ],
+  "filesEdited": [],
+  "goal": "One core CMS: bring the engine improvements on WAC Next's branch back into Ripul, then make its log-in and server calls settings",
+  "goalSetAt": "2026-12-22T22:40:57.105Z",
+  "id": "cli_cbc88f1b-341a-4e68-90d8-58ef1a069b6e",
+  "milestones": [
+    {
+      "anchor": {
+        "correlationId": "user_msg_1797955824713_6v9c306a7",
+        "ts": 1797955824713
+      },
+      "at": "2026-12-22T16:42:14.524Z",
+      "author": "agent",
+      "createdAt": "2026-12-22T16:42:14.555Z",
+      "detail": "A proof on the Studio, not a feature yet: WAC Next runs as an iPhone app with a device switcher. Inside a Mac app like Ripul, its own pages also draw almost as on an iPhone; the tab bar, sheets and time wheels need work.",
+      "id": "ms_mxyxm2rg_074w",
+      "kind": "delivered",
+      "title": "WAC Next's real iPhone screens run on a Mac at any size, no simulator",
+      "updatedAt": "2026-12-22T16:47:34.564Z"
+    },
+    {
+      "anchor": {
+        "correlationId": "user_msg_1797959645289_rszznptua",
+        "ts": 1797959645289
+      },
+      "at": "2026-12-22T17:22:27.165Z",
+      "author": "agent",
+      "createdAt": "2026-12-22T17:22:27.206Z",
+      "detail": "A proof in a test app set up like Ripul's Mac app. 140 of 140 popover placements match an iPhone 17 simulator to the point. Sheets, the tab bar and time wheels also come from iOS's own code. Not built into Ripul yet.",
+      "id": "ms_mxyz1sd9_prz2",
+      "kind": "delivered",
+      "title": "iOS's own popovers and tab bar draw in a phone frame inside a Mac app",
+      "updatedAt": "2026-12-22T17:22:27.206Z"
+    },
+    {
+      "anchor": {
+        "ts": 1797965886767
+      },
+      "at": "2026-12-22T18:58:06.767Z",
+      "author": "agent",
+      "createdAt": "2026-12-22T18:58:06.810Z",
+      "detail": "CMS Test Bed: choose a page and it opens on a phone beside the list. 140 of 141 popovers land exactly where an iPhone 17 puts them. Seen in the test app; not yet inside Ripul itself, which isn't signed in on the Studio.",
+      "id": "ms_mxz2gt2n_nf96",
+      "kind": "delivered",
+      "title": "CMS phone preview is in Ripul's Mac app, any iPhone size, no simulator",
+      "updatedAt": "2026-12-22T18:58:06.810Z"
+    },
+    {
+      "anchor": {
+        "ts": 1797975511171
+      },
+      "at": "2026-12-22T21:38:31.171Z",
+      "author": "agent",
+      "createdAt": "2026-12-22T21:38:31.228Z",
+      "detail": "Every CMS site on a desk of live iPhone screens, to look at and change. Drafts save by themselves; Publish says what changed in your own words and asks about clashes; Undo and versions work. Proved on a copy of the Playground with the server's own code, not yet signed in on a real site.",
+      "id": "ms_mxz873b7_upmm",
+      "kind": "delivered",
+      "title": "Sites is in Ripul on the Mac and the iPhone",
+      "updatedAt": "2026-12-22T21:53:56.208Z"
+    },
+    {
+      "anchor": {
+        "correlationId": "user_msg_1797979095768_n287i2jv6",
+        "ts": 1797979095768
+      },
+      "at": "2026-12-22T22:40:57.068Z",
+      "author": "agent",
+      "createdAt": "2026-12-22T22:40:57.105Z",
+      "detail": "Of the 2,858 files on WAC Next's branch, 310 are Ripul's engine and come back; the rest stays WAC's. Apps with custom blocks get both routes: stand-ins inside Ripul, and the editor inside their own app. Plan: docs/plans/one-core-cms.md.",
+      "id": "ms_mxzafdnw_9swp",
+      "kind": "decided",
+      "title": "Decided: core CMS work comes back to Ripul; WAC's app and notes don't",
+      "updatedAt": "2026-12-22T22:40:57.105Z"
+    }
+  ],
+  "modelHistory": [],
+  "notes": [],
+  "participants": [
+    {
+      "displayName": "Claude",
+      "firstSeenAt": "2026-12-22T16:10:26.787Z",
+      "group": "Local · Claude Code CLI",
+      "id": "claude-cli-raw-synthetic",
+      "kind": "agent",
+      "lastSeenAt": "2026-12-22T22:05:45.090Z"
+    },
+    {
+      "displayName": "Peter Maude",
+      "firstSeenAt": "2026-12-22T16:10:27.072Z",
+      "group": "web",
+      "id": "human-user_3AONWcmlO5RS8dj3lRzQZtYXFxA",
+      "kind": "human",
+      "lastSeenAt": "2026-12-22T22:40:58.666Z"
+    }
+  ],
+  "shortcuts": [],
+  "tags": [],
+  "updatedAt": "2026-12-22T22:52:42.012Z"
+}

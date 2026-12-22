@@ -88,5 +88,14 @@
     "harness": "antigravity",
     "machineId": "machine-B62369ADA3BD4449B18F7774774CDC89",
     "agentId": "machine-B62369ADA3BD4449B18F7774774CDC89/cli_9df6f45d-a91d-477b-9188-febf1cf8ff65"
+  },
+  "75eb170e40fef7d480e36ec31f743bf577b61319": {
+    "sessionId": "cbc88f1b-341a-4e68-90d8-58ef1a069b6e",
+    "branch": "main",
+    "title": "Native cms editing and preview",
+    "chatId": "cli_cbc88f1b-341a-4e68-90d8-58ef1a069b6e",
+    "harness": "claude",
+    "machineId": "machine-B62369ADA3BD4449B18F7774774CDC89",
+    "agentId": "machine-B62369ADA3BD4449B18F7774774CDC89/cli_cbc88f1b-341a-4e68-90d8-58ef1a069b6e"
   }
 }
