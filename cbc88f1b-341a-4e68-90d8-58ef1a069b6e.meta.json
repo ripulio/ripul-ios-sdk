@@ -497,6 +497,18 @@
       "sha": "c7a1239f2c9cf0e00e26df1de10a987a209bcd00",
       "subject": "feat(cms): a site's own words, set once for the whole site",
       "timestamp": "2026-12-22T22:57:03.000Z"
+    },
+    {
+      "repo": "wac-words-out",
+      "sha": "e12f2a4980b2156ef908346d88331d64b1d88e6e",
+      "subject": "Configure reconciliation copy across the API and CMS renderers",
+      "timestamp": "2026-12-22T22:57:23.000Z"
+    },
+    {
+      "repo": "wac-words-out",
+      "sha": "b97650a8b24a9516b54f6e8eaba905cf5ad7fadf",
+      "subject": "Retain Android reconciliation props for copy lookup",
+      "timestamp": "2026-12-22T22:57:23.000Z"
     }
   ],
   "composerGoal": "Bringing core CMS work back",
@@ -506,7 +518,7 @@
       "clientType": "web",
       "displayName": "Peter Maude",
       "firstSeenAt": "2026-12-22T16:10:26.936Z",
-      "lastSeenAt": "2026-12-22T22:40:58.353Z"
+      "lastSeenAt": "2026-12-22T22:59:34.570Z"
     }
   ],
   "createdAt": "2026-12-22T16:10:26.799Z",
@@ -708,10 +720,10 @@
       "group": "web",
       "id": "human-user_3AONWcmlO5RS8dj3lRzQZtYXFxA",
       "kind": "human",
-      "lastSeenAt": "2026-12-22T22:40:58.666Z"
+      "lastSeenAt": "2026-12-22T22:59:34.654Z"
     }
   ],
   "shortcuts": [],
   "tags": [],
-  "updatedAt": "2026-12-22T22:57:27.455Z"
+  "updatedAt": "2026-12-22T23:09:20.241Z"
 }
