@@ -509,6 +509,18 @@
       "sha": "b97650a8b24a9516b54f6e8eaba905cf5ad7fadf",
       "subject": "Retain Android reconciliation props for copy lookup",
       "timestamp": "2026-12-22T22:57:23.000Z"
+    },
+    {
+      "repo": "wac-words-out",
+      "sha": "8ee2e2c90466e2e2ee2b16cd4e40d160a1307957",
+      "subject": "chore(ios-sdk): sample questions and tests name nobody real",
+      "timestamp": "2026-12-22T23:09:16.000Z"
+    },
+    {
+      "repo": "wac-words-out",
+      "sha": "3075c81ad54ed3fbe57369d7c151f5ed84e61388",
+      "subject": "feat(cms): every block, report and AI reply speaks in the site's own words",
+      "timestamp": "2026-12-22T23:09:16.000Z"
     }
   ],
   "composerGoal": "Bringing core CMS work back",
@@ -725,5 +737,5 @@
   ],
   "shortcuts": [],
   "tags": [],
-  "updatedAt": "2026-12-22T23:09:20.241Z"
+  "updatedAt": "2026-12-22T23:12:54.969Z"
 }
