@@ -521,16 +521,34 @@
       "sha": "3075c81ad54ed3fbe57369d7c151f5ed84e61388",
       "subject": "feat(cms): every block, report and AI reply speaks in the site's own words",
       "timestamp": "2026-12-22T23:09:16.000Z"
+    },
+    {
+      "repo": "wac-words-out",
+      "sha": "323885d970ac2870738686940604983dcdcd79d9",
+      "subject": "test(cms): a report's document in a site's own words, and the apps' block list as the registry has it",
+      "timestamp": "2026-12-22T23:12:50.000Z"
+    },
+    {
+      "repo": "wac-words-out",
+      "sha": "5672c850e84f0ae33c4afddcd9291bc180c0e66f",
+      "subject": "docs(cms): a site's own words, and what Peter decided about WAC Next",
+      "timestamp": "2026-12-22T23:12:51.000Z"
+    },
+    {
+      "repo": "ripul",
+      "sha": "aacd72721eb78accbbeaeabb18ce40d356cef540",
+      "subject": "chore(ios-sdk): the last test that named a real person",
+      "timestamp": "2026-12-22T23:19:14.000Z"
     }
   ],
-  "composerGoal": "Bringing core CMS work back",
+  "composerGoal": "Checking the joined CMS engine",
   "contributors": [
     {
       "clientId": "web-user_3AONWcmlO5RS8dj3lRzQZtYXFxA",
       "clientType": "web",
       "displayName": "Peter Maude",
       "firstSeenAt": "2026-12-22T16:10:26.936Z",
-      "lastSeenAt": "2026-12-22T22:59:34.570Z"
+      "lastSeenAt": "2026-12-22T23:16:55.470Z"
     }
   ],
   "createdAt": "2026-12-22T16:10:26.799Z",
@@ -642,8 +660,8 @@
     }
   ],
   "filesEdited": [],
-  "goal": "One core CMS: bring the engine improvements on WAC Next's branch back into Ripul, then make its log-in and server calls settings",
-  "goalSetAt": "2026-12-22T22:40:57.105Z",
+  "goal": "One core CMS: engine work back from WAC Next's branch, WAC's words out of the code, then its log-in and server calls as settings",
+  "goalSetAt": "2026-12-22T23:15:23.342Z",
   "id": "cli_cbc88f1b-341a-4e68-90d8-58ef1a069b6e",
   "milestones": [
     {
@@ -713,6 +731,19 @@
       "kind": "decided",
       "title": "Decided: core CMS work comes back to Ripul; WAC's app and notes don't",
       "updatedAt": "2026-12-22T22:40:57.105Z"
+    },
+    {
+      "anchor": {
+        "ts": 1797981452538
+      },
+      "at": "2026-12-22T23:17:32.538Z",
+      "author": "agent",
+      "createdAt": "2026-12-22T23:17:32.579Z",
+      "detail": "Every block, report and AI reply on the web, iPhone and Android reads the site's own words. WAC's live site, its demo and seven copies hold theirs, and read the same as before.",
+      "id": "ms_mxzbqfp6_u08r",
+      "kind": "delivered",
+      "title": "WAC's words are out of Ripul's code: a site sets its own, once",
+      "updatedAt": "2026-12-22T23:17:32.579Z"
     }
   ],
   "modelHistory": [],
@@ -732,10 +763,10 @@
       "group": "web",
       "id": "human-user_3AONWcmlO5RS8dj3lRzQZtYXFxA",
       "kind": "human",
-      "lastSeenAt": "2026-12-22T22:59:34.654Z"
+      "lastSeenAt": "2026-12-22T23:16:55.542Z"
     }
   ],
   "shortcuts": [],
   "tags": [],
-  "updatedAt": "2026-12-22T23:12:54.969Z"
+  "updatedAt": "2026-12-22T23:19:29.293Z"
 }
