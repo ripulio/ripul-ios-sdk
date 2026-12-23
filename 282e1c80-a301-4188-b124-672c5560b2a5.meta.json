@@ -1319,6 +1319,12 @@
       "sha": "b4e7018d95e0a6d3217ae5eb5563bb334e43ba20",
       "subject": "docs: what is still missing before WAC Next replaces wac, tonight",
       "timestamp": "2026-12-23T23:35:29.000Z"
+    },
+    {
+      "repo": "web-clock",
+      "sha": "418084c07be8aaae073dba41888f56cb02d0239e",
+      "subject": "feat(cms): cards can add photos and PDFs, and open them",
+      "timestamp": "2026-12-23T23:37:12.000Z"
     }
   ],
   "composerGoal": "Adding Dispute your pay to WAC Next",
@@ -1829,5 +1835,5 @@
     }
   ],
   "tags": [],
-  "updatedAt": "2026-12-23T23:37:16.168Z"
+  "updatedAt": "2026-12-23T23:38:15.275Z"
 }
