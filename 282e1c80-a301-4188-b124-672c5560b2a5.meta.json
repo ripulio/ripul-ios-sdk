@@ -1217,6 +1217,18 @@
       "sha": "bc422caa52bc100435d666c20ae23fa0c20b1b43",
       "subject": "fix: a read that fails no longer calls everything settings",
       "timestamp": "2026-12-23T22:16:47.000Z"
+    },
+    {
+      "repo": "web-clock",
+      "sha": "3f6084b85a23cf93ce5947cb8417160e1a1059c8",
+      "subject": "feat(cms): a year's chart shows each month's kinds side by side",
+      "timestamp": "2026-12-23T22:19:42.000Z"
+    },
+    {
+      "repo": "web-clock",
+      "sha": "756e40d1325f44c74ea8672ea54667728a149aa6",
+      "subject": "feat(cms): a year's chart shows each month's kinds side by side",
+      "timestamp": "2026-12-23T22:19:43.000Z"
     }
   ],
   "composerGoal": "Records for a whole year",
@@ -1226,7 +1238,7 @@
       "clientType": "web",
       "displayName": "Peter Maude",
       "firstSeenAt": "2026-12-21T23:46:12.285Z",
-      "lastSeenAt": "2026-12-23T21:42:41.113Z"
+      "lastSeenAt": "2026-12-23T22:21:28.148Z"
     }
   ],
   "createdAt": "2026-12-21T23:46:12.299Z",
@@ -1646,6 +1658,19 @@
       "kind": "delivered",
       "title": "Sites no longer fail when many people open them at once",
       "updatedAt": "2026-12-23T21:45:56.282Z"
+    },
+    {
+      "anchor": {
+        "ts": 1798064922678
+      },
+      "at": "2026-12-23T22:28:42.678Z",
+      "author": "agent",
+      "createdAt": "2026-12-23T22:28:42.729Z",
+      "detail": "It said \"Couldn't load\" for anything over 42 days. Now: hours by month, the three totals, each job's totals and an export, for every build on the install page since 202612232009. The figures match the months' own.",
+      "id": "ms_my0pfho6_1iky",
+      "kind": "delivered",
+      "title": "Records in WAC Next shows a whole year, or any dates",
+      "updatedAt": "2026-12-23T22:28:42.729Z"
     }
   ],
   "modelHistory": [],
@@ -1657,7 +1682,7 @@
       "group": "web",
       "id": "human-user_3AONWcmlO5RS8dj3lRzQZtYXFxA",
       "kind": "human",
-      "lastSeenAt": "2026-12-23T21:42:41.188Z"
+      "lastSeenAt": "2026-12-23T22:21:28.241Z"
     },
     {
       "displayName": "Claude",
@@ -1701,5 +1726,5 @@
     }
   ],
   "tags": [],
-  "updatedAt": "2026-12-23T22:19:46.962Z"
+  "updatedAt": "2026-12-23T22:28:54.976Z"
 }
