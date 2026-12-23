@@ -1360,11 +1360,11 @@
       "at": "2026-12-23T18:54:42.136Z",
       "author": "agent",
       "createdAt": "2026-12-23T18:54:42.154Z",
-      "detail": "Checked first on exactly that code: the app's 124 own tests, the app on a simulator, and a build that takes the package from GitHub. Next: the widgets part, then one build for the install page.",
+      "detail": "Checked first on exactly that code: the app's 124 own tests and the app on a simulator. 0.8.3 stops iOS asking for motion access at wac out when location was refused. Next: the widgets part, then one build for the install page.",
       "id": "ms_my0hs9ug_eeoh",
       "kind": "delivered",
-      "title": "Ripul's SDK 0.8.2 is released, and WAC Next builds on it",
-      "updatedAt": "2026-12-23T18:54:42.154Z"
+      "title": "Ripul's SDK 0.8.2 and 0.8.3 are released, and WAC Next builds on them",
+      "updatedAt": "2026-12-23T19:05:39.147Z"
     }
   ],
   "modelHistory": [],
@@ -1420,5 +1420,5 @@
     }
   ],
   "tags": [],
-  "updatedAt": "2026-12-23T19:05:37.431Z"
+  "updatedAt": "2026-12-23T19:06:00.201Z"
 }
