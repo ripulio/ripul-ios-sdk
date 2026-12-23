@@ -1187,6 +1187,12 @@
       "sha": "d0c39afa7219190ad75b76c317e072f06be2c263",
       "subject": "Build on Ripul's SDK 0.8.5",
       "timestamp": "2026-12-23T21:05:30.000Z"
+    },
+    {
+      "repo": "web-clock",
+      "sha": "42d8e9caf37755599a436d77f537f4b87a142804",
+      "subject": "fix(cms): a page's dozen queries no longer read their site a dozen times",
+      "timestamp": "2026-12-23T21:12:55.000Z"
     }
   ],
   "composerGoal": "Update page, invites and reviews",
@@ -1196,7 +1202,7 @@
       "clientType": "web",
       "displayName": "Peter Maude",
       "firstSeenAt": "2026-12-21T23:46:12.285Z",
-      "lastSeenAt": "2026-12-23T21:05:26.341Z"
+      "lastSeenAt": "2026-12-23T21:15:07.395Z"
     }
   ],
   "createdAt": "2026-12-21T23:46:12.299Z",
@@ -1601,7 +1607,7 @@
       "group": "web",
       "id": "human-user_3AONWcmlO5RS8dj3lRzQZtYXFxA",
       "kind": "human",
-      "lastSeenAt": "2026-12-23T21:05:26.421Z"
+      "lastSeenAt": "2026-12-23T21:15:07.496Z"
     },
     {
       "displayName": "Claude",
@@ -1645,5 +1651,5 @@
     }
   ],
   "tags": [],
-  "updatedAt": "2026-12-23T21:12:58.753Z"
+  "updatedAt": "2026-12-23T21:40:05.405Z"
 }
