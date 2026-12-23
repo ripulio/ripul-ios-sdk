@@ -1,0 +1,1096 @@
+{
+  "commits": [
+    {
+      "repo": "wacnext-overtime",
+      "sha": "38fdd1e3268cdfd4fd4ae4e9a78d4e97ae4da19d",
+      "subject": "WACNext: overtime rules read, name, check and save as the wac app does",
+      "timestamp": "2026-12-22T00:01:24.000Z"
+    },
+    {
+      "repo": "wacnext-overtime",
+      "sha": "3c913d47c191f2f920b30d2e68e19bc97ef27f47",
+      "subject": "WACNext: compose the overtime page in the wac app's order, with its own cut-off form",
+      "timestamp": "2026-12-22T00:04:32.000Z"
+    },
+    {
+      "repo": "wacnext-overtime",
+      "sha": "222e84fc5fe567da7645765f751db4bb13723575",
+      "subject": "WACNext: a simulator build signs in with a test number; the overtime page knows when its own cut-off may be offered",
+      "timestamp": "2026-12-22T00:12:50.000Z"
+    },
+    {
+      "repo": "wacnext-overtime",
+      "sha": "54be5086aaf391bd5f38a1098a15c3fe3901d872",
+      "subject": "WACNext: a job's first role is saved, its hourly pay stays in step, and the overtime payday can be changed",
+      "timestamp": "2026-12-22T01:08:46.000Z"
+    },
+    {
+      "repo": "wacnext-overtime",
+      "sha": "a1b51318763d28d70d0aa4d73b5906f4b6220a0d",
+      "subject": "WACNext: compose the overtime page and role form in wac's newest layout",
+      "timestamp": "2026-12-22T01:25:11.000Z"
+    },
+    {
+      "repo": "wacnext-overtime",
+      "sha": "4510511abd728445b1b9d1e7bee387d7928da013",
+      "subject": "WACNext: overtime answers fit the phone's function engine, however many roles and rules a job has",
+      "timestamp": "2026-12-22T01:43:17.000Z"
+    },
+    {
+      "repo": "wacnext-overtime",
+      "sha": "0a3fe4621bfa270386659c4b80ac4b9f82a9e89a",
+      "subject": "WACNext: pounds in the rule list, and the overtime choice follows the pay period",
+      "timestamp": "2026-12-22T02:00:30.000Z"
+    },
+    {
+      "repo": "wacnext-overtime",
+      "sha": "d684735229c39629d96f8d18d2eff8756d5b794d",
+      "subject": "WACNext: an entry paid by a \"6pm – 12am\" bonus no longer stops the app opening",
+      "timestamp": "2026-12-22T02:17:54.000Z"
+    },
+    {
+      "repo": "wacnext-overtime",
+      "sha": "a881c10f715fd70a076635e9f546db77f2062866",
+      "subject": "WACNext: the repo's copies of the live site match it again",
+      "timestamp": "2026-12-22T03:02:48.000Z"
+    },
+    {
+      "repo": "wacnext-overtime",
+      "sha": "42e1bd027f8c156382546043194b0d604a154042",
+      "subject": "WACNext: an entry priced by the job's rules can have its times changed",
+      "timestamp": "2026-12-22T03:02:48.000Z"
+    },
+    {
+      "repo": "wacnext-overtime",
+      "sha": "eefcd6467f4622d016588a00468643e985b1cd1b",
+      "subject": "WACNext: what a job's overtime rules add to an entry before it is saved",
+      "timestamp": "2026-12-22T03:19:08.000Z"
+    },
+    {
+      "repo": "wacnext-overtime",
+      "sha": "255551115aad70027a9657c011f2ec03eeeca84d",
+      "subject": "WACNext: read the rules and the week's hours a new entry is priced with",
+      "timestamp": "2026-12-22T03:30:27.000Z"
+    },
+    {
+      "repo": "overtime-web",
+      "sha": "1df25f9d14e4e04a9dfa7650cdbd52bf55e9c604",
+      "subject": "feat(cms): a form's receipt lists a line per item, hides lines, and shows function results",
+      "timestamp": "2026-12-22T03:44:16.000Z"
+    },
+    {
+      "repo": "wacnext-overtime",
+      "sha": "c3a9e398b5852c4f320a4b67c8af88e374474608",
+      "subject": "WACNext: a form's receipt can list a line per item, for the pay a job's rules add",
+      "timestamp": "2026-12-22T03:44:19.000Z"
+    },
+    {
+      "repo": "wacnext-overtime",
+      "sha": "b427efa483c6267e60397fd762f67ce556f6c459",
+      "subject": "WACNext: the entry forms list what a job's rules pay, a line each",
+      "timestamp": "2026-12-22T04:02:39.000Z"
+    },
+    {
+      "repo": "wacnext-overtime",
+      "sha": "ce0640e9780721bf0fe332edbd06925c67ca658f",
+      "subject": "WACNext: a break is a number of seconds, so a shift with a live one opens and saves",
+      "timestamp": "2026-12-22T04:52:48.000Z"
+    },
+    {
+      "repo": "wacnext-overtime",
+      "sha": "583205aa460b362c3ab510640437d4c3812bb032",
+      "subject": "feat(wac-next): breaks taken in overtime, and hand-added overtime with a name and a multiplier",
+      "timestamp": "2026-12-22T05:28:05.000Z"
+    },
+    {
+      "repo": "wacnext-overtime",
+      "sha": "f8eab9aa80dc07aa8fa50ae08da62e59304cd100",
+      "subject": "feat(cms): a break list can ask one question about a break with no times",
+      "timestamp": "2026-12-22T05:28:05.000Z"
+    },
+    {
+      "repo": "wacnext-overtime",
+      "sha": "8fbf2cf6ef16b82c29d3db4211e7241e77422946",
+      "subject": "feat(cms): an item's own sheet: message places, a link out, its own delete words, a number's second mode",
+      "timestamp": "2026-12-22T05:39:40.000Z"
+    },
+    {
+      "repo": "wacnext-overtime",
+      "sha": "e1f4c817d7b121884593808d9810251f7360e958",
+      "subject": "fix(wac-next): a long entry's save is confirmed when a rule's name has a dash in it",
+      "timestamp": "2026-12-22T05:54:26.000Z"
+    },
+    {
+      "repo": "wacnext-overtime",
+      "sha": "edc38eae909bf316a1ea781498de532efdb7a929",
+      "subject": "feat(cms): an entry's pay lines read in one order, with Add at the end",
+      "timestamp": "2026-12-22T06:11:48.000Z"
+    },
+    {
+      "repo": "wacnext-overtime",
+      "sha": "d1d2c2d7e01b5ef7301ef89502f1ba82f8b267a8",
+      "subject": "fix(wacnext): a rule's pay line keeps its start through the first pass, so the list's order holds",
+      "timestamp": "2026-12-22T06:21:21.000Z"
+    },
+    {
+      "repo": "wacnext-overtime",
+      "sha": "430b6eb6a7dc147b32bc0e788c9151d853aafc22",
+      "subject": "WACNext: an untimed break beside own overtime no longer hides what the rules pay",
+      "timestamp": "2026-12-22T07:05:08.000Z"
+    },
+    {
+      "repo": "wacnext-overtime",
+      "sha": "d62b3de642b92aacd8b94c7fb1f168278541c043",
+      "subject": "test(cms): the summary's shared table has a file of its own",
+      "timestamp": "2026-12-22T07:30:49.000Z"
+    },
+    {
+      "repo": "wacnext-overtime",
+      "sha": "23448130315213e71cef6c256c3286808c559705",
+      "subject": "fix(cms): a form's choices stay on screen while they are read again",
+      "timestamp": "2026-12-22T07:30:50.000Z"
+    },
+    {
+      "repo": "wacnext-overtime",
+      "sha": "dafa4e0bf35583f1f4804132673f8ad2ffaf6537",
+      "subject": "WACNext: a planned shift's pay counts planned hours, a worked one's the worked",
+      "timestamp": "2026-12-22T07:30:50.000Z"
+    },
+    {
+      "repo": "wacnext-overtime",
+      "sha": "ba3b9cd508d6bfde7c455aebf15823f605db1392",
+      "subject": "fix(cms): a site function's time limit counts its own work, not its wait",
+      "timestamp": "2026-12-22T07:40:39.000Z"
+    },
+    {
+      "repo": "wacnext-overtime",
+      "sha": "9e7d75fb1db569210be82246a10e24dded6d2dd0",
+      "subject": "WACNext: a refused save says why, and one refused in passing is tried again",
+      "timestamp": "2026-12-22T07:40:39.000Z"
+    },
+    {
+      "repo": "overtime-web",
+      "sha": "38669b64621cc529b70fa26527894de37ed98285",
+      "subject": "feat(cms): a swipe asks its own question, with its own title and button",
+      "timestamp": "2026-12-22T08:07:28.000Z"
+    },
+    {
+      "repo": "overtime-web",
+      "sha": "138284f23910f52283292dcb35a524f9d17bd993",
+      "subject": "feat(cms): form settings for a list that opens by itself, a prefix from the record, and the delete question's words",
+      "timestamp": "2026-12-22T08:07:29.000Z"
+    },
+    {
+      "repo": "wacnext-overtime",
+      "sha": "d765b38858a13319349d2baa9cade52cc4627acc",
+      "subject": "a swipe asks its own question, with its own title and button",
+      "timestamp": "2026-12-22T08:17:07.000Z"
+    },
+    {
+      "repo": "wacnext-overtime",
+      "sha": "07f6547cb4ab4229a9f9b79df1da27bc4b51f27b",
+      "subject": "WACNext: a role's page takes the wac app's newest look",
+      "timestamp": "2026-12-22T08:17:08.000Z"
+    },
+    {
+      "repo": "overtime-web",
+      "sha": "dd19951382594f7d86787224784ac3d2479e177b",
+      "subject": "feat(cms): a day of the month from a period's own dates, a stepper, and choices that follow another answer",
+      "timestamp": "2026-12-22T08:45:17.000Z"
+    },
+    {
+      "repo": "wacnext-overtime",
+      "sha": "496ac37ecaf61c35dfd6998176dfbe03c6cf97e9",
+      "subject": "feat(cms, WACNext): overtime's own cut-off is chosen as in the wac app",
+      "timestamp": "2026-12-22T08:54:25.000Z"
+    },
+    {
+      "repo": "overtime-web",
+      "sha": "aee84efba980da8a9f8717f347bcbc7a7d5c0427",
+      "subject": "feat(cms): a form's receipt lists a line per item, hides lines, and shows function results",
+      "timestamp": "2026-12-22T08:58:38.000Z"
+    },
+    {
+      "repo": "overtime-web",
+      "sha": "17d7292eb7f25b30456f0addaeb5ba1fe0351333",
+      "subject": "feat(cms): a swipe asks its own question, with its own title and button",
+      "timestamp": "2026-12-22T08:58:38.000Z"
+    },
+    {
+      "repo": "overtime-web",
+      "sha": "57d996c78bec88b5d564499cf18c1eb12be54ae5",
+      "subject": "feat(cms): form settings for a list that opens by itself, a prefix from the record, and the delete question's words",
+      "timestamp": "2026-12-22T08:58:38.000Z"
+    },
+    {
+      "repo": "overtime-web",
+      "sha": "988fab4f26c962d433116ba6a5cbf980ddf36fbc",
+      "subject": "feat(cms): a day of the month from a period's own dates, a stepper, and choices that follow another answer",
+      "timestamp": "2026-12-22T08:58:39.000Z"
+    },
+    {
+      "repo": "overtime-web",
+      "sha": "434ba79dd75ab7335863c04a78ed7724cd26422a",
+      "subject": "feat(ios-sdk, android-sdk): a swipe asks its own question, with its own title and button",
+      "timestamp": "2026-12-22T08:59:34.000Z"
+    },
+    {
+      "repo": "overtime-web",
+      "sha": "1f7b95f71d86ea2d7a095ea01210779f7f45b8fa",
+      "subject": "fix(cms): a site function's time limit counts its own work, not its wait",
+      "timestamp": "2026-12-22T08:59:40.000Z"
+    },
+    {
+      "repo": "overtime-web",
+      "sha": "ac80111640c13cff0ccbab02496e2534721892d4",
+      "subject": "feat(cms, ios-sdk, android-sdk): a segmented choice on a card can be a grey track",
+      "timestamp": "2026-12-22T09:18:23.000Z"
+    },
+    {
+      "repo": "overtime-web",
+      "sha": "0d0ddafe9decaf993f9f9f7ce4ee7c49e6966e6b",
+      "subject": "feat(cms): a form's receipt lists a line per item, hides lines, and shows function results",
+      "timestamp": "2026-12-22T09:18:34.000Z"
+    },
+    {
+      "repo": "overtime-web",
+      "sha": "787e8c300a7f7c39e8dafdf6428bc515f816a64a",
+      "subject": "feat(cms): a swipe asks its own question, with its own title and button",
+      "timestamp": "2026-12-22T09:18:34.000Z"
+    },
+    {
+      "repo": "overtime-web",
+      "sha": "3e8aad6aef2d0903bdb0ddb28c0c8ba13fd18a8e",
+      "subject": "feat(cms): form settings for a list that opens by itself, a prefix from the record, and the delete question's words",
+      "timestamp": "2026-12-22T09:18:35.000Z"
+    },
+    {
+      "repo": "overtime-web",
+      "sha": "94a7574772f6b8dc2b1ccbd5e5fe4d0815af4cc6",
+      "subject": "feat(cms): a day of the month from a period's own dates, a stepper, and choices that follow another answer",
+      "timestamp": "2026-12-22T09:18:35.000Z"
+    },
+    {
+      "repo": "overtime-web",
+      "sha": "b8b5be8fde569a2eeb549240a4656fe218bf1ce5",
+      "subject": "feat(ios-sdk, android-sdk): a swipe asks its own question, with its own title and button",
+      "timestamp": "2026-12-22T09:18:36.000Z"
+    },
+    {
+      "repo": "overtime-web",
+      "sha": "ba465ea4c6f4e3ac27abe2edf1a8f70fd5e5813c",
+      "subject": "fix(cms): a site function's time limit counts its own work, not its wait",
+      "timestamp": "2026-12-22T09:18:36.000Z"
+    },
+    {
+      "repo": "overtime-web",
+      "sha": "32c0bf8274bb568fa23f6c503ce00e0ef37f678c",
+      "subject": "feat(cms, ios-sdk, android-sdk): a segmented choice on a card can be a grey track",
+      "timestamp": "2026-12-22T09:18:37.000Z"
+    },
+    {
+      "repo": "wacnext-overtime",
+      "sha": "6ffe9d987146c1bf43d1f7ba898cd7d0967bd1f8",
+      "subject": "polish(ios-sdk, WACNext): the own cut-off's switch, sheets and shadows as in the wac app",
+      "timestamp": "2026-12-22T09:19:57.000Z"
+    },
+    {
+      "repo": "overtime-web",
+      "sha": "a20261cf5bc712edb22de9b1b1b0001ca97854a8",
+      "subject": "fix(ios-sdk): a site's own typeface follows the text size once, and cards that swipe keep their shadow",
+      "timestamp": "2026-12-22T09:43:32.000Z"
+    },
+    {
+      "repo": "overtime-web",
+      "sha": "fe8e52b13bff5a09d81e83bafe54dcfc0af10b03",
+      "subject": "fix(ios-sdk): a site's own typeface follows the text size once, and cards that swipe keep their shadow",
+      "timestamp": "2026-12-22T09:43:34.000Z"
+    },
+    {
+      "repo": "wacnext-overtime",
+      "sha": "1a72d3ec67b1bf9e3c70bbc6883cc8c402658f49",
+      "subject": "fix(ios-sdk, WACNext): large text fits its cards, swiping cards keep their shadow, and a job's header keeps its roles",
+      "timestamp": "2026-12-22T09:43:42.000Z"
+    },
+    {
+      "repo": "overtime-web",
+      "sha": "bdfc764d57a896a1d54b4ff890014685488b18eb",
+      "subject": "docs(tools): presentImages says how to compare pictures",
+      "timestamp": "2026-12-22T09:46:09.000Z"
+    },
+    {
+      "repo": "overtime-web",
+      "sha": "025c9d1d882f092a1b3f5f5a50f75074331436ce",
+      "subject": "feat(tools): agents are told to send pictures to compare as separate images",
+      "timestamp": "2026-12-22T09:50:33.000Z"
+    },
+    {
+      "repo": "overtime-web",
+      "sha": "e5c5d1b4efda27d7db6a37f921ad4d4241d804f7",
+      "subject": "feat(cms): a receipt's line can stand in for a list's own lines, and the app's time formats read on the web",
+      "timestamp": "2026-12-22T09:56:46.000Z"
+    },
+    {
+      "repo": "overtime-web",
+      "sha": "a786b290087905aba4284f2b2afae6d0217abd5a",
+      "subject": "feat(cms): a receipt's line can stand in for a list's own lines, and the app's time formats read on the web",
+      "timestamp": "2026-12-22T09:56:48.000Z"
+    },
+    {
+      "repo": "wacnext-overtime",
+      "sha": "ddb2dd4a63433b4db6ecee0a23ef6087604d5962",
+      "subject": "fix(ios-sdk, WACNext): the entry form's overtime total stands in where the list can't show the rules",
+      "timestamp": "2026-12-22T09:58:38.000Z"
+    },
+    {
+      "repo": "wacnext-overtime",
+      "sha": "cea96ac073921d9173dcccb3266962019dec6045",
+      "subject": "WACNext: the widget's upcoming shifts stay in the library beside the overtime reads",
+      "timestamp": "2026-12-22T10:15:46.000Z"
+    },
+    {
+      "repo": "wacnext-overtime",
+      "sha": "ffc4cecc8479c6fd1fd829c8fec17e0e12809109",
+      "subject": "WACNext: the entry functions' composer leaves alone those already published",
+      "timestamp": "2026-12-22T10:20:22.000Z"
+    },
+    {
+      "repo": "wacnext-overtime",
+      "sha": "779c9f72d4b426f2de995a5d5e5ed5fef8d439f8",
+      "subject": "docs(WACNext), tools: how the overtime rules fit together, and two checkers that read a library as the app does",
+      "timestamp": "2026-12-22T10:23:10.000Z"
+    },
+    {
+      "repo": "overtime-web",
+      "sha": "f42d0fb7810765f8606f83be23766e51298254df",
+      "subject": "docs(memories): WACNext's overtime rules, and publishing to a library phones run",
+      "timestamp": "2026-12-22T10:25:08.000Z"
+    },
+    {
+      "repo": "wacnext-overtime",
+      "sha": "b25a468875dba6fbd2310b04d28eecc1ee137e5d",
+      "subject": "fix(WACNext): a page newer than the phone's library no longer takes the whole app away",
+      "timestamp": "2026-12-22T10:25:39.000Z"
+    },
+    {
+      "repo": "wacnext-overtime",
+      "sha": "1ceaa99509710d0cc65ca94d6332e65dca2d466d",
+      "subject": "test(WACNext): the repo's copies of the live sites, and the tests that compare with them",
+      "timestamp": "2026-12-22T10:38:29.000Z"
+    },
+    {
+      "repo": "ripul",
+      "sha": "2c6424fcf6343c8c57c6dc3eb1ec6e7c79545439",
+      "subject": "fix(mac-host): the note about joined pictures reaches the agents that join them",
+      "timestamp": "2026-12-22T10:45:30.000Z"
+    },
+    {
+      "repo": "wacnext-shifts",
+      "sha": "920a077a3f6d6759fd444b732bfd9372cabbd950",
+      "subject": "fix(ios-sdk, WACNext): Add overtime rule opens with its choices, not the app's start-up screen",
+      "timestamp": "2026-12-22T11:23:02.000Z"
+    },
+    {
+      "repo": "wacnext-shifts",
+      "sha": "9254ea229448e8153818bdc52d09788fa8ab3e60",
+      "subject": "test(ios-sdk): the page a rule is picked from is there from the first frame, and the start-up screen stays out of the app",
+      "timestamp": "2026-12-22T11:29:48.000Z"
+    },
+    {
+      "repo": "wacnext-shifts",
+      "sha": "a36afa14621dc66f92b396c3aee726a370872f98",
+      "subject": "fix(ios-sdk): a record's location question comes when it starts, and motion is never asked about after a no",
+      "timestamp": "2026-12-22T11:46:32.000Z"
+    },
+    {
+      "repo": "wacnext-shifts",
+      "sha": "a1caa845155a7d126e1b7cae95c06b54f25228c1",
+      "subject": "feat(ios-sdk): the timer node, with an amount that ticks",
+      "timestamp": "2026-12-22T11:46:32.000Z"
+    },
+    {
+      "repo": "wacnext-shifts",
+      "sha": "94a4c17ee9b209cecc13e43ad064b9d46134e8a7",
+      "subject": "wip(WACNext): the clock's library functions, before they are published",
+      "timestamp": "2026-12-22T11:46:32.000Z"
+    },
+    {
+      "repo": "web-clock",
+      "sha": "4dac1fd995c28bea9797d947d8c3d5c85b592bb8",
+      "subject": "feat(cms): what the clock's screens need: an amount that ticks, a rounding question that opens its setting, a review that waits and is worded by its page",
+      "timestamp": "2026-12-22T12:03:38.000Z"
+    },
+    {
+      "repo": "wacnext-shifts",
+      "sha": "5ba83120c3b326f0d4fa1762d3a2e186791f5222",
+      "subject": "feat(WACNext): the clock's library and pages as the wac app has them (not published yet)",
+      "timestamp": "2026-12-22T12:03:41.000Z"
+    },
+    {
+      "repo": "wacnext-shifts",
+      "sha": "7450c05d89f827449813c6b4c8cd406acb1f1122",
+      "subject": "feat(ios-sdk): the clock's and an entry's pages can be the wac app's",
+      "timestamp": "2026-12-22T12:22:37.000Z"
+    },
+    {
+      "repo": "wacnext-shifts",
+      "sha": "3f397489872e57d062e75e15bcaa7f8ada2f0634",
+      "subject": "feat(WACNext): the stopped clock behind the finish page, entry headings, and wac's pay addition page (not published yet)",
+      "timestamp": "2026-12-22T12:22:37.000Z"
+    },
+    {
+      "repo": "wacnext-shifts",
+      "sha": "11297d01d0c33051060c7e084a935f2bde8f04e9",
+      "subject": "feat(WACNext): amounts read £1,385.71 and the Add menu is wac's (not published yet)",
+      "timestamp": "2026-12-22T12:28:58.000Z"
+    },
+    {
+      "repo": "web-clock",
+      "sha": "0371882cf0fdabb1ecf059730ba27bbd9dd6e61c",
+      "subject": "feat(cms): the ground a pinned block leaves can be the page's own colour",
+      "timestamp": "2026-12-22T12:29:42.000Z"
+    },
+    {
+      "repo": "web-clock",
+      "sha": "43e6ec62b341bd4fa6b749509cb31dc6a9e4b7df",
+      "subject": "feat(cms): the elapsed timer stands still once its record has ended",
+      "timestamp": "2026-12-22T12:43:11.000Z"
+    },
+    {
+      "repo": "web-clock",
+      "sha": "4345265026467ef38f38524c89b702429a33727f",
+      "subject": "feat(cms): a record form can head itself with its job, open that list by itself, and word its delete by the record",
+      "timestamp": "2026-12-22T12:46:39.000Z"
+    },
+    {
+      "repo": "web-clock",
+      "sha": "c0021793cec2a34c80bd21dfaabf20002ff04718",
+      "subject": "feat(cms): a pressed control in a layout says its change is being saved",
+      "timestamp": "2026-12-22T12:48:44.000Z"
+    },
+    {
+      "repo": "web-clock",
+      "sha": "bb721ac645ae817feeeb59fa872ef2f6811dfebb",
+      "subject": "feat(cms): the rounding setting can have a heading and icons",
+      "timestamp": "2026-12-22T12:55:54.000Z"
+    },
+    {
+      "repo": "wacnext-shifts",
+      "sha": "e921822df18e0e68e1b47bfffc75d1fe20526623",
+      "subject": "feat(ios-sdk): what is pressed says it's working, a review opens filled in, and a form's job list opens by itself",
+      "timestamp": "2026-12-22T12:55:57.000Z"
+    },
+    {
+      "repo": "web-clock",
+      "sha": "7476de7dca6c83425e092a369dd784eaa66ec04e",
+      "subject": "fix(cms): the snap window's symbol has an icon on the web",
+      "timestamp": "2026-12-22T12:57:04.000Z"
+    },
+    {
+      "repo": "wacnext-shifts",
+      "sha": "ac9d70dc2baaa8e12b835a8e7a18088142521ae4",
+      "subject": "feat(ios-sdk): a card's pressed button says it is working, in its own colour",
+      "timestamp": "2026-12-22T12:57:43.000Z"
+    },
+    {
+      "repo": "web-clock",
+      "sha": "ffdd31a7731ca16f3229777ec07f7f546edc76d4",
+      "subject": "fix(cms): a refresh that leaves what a hold would send doesn't end it",
+      "timestamp": "2026-12-22T12:59:25.000Z"
+    },
+    {
+      "repo": "wacnext-shifts",
+      "sha": "610dbf0c9c605f41b10f10583dd7dbbf9fa96c87",
+      "subject": "fix(ios-sdk): a refresh that leaves what a hold would send doesn't end it",
+      "timestamp": "2026-12-22T12:59:28.000Z"
+    },
+    {
+      "repo": "wacnext-shifts",
+      "sha": "d19fdd3e2613f0c78ea3ad39f439ce8748663a12",
+      "subject": "fix(ios-sdk): the wait panel builds on the Mac too; the library keeps the widgets' new reads",
+      "timestamp": "2026-12-22T13:04:20.000Z"
+    },
+    {
+      "repo": "wacnext-shifts",
+      "sha": "46d54275a680c4c9e28d31c0d78877efdd585b5c",
+      "subject": "fix(ios-sdk, WACNext): the countdown covers the page before it changes; Records' weeks start on Monday",
+      "timestamp": "2026-12-22T13:08:18.000Z"
+    },
+    {
+      "repo": "wacnext-shifts",
+      "sha": "44fafeef9ee30bdf1b8eba0b619c427bf374f173",
+      "subject": "fix(WACNext): a new library no longer signs anybody out",
+      "timestamp": "2026-12-22T13:18:52.000Z"
+    },
+    {
+      "repo": "wacnext-shifts",
+      "sha": "b9e235f2d4d587118a76d76009fa65eb3a183349",
+      "subject": "test(ios-sdk): what a hold is about",
+      "timestamp": "2026-12-22T13:23:15.000Z"
+    },
+    {
+      "repo": "web-clock",
+      "sha": "7c83273f954411ae38e67dc972d3bf5ce405aa7c",
+      "subject": "docs(cms): the timer's amount and end, a form's heading and self-opening list, reviews worded by their page, presses that say they are working",
+      "timestamp": "2026-12-22T13:24:15.000Z"
+    },
+    {
+      "repo": "wacnext-shifts",
+      "sha": "9d01e8960fee5ca1de14497b3018d70b84929046",
+      "subject": "chore(WACNext): a key the timer doesn't use",
+      "timestamp": "2026-12-22T13:29:23.000Z"
+    },
+    {
+      "repo": "wacnext-shifts",
+      "sha": "b52fbf035ffddf5603b0fb76f17f653e514ae1d9",
+      "subject": "chore(ios-sdk): the library checker builds against the engine's own package; the app change record has the overtime and clock work",
+      "timestamp": "2026-12-22T13:42:39.000Z"
+    },
+    {
+      "repo": "wacnext-saved",
+      "sha": "d6e73e55bbf859591e8c4f0b9ef4854bee19546d",
+      "subject": "feat(ios-sdk, WACNext): an entry can be kept by name and started from again",
+      "timestamp": "2026-12-22T13:59:41.000Z"
+    },
+    {
+      "repo": "wacnext-saved",
+      "sha": "497761203b4831c3c6e34db4253626aba9f8df2f",
+      "subject": "feat(ios-sdk, WACNext): photos and files beside an entry's notes; icon and colour grids by the web's names",
+      "timestamp": "2026-12-22T14:05:45.000Z"
+    },
+    {
+      "repo": "wacnext-saved",
+      "sha": "714c4001e971f8c0f6ee0a3424618c7b311a217c",
+      "subject": "docs(WACNext): how the shift pages work, and what has to change together",
+      "timestamp": "2026-12-22T14:06:20.000Z"
+    },
+    {
+      "repo": "wacnext-saved",
+      "sha": "a36896b14bf6bfa89d690fccc2a96f1d403432a5",
+      "subject": "chore(WACNext): what the camera is for, in the generated Info.plist",
+      "timestamp": "2026-12-22T14:09:27.000Z"
+    },
+    {
+      "repo": "web-clock",
+      "sha": "2cf56c4bc4daf71ccf753314534a7e19dda74d7e",
+      "subject": "fix(cms web): a button's words sit in its middle, and filled icons are drawn filled",
+      "timestamp": "2026-12-22T14:18:25.000Z"
+    },
+    {
+      "repo": "web-clock",
+      "sha": "2e3b9ad543b3e36cd067b955e7f202586e8fabbd",
+      "subject": "fix(cms web): the rounding question's buttons read as written, one under the other on a phone",
+      "timestamp": "2026-12-22T14:23:31.000Z"
+    },
+    {
+      "repo": "web-clock",
+      "sha": "ef1c5b64ca4ecd3e4e7d7ecf3629c90001917358",
+      "subject": "fix(cms web): the rounding question's buttons read as written, one under the other on a phone",
+      "timestamp": "2026-12-22T14:23:33.000Z"
+    },
+    {
+      "repo": "wacnext-saved",
+      "sha": "5be6a0bbfb511c58319022cc6342d00c0e083084",
+      "subject": "fix(ios-sdk, WACNext): a form says what happens while it stays open; notes have a Done key; a saved entry's line is spaced as wac's",
+      "timestamp": "2026-12-22T14:30:04.000Z"
+    },
+    {
+      "repo": "wacnext-saved",
+      "sha": "7094b9b03a93a273ad24d7437aaa5c4eb2ba0447",
+      "subject": "fix(ios-sdk): a chosen picture goes as its pixels alone, without where or when it was taken",
+      "timestamp": "2026-12-22T14:32:11.000Z"
+    },
+    {
+      "repo": "wacnext-saved",
+      "sha": "0e8d29248a42a4fea1038a4fb0f10be009d7a596",
+      "subject": "fix(WACNext): saved entries are offered where the wac app offers them; number pads have a Done key; a photo's remove cross as wac's",
+      "timestamp": "2026-12-22T14:51:22.000Z"
+    },
+    {
+      "repo": "wacnext-saved",
+      "sha": "64e3ea087ea89c0a414414350b02d419f22a2804",
+      "subject": "feat(WACNext): a job's saved entries in Job settings, each deleted from its row",
+      "timestamp": "2026-12-22T14:53:46.000Z"
+    },
+    {
+      "repo": "wacnext-saved",
+      "sha": "078f5d98caff010097bb9f4f180d7733dbe4f1c5",
+      "subject": "fix(ios-sdk): a card's round button names the question it asks",
+      "timestamp": "2026-12-22T14:54:47.000Z"
+    },
+    {
+      "repo": "wacnext-saved",
+      "sha": "bc443af5281048721116faf9846a8e34e30bca35",
+      "subject": "fix(ios-sdk, WACNext): no copies on a page that finishes a record; a choice's trailing words stay on one line",
+      "timestamp": "2026-12-22T14:57:34.000Z"
+    },
+    {
+      "repo": "wacnext-saved",
+      "sha": "3d309e38bd1971420375baeca3cde6dd4726ebb7",
+      "subject": "fix(ios-sdk): a choice's trailing words stay on one line in both kinds of row",
+      "timestamp": "2026-12-22T14:57:50.000Z"
+    },
+    {
+      "repo": "web-clock",
+      "sha": "4205c31a3e215cc1cf9aca2c75e27ca3d2892b74",
+      "subject": "feat(cms web): the site check knows the iPhone form's kept copies, files, tile and label colour",
+      "timestamp": "2026-12-22T15:00:27.000Z"
+    },
+    {
+      "repo": "web-clock",
+      "sha": "b1dbae0734f6a289edc2a7123fee65a8189852f2",
+      "subject": "feat(cms web): the site check knows the iPhone form's kept copies, files, tile and label colour",
+      "timestamp": "2026-12-22T15:00:30.000Z"
+    },
+    {
+      "repo": "wacnext-saved",
+      "sha": "818a0c26b04917be66cc22f6381b10f7de7b4be2",
+      "subject": "docs(WACNext): change records for saved entries, photos and files",
+      "timestamp": "2026-12-22T15:01:42.000Z"
+    },
+    {
+      "repo": "wacnext-saved",
+      "sha": "960ce1247fa7511d597d32d7b19a2ea07a25a141",
+      "subject": "Merge remote-tracking branch 'origin/feat/wac-next-flows' into wacnext-saved-entries",
+      "timestamp": "2026-12-22T15:03:10.000Z"
+    },
+    {
+      "repo": "wacnext-saved",
+      "sha": "5b7ef48489f7a08b9be34e431b4b91fa08534346",
+      "subject": "chore(ios-sdk): where a form's files are read and written, off the main thread",
+      "timestamp": "2026-12-22T15:04:03.000Z"
+    },
+    {
+      "repo": "wacnext-saved",
+      "sha": "a56e4399621a51c76188bbf3d38632966a5460ff",
+      "subject": "docs(WACNext): the Saved entries page and how the shift pages are composed",
+      "timestamp": "2026-12-22T15:04:25.000Z"
+    },
+    {
+      "repo": "web-clock",
+      "sha": "f983e57bb26973f37e21581c0eca15694678c22b",
+      "subject": "docs(memories): WACNext's shifts match wac's; two saves at once; publishing through a site's branch",
+      "timestamp": "2026-12-22T15:04:53.000Z"
+    },
+    {
+      "repo": "web-clock",
+      "sha": "026a576e4c499f20f91d99abad8337800fa1d14a",
+      "subject": "feat(cms web): the site check knows the rounding question's third button",
+      "timestamp": "2026-12-22T15:11:30.000Z"
+    },
+    {
+      "repo": "wacnext-saved",
+      "sha": "2d5064ffe6c4f1900573c72617a41255e686cde7",
+      "subject": "fix(ios-sdk): the job list is wide enough for a name and its words",
+      "timestamp": "2026-12-22T15:19:37.000Z"
+    },
+    {
+      "repo": "wacnext-saved",
+      "sha": "68469be039c154826f74ddab6fa653d7ae3b48e6",
+      "subject": "docs(WACNext): change records for the last form fixes",
+      "timestamp": "2026-12-22T15:19:54.000Z"
+    },
+    {
+      "repo": "wacnext-saved",
+      "sha": "2f55ce1ff8a5dd671dd7fc80895a748ad086b83c",
+      "subject": "fix(WACNext): the old catalogue no longer names a read that is gone; saved_entries names its parameter",
+      "timestamp": "2026-12-22T15:46:02.000Z"
+    },
+    {
+      "repo": "wacnext-saved",
+      "sha": "c98fba0256fcb58bd4b6472832f365357a7119a4",
+      "subject": "test(WACNext): the repo's copies of the live sites are today's, and the tests that compare with them",
+      "timestamp": "2026-12-22T15:48:21.000Z"
+    },
+    {
+      "repo": "web-clock",
+      "sha": "86ded1f66af527c9596a73ac551744b1e1f00ec0",
+      "subject": "docs(memories): taking an operation out of a library, and its two catalogues",
+      "timestamp": "2026-12-22T15:48:48.000Z"
+    },
+    {
+      "repo": "web-clock",
+      "sha": "3e5e8f5277f70db971b1dc0d564f606b8d1f7a2c",
+      "subject": "docs(memories): taking an operation out of a library, and its two catalogues",
+      "timestamp": "2026-12-22T15:48:49.000Z"
+    },
+    {
+      "repo": "wacnext-saved",
+      "sha": "26ed185c76f5c9586357017def912348856dd3c0",
+      "subject": "test(WACNext): the clock's example as a phone answers it, and the old copy's own names",
+      "timestamp": "2026-12-22T15:51:39.000Z"
+    },
+    {
+      "repo": "web-clock",
+      "sha": "a297be08832c173f23a41ff9d78adb903cbb02a6",
+      "subject": "fix(cms web): the form types name the four iPhone settings the site schema gained today",
+      "timestamp": "2026-12-22T22:31:15.000Z"
+    },
+    {
+      "repo": "wacnext-on-engine",
+      "sha": "e2cb28e82507a765c91a00be96dc1ad1716d4cd0",
+      "subject": "test(wacnext): WAC Next's app from feat/wac-next-flows on the engine that is coming back to main",
+      "timestamp": "2026-12-22T23:04:23.000Z"
+    },
+    {
+      "repo": "wacnext-on-engine",
+      "sha": "f69a535a7dd44d43997c691868d0396757f3adb8",
+      "subject": "test(wacnext): the choices' retry test follows a query the way the engine says it changed",
+      "timestamp": "2026-12-22T23:27:35.000Z"
+    },
+    {
+      "repo": "web-clock",
+      "sha": "89a93c4ff8e9fa818c9b2f1f7e319cc394af3fef",
+      "subject": "docs(memories): WAC Next's engine work, joined to main on a branch, and what goes wrong in such a join",
+      "timestamp": "2026-12-22T23:32:58.000Z"
+    },
+    {
+      "repo": "cms-engine-back",
+      "sha": "85f6ccddb3fec537a2d113d0738bb006b4a10bfc",
+      "subject": "Merge the Sites chat's fix into cms-engine-back",
+      "timestamp": "2026-12-22T23:36:23.000Z"
+    },
+    {
+      "repo": "wacnext-on-engine",
+      "sha": "6f31ff20b5b2edac1ef49ee9503c5a5a47b913b2",
+      "subject": "test(wacnext): the publishing step's helper, from the app's notes",
+      "timestamp": "2026-12-22T23:36:50.000Z"
+    },
+    {
+      "repo": "wacnext-saved",
+      "sha": "a7c23aa582eb40e0865c4f31d087ad9baf79e7ab",
+      "subject": "fix(WACNext): a break and a finish made with no signal keep their own times",
+      "timestamp": "2026-12-23T00:15:10.000Z"
+    },
+    {
+      "repo": "wacnext-on-engine",
+      "sha": "43ea67564243860fb26270c2da87478184fc99a9",
+      "subject": "fix(WACNext): a break and a finish made with no signal keep their own times",
+      "timestamp": "2026-12-23T00:15:47.000Z"
+    },
+    {
+      "repo": "web-clock",
+      "sha": "6cbe9ca7a2ca9fda62609629666bdf5cdc78a739",
+      "subject": "docs(memories): trying an app with no signal in a simulator, and what it found",
+      "timestamp": "2026-12-23T00:24:27.000Z"
+    },
+    {
+      "repo": "web-clock",
+      "sha": "723c8a48efff88eb17af42242fdaed98c2b5bc4e",
+      "subject": "docs(memories): WAC Next's live site is edited from the phone, so read it before you save",
+      "timestamp": "2026-12-23T09:41:08.000Z"
+    },
+    {
+      "repo": "sdk-staged",
+      "sha": "3a0bd59b242ac1bb61415d65f4b81833d84f9c21",
+      "subject": "staged 0.8.0 from b5f3276608128e06011609de44ae7906e0799a2c",
+      "timestamp": "2026-12-23T13:57:22.000Z"
+    },
+    {
+      "repo": "wac_next_ios",
+      "sha": "a0b55263b8b536e7bfaf4341384189bc5324cc42",
+      "subject": "feat(WACNext): a dev build with the developer tools, and a prod build without them",
+      "timestamp": "2026-12-23T13:59:09.000Z"
+    },
+    {
+      "repo": "wac_next_ios",
+      "sha": "b1324f3f09373a653c80608151f401787ce18ecf",
+      "subject": "Stand alone: the SDK as a package, and nothing taken from Ripul's folder",
+      "timestamp": "2026-12-23T14:07:33.000Z"
+    },
+    {
+      "repo": "web-clock",
+      "sha": "3db03c8e58ca5192a172f05f417c6f017c914e67",
+      "subject": "WAC Next's app moves to a repository of its own",
+      "timestamp": "2026-12-23T14:08:56.000Z"
+    },
+    {
+      "repo": "ripul-ios-sdk",
+      "sha": "2006a8c883e7dd25702d6db644d6ef81147a48c3",
+      "subject": "Release v0.8.0 — sync from monorepo RipulAgent SDK",
+      "timestamp": "2026-12-23T14:09:39.000Z"
+    }
+  ],
+  "composerGoal": "Giving WAC Next its own repository",
+  "contributors": [
+    {
+      "clientId": "web-user_3AONWcmlO5RS8dj3lRzQZtYXFxA",
+      "clientType": "web",
+      "displayName": "Peter Maude",
+      "firstSeenAt": "2026-12-21T23:46:12.285Z",
+      "lastSeenAt": "2026-12-23T12:28:40.959Z"
+    }
+  ],
+  "createdAt": "2026-12-21T23:46:12.299Z",
+  "deployments": [
+    {
+      "id": "dep_mxyk2ufq_0zht",
+      "target": "macos",
+      "timestamp": "2026-12-22T10:23:24.298Z"
+    },
+    {
+      "id": "dep_mxyk37on_xv8s",
+      "target": "macos",
+      "timestamp": "2026-12-22T10:23:41.564Z"
+    },
+    {
+      "id": "dep_mxykvb87_kpd5",
+      "target": "macos",
+      "timestamp": "2026-12-22T10:45:32.418Z"
+    },
+    {
+      "id": "dep_mxykvdqn_0p1p",
+      "target": "macos",
+      "timestamp": "2026-12-22T10:45:35.676Z"
+    },
+    {
+      "id": "dep_my01695c_9oyx",
+      "target": "pages",
+      "timestamp": "2026-12-23T11:09:42.982Z"
+    },
+    {
+      "id": "dep_my016awn_jp16",
+      "target": "pages",
+      "timestamp": "2026-12-23T11:09:45.262Z"
+    }
+  ],
+  "filesEdited": [
+    {
+      "editCount": 4,
+      "fileName": "entry_rules.js",
+      "filePath": "/Volumes/WD Black 4TB/Checkouts/worktrees/ripul/wacnext-overtime/ripul-ios-sdk/Examples/WACNext/cms/records/entry_rules.js",
+      "firstSeenAt": "2026-12-22T03:27:31.399Z",
+      "lastSeenAt": "2026-12-22T03:28:27.450Z",
+      "toolName": "Write"
+    },
+    {
+      "editCount": 2,
+      "fileName": "entry_hours.js",
+      "filePath": "/Volumes/WD Black 4TB/Checkouts/worktrees/ripul/wacnext-overtime/ripul-ios-sdk/Examples/WACNext/cms/records/entry_hours.js",
+      "firstSeenAt": "2026-12-22T03:28:35.374Z",
+      "lastSeenAt": "2026-12-22T03:28:35.422Z",
+      "toolName": "Write"
+    },
+    {
+      "editCount": 2,
+      "fileName": "entry_hours_rows.js",
+      "filePath": "/Volumes/WD Black 4TB/Checkouts/worktrees/ripul/wacnext-overtime/ripul-ios-sdk/Examples/WACNext/cms/records/entry_hours_rows.js",
+      "firstSeenAt": "2026-12-22T03:28:39.330Z",
+      "lastSeenAt": "2026-12-22T03:28:39.378Z",
+      "toolName": "Write"
+    },
+    {
+      "editCount": 2,
+      "fileName": "entry_reads.test.cjs",
+      "filePath": "/Volumes/WD Black 4TB/Checkouts/worktrees/ripul/wacnext-overtime/ripul-ios-sdk/Examples/WACNext/UITests/entry_reads.test.cjs",
+      "firstSeenAt": "2026-12-22T03:30:04.883Z",
+      "lastSeenAt": "2026-12-22T03:30:05.177Z",
+      "toolName": "Write"
+    },
+    {
+      "editCount": 4,
+      "fileName": "entry-pay.cjs",
+      "filePath": "/Volumes/WD Black 4TB/Checkouts/worktrees/ripul/wacnext-overtime/ripul-ios-sdk/Examples/WACNext/cms/layout/entry-pay.cjs",
+      "firstSeenAt": "2026-12-22T03:58:14.070Z",
+      "lastSeenAt": "2026-12-22T03:59:49.592Z",
+      "toolName": "Write"
+    },
+    {
+      "editCount": 2,
+      "fileName": "manual_windows.js",
+      "filePath": "/Volumes/WD Black 4TB/Checkouts/worktrees/ripul/wacnext-overtime/ripul-ios-sdk/Examples/WACNext/cms/controls/manual_windows.js",
+      "firstSeenAt": "2026-12-22T05:18:16.596Z",
+      "lastSeenAt": "2026-12-22T05:19:25.231Z",
+      "toolName": "Write"
+    },
+    {
+      "editCount": 2,
+      "fileName": "PayRuleRefusal.swift",
+      "filePath": "/Volumes/WD Black 4TB/Checkouts/worktrees/ripul/wacnext-overtime/ripul-ios-sdk/Examples/WACNext/WACNext/PayRuleRefusal.swift",
+      "firstSeenAt": "2026-12-22T07:13:48.475Z",
+      "lastSeenAt": "2026-12-22T07:13:48.529Z",
+      "toolName": "Write"
+    },
+    {
+      "editCount": 1,
+      "fileName": "clock-page.cjs",
+      "filePath": "/Volumes/WD Black 4TB/Checkouts/worktrees/ripul/wacnext-shifts/ripul-ios-sdk/Examples/WACNext/cms/clock/clock-page.cjs",
+      "firstSeenAt": "2026-12-22T11:59:47.800Z",
+      "lastSeenAt": "2026-12-22T11:59:47.800Z",
+      "toolName": "Write"
+    },
+    {
+      "editCount": 1,
+      "fileName": "clock_shift.test.cjs",
+      "filePath": "/Volumes/WD Black 4TB/Checkouts/worktrees/ripul/wacnext-shifts/ripul-ios-sdk/Examples/WACNext/UITests/clock_shift.test.cjs",
+      "firstSeenAt": "2026-12-22T12:01:17.466Z",
+      "lastSeenAt": "2026-12-22T12:01:17.466Z",
+      "toolName": "Write"
+    },
+    {
+      "editCount": 1,
+      "fileName": "CmsAmountAdditionSheet.swift",
+      "filePath": "/Volumes/WD Black 4TB/Checkouts/worktrees/ripul/wacnext-shifts/ripul-ios-sdk/Sources/RipulAgent/CmsRender/CmsAmountAdditionSheet.swift",
+      "firstSeenAt": "2026-12-22T12:17:04.119Z",
+      "lastSeenAt": "2026-12-22T12:17:04.119Z",
+      "toolName": "Write"
+    }
+  ],
+  "goal": "Move WAC Next's app, its notes and wac for business out of Ripul into a private repository of their own, building against a released SDK",
+  "goalSetAt": "2026-12-23T13:49:10.653Z",
+  "id": "cli_282e1c80-a301-4188-b124-672c5560b2a5",
+  "milestones": [
+    {
+      "anchor": {
+        "correlationId": "cli_import_user_abs2353",
+        "ts": 1797904512206
+      },
+      "at": "2026-12-22T02:29:46.123Z",
+      "author": "agent",
+      "createdAt": "2026-12-22T02:29:46.181Z",
+      "detail": "One such entry stopped the whole live app opening. Fixed on the live site (no new build needed) and checked in the simulator on the live sites: Home, Records and the entry show £225.00, as in wac.",
+      "id": "ms_mxy35sej_z1bx",
+      "kind": "delivered",
+      "title": "WACNext opens again for anyone paid a “6pm – 12am” style bonus",
+      "updatedAt": "2026-12-22T02:29:46.181Z"
+    },
+    {
+      "anchor": {
+        "ts": 1797915312320
+      },
+      "at": "2026-12-22T04:55:12.320Z",
+      "author": "agent",
+      "createdAt": "2026-12-22T04:55:12.335Z",
+      "detail": "Any break taken with the live timer that wasn't an exact number of minutes left the finished shift at \"These details couldn't be loaded\" and saved ones read-only. Found side by side with wac, fixed and live in the CMS (v76).",
+      "id": "ms_mxy8ctkx_93pm",
+      "kind": "delivered",
+      "title": "WACNext can save and edit shifts with a timed break again",
+      "updatedAt": "2026-12-22T04:55:12.335Z"
+    },
+    {
+      "anchor": {
+        "ts": 1797934772174
+      },
+      "at": "2026-12-22T10:19:32.174Z",
+      "author": "agent",
+      "createdAt": "2026-12-22T10:19:32.205Z",
+      "detail": "25 functions published and checked in the published app: rules read, save and price like the wac app, and an entry's times can be changed again with its rule pay kept. The matching pages and a new build follow.",
+      "id": "ms_mxyjxwwe_eqsa",
+      "kind": "delivered",
+      "title": "WACNext's new overtime and pay rules library is live",
+      "updatedAt": "2026-12-22T10:19:32.205Z"
+    },
+    {
+      "anchor": {
+        "ts": 1797935913780
+      },
+      "at": "2026-12-22T10:38:33.780Z",
+      "author": "agent",
+      "createdAt": "2026-12-22T10:38:33.827Z",
+      "detail": "Build 202612221035 with the pages, sheets and pay lines compared side by side with wac: every kind of rule, a rule for every role, the overtime payday and its cut-off, hand-added overtime, breaks in overtime. Library, pages and app are all live.",
+      "id": "ms_mxykmdro_fgux",
+      "kind": "delivered",
+      "title": "WACNext's overtime rules match the wac app, in a new build to install",
+      "updatedAt": "2026-12-22T10:38:33.827Z"
+    },
+    {
+      "anchor": {
+        "ts": 1797947528699
+      },
+      "at": "2026-12-22T13:52:08.699Z",
+      "author": "agent",
+      "createdAt": "2026-12-22T13:52:08.742Z",
+      "detail": "Build 202612221346 and the published pages: rounding, breaks, holding to wac out, the finish page, new entries and their pay, compared side by side with wac. Updating the app's library no longer signs people out.",
+      "id": "ms_mxyrjbwb_pcm4",
+      "kind": "delivered",
+      "title": "wac in, wac out and adding shifts are live in WACNext as in wac",
+      "updatedAt": "2026-12-22T14:07:41.061Z"
+    },
+    {
+      "anchor": {
+        "ts": 1797954144648
+      },
+      "at": "2026-12-22T15:42:24.648Z",
+      "author": "agent",
+      "createdAt": "2026-12-22T15:42:24.672Z",
+      "detail": "Build 202612221527, with the library and pages live. Checked on the simulator with the published site: start from a saved shift, attach a photo, save, reopen, delete. Saved shifts can't be edited yet.",
+      "id": "ms_mxyvh4so_2jok",
+      "kind": "delivered",
+      "title": "Saved shifts, photos and PDFs work in WACNext as in wac, in a new build",
+      "updatedAt": "2026-12-22T15:42:24.672Z"
+    },
+    {
+      "anchor": {
+        "ts": 1797981946149
+      },
+      "at": "2026-12-22T23:25:46.149Z",
+      "author": "agent",
+      "createdAt": "2026-12-22T23:25:46.175Z",
+      "detail": "The core improvements are joined to today's main on a branch. The app builds on it unchanged, about 30 screens match today's pixel for pixel, and 838 engine tests pass. Saving, overtime and the clock are still to be tried on it.",
+      "id": "ms_mxzc10kl_be83",
+      "kind": "delivered",
+      "title": "WAC Next runs on the shared engine and looks the same",
+      "updatedAt": "2026-12-22T23:25:46.175Z"
+    },
+    {
+      "anchor": {
+        "ts": 1797985880103
+      },
+      "at": "2026-12-23T00:31:20.103Z",
+      "author": "agent",
+      "createdAt": "2026-12-23T00:31:20.162Z",
+      "detail": "Found by cutting the signal in a simulator: a shift could wait for good, and a late break or wac out was saved with the time it was sent. Fixed on the engine branch and in WAC Next's live functions; phone build 202612230028.",
+      "id": "ms_mxzedc13_y1n5",
+      "kind": "delivered",
+      "title": "Shifts made with no signal go up by themselves, with the right times",
+      "updatedAt": "2026-12-23T00:31:20.162Z"
+    },
+    {
+      "anchor": {
+        "ts": 1798024687831
+      },
+      "at": "2026-12-23T11:18:07.831Z",
+      "author": "agent",
+      "createdAt": "2026-12-23T11:18:07.866Z",
+      "detail": "Peter chose \"Straight into main\". Every CMS site now gets WAC Next's forms, clock, lists and offline saving. Not yet tried: Ripul's own Home and lists, signed in, on a real phone; that comes with the next ordinary build.",
+      "id": "ms_my01h49j_7z14",
+      "kind": "delivered",
+      "title": "WAC Next's core CMS improvements are in Ripul's main version",
+      "updatedAt": "2026-12-23T11:18:07.866Z"
+    }
+  ],
+  "modelHistory": [],
+  "notes": [],
+  "participants": [
+    {
+      "displayName": "Peter Maude",
+      "firstSeenAt": "2026-12-21T23:46:12.359Z",
+      "group": "web",
+      "id": "human-user_3AONWcmlO5RS8dj3lRzQZtYXFxA",
+      "kind": "human",
+      "lastSeenAt": "2026-12-23T12:28:41.025Z"
+    },
+    {
+      "displayName": "Claude",
+      "firstSeenAt": "2026-12-22T00:03:11.936Z",
+      "group": "Local · Claude Code CLI",
+      "id": "claude-cli-raw-synthetic",
+      "kind": "agent",
+      "lastSeenAt": "2026-12-22T17:57:56.995Z"
+    }
+  ],
+  "shortcuts": [
+    {
+      "author": "agent",
+      "createdAt": "2026-12-22T10:38:17.688Z",
+      "id": "sc_mxykm1bq_l22k",
+      "key": true,
+      "kind": "url",
+      "title": "Install WAC Next",
+      "updatedAt": "2026-12-22T10:38:17.688Z",
+      "url": "https://wac-ota.osintsupport.workers.dev/wac-next.html"
+    }
+  ],
+  "tags": [],
+  "updatedAt": "2026-12-23T14:09:42.678Z"
+}
