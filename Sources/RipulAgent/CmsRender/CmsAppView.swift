@@ -99,18 +99,18 @@ extension CmsAppController {
     /// forgotten after ten minutes.
     @discardableResult
     public static func open(link url: URL) -> Bool {
-        guard url.host == "ripul-page", let slug = url.pathComponents.dropFirst().first, !slug.isEmpty else { return false }
-        waiting.send((slug, Date()))
+        guard let link = CmsWidgetLink(url: url) else { return false }
+        waiting.send((link, Date()))
         return true
     }
 
-    static let waiting = CurrentValueSubject<(slug: String, at: Date)?, Never>(nil)
+    static let waiting = CurrentValueSubject<(link: CmsWidgetLink, at: Date)?, Never>(nil)
 
-    /// The page a link asked for, once.
-    static func takeLink(now: Date = Date()) -> String? {
-        guard let link = waiting.value else { return nil }
+    /// What a link asked for, once.
+    static func takeLink(now: Date = Date()) -> CmsWidgetLink? {
+        guard let waited = waiting.value else { return nil }
         waiting.send(nil)
-        return now.timeIntervalSince(link.at) < 600 ? link.slug : nil
+        return now.timeIntervalSince(waited.at) < 600 ? waited.link : nil
     }
 }
 
@@ -949,8 +949,8 @@ private struct CmsAppTabsView: View {
             handle(request)
         }
         .onReceive(CmsAppController.waiting) { link in
-            guard link != nil, nav != nil || !hasTabs, let slug = CmsAppController.takeLink() else { return }
-            open(slug)
+            guard link != nil, nav != nil || !hasTabs, let link = CmsAppController.takeLink() else { return }
+            follow(link)
         }
         .onChange(of: runtime.signInGeneration) { _ in followSignIn() }
         .onChange(of: roots.featureSlug) { _ in refreshTabs() }
@@ -1189,7 +1189,7 @@ private struct CmsAppTabsView: View {
             controller.pending = nil
             handle(request)
         }
-        if let slug = CmsAppController.takeLink() { open(slug) }
+        if let link = CmsAppController.takeLink() { follow(link) }
         if let nav {
             storedTab = nav.selected
             controller.selectedTabID = nav.selected
@@ -1230,6 +1230,18 @@ private struct CmsAppTabsView: View {
         case .closeMore:
             chrome.closeMore()
         }
+    }
+
+    /// Opens a link's page with what it says already chosen, so the page reads for that at once.
+    private func follow(_ link: CmsWidgetLink) {
+        if runtime.widgets.value.contains(where: { CmsWidgetDeclaration($0)?.offers(link) == true }) {
+            if let query = link.query { runtime.setSelectedRows(query, rows: [link.row]) }
+            let lists = link.choices.isEmpty ? [] : loader.allPages.first { $0.slug == link.page }?.blocks?.allBlocks() ?? []
+            for (slug, value) in link.choices {
+                if let list = lists.first(where: { $0.slug == slug && $0.type == "listSelector" }) { runtime.pick(value, in: list) }
+            }
+        }
+        open(link.page)
     }
 
     private func open(_ slug: String, params: [String: String] = [:]) {

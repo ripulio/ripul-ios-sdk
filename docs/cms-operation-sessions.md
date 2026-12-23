@@ -19,6 +19,11 @@ Cancel checks the current server record, protects conflicting edits and restores
 the opening values only if necessary. A dismissed form or terminated process
 cannot automatically reverse a completed write.
 
+Identical reads made at the same time share one request. A read that skips the
+cache (`cachePolicy: "bypass"`) always makes its own, in place of one still on
+its way, and whoever asked first gets that newer answer. As an app starts,
+several of its pages often ask one such question together.
+
 ## Host responsibilities
 
 - Bind a logical origin to a specific service. Keep authentication and redirect

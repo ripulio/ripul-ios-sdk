@@ -180,6 +180,21 @@ struct CmsChoiceList: Equatable {
     }
 }
 
+extension CmsRuntime {
+    /// Picks an option in a choice list as a tap on it would, loaded or not: a value of its own, or
+    /// a period by its operator (`thisWeek`).
+    func pick(_ value: String, in list: CmsBlock) {
+        let props = resolvedProps(for: list), slug = list.slug ?? list.id
+        if CmsChoiceList.writtenOptions(props).contains(where: { $0.predicate == value }) {
+            // `between` needs its dates, which only a person can give.
+            guard value != "between", let parameter = props.string("parameterId"), !parameter.isEmpty else { return }
+            return setParameter(parameter, value: CmsChoiceList.parameterValue(value))
+        }
+        listChoices[slug] = .init(selection: [value], range: nil, knownOptionIDs: listChoices[slug]?.knownOptionIDs)
+        setSelectedRows(slug, rows: [["value": .string(value), "count": .number(1)]])
+    }
+}
+
 struct CmsListSelectorBlockView: View {
     let block: CmsBlock
     @EnvironmentObject private var runtime: CmsRuntime

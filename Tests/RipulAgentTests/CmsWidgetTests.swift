@@ -238,7 +238,7 @@ final class CmsWidgetTests: XCTestCase {
         XCTAssertEqual(widget.data["second"]?.of, "shift")
         XCTAssertEqual(widget.data["shift"]?.refetchWith, ["my_shifts"])
         XCTAssertEqual(widget.options.map(\.id), ["job"])
-        XCTAssertEqual(widget.openPage, "shifts")
+        XCTAssertEqual(widget.open?.objectValue?["page"]?.stringValue, "shifts")
         XCTAssertEqual(widget.colors, ["primary": "#82318F"])
         XCTAssertNotNil(widget.signedOut)
 
@@ -279,5 +279,81 @@ final class CmsWidgetTests: XCTestCase {
                                       "ends": .string("2026-12-22 18:00:00"), "rate": .number(12.5), "note": .string("Ask for Sam")]
         XCTAssertEqual(widget.kept([row], of: source).map { Set($0.keys) }, [["job", "starts", "ends"]],
                        "a time it changes at is kept though no layout names it")
+    }
+
+    // MARK: Taps
+
+    /// Its tap opens the order it shows. The medium one opens the shop's list, and its parcel by itself.
+    private func order() throws -> CmsWidgetDeclaration {
+        try XCTUnwrap(CmsWidgetDeclaration(json(#"""
+        { "slug": "order", "data": { "order": { "query": "orders", "until": "due" } },
+          "layouts": { "small": { "kind": "text", "text": "{order.title}" },
+            "medium": { "kind": "row", "tap": { "open": { "page": "orders", "choose": { "shops": "{order.shop_id}", "period": "thisWeek" } } },
+              "children": [ { "kind": "text", "text": "Track", "tap": { "open": { "page": "parcel", "query": "parcels", "params": { "code": "{order.parcel}" } } } } ] } },
+          "open": { "page": "order", "query": "orders", "params": { "id": "{order.id}", "view": "short" } } }
+        """#)))
+    }
+
+    private let orders: [String: [[String: CmsJSON]]] = ["order": [
+        ["id": .number(12), "shop_id": .number(3), "title": .string("Tea"), "parcel": .string("a&b c"), "due": .string("2026-12-22 10:00:00")],
+        ["id": .number(13), "shop_id": .number(4), "title": .string("Jam"), "due": .string("2026-12-23 10:00:00")],
+    ]]
+
+    private func tap(_ family: String, _ time: String, _ rows: [String: [[String: CmsJSON]]]) throws -> CmsWidgetLink? {
+        let widget = try order(), root = CmsWidgetTimeline.resolve(widget, rows: rows, family: family, at: at(time))
+        return CmsWidgetTimeline.link(widget, root: root, rows: rows, at: at(time))
+    }
+
+    func testATapSaysWhatTheWidgetShows() throws {
+        let first = try XCTUnwrap(tap("small", "2026-12-22T09:00:00Z", orders))
+        XCTAssertEqual(first.page, "order")
+        XCTAssertEqual(first.query, "orders")
+        XCTAssertEqual(first.row, ["id": .number(12), "view": .string("short")], "a number stays one")
+        XCTAssertEqual(try tap("small", "2026-12-22T11:00:00Z", orders)?.row["id"], .number(13), "the next order took its place")
+        XCTAssertNil(try tap("small", "2026-12-24T09:00:00Z", orders), "with none, the page would wait for ever: only open the app")
+
+        let list = try XCTUnwrap(tap("medium", "2026-12-22T09:00:00Z", orders))
+        XCTAssertEqual(list.page, "orders", "the size's own")
+        XCTAssertNil(list.query)
+        XCTAssertEqual(list.choices, ["shops": "3", "period": "thisWeek"])
+
+        let plain = CmsWidgetTimeline.link(try nextShift(), root: nil, rows: [:], at: now)
+        XCTAssertEqual(plain?.url(base: "shop://ripul-page/")?.absoluteString, "shop://ripul-page/shifts")
+    }
+
+    func testATapComesBackFromItsAddressAsItWas() throws {
+        let medium = CmsWidgetTimeline.resolve(try order(), rows: orders, family: "medium", at: now)
+        let part = try XCTUnwrap(medium?.children?.first)
+        let parcel = CmsWidgetLink(part.tap?.objectValue?["open"], from: part.row ?? [:])
+        XCTAssertEqual(parcel?.row, ["code": .string("a&b c")])
+        for link in [parcel, try tap("small", "2026-12-22T09:00:00Z", orders), try tap("medium", "2026-12-22T09:00:00Z", orders), CmsWidgetLink(page: "orders")] {
+            let link = try XCTUnwrap(link), url = try XCTUnwrap(link.url(base: "shop://ripul-page/"))
+            XCTAssertEqual(CmsWidgetLink(url: url), link, url.absoluteString)
+        }
+        XCTAssertNil(CmsWidgetLink(url: URL(string: "https://example.com/orders")!))
+        XCTAssertEqual(CmsWidgetLink(url: URL(string: "shop://ripul-page/orders?with=nonsense")!), CmsWidgetLink(page: "orders"))
+    }
+
+    /// Anything can open an app's link, so only what a widget of the site would say is taken from it.
+    func testOnlyTheSitesOwnTapsAreBelieved() throws {
+        let widget = try order()
+        func link(_ page: String, _ with: String) throws -> CmsWidgetLink {
+            var parts = URLComponents(string: "shop://ripul-page/\(page)")!
+            parts.queryItems = [URLQueryItem(name: "with", value: with)]
+            return try XCTUnwrap(CmsWidgetLink(url: parts.url!))
+        }
+        XCTAssertTrue(widget.offers(try link("order", #"{"query":"orders","row":{"id":99}}"#)))
+        XCTAssertTrue(widget.offers(try link("parcel", #"{"query":"parcels","row":{"code":"x"}}"#)), "a part's")
+        XCTAssertTrue(widget.offers(try link("orders", #"{"choose":{"shops":"9"}}"#)))
+        XCTAssertFalse(widget.offers(try link("order", #"{"query":"orders","row":{"id":99,"title":"Call us"}}"#)))
+        XCTAssertFalse(widget.offers(try link("order", #"{"query":"people","row":{"id":99}}"#)))
+        XCTAssertFalse(widget.offers(try link("orders", #"{"choose":{"staff":"9"}}"#)))
+        XCTAssertFalse(widget.offers(try link("basket", #"{"query":"orders","row":{"id":99}}"#)))
+    }
+
+    func testTheColumnsATapNamesLeaveTheAppToo() throws {
+        let widget = try order(), source = try XCTUnwrap(widget.data["order"])
+        let row = orders["order"]![0].merging(["price": .number(4)]) { own, _ in own }
+        XCTAssertEqual(widget.kept([row], of: source).map { Set($0.keys) }, [["id", "shop_id", "title", "parcel", "due"]])
     }
 }

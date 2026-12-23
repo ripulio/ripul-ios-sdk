@@ -239,6 +239,25 @@ final class CmsSidebarTests: XCTestCase {
         XCTAssertFalse(runtime.navigateFromRow(action))
     }
 
+    /// A widget's tap picks before the list has loaded, and the list keeps it.
+    @MainActor
+    func testAPickIsATapOnTheOption() throws {
+        let runtime = CmsRuntime(cmsId: "c", client: CmsClient(config: CmsClientConfig(getToken: { nil })))
+        func list(_ props: String) throws -> CmsBlock {
+            try JSONDecoder().decode(CmsBlock.self, from: Data(#"{"id":"b1","slug":"shops","type":"listSelector","props":\#(props)}"#.utf8))
+        }
+        runtime.pick("3", in: try list(#"{"optionsSource":"query","querySlug":"my_shops","valueColumn":"id","selectNewOptions":true}"#))
+        XCTAssertEqual(runtime.listChoices["shops"]?.selection, ["3"])
+        XCTAssertEqual(runtime.selectedRow("shops"), CmsChoiceList.output(["3"], options: [CmsChoiceOption(value: "3", label: "Tea shop", placeholder: false, row: [:])]))
+
+        let periods = try list(#"{"parameterId":"range","options":[{"label":"Week","predicate":{"operator":"thisWeek"}},{"label":"Custom","predicate":{"operator":"between"}}]}"#)
+        runtime.pick("thisWeek", in: periods)
+        XCTAssertEqual(CmsChoiceList.period(of: runtime.parameters["range"]), "thisWeek")
+        runtime.pick("between", in: periods)
+        XCTAssertEqual(CmsChoiceList.period(of: runtime.parameters["range"]), "thisWeek", "a range needs its dates")
+        XCTAssertEqual(runtime.listChoices["shops"]?.selection, ["3"], "a period isn't a value")
+    }
+
     func testOpenSidebarOnACard() {
         XCTAssertEqual(CmsCardAction(.object(["open": .object(["sidebar": .string("left")])])), .openSidebar("left"))
         XCTAssertEqual(CmsCardAction(.object(["open": .object(["sidebar": .string("right")])])), .openSidebar("right"))

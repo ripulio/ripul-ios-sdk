@@ -56,11 +56,14 @@ public struct CmsWidgetDeclaration: Equatable {
     public var layouts: [String: CmsJSON]
     public var empty: CmsJSON?
     public var signedOut: CmsJSON?
-    public var openPage: String?
+    /// Where a tap goes (`CmsWidgetLink`), unless the size's outermost node has a `tap` of its own.
+    public var open: CmsJSON?
+    /// Every `open` in it, the whole widget's and its parts'.
+    let opens: [[String: CmsJSON]]
     /// Palette roles this widget draws in a colour of its own, as hex, over the site's.
     public var colors: [String: String]
     public var sample: [String: [[String: CmsJSON]]]
-    /// Every word its layouts hold, to tell which columns they name.
+    /// Every word its layouts and taps hold, to tell which columns they name.
     private var words: String
 
     public init?(_ json: CmsJSON?) {
@@ -83,10 +86,21 @@ public struct CmsWidgetDeclaration: Equatable {
         layouts = (o.object("layouts") ?? [:]).filter { $0.value.objectValue != nil }
         empty = o.object("states")?["empty"]
         signedOut = o.object("states")?["signedOut"]
-        openPage = o.object("open")?.string("page")
+        let trees = [.object(layouts), empty ?? .null, signedOut ?? .null]
+        open = o["open"]
+        opens = [o.object("open")].compactMap { $0 } + Self.taps(trees)
         colors = (o.object("colors") ?? [:]).compactMapValues(\.stringValue)
         sample = (o.object("sample") ?? [:]).compactMapValues { $0.arrayValue?.compactMap(\.objectValue) }
-        words = Self.words([.object(layouts), empty ?? .null, signedOut ?? .null])
+        words = Self.words(trees + [open ?? .null])
+    }
+
+    /// The `open` of every `tap` in these trees.
+    private static func taps(_ values: [CmsJSON]) -> [[String: CmsJSON]] {
+        values.flatMap { value -> [[String: CmsJSON]] in
+            if let items = value.arrayValue { return taps(items) }
+            guard let fields = value.objectValue else { return [] }
+            return [fields.object("tap")?.object("open")].compactMap { $0 } + taps(Array(fields.values))
+        }
     }
 
     private static func words(_ values: [CmsJSON]) -> String {
@@ -369,18 +383,35 @@ public enum CmsWidgetTimeline {
     /// are; `repeat`, `bars` and `{ rows }` conditions read them all.
     public static func resolve(_ widget: CmsWidgetDeclaration, rows: [String: [[String: CmsJSON]]], family: String,
                                at date: Date) -> CmsPrimitive? {
+        let now = current(widget, rows, at: date)
+        let nothing = !widget.data.isEmpty && now.values.allSatisfy(\.isEmpty)
+        let tree = nothing ? (widget.empty ?? widget.layouts[family]) : widget.layouts[family]
+        return resolve(tree, row: first(now), rows: now, at: date)
+    }
+
+    /// Where a tap on the whole widget goes at a moment: `root`'s own `tap`, or the widget's `open`.
+    /// nil only opens the app.
+    package static func link(_ widget: CmsWidgetDeclaration, root: CmsPrimitive?, rows: [String: [[String: CmsJSON]]],
+                             at date: Date) -> CmsWidgetLink? {
+        CmsWidgetLink(root?.tap?.objectValue?["open"] ?? widget.open, from: first(current(widget, rows, at: date)))
+    }
+
+    /// Each source's rows at a moment.
+    private static func current(_ widget: CmsWidgetDeclaration, _ rows: [String: [[String: CmsJSON]]], at date: Date) -> [String: [[String: CmsJSON]]] {
         var now: [String: [[String: CmsJSON]]] = [:]
         for (name, source) in widget.data {
             let whole = source.of ?? name
             guard let own = widget.data[whole] else { continue }
             now[name] = Array(current(own, rows[whole] ?? [], at: date).dropFirst(source.skip))
         }
-        let nothing = !widget.data.isEmpty && now.values.allSatisfy(\.isEmpty)
-        let tree = nothing ? (widget.empty ?? widget.layouts[family]) : widget.layouts[family]
-        let first = now.mapValues { rows in
+        return now
+    }
+
+    /// What `{shift.job}` and `{shift.count}` read.
+    private static func first(_ now: [String: [[String: CmsJSON]]]) -> [String: CmsJSON] {
+        now.mapValues { rows in
             CmsJSON.object((rows.first ?? [:]).merging(["count": .number(Double(rows.count))]) { own, _ in own })
         }
-        return resolve(tree, row: first, rows: now, at: date)
     }
 
     /// A tree on its own (a state's), at a moment.

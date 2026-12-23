@@ -83,13 +83,14 @@ struct CmsWidgetEntryView: View {
     var entry: CmsWidgetEntry
     @Environment(\.colorScheme) private var scheme
     @Environment(\.widgetContentMargins) private var margins
+    @Environment(\.widgetFamily) private var family
 
     var body: some View {
         let palette = CmsWidgetPalette(look: entry.look, isDark: scheme == .dark)
         let ground = entry.root?.background
         Group {
             if let root {
-                CmsWidgetNodeView(node: root, palette: palette, now: entry.date)
+                CmsWidgetNodeView(node: root, palette: palette, now: entry.date, linkBase: family == .systemSmall ? nil : entry.linkBase)
             } else {
                 // Removed from the site, or no layout for this size.
                 Text("Not available").font(.footnote).foregroundStyle(palette.color(.mutedText)) // theme-exempt: a widget has the site's palette, not the host's theme
@@ -98,17 +99,19 @@ struct CmsWidgetEntryView: View {
         // iOS's own margins, unless the layout has its own `padding`.
         .padding(entry.root?.padding == nil ? margins : EdgeInsets())
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
-        .widgetURL(entry.url)
+        .widgetURL(entry.linkBase.flatMap { entry.link?.url(base: $0) })
         .containerBackground(for: .widget) {
             palette.color(ground, default: .paper).opacity(ground == nil ? 1 : entry.root?.backgroundOpacity ?? 1)
         }
     }
 
     /// The outermost node's background is the whole widget's, out to its edges and gone where
-    /// iOS removes it (StandBy, a tinted Home Screen), so it isn't drawn again inside the margins.
+    /// iOS removes it (StandBy, a tinted Home Screen), so it isn't drawn again inside the margins. Its
+    /// tap is the whole widget's too.
     private var root: CmsPrimitive? {
         var root = entry.root
         root?.background = nil
+        root?.tap = nil
         return root
     }
 }
@@ -117,11 +120,23 @@ struct CmsWidgetNodeView: View {
     let node: CmsPrimitive
     let palette: CmsWidgetPalette
     let now: Date
+    /// What the app's links start with. nil in a small widget, where iOS allows no tap but the whole widget's.
+    var linkBase: String?
     /// In an overlay, where it may lie behind words.
     var layered = false
     @Environment(\.widgetRenderingMode) private var mode
 
     var body: some View {
+        if let link { Link(destination: link) { box } } else { box }
+    }
+
+    /// This part's own tap.
+    private var link: URL? {
+        guard let linkBase, let open = node.tap?.objectValue?["open"] else { return nil }
+        return CmsWidgetLink(open, from: node.row ?? [:])?.url(base: linkBase)
+    }
+
+    private var box: some View {
         framed
             .background { background }
             .overlay { border }
@@ -259,7 +274,7 @@ struct CmsWidgetNodeView: View {
     private var gap: CGFloat { CGFloat(node.gap ?? 0) }
 
     private func view(_ child: CmsPrimitive, layered: Bool = false) -> AnyView {
-        AnyView(CmsWidgetNodeView(node: child, palette: palette, now: now, layered: layered))
+        AnyView(CmsWidgetNodeView(node: child, palette: palette, now: now, linkBase: link == nil ? linkBase : nil, layered: layered))
     }
 
     /// A spacer has only the room the rest leave: on equal terms it takes a share of the

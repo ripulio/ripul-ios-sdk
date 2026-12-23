@@ -119,19 +119,24 @@ final class CmsOperationTests: XCTestCase {
         XCTAssertEqual(sends, 3)
     }
 
-    func testLateReadCannotRefillAnInvalidatedCache() async throws {
-        let server = Server()
-        let runner = try Runner(functions: [], apiOperations: [json(read)],
-                                host: .init(origin: "test", send: { await server.accept($0) }))
-        let id: Row = ["id": .number(1)]
-        let first = Task { try await runner.run("read", inputs: id, writing: false) }
-        await server.started()
-        _ = try await runner.run("read", inputs: id, writing: false, bypassCache: true)
-        await server.resume()
-        do { _ = try await first.value; XCTFail("Superseded read returned") }
-        catch { XCTAssertTrue(error is CancellationError) }
-        let cached = try await runner.run("read", inputs: id, writing: false)
-        XCTAssertEqual(cached, .number(2))
+    /// Whoever asked first gets the newer answer: not their own late one, and not a failure. As an app
+    /// starts, several of its pages can each insist on a fresh answer to one question.
+    func testAReadOvertakenByANewerOneGetsItsAnswer() async throws {
+        for bypass in [false, true] {
+            let server = Server()
+            let runner = try Runner(functions: [], apiOperations: [json(read)],
+                                    host: .init(origin: "test", send: { await server.accept($0) }))
+            let id: Row = ["id": .number(1)]
+            let first = Task { try await runner.run("read", inputs: id, writing: false, bypassCache: bypass) }
+            await server.started()
+            let second = try await runner.run("read", inputs: id, writing: false, bypassCache: true)
+            XCTAssertEqual(second, .number(2))
+            await server.resume()
+            let answer = try await first.value
+            XCTAssertEqual(answer, .number(2), "the late one was 1")
+            let cached = try await runner.run("read", inputs: id, writing: false)
+            XCTAssertEqual(cached, .number(2), "a late reply cannot refill the cache")
+        }
     }
 
     func testReadCannotNestWriteOrCycleAndPrivateInputsCannotEnterExpressions() throws {

@@ -295,7 +295,7 @@ final class CmsWidgetReadsTests: XCTestCase {
         XCTAssertFalse(CmsAppController.open(link: URL(string: "com.googleusercontent.apps.1:/oauth2redirect")!))
         XCTAssertNil(CmsAppController.takeLink())
         XCTAssertTrue(CmsAppController.open(link: URL(string: "shop://ripul-page/shift_now")!))
-        XCTAssertEqual(CmsAppController.takeLink(), "shift_now")
+        XCTAssertEqual(CmsAppController.takeLink()?.page, "shift_now")
         XCTAssertNil(CmsAppController.takeLink(), "once")
         XCTAssertTrue(CmsAppController.open(link: URL(string: "shop://ripul-page/shift_now")!))
         XCTAssertNil(CmsAppController.takeLink(now: Date().addingTimeInterval(700)), "not long after")

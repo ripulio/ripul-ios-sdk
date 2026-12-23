@@ -87,7 +87,9 @@ struct CmsWidgetEntry: TimelineEntry {
     var date: Date
     var root: CmsPrimitive?
     var look: CmsWidgetLook
-    var url: URL?
+    /// What the app's links start with, and where a tap goes. nil only opens the app.
+    var linkBase: String?
+    var link: CmsWidgetLink?
 }
 
 /// Works out a widget's entries from what the app left.
@@ -107,7 +109,7 @@ struct CmsWidgetEntries<Kind: CmsWidgetKind> {
         let root = widget.flatMap {
             CmsWidgetTimeline.resolve($0, rows: $0.chosen([:], in: $0.sampleRows(now: now)), family: CmsWidgetFamily.name(family), at: now)
         }
-        return CmsWidgetEntry(date: now, root: root, look: snapshot?.look ?? CmsWidgetLook(json), url: nil)
+        return CmsWidgetEntry(date: now, root: root, look: snapshot?.look ?? CmsWidgetLook(json))
     }
 
     private static func all(_ family: WidgetFamily, _ snapshot: CmsWidgetSnapshot?, picks: [String: String]) -> [CmsWidgetEntry] {
@@ -115,13 +117,13 @@ struct CmsWidgetEntries<Kind: CmsWidgetKind> {
         guard let snapshot, let widget = CmsWidgetDeclaration(snapshot.declaration) else {
             // Never opened, or signed out.
             return [CmsWidgetEntry(date: now, root: CmsWidgetTimeline.resolve(bundled?.signedOut, at: now),
-                                   look: CmsWidgetLook(json), url: nil)]
+                                   look: CmsWidgetLook(json))]
         }
-        let url = widget.openPage.flatMap { page in snapshot.linkBase.flatMap { URL(string: $0 + page) } }
         let rows = widget.chosen(picks, in: snapshot.rows)
         return CmsWidgetTimeline.dates(widget, rows: rows, now: now).map { date in
-            CmsWidgetEntry(date: date, root: CmsWidgetTimeline.resolve(widget, rows: rows, family: CmsWidgetFamily.name(family), at: date),
-                           look: snapshot.look, url: url)
+            let root = CmsWidgetTimeline.resolve(widget, rows: rows, family: CmsWidgetFamily.name(family), at: date)
+            return CmsWidgetEntry(date: date, root: root, look: snapshot.look, linkBase: snapshot.linkBase,
+                                  link: CmsWidgetTimeline.link(widget, root: root, rows: rows, at: date))
         }
     }
 

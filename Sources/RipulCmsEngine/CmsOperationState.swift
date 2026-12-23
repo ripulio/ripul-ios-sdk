@@ -102,9 +102,12 @@ package struct CmsWriteScope {
 package actor CmsOperationState {
     package init() {}
 
-    private struct Flight {
-        package let id = UUID()
-        package let task: Task<CmsOperationResult, Error>
+    private final class Flight {
+        let task: Task<CmsOperationResult, Error>
+        /// The newer read of the same thing that took this one's place.
+        var next: Flight?
+
+        init(_ task: Task<CmsOperationResult, Error>) { self.task = task }
     }
     private var cache = [CmsOperationKey: (Date, CmsJSON)]()
     private var flights = [CmsOperationKey: Flight]()
@@ -196,25 +199,41 @@ package actor CmsOperationState {
         try checkOpen()
         if !bypass {
             if let (expires, output) = cache[key], expires > now { return .init(data: output, cached: true) }
-            if let flight = flights[key] { return try await flight.task.value }
+            if let flight = flights[key] { return try await answer(flight) }
         }
         // A bypass supersedes any prior read. A late reply cannot refill the cache.
-        flights[key]?.task.cancel()
+        let prior = flights[key]
         cache[key] = nil
-        let flight = Flight(task: Task {
+        let flight = Flight(Task {
             let result = try await perform()
             try Task.checkCancellation()
             return result
         })
         flights[key] = flight
-        defer { if flights[key]?.id == flight.id { flights[key] = nil } }
-        let result = try await flight.task.value
-        guard flights[key]?.id == flight.id else { throw CancellationError() }
+        prior?.next = flight
+        prior?.task.cancel()
+        defer { if flights[key] === flight { flights[key] = nil } }
+        let result = try await answer(flight)
+        if flight.next != nil { return result }
+        guard flights[key] === flight else { throw CancellationError() }
         if ttl > 0 {
             if cache.count >= 128, let first = cache.min(by: { $0.value.0 < $1.value.0 }) { cache[first.key] = nil }
             cache[key] = (now.addingTimeInterval(ttl), result.data)
         }
         return result
+    }
+
+    /// What a read says, or, when a newer one of the same thing took its place, what that one says:
+    /// as good an answer and a fresher one, not a failure for whoever asked first. As an app starts,
+    /// several of its pages can each insist on a fresh answer to one question.
+    private func answer(_ flight: Flight) async throws -> CmsOperationResult {
+        var flight = flight
+        while true {
+            let result = await flight.task.result
+            guard let next = flight.next else { return try result.get() }
+            try Task.checkCancellation()
+            flight = next
+        }
     }
 
     package func invalidate(_ keys: Set<CmsOperationKey>) async {
