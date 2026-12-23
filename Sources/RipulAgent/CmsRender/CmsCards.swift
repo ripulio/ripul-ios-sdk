@@ -68,6 +68,8 @@ enum CmsCardAction: Equatable {
     case openPage(String, params: [String: CmsJSON], query: String? = nil)
     case openURL(String, inApp: Bool = false, copy: String? = nil, copyMessage: String? = nil)
     case openCopy(String, message: String? = nil)
+    /// `open: { share: { title, text, url } }`: the system's share sheet.
+    case openShare(CmsShare)
     case openModal(String)
     case openTab(String)
     /// `open: { sidebar: 'left' | 'right' }`: the page's side drawer.
@@ -97,6 +99,7 @@ enum CmsCardAction: Equatable {
                 self = .openURL(url, inApp: open.bool("inApp") == true, copy: open.string("copy"), copyMessage: open.string("copyMessage"))
             }
             else if let copy = open.string("copy"), !copy.isEmpty { self = .openCopy(copy, message: open.string("message")) }
+            else if let share = CmsShare(open["share"]) { self = .openShare(share) }
             else if let modal = open.string("modal"), !modal.isEmpty { self = .openModal(modal) }
             else if let tab = open.string("tab") { self = .openTab(tab) }
             else if let edge = open.string("sidebar") { self = .openSidebar(edge == "right" ? "right" : "left") }

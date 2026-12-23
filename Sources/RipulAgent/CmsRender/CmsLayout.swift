@@ -117,7 +117,7 @@ package enum CmsCss {
 
     /// Twin of MUI's getContrastText: near-black text on light fills,
     /// white on dark — so an authored light accent stays legible.
-    static func contrastText(on color: Color) -> Color {
+    package static func contrastText(on color: Color) -> Color {
         isLight(color) ? Color(white: 0, opacity: 0.87) : .white
     }
 }

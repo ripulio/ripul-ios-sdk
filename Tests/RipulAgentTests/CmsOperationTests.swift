@@ -78,6 +78,31 @@ final class CmsOperationTests: XCTestCase {
         XCTAssertEqual(fresh, .number(6))
     }
 
+    /// Somebody editing an entry when the site is published saves through the library they opened it with. What that
+    /// changed is out of date in the one the pages read from by then, whether it is the next or the one after.
+    func testWhatAnOlderLibraryChangesTheNewerOneAsksForAgain() async throws {
+        let server = Server(), operations = [try json(read), try json(write)]
+        func library() throws -> Runner {
+            try Runner(functions: [], apiOperations: operations, host: .init(origin: "test", send: { await server.accept($0) }))
+        }
+        let older = try library(), newer = try library(), newest = try library()
+        let one: Row = ["id": .number(1)], two: Row = ["id": .number(2)]
+        async let opened = older.run("read", inputs: one, writing: false)
+        await server.started()
+        await server.resume()
+        _ = try await opened
+        await older.replaced(by: newer)
+        await newer.replaced(by: newest)
+        let before = try await newest.run("read", inputs: one, writing: false)
+        let other = try await newest.run("read", inputs: two, writing: false)
+        XCTAssertEqual([before, other], [.number(2), .number(3)])
+        _ = try await older.run("write", inputs: one, writing: true)
+        let after = try await newest.run("read", inputs: one, writing: false)
+        let untouched = try await newest.run("read", inputs: two, writing: false)
+        XCTAssertEqual(after, .number(5), "asked for again")
+        XCTAssertEqual(untouched, .number(3), "still what it was")
+    }
+
     func testWriteGuardAppliesDuringFlight() async throws {
         let server = Server()
         let runner = try Runner(functions: [], apiOperations: [json(write)],

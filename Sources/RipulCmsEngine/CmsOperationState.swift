@@ -170,8 +170,19 @@ package actor CmsOperationState {
     }
 
     package func finishPrivateWrite(_ path: String, invalidateReads: Bool) async {
-        if invalidateReads { await invalidate(Set(cache.keys).union(flights.keys)) }
+        if invalidateReads { await forget() }
         privateWrites.remove(path)
+    }
+
+    /// What a newer library that has taken this one's place keeps. A form opened before then still saves through this
+    /// one, and what it changes there is out of date in both.
+    private var newer: CmsOperationState?
+
+    package func precede(_ state: CmsOperationState) { if state !== self { newer = state } }
+
+    private func forget() async {
+        await clear(Set(cache.keys).union(flights.keys))
+        await newer?.forget()
     }
 
     package func checkOpen() throws {
@@ -237,6 +248,11 @@ package actor CmsOperationState {
     }
 
     package func invalidate(_ keys: Set<CmsOperationKey>) async {
+        await clear(keys)
+        await newer?.invalidate(keys)
+    }
+
+    private func clear(_ keys: Set<CmsOperationKey>) async {
         reads.removeAll()
         var pending = [Task<CmsOperationResult, Error>]()
         for key in keys {

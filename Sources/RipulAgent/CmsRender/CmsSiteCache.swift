@@ -215,11 +215,12 @@ public actor CmsSiteCache {
         guard body["pages"] is [Any] || body["functions"] is [Any] || body["apiOperations"] is [Any]
         else { throw Failure.invalidDefinition }
         var result: [String: Any] = ["cmsDefinitionId":expected, "cms":body]
-        // Of the portal's settings, its looks and what the site calls things.
+        // Of the portal's settings, its looks, what the site calls things and its own apps.
         if let portal = config["portalConfig"] as? [String: Any] {
             var kept = [String: Any]()
             if let designs = portal["designs"] as? [Any] { kept["designs"] = designs }
             if let words = portal["words"] as? [String: Any] { kept["words"] = words }
+            if let apps = portal["apps"] as? [Any] { kept["apps"] = apps }
             if !kept.isEmpty { result["portalConfig"] = kept }
         }
         guard CmsPublicField.validates(result) else { throw Failure.invalidDefinition }

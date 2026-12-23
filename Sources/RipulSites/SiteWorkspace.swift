@@ -88,6 +88,8 @@ public final class SiteWorkspace: ObservableObject {
         tool?.ended(self)
         showsPanel = false
         tool = next
+        // The app asks who it is before it is used. Whoever takes up a tool has come for the pages.
+        if next == nil { showing.ask() } else { showing.skip() }
         next?.began(self)
         phones.filter { $0.overlay != nil }.forEach { next?.appeared($0, in: self) }
     }

@@ -956,6 +956,11 @@ final class CmsTabBarFeatureRunner: ObservableObject {
                 return CmsListRowLayout.fill(template, row: row) { CmsColumnPresentation(key: $0, json: [:]) } ?? ""
             }().trimmingCharacters(in: .whitespacesAndNewlines)
             if !val.isEmpty { CmsClipboardHelper.copy(val) }
+        case .openShare(let share):
+            share.filled { template in
+                guard let row else { return template.contains("{") ? "" : template }
+                return CmsListRowLayout.fill(template, row: row) { CmsColumnPresentation(key: $0, json: [:]) } ?? ""
+            }?.present()
         case .openModal(let slug):
             let key = CmsCardAction.modalOpenKey(slug)
             if !key.isEmpty {

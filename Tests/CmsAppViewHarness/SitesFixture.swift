@@ -35,7 +35,9 @@ struct SitesFixture: View {
                     """#.utf8)).objectValue { document.insert(mine, in: SitePlace(pageId: home), at: 0) }
                 // One that nobody opens, for the list to be cleared of.
                 let old = SiteDocument(json: ["id": .string("cms_old"), "name": .string("Old copy"), "updatedAt": .string("2026-10-31T00:00:00.000Z"), "pages": .array([])])
-                server = MemoryServer(live: document, others: [old], visitorKey: CmsAppViewHost.key)
+                // `--with-website`: and one that shows the site's pages, which goes with it.
+                let web = SiteDocument(json: ["id": .string("cms_web"), "name": .string("Scratch · Web Portal"), "updatedAt": .string("2026-11-01T00:00:00.000Z"), "wrapper": .object(["baseCmsId": .string(CmsAppViewHost.cmsId)])])
+                server = MemoryServer(live: document, others: CommandLine.arguments.contains("--with-website") ? [old, web] : [old], visitorKey: CmsAppViewHost.key)
             }
         }
     }
@@ -74,6 +76,12 @@ final class PretendWebsite: URLProtocol {
     private func answer() -> (Int, String) {
         let path = request.url?.path ?? "", bearer = request.value(forHTTPHeaderField: "Authorization") ?? ""
         switch path {
+        // `--own-page`: the site has one website, and that signs in on its own page alone, as WAC's does.
+        case "/admin/site-keys" where CommandLine.arguments.contains("--own-page"):
+            return (200, """
+            {"siteKeys":[{"id":"sk_page","name":"Page","publishableKey":"\(Self.key)","cmsDefinitionId":"\(CmsAppViewHost.cmsId)","customDomains":["localhost:8126"],
+              "portalAuthOpaque":{"provider":"opaque","signIn":{"title":"Sign in","providers":[{"id":"google"}],"fields":[]}}}]}
+            """)
         case "/admin/site-keys":
             return (200, """
             {"siteKeys":[{"id":"sk_pretend","name":"Pretend","publishableKey":"\(Self.key)","cmsDefinitionId":"\(CmsAppViewHost.cmsId)","customDomains":["pretend.example"],

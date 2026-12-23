@@ -15,6 +15,10 @@ public struct SiteSummary: Identifiable, Equatable, Sendable {
     public var draftCount: Int
     /// The site whose pages it shows, when it is a wrapper: those are changed there.
     public var showsPagesOf: String?
+    /// The site it only serves: a website of its pages, or what its server calls on. They are listed together.
+    public var partOf: String?
+    /// Kept, and out of the way.
+    public var isAway: Bool
     /// The site's main colour, as its theme writes it.
     public var colour: String?
 
@@ -31,6 +35,8 @@ public struct SiteSummary: Identifiable, Equatable, Sendable {
         isApp = object.bool("isApp") ?? !site.tabs.isEmpty
         draftCount = object.double("draftCount").map(Int.init) ?? 0
         showsPagesOf = object.object("wrapperOf")?.string("baseCmsId") ?? object.object("wrapper")?.string("baseCmsId")
+        partOf = object.string("partOf") ?? showsPagesOf
+        isAway = object.bool("putAway") ?? false
         colour = object.string("colour") ?? json[["theme", "palette", "primary"]]?.stringValue
     }
 }
@@ -198,6 +204,11 @@ extension SiteServer {
     /// Gives a site another name, and leaves everything else as whoever saved last has it.
     public func rename(_ siteId: String, to name: String) async throws {
         _ = try await save(siteId, ["name": .string(name)], base: try await site(siteId).updatedAt)
+    }
+
+    /// Puts a site out of the way in the list, or back in it. Nothing changes for whoever uses it.
+    public func putAway(_ siteId: String, _ isAway: Bool) async throws {
+        _ = try await save(siteId, ["putAway": .bool(isAway)], base: try await site(siteId).updatedAt)
     }
 }
 

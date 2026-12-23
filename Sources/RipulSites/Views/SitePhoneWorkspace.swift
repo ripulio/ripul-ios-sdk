@@ -50,10 +50,6 @@ struct SitePhoneWorkspace: View {
                 SiteSaveLabel(workspace: workspace)
             }
             .frame(maxWidth: .infinity)
-            SitePersonMenu(showing: workspace.showing) { sheet = .signIn($0) } label: { isSignedIn in
-                Image(systemName: isSignedIn ? "person.crop.circle.fill.badge.checkmark" : "person.crop.circle")
-                    .font(.ripul(.title3)).foregroundStyle(isSignedIn ? .ripul(.accent) : .ripul(.text)).frame(width: 36, height: 44).contentShape(Rectangle())
-            }
             Button("Publish") { sheet = .publish }
                 .font(.ripul(SiteText.row, weight: .semibold))
                 .disabled(editor.draft == nil && !editor.canUndo)
@@ -94,7 +90,9 @@ struct SitePhoneWorkspace: View {
                 }
                 Button("Versions", systemImage: "clock.arrow.circlepath") { sheet = .versions }
                 Button("Check for Changes", systemImage: "arrow.clockwise") { Task { await editor.refresh() } }
+                SitePersonItems(showing: workspace.showing)
             } label: { Image(systemName: "ellipsis.circle").font(.ripul(.title3)).frame(maxWidth: .infinity, minHeight: 44).contentShape(Rectangle()) }
+                .accessibilityIdentifier("Sites.more")
         }
         .foregroundStyle(.ripul(.text))
         .padding(.horizontal, 8)

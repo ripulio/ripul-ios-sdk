@@ -15,11 +15,23 @@ final class SiteShowing: ObservableObject {
 
     @Published private(set) var run: Run
     /// The website somebody is signed in at.
-    @Published private(set) var door: SiteDoor?
+    @Published private(set) var door: SiteDoor? { didSet { weigh() } }
     /// The websites a session is held for, whether or not the phones show it: there is a way out of each.
     @Published private(set) var held: Set<SiteDoor.ID> = []
     /// Being signed in or out, or the last sign-in looked for.
     @Published private(set) var isChanging = false
+    /// The last sign-in has been looked for, so whether anybody is in is known.
+    private var hasLooked = false { didSet { weigh() } }
+    /// Nobody is in, and the phones ask who it is before anything else, as the app does. Not of somebody who has said
+    /// that they only change the pages.
+    @Published private(set) var asks = false
+    /// Why the last try let nobody in, and whether one is being answered now.
+    @Published private(set) var trouble: String?
+    @Published private(set) var isAnswering = false
+    private var skips = false { didSet { weigh() } }
+    /// A website somebody asked to sign in at, in private or with this device's browser. Whatever holds the phones
+    /// opens it: a phone on the desk is no place to open a page from.
+    let wanted = PassthroughSubject<(door: SiteDoor, inPrivate: Bool), Never>()
     /// Why nobody is signed in any more, when that was not asked for.
     @Published var problem: String?
     let doors: [SiteDoor]
@@ -46,6 +58,8 @@ final class SiteShowing: ObservableObject {
             signIn.$session.map { $0 != nil }.removeDuplicates().sink { [weak self] isIn in
                 if isIn { self?.held.insert(id) } else { self?.held.remove(id) }
             }.store(in: &watching)
+            signIn.$problem.removeDuplicates().sink { [weak self] in self?.trouble = $0 }.store(in: &watching)
+            signIn.$isBusy.removeDuplicates().sink { [weak self] in self?.isAnswering = $0 }.store(in: &watching)
         }
     }
 
@@ -57,8 +71,18 @@ final class SiteShowing: ObservableObject {
 
     func signIn(at door: SiteDoor) -> CmsAccountSignIn? { signIns[door.id] }
 
+    /// Only the pages are wanted, whoever's data they would have.
+    func skip() { skips = true }
+    /// The app is to be used, and it asks who it is.
+    func ask() { skips = false }
+    private func weigh() {
+        let next = !doors.isEmpty && hasLooked && door == nil && !skips
+        if asks != next { asks = next }
+    }
+
     /// Somebody still signed in from last time.
     func restore() async {
+        defer { hasLooked = true }
         guard !doors.isEmpty else { return }
         isChanging = true
         defer { isChanging = false }
@@ -87,6 +111,7 @@ final class SiteShowing: ObservableObject {
         do {
             let person = try await CmsClient(config: config).fetchPortalMembership(siteKey: door.key)
             self.door = door
+            skips = false
             problem = nil
             start(Self.feed(door.cmsId, door.key, nil, person), config)
         } catch CmsClientError.http(401, _) {
@@ -109,6 +134,7 @@ final class SiteShowing: ObservableObject {
         guard let signIn = signIns[door.id] else { return }
         isChanging = true
         defer { isChanging = false }
+        skips = false
         if self.door == door { showOwn() }
         await signIn.signOut()
     }

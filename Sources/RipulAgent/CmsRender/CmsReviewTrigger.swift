@@ -15,6 +15,8 @@ struct CmsReviewTrigger {
         /// Said once it is done, and the page that opens.
         var notice: String?
         var page: String?
+        /// `askForReview`, as after a mutation (CmsReviewRequest): asked last, once the page has opened.
+        var askForReview: CmsJSON?
 
         init?(_ json: CmsJSON?) {
             guard let raw = json?.objectValue else { return nil }
@@ -28,6 +30,7 @@ struct CmsReviewTrigger {
             onBack = raw.bool("onBack") == true
             notice = text("notice")
             page = raw.object("open")?.string("page").flatMap { $0.isEmpty ? nil : $0 }
+            askForReview = raw["askForReview"]
         }
     }
 

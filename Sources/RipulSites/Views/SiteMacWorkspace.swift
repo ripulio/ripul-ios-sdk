@@ -77,20 +77,16 @@ struct SiteMacWorkspace: View {
                     .buttonStyle(.plain).foregroundStyle(.ripul(.textSecondary)).help("Fit every phone")
                 icon("Zoom In", "plus.magnifyingglass") { request.ask(.zoom(by: 1.2)) }
             }
-            SitePersonMenu(showing: workspace.showing) { sheet = .signIn($0) } label: { isSignedIn in
-                Image(systemName: isSignedIn ? "person.crop.circle.fill.badge.checkmark" : "person.crop.circle")
-                    .foregroundStyle(isSignedIn ? .ripul(.accent) : .ripul(.text)).frame(width: 26, height: 26).contentShape(Rectangle())
-            }
-            .modifier(SitePlainMenu())
-            .help("Sign in, to see the site as one of its people")
             phonesMenu
             icon("Pages and Outline", "sidebar.left") { showsPages.toggle() }
             icon("Settings", "sidebar.right") { showsSettings.toggle() }
             RipulMenu {
                 Button("Versions and Drafts", systemImage: "clock.arrow.circlepath") { sheet = .versions }
                 Button("Check for Changes", systemImage: "arrow.clockwise") { Task { await editor.refresh() } }
+                SitePersonItems(showing: workspace.showing)
             } label: { Image(systemName: "ellipsis").frame(width: 26, height: 26).contentShape(Rectangle()) }
                 .modifier(SitePlainMenu())
+                .accessibilityIdentifier("Sites.more")
             Button("Publish") { sheet = .publish }
                 .ripulProminentButtonStyle()
                 .disabled(editor.draft == nil && !editor.canUndo)

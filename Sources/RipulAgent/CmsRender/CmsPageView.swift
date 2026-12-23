@@ -191,6 +191,8 @@ public struct CmsPageView: View {
                 }
             } else {
                 switch loader.state {
+                case _ where loader.update != nil:
+                    if let update = loader.update { CmsAppUpdateView(update: update, runtime: loader.runtime) }
                 case .idle, .loading, .error, .noAccess:
                     CmsPageLoadStatusView(state: loader.state) { loader.load(pageSlug: pageSlug) }
                 case .loaded(let page):
@@ -1315,7 +1317,7 @@ struct CmsReadySite {
     let id: String
     let key: String
     fileprivate let cms: CmsVisitorConfig.Cms
-    fileprivate let words: CmsSiteWords?
+    fileprivate let portal: CmsPortalConfig?
     fileprivate let design: CmsPortalDesign?
     fileprivate let components: CmsComponents
     fileprivate let laidOut: CmsPortalDesigns.Applied
@@ -1326,7 +1328,7 @@ struct CmsReadySite {
         self.id = id
         self.key = key
         self.cms = cms
-        words = read.portalConfig?.words
+        portal = read.portalConfig
         design = CmsPortalDesigns.chosen(cmsId: id, designs: read.portalConfig?.designs ?? [])
         components = CmsComponents(cms.components)
         var laidOut = CmsPortalDesigns.apply(pages: cms.pages ?? [], shellPageId: cms.shellPageId,
@@ -1350,6 +1352,8 @@ final class CmsPageLoader: ObservableObject {
     }
 
     @Published var state: State = .idle
+    /// Set while the app this runs in is too old for the site: its pages give way to `CmsAppUpdateView`.
+    @Published private(set) var update: CmsSiteApp?
 
     var loadedPage: CmsPage? {
         if case .loaded(let page) = state { return page }
@@ -1551,7 +1555,7 @@ final class CmsPageLoader: ObservableObject {
         self.init(cmsId: ready.id, clientConfig: clientConfig, visitorSiteKey: ready.key, initialPageSlug: pageSlug)
         if case .loaded = state { return }
         let visible = ready.laidOut.pages.filter { CmsPageVisibility.canView($0, membership: nil) }
-        guard let page = visible.first(where: { $0.slug == pageSlug }), (try? take(ready.cms, words: ready.words)) != nil else { return }
+        guard let page = visible.first(where: { $0.slug == pageSlug }), (try? take(ready.cms, portal: ready.portal)) != nil else { return }
         client.siteKeyPublishable = ready.key
         activeDesign = ready.design
         storedShellPageId = ready.cms.shellPageId
@@ -1565,8 +1569,8 @@ final class CmsPageLoader: ObservableObject {
     }
 
     /// What a site's pages draw on: its theme and words, queries, actions, functions and operations.
-    private func take(_ cms: CmsVisitorConfig.Cms, words: CmsSiteWords?) throws {
-        applyMetadata(theme: cms.theme, words: words, queries: cms.queries ?? [], views: cms.views ?? [],
+    private func take(_ cms: CmsVisitorConfig.Cms, portal: CmsPortalConfig?) throws {
+        applyMetadata(theme: cms.theme, portal: portal, queries: cms.queries ?? [], views: cms.views ?? [],
                       columnViews: cms.columnViews ?? [], cardViews: cms.cardViews ?? [],
                       mutations: cms.mutations ?? [], functions: cms.functions ?? [], widgets: cms.widgets ?? [])
         try runtime.bindOperations(cms.apiOperations, sessions: cms.recordEditSessions, functions: cms.functions)
@@ -1582,7 +1586,7 @@ final class CmsPageLoader: ObservableObject {
         }
         applyMetadata(
             theme: snapshot.theme,
-            words: snapshot.portalConfig?.words,
+            portal: snapshot.portalConfig,
             queries: snapshot.queries,
             views: snapshot.views,
             columnViews: snapshot.columnViews,
@@ -1742,7 +1746,7 @@ final class CmsPageLoader: ObservableObject {
 
         applyMetadata(
             theme: snapshot.theme,
-            words: snapshot.portalConfig?.words,
+            portal: snapshot.portalConfig,
             queries: snapshot.queries,
             views: snapshot.views,
             columnViews: snapshot.columnViews,
@@ -1794,7 +1798,7 @@ final class CmsPageLoader: ObservableObject {
 
     private func applyMetadata(
         theme: CmsPortalThemeConfig?,
-        words: CmsSiteWords?,
+        portal: CmsPortalConfig?,
         queries: [CmsQueryDef],
         views: [CmsViewDef],
         columnViews: [CmsColumnView],
@@ -1806,7 +1810,12 @@ final class CmsPageLoader: ObservableObject {
         siteTheme = theme
         runtime.themeConfig = triedTheme ?? theme
         runtime.rebuildTheme()
-        if runtime.words != words ?? CmsSiteWords() { runtime.words = words ?? CmsSiteWords() }
+        let words = portal?.words ?? CmsSiteWords()
+        if runtime.words != words { runtime.words = words }
+        let app = CmsSiteApp.running(portal?.apps)
+        if runtime.siteApp != app { runtime.siteApp = app }
+        let update = app.flatMap { $0.tooOld ? $0 : nil }
+        if self.update != update { self.update = update }
         runtime.queryDefs = Dictionary(queries.map { ($0.slug, $0) }, uniquingKeysWith: { first, _ in first })
         runtime.viewDefs = Dictionary(views.filter(\.isUsable).map { ($0.slug, $0) }, uniquingKeysWith: { first, _ in first })
         runtime.columnViews = Dictionary(columnViews.map { ($0.slug, $0) }, uniquingKeysWith: { first, _ in first })
@@ -1894,7 +1903,7 @@ final class CmsPageLoader: ObservableObject {
             }
             applyMetadata(
                 theme: definition.theme,
-                words: definition.portalConfig?.words,
+                portal: definition.portalConfig,
                 queries: definition.queries ?? [],
                 views: definition.views ?? [],
                 columnViews: definition.columnViews ?? [],
@@ -2110,6 +2119,8 @@ final class CmsPageLoader: ObservableObject {
         let decoded = await Task.detached(priority: .userInitiated) { CmsSiteSnapshot.decode(from: configData) }.value
         guard revision == request, client.launchSession?.isActive != false else { return }
         guard let live = decoded else {
+            // A site this app can't read may be one that says the app is too old for it.
+            update = CmsSiteApp.running(CmsPortalConfig.read(from: configData)?.apps).flatMap { $0.tooOld ? $0 : nil }
             if !isBackgroundRefresh { state = .error("Site key has no embedded CMS config") }
             return
         }
@@ -2120,7 +2131,7 @@ final class CmsPageLoader: ObservableObject {
         let snapshot = drawn(live)
         applyMetadata(
             theme: snapshot.theme,
-            words: snapshot.portalConfig?.words,
+            portal: snapshot.portalConfig,
             queries: snapshot.queries,
             views: snapshot.views,
             columnViews: snapshot.columnViews,

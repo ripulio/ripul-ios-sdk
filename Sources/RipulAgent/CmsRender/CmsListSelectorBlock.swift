@@ -119,6 +119,15 @@ struct CmsChoiceList: Equatable {
         return []
     }
 
+    /// The period the list starts with: `defaultPeriod`, while nothing has set one (a calendar, another list, an
+    /// earlier visit). One of its own options, and never `between`, which needs dates only a person can give.
+    static func startingPeriod(_ props: [String: CmsJSON], parameter: CmsJSON?) -> String? {
+        guard period(of: parameter) == nil, let wanted = props.string("defaultPeriod"),
+              wanted != CmsRangePredicateOperator.between.rawValue,
+              writtenOptions(props).contains(where: { $0.predicate == wanted && !$0.placeholder }) else { return nil }
+        return wanted
+    }
+
     /// The choice after a tap on a value option: one list picks one (a
     /// second tap clears it, as on the web, unless at least one must stay
     /// chosen); several toggle; never below `minSelected`.
@@ -279,6 +288,9 @@ struct CmsListSelectorBlockView: View {
         .onAppear {
             if let querySlug { runtime.ensureLoaded(querySlug) }
             seed(options)
+            if let parameterId, let period = CmsChoiceList.startingPeriod(props, parameter: runtime.parameters[parameterId]) {
+                runtime.setParameter(parameterId, value: CmsChoiceList.parameterValue(period))
+            }
         }
         .onChange(of: optionIDs(options)) { _, _ in seed(self.options) }
         .ripulSheet(isPresented: $askingRange, size: .form, onDismiss: {

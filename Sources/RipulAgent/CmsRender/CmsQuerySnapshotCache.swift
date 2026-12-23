@@ -201,6 +201,7 @@ public final class CmsLaunchSession: @unchecked Sendable {
     private let lock = NSLock()
     private var active = true
     let didBind = PassthroughSubject<Void, Never>()
+    let pagesAsked = PassthroughSubject<Void, Never>()
     private var retiring: CmsSessionResources?
     private var access: (resources: CmsSessionResources, readOnlyReason: String?)?
     private let started = ProcessInfo.processInfo.systemUptime
@@ -208,17 +209,24 @@ public final class CmsLaunchSession: @unchecked Sendable {
 
     /// A deferred host can install its authenticated transport once it is ready.
     /// Until then the public shell remains usable and writes wait for it (`opened`).
-    public func bind(resources: CmsSessionResources, readOnlyReason: String?) {
+    /// The one before is closed, unless the host keeps it for a form still open on it (`keepingPrevious`) and closes
+    /// it itself.
+    public func bind(resources: CmsSessionResources, readOnlyReason: String?, keepingPrevious: Bool = false) {
         let retire = lock.withLock { () -> CmsSessionResources? in
             guard active else { return resources }
             let previous = access?.resources
             access = (resources, readOnlyReason)
-            return previous === resources ? nil : previous
+            return keepingPrevious || previous === resources ? nil : previous
         }
         didBind.send(())
         letGo()
         retire?.close()
     }
+
+    /// The host works rows out with something newer now, such as a library published since the app was last open. The
+    /// pages ask for theirs again where they are: what they show stays until the new rows are in, and a form being
+    /// filled in is left alone.
+    public func refreshPages() { pagesAsked.send(()) }
 
     /// The host hasn't installed its transport yet: the pages show what was kept.
     var isOpening: Bool { lock.withLock { active && access == nil } }

@@ -101,6 +101,7 @@ struct CmsMutationAfterOverlay: ViewModifier {
             runtime.setSelectedRows(record.query, rows: [row])
             runtime.navigate(toPage: record.page)
         } else if let page = pending.after.openPage { runtime.navigate(toPage: page) }
+        pending.review?.ask()
     }
 
     private func end(_ pending: CmsRuntime.PendingAfter) {
@@ -201,7 +202,7 @@ struct CmsMutationAfterOverlay: ViewModifier {
             applying = false
             var next = stage.pending
             if case .success(let saved?) = result, case .object = saved {
-                next = CmsRuntime.PendingAfter(after: stage.pending.after, result: saved)
+                next = CmsRuntime.PendingAfter(after: stage.pending.after, result: saved, review: stage.pending.review)
             } else if case .failure(let refusal) = result {
                 // The record is saved as it was: say so rather than show the exact times as if they were chosen.
                 runtime.showNotice(refusal.message)

@@ -75,15 +75,19 @@ final class SitePhoneMarks: UIView, UIGestureRecognizerDelegate {
         }.store(in: &watching)
         #endif
         workspace.$tool.map { $0?.id }.removeDuplicates().receive(on: RunLoop.main).sink { [weak self] _ in self?.takeUp() }.store(in: &watching)
+        workspace.showing.$asks.removeDuplicates().receive(on: RunLoop.main).sink { [weak self] _ in self?.takeUp() }.store(in: &watching)
     }
 
     @available(*, unavailable) required init?(coder: NSCoder) { fatalError("made in code") }
 
     /// The tool in hand changed: which gestures count, and whose lines are drawn.
     private func takeUp() {
-        tap.isEnabled = workspace.tool != nil
-        hovering_.isEnabled = workspace.tool != nil
-        dragging.isEnabled = editsBlocks
+        // A phone that asks who it is has nothing on it to pick, and buttons to press.
+        let isOpen = !workspace.showing.asks
+        isHidden = !isOpen
+        tap.isEnabled = workspace.tool != nil && isOpen
+        hovering_.isEnabled = workspace.tool != nil && isOpen
+        dragging.isEnabled = editsBlocks && isOpen
         hover = nil
         redraw()
     }

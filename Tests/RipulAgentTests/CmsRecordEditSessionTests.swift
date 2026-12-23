@@ -582,7 +582,7 @@ final class CmsRecordEditSessionTests: XCTestCase {
         XCTAssertEqual(try trigger(["fixed": .array([.string("shop"), .number(3), .string("day")])]).fixed, ["shop", "day"])
         let worded = try trigger([
             "save": .object(["label": .string("Place"), "asks": .bool(false), "notice": .string("Order placed."),
-                             "open": .object(["page": .string("orders")])]),
+                             "open": .object(["page": .string("orders")]), "askForReview": .object(["when": .string("result.tenth")])]),
             "undo": .object(["onBack": .bool(true), "question": .string("Go back to the basket?"), "confirm": .string("Go back")]),
             "delete": .object(["question": .string(" "), "notice": .string("Order removed.")]),
         ])
@@ -590,6 +590,8 @@ final class CmsRecordEditSessionTests: XCTestCase {
         XCTAssertEqual(worded.save?.asks, false)
         XCTAssertEqual(worded.save?.notice, "Order placed.")
         XCTAssertEqual(worded.save?.page, "orders")
+        XCTAssertEqual(worded.save?.askForReview, .object(["when": .string("result.tenth")]))
+        XCTAssertNil(worded.delete?.askForReview)
         XCTAssertEqual(worded.undo?.onBack, true)
         XCTAssertEqual(worded.undo?.asks, true)
         XCTAssertEqual(worded.undo?.question, "Go back to the basket?")
@@ -614,8 +616,10 @@ final class CmsRecordEditSessionTests: XCTestCase {
         XCTAssertThrowsError(try runner.checkBinding("pending_order", mutation: "edit"))
         XCTAssertFalse(runner.acceptsSubmission("order_save"))
         let updates = try await pending(context)
-        _ = try await updates.save?([:])
+        let saved = try await updates.save?([:])
         XCTAssertEqual(service.methods, ["GET", "GET", "POST"])
+        // What the service answered to the last command, for whatever follows it (`askForReview.when`).
+        XCTAssertEqual(saved?.reply?.objectValue?["confirmed"], .bool(true))
         XCTAssertEqual(service.calls.last?.path, "/api/v1/orders/501/save")
         do { try await updates.review?.undo(); XCTFail("Replay") }
         catch { XCTAssertEqual(error as? Failure, .closed) }

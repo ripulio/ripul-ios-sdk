@@ -312,6 +312,12 @@ public struct CmsApiOperationRunner {
         return try await execute(plan, inputs: inputs, writing: writing, bypass: bypassCache).data
     }
 
+    /// A newer library has taken this one's place. A form opened before then goes on saving through this one until it
+    /// is closed, and what it changes the newer one asks for again too.
+    public func replaced(by newer: CmsApiOperationRunner) async {
+        await state.precede(newer.state)
+    }
+
     /// Revoke the library, including copies retained by a dismissed page.
     /// Closing never issues a remote write or replays a checkpoint.
     public func close() async {

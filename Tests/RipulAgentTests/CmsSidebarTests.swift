@@ -92,6 +92,26 @@ final class CmsSidebarTests: XCTestCase {
         XCTAssertEqual(CmsChoiceList(props(#"{ "look": "fancy" }"#)).look, nil)
     }
 
+    /// Twin of listSelectorModel.test.ts, "the period a list starts with".
+    func testThePeriodAListStartsWith() {
+        func starts(_ period: String?, at parameter: CmsJSON? = nil) -> String? {
+            CmsChoiceList.startingPeriod([
+                "defaultPeriod": period.map(CmsJSON.string) ?? .null,
+                "options": .array([
+                    .object(["label": .string("Month"), "predicate": .object(["operator": .string("thisMonth")])]),
+                    .object(["label": .string("Year"), "predicate": .object(["operator": .string("thisYear")]), "placeholder": .bool(true)]),
+                    .object(["label": .string("Custom"), "predicate": .object(["operator": .string("between")])]),
+                    .object(["label": .string("Anything")])
+                ])
+            ], parameter: parameter)
+        }
+        XCTAssertEqual(starts("thisMonth"), "thisMonth")
+        // A period set anywhere else stays, one with dates of its own included.
+        XCTAssertNil(starts("thisMonth", at: CmsChoiceList.parameterValue("thisWeek")))
+        XCTAssertNil(starts("thisMonth", at: CmsChoiceList.parameterValue("between", range: ("2026-12-01", "2026-12-07"))))
+        for wrong in ["thisWeek", "thisYear", "between", "", nil] { XCTAssertNil(starts(wrong), wrong ?? "none") }
+    }
+
     func testRefreshSelectsOnlyNewOptionsAndRetiresMissingOnes() {
         let list = CmsChoiceList(props(#"{"selectionMode":"multi","minSelected":1,"selectNewOptions":true}"#))
         let known: Set<String> = ["a", "b"]

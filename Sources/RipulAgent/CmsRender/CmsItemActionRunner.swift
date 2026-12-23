@@ -120,6 +120,11 @@ final class CmsItemActionRunner: ObservableObject {
                 let msg = message.map(fill).flatMap { $0.isEmpty ? nil : $0 } ?? "Copied"
                 showNote(msg)
             }
+        case .openShare(let share):
+            share.filled { template in
+                guard let row else { return template.contains("{") ? "" : template }
+                return CmsListRowLayout.fill(template, row: row) { CmsColumnPresentation(key: $0, json: [:]) } ?? ""
+            }?.present()
         case .openModal(let slug):
             let hasRow = row.map { !$0.isEmpty } ?? false
             if let query, let row, hasRow {

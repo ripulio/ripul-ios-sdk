@@ -37,44 +37,41 @@ final class SitesUITests: XCTestCase {
         // It says where, for as long as it lasts, and warns when the app is used.
         XCTAssertTrue(said("Signed in at pretend.example").waitForExistence(timeout: 10))
         XCTAssertTrue(said("Ada's own shift").waitForExistence(timeout: 10), "the phone shows that person's rows")
-        shot("sign-3-signed-in")
-        element("Sites.tools").tap()
-        app.buttons["Use the App"].firstMatch.tap()
+        // They signed in to use it, and it is in use.
         XCTAssertTrue(said("What you press really happens").waitForExistence(timeout: 5))
-        shot("sign-4-using")
+        shot("sign-3-signed-in")
 
-        element("Sites.person").tap()
+        element("Sites.more").tap()
         let out = app.buttons["Sign Out"].firstMatch
         XCTAssertTrue(out.waitForExistence(timeout: 5))
+        shot("sign-4-menu")
         out.tap()
-        XCTAssertTrue(said("Signed in at pretend.example").waitForNonExistence(timeout: 10))
+        XCTAssertTrue(element("Sites.phone.signIn").waitForExistence(timeout: 10), "and it asks again")
         XCTAssertTrue(said("Ada's own shift").waitForNonExistence(timeout: 10), "and nothing of theirs is left")
         shot("sign-5-out")
     }
 
     /// Google signs in to one website and nowhere else, so its own page is opened, and sends the session back.
     func testASiteIsSignedInToOnItsOwnPage() {
+        app.launchArguments.append("--own-page")
         app.launch()
         let site = app.descendants(matching: .any).matching(NSPredicate(format: "label CONTAINS 'Scratch'")).firstMatch
         XCTAssertTrue(site.waitForExistence(timeout: 30), "the list of sites")
         site.tap()
-        XCTAssertTrue(element("Sites.person").waitForExistence(timeout: 20))
-        element("Sites.person").tap()
-        let there = app.buttons.matching(NSPredicate(format: "label BEGINSWITH 'Sign In at localhost:8126'")).firstMatch
-        XCTAssertTrue(there.waitForExistence(timeout: 5))
-        there.tap()
-        let visit = app.buttons["Continue at localhost:8126"]
-        XCTAssertTrue(visit.waitForExistence(timeout: 10), "it asks for nothing here")
-        XCTAssertFalse(field("phone").exists)
-        shot("page-1-sheet")
-        visit.tap()
+        // The app asks who it is where an app does: on its own screen, with one button.
+        let google = app.buttons["Sites.phone.signIn.localhost:8126"].firstMatch
+        XCTAssertTrue(google.waitForExistence(timeout: 20))
+        XCTAssertEqual(google.label, "Continue with Google")
+        XCTAssertFalse(element("Sites.person").exists, "and there is nothing to find on the bar")
+        shot("page-0-asks")
+        google.tap()
         // iOS says first which website the app will use to sign in.
         let goesOn = XCUIApplication(bundleIdentifier: "com.apple.springboard").buttons["Continue"]
         if goesOn.waitForExistence(timeout: 5) { shot("page-2-asked"); goesOn.tap() }
-        let google = app.webViews.buttons["Continue with pretend Google"]
-        XCTAssertTrue(google.waitForExistence(timeout: 20), "the site's own page")
+        let theirs = app.webViews.buttons["Continue with pretend Google"]
+        XCTAssertTrue(theirs.waitForExistence(timeout: 20), "the site's own page")
         shot("page-3-page")
-        google.tap()
+        theirs.tap()
         let allow = app.webViews.buttons["Allow"]
         XCTAssertTrue(allow.waitForExistence(timeout: 10))
         // By its place: with the first window behind it, nothing in it counts as there to be pressed.
@@ -82,7 +79,63 @@ final class SitesUITests: XCTestCase {
         allow.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)).tap()
         XCTAssertTrue(said("Signed in at localhost:8126").waitForExistence(timeout: 20), "and back, signed in")
         XCTAssertTrue(said("Ada's own shift").waitForExistence(timeout: 10), "the phone shows that person's rows")
-        shot("page-4-signed-in")
+        XCTAssertFalse(element("Sites.phone.signIn").exists)
+        XCTAssertTrue(said("What you press really happens").waitForExistence(timeout: 5), "straight into the app")
+        shot("page-4-using")
+    }
+
+    /// Whoever only changes the site goes past it, and it asks again when the app is to be used.
+    func testThePagesAreEditedWithNobodyIn() {
+        app.launchArguments.append("--own-page")
+        app.launch()
+        XCTAssertTrue(card("Scratch").waitForExistence(timeout: 30), "the list of sites")
+        card("Scratch").tap()
+        justEdit()
+        shot("edit-1-pages")
+        said("Home row 2").tap()
+        XCTAssertTrue(element("Sites.inspector").waitForExistence(timeout: 10), "a tap picks what is under it again")
+        element("SiteAppBar.closeSettings").tap()
+        // They slide away over the button pressed next.
+        XCTAssertTrue(element("Sites.inspector").waitForNonExistence(timeout: 5))
+        sleep(1)
+        element("Sites.tools").tap()
+        app.buttons["Use the App"].firstMatch.tap()
+        XCTAssertTrue(element("Sites.phone.signIn").waitForExistence(timeout: 5))
+        shot("edit-2-asks-again")
+    }
+
+    /// What only serves a site goes with it, and one can be kept without being in the way.
+    func testTheListIsPutInOrder() {
+        app.launchArguments.append("--with-website")
+        app.launch()
+        let scratch = card("Scratch"), old = card("Old copy")
+        XCTAssertTrue(scratch.waitForExistence(timeout: 30), "the list of sites")
+        XCTAssertTrue(scratch.label.contains("With Web Portal"), scratch.label)
+        XCTAssertEqual(app.buttons.matching(NSPredicate(format: "identifier BEGINSWITH 'Sites.card'")).count, 2, "the website has no card of its own")
+        scratch.press(forDuration: 1)
+        XCTAssertTrue(app.buttons["Open Web Portal"].firstMatch.waitForExistence(timeout: 5))
+        shot("order-1-menu")
+        app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.97)).tap()
+
+        XCTAssertFalse(element("Sites.away").exists)
+        old.press(forDuration: 1)
+        app.buttons["Put Away"].firstMatch.tap()
+        XCTAssertTrue(element("Sites.away").waitForExistence(timeout: 10), "in a fold at the end")
+        XCTAssertFalse(old.exists)
+        shot("order-2-away")
+        element("Sites.away").tap()
+        XCTAssertTrue(old.waitForExistence(timeout: 5))
+        shot("order-3-open")
+        old.press(forDuration: 1)
+        app.buttons["Bring Back"].firstMatch.tap()
+        XCTAssertTrue(element("Sites.away").waitForNonExistence(timeout: 10), "and back again")
+        XCTAssertTrue(old.exists)
+
+        // By name, each is found by itself.
+        app.textFields["Find a site"].firstMatch.tap()
+        app.typeText("portal")
+        XCTAssertTrue(card("Scratch · Web Portal").waitForExistence(timeout: 5))
+        shot("order-4-found")
     }
 
     /// The list is put in order from the list itself: a long press on a card.
@@ -138,6 +191,7 @@ final class SitesUITests: XCTestCase {
         site.tap()
         XCTAssertTrue(element("Sites.saveState").waitForExistence(timeout: 20), "the site is open")
         guard app.windows.firstMatch.frame.width > 700 else { throw XCTSkip("too narrow for the settings to stand beside the desk") }
+        justEdit()
         let words = said("Home row 2")
         XCTAssertTrue(words.waitForExistence(timeout: 15))
         words.tap()
@@ -152,13 +206,20 @@ final class SitesUITests: XCTestCase {
 
     private func card(_ name: String) -> XCUIElement { app.buttons.matching(NSPredicate(format: "identifier BEGINSWITH 'Sites.card' AND label CONTAINS %@", name)).firstMatch }
 
+    /// A way in on the phone's own screen, for each of the site's websites.
     private func signIn() {
-        XCTAssertTrue(element("Sites.person").waitForExistence(timeout: 10), "a way to sign in")
-        element("Sites.person").tap()
-        let there = app.buttons.matching(NSPredicate(format: "label BEGINSWITH 'Sign In at pretend.example'")).firstMatch
-        XCTAssertTrue(there.waitForExistence(timeout: 5))
+        let there = app.buttons["Sites.phone.signIn.pretend.example"].firstMatch
+        XCTAssertTrue(there.waitForExistence(timeout: 20), "the app asks who it is, on its own screen")
         there.tap()
         XCTAssertTrue(field("phone").waitForExistence(timeout: 10), "the form the site describes")
+    }
+
+    /// Past what the phone asks first, to the site's pages.
+    private func justEdit() {
+        let edits = app.buttons["Sites.phone.justEdit"].firstMatch
+        XCTAssertTrue(edits.waitForExistence(timeout: 20))
+        edits.tap()
+        XCTAssertTrue(element("Sites.phone.signIn").waitForNonExistence(timeout: 5))
     }
 
     private func element(_ id: String) -> XCUIElement { app.descendants(matching: .any)[id].firstMatch }

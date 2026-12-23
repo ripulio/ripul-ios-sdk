@@ -251,6 +251,8 @@ public struct CmsAppView: View {
         let hostActions = overlay.map { hostActions.merging($0.actions) { own, _ in own } } ?? hostActions
         Group {
             switch loader.state {
+            case _ where loader.update != nil:
+                if let update = loader.update { CmsAppUpdateView(update: update, runtime: loader.runtime) }
             case .loaded:
                 CmsAppTabsView(
                     cmsId: cmsId,
@@ -315,6 +317,8 @@ public struct CmsAppView: View {
         .onChange(of: scenePhase) { _, phase in
             // A signed-in session refreshes what it holds itself.
             loader.sceneChanged(phase)
+            // Too old for the site, and the site couldn't be opened either: it may have changed since.
+            if phase == .active, loader.update != nil, loader.loadedPage == nil { loader.load(pageSlug: nil) }
             guard phase == .active, loader.runtime.client.launchSession == nil else { return }
             loader.refreshDefinitionIfStale(pageSlug: nil, minInterval: 15)
         }

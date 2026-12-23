@@ -752,6 +752,47 @@ final class CmsLaunchTests: XCTestCase {
         XCTAssertEqual(Changes.count, 1)
     }
 
+    /// A library published since the app was last open arrives a moment after its pages. They used to start over.
+    @MainActor
+    func testThePagesAskAgainWhereTheyAreForSomethingNewer() async throws {
+        let session = try await CmsLaunchSession.start(origin: origin, cacheScopeKey: "member", snapshots: CmsQuerySnapshotCache(directory: root))
+        var config = CmsClientConfig(getToken: { nil }, baseUrl: origin)
+        config.launchSession = session
+        let runtime = CmsRuntime(cmsId: id, client: CmsClient(config: config), outboxDirectory: root)
+        runtime.queryDefs["entrance"] = .init(slug: "entrance")
+        runtime.queryDefs["tour"] = .init(slug: "tour")
+        var asked = [String]()
+        runtime.queryExecutor = { _, slug, _ in
+            asked.append(slug)
+            return CmsQueryResult(rows: [["revision": .number(Double(asked.count))]], schema: [])
+        }
+        func revision() -> CmsJSON? { runtime.rowsShown("entrance")?.first?["revision"] }
+        runtime.ensureLoaded("entrance")
+        try await settle { revision() == .number(1) }
+        runtime.setSelectedRows("entrance", rows: [["id": .string("east")]])
+        var emptied = false
+        let watch = runtime.queriesDidChange.sink { _ in if revision() == nil { emptied = true } }
+        session.refreshPages()
+        try await settle { revision() == .number(2) }
+        XCTAssertFalse(emptied, "It shows what it had until its answer is in")
+        XCTAssertEqual(runtime.selectedRow("entrance")?["id"], .string("east"))
+        XCTAssertEqual(asked, ["entrance", "entrance"], "What nobody looks at isn't asked for")
+        watch.cancel()
+    }
+
+    func testTheHostMayKeepAReplacedSessionsFilesForAFormStillOpenOnIt() async throws {
+        let session = try await CmsLaunchSession.start(origin: origin, cacheScopeKey: "member", snapshots: CmsQuerySnapshotCache(directory: root))
+        let opened = CmsSessionResources(), kept = CmsSessionResources(), now = CmsSessionResources()
+        session.bind(resources: opened, readOnlyReason: nil)
+        session.bind(resources: kept, readOnlyReason: nil)
+        XCTAssertTrue(opened.isClosed)
+        session.bind(resources: now, readOnlyReason: nil, keepingPrevious: true)
+        XCTAssertFalse(kept.isClosed)
+        XCTAssertTrue(session.resources === now)
+        session.revoke()
+        XCTAssertTrue(now.isClosed)
+    }
+
     func testASessionThatDoesNotOpenIsNotWaitedForForLong() async throws {
         let session = try await CmsLaunchSession.start(origin: origin, cacheScopeKey: "member", snapshots: CmsQuerySnapshotCache(directory: root))
         let from = Date()

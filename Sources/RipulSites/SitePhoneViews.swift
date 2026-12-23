@@ -23,6 +23,8 @@ struct SitePhoneScreen: View {
                    initialPageSlug: run.id == 0 ? phone.firstPageSlug : workspace.page(phone.pageId)?.slug ?? phone.firstPageSlug,
                    feed: run.feed, places: phone.places, theme: theme)
             .id(run.id)
+            .overlay { if showing.asks { SitePhoneSignIn(workspace: workspace, showing: showing).transition(.opacity) } }
+            .animation(.default, value: showing.asks)
             // Only its theme: a phone being moved or resized is not the site changing.
             .onReceive(phone.$theme.removeDuplicates()) { json in
                 trying?.cancel()

@@ -96,6 +96,7 @@ public final class CmsRuntime: ObservableObject {
     private var partialViews: Set<String> = []
     private var connectivitySub: AnyCancellable?
     private var launchBindSub: AnyCancellable?
+    private var pagesAskedSub: AnyCancellable?
     /// Retry backoff delays (nanoseconds) when an automatic outbox drain while
     /// online pauses on a transient network error (e.g. DNS still settling right
     /// after Wi-Fi reconnect). Overridable in tests.
@@ -495,6 +496,8 @@ public final class CmsRuntime: ObservableObject {
     @Published public package(set) var themeConfig: CmsPortalThemeConfig?
     /// What this site calls its product, its assistant, clocking in and clocking out. Set by the loader.
     @Published public internal(set) var words = CmsSiteWords()
+    /// The app this runs in, when it is one of the site's own (`portalConfig.apps`).
+    public internal(set) var siteApp: CmsSiteApp?
     /// Where this runtime resolves its palette and font family from (`.site` default, or `.host` to follow `RipulTheme`).
     @Published public var themeSource: CmsThemeSource = .site
     /// Current effective dark-mode flag (OS color scheme) for system-mode themes.
@@ -977,6 +980,8 @@ public final class CmsRuntime: ObservableObject {
         public let id = UUID()
         public let after: CmsMutationAfter
         public let result: CmsJSON?
+        /// Asked last, once the steps are done (`after.askForReview`).
+        var review: CmsReviewRequest?
     }
     @Published public var pendingAfter: PendingAfter?
     /// The countdown, rounding or summary after a run is on screen, or about to be: a record that opens by itself
@@ -997,8 +1002,12 @@ public final class CmsRuntime: ObservableObject {
             Task { await send(files, savedAs: result) }
         }
         #endif
-        if let after = CmsMutationAfter(mutationDefs[slug]?.action?.after) {
-            pendingAfter = PendingAfter(after: after, result: result)
+        let after = mutationDefs[slug]?.action?.after
+        let review = CmsReviewRequest(after?.objectValue?["askForReview"], result: result, app: siteApp)
+        if let steps = CmsMutationAfter(after) {
+            pendingAfter = PendingAfter(after: steps, result: result, review: review)
+        } else {
+            review?.ask()
         }
     }
     /// Slug of the page currently rendered — drives nav active states.
@@ -1155,6 +1164,9 @@ public final class CmsRuntime: ObservableObject {
                 guard let self, self.connectivity.isOnline, self.outbox.pendingCount > 0 else { return }
                 await self.drainOfflineOutbox()
             }
+        }
+        pagesAskedSub = client.launchSession?.pagesAsked.sink { [weak self] _ in
+            Task { @MainActor [weak self] in self?.askAgain(keepingChoices: true) }
         }
         // Restore persisted parameter values (the user's last filter
         // settings) — the runtime is rebuilt per page entry, so without this
@@ -2671,7 +2683,8 @@ public final class CmsRuntime: ObservableObject {
             guard case .ok(let result) = state(for: query) else { return nil }
             return CmsPrimitives.holds(when, row: nil, rows: { _ in .ready(result.rows) })
         }
-        ensureLoaded(query)
+        // Rows already shown are asked for once, below, and only when they say no.
+        if rowsShown(query) == nil { ensureLoaded(query) }
         if now() == nil { await rows(query, differFrom: nil, limit: limit, orFails: true) }
         if now() != false { return true }
         let shown = rowsShown(query)
@@ -2707,7 +2720,12 @@ public final class CmsRuntime: ObservableObject {
     /// prefetches first so stale entries are never served after a manual refresh.
     public func refreshLoadedQueries() {
         tryAgain()
-        invalidateOptions()
+        askAgain(keepingChoices: false)
+    }
+
+    /// Every query in use is asked for again, and shows what it had until its answer is in.
+    private func askAgain(keepingChoices: Bool) {
+        invalidateOptions(keepingRows: keepingChoices)
         let activeSlugs = Array(queryStorage.keys)
         clearAllCaches()
         for slug in activeSlugs {

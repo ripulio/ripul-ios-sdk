@@ -161,11 +161,11 @@ actor CmsRecordEditSession {
             current = try await write(spec.update, base: before, target: target, env: env)
             wrote = true
         }
-        let receipt = try spec.receipt(for: current.fields, scope: env, previous: live ? before.fields : nil, draft: draft)
+        var receipt = try spec.receipt(for: current.fields, scope: env, previous: live ? before.fields : nil, draft: draft)
         if !live {
             if let review = spec.review {
                 if changed { pendingReceipt = receipt }
-                try await finish(review.save)
+                receipt.reply = try await finish(review.save)
             }
             original = current
             wrote = false
@@ -198,16 +198,17 @@ actor CmsRecordEditSession {
         closed = true
     }
 
-    private func finish(_ action: CmsPendingReview.Action) async throws {
+    @discardableResult
+    private func finish(_ action: CmsPendingReview.Action) async throws -> CmsJSON {
         guard let plan = runner.operations[action.operation] else { throw Failure.invalidOperation }
         let env: Row = ["key": .object(key), "current": .object(current.fields), "session": .object(runner.context())]
         let inputs = try action.inputs.mapValues { try V.resolve($0, env) }
         let identity = key
         do {
-            _ = try await runner.execute(plan, inputs: inputs, writing: true, owner: owner) { result in
+            return try await runner.execute(plan, inputs: inputs, writing: true, owner: owner) { result in
                 guard let reply = result.data.objectValue, reply["confirmed"] == .bool(true),
                       identity.allSatisfy({ reply[$0.key] == $0.value }) else { throw Failure.unconfirmed }
-            }
+            }.data
         } catch {
             if let failure = error as? Failure, failure == .uncertain || failure == .unconfirmed {
                 // A fresh Cancel must not unlock an ambiguous terminal command.

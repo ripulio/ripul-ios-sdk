@@ -76,18 +76,30 @@ struct SiteSignInSheet: View {
         }
         if visits {
             Section {
-                button("Continue at \(door.name)", visit).accessibilityIdentifier("Sites.signIn.visit")
+                button("Continue at \(door.name)") { visit(inPrivate: false) }.accessibilityIdentifier("Sites.signIn.visit")
+                button("Continue in Private") { visit(inPrivate: true) }.accessibilityIdentifier("Sites.signIn.private")
             } footer: {
                 RipulSectionFooter {
                     notes(says: true) {
                         if !asks { trouble }
-                        Text("Its own sign-in opens here, as in a browser. Then you come straight back.")
+                        Text(verbatim: Self.howItOpens)
                     }
                 }
             }
             .ripulThemedListRows()
         }
     }
+
+    /// The browser's account outlives the session here, and whoever borrows a device should know. On a Mac the private
+    /// window is asked of the person's own browser, and only Safari is known to keep to it.
+    private static let howItOpens: String = {
+        let how = "Its own sign-in opens here, as in a browser, and then you come straight back. Continue uses this device's browser: an account signed in to there, such as Google, stays signed in, even after you sign out here. For somebody else's account, use Continue in Private, and"
+        #if targetEnvironment(macCatalyst)
+        return how + " Safari keeps nothing of it."
+        #else
+        return how + " the browser keeps nothing of it."
+        #endif
+    }()
 
     private func notes<Notes: View>(says: Bool, @ViewBuilder _ notes: () -> Notes) -> some View {
         VStack(alignment: .leading, spacing: 8) {
@@ -99,18 +111,20 @@ struct SiteSignInSheet: View {
     }
 
     /// On the site's own page. Google and Apple sign in to one website, and nowhere else.
-    private func visit() {
+    ///
+    /// With the device's own browser, whoever it is signed in to Google as is a tap away. In private, whoever signs in
+    /// leaves nothing in that browser: for looking at the site as somebody else.
+    private func visit(inPrivate: Bool) {
         guard let visit = signIn.visit(from: Self.scheme) else { return }
         Task {
-            // In private, so whoever signs in leaves nothing in this device's own browser: their Google account least
-            // of all. Closed without signing in, there is nothing to say.
-            guard let back = try? await web.authenticate(using: visit.url, callbackURLScheme: visit.scheme, preferredBrowserSession: .ephemeral) else { return }
+            // Closed without signing in, there is nothing to say.
+            guard let back = try? await web.authenticate(using: visit.url, callbackURLScheme: visit.scheme, preferredBrowserSession: inPrivate ? .ephemeral : .shared) else { return }
             await signIn.finish(visit, with: back)
         }
     }
 
     /// This app's own address: Ripul's, or its second copy's.
-    private static let scheme: String = {
+    static let scheme: String = {
         let types = Bundle.main.object(forInfoDictionaryKey: "CFBundleURLTypes") as? [[String: Any]] ?? []
         return types.flatMap { $0["CFBundleURLSchemes"] as? [String] ?? [] }.first { $0.hasPrefix("ripul") } ?? "ripul"
     }()
@@ -208,35 +222,6 @@ struct SiteSignInSheet: View {
         case "tel": .telephoneNumber
         case "password": .password
         default: field.isDigits ? .oneTimeCode : nil
-        }
-    }
-}
-
-/// Who the phones are looked at as, on a workspace's bar: a way to sign in, or who is and a way out.
-struct SitePersonMenu<Label: View>: View {
-    @ObservedObject var showing: SiteShowing
-    let signIn: (SiteDoor) -> Void
-    @ViewBuilder let label: (_ isSignedIn: Bool) -> Label
-
-    var body: some View {
-        if !showing.doors.isEmpty {
-            RipulMenu {
-                ForEach(showing.doors) { door in
-                    // Run out while the site is open, it is still shown until it is next asked for.
-                    if showing.held.contains(door.id) || showing.door == door {
-                        Section("Signed in at \(door.name)") { // theme-exempt: a menu's groups, not a list's
-                            if showing.door != door {
-                                Button("Show the Site as Them", systemImage: "person") { Task { await showing.look(through: door) } }
-                            }
-                            Button("Sign Out", systemImage: "rectangle.portrait.and.arrow.right", role: .destructive) { Task { await showing.signOut(of: door) } }
-                        }
-                    } else {
-                        Button("Sign In at \(door.name)…", systemImage: "person.badge.key") { signIn(door) }
-                    }
-                }
-            } label: { label(!showing.held.isEmpty) }
-                .disabled(showing.isChanging)
-                .accessibilityIdentifier("Sites.person")
         }
     }
 }

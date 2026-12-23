@@ -35,8 +35,9 @@ final class WebSignInUITests: XCTestCase {
         print("SEEN", app.webViews.firstMatch.debugDescription.prefix(6000))
         let google = app.webViews.descendants(matching: .any).matching(NSPredicate(format: "label CONTAINS[c] 'with Google'")).firstMatch
         guard google.waitForExistence(timeout: 10) else { return }
-        google.tap()
-        sleep(6)
+        // By its place: Google draws it in a frame of its own.
+        google.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)).tap()
+        sleep(8)
         shot("real-2-after")
         print("SEEN AFTER", app.debugDescription.prefix(6000))
     }

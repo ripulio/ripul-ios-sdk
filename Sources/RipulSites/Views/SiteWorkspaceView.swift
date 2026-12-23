@@ -1,4 +1,5 @@
 #if os(iOS)
+import AuthenticationServices
 import SwiftUI
 import RipulAgent
 
@@ -16,6 +17,7 @@ struct SiteWorkspaceView: View {
     @State private var saidWhose = false
     @Environment(\.screenIsShown) private var screenIsShown
     @Environment(\.scenePhase) private var scenePhase
+    @Environment(\.webAuthenticationSession) private var web
 
     init(workspace: @autoclosure @escaping () -> SiteWorkspace, name: String, close: @escaping () -> Void, open: @escaping (SiteSummary?, SiteDraft?) -> Void) {
         _workspace = StateObject(wrappedValue: workspace())
@@ -46,6 +48,7 @@ struct SiteWorkspaceView: View {
         #endif
         .onAppear { if workspace.phones.isEmpty, let first = workspace.pages.first(where: \.isHome) ?? workspace.pages.first { workspace.open(first) } }
         .task { await keepPicture() }
+        .onReceive(workspace.showing.wanted) { asked in signIn(at: asked.door, inPrivate: asked.inPrivate) }
         // Leaving must not lose the last second of typing.
         .onDisappear { Task { await workspace.editor.save() } }
         .onChange(of: isInSight) { _, inSight in
@@ -58,6 +61,24 @@ struct SiteWorkspaceView: View {
         }
     }
 
+    /// What a website asks for itself is asked for in a sheet. One that signs in on its own page alone is gone to at once.
+    private func signIn(at door: SiteDoor, inPrivate: Bool) {
+        guard let signIn = workspace.showing.signIn(at: door) else { return }
+        guard door.form.fields.isEmpty, let visit = signIn.visit(from: SiteSignInSheet.scheme) else { return sheet = .signIn(door) }
+        Task {
+            // Closed without signing in, there is nothing to say.
+            guard let back = try? await web.authenticate(using: visit.url, callbackURLScheme: visit.scheme, preferredBrowserSession: inPrivate ? .ephemeral : .shared) else { return }
+            await signIn.finish(visit, with: back)
+            if signIn.session != nil { await comeIn(at: door) }
+        }
+    }
+
+    /// In, and so to the app itself: it is what they signed in for.
+    private func comeIn(at door: SiteDoor) async {
+        await workspace.showing.look(through: door)
+        if workspace.showing.door == door { workspace.use(nil) }
+    }
+
     /// Out of sight, an agent asked in a chat may change the same draft.
     private var isInSight: Bool { screenIsShown && scenePhase == .active }
 
@@ -65,7 +86,7 @@ struct SiteWorkspaceView: View {
     private func keepPicture() async {
         try? await Task.sleep(for: .seconds(3))
         // Nobody's own rows: it stays after they have signed out.
-        guard workspace.showing.held.isEmpty, !workspace.showing.isChanging, workspace.app == nil, workspace.editor.draft == nil, !workspace.editor.canUndo, let phone = workspace.phones.first, workspace.page(phone.pageId)?.isHome == true,
+        guard workspace.showing.held.isEmpty, !workspace.showing.isChanging, !workspace.showing.asks, workspace.app == nil, workspace.editor.draft == nil, !workspace.editor.canUndo, let phone = workspace.phones.first, workspace.page(phone.pageId)?.isHome == true,
               let picture = phone.picture(scale: 1) else { return }
         await SitePictures.shared.keep(picture, of: workspace.editor.siteId)
     }
@@ -78,7 +99,7 @@ struct SiteWorkspaceView: View {
         case .versions: SiteVersionsView(workspace: workspace) { open(nil, $0) }
         case .signIn(let door):
             if let signIn = workspace.showing.signIn(at: door) {
-                SiteSignInSheet(door: door, signIn: signIn) { Task { await workspace.showing.look(through: door) } }
+                SiteSignInSheet(door: door, signIn: signIn) { Task { await comeIn(at: door) } }
             }
         }
     }

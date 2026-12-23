@@ -48,7 +48,8 @@ final class SitesModel: ObservableObject {
     /// A site with drafts, asked which to carry on with.
     struct Choice: Identifiable { let site: SiteSummary; let drafts: [SiteDraft]; var id: String { site.id } }
 
-    @Published private(set) var sites: [SiteSummary]?
+    @Published private(set) var sites: [SiteSummary]? { didSet { shelf = SiteShelf(sites ?? []) } }
+    private(set) var shelf = SiteShelf()
     @Published private(set) var problem: String?
     @Published private(set) var open: Open?
     /// The site being fetched, and why the last one didn't open.
@@ -59,7 +60,7 @@ final class SitesModel: ObservableObject {
     /// The site being given another name, and the one asked to be deleted.
     @Published var renames: SiteSummary?
     @Published var removal: SiteRemoval?
-    @Published var renameProblem: String?
+    @Published var changeProblem: String?
 
     private let server: SiteServer
     private let clientConfig: CmsClientConfig
@@ -118,7 +119,16 @@ final class SitesModel: ObservableObject {
             do {
                 try await server.rename(site.id, to: name)
                 await load()
-            } catch { renameProblem = SiteWords.of(error) }
+            } catch { changeProblem = SiteWords.of(error) }
+        }
+    }
+
+    /// Seen at once, and put right by the server's own list.
+    func putAway(_ site: SiteSummary, _ isAway: Bool) {
+        if let index = sites?.firstIndex(where: { $0.id == site.id }) { withAnimation(.snappy) { sites?[index].isAway = isAway } }
+        Task {
+            do { try await server.putAway(site.id, isAway) } catch { changeProblem = SiteWords.of(error) }
+            await load()
         }
     }
 
@@ -160,13 +170,16 @@ struct SitesHome: View {
     @ObservedObject var model: SitesModel
     @State private var words = ""
     @State private var newName = ""
+    @State private var showsAway = false
 
-    private var shown: [SiteSummary] {
+    /// By name, each is there by itself, whatever it goes with and wherever it was put.
+    private var found: [SiteShelf.Row]? {
         let asked = words.lowercased().split(separator: " ")
+        guard !asked.isEmpty else { return nil }
         return (model.sites ?? []).filter { site in
             let text = [site.name, site.slug, site.summary].compactMap { $0?.lowercased() }.joined(separator: " ")
             return asked.allSatisfy { text.contains($0) }
-        }
+        }.map { SiteShelf.Row(site: $0, parts: []) }
     }
 
     var body: some View {
@@ -179,20 +192,13 @@ struct SitesHome: View {
                     } description: { Text(verbatim: problem) } actions: { Button("Try Again") { Task { await model.load() } } }
                 } else if model.sites == nil {
                     ProgressView().frame(maxWidth: .infinity).padding(.top, 80)
-                } else if shown.isEmpty {
-                    ContentUnavailableView(themed: words.isEmpty ? "No sites yet" : "No site by that name", systemImage: "rectangle.3.group")
+                } else if let found {
+                    if found.isEmpty { ContentUnavailableView(themed: "No site by that name", systemImage: "rectangle.3.group") } else { cards(found) }
+                } else if model.shelf.out.isEmpty, model.shelf.away.isEmpty {
+                    ContentUnavailableView(themed: "No sites yet", systemImage: "rectangle.3.group")
                 } else {
-                    LazyVGrid(columns: [GridItem(.adaptive(minimum: SiteCard.column), spacing: 14, alignment: .top)], spacing: 14) {
-                        ForEach(shown) { site in
-                            Button { model.choose(site) } label: { SiteCard(site: site, isOpening: model.opening == site.id, visits: model.visits) }
-                                .buttonStyle(.plain)
-                                .contextMenu {
-                                    Button("Rename…", systemImage: "pencil") { newName = site.name; model.renames = site }
-                                    Button("Delete…", systemImage: "trash", role: .destructive) { model.askToDelete(site) }
-                                }
-                                .accessibilityIdentifier("Sites.card.\(site.slug ?? site.id)")
-                        }
-                    }
+                    cards(model.shelf.out)
+                    if !model.shelf.away.isEmpty { away }
                 }
             }
             .padding(16)
@@ -214,11 +220,53 @@ struct SitesHome: View {
             Button("Cancel", role: .cancel) {}
             Button("Rename") { if let site = model.renames { model.rename(site, to: newName) } }
         } message: { Text("Its address stays as it is.") }
-        .ripulAlert("Couldn't rename it", isPresented: Binding(get: { model.renameProblem != nil }, set: { if !$0 { model.renameProblem = nil } })) {
+        .ripulAlert("Couldn't change it", isPresented: Binding(get: { model.changeProblem != nil }, set: { if !$0 { model.changeProblem = nil } })) {
             Button("OK") {}
-        } message: { Text(verbatim: model.renameProblem ?? "") }
+        } message: { Text(verbatim: model.changeProblem ?? "") }
         .ripulSheet(item: $model.removal, size: .form) { removal in SiteRemovalView(removal: removal) { try await model.delete(removal.site) } }
         .accessibilityIdentifier("Sites.home")
+    }
+
+    private func cards(_ rows: [SiteShelf.Row]) -> some View {
+        LazyVGrid(columns: [GridItem(.adaptive(minimum: SiteCard.column), spacing: 14, alignment: .top)], spacing: 14) {
+            ForEach(rows) { row in
+                let site = row.site
+                Button { model.choose(site) } label: { SiteCard(row: row, isOpening: model.opening == site.id || row.parts.contains { $0.id == model.opening }, visits: model.visits) }
+                    .buttonStyle(.plain)
+                    .contextMenu {
+                        ForEach(row.parts) { part in Button("Open \(row.name(of: part))", systemImage: "square.on.square") { model.choose(part) } }
+                        Button("Rename…", systemImage: "pencil") { newName = site.name; model.renames = site }
+                        if site.isAway {
+                            Button("Bring Back", systemImage: "tray.and.arrow.up") { model.putAway(site, false) }
+                        } else {
+                            Button("Put Away", systemImage: "archivebox") { model.putAway(site, true) }
+                        }
+                        Button("Delete…", systemImage: "trash", role: .destructive) { model.askToDelete(site) }
+                    }
+                    .accessibilityIdentifier("Sites.card.\(site.slug ?? site.id)")
+            }
+        }
+    }
+
+    /// Those that were put away, folded.
+    private var away: some View {
+        VStack(alignment: .leading, spacing: 14) {
+            Button { withAnimation(.snappy) { showsAway.toggle() } } label: {
+                HStack(spacing: 8) {
+                    Text("Put Away").font(.ripul(SiteText.row, weight: .semibold)).foregroundStyle(.ripul(.text))
+                    Text(verbatim: "\(model.shelf.away.count)").font(.ripul(SiteText.label)).foregroundStyle(.ripul(.textSecondary))
+                    Image(systemName: "chevron.right").font(.ripul(SiteText.small, weight: .semibold)).foregroundStyle(.ripul(.textTertiary)).rotationEffect(.degrees(showsAway ? 90 : 0))
+                    Spacer(minLength: 0)
+                }
+                .frame(minHeight: 44)
+                .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .accessibilityValue(showsAway ? Text("Open") : Text("Closed"))
+            .accessibilityIdentifier("Sites.away")
+            if showsAway { cards(model.shelf.away) }
+        }
+        .padding(.top, 6)
     }
 
     private var search: some View {
@@ -237,12 +285,13 @@ struct SitesHome: View {
 
 /// A site as its home page last looked here, or its letter until it has been opened.
 struct SiteCard: View {
-    let site: SiteSummary
+    let row: SiteShelf.Row
     let isOpening: Bool
     /// Counts the sites closed since the list appeared: each may have left a new picture.
     let visits: Int
     @State private var picture: UIImage?
 
+    private var site: SiteSummary { row.site }
     private var colour: Color { site.colour.flatMap { CmsCss.color($0) } ?? Color.ripul(.accent) }
 
     var body: some View {
@@ -255,6 +304,7 @@ struct SiteCard: View {
                     Text(verbatim: site.pageCount == 1 ? "1 page" : "\(site.pageCount) pages")
                     if site.showsPagesOf != nil { Label("Wrapper", systemImage: "square.on.square").labelStyle(.iconOnly).help("It shows another site's pages") }
                 }
+                if !row.parts.isEmpty { Text(verbatim: row.parts.count == 1 ? "With \(row.name(of: row.parts[0]))" : "With \(row.parts.count) others") }
                 if let date = site.updatedAt { Text(date, format: .relative(presentation: .named)) }
             }
             .font(.ripul(SiteText.small))

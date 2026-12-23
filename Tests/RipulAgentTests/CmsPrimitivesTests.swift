@@ -72,7 +72,7 @@ final class CmsPrimitivesTests: XCTestCase {
         XCTAssertTrue(CmsPrimitives.capabilities.contains("node.disclosure"))
         XCTAssertTrue(CmsPrimitives.capabilities.contains("node.segmented"))
         XCTAssertTrue(CmsPrimitives.capabilities.contains("node.timer"))
-        XCTAssertEqual(CmsPrimitives.capabilities.count, 26)
+        XCTAssertEqual(CmsPrimitives.capabilities.count, 27)
         for kind in CmsPrimitives.kinds { XCTAssertTrue(CmsPrimitives.capabilities.contains("node." + kind)) }
         // What a node can do besides being drawn: said to the server with the kinds, once each.
         for feature in ["node.hold@1", "node.choice@1", "node.image.transparent@1", "node.timer.amount@1"] {

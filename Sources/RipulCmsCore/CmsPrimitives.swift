@@ -170,6 +170,16 @@ public struct CmsPrimitive: Equatable, Identifiable {
     public var showDot: Bool?
     public var meterFraction: Double?
     public var trackColor: ColorSpec?
+
+    /// What a QR code holds, how much of it can be lost and still read (`L`, `M`, `Q` or `H`), the clear modules round
+    /// it and their colour.
+    public struct QRCode: Hashable {
+        public var value: String
+        public var level: String
+        public var quietZone: Int
+    }
+    public var qrCode: QRCode?
+    public var bgColor: ColorSpec?
     public var spinnerSize: String?
     public var checked: Bool?
     public var slotKey: String?
@@ -255,7 +265,7 @@ public enum CmsPrimitives {
 
     public static let kinds = ["stack", "row", "grid", "overlay", "scroll", "spacer",
                                "text", "image", "icon", "shape", "badge", "divider",
-                               "sparkline", "meter", "timer", "spinner", "toggle", "hostSlot",
+                               "sparkline", "meter", "qrCode", "timer", "spinner", "toggle", "hostSlot",
                                "markdown", "code", "diff", "searchField",
                                "disclosure", "segmented", "repeat"]
     /// Kinds only a Home Screen widget draws so far (CmsWidgetTimeline.supported). Not
@@ -1169,6 +1179,24 @@ public enum CmsPrimitives {
                 node.meterFraction = Swift.max(0, Swift.min(1, num / maxVal))
                 node.color = CmsPrimitives.colorSpec(n["color"], valueOf: val) ?? .role(.primary)
                 node.trackColor = CmsPrimitives.colorSpec(n["trackColor"], valueOf: val) ?? .role(.surfaceMuted)
+            case "qrCode":
+                let value: String
+                if let column = n.string("column"), !column.isEmpty {
+                    value = CmsPrimitives.text(CmsPrimitives.rowValue(row, column))
+                } else {
+                    let raw = n.string("value") ?? ""
+                    value = raw.contains("{") ? CmsPrimitives.fill(raw, valueOf: val) ?? "" : raw
+                }
+                if value.isEmpty { count -= 1; return [] }
+                let side = Swift.max(48, Swift.min(512, (n.double("size").flatMap { $0.isFinite ? $0 : nil } ?? 160).rounded()))
+                node.size = side
+                node.width = CmsPrimitives.size(n["width"], .points(side))
+                node.height = CmsPrimitives.size(n["height"], .points(side))
+                node.qrCode = .init(value: value,
+                                    level: n.string("level").flatMap { ["L", "M", "Q", "H"].contains($0) ? $0 : nil } ?? "M",
+                                    quietZone: Int(Swift.max(0, Swift.min(8, n.double("quietZone").flatMap { $0.isFinite ? $0 : nil } ?? 2))))
+                node.color = CmsPrimitives.colorSpec(n["color"], valueOf: val) ?? .role(.text)
+                node.bgColor = CmsPrimitives.colorSpec(n["bgColor"], valueOf: val) ?? .role(.paper)
             case "spinner":
                 node.spinnerSize = n.string("size") == "regular" ? "regular" : "small"
                 node.color = CmsPrimitives.colorSpec(n["color"], valueOf: val)
@@ -1445,6 +1473,12 @@ extension CmsPrimitive {
         if let v = showDot { o["showDot"] = v }
         if let v = meterFraction { o["meterFraction"] = v }
         if let v = trackColor { o["trackColor"] = v.rawValue }
+        if let v = qrCode {
+            o["qrValue"] = v.value
+            o["qrLevel"] = v.level
+            o["quietZone"] = v.quietZone
+        }
+        if let v = bgColor { o["bgColor"] = v.rawValue }
         if let v = spinnerSize { o["spinnerSize"] = v }
         if let v = checked { o["checked"] = v }
         if let v = collapsedHeight { o["collapsedHeight"] = v }

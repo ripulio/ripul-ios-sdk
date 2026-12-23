@@ -734,6 +734,10 @@ private struct CmsPrimitiveDrawnBody: View {
             sparkline
         case "meter":
             meter
+        case "qrCode":
+            if let code = node.qrCode {
+                CmsQRCodeView(code: code, ink: resolveColor(node.color, defaultRole: .text), paper: resolveColor(node.bgColor, defaultRole: .paper), label: node.label)
+            }
         case "spinner":
             spinner
         case "toggle":

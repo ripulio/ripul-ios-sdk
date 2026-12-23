@@ -959,9 +959,10 @@ struct CmsRecordFormSheet: View {
     }
 
     /// What the page says once one of the review's commands is done, and where it goes.
-    private func follow(_ command: CmsReviewTrigger.Command?) {
+    private func follow(_ command: CmsReviewTrigger.Command?, result: CmsJSON? = nil) {
         if let notice = command?.notice { runtime.showNotice(notice) }
         if let page = command?.page { runtime.navigate(toPage: page) }
+        CmsReviewRequest(command?.askForReview, result: result, app: runtime.siteApp)?.ask()
     }
 
     private func askToDelete() {
@@ -2722,10 +2723,11 @@ struct CmsRecordFormSheet: View {
                 defer { running = false }
                 restoreRequired = true
                 do {
-                    accept(try await save(params), restoring: false)
+                    let receipt = try await save(params)
+                    accept(receipt, restoring: false)
                     restoreRequired = false
                     finishRecord()
-                    if updates?.review != nil { follow(reviewPage?.save) }
+                    if updates?.review != nil { follow(reviewPage?.save, result: receipt.reply) }
                 } catch {
                     if let receipt = await updates?.review?.lastUpdate() {
                         accept(receipt, restoring: false)

@@ -683,6 +683,8 @@ public struct CmsRecordSource {
     public struct Receipt {
         public let fields: Row
         public let numbers: [String: Double]
+        /// What the service answered to the command that ended the record's review.
+        var reply: CmsJSON?
         public init(fields: Row = [:], numbers: [String: Double] = [:]) {
             self.fields = fields
             self.numbers = numbers
