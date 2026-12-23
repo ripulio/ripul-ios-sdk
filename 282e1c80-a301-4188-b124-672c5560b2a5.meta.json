@@ -1181,6 +1181,12 @@
       "sha": "55f192d5ea5a38d74b878986a0abf7770061b185",
       "subject": "Release v0.8.5 — sync from monorepo RipulAgent SDK",
       "timestamp": "2026-12-23T21:03:04.000Z"
+    },
+    {
+      "repo": "wac_next_ios",
+      "sha": "d0c39afa7219190ad75b76c317e072f06be2c263",
+      "subject": "Build on Ripul's SDK 0.8.5",
+      "timestamp": "2026-12-23T21:05:30.000Z"
     }
   ],
   "composerGoal": "Update page, invites and reviews",
@@ -1639,5 +1645,5 @@
     }
   ],
   "tags": [],
-  "updatedAt": "2026-12-23T21:05:33.957Z"
+  "updatedAt": "2026-12-23T21:12:58.753Z"
 }
