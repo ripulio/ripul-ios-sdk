@@ -1,0 +1,973 @@
+{
+  "commits": [
+    {
+      "repo": "ripul",
+      "sha": "027092194a140c6896e709d846e45185825af004",
+      "subject": "Plan: CMS widgets on iPhone (WidgetKit), declared by a site and drawn by primitives",
+      "timestamp": "2026-12-22T00:14:23.000Z"
+    },
+    {
+      "repo": "ripul",
+      "sha": "74c217d8757fa83dd290bba0c6f56fe9ccdf9956",
+      "subject": "CMS widgets plan: credit the June decision to wac's note",
+      "timestamp": "2026-12-22T00:17:23.000Z"
+    },
+    {
+      "repo": "cms-widgets",
+      "sha": "e9ccdd60657a18e2ddbadfdbd320b2e444630bfc",
+      "subject": "Plan: CMS widgets, Peter's three decisions recorded",
+      "timestamp": "2026-12-22T08:02:44.000Z"
+    },
+    {
+      "repo": "cms-widgets",
+      "sha": "3aa59786cbc58fc2820cba4a58b856e2ae5e97ca",
+      "subject": "refactor(ios-sdk): the CMS layout rules move to their own module, RipulCmsCore",
+      "timestamp": "2026-12-22T08:02:44.000Z"
+    },
+    {
+      "repo": "cms-widgets",
+      "sha": "14646238a1b2ee01aa89e1fddb3b3e988701d28b",
+      "subject": "feat(ios-sdk): RipulWidgets draws a CMS site's Home Screen widgets, and the app keeps their data",
+      "timestamp": "2026-12-22T08:04:05.000Z"
+    },
+    {
+      "repo": "cms-widgets",
+      "sha": "0b6f2315ac08284e391e3192bced6d36bffc13d1",
+      "subject": "Plan: CMS widgets, Peter's three decisions recorded",
+      "timestamp": "2026-12-22T08:04:58.000Z"
+    },
+    {
+      "repo": "cms-widgets",
+      "sha": "f3d95aac8efdd1c39af09f1e5e4bdb578576104c",
+      "subject": "refactor(ios-sdk): the CMS layout rules move to their own module, RipulCmsCore",
+      "timestamp": "2026-12-22T08:04:59.000Z"
+    },
+    {
+      "repo": "cms-widgets",
+      "sha": "c0f5eda8f4f33220c0bd1e83b94519e7ee5cdaf9",
+      "subject": "feat(ios-sdk): RipulWidgets draws a CMS site's Home Screen widgets, and the app keeps their data",
+      "timestamp": "2026-12-22T08:05:00.000Z"
+    },
+    {
+      "repo": "cms-widgets",
+      "sha": "c5b735d3a125ff72f1fbb2e06fda2a3d44ac45f7",
+      "subject": "build: scripts and docs follow the CMS layout rules to RipulCmsCore",
+      "timestamp": "2026-12-22T08:05:17.000Z"
+    },
+    {
+      "repo": "cms-widgets",
+      "sha": "23e60308bb4d8af630a7c53c9685d9c6c94e50fd",
+      "subject": "feat(ios-sdk): RipulWidgets draws a CMS site's Home Screen widgets, and the app keeps their data",
+      "timestamp": "2026-12-22T08:05:21.000Z"
+    },
+    {
+      "repo": "cms-widgets-wacnext",
+      "sha": "dac25de386faa149869f8dcc13a36dc9f0105049",
+      "subject": "refactor(ios-sdk): the CMS layout rules move to their own module, RipulCmsCore (as on main)",
+      "timestamp": "2026-12-22T08:07:28.000Z"
+    },
+    {
+      "repo": "cms-widgets-wacnext",
+      "sha": "4e7099088adf52de5b9108a132417c5a48d5b3a6",
+      "subject": "feat(ios-sdk): RipulWidgets draws a CMS site's Home Screen widgets, and the app keeps their data",
+      "timestamp": "2026-12-22T08:08:33.000Z"
+    },
+    {
+      "repo": "cms-widgets-wacnext",
+      "sha": "5f0e8085928a7bab1a5a31080367642318d6c11a",
+      "subject": "feat(wac-next): a Next shift widget for the Home Screen",
+      "timestamp": "2026-12-22T08:10:53.000Z"
+    },
+    {
+      "repo": "cms-widgets",
+      "sha": "ee0dff1de6ef1f006e966e3e86ddb8da30c98053",
+      "subject": "feat(ios-sdk): a widget asks for its rows again when a query they depend on changes, or the app comes back after a while",
+      "timestamp": "2026-12-22T08:11:27.000Z"
+    },
+    {
+      "repo": "cms-widgets",
+      "sha": "a5be7ed37c186c49d09446bf972468763e50ec49",
+      "subject": "docs(plans): widgets, the wac Next that phase 1 is built into and how rows are asked for again",
+      "timestamp": "2026-12-22T08:11:51.000Z"
+    },
+    {
+      "repo": "cms-widgets-wacnext",
+      "sha": "d87788d681880dd9b93864e3b338282a6a4ad999",
+      "subject": "fix(ios-sdk): widget icons don't turn on this branch, whose primitives have no rotate yet",
+      "timestamp": "2026-12-22T08:12:36.000Z"
+    },
+    {
+      "repo": "cms-widgets-wacnext",
+      "sha": "06a4ec990e50980433b91c1805cf5e9d6976f04e",
+      "subject": "fix(wac-next): the widget's text weights are drawn, and its rota rows have room",
+      "timestamp": "2026-12-22T08:25:00.000Z"
+    },
+    {
+      "repo": "cms-widgets",
+      "sha": "54c2d4a51e0457e2c2965413b398c97b6b0e757e",
+      "subject": "fix(ios-sdk): a widget draws a text's weight",
+      "timestamp": "2026-12-22T08:25:03.000Z"
+    },
+    {
+      "repo": "cms-widgets-wacnext",
+      "sha": "930b46b9c04c9f21d237db0fa4d440af7b94727b",
+      "subject": "refactor(wac-next): the app's Apple names are settings, and the widget takes the live app's",
+      "timestamp": "2026-12-22T08:46:15.000Z"
+    },
+    {
+      "repo": "cms-widgets",
+      "sha": "c70edee6625f977eb5bd798dd42b609d0ab6345d",
+      "subject": "docs(wac-next): it replaces the live wac app, so the release takes that app's Apple names",
+      "timestamp": "2026-12-22T08:46:28.000Z"
+    },
+    {
+      "repo": "cms-widgets",
+      "sha": "b42dde0ed9e5beb8d02db7e931dd9965f9e0674d",
+      "subject": "feat(ios-sdk): a widget is drawn on the site's own ground, in its font and with its margins",
+      "timestamp": "2026-12-22T09:13:33.000Z"
+    },
+    {
+      "repo": "cms-widgets-wacnext",
+      "sha": "fed72dcba230b5cc6040b55928699b952ed7e234",
+      "subject": "feat(ios-sdk): a widget is drawn on the site's own ground, in its font and with its margins",
+      "timestamp": "2026-12-22T09:13:37.000Z"
+    },
+    {
+      "repo": "cms-widgets-wacnext",
+      "sha": "e1407c1f0e0685a289adbf7f5f1272cc02087afe",
+      "subject": "feat(wac-next): the Next shift widget looks as the live wac app's does, and shows when you're wac'd in",
+      "timestamp": "2026-12-22T09:13:37.000Z"
+    },
+    {
+      "repo": "cms-widgets",
+      "sha": "82889d2f35708ba53119588cbbae1746b91c314f",
+      "subject": "docs(plans): widgets, what happens to placed ones when wac Next replaces wac's app",
+      "timestamp": "2026-12-22T09:15:40.000Z"
+    },
+    {
+      "repo": "cms-widgets",
+      "sha": "25d243be64b6198d0bacced6e7e29029748eb8a1",
+      "subject": "fix(ios-sdk): a widget's words are not cut short by a spacer, and stay readable on a tinted Home Screen",
+      "timestamp": "2026-12-22T09:27:34.000Z"
+    },
+    {
+      "repo": "cms-widgets",
+      "sha": "68b588eed11a0e9e21049863f0c81ae4f34af654",
+      "subject": "docs(memories): the app that seeds a widget's data must be signed without entitlements",
+      "timestamp": "2026-12-22T09:27:35.000Z"
+    },
+    {
+      "repo": "cms-widgets",
+      "sha": "1b6f3e54abe906c40ccbf516b56382e035a07faf",
+      "subject": "fix(ios-sdk): a widget's words are not cut short by a spacer, and stay readable on a tinted Home Screen",
+      "timestamp": "2026-12-22T09:27:37.000Z"
+    },
+    {
+      "repo": "cms-widgets",
+      "sha": "cc7d736036a6e2b41bace824601c08f2242fd063",
+      "subject": "docs(memories): the app that seeds a widget's data must be signed without entitlements",
+      "timestamp": "2026-12-22T09:27:37.000Z"
+    },
+    {
+      "repo": "cms-widgets-wacnext",
+      "sha": "f61ebbaf6fd09cfe8abdb05f9f05fd51ce8db198",
+      "subject": "fix(ios-sdk): a widget's words are not cut short by a spacer, and stay readable on a tinted Home Screen (as on main)",
+      "timestamp": "2026-12-22T09:31:02.000Z"
+    },
+    {
+      "repo": "cms-widgets-wacnext",
+      "sha": "8318630887e65abc12704d17bdf016c4d56c8200",
+      "subject": "fix(wac-next): the Next shift widget's buttons sit in the middle, and \"No upcoming shifts\" fits",
+      "timestamp": "2026-12-22T09:31:03.000Z"
+    },
+    {
+      "repo": "cms-widgets-wacnext",
+      "sha": "0125bf561d85cbdd8032561b4376942d6819647a",
+      "subject": "fix(wac-next): the shift scenario build finds the app's sources again",
+      "timestamp": "2026-12-22T09:31:03.000Z"
+    },
+    {
+      "repo": "cms-widgets-wacnext",
+      "sha": "7dd76ce7f8530ef52a3fab978541be0196a3185d",
+      "subject": "fix(cms): a site function's time limit counts its own work, not its wait",
+      "timestamp": "2026-12-22T09:31:04.000Z"
+    },
+    {
+      "repo": "cms-widgets",
+      "sha": "5974a19c52241bdad31afe2553a8e89e3f5ca960",
+      "subject": "feat(ios-sdk): a widget's file holds only the columns its layouts name",
+      "timestamp": "2026-12-22T09:47:43.000Z"
+    },
+    {
+      "repo": "cms-widgets",
+      "sha": "7a1ad57a781b56936a2fb635dafdd19fe96a88d6",
+      "subject": "fix(ios-sdk): a widget of an app that is always light stays light on a dark Home Screen",
+      "timestamp": "2026-12-22T09:47:43.000Z"
+    },
+    {
+      "repo": "cms-widgets",
+      "sha": "2e872111c525d14b46527f9d92dc9128a69ca90e",
+      "subject": "feat(ios-sdk): a widget's file holds only the columns its layouts name",
+      "timestamp": "2026-12-22T09:47:55.000Z"
+    },
+    {
+      "repo": "cms-widgets",
+      "sha": "6905f1278f320263fa43d370f1de7f7e9e6d85c3",
+      "subject": "fix(ios-sdk): a widget of an app that is always light stays light on a dark Home Screen",
+      "timestamp": "2026-12-22T09:47:56.000Z"
+    },
+    {
+      "repo": "cms-widgets-wacnext",
+      "sha": "a22e46fd466f9d48c8d3df82be4db0199015f252",
+      "subject": "feat(ios-sdk): a widget's file holds only the columns its layouts name",
+      "timestamp": "2026-12-22T09:47:57.000Z"
+    },
+    {
+      "repo": "cms-widgets-wacnext",
+      "sha": "0b076f732dcce8f43b28cdd1398e5905325c9015",
+      "subject": "fix(ios-sdk): a widget of an app that is always light stays light on a dark Home Screen",
+      "timestamp": "2026-12-22T09:47:57.000Z"
+    },
+    {
+      "repo": "cms-widgets",
+      "sha": "236df7d64711c0bea818aee24d05f566c711e24a",
+      "subject": "docs(widgets): what the first real phone showed, and the three places a wac Next query is named",
+      "timestamp": "2026-12-22T09:49:51.000Z"
+    },
+    {
+      "repo": "cms-widgets",
+      "sha": "44dae18d532dbcff571f4c132d90bd101c860961",
+      "subject": "feat(ios-sdk): a widget's file holds only the columns its layouts name",
+      "timestamp": "2026-12-22T09:51:44.000Z"
+    },
+    {
+      "repo": "cms-widgets",
+      "sha": "eddc1b4876eae0262db21f8eca89fe9789a62d25",
+      "subject": "fix(ios-sdk): a widget of an app that is always light stays light on a dark Home Screen",
+      "timestamp": "2026-12-22T09:51:45.000Z"
+    },
+    {
+      "repo": "cms-widgets",
+      "sha": "b209ee704a8cad268268b522fc34fbe0e2620a9f",
+      "subject": "docs(widgets): what the first real phone showed, and the three places a wac Next query is named",
+      "timestamp": "2026-12-22T09:51:45.000Z"
+    },
+    {
+      "repo": "cms-widgets",
+      "sha": "135eb958e468156f21c8139d7692a9c06e880a3c",
+      "subject": "fix(ios-sdk): a widget counts the days to a shift as people do",
+      "timestamp": "2026-12-22T10:00:51.000Z"
+    },
+    {
+      "repo": "cms-widgets-wacnext",
+      "sha": "f23022900176e63a91381d8d8d82ae4a712dcb38",
+      "subject": "fix(ios-sdk): a widget counts the days to a shift as people do",
+      "timestamp": "2026-12-22T10:00:51.000Z"
+    },
+    {
+      "repo": "cms-widgets",
+      "sha": "0ae251079f235cd174ba1e5745e41b244b40bef0",
+      "subject": "docs(widgets): the widget's memory on a phone, from two runs",
+      "timestamp": "2026-12-22T10:01:08.000Z"
+    },
+    {
+      "repo": "cms-widgets",
+      "sha": "99533ed02be33e216d4f619936b45538aff86f1d",
+      "subject": "fix(ios-sdk): a widget counts the days to a shift as people do",
+      "timestamp": "2026-12-22T10:01:35.000Z"
+    },
+    {
+      "repo": "cms-widgets",
+      "sha": "46cb8f800b043dae4365d5ae9c2acecc156be03d",
+      "subject": "docs(widgets): the widget's memory on a phone, from two runs",
+      "timestamp": "2026-12-22T10:01:36.000Z"
+    },
+    {
+      "repo": "cms-widgets",
+      "sha": "a54acc021ffe8537ed64dc718710f301a9a4b2cd",
+      "subject": "docs(plans): widgets, phase 1 on a real iPhone and what is left of it",
+      "timestamp": "2026-12-22T10:05:08.000Z"
+    },
+    {
+      "repo": "cms-widgets-wacnext",
+      "sha": "ac536891ba3dc46459acc0da98d0fac461689697",
+      "subject": "test(wac-next): a stand-in-server build for the widgets, on a simulator or a test phone",
+      "timestamp": "2026-12-22T10:28:31.000Z"
+    },
+    {
+      "repo": "cms-widgets",
+      "sha": "19a7bb4741b8b5114afcebb0b074f1c2a6cae3a7",
+      "subject": "feat(ios-sdk): widgets have settings, bars, pictures and lists that start partway",
+      "timestamp": "2026-12-22T10:36:01.000Z"
+    },
+    {
+      "repo": "cms-widgets-wacnext",
+      "sha": "80f8d45f4d4795d70841c05e344530dbc579f89f",
+      "subject": "feat(ios-sdk): widgets have settings, bars, pictures and lists that start partway",
+      "timestamp": "2026-12-22T10:36:19.000Z"
+    },
+    {
+      "repo": "cms-widgets-wacnext",
+      "sha": "7742287377e35b71c77b870e08e51fe1a87ccc31",
+      "subject": "test(wac-next): the widget test build has a second job, worked shifts and paydays, and can try an unpublished library",
+      "timestamp": "2026-12-22T10:42:51.000Z"
+    },
+    {
+      "repo": "cms-widgets-wacnext",
+      "sha": "3e12748af1430790b839f5017ebdef4cbf5af996",
+      "subject": "feat(wac-next): the rota, records and payslip widgets, as the live wac app's",
+      "timestamp": "2026-12-22T10:42:52.000Z"
+    },
+    {
+      "repo": "cms-widgets-wacnext",
+      "sha": "f9c50af50ad6a032e41e3061b94d08dde49def57",
+      "subject": "Merge remote-tracking branch 'origin/feat/wac-next-flows' into cms-widgets-wacnext",
+      "timestamp": "2026-12-22T10:43:17.000Z"
+    },
+    {
+      "repo": "cms-widgets-wacnext",
+      "sha": "60f7248a95f875f73464f94d81dd0f1ca54c5dbb",
+      "subject": "feat(wac-next): what the widgets read, within the phone's limits",
+      "timestamp": "2026-12-22T10:44:29.000Z"
+    },
+    {
+      "repo": "cms-widgets",
+      "sha": "c99d139233d78ff9a90d7f15d68de052da0a9bf1",
+      "subject": "fix(ios-sdk): a list inside CMS JSON can be read outside the SDK again",
+      "timestamp": "2026-12-22T10:46:04.000Z"
+    },
+    {
+      "repo": "cms-widgets-wacnext",
+      "sha": "d488d5dda0c1be6d343f09a803cca3d338567430",
+      "subject": "fix(ios-sdk): a list inside CMS JSON can be read outside the SDK again",
+      "timestamp": "2026-12-22T10:46:04.000Z"
+    },
+    {
+      "repo": "cms-widgets",
+      "sha": "ac541d9e85e24afb6568f8733d982b15fac6b921",
+      "subject": "fix(ios-sdk): a list inside CMS JSON can be read outside the SDK again",
+      "timestamp": "2026-12-22T10:48:16.000Z"
+    },
+    {
+      "repo": "cms-widgets",
+      "sha": "324efa2735d0378f313df4fca6c365327ceafbd5",
+      "subject": "feat(ios-sdk): a widget can have colours of its own over the site's",
+      "timestamp": "2026-12-22T10:53:46.000Z"
+    },
+    {
+      "repo": "cms-widgets-wacnext",
+      "sha": "50e423cb952e6a7aa9d95aeebfe7315de9e46c1e",
+      "subject": "feat(wac-next): the widgets in the live widgets' own purple, and wac's spacing",
+      "timestamp": "2026-12-22T10:53:56.000Z"
+    },
+    {
+      "repo": "cms-widgets-wacnext",
+      "sha": "0d19b2ade50f358cd74c39fbefbf02fca1573d80",
+      "subject": "feat(ios-sdk): a widget can have colours of its own over the site's",
+      "timestamp": "2026-12-22T10:53:57.000Z"
+    },
+    {
+      "repo": "cms-widgets",
+      "sha": "8f6c74cf365f38d2bb97b277e46acbe22a9ded1a",
+      "subject": "fix(ios-sdk): a widget with settings is fed, and one that can't be updated says why",
+      "timestamp": "2026-12-22T10:59:49.000Z"
+    },
+    {
+      "repo": "cms-widgets",
+      "sha": "732f939ebf0bb7375d91ab67d591f791469f1925",
+      "subject": "docs(cms): what a widget can declare since phase 2, and where a new wac Next read is named",
+      "timestamp": "2026-12-22T10:59:49.000Z"
+    },
+    {
+      "repo": "cms-widgets",
+      "sha": "79ca24e2f9209c339b6414e87e0bfdaa04b1062a",
+      "subject": "fix(ios-sdk): a widget setting's intent belongs in the extension only",
+      "timestamp": "2026-12-22T11:00:59.000Z"
+    },
+    {
+      "repo": "cms-widgets",
+      "sha": "4c833bd76c5d855dd60ed7394da5902d683cc274",
+      "subject": "feat(cms): a site can declare Home Screen widgets for its iPhone app",
+      "timestamp": "2026-12-22T11:19:13.000Z"
+    },
+    {
+      "repo": "cms-widgets",
+      "sha": "09dcca936d1a13b8a444ffa2b706a4655af6abbb",
+      "subject": "feat(ios-sdk): an app's Home Screen widgets come from the site it shows",
+      "timestamp": "2026-12-22T11:19:13.000Z"
+    },
+    {
+      "repo": "cms-widgets",
+      "sha": "e673798e6b4577926a0e7951ab9ec9be44f5b972",
+      "subject": "feat(ios-sdk): a tool writes the part of a site's widgets an app's build fixes",
+      "timestamp": "2026-12-22T11:20:14.000Z"
+    },
+    {
+      "repo": "cms-widgets-wacnext",
+      "sha": "5061e61fe7a2a213b2f40f4e9a15306bb33acee0",
+      "subject": "feat(wac-next): the widgets are off until Apple knows the test copy's App Group",
+      "timestamp": "2026-12-22T11:20:42.000Z"
+    },
+    {
+      "repo": "cms-widgets-wacnext",
+      "sha": "b2105402def4c8d793c24195e14065abf5a11865",
+      "subject": "fix(ios-sdk): a widget with settings is fed, and one that can't be updated says why",
+      "timestamp": "2026-12-22T11:20:43.000Z"
+    },
+    {
+      "repo": "cms-widgets-wacnext",
+      "sha": "ad53d45fba689c95d8320d7f3754257635eb85ed",
+      "subject": "fix(ios-sdk): a widget setting's intent belongs in the extension only",
+      "timestamp": "2026-12-22T11:20:51.000Z"
+    },
+    {
+      "repo": "cms-widgets-wacnext",
+      "sha": "1bbb79a7a388f56ff8943874ccb7c8a8a6de7764",
+      "subject": "feat(ios-sdk): an app's Home Screen widgets come from the site it shows",
+      "timestamp": "2026-12-22T11:21:25.000Z"
+    },
+    {
+      "repo": "cms-widgets-wacnext",
+      "sha": "b9d487716a3b82f893f867fdd94c8d2831d5da83",
+      "subject": "feat(ios-sdk): a tool writes the part of a site's widgets an app's build fixes",
+      "timestamp": "2026-12-22T11:21:26.000Z"
+    },
+    {
+      "repo": "cms-widgets",
+      "sha": "3c1b192d310bccdc2d0164c39dc0091aaa79f426",
+      "subject": "fix(ios-sdk): a widget store with no App Group is none",
+      "timestamp": "2026-12-22T11:22:22.000Z"
+    },
+    {
+      "repo": "cms-widgets",
+      "sha": "194b8382d0c6653348bee22c83bda448cb880e46",
+      "subject": "feat(cms): set_function takes small edits, so a long function needn't be sent whole",
+      "timestamp": "2026-12-22T11:24:12.000Z"
+    },
+    {
+      "repo": "cms-widgets-wacnext",
+      "sha": "a22f7b25cd5859b27d70c10fe3fd0ff125156ac4",
+      "subject": "feat(wac-next): the widgets come from the site, and only their names are in the app",
+      "timestamp": "2026-12-22T11:24:41.000Z"
+    },
+    {
+      "repo": "cms-widgets",
+      "sha": "41095cf4fc2b2d52bdb20111fd2b4d2b33b4160d",
+      "subject": "docs(memories): the widgets are wanted in the app, and checked with real shifts",
+      "timestamp": "2026-12-22T11:26:06.000Z"
+    },
+    {
+      "repo": "cms-widgets",
+      "sha": "dd8ce4623f2af6d0dfb9cb8c475cfde602530eb4",
+      "subject": "feat(cms): sessions can call set_widget, and set_function's edits",
+      "timestamp": "2026-12-22T11:30:54.000Z"
+    },
+    {
+      "repo": "cms-widgets-wacnext",
+      "sha": "84db17d09c4f037727e8d785a02a5b302a66df51",
+      "subject": "Merge remote-tracking branch 'origin/feat/wac-next-flows' into cms-widgets-wacnext",
+      "timestamp": "2026-12-22T11:31:12.000Z"
+    },
+    {
+      "repo": "cms-widgets",
+      "sha": "930754acdc3ed5265b2ceb7a534d740c6abcbe4f",
+      "subject": "docs(cms): where the widgets have got to, and a shorter answer from set_widget",
+      "timestamp": "2026-12-22T11:36:38.000Z"
+    },
+    {
+      "repo": "cms-widgets",
+      "sha": "84aebde6566065e1a2a35f739d6e7520222ecc43",
+      "subject": "docs(cms): how big wac's largest widget really is",
+      "timestamp": "2026-12-22T11:37:03.000Z"
+    },
+    {
+      "repo": "cms-widgets-wacnext",
+      "sha": "c473fbe72f3c3ba3ac50493257e382c58dec2be5",
+      "subject": "fix(ios-sdk): the site an app keeps on the phone has its widgets",
+      "timestamp": "2026-12-22T11:37:43.000Z"
+    },
+    {
+      "repo": "cms-widgets",
+      "sha": "21a5c810cbb9ea016e1232696d91e2b33ab32cfa",
+      "subject": "docs(memories): where a new part of a CMS site has to be named for an app to see it",
+      "timestamp": "2026-12-22T11:43:37.000Z"
+    },
+    {
+      "repo": "cms-widgets-wacnext",
+      "sha": "d2b1c32dda34e68513ab162fca9ac713b95ffcf7",
+      "subject": "docs(WACNext): the app change record has the Home Screen widgets",
+      "timestamp": "2026-12-22T11:50:49.000Z"
+    },
+    {
+      "repo": "cms-widgets-wacnext",
+      "sha": "95b1ac9c25549697d01767fa1d9f1416575affed",
+      "subject": "feat(WACNext): the widgets' words and spacing match today's app with real shifts",
+      "timestamp": "2026-12-22T12:51:49.000Z"
+    },
+    {
+      "repo": "cms-widgets-wacnext",
+      "sha": "506161587017f2713014b52587b0a45fdb83e0e3",
+      "subject": "refactor(ios-sdk): the operations engine is a package of its own",
+      "timestamp": "2026-12-22T13:04:38.000Z"
+    },
+    {
+      "repo": "cms-widgets-wacnext",
+      "sha": "821b8057c0b9672c4bcd91cd38b9b83be7136dba",
+      "subject": "feat(ios-sdk): a link that starts a CMS app opens its page once the site is there",
+      "timestamp": "2026-12-22T13:04:48.000Z"
+    },
+    {
+      "repo": "cms-widgets-wacnext",
+      "sha": "75857ed029cb09815141d4510bcff8a92cc5b29c",
+      "subject": "feat(ios-sdk): a site's widgets read for themselves with the app closed",
+      "timestamp": "2026-12-22T13:04:48.000Z"
+    },
+    {
+      "repo": "cms-widgets-wacnext",
+      "sha": "646e33babbc5ad743a4b78928a1c7dbe202a2be2",
+      "subject": "feat(WACNext): its widgets keep themselves up to date, and a tap opens the wac in page",
+      "timestamp": "2026-12-22T13:04:49.000Z"
+    },
+    {
+      "repo": "cms-widgets-wacnext",
+      "sha": "aeeb01fe23277bbb70231cb8804221d1d04693fb",
+      "subject": "fix(ios-sdk, WACNext): a widget stops asking when its backend says the session is over",
+      "timestamp": "2026-12-22T13:16:08.000Z"
+    },
+    {
+      "repo": "cms-widgets-join",
+      "sha": "371c5be7bf3568b57be06fc829d894b4cf746972",
+      "subject": "Merge remote-tracking branch 'origin/wacnext-shifts' into cms-widgets-wacnext-join",
+      "timestamp": "2026-12-22T13:16:21.000Z"
+    },
+    {
+      "repo": "cms-widgets-join",
+      "sha": "3ad1913696fc44b9200efdb53363f0e1aa9d775e",
+      "subject": "Merge remote-tracking branch 'origin/wacnext-shifts' into cms-widgets-wacnext-join",
+      "timestamp": "2026-12-22T13:19:26.000Z"
+    },
+    {
+      "repo": "cms-widgets-join",
+      "sha": "b04ad1d9c132fb916dd312d09e890691813173ce",
+      "subject": "fix(ios-sdk, WACNext): wac Next's own tests build with the engine in its package; a widget logs what an unusable reply was",
+      "timestamp": "2026-12-22T13:28:00.000Z"
+    },
+    {
+      "repo": "cms-widgets-join",
+      "sha": "69291f7fb875c74029c611f270ab2eeaec67a80e",
+      "subject": "fix(ios-sdk): a widget notices it is signed out even when its read carries on past the refusal",
+      "timestamp": "2026-12-22T13:33:20.000Z"
+    },
+    {
+      "repo": "cms-widgets-join",
+      "sha": "b7da4cb7948df4077ed32379b805f6d47dbb289d",
+      "subject": "test(ios-sdk): the list rows' tests reach the core from wac Next's test project too",
+      "timestamp": "2026-12-22T13:35:32.000Z"
+    },
+    {
+      "repo": "cms-widgets-join",
+      "sha": "4e036d26dde4cd9b4d5843ebf1fdbce54c3ac79b",
+      "subject": "Merge remote-tracking branch 'origin/wacnext-shifts' into cms-widgets-wacnext-join",
+      "timestamp": "2026-12-22T13:36:46.000Z"
+    },
+    {
+      "repo": "cms-widgets-join",
+      "sha": "c0ac34ba5d7744e1c000d1389e6c43176f1c3bc7",
+      "subject": "docs(WACNext): the app change record has the widgets' own refresh",
+      "timestamp": "2026-12-22T13:37:56.000Z"
+    },
+    {
+      "repo": "cms-widgets",
+      "sha": "149550bc2ad9f08a1b894a6430cf0ba696b43c9b",
+      "subject": "docs(cms): widgets that read for themselves with the app closed, and what real accounts showed",
+      "timestamp": "2026-12-22T13:43:24.000Z"
+    },
+    {
+      "repo": "cms-widgets",
+      "sha": "e3c7522daf321c30a3dcd8c48df9020bfd1f5417",
+      "subject": "docs(memories): the limit on wac sign-in codes, shared by every agent",
+      "timestamp": "2026-12-22T13:49:14.000Z"
+    },
+    {
+      "repo": "cms-widgets",
+      "sha": "56f7a3fcd3297a4ce4cfdb6380bc2bdf306ffcab",
+      "subject": "docs(memories): test numbers aren't held to 4 sign-in codes in 30 minutes",
+      "timestamp": "2026-12-22T13:51:28.000Z"
+    },
+    {
+      "repo": "cms-widgets",
+      "sha": "bafc9ab7d6f6f4150856976dd9a5c180498a7859",
+      "subject": "docs(cms widgets): iOS wakes them by itself on a phone, and what that costs",
+      "timestamp": "2026-12-22T15:23:15.000Z"
+    },
+    {
+      "repo": "cms-widgets",
+      "sha": "a63dd34c4077ceacd660f361b2cd6a5a263b80a7",
+      "subject": "docs(cms widgets): the hourly check on a phone was on a charger, the easiest case",
+      "timestamp": "2026-12-22T15:26:11.000Z"
+    },
+    {
+      "repo": "cms-widgets",
+      "sha": "9934c1982722a0b539e4065333701f7773b124d5",
+      "subject": "docs(memories): wac Next can use the main app's dev names on a phone, so its widgets need nothing new at Apple",
+      "timestamp": "2026-12-22T18:39:56.000Z"
+    },
+    {
+      "repo": "cms-widgets",
+      "sha": "b82268230a4d9e18451ca3903a6c0fc5ad8f78f2",
+      "subject": "docs(cms widgets): the engine is on main and in SDK 0.8.0, and wac Next has its own repository",
+      "timestamp": "2026-12-23T14:20:23.000Z"
+    },
+    {
+      "repo": "cms-widgets",
+      "sha": "5d704dfd34bb0412c86a171e13314196cad869d3",
+      "subject": "feat(cms widgets): a widget's tap says what it is about",
+      "timestamp": "2026-12-23T14:40:19.000Z"
+    },
+    {
+      "repo": "cms-widgets",
+      "sha": "d2c5da70cf8a7ba0fe036685d456713e6f1bc840",
+      "subject": "chore(ios-sdk): the main-thread note where the check reads it",
+      "timestamp": "2026-12-23T14:40:38.000Z"
+    },
+    {
+      "repo": "cms-widgets",
+      "sha": "5e23db69412641b724a3b3a81e9ea313df822f40",
+      "subject": "test(ios-sdk): the widgets' tap tests compile",
+      "timestamp": "2026-12-23T14:53:07.000Z"
+    },
+    {
+      "repo": "cms-widgets",
+      "sha": "cf40d4a03de12de9120fd254f6c356e182b01d47",
+      "subject": "fix(ios-sdk): a read overtaken by a newer one gets its answer, not a failure",
+      "timestamp": "2026-12-23T14:53:07.000Z"
+    },
+    {
+      "repo": "sdk-release-0.8.1",
+      "sha": "d4d6a85669af94ade328e28acd130965dc93b28e",
+      "subject": "feat(cms widgets): a widget's tap says what it is about",
+      "timestamp": "2026-12-23T15:01:36.000Z"
+    },
+    {
+      "repo": "sdk-release-0.8.1",
+      "sha": "73b8f90dd8269926bfc139a4a73cafdbabd5a38f",
+      "subject": "chore(ios-sdk): the main-thread note where the check reads it",
+      "timestamp": "2026-12-23T15:01:36.000Z"
+    },
+    {
+      "repo": "sdk-release-0.8.1",
+      "sha": "bf67443258ba6069a8f05062b73153a2db8bc82c",
+      "subject": "test(ios-sdk): the widgets' tap tests compile",
+      "timestamp": "2026-12-23T15:01:36.000Z"
+    },
+    {
+      "repo": "sdk-release-0.8.1",
+      "sha": "03371860709c462013df9683d5d4aac1e655e1b6",
+      "subject": "fix(ios-sdk): a read overtaken by a newer one gets its answer, not a failure",
+      "timestamp": "2026-12-23T15:01:37.000Z"
+    },
+    {
+      "repo": "cms-widgets",
+      "sha": "7d225edebb8f56d91eeba34ecf178ffbfab99e1b",
+      "subject": "chore(sdk): stamp ripulSDKVersion 0.8.1",
+      "timestamp": "2026-12-23T15:03:46.000Z"
+    },
+    {
+      "repo": "sdk-release-0.8.1",
+      "sha": "4df400a0ee1ae1b32023fc4294efa5aa39e3e29d",
+      "subject": "chore(sdk): stamp ripulSDKVersion 0.8.1",
+      "timestamp": "2026-12-23T15:04:01.000Z"
+    },
+    {
+      "repo": "ripul-ios-sdk",
+      "sha": "714114d42adce12adce49571b775bfa855eee99e",
+      "subject": "Release v0.8.1 — sync from monorepo RipulAgent SDK",
+      "timestamp": "2026-12-23T15:04:59.000Z"
+    }
+  ],
+  "composerGoal": "Fixing the widgets' taps",
+  "contributors": [
+    {
+      "clientId": "web-user_3AONWcmlO5RS8dj3lRzQZtYXFxA",
+      "clientType": "web",
+      "displayName": "Peter Maude",
+      "firstSeenAt": "2026-12-22T00:07:56.678Z",
+      "lastSeenAt": "2026-12-23T14:17:45.508Z"
+    }
+  ],
+  "createdAt": "2026-12-22T00:07:56.686Z",
+  "deployments": [
+    {
+      "id": "dep_mxyk6rpr_g6up",
+      "target": "ios",
+      "timestamp": "2026-12-22T10:26:28.061Z"
+    },
+    {
+      "id": "dep_mxyk6s8a_2mh5",
+      "target": "ios",
+      "timestamp": "2026-12-22T10:26:28.119Z"
+    },
+    {
+      "id": "dep_mxymidwt_1yar",
+      "target": "ios",
+      "timestamp": "2026-12-22T11:31:29.114Z"
+    },
+    {
+      "id": "dep_mxymie3z_omcv",
+      "target": "ios",
+      "timestamp": "2026-12-22T11:31:29.186Z"
+    },
+    {
+      "id": "dep_mxymieaj_p0wg",
+      "target": "ios",
+      "timestamp": "2026-12-22T11:31:29.251Z"
+    },
+    {
+      "id": "dep_mxymwbvm_jcux",
+      "target": "ios",
+      "timestamp": "2026-12-22T11:42:19.190Z"
+    },
+    {
+      "id": "dep_mxyr6uvm_j6m4",
+      "target": "ios",
+      "timestamp": "2026-12-22T13:42:28.828Z"
+    },
+    {
+      "id": "dep_mxyrf8tg_k5zs",
+      "target": "ios",
+      "timestamp": "2026-12-22T13:49:00.741Z"
+    },
+    {
+      "id": "dep_mxyrf9ag_l5fe",
+      "target": "ios",
+      "timestamp": "2026-12-22T13:49:00.832Z"
+    },
+    {
+      "id": "dep_mxyrix9d_edp1",
+      "target": "ios",
+      "timestamp": "2026-12-22T13:51:51.781Z"
+    },
+    {
+      "id": "dep_mxyrix9l_fnsr",
+      "target": "ios",
+      "timestamp": "2026-12-22T13:51:51.857Z"
+    },
+    {
+      "id": "dep_mxz0pe16_dy6d",
+      "target": "ios",
+      "timestamp": "2026-12-22T18:08:50.022Z"
+    },
+    {
+      "id": "dep_mxz0qmvf_51w9",
+      "target": "ios",
+      "timestamp": "2026-12-22T18:09:48.092Z"
+    },
+    {
+      "id": "dep_mxz113u4_mtfm",
+      "target": "ios",
+      "timestamp": "2026-12-22T18:17:56.675Z"
+    },
+    {
+      "id": "dep_my07yo23_zfku",
+      "target": "ios",
+      "timestamp": "2026-12-23T14:19:46.608Z"
+    },
+    {
+      "id": "dep_my07yo7u_epqu",
+      "target": "ios",
+      "timestamp": "2026-12-23T14:19:46.676Z"
+    },
+    {
+      "id": "dep_my08mkqp_dqi5",
+      "target": "ios",
+      "timestamp": "2026-12-23T14:38:22.093Z"
+    },
+    {
+      "id": "dep_my08mkyq_4ubs",
+      "target": "ios",
+      "timestamp": "2026-12-23T14:38:22.190Z"
+    },
+    {
+      "id": "dep_my08n0in_y89e",
+      "target": "ios",
+      "timestamp": "2026-12-23T14:38:42.252Z"
+    },
+    {
+      "id": "dep_my09jb9b_dp5x",
+      "target": "pages",
+      "timestamp": "2026-12-23T15:03:49.159Z"
+    },
+    {
+      "id": "dep_my09jfvo_svz3",
+      "target": "pages",
+      "timestamp": "2026-12-23T15:03:55.133Z"
+    }
+  ],
+  "filesEdited": [
+    {
+      "editCount": 2,
+      "fileName": "CmsWidgetReadsTests.swift",
+      "filePath": "/Volumes/WD Black 4TB/Checkouts/worktrees/ripul/cms-widgets-wacnext/ripul-ios-sdk/Tests/RipulAgentTests/CmsWidgetReadsTests.swift",
+      "firstSeenAt": "2026-12-22T12:34:44.091Z",
+      "lastSeenAt": "2026-12-22T12:34:44.154Z",
+      "toolName": "Write"
+    }
+  ],
+  "goal": "Make each widget's tap open the right thing, as today's wac app does, then put the four widgets on Peter's Duo if they say yes",
+  "goalSetAt": "2026-12-23T14:40:22.786Z",
+  "id": "cli_1b085e32-d421-420e-97ee-86e25c1386a8",
+  "milestones": [
+    {
+      "anchor": {
+        "ts": 1797898636023
+      },
+      "at": "2026-12-22T00:17:16.023Z",
+      "author": "agent",
+      "createdAt": "2026-12-22T00:17:16.055Z",
+      "detail": "Plan and mock-up written; the generated-extension shape and the split-out layout rules both compile. Nothing run on a phone yet.",
+      "id": "ms_mxxyfe2f_gm0m",
+      "kind": "delivered",
+      "title": "CMS widget design ready, with three decisions for Peter",
+      "updatedAt": "2026-12-22T00:17:16.055Z"
+    },
+    {
+      "anchor": {
+        "correlationId": "thrmsg_tm_cb28a794597e4209",
+        "ts": 1797925989870
+      },
+      "at": "2026-12-22T07:53:22.379Z",
+      "author": "agent",
+      "createdAt": "2026-12-22T07:53:22.398Z",
+      "detail": "Each widget by its own name; widgets refresh themselves with a read-only session; buttons always open the app to confirm.",
+      "id": "ms_mxyepy2z_60ed",
+      "kind": "decided",
+      "title": "Peter settled the three widget decisions; phase 1 begins",
+      "updatedAt": "2026-12-22T07:53:22.398Z"
+    },
+    {
+      "anchor": {
+        "ts": 1797928161290
+      },
+      "at": "2026-12-22T08:29:21.290Z",
+      "author": "agent",
+      "createdAt": "2026-12-22T08:29:21.315Z",
+      "detail": "Counts down, shows running time, then moves to the next shift; follows wac in and breaks; forgets the shifts on sign-out. Four widgets, at most 10 MB against a 15 MB limit. Test iPhone 12, made-up shifts.",
+      "id": "ms_mxyg07wq_ofmn",
+      "kind": "delivered",
+      "title": "Next shift widget works on a real iPhone, by itself, with the app closed",
+      "updatedAt": "2026-12-22T10:04:46.545Z"
+    },
+    {
+      "anchor": {
+        "ts": 1797933035269
+      },
+      "at": "2026-12-22T09:50:35.269Z",
+      "author": "agent",
+      "createdAt": "2026-12-22T09:50:35.313Z",
+      "detail": "Installed over wac's app on a simulator, both sizes stayed in place with no taps. The payslip widget turned into a blank box, so rota, records and payslip must be in wac Next before its release.",
+      "id": "ms_mxyiwop1_kos8",
+      "kind": "delivered",
+      "title": "wac Next keeps people's Next shift widgets when it replaces the app",
+      "updatedAt": "2026-12-22T09:50:35.313Z"
+    },
+    {
+      "anchor": {
+        "ts": 1797938075665
+      },
+      "at": "2026-12-22T11:14:35.665Z",
+      "author": "agent",
+      "createdAt": "2026-12-22T11:14:35.688Z",
+      "detail": "On a simulator with made-up shifts: Next shift, Rota, Records and Payslip fill in from the app and stay right with it closed. Records and Payslip have a Job choice, and Payslip changes on payday.",
+      "id": "ms_mxylwpw1_lydw",
+      "kind": "delivered",
+      "title": "wac's four widgets work in wac Next, each with its own job",
+      "updatedAt": "2026-12-22T11:14:35.688Z"
+    },
+    {
+      "anchor": {
+        "ts": 1797939468660
+      },
+      "at": "2026-12-22T11:37:48.660Z",
+      "author": "agent",
+      "createdAt": "2026-12-22T11:37:48.708Z",
+      "detail": "wac's four widgets are now on its site, with their data reads published. On the simulator, recolouring one on the live site changed it in the same build. A new widget, name or size still needs an app build, and a tool writes that part.",
+      "id": "ms_mxymqkqc_o0za",
+      "kind": "delivered",
+      "title": "Widgets are part of the CMS: a change on the site shows with no new build",
+      "updatedAt": "2026-12-22T11:37:48.708Z"
+    },
+    {
+      "anchor": {
+        "ts": 1797946682170
+      },
+      "at": "2026-12-22T13:38:02.170Z",
+      "author": "agent",
+      "createdAt": "2026-12-22T13:38:02.233Z",
+      "detail": "Compared side by side on two test accounts, in every state of a shift. Where a tap goes wasn't compared then: the Payslip widget's opened a page that never filled, found and being fixed on 23 December.",
+      "id": "ms_mxyr16pm_i25n",
+      "kind": "delivered",
+      "title": "All four widgets show the same figures as today's wac app, with real shifts",
+      "updatedAt": "2026-12-23T14:40:40.714Z"
+    },
+    {
+      "anchor": {
+        "ts": 1797946683223
+      },
+      "at": "2026-12-22T13:38:03.223Z",
+      "author": "agent",
+      "createdAt": "2026-12-22T13:38:03.278Z",
+      "detail": "All four, an hour after their last read, on the test iPhone 12 with made-up shifts: 12 MB of memory at most. With real shifts, seen on a simulator. The wac in/out widget also changed by itself when its shift started.",
+      "id": "ms_mxyr17iv_2m8l",
+      "kind": "delivered",
+      "title": "Widgets refresh by themselves on a real iPhone with the app closed",
+      "updatedAt": "2026-12-22T15:34:47.111Z"
+    },
+    {
+      "anchor": {
+        "ts": 1797946683999
+      },
+      "at": "2026-12-22T13:38:03.999Z",
+      "author": "agent",
+      "createdAt": "2026-12-22T13:38:04.070Z",
+      "detail": "Today's Records and Payslip widgets, each set to a job, became wac Next's after the update and kept that job. People sign in once and they fill.",
+      "id": "ms_mxyr184f_esc7",
+      "kind": "delivered",
+      "title": "Placed widgets survive wac Next replacing today's app",
+      "updatedAt": "2026-12-22T13:38:04.070Z"
+    }
+  ],
+  "modelHistory": [],
+  "notes": [],
+  "participants": [
+    {
+      "displayName": "Peter Maude",
+      "firstSeenAt": "2026-12-22T00:07:56.736Z",
+      "group": "web",
+      "id": "human-user_3AONWcmlO5RS8dj3lRzQZtYXFxA",
+      "kind": "human",
+      "lastSeenAt": "2026-12-23T14:17:45.598Z"
+    },
+    {
+      "displayName": "Claude",
+      "firstSeenAt": "2026-12-22T08:39:56.853Z",
+      "group": "Local · Claude Code CLI",
+      "id": "claude-cli-raw-synthetic",
+      "kind": "agent",
+      "lastSeenAt": "2026-12-22T17:59:03.309Z"
+    }
+  ],
+  "shortcuts": [
+    {
+      "author": "agent",
+      "createdAt": "2026-12-22T00:17:15.931Z",
+      "id": "sc_mxxyfdz0_yaty",
+      "key": true,
+      "kind": "artefact",
+      "title": "CMS widgets on iPhone: design",
+      "updatedAt": "2026-12-22T00:17:15.931Z",
+      "url": "https://demo.ripul.io/popup#/artefacts/art_b123d6e2-2b63-4e1f-b8ab-7f3291770e8a"
+    }
+  ],
+  "tags": [],
+  "updatedAt": "2026-12-23T15:05:03.068Z"
+}
