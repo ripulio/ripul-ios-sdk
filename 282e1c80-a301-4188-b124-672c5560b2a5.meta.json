@@ -1265,9 +1265,15 @@
       "sha": "9bb26a77c0ab231e6ee663fc4a93a54b3313bfe5",
       "subject": "test: the profile's currency and situation, and Log out asking first",
       "timestamp": "2026-12-23T22:46:09.000Z"
+    },
+    {
+      "repo": "wac_next_ios",
+      "sha": "b40973557e4b1bcc2ffe4e8c1403069632e34eef",
+      "subject": "feat: engine 0.8.6, and the old test server is no longer known to the app",
+      "timestamp": "2026-12-23T22:46:23.000Z"
     }
   ],
-  "composerGoal": "Next build, then Dispute your pay",
+  "composerGoal": "Adding Dispute your pay to WAC Next",
   "contributors": [
     {
       "clientId": "web-user_3AONWcmlO5RS8dj3lRzQZtYXFxA",
@@ -1417,8 +1423,8 @@
       "toolName": "Write"
     }
   ],
-  "goal": "Next WAC Next build (SDK 0.8.6): asks before signing out, a year's chart in three colours; then Dispute your pay",
-  "goalSetAt": "2026-12-23T22:31:59.360Z",
+  "goal": "Dispute your pay in WAC Next: a step-by-step guide, wac's emails, and the report to attach",
+  "goalSetAt": "2026-12-23T22:50:25.404Z",
   "id": "cli_282e1c80-a301-4188-b124-672c5560b2a5",
   "milestones": [
     {
@@ -1762,5 +1768,5 @@
     }
   ],
   "tags": [],
-  "updatedAt": "2026-12-23T22:46:45.174Z"
+  "updatedAt": "2026-12-23T22:57:25.467Z"
 }
