@@ -1151,6 +1151,30 @@
       "sha": "8dd34f83b2e30070c718a03c67df5ec58c57b0ed",
       "subject": "Tests and the list keep up: updating, invites and reviews are on their way",
       "timestamp": "2026-12-23T20:50:18.000Z"
+    },
+    {
+      "repo": "wac_next_ios",
+      "sha": "0d49e3d33883947de1fbc4911a54c0b5d86540a6",
+      "subject": "A saved shift says when wac calls it a good moment to ask for a review",
+      "timestamp": "2026-12-23T20:55:45.000Z"
+    },
+    {
+      "repo": "web-clock",
+      "sha": "8f1ad43007d27e15fe5206136422493543e5a234",
+      "subject": "feat(cms, ios-sdk): a finished review may ask for a rating too",
+      "timestamp": "2026-12-23T20:58:57.000Z"
+    },
+    {
+      "repo": "web-clock",
+      "sha": "29ff7d78b8ceeae50ca89837cde1e000fabd01e5",
+      "subject": "feat(cms, ios-sdk): a period list may start on a period of its own",
+      "timestamp": "2026-12-23T21:02:15.000Z"
+    },
+    {
+      "repo": "ripul-ios-sdk",
+      "sha": "55f192d5ea5a38d74b878986a0abf7770061b185",
+      "subject": "Release v0.8.5 — sync from monorepo RipulAgent SDK",
+      "timestamp": "2026-12-23T21:03:04.000Z"
     }
   ],
   "composerGoal": "Update page, invites and reviews",
@@ -1160,7 +1184,7 @@
       "clientType": "web",
       "displayName": "Peter Maude",
       "firstSeenAt": "2026-12-21T23:46:12.285Z",
-      "lastSeenAt": "2026-12-23T20:50:57.027Z"
+      "lastSeenAt": "2026-12-23T20:57:47.111Z"
     }
   ],
   "createdAt": "2026-12-21T23:46:12.299Z",
@@ -1565,7 +1589,7 @@
       "group": "web",
       "id": "human-user_3AONWcmlO5RS8dj3lRzQZtYXFxA",
       "kind": "human",
-      "lastSeenAt": "2026-12-23T20:50:57.418Z"
+      "lastSeenAt": "2026-12-23T20:57:47.180Z"
     },
     {
       "displayName": "Claude",
@@ -1609,5 +1633,5 @@
     }
   ],
   "tags": [],
-  "updatedAt": "2026-12-23T20:51:26.959Z"
+  "updatedAt": "2026-12-23T21:03:08.292Z"
 }
