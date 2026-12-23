@@ -1193,6 +1193,12 @@
       "sha": "42d8e9caf37755599a436d77f537f4b87a142804",
       "subject": "fix(cms): a page's dozen queries no longer read their site a dozen times",
       "timestamp": "2026-12-23T21:12:55.000Z"
+    },
+    {
+      "repo": "web-clock",
+      "sha": "17721924cf737dbf74bbc7c7f2851c061ee8f863",
+      "subject": "fix(cms): the linter knows a choice made on the page before, and says which part is wrong",
+      "timestamp": "2026-12-23T21:40:01.000Z"
     }
   ],
   "composerGoal": "Update page, invites and reviews",
@@ -1202,7 +1208,7 @@
       "clientType": "web",
       "displayName": "Peter Maude",
       "firstSeenAt": "2026-12-21T23:46:12.285Z",
-      "lastSeenAt": "2026-12-23T21:15:07.395Z"
+      "lastSeenAt": "2026-12-23T21:42:41.113Z"
     }
   ],
   "createdAt": "2026-12-21T23:46:12.299Z",
@@ -1607,7 +1613,7 @@
       "group": "web",
       "id": "human-user_3AONWcmlO5RS8dj3lRzQZtYXFxA",
       "kind": "human",
-      "lastSeenAt": "2026-12-23T21:15:07.496Z"
+      "lastSeenAt": "2026-12-23T21:42:41.188Z"
     },
     {
       "displayName": "Claude",
@@ -1651,5 +1657,5 @@
     }
   ],
   "tags": [],
-  "updatedAt": "2026-12-23T21:40:05.405Z"
+  "updatedAt": "2026-12-23T21:45:21.606Z"
 }
