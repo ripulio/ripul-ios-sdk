@@ -1307,6 +1307,12 @@
       "sha": "37555233a3e8872bcdce45804a8195fe39491c02",
       "subject": "feat(cms): a form's keyboard suits what it asks for, and a failure is said once",
       "timestamp": "2026-12-23T23:23:59.000Z"
+    },
+    {
+      "repo": "wac_next_ios",
+      "sha": "7d0b1d6ad979aed8a32cb0a881f1476489e23d68",
+      "subject": "feat: a phone number can be changed from Settings, and every sign-out asks",
+      "timestamp": "2026-12-23T23:33:11.000Z"
     }
   ],
   "composerGoal": "Adding Dispute your pay to WAC Next",
@@ -1817,5 +1823,5 @@
     }
   ],
   "tags": [],
-  "updatedAt": "2026-12-23T23:33:15.853Z"
+  "updatedAt": "2026-12-23T23:35:32.726Z"
 }
