@@ -1127,6 +1127,12 @@
       "sha": "0422c170e37d56444f29857df09c475359f172df",
       "subject": "feat(ios-sdk): an app too old for its site shows Update, and a save can ask for a review",
       "timestamp": "2026-12-23T20:38:35.000Z"
+    },
+    {
+      "repo": "web-clock",
+      "sha": "42b8d2bac0ac58ea792663b6d2f743fa8712811d",
+      "subject": "feat(cms, ios-sdk): the iPhone shares, and draws a QR code a camera can read",
+      "timestamp": "2026-12-23T20:48:28.000Z"
     }
   ],
   "composerGoal": "SDK 0.8.4, then staying signed in",
@@ -1585,5 +1591,5 @@
     }
   ],
   "tags": [],
-  "updatedAt": "2026-12-23T20:48:46.949Z"
+  "updatedAt": "2026-12-23T20:49:52.480Z"
 }
