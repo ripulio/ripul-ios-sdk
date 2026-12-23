@@ -1271,6 +1271,18 @@
       "sha": "b40973557e4b1bcc2ffe4e8c1403069632e34eef",
       "subject": "feat: engine 0.8.6, and the old test server is no longer known to the app",
       "timestamp": "2026-12-23T22:46:23.000Z"
+    },
+    {
+      "repo": "web-clock",
+      "sha": "10b8a356f0a75da5b75db0ca47ddb6111651d892",
+      "subject": "fix(cms): a form's list that failed is asked for once, not several times a second",
+      "timestamp": "2026-12-23T22:57:20.000Z"
+    },
+    {
+      "repo": "web-clock",
+      "sha": "2a7a0ea5ed66b47b31714ad0425b86e096cfb7a4",
+      "subject": "fix(cms): a form's list that failed is asked for once, not several times a second",
+      "timestamp": "2026-12-23T22:57:22.000Z"
     }
   ],
   "composerGoal": "Adding Dispute your pay to WAC Next",
@@ -1768,5 +1780,5 @@
     }
   ],
   "tags": [],
-  "updatedAt": "2026-12-23T22:57:25.467Z"
+  "updatedAt": "2026-12-23T23:04:08.106Z"
 }
