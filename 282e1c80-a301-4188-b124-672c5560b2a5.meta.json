@@ -1295,6 +1295,12 @@
       "sha": "97772becdef0f3fa6d02a669380b06ad6acec34b",
       "subject": "feat: the library knows a dispute, and a job without a finished pay period",
       "timestamp": "2026-12-23T23:07:12.000Z"
+    },
+    {
+      "repo": "wac_next_ios",
+      "sha": "e910f683d07dde9e1940f818aa7694b6d53d23ad",
+      "subject": "feat: the library can change a phone number, and the profile shows it",
+      "timestamp": "2026-12-23T23:21:31.000Z"
     }
   ],
   "composerGoal": "Adding Dispute your pay to WAC Next",
@@ -1792,5 +1798,5 @@
     }
   ],
   "tags": [],
-  "updatedAt": "2026-12-23T23:21:35.161Z"
+  "updatedAt": "2026-12-23T23:24:03.441Z"
 }
