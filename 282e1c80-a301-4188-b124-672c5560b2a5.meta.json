@@ -1241,16 +1241,34 @@
       "sha": "ffa067ab59d07f763103cef9a98df7c0b6b724a7",
       "subject": "feat(cms): a host action can ask first",
       "timestamp": "2026-12-23T22:28:51.000Z"
+    },
+    {
+      "repo": "wac_next_ios",
+      "sha": "7f2fab4113ac5fc7f176141c2778cbbb0208ef1e",
+      "subject": "feat: the profile's read and save know the currency and what somebody does for work",
+      "timestamp": "2026-12-23T22:29:40.000Z"
+    },
+    {
+      "repo": "web-clock",
+      "sha": "eaff0478809e684188a958f37086a433046c054f",
+      "subject": "chore(sdk): stamp ripulSDKVersion 0.8.6",
+      "timestamp": "2026-12-23T22:40:20.000Z"
+    },
+    {
+      "repo": "ripul-ios-sdk",
+      "sha": "67b7a4096dcf448956064ecb868ff9e11d05441e",
+      "subject": "Release v0.8.6 — sync from monorepo RipulAgent SDK",
+      "timestamp": "2026-12-23T22:40:24.000Z"
     }
   ],
-  "composerGoal": "Records for a whole year",
+  "composerGoal": "Next build, then Dispute your pay",
   "contributors": [
     {
       "clientId": "web-user_3AONWcmlO5RS8dj3lRzQZtYXFxA",
       "clientType": "web",
       "displayName": "Peter Maude",
       "firstSeenAt": "2026-12-21T23:46:12.285Z",
-      "lastSeenAt": "2026-12-23T22:21:28.148Z"
+      "lastSeenAt": "2026-12-23T22:40:11.749Z"
     }
   ],
   "createdAt": "2026-12-21T23:46:12.299Z",
@@ -1393,8 +1411,8 @@
       "toolName": "Write"
     }
   ],
-  "goal": "WAC Next: Records shows a whole year or any stretch of dates, as wac's app does",
-  "goalSetAt": "2026-12-23T21:45:49.713Z",
+  "goal": "Next WAC Next build (SDK 0.8.6): asks before signing out, a year's chart in three colours; then Dispute your pay",
+  "goalSetAt": "2026-12-23T22:31:59.360Z",
   "id": "cli_282e1c80-a301-4188-b124-672c5560b2a5",
   "milestones": [
     {
@@ -1694,7 +1712,7 @@
       "group": "web",
       "id": "human-user_3AONWcmlO5RS8dj3lRzQZtYXFxA",
       "kind": "human",
-      "lastSeenAt": "2026-12-23T22:21:28.241Z"
+      "lastSeenAt": "2026-12-23T22:40:11.927Z"
     },
     {
       "displayName": "Claude",
@@ -1738,5 +1756,5 @@
     }
   ],
   "tags": [],
-  "updatedAt": "2026-12-23T22:29:43.990Z"
+  "updatedAt": "2026-12-23T22:40:41.600Z"
 }
