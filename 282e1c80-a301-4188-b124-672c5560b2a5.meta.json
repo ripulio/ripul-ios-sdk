@@ -827,16 +827,166 @@
       "sha": "86855a6d9ca548087ea104b9f520025bf0dcc6d5",
       "subject": "docs(WACNext): the app has moved to wac-app/wac_next_ios",
       "timestamp": "2026-12-23T14:12:28.000Z"
+    },
+    {
+      "repo": "wac_next_ios",
+      "sha": "1e82f1817c529df6b4ca116d3a21917cdcfdc0d0",
+      "subject": "fix(WACNext): a new job's payslip estimate opens before its first payslip; every live function has a readable file",
+      "timestamp": "2026-12-23T15:31:16.000Z"
+    },
+    {
+      "repo": "wac_next_ios",
+      "sha": "9ace6978e7f80942a271381c260ced047117851d",
+      "subject": "fix(WACNext): the Job list holds any number of jobs and roles, and Multi-add offers a job's roles",
+      "timestamp": "2026-12-23T15:53:54.000Z"
+    },
+    {
+      "repo": "wac_next_ios",
+      "sha": "f3c8a2311b15461a162584cf93b0c23d78af65ac",
+      "subject": "test(WACNext): the site tests hold what the live pages do, and all pass",
+      "timestamp": "2026-12-23T15:59:01.000Z"
+    },
+    {
+      "repo": "wac_next_ios",
+      "sha": "23945d3e31a706f57a52277558a788462aa6c807",
+      "subject": "fix(WACNext): a job named with a curly apostrophe no longer keeps the app shut, and big accounts open",
+      "timestamp": "2026-12-23T16:13:50.000Z"
+    },
+    {
+      "repo": "web-clock",
+      "sha": "96fc17feae747c697e2b6a13e18c5bf25a59ca8a",
+      "subject": "feat(cms): check_site and set_function say when a function uses something no engine has",
+      "timestamp": "2026-12-23T16:17:48.000Z"
+    },
+    {
+      "repo": "wac_next_ios",
+      "sha": "658460c08158ef8159e002d6baf01e612fa49767",
+      "subject": "chore(WACNext): the Job list's old function is gone from the live site",
+      "timestamp": "2026-12-23T16:18:46.000Z"
+    },
+    {
+      "repo": "wac_next_ios",
+      "sha": "c301ced192934ae8bfe2bdb217878a64013562e5",
+      "subject": "docs(memories): what the phone's engine turns away, and what the site tests are for",
+      "timestamp": "2026-12-23T16:19:18.000Z"
+    },
+    {
+      "repo": "web-clock",
+      "sha": "691317b1ba61757c0f10c83ccf85f4494daa6fd4",
+      "subject": "fix(cms): one curly quote no longer makes the phone's function engine turn away a long answer",
+      "timestamp": "2026-12-23T16:21:11.000Z"
+    },
+    {
+      "repo": "wac_next_ios",
+      "sha": "421361cd71f856bfec5948a326deac1931057986",
+      "subject": "fix(WACNext): Records and the wac in list open for someone with a lot of jobs",
+      "timestamp": "2026-12-23T16:43:14.000Z"
+    },
+    {
+      "repo": "web-clock",
+      "sha": "392dcdeee0c56e12d18bfd97689e21d8ed963214",
+      "subject": "fix(cms): on iPhone too, a form's question can wait until a list has something in it",
+      "timestamp": "2026-12-23T16:50:04.000Z"
+    },
+    {
+      "repo": "wac_next_ios",
+      "sha": "e33112e9e6caf50b40bab2a6c0ee409f5d3c1d24",
+      "subject": "feat(WACNext): Add a job asks for its first role, the base rate and overtime rules",
+      "timestamp": "2026-12-23T17:12:14.000Z"
+    },
+    {
+      "repo": "web-clock",
+      "sha": "387846c1b62c7397e0b3996baab11806bd94e443",
+      "subject": "feat(cms): after a save, a site can open the page of the record just saved",
+      "timestamp": "2026-12-23T17:15:04.000Z"
+    },
+    {
+      "repo": "wac_next_ios",
+      "sha": "e7cbdd788e1467d684de50d3f8a431e144265532",
+      "subject": "feat(WACNext): a page for wac Premium, opened from everywhere that needs it",
+      "timestamp": "2026-12-23T17:26:13.000Z"
+    },
+    {
+      "repo": "web-clock",
+      "sha": "704cb46679872dc0562e490f4c308d449bc5d457",
+      "subject": "fix(cms): a button's menu row may say \"link\" on iPhone, as on the web",
+      "timestamp": "2026-12-23T17:26:53.000Z"
+    },
+    {
+      "repo": "wac_next_ios",
+      "sha": "3e524f36e9f1708d855aac52a6e619b750f4b768",
+      "subject": "docs(memories): lists arrive as text from the app, and the phone's engine builds no long text",
+      "timestamp": "2026-12-23T17:28:07.000Z"
+    },
+    {
+      "repo": "web-clock",
+      "sha": "36b78a3ef4dc24ec3e3b294aac40c7bb10b1dcdb",
+      "subject": "docs(memories): the phone's function engine counts a curly quote as it is from SDK 0.8.2",
+      "timestamp": "2026-12-23T17:53:49.000Z"
+    },
+    {
+      "repo": "wac_next_ios",
+      "sha": "f77ef1e58521ad8215f93e626349d1589c970cc4",
+      "subject": "chore(WACNext): the live pages take their pictures from their own site",
+      "timestamp": "2026-12-23T18:08:16.000Z"
+    },
+    {
+      "repo": "web-clock",
+      "sha": "30eb8226be386587c1a972338fe852096a8ce1f2",
+      "subject": "fix(ios-sdk): the stall sampler compiles for an Intel simulator",
+      "timestamp": "2026-12-23T18:15:38.000Z"
+    },
+    {
+      "repo": "web-clock",
+      "sha": "c8c30c9e61197a574399eb01d51bdd63794a7446",
+      "subject": "fix(cms): a choice's rows keep the site's typeface, and a plain one leaves its label out",
+      "timestamp": "2026-12-23T18:15:39.000Z"
+    },
+    {
+      "repo": "wac_next_ios",
+      "sha": "8f30342be5ebc69e478dff82cd7798ea5d7db2d4",
+      "subject": "Add a job opens the new job's page once it is saved",
+      "timestamp": "2026-12-23T18:17:55.000Z"
+    },
+    {
+      "repo": "wac_next_ios",
+      "sha": "90ce16e4e45c2ab48b3ae210b5d36572ee7700fe",
+      "subject": "Home says \"1 day\" for a shift tomorrow evening, not \"2 days\"",
+      "timestamp": "2026-12-23T18:20:50.000Z"
+    },
+    {
+      "repo": "wac_next_ios",
+      "sha": "e6b1d58d8a6e51ed507d7f29e85aff690f0f0864",
+      "subject": "What WAC Next still lacks before it can replace wac's app, checked against 3.1.1",
+      "timestamp": "2026-12-23T18:34:57.000Z"
+    },
+    {
+      "repo": "wac_next_ios",
+      "sha": "78a82e38b03e3a0e0328d1ba24ef58a8d4856b97",
+      "subject": "One month that can't be read no longer takes the whole app away",
+      "timestamp": "2026-12-23T18:51:46.000Z"
+    },
+    {
+      "repo": "web-clock",
+      "sha": "74de07991461c54d4febe1854fb1b957a63e8ad3",
+      "subject": "chore(sdk): stamp ripulSDKVersion 0.8.2",
+      "timestamp": "2026-12-23T18:52:11.000Z"
+    },
+    {
+      "repo": "ripul-ios-sdk",
+      "sha": "3498aec425aa93155a9c7e8d3655962955951ed0",
+      "subject": "Release v0.8.2 — sync from monorepo RipulAgent SDK",
+      "timestamp": "2026-12-23T18:52:16.000Z"
     }
   ],
-  "composerGoal": "Giving WAC Next its own repository",
+  "composerGoal": "Releasing SDK 0.8.2 and WAC Next",
   "contributors": [
     {
       "clientId": "web-user_3AONWcmlO5RS8dj3lRzQZtYXFxA",
       "clientType": "web",
       "displayName": "Peter Maude",
       "firstSeenAt": "2026-12-21T23:46:12.285Z",
-      "lastSeenAt": "2026-12-23T12:28:40.959Z"
+      "lastSeenAt": "2026-12-23T18:31:33.140Z"
     }
   ],
   "createdAt": "2026-12-21T23:46:12.299Z",
@@ -870,6 +1020,31 @@
       "id": "dep_my016awn_jp16",
       "target": "pages",
       "timestamp": "2026-12-23T11:09:45.262Z"
+    },
+    {
+      "id": "dep_my0ceyxi_j4mf",
+      "target": "pages",
+      "timestamp": "2026-12-23T16:24:27.084Z"
+    },
+    {
+      "id": "dep_my0cf082_j63z",
+      "target": "pages",
+      "timestamp": "2026-12-23T16:24:27.164Z"
+    },
+    {
+      "id": "dep_my0chjrf_i86e",
+      "target": "pages",
+      "timestamp": "2026-12-23T16:26:25.718Z"
+    },
+    {
+      "id": "dep_my0flj5g_h13l",
+      "target": "pages",
+      "timestamp": "2026-12-23T17:53:31.168Z"
+    },
+    {
+      "id": "dep_my0fljq2_blww",
+      "target": "pages",
+      "timestamp": "2026-12-23T17:53:31.258Z"
     }
   ],
   "filesEdited": [
@@ -954,8 +1129,8 @@
       "toolName": "Write"
     }
   ],
-  "goal": "Move WAC Next's app, its notes and wac for business out of Ripul into a private repository of their own, building against a released SDK",
-  "goalSetAt": "2026-12-23T13:49:10.653Z",
+  "goal": "Release the engine fixes as SDK 0.8.2, then a WAC Next build on it for people to install",
+  "goalSetAt": "2026-12-23T18:20:56.843Z",
   "id": "cli_282e1c80-a301-4188-b124-672c5560b2a5",
   "milestones": [
     {
@@ -1075,6 +1250,84 @@
       "kind": "delivered",
       "title": "WAC Next's core CMS improvements are in Ripul's main version",
       "updatedAt": "2026-12-23T11:18:07.866Z"
+    },
+    {
+      "anchor": {
+        "ts": 1798035798329
+      },
+      "at": "2026-12-23T14:23:18.329Z",
+      "author": "agent",
+      "createdAt": "2026-12-23T14:23:18.404Z",
+      "detail": "wac-app/wac_next_ios, with wac for business, the notes and the whole history. Ripul's SDK 0.8.0 is public, as Peter agreed. The first build made there, 202612231413, is on the install page and was seen running.",
+      "id": "ms_my08396h_atjr",
+      "kind": "delivered",
+      "title": "WAC Next has its own private repository and builds on the released SDK",
+      "updatedAt": "2026-12-23T14:23:18.404Z"
+    },
+    {
+      "anchor": {
+        "ts": 1798041236333
+      },
+      "at": "2026-12-23T15:53:56.333Z",
+      "author": "agent",
+      "createdAt": "2026-12-23T15:53:56.355Z",
+      "detail": "Multi-add had saved shifts with no role, at the job's own rate. With 12 or more jobs, or 5 jobs of 2 roles, the Job list couldn't open at all. Both are live and checked by hand on a simulator.",
+      "id": "ms_my0bbt65_kgcc",
+      "kind": "delivered",
+      "title": "Multi-add keeps a job's roles again, and big accounts can add shifts",
+      "updatedAt": "2026-12-23T15:53:56.355Z"
+    },
+    {
+      "anchor": {
+        "ts": 1798042433374
+      },
+      "at": "2026-12-23T16:13:53.374Z",
+      "author": "agent",
+      "createdAt": "2026-12-23T16:13:53.398Z",
+      "detail": "Two jobs, one named Sainsbury’s with a curly apostrophe, had kept the whole app shut. Fixed live, and seen on a simulator before and after. Every page's reads now pass for a made-up account of 30 jobs too.",
+      "id": "ms_my0c1gta_imhp",
+      "kind": "delivered",
+      "title": "WAC Next opens whatever jobs are called, and for accounts with many jobs",
+      "updatedAt": "2026-12-23T16:13:53.398Z"
+    },
+    {
+      "anchor": {
+        "ts": 1798046258860
+      },
+      "at": "2026-12-23T17:17:38.860Z",
+      "author": "agent",
+      "createdAt": "2026-12-23T17:17:38.923Z",
+      "detail": "As in wac's app: the first role, its rate, its overtime rules and when overtime is paid, then the new job's own page. The question about when overtime is paid, and the page opening, need the next build.",
+      "id": "ms_my0ebgks_vswx",
+      "kind": "delivered",
+      "title": "Add a job in WAC Next takes its role, rate and overtime, then opens the job",
+      "updatedAt": "2026-12-23T18:36:21.821Z"
+    },
+    {
+      "anchor": {
+        "ts": 1798046824320
+      },
+      "at": "2026-12-23T17:27:04.320Z",
+      "author": "agent",
+      "createdAt": "2026-12-23T17:27:04.361Z",
+      "detail": "Live. Says what Premium adds in wac's words and sends people on Basic to wac's app to subscribe. The plus menu's Premium items and Get on this's Upgrade button used to do nothing.",
+      "id": "ms_my0enkw0_uuev",
+      "kind": "delivered",
+      "title": "WAC Next has a wac Premium page, opened from everywhere that needs Premium",
+      "updatedAt": "2026-12-23T17:27:04.361Z"
+    },
+    {
+      "anchor": {
+        "ts": 1798050982609
+      },
+      "at": "2026-12-23T18:36:22.609Z",
+      "author": "agent",
+      "createdAt": "2026-12-23T18:36:22.649Z",
+      "detail": "Checked against wac's 3.1.1. Six must be there first: staying signed in through the update and on a new phone, deleting an account, buying Premium, notifications, and being told to update.",
+      "id": "ms_my0h4pg6_72cu",
+      "kind": "delivered",
+      "title": "Checked list of what WAC Next lacks before it can replace wac's app",
+      "updatedAt": "2026-12-23T18:36:22.649Z"
     }
   ],
   "modelHistory": [],
@@ -1086,7 +1339,7 @@
       "group": "web",
       "id": "human-user_3AONWcmlO5RS8dj3lRzQZtYXFxA",
       "kind": "human",
-      "lastSeenAt": "2026-12-23T12:28:41.025Z"
+      "lastSeenAt": "2026-12-23T18:31:33.217Z"
     },
     {
       "displayName": "Claude",
@@ -1107,8 +1360,28 @@
       "title": "Install WAC Next",
       "updatedAt": "2026-12-22T10:38:17.688Z",
       "url": "https://wac-ota.osintsupport.workers.dev/wac-next.html"
+    },
+    {
+      "author": "agent",
+      "createdAt": "2026-12-23T14:23:18.969Z",
+      "id": "sc_my0839m8_jchd",
+      "key": true,
+      "kind": "url",
+      "title": "WAC Next's repository",
+      "updatedAt": "2026-12-23T14:23:18.969Z",
+      "url": "https://github.com/wac-app/wac_next_ios"
+    },
+    {
+      "author": "agent",
+      "createdAt": "2026-12-23T18:36:23.421Z",
+      "id": "sc_my0h4q1g_imuv",
+      "key": true,
+      "kind": "url",
+      "title": "Before WAC Next replaces wac's app",
+      "updatedAt": "2026-12-23T18:36:23.421Z",
+      "url": "https://github.com/wac-app/wac_next_ios/blob/main/docs/BEFORE_IT_REPLACES_WAC.md"
     }
   ],
   "tags": [],
-  "updatedAt": "2026-12-23T14:15:16.622Z"
+  "updatedAt": "2026-12-23T18:52:33.339Z"
 }
