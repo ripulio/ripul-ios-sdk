@@ -431,6 +431,8 @@ final class CmsLocationTrailService: NSObject, ObservableObject, @preconcurrency
     private let locationManager = CLLocationManager()
     #if !targetEnvironment(macCatalyst)
     private let motionManager = CMMotionActivityManager()
+    /// Stopping what was never started makes iOS ask for motion access all the same.
+    private var readsMotion = false
     private let motionQueue: OperationQueue = {
         let q = OperationQueue()
         q.name = "io.ripul.cms.locationTrail.motion"
@@ -576,6 +578,7 @@ final class CmsLocationTrailService: NSObject, ObservableObject, @preconcurrency
         isLocationActive = true
         #if !targetEnvironment(macCatalyst)
         if motion, CMMotionActivityManager.isActivityAvailable() {
+            readsMotion = true
             motionManager.startActivityUpdates(to: motionQueue) { [weak self] activity in
                 guard let activity else { return }
                 let stationary = activity.stationary && !activity.walking && !activity.running && !activity.automotive && !activity.cycling
@@ -610,7 +613,8 @@ final class CmsLocationTrailService: NSObject, ObservableObject, @preconcurrency
             locationManager.allowsBackgroundLocationUpdates = false
         }
         #if !targetEnvironment(macCatalyst)
-        motionManager.stopActivityUpdates()
+        if readsMotion { motionManager.stopActivityUpdates() }
+        readsMotion = false
         #endif
         isLocationActive = false
     }
