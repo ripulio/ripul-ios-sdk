@@ -1103,6 +1103,18 @@
       "sha": "812217dcf18feef24763442050e8c5abcf5ab100",
       "subject": "Build on Ripul's SDK 0.8.4",
       "timestamp": "2026-12-23T20:09:44.000Z"
+    },
+    {
+      "repo": "web-clock",
+      "sha": "9bebcb5fc94d8d374cdac6ce17f0096302a736c4",
+      "subject": "feat(cms): a site lists its own apps, and says which are too old for it",
+      "timestamp": "2026-12-23T20:31:16.000Z"
+    },
+    {
+      "repo": "web-clock",
+      "sha": "465ab64fe781ea00d2f70f504aaefdbf05e09d76",
+      "subject": "feat(android): an app too old for its site shows the way to the newest one",
+      "timestamp": "2026-12-23T20:31:17.000Z"
     }
   ],
   "composerGoal": "SDK 0.8.4, then staying signed in",
@@ -1112,7 +1124,7 @@
       "clientType": "web",
       "displayName": "Peter Maude",
       "firstSeenAt": "2026-12-21T23:46:12.285Z",
-      "lastSeenAt": "2026-12-23T19:56:46.035Z"
+      "lastSeenAt": "2026-12-23T20:34:42.382Z"
     }
   ],
   "createdAt": "2026-12-21T23:46:12.299Z",
@@ -1517,7 +1529,7 @@
       "group": "web",
       "id": "human-user_3AONWcmlO5RS8dj3lRzQZtYXFxA",
       "kind": "human",
-      "lastSeenAt": "2026-12-23T19:56:46.103Z"
+      "lastSeenAt": "2026-12-23T20:34:42.463Z"
     },
     {
       "displayName": "Claude",
@@ -1561,5 +1573,5 @@
     }
   ],
   "tags": [],
-  "updatedAt": "2026-12-23T20:31:20.773Z"
+  "updatedAt": "2026-12-23T20:36:38.945Z"
 }
