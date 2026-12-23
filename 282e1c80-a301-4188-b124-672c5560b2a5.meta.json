@@ -1205,6 +1205,12 @@
       "sha": "d1c78c94b76c34a216aa8a0c8d16e1ca82a65302",
       "subject": "feat: inviting friends, exporting from the Legal hub, and a review after a shift are live",
       "timestamp": "2026-12-23T21:45:18.000Z"
+    },
+    {
+      "repo": "wac_next_ios",
+      "sha": "205abd924aea0bab2d2dea6a17a4d45ddca710df",
+      "subject": "feat: Records shows a year, or any stretch of dates",
+      "timestamp": "2026-12-23T22:13:53.000Z"
     }
   ],
   "composerGoal": "Records for a whole year",
@@ -1689,5 +1695,5 @@
     }
   ],
   "tags": [],
-  "updatedAt": "2026-12-23T22:13:56.785Z"
+  "updatedAt": "2026-12-23T22:16:51.379Z"
 }
