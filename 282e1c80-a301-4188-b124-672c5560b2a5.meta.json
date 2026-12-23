@@ -977,6 +977,12 @@
       "sha": "3498aec425aa93155a9c7e8d3655962955951ed0",
       "subject": "Release v0.8.2 — sync from monorepo RipulAgent SDK",
       "timestamp": "2026-12-23T18:52:16.000Z"
+    },
+    {
+      "repo": "wac_next_ios",
+      "sha": "427cbc216fcc0ec140108406abd517efee9e6276",
+      "subject": "Build on Ripul's SDK 0.8.2",
+      "timestamp": "2026-12-23T18:54:36.000Z"
     }
   ],
   "composerGoal": "Releasing SDK 0.8.2 and WAC Next",
@@ -1328,6 +1334,19 @@
       "kind": "delivered",
       "title": "Checked list of what WAC Next lacks before it can replace wac's app",
       "updatedAt": "2026-12-23T18:36:22.649Z"
+    },
+    {
+      "anchor": {
+        "ts": 1798052082136
+      },
+      "at": "2026-12-23T18:54:42.136Z",
+      "author": "agent",
+      "createdAt": "2026-12-23T18:54:42.154Z",
+      "detail": "Checked first on exactly that code: the app's 124 own tests, the app on a simulator, and a build that takes the package from GitHub. Next: the widgets part, then one build for the install page.",
+      "id": "ms_my0hs9ug_eeoh",
+      "kind": "delivered",
+      "title": "Ripul's SDK 0.8.2 is released, and WAC Next builds on it",
+      "updatedAt": "2026-12-23T18:54:42.154Z"
     }
   ],
   "modelHistory": [],
@@ -1383,5 +1402,5 @@
     }
   ],
   "tags": [],
-  "updatedAt": "2026-12-23T18:54:40.151Z"
+  "updatedAt": "2026-12-23T18:55:48.354Z"
 }
