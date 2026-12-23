@@ -38,7 +38,8 @@ final class SitesUITests: XCTestCase {
         XCTAssertTrue(said("Signed in at pretend.example").waitForExistence(timeout: 10))
         XCTAssertTrue(said("Ada's own shift").waitForExistence(timeout: 10), "the phone shows that person's rows")
         shot("sign-3-signed-in")
-        app.buttons["Use"].firstMatch.tap()
+        element("Sites.tools").tap()
+        app.buttons["Use the App"].firstMatch.tap()
         XCTAssertTrue(said("What you press really happens").waitForExistence(timeout: 5))
         shot("sign-4-using")
 
@@ -124,6 +125,27 @@ final class SitesUITests: XCTestCase {
         app.buttons["Cancel"].firstMatch.tap()
         XCTAssertTrue(go.waitForNonExistence(timeout: 5))
         XCTAssertTrue(card("Scratch").exists, "it is still there")
+    }
+
+    /// A box low in the settings, where they stand beside the desk of phones (B171). For a phone wide enough on
+    /// its side: `PHONE=iPhone-16-Pro-Max`.
+    func testALowBoxBesideTheDeskIsTypedIn() throws {
+        XCUIDevice.shared.orientation = .landscapeLeft
+        defer { XCUIDevice.shared.orientation = .portrait }
+        app.launch()
+        let site = card("Scratch")
+        XCTAssertTrue(site.waitForExistence(timeout: 30), "the list of sites")
+        site.tap()
+        XCTAssertTrue(element("Sites.saveState").waitForExistence(timeout: 20), "the site is open")
+        guard app.windows.firstMatch.frame.width > 700 else { throw XCTSkip("too narrow for the settings to stand beside the desk") }
+        let words = said("Home row 2")
+        XCTAssertTrue(words.waitForExistence(timeout: 15))
+        words.tap()
+        XCTAssertTrue(element("Sites.inspector").waitForExistence(timeout: 10))
+        if app.buttons["Sites.holder"].firstMatch.exists { app.buttons["Sites.holder"].firstMatch.tap() }
+        shot("desk-0-block")
+        let publish = app.buttons["Sites.publishButton"].firstMatch, stood = publish.frame.minY
+        app.typeInTheLastBox(shot) { XCTAssertEqual(publish.frame.minY, stood, accuracy: 1, "the site's own bar stays where it is") }
     }
 
     // MARK: -

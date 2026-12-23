@@ -171,8 +171,11 @@ public struct CmsApiOperationRunner {
     package enum Catalog: Int {
         case legacy = 1, expanded = 2
         package var root: String { self == .expanded ? "api_operations_v2" : "api_operations" }
-        package var operationLimit: Int { self == .expanded ? 128 : 64 }
-        package var importLimit: Int { self == .expanded ? 16 : 8 }
+        // Each one is read once as the library opens, off the main thread. An app refuses a library over its own
+        // limit and keeps the one it had, so a site goes past an older app's (128 and 16, before SDK 0.8.4) only
+        // once that app is out of use. The server's twin is CATALOG_LIMITS in cmsOperations/runner.ts.
+        package var operationLimit: Int { self == .expanded ? 192 : 64 }
+        package var importLimit: Int { self == .expanded ? 24 : 8 }
         package var sessionLimit: Int { 64 }
     }
 

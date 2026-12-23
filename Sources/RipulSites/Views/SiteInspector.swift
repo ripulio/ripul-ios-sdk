@@ -262,17 +262,11 @@ private struct SiteSettings: View {
 
 /// How a list of settings stands in its panel.
 private struct SiteSettingsList: ViewModifier {
-    #if targetEnvironment(macCatalyst)
-    private static let side: CGFloat = 10, gap: CGFloat = 8
-    #else
-    private static let side: CGFloat = 12, gap: CGFloat = 10
-    #endif
-
     func body(content: Content) -> some View {
         content
             .scrollContentBackground(.hidden)
-            .listSectionSpacing(Self.gap)
-            .contentMargins(.horizontal, Self.side, for: .scrollContent)
+            .listSectionSpacing(SitePanelRoom.gap)
+            .contentMargins(.horizontal, SitePanelRoom.side, for: .scrollContent)
             .contentMargins(.top, 10, for: .scrollContent)
             .contentMargins(.bottom, 32, for: .scrollContent)
             .environment(\.defaultMinListRowHeight, 1)

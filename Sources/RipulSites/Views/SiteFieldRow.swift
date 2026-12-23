@@ -93,10 +93,11 @@ struct SiteSettingLine: ViewModifier {
     /// It is what was tapped, or is being typed in.
     var isLit = false
 
+    private static let side = SitePanelRoom.line
     #if targetEnvironment(macCatalyst)
-    private static let side: CGFloat = 10, air: CGFloat = 3
+    private static let air: CGFloat = 3
     #else
-    private static let side: CGFloat = 14, air: CGFloat = 6
+    private static let air: CGFloat = 6
     #endif
 
     func body(content: Content) -> some View {

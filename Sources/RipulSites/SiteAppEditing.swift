@@ -64,6 +64,7 @@ package final class SiteAppEditing {
         marks?.detach()
         marks = nil
         app.places.onPage = nil
+        app.theme = nil
         window?.relinquishKey()
         window?.isHidden = true
         window = nil

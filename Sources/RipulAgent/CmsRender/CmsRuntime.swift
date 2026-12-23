@@ -492,7 +492,7 @@ public final class CmsRuntime: ObservableObject {
     @Published public var theme = CmsPortalTheme(config: nil)
     /// Raw portal theme config, kept so the runtime can recompute `theme`
     /// when the OS color scheme changes (system mode follows `effectiveDark`).
-    @Published public internal(set) var themeConfig: CmsPortalThemeConfig?
+    @Published public package(set) var themeConfig: CmsPortalThemeConfig?
     /// What this site calls its product, its assistant, clocking in and clocking out. Set by the loader.
     @Published public internal(set) var words = CmsSiteWords()
     /// Where this runtime resolves its palette and font family from (`.site` default, or `.host` to follow `RipulTheme`).

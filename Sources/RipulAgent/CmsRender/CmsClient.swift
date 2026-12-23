@@ -148,6 +148,8 @@ public final class CmsClient {
         if let launchSession { return launchSession.reason(fallback: config.readOnlyReason) }
         return config.readOnlyReason
     }
+    /// Why a change is refused at once. A session still opening is no reason: the change waits for it.
+    var refusal: String? { launchSession?.isOpening == true ? nil : readOnlyReason }
     var keepsNothing: Bool { config.keepsNothing }
     func embedsRecord(for layout: String) -> Bool { config.embeddedRecordLayouts.contains(layout) }
 
@@ -376,7 +378,10 @@ public final class CmsClient {
         mutationSlug: String,
         params: [String: CmsJSON]? = nil
     ) async throws -> MutationRunResult {
-        if let reason = readOnlyReason { throw CmsClientError.queryFailed(reason) }
+        if readOnlyReason != nil { await launchSession?.opened() }
+        if let reason = readOnlyReason {
+            throw CmsClientError.queryFailed(launchSession?.isOpening == true ? "Still connecting. Try again in a moment." : reason)
+        }
         var body: [String: CmsJSON] = [:]
         if let siteKeyId {
             body["siteKeyId"] = .string(siteKeyId)

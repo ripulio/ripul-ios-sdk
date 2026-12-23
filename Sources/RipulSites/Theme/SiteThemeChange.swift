@@ -1,0 +1,141 @@
+import Foundation
+import RipulAgent
+
+/// One difference between a draft's theme and the one it was made from, for a person to look at before it is published.
+public struct SiteThemeChange: Identifiable, Equatable, Sendable {
+    public enum What: Equatable, Sendable {
+        /// A named colour has another value.
+        case colour(name: String, from: String, to: String)
+        /// An item uses another colour.
+        case link(item: SiteThemeMap.Item, from: String, to: String)
+        /// A colour (`item` nil) or an item the live theme doesn't have, or has and the draft doesn't.
+        case added(String, item: SiteThemeMap.Item?), removed(String, item: SiteThemeMap.Item?)
+        /// Anything else in the theme: its type, corners, styles.
+        case other(key: String)
+    }
+    /// The modes it is seen in. A thing with a link of its own for the dark can change in one alone.
+    public enum Mode: Sendable { case both, light, dark }
+
+    public let what: What
+    /// Everything it changes, by id.
+    public let changes: [String]
+    public private(set) var mode = Mode.both
+
+    public var id: String {
+        switch what {
+        case .colour(let name, _, _): return "colour." + name
+        case .link(let item, _, _): return "link." + item.id + (mode == .both ? "" : mode == .dark ? ".dark" : ".light")
+        case .added(let name, let item): return "added." + (item?.id ?? "colour." + name)
+        case .removed(let name, let item): return "removed." + (item?.id ?? "colour." + name)
+        case .other(let key): return "other." + key
+        }
+    }
+
+    /// `lilac goes from #A17AB1 to #7A5489`, `Scheduled uses teal instead of lilac`.
+    public var sentence: String {
+        switch what {
+        case .colour(let name, let from, let to): return "\(name) goes from \(from) to \(to)"
+        case .link(let item, let from, let to): return (mode == .both ? "" : mode == .dark ? "In the dark, " : "In the light, ") + "\(item.title) uses \(to) instead of \(from)"
+        case .added(let name, let item): return "\(item?.title ?? name) is new"
+        case .removed(let name, let item): return "\(item?.title ?? name) is gone"
+        case .other(let key): return "The theme's \(SiteThemeWords.title(key).lowercased()) changed"
+        }
+    }
+
+    /// The sentence, as a line of its own.
+    public var line: String { sentence.prefix(1).uppercased() + sentence.dropFirst() }
+
+    /// The parts of a theme this names colour by colour. A new colour nothing but a changed item uses is said with the item.
+    private static let tiers: Set<String> = ["primitives", "palette", "darkPalette", "semantic", "components", "gradient"]
+
+    /// What a draft changes, colours first, in the light and in the dark. The same in both is said once.
+    public static func between(_ live: CmsJSON?, _ draft: CmsJSON?) -> [SiteThemeChange] {
+        let light = between(live, draft, dark: false), dark = between(live, draft, dark: true)
+        func only(_ change: SiteThemeChange, in mode: Mode, not others: [SiteThemeChange]) -> SiteThemeChange? {
+            guard case .link = change.what else { return mode == .light || !others.contains { $0.id == change.id } ? change : nil }
+            guard !others.contains(where: { $0.what == change.what }) else { return mode == .light ? change : nil }
+            var change = change
+            change.mode = mode
+            return change
+        }
+        return light.compactMap { only($0, in: .light, not: dark) } + dark.compactMap { only($0, in: .dark, not: light) }
+    }
+
+    private static func between(_ live: CmsJSON?, _ draft: CmsJSON?, dark: Bool) -> [SiteThemeChange] {
+        let old = SiteThemeMap(theme: live, dark: dark), new = SiteThemeMap(theme: draft, dark: dark)
+        var out: [SiteThemeChange] = []
+        for colour in new.colours {
+            guard let name = colour.name else { continue }
+            if let before = old.colour(name) {
+                if before.css != colour.css { out.append(.init(what: .colour(name: name, from: before.css, to: colour.css), changes: colour.everything.map(\.id))) }
+            } else if colour.followers.isEmpty {
+                out.append(.init(what: .added(name, item: nil), changes: []))
+            }
+        }
+        for item in new.allItems {
+            guard let before = old.item(item.id) else { out.append(.init(what: .added(item.key, item: item), changes: [item.id])); continue }
+            guard SiteThemeMap.written(before.link) != SiteThemeMap.written(item.link) || before.isSet != item.isSet else { continue }
+            func said(_ item: SiteThemeMap.Item, _ map: SiteThemeMap) -> String {
+                if !item.isSet, item.kind == .everySite || before.link == item.link { return "the usual colour" }
+                return map.item(item.link)?.title ?? item.link
+            }
+            out.append(.init(what: .link(item: item, from: said(before, old), to: said(item, new)), changes: new.changes(with: item.id).map(\.id)))
+        }
+        out += old.allItems.filter { new.item($0.id) == nil }.map { .init(what: .removed($0.key, item: $0), changes: [$0.id]) }
+        out += old.colours.compactMap(\.name).filter { new.colour($0) == nil }.map { .init(what: .removed($0, item: nil), changes: []) }
+        let a = live?.objectValue ?? [:], b = draft?.objectValue ?? [:]
+        out += Set(a.keys).union(b.keys).subtracting(tiers).filter { a[$0] != b[$0] }.sorted().map { .init(what: .other(key: $0), changes: []) }
+        return out
+    }
+
+    /// Where this difference lives in the theme, with what it links to when only the draft has that.
+    private func paths(live: CmsJSON?, draft: CmsJSON?) -> [[SiteKey]] {
+        func place(of item: SiteThemeMap.Item) -> [[SiteKey]] {
+            switch item.kind {
+            case .everySite:
+                let light: [SiteKey] = ["palette", .key(item.key)], dark: [SiteKey] = ["darkPalette", .key(item.key)]
+                return mode == .both ? [light, dark] : mode == .dark ? [dark] : [light]
+            case .own, .part:
+                let whole: [SiteKey] = [item.kind == .own ? "semantic" : "components", .key(item.key)]
+                // `{ light, dark, about }`: all of it, unless the other mode's link is a change of its own.
+                let other = [live, draft].map { SiteThemeMap(theme: $0, dark: mode == .light).item(item.id)?.link }
+                return mode == .both || other[0] == other[1] ? [whole] : [whole + [mode == .dark ? "dark" : "light"]]
+            case .fade: return [["gradient"]]
+            }
+        }
+        switch what {
+        case .colour(let name, _, _): return [["primitives", .key(name)]]
+        case .link(let item, _, _): return [["primitives", .key(item.link)]] + place(of: item)
+        case .added(let name, let item), .removed(let name, let item):
+            return item.map(place) ?? [["primitives", .key(name)]]
+        case .other(let key): return [[.key(key)]]
+        }
+    }
+
+    private static func copy(_ paths: [[SiteKey]], from: CmsJSON?, to: CmsJSON?) -> CmsJSON {
+        paths.reduce(to ?? .object([:])) { theme, path in theme.setting(path[...], to: from?[path]) ?? .object([:]) }
+    }
+
+    /// The live theme with only this change, for a picture of it before and after.
+    public func alone(live: CmsJSON?, draft: CmsJSON?) -> CmsJSON {
+        // A colour the live theme has already keeps its live value: that it changed is another change.
+        let paths = paths(live: live, draft: draft).filter { path in
+            if case .link = what, path.first == "primitives" { return live?[path] == nil && draft?[path] != nil }
+            return true
+        }
+        return Self.copy(paths, from: draft, to: live)
+    }
+
+    /// The draft without this change.
+    public func undone(live: CmsJSON?, draft: CmsJSON?) -> CmsJSON {
+        var paths = paths(live: live, draft: draft)
+        if case .link(let item, _, _) = what {
+            // The colour made for it goes too, unless something else has come to use it.
+            let followers = [false, true].map { SiteThemeMap(theme: draft, dark: $0).colour(item.link)?.followers.map(\.item.id) }
+            let mine = [mode != .dark, mode != .light]
+            let others = followers.allSatisfy { $0 == nil } || zip(followers, mine).contains { all, isMine in (all ?? []).contains { $0 != item.id || !isMine } }
+            paths.removeAll { $0.first == "primitives" && (live?[$0] != nil || others) }
+        }
+        return Self.copy(paths, from: live, to: draft)
+    }
+}

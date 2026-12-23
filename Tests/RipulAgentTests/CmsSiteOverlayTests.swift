@@ -72,6 +72,19 @@ final class CmsSiteOverlayTests: XCTestCase {
         XCTAssertEqual(loader.loadedPage?.title, "Marked")
     }
 
+    func testAThemeTriedOnIsWornThroughADraftAndTakenOffAgain() throws {
+        let loader = try loader("Live"), overlay = CmsSiteOverlay()
+        loader.follow(overlay)
+        func theme(_ css: String) throws -> CmsPortalThemeConfig { try JSONDecoder().decode(CmsPortalThemeConfig.self, from: Data(#"{"palette":{"primary":"\#(css)"}}"#.utf8)) }
+        var edited = try draft("Draft")
+        edited.theme = try theme("#224466")
+        overlay.theme = try theme("#CC0000")
+        overlay.redraw = { _ in edited }
+        XCTAssertEqual(loader.runtime.themeConfig?.palette?.primary, "#CC0000", "a draft drawn meanwhile leaves it on")
+        overlay.theme = nil
+        XCTAssertEqual(loader.runtime.themeConfig?.palette?.primary, "#224466")
+    }
+
     func testThePageOnScreenStaysThroughADraft() throws {
         let loader = try loader("Live"), overlay = CmsSiteOverlay()
         loader.follow(overlay)

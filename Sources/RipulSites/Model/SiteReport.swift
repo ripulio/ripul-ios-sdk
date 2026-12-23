@@ -43,7 +43,11 @@ public struct SiteReport: Equatable, Sendable {
             default: changes.append(Change(id: change.id, title: Self.parts[parts[0]] ?? change.label, kind: change.kind, details: []))
             }
         }
-        if !theme.isEmpty { changes.append(Change(id: "theme", title: "Theme", kind: .modified, details: theme.filter { !$0.isEmpty })) }
+        if !theme.isEmpty {
+            // Colour by colour, as the theme editor lists them. Without the old copy, which parts of it.
+            let lines = before.map { SiteThemeChange.between($0.themeJSON, now.themeJSON).map(\.line) } ?? []
+            changes.append(Change(id: "theme", title: "Theme", kind: .modified, details: lines.isEmpty ? theme.filter { !$0.isEmpty } : lines))
+        }
         self.changes = changes
         clashes = review.conflicts.map { Self.clash($0, now, before, catalogue) }
         problems = review.problems
@@ -74,7 +78,8 @@ public struct SiteReport: Equatable, Sendable {
             title = [block.map { SiteDocument.title($0, type: type) }, words].compactMap { $0 }.joined(separator: ": ")
             if title.isEmpty { title = page } else { place = page }
         } else if steps.first == "theme" {
-            title = (["Theme"] + steps.dropFirst().map(SiteFieldShape.words)).joined(separator: ": ")
+            let place = Array(steps.dropFirst())
+            title = (["Theme"] + (SiteThemeWords.title(path: place).map { [$0] } ?? place.map(SiteFieldShape.words))).joined(separator: ": ")
         }
         // One side took it away: which of its settings the other changed is no matter.
         let isGone = conflict.mine == nil || conflict.live == nil

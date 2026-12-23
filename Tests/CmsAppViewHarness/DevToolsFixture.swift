@@ -27,9 +27,20 @@ struct DevToolsFixture: View {
                 var document = SiteDocument(json: site)
                 Self.pinHeader(on: "home", of: &document)
                 Self.addChoices(on: "settings", of: &document)
+                if CommandLine.arguments.contains("--themed") { Self.nameColours(of: &document) }
                 server = MemoryServer(live: document, visitorKey: "")
             }
         }
+    }
+
+    /// Colours by name, for the theme editor to have something to follow.
+    private static func nameColours(of site: inout SiteDocument) {
+        guard let theme = try? SiteJSON.decode(Data(#"""
+              {"primitives":{"plum":"#6F2D80","ink":"#2B2140","leaf":"#1E7A46","white":"#FFFFFF","mist":"#EFEAF4"},
+               "palette":{"primary":"plum","text":"ink","background":"mist","paper":"white","accent":"leaf"},
+               "components":{"tabBar.selected":"accent"}}
+              """#.utf8)) else { return }
+        site.set(["theme"], to: theme)
     }
 
     /// Home as WAC Next's is: a header its cards scroll up over, which the page draws in layers, with

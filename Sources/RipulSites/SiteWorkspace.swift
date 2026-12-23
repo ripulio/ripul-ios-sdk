@@ -58,7 +58,7 @@ public final class SiteWorkspace: ObservableObject {
     @Published public private(set) var phones: [SitePhone] = []
     @Published public var activeID: SitePhone.ID?
     /// The ways of working on a site, in the switch's order.
-    let tools: [any SiteTool] = [SiteBlocksTool()]
+    let tools: [any SiteTool] = [SiteBlocksTool(), SiteThemeTool()]
     /// The one in hand. Nil: the phones work as the app does.
     @Published private(set) var tool: (any SiteTool)?
     /// Its panel is up, on an iPhone. A tool raises it when something is picked.
@@ -67,6 +67,8 @@ public final class SiteWorkspace: ObservableObject {
     @Published var panelTop: CGFloat?
     /// What was seen of the picked thing on the page (`SitePicking.swift`).
     @Published var seen: SiteSeen?
+    /// Where the last tap was, in its phone's own points.
+    @Published var touched: CGPoint?
     /// Words to put the keyboard in: a tap on those already picked.
     @Published var types: [SiteKey]?
     /// The keyboard is up, so words tapped next are to be typed over too.
@@ -74,10 +76,15 @@ public final class SiteWorkspace: ObservableObject {
     /// A block is being chosen, to go here.
     @Published var adds: SiteAddition?
 
+    private var lastTool: String?
+    /// Take up the tool that was put down, after using the app for a moment.
+    func carryOn() { use(lastTool ?? tools.first?.id) }
+
     /// Take a tool in hand by its id, or none.
     func use(_ id: String?) {
         let next = borrowsFrom == nil ? tools.first { $0.id == id } : nil
         guard next?.id != tool?.id else { return }
+        if let tool { lastTool = tool.id }
         tool?.ended(self)
         showsPanel = false
         tool = next
@@ -97,6 +104,7 @@ public final class SiteWorkspace: ObservableObject {
     private var watching: [AnyCancellable] = []
     private var drawing: Task<Void, Never>?
     private var isWaiting = false
+    private var trying: Task<Void, Never>?
 
     init(editor: SiteEditor, catalogue: SiteBlockCatalogue, clientConfig: CmsClientConfig, siteKey: CmsSiteKeySummary? = nil,
          membership: CmsPortalMembership? = nil, visitorKey: String? = nil, doors: [SiteDoor] = [], freshToken: @escaping () async -> String? = { nil },
@@ -194,6 +202,15 @@ public final class SiteWorkspace: ObservableObject {
         let home = pages.first(where: \.isHome) ?? pages.first
         let phone = SitePhone(app: app, pageId: app.places.page ?? home?.id ?? "")
         take(phone)
+        // Nothing of Sites' own draws it: a theme tried on it is the app's to wear.
+        phone.$theme.dropFirst().removeDuplicates().sink { [weak self, weak app] json in
+            self?.trying?.cancel()
+            guard let json else { app?.theme = nil; return }
+            self?.trying = Task {
+                let theme = await SiteSnapshots.themes.theme(json)
+                if !Task.isCancelled { app?.theme = theme }
+            }
+        }.store(in: &watching)
         return phone
     }
 
@@ -274,6 +291,9 @@ public final class SiteWorkspace: ObservableObject {
 
 extension SitePhone {
     var frame: CGRect { CGRect(origin: origin, size: setup.size) }
+
+    /// The size of its screen. The app this is running in has a screen of its own, whatever model it would be.
+    var size: CGSize { glass?.bounds.size ?? setup.size }
 
     /// The innermost block at a point of the phone's screen.
     func block(at point: CGPoint) -> SiteBlockRef? {

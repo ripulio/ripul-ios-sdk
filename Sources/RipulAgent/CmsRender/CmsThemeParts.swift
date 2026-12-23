@@ -77,10 +77,10 @@ struct CmsTabBarTint: ViewModifier {
     @ObservedObject var runtime: CmsRuntime
 
     func body(content: Content) -> some View {
-        if let selected = runtime.theme.part(.tabBarSelected) {
-            content.tint(selected)
-        } else if runtime.themeConfig?.palette?.primary != nil {
-            content.tint(runtime.theme.primary)
+        // One branch for either colour. A second would make every page again, and lose its place, when a
+        // running site gives the tab a colour of its own, as someone editing its theme does.
+        if let tint = runtime.theme.part(.tabBarSelected) ?? (runtime.themeConfig?.palette?.primary == nil ? nil : runtime.theme.primary) {
+            content.tint(tint)
         } else {
             content
         }
@@ -93,7 +93,8 @@ struct CmsTabPageTint: ViewModifier {
     @ObservedObject var runtime: CmsRuntime
 
     func body(content: Content) -> some View {
-        if runtime.theme.part(.tabBarSelected) != nil {
+        // Said even when the bar has the primary too, so giving the bar another colour changes nothing here.
+        if runtime.theme.part(.tabBarSelected) != nil || runtime.themeConfig?.palette?.primary != nil {
             content.tint(runtime.theme.primary)
         } else {
             content

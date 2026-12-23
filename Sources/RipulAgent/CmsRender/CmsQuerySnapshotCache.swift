@@ -203,9 +203,11 @@ public final class CmsLaunchSession: @unchecked Sendable {
     let didBind = PassthroughSubject<Void, Never>()
     private var retiring: CmsSessionResources?
     private var access: (resources: CmsSessionResources, readOnlyReason: String?)?
+    private let started = ProcessInfo.processInfo.systemUptime
+    private var waiting = [UUID: CheckedContinuation<Void, Never>]()
 
     /// A deferred host can install its authenticated transport once it is ready.
-    /// Until then the public shell remains usable and writes stay disabled.
+    /// Until then the public shell remains usable and writes wait for it (`opened`).
     public func bind(resources: CmsSessionResources, readOnlyReason: String?) {
         let retire = lock.withLock { () -> CmsSessionResources? in
             guard active else { return resources }
@@ -214,7 +216,44 @@ public final class CmsLaunchSession: @unchecked Sendable {
             return previous === resources ? nil : previous
         }
         didBind.send(())
+        letGo()
         retire?.close()
+    }
+
+    /// The host hasn't installed its transport yet: the pages show what was kept.
+    var isOpening: Bool { lock.withLock { active && access == nil } }
+
+    /// Waits for that transport, for a change asked for as the app opens: a button pressed at once, or a widget's
+    /// tap. `limit` counts from the start of the session. One that takes longer isn't about to open.
+    func opened(within limit: TimeInterval = 20) async {
+        let left = limit - (ProcessInfo.processInfo.systemUptime - started), id = UUID()
+        guard left > 0 else { return }
+        var timer: Task<Void, Never>?
+        await withCheckedContinuation { continuation in
+            let opening = lock.withLock { () -> Bool in
+                guard active, access == nil else { return false }
+                waiting[id] = continuation
+                return true
+            }
+            guard opening else { return continuation.resume() }
+            timer = Task { [weak self] in
+                try? await Task.sleep(nanoseconds: UInt64(left * 1_000_000_000))
+                self?.letGo(id)
+            }
+        }
+        timer?.cancel()
+    }
+
+    /// Everyone who waits, or the one.
+    private func letGo(_ id: UUID? = nil) {
+        let done = lock.withLock { () -> [CheckedContinuation<Void, Never>] in
+            guard let id else {
+                defer { waiting = [:] }
+                return Array(waiting.values)
+            }
+            return waiting.removeValue(forKey: id).map { [$0] } ?? []
+        }
+        for one in done { one.resume() }
     }
 
     var resources: CmsSessionResources? { lock.withLock { active ? access?.resources : nil } }
@@ -274,6 +313,7 @@ public final class CmsLaunchSession: @unchecked Sendable {
             defer { observers.removeAll() }
             return (retiring, observers)
         }
+        letGo()
         resources?.close()
         Task { @MainActor in for callback in callbacks { callback(false) } }
     }

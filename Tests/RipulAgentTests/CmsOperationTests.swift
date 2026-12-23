@@ -479,23 +479,23 @@ extension CmsOperationTests {
                    steps:[{kind:'http',method:'GET',id:'fetch',originId:input.origin,path:'/items'}],output:true}
                 """)
         }
-        let leaves = (0..<17).map { index("part_\($0)", "{schemaVersion:1}") }
+        let leaves = (0..<25).map { index("part_\($0)", "{schemaVersion:1}") }
         func load(_ roots: [CmsFunctionDef]) throws -> Runner {
             try Runner(siteFunctions: roots + leaves, host: .init(origin: "store") { _ in XCTFail(); return [:] })
         }
         let old = root(1, count: 64, imports: 8)
         let first = try load([old])
-        let next = try load([old, root(2, count: 128, imports: 16)])
+        let next = try load([old, root(2, count: 192, imports: 24)])
         XCTAssertEqual(first.operations.count, 64)
         XCTAssertFalse(first.supports("read_64", writing: false))
         XCTAssertEqual(first.environment.double("version"), 1)
         XCTAssertEqual(next.environment.double("version"), 2)
-        XCTAssertEqual(next.operations.count, 128)
-        XCTAssertTrue(next.supports("read_127", writing: false))
+        XCTAssertEqual(next.operations.count, 192)
+        XCTAssertTrue(next.supports("read_191", writing: false))
         XCTAssertThrowsError(try load([root(1, count: 65, imports: 0)]))
         XCTAssertThrowsError(try load([root(1, count: 0, imports: 9)]))
-        XCTAssertThrowsError(try load([old, root(2, count: 129, imports: 0)]))
-        XCTAssertThrowsError(try load([old, root(2, count: 0, imports: 17)]))
+        XCTAssertThrowsError(try load([old, root(2, count: 193, imports: 0)]))
+        XCTAssertThrowsError(try load([old, root(2, count: 0, imports: 25)]))
         XCTAssertThrowsError(try load([old, index("api_operations_v2", "{schemaVersion:1}")]))
         XCTAssertThrowsError(try load([old, index("api_operations_v2", "{schemaVersion:2,imports:['api_operations_v2']}")]))
     }

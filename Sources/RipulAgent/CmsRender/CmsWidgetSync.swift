@@ -246,14 +246,17 @@ private final class CmsBackgroundTime {
 }
 
 /// Runs what a widget's tap says to (`open.run`), as a button on the page it opened would: it asks for what
-/// the action needs and wasn't given, confirms where the action does, and says why it failed.
+/// the action needs and wasn't given, confirms where the action does, and says why it failed. The page is covered
+/// until it is done: it would look as if nothing had happened, and be pressed again.
 private struct CmsWidgetPresser: ViewModifier {
     let runtime: CmsRuntime
     let appGroup: String
     @StateObject private var runner = CmsItemActionRunner()
+    @State private var pressing = false
 
     func body(content: Content) -> some View {
         content
+            .overlay { if pressing { CmsWorkingPanel(theme: runtime.theme) } }
             .modifier(CmsItemActionRunnerPresenter(runner: runner, runtime: runtime))
             .onReceive(runtime.widgetPress) { press in
                 guard let press, let action = press.link.run else { return }
@@ -263,15 +266,18 @@ private struct CmsWidgetPresser: ViewModifier {
     }
 
     private func run(_ action: String, _ link: CmsWidgetLink, when: CmsJSON?) async {
-        guard runner.working == nil else { return }
+        guard !pressing else { return }
+        pressing = true
         // Someone who has started a shift puts the phone away: this isn't left half-way.
         let time = CmsBackgroundTime("CMS widget tap")
-        defer { time.end() }
+        defer { pressing = false; time.end() }
         let key = await Task.detached { [appGroup, siteId = runtime.cmsId] in CmsWidgetStore(appGroup: appGroup, siteId: siteId)?.key() }.value
         guard let key, link.key == key else {
             CmsFeatureLog.logger.error("[CMS widget] \(action, privacy: .public) not run: the link isn't from one of this app's widgets")
             return
         }
+        // The page is drawn from what the app has kept, a moment before the session can say what is true now.
+        await runtime.client.launchSession?.opened()
         guard await runtime.holds(when) else {
             CmsFeatureLog.logger.notice("[CMS widget] \(action, privacy: .public) not run: it no longer applies")
             return

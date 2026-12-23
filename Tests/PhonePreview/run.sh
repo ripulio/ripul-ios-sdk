@@ -4,6 +4,7 @@
 #   run.sh                    build for this Mac and compare every popover with the iPhone's record
 #   run.sh build              only build it for this Mac
 #   run.sh site <args…>       a site in the preview, driven by -do (App/Driver.swift)
+#   run.sh theme <args…>      a site's theme editor, driven by -do (App/ThemeHarness.swift)
 #   run.sh words -cms <id> -key <key> -origin <its origin>   tap every word on every page of a public site (App/WordsCheck.swift)
 #   run.sh panel -cms <id> -key <key> -origin <its origin> -kinds <kinds>   pictures of the Mac's settings, light and dark (App/PanelCheck.swift)
 #   run.sh record <udid>      record an iPhone 17 simulator's popovers again, after an iOS that moves them
@@ -46,7 +47,7 @@ case "${1:-check}" in
   build) build "platform=macOS,variant=Mac Catalyst" ;;
   record) on_simulator "$2" popovers > iphone.new.txt && mv iphone.new.txt iphone-17-ios-26.4.txt && git diff --stat -- iphone-17-ios-26.4.txt ;;
   model) on_simulator "$2" model ;;
-  site) shift; run site 90 -mode site -out "$BUILD/logs" "$@"; cat "$BUILD/logs/site.log"; ls "$BUILD/logs"/*.png 2>/dev/null ;;
+  site|theme) mode=$1; shift; run $mode 90 -mode $mode -out "$BUILD/logs" "$@"; cat "$BUILD/logs/$mode.log"; ls "$BUILD/logs"/*.png 2>/dev/null ;;
   words) shift; [ -n "${RIPUL_PHONE_PREVIEW_BUILT:-}" ] || build "platform=macOS,variant=Mac Catalyst"
     run words 240 -mode words "$@"; grep -E "^(PAGE|KIND|MISSED|NOT|WORDS)" "$BUILD/logs/words.log"; ! grep -qE "^MISSED|NOT OPENED" "$BUILD/logs/words.log" ;;
   panel) shift; build "platform=macOS,variant=Mac Catalyst"
@@ -55,5 +56,5 @@ case "${1:-check}" in
     [ -x "$APP" ] && [ -n "${RIPUL_PHONE_PREVIEW_BUILT:-}" ] || build "platform=macOS,variant=Mac Catalyst"
     for part in 0 1 2 3; do run "popovers$part" 60 -mode popovers -part "$part/4" & done; wait
     python3 compare.py iphone-17-ios-26.4.txt "$BUILD"/logs/popovers?.log ;;
-  *) sed -n '2,14p' "$0"; exit 2 ;;
+  *) sed -n '2,13p' run.sh; exit 2 ;;
 esac

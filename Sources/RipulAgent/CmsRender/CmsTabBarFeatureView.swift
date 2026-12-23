@@ -971,7 +971,7 @@ final class CmsTabBarFeatureRunner: ObservableObject {
         case .openWeb(let address, let title):
             CmsWebPage.open(address, title: title, row: row, runtime: runtime)
         case .run(let slug, let inputs, _):
-            if let reason = runtime.client.readOnlyReason { failure = reason; return }
+            if let reason = runtime.client.refusal { failure = reason; return }
             let params = CmsCards.inputs(inputs, row: row)
             let def = runtime.mutationDefs[slug]
             let asked = CmsActionForm.askedInputs(def, paramMap: inputs)

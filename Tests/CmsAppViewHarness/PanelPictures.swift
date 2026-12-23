@@ -1,12 +1,13 @@
 import XCTest
 
-/// Pictures of a block's settings as a person meets them, for looking at how they look. Each is kept with
+/// Pictures of a block's settings and the theme's as a person meets them, for looking at how they look. Each is kept with
 /// the run. By name: `-only-testing:CmsAppViewUITests/PanelPictures`.
 final class PanelPictures: XCTestCase {
     private var app: XCUIApplication!
 
     override func setUp() {
         continueAfterFailure = true
+        XCUIDevice.shared.orientation = .portrait  // a test that failed on its side leaves it there
         app = XCUIApplication()
         app.launchArguments = ["--fresh", "--page", "settings", "--dev-tools"]
         app.launchEnvironment["PLAYGROUND_SITE_KEY"] = ScratchSite.key
@@ -34,6 +35,36 @@ final class PanelPictures: XCTestCase {
         sleep(1)
         element("Sites.inspector").swipeUp(velocity: .slow)
         shot("beside-2-block")
+    }
+
+    func testThemeLight() { theme("light") }
+
+    func testThemeDark() {
+        app.launchArguments.append("--dark")
+        theme("dark")
+    }
+
+    /// The theme's: something picked, all there is to do with it, and its colour everywhere.
+    private func theme(_ look: String) {
+        app.launchArguments.append("--themed")
+        app.launch()
+        start()
+        app.buttons["tabbar.home"].firstMatch.tap()
+        XCTAssertTrue(words("Good ").waitForExistence(timeout: 10))
+        element("SiteAppBar.more").tap()
+        app.buttons["Theme"].firstMatch.tap()
+        words("First card").tap()
+        XCTAssertTrue(element("Sites.theme.panel").waitForExistence(timeout: 10))
+        sleep(1)
+        shot("\(look)-theme-1-picked")
+        up()
+        shot("\(look)-theme-2-tall")
+        element("Sites.theme.everywhere").tap()
+        sleep(1)
+        shot("\(look)-theme-3-everywhere")
+        element("Sites.theme.panel").swipeUp(velocity: .slow)
+        sleep(1)
+        shot("\(look)-theme-4-further")
     }
 
     private func take(_ look: String) {

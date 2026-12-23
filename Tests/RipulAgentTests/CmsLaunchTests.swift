@@ -690,6 +690,83 @@ final class CmsLaunchTests: XCTestCase {
         do { _ = try await headless.value(); XCTFail("Retired host re-entered") } catch is CancellationError {}
     }
 
+    /// Says yes to a change, and counts them.
+    private final class Changes: URLProtocol {
+        private static let lock = NSLock()
+        private static var made = 0
+        static var count: Int { lock.withLock { made } }
+        static func reset() { lock.withLock { made = 0 } }
+        override class func canInit(with request: URLRequest) -> Bool { true }
+        override class func canonicalRequest(for request: URLRequest) -> URLRequest { request }
+        override func startLoading() {
+            Self.lock.withLock { Self.made += 1 }
+            let response = HTTPURLResponse(url: request.url!, statusCode: 200, httpVersion: nil, headerFields: ["Content-Type": "application/json"])!
+            client?.urlProtocol(self, didReceive: response, cacheStoragePolicy: .notAllowed)
+            client?.urlProtocol(self, didLoad: Data(#"{"ok":true,"affectedRows":1}"#.utf8))
+            client?.urlProtocolDidFinishLoading(self)
+        }
+        override func stopLoading() {}
+    }
+
+    /// The pages are drawn from what the app kept, a moment before its session is open. A button pressed then, or a
+    /// widget's tap, was refused with "Opening your rooms…".
+    func testAChangeAskedForAsTheAppOpensWaitsForTheSession() async throws {
+        Changes.reset()
+        let store = CmsQuerySnapshotCache(directory: root), id = id
+        func open(_ member: String) async throws -> (CmsLaunchSession, CmsClient) {
+            let session = try await CmsLaunchSession.start(origin: origin, cacheScopeKey: member, snapshots: store)
+            var config = CmsClientConfig(getToken: { "fixture" }, baseUrl: origin)
+            config.launchSession = session
+            config.readOnlyReason = "Opening your rooms…"
+            let transport = URLSessionConfiguration.ephemeral
+            transport.protocolClasses = [Changes.self]
+            config.urlSession = URLSession(configuration: transport)
+            return (session, CmsClient(config: config))
+        }
+        /// What came of a change asked for before `then`.
+        func change(_ client: CmsClient, then: () -> Void) async throws -> String {
+            let asked = Task { () -> String in
+                do { return "changed \(try await client.runSavedMutation(cmsId: id, mutationSlug: "book"))" } catch { return error.localizedDescription }
+            }
+            try await Task.sleep(nanoseconds: 80_000_000)
+            then()
+            return await asked.value
+        }
+
+        let (session, client) = try await open("first")
+        XCTAssertNil(client.refusal, "It waits, so nothing refuses it yet")
+        let made = try await change(client) {
+            XCTAssertEqual(Changes.count, 0)
+            session.bind(resources: CmsSessionResources(), readOnlyReason: nil)
+        }
+        XCTAssertEqual(made, "changed 1")
+
+        let (viewing, viewer) = try await open("second")
+        let refused = try await change(viewer) { viewing.bind(resources: CmsSessionResources(), readOnlyReason: "You can only look.") }
+        XCTAssertEqual(refused, "You can only look.")
+        XCTAssertEqual(viewer.refusal, "You can only look.")
+
+        let (leaving, leaver) = try await open("third")
+        let signedOut = try await change(leaver) { leaving.revoke() }
+        XCTAssertEqual(signedOut, "Sign in to continue.")
+        XCTAssertEqual(Changes.count, 1)
+    }
+
+    func testASessionThatDoesNotOpenIsNotWaitedForForLong() async throws {
+        let session = try await CmsLaunchSession.start(origin: origin, cacheScopeKey: "member", snapshots: CmsQuerySnapshotCache(directory: root))
+        let from = Date()
+        async let one: Void = session.opened(within: 0.3)
+        async let other: Void = session.opened(within: 0.3)
+        _ = await (one, other)
+        XCTAssertTrue(session.isOpening)
+        // The limit is the session's, not each change's: a second one asked for later isn't kept waiting again.
+        await session.opened(within: 0.3)
+        XCTAssertLessThan(Date().timeIntervalSince(from), 2)
+        session.bind(resources: CmsSessionResources(), readOnlyReason: nil)
+        XCTAssertFalse(session.isOpening)
+        await session.opened()
+    }
+
     func testUnauthorizedTransportRevokesScopeAndPurgesEvenWithPendingWrites() async throws {
         let store = CmsQuerySnapshotCache(directory: root)
         let scope = try await CmsLaunchSession.start(origin: origin, cacheScopeKey: "member",

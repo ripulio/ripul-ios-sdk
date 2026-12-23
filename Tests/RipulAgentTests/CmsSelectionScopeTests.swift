@@ -66,17 +66,17 @@ final class CmsSelectionScopeTests: XCTestCase {
     /// A tap on a widget: what the app has kept can be old, so only rows just read say an action no longer applies.
     func testAnActionAskedForOutsideThePageIsCheckedAgainstFreshRows() async throws {
         let r = runtime(), empty = CmsJSON.object(["rows": .string("rooms"), "empty": .bool(true)])
-        func asks(_ answer: String?) async throws -> Bool {
-            var result: Task<Bool, Never>?
-            let call = try await start { result = Task { await r.holds(empty, limit: 1) } }
-            call.answer(answer)
-            return await result!.value
+        // The app can ask again before a read is answered, and only the newest answer counts, so each gets one.
+        func asks(_ answer: String?, limit: TimeInterval) async -> Bool {
+            let server = NotificationCenter.default.publisher(for: DelayedReply.sent).sink { ($0.object as? DelayedReply)?.answer(answer) }
+            defer { server.cancel() }
+            return await r.holds(empty, limit: limit)
         }
-        var held = try await asks("A")
+        var held = await asks("A", limit: 2)
         // The first read said there is one. It is asked again before it is believed, and still says so.
         XCTAssertEqual(r.rowsShown("rooms")?.count, 1)
         XCTAssertFalse(held)
-        held = try await asks(nil)
+        held = await asks(nil, limit: 20)
         XCTAssertTrue(held, "it was old: the room is gone")
         held = await r.holds(empty, limit: 1)
         XCTAssertTrue(held, "nothing says otherwise, so nothing is asked")

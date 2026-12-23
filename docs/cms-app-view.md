@@ -48,7 +48,7 @@ WAC Next, with the Account tab the CMS can't provide (it doesn't own sign-in):
 @StateObject private var links = CmsAppController()
 
 CmsAppView(
-    cmsId: "cms_1kp9x89jzhvv",
+    cmsId: "cms_yoursite",
     clientConfig: config,                  // carries origin: "https://wac-next.app"
     visitorSiteKey: wacNextSiteKey,
     hostTabs: [

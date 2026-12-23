@@ -28,7 +28,10 @@ struct SitePhoneWorkspace: View {
                 desk.overlay(alignment: .top) { notices.padding(12) }
                 if hasSidePanel, let tool = workspace.tool {
                     Divider()
-                    tool.panel(workspace).padding(.top, 10).background(SiteShade.ground).frame(width: 330)
+                    tool.panel(workspace).modifier(SiteOverKeyboard(workspace: workspace)).padding(.top, 10)
+                        // Up against the inset of a screen on its side, its lines would run on under it.
+                        .padding(.trailing, 1)
+                        .background(SiteShade.ground).frame(width: 330)
                 }
             }
             tools
@@ -73,6 +76,9 @@ struct SitePhoneWorkspace: View {
                     Button("Use the App", systemImage: workspace.tool == nil ? "checkmark" : "play") { workspace.use(nil) }
                 } label: { Image(systemName: workspace.tool == nil ? "play" : "pencil").font(.ripul(.title3)).frame(maxWidth: .infinity, minHeight: 44).contentShape(Rectangle()) }
                     .disabled(workspace.borrowsFrom != nil)
+                    // Which way of working is in hand, for whoever can't see its symbol.
+                    .accessibilityLabel(Text(workspace.tool?.title ?? "Use the App"))
+                    .accessibilityIdentifier("Sites.tools")
             } else {
                 SiteToolButton(workspace.tool == nil ? "Edit" : "Use", workspace.tool == nil ? "pencil" : "play", workspace.borrowsFrom == nil) { workspace.use(workspace.tool == nil ? workspace.tools.first?.id : nil) }
             }

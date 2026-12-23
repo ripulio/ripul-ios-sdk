@@ -124,7 +124,8 @@ final class SiteShowing: ObservableObject {
         start(Self.feed(own.cmsId, own.key, own.visitorKey, own.membership), own.config)
     }
 
-    private func start(_ feed: CmsSiteFeed, _ config: CmsClientConfig) {
+    /// Every phone starts again, on this.
+    func start(_ feed: CmsSiteFeed, _ config: CmsClientConfig) {
         if let site = site() { feed.show(site) }
         run = Run(id: run.id + 1, feed: feed, config: config)
     }

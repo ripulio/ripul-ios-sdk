@@ -14,6 +14,8 @@ Peter, 22 December 2026: "A 'sites' section first class top level app section â€
 - **On an iPhone** it is a phone at a time, or several smaller ones side by side, with the pages, the outline and the settings in sheets. The settings of what is picked come up over the page's foot, in a panel of the app's own, and a picked block slides clear of them.
 - **Blocks** and **Use**: with Blocks in hand [a tap picks what is under it](#a-tap-gives-the-words-that-were-tapped) and a drag moves its block; in Use the phones work as the app does. The bars, tabs and scrolling work in both. Blocks is the first of the desk's [tools](#a-tool-of-your-own).
 
+**Theme**, beside Blocks on the switch, changes the site's colours: click anything on a phone to see what colours it. It has [its own page](sites-theme.md).
+
 ## What it changes, and when
 
 Nothing reaches the live site until **Publish**. The first change makes a draft, which is a branch on the server ([versions and branches](../../chrome-extension/docs/architecture/cmsSiteSchema.md)), and every save goes to it by itself. Undo stays offered after publishing: it puts back the version kept just before.
@@ -62,9 +64,13 @@ Nothing in it names a kind of block, so a block made tomorrow needs nothing done
 
 - **The name of what is picked stays at the top** (`SiteSettingsHead`), with what kind of thing it is and a link up to what holds it. Under it, what can be done with it is a row of labelled tiles (`SiteActions`).
 - **A setting's name is on the left and its control on the right**: the whole line opens a menu, a number has its box and stepper, a colour its swatch and iOS's own picker, an alignment its pictures, a weight its name. Only words, and text too long for the line, take the width under their name.
-- **A setting that holds others opens in place**, on lines further in (`SiteFieldInside`). A list's items are dragged into order, swiped away, or moved from their own menu (`SiteItemRows`). A group with one list in it shows the list.
+- **A setting that holds others opens in place**, on lines further in (`SiteLines.addInside`). A list's items are dragged into order, swiped away, or moved from their own menu (`SiteItemRows`). A group with one list in it shows the list.
 - **What is set here reads strong; what stands by itself is grey**, and a swipe or a long press puts a setting back.
 - **In the dark they take the lighter of iOS's two sets of colours** (`SiteShade`), as its sheets do: they lie over a page that may be as black.
+- **Every line is one row with a name of its own, worked out before the list sees it** (`SiteLines`). A `List` can't count the rows of a view that may be one or many until it has been on screen; at the next change it took such a row out and put it back, and the box in it lost the keyboard it had just been given (B171). A new kind of setting is a case of `SiteLine.Kind`, never a view that is sometimes two rows.
+- **Beside the page they are told how much of them the keyboard covers** (`SiteOverKeyboard`), and the box being typed in is brought up over it. Nothing else moves: asked how tall they would be in what the keyboard leaves, they answer just that.
+
+Every tool's panel stands in the same place and takes its measures from the same few names (`SiteText`, `SitePanelRoom`, `SiteRow`, `SiteShade`). [The theme's](sites-theme.md) does.
 
 `Tests/CmsAppViewHarness/PanelPictures.swift` photographs all of it on a simulator, and `Tests/PhonePreview/run.sh panel` in the Mac app.
 
@@ -144,7 +150,6 @@ The same test, without the variable, fails when the file is behind. Help that sp
 ## Not built
 
 - Making or copying a site; its queries, tables, members and domains. The web and the agents' tools do those.
-- The theme editor. It is being made as a tool of its own.
 - Typing on the page itself: the words are typed in the settings, and the page follows. Peter doesn't want it (23 December 2026): the settings reach every property.
 - A picture, a colour or a size by a tap on it. They are under the words of the thing they belong to.
 - Pages for designers who aren't admins (`designRoles`), which the web has.

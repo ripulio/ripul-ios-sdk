@@ -26,13 +26,27 @@ enum SiteText {
     static let tiny: RipulTextRole = .caption
 }
 
-/// What the settings' own name leaves for the button that puts them away. A Mac's stay, and have none.
+/// The room things have in the settings, whichever tool's they are.
 enum SitePanelRoom {
     #if targetEnvironment(macCatalyst)
+    /// What their own name leaves for the button that puts them away. A Mac's stay, and have none.
     static let close: CGFloat = 0
+    /// From the panel's edge to its cards, from one card to the next, and from a card's edge to its words.
+    static let side: CGFloat = 10, gap: CGFloat = 8, line: CGFloat = 10
+    /// How round iOS's own lists have the corners of a card.
+    static let corner: CGFloat = 12
     #else
     static let close: CGFloat = 40
+    static let side: CGFloat = 12, gap: CGFloat = 10, line: CGFloat = 14
+    static var corner: CGFloat { if #available(iOS 26.0, *) { 26 } else { 10 } }
     #endif
+}
+
+extension EnvironmentValues {
+    /// How much of the settings' foot an iPhone's home bar lies over.
+    @Entry var siteHomeBar: CGFloat = 0
+    /// The keyboard is up, and the settings have little room over it.
+    @Entry var siteIsTyping = false
 }
 
 /// A line of a list: close together under a pointer, further apart under a finger.
@@ -66,10 +80,11 @@ struct SiteSymbolTile: View {
     var isLarge = false
 
     #if targetEnvironment(macCatalyst)
-    private var size: CGFloat { isLarge ? 30 : 20 }
+    static let small: CGFloat = 20, large: CGFloat = 30
     #else
-    private var size: CGFloat { isLarge ? 40 : 28 }
+    static let small: CGFloat = 28, large: CGFloat = 40
     #endif
+    private var size: CGFloat { isLarge ? Self.large : Self.small }
 
     var body: some View {
         Image(systemName: symbol)

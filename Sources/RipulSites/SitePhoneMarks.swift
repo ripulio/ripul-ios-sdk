@@ -14,6 +14,8 @@ final class SitePhoneMarks: UIView, UIGestureRecognizerDelegate {
     private var hover: Spot?
     /// A block picked before it was on the page: shown as soon as it is.
     private var awaited: SiteBlockRef?
+    /// Part of a block that a tool wants kept in sight once an iPhone's settings are up.
+    private var kept: (frame: CGRect, block: SiteBlockRef)?
     /// A page brought up past its own end, so that its last block stands clear of an iPhone's settings.
     private weak var lifted: UIScrollView?
     /// The scroll views the outlined blocks move with.
@@ -66,9 +68,10 @@ final class SitePhoneMarks: UIView, UIGestureRecognizerDelegate {
         // Once it is still: it comes up, and goes up with the keyboard, over many frames.
         workspace.$showsPanel.combineLatest(workspace.$panelTop).removeDuplicates(by: ==).debounce(for: .milliseconds(120), scheduler: RunLoop.main).sink { [weak self] isUp, _ in
             guard let self else { return }
-            guard isUp else { letDown(); return }
+            guard isUp else { kept = nil; letDown(); return }
             awaited = workspace.editor.selection
             bringIntoView()
+            if let kept { self.kept = nil; slide(kept.frame, of: kept.block) }
         }.store(in: &watching)
         #endif
         workspace.$tool.map { $0?.id }.removeDuplicates().receive(on: RunLoop.main).sink { [weak self] _ in self?.takeUp() }.store(in: &watching)
@@ -130,6 +133,7 @@ final class SitePhoneMarks: UIView, UIGestureRecognizerDelegate {
 
     private func moved(_ block: SiteBlockRef) {
         pageMoved()
+        workspace.tool?.moved(phone, in: workspace)
         if block == awaited { DispatchQueue.main.async { [weak self] in self?.bringIntoView() } }
         if block == workspace.editor.selection || block == hover?.ref { redraw() }
     }
@@ -234,6 +238,7 @@ final class SitePhoneMarks: UIView, UIGestureRecognizerDelegate {
 
     @objc private func tapped(_ tap: UITapGestureRecognizer) {
         workspace.activeID = phone.id
+        workspace.touched = tap.location(in: self)
         workspace.tool?.tapped(tap.location(in: self), on: phone, in: workspace)
     }
 
@@ -263,6 +268,15 @@ final class SitePhoneMarks: UIView, UIGestureRecognizerDelegate {
         guard editsBlocks, drag == nil, let block = awaited,
               let frame = frame(of: Spot(ref: block, part: block == workspace.editor.selection ? workspace.editor.item?.part : nil)) else { return }
         awaited = nil
+        slide(frame, of: block)
+    }
+
+    /// Keep this part of a block clear of an iPhone's settings, which are up or about to come.
+    func keepInSight(_ frame: CGRect, of block: SiteBlockRef) {
+        if workspace.showsPanel, workspace.panelTop != nil { slide(frame, of: block) } else { kept = (frame, block) }
+    }
+
+    private func slide(_ frame: CGRect, of block: SiteBlockRef) {
         guard let page = scrollViews(around: block).last else { return }
         var clear = clear
         // The page's own bar may be deeper than most: a title on a line of its own under the buttons.

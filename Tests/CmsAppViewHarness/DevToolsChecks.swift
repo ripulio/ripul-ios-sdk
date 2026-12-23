@@ -7,6 +7,7 @@ final class DevToolsUITests: XCTestCase {
 
     override func setUp() {
         continueAfterFailure = false
+        XCUIDevice.shared.orientation = .portrait  // a test that failed on its side leaves it there
         app = XCUIApplication()
         app.launchEnvironment["PLAYGROUND_SITE_KEY"] = ScratchSite.key
     }
@@ -159,7 +160,8 @@ final class DevToolsUITests: XCTestCase {
         words("Shift timing").tap()
         XCTAssertTrue(element("Sites.inspector").waitForExistence(timeout: 10))
         app.buttons["Sites.holder"].firstMatch.tap()
-        app.typeInTheLastBox(shot)
+        let close = element("SiteAppBar.closeSettings"), stood = close.frame.minY
+        app.typeInTheLastBox(shot) { XCTAssertEqual(close.frame.minY, stood, accuracy: 1, "the settings stay where they are") }
     }
 
     /// The first tap each time editing begins, and those after it with the settings up beside the page
@@ -186,6 +188,123 @@ final class DevToolsUITests: XCTestCase {
             XCTAssertTrue(card.waitForExistence(timeout: 10), "the app is back as it was")
         }
         XCTAssertEqual(lost, [], "\(lost.count) of 9 taps did nothing")
+    }
+
+    /// Theme in hand, a word says what colours it, and the running app is drawn in the change.
+    func testTheThemeIsChangedInTheAppThatRunsIt() {
+        launch("--dev-tools", "--themed")
+        startEditing()
+        app.buttons["tabbar.home"].firstMatch.tap()
+        XCTAssertTrue(words("Good ").waitForExistence(timeout: 10), "the draft's Home")
+        element("SiteAppBar.more").tap()
+        let theme = app.buttons["Theme"].firstMatch
+        XCTAssertTrue(theme.waitForExistence(timeout: 5), "one of the ways to work, in the bar's menu")
+        shot("theme-1-menu")
+        theme.tap()
+        XCTAssertFalse(element("SiteAppBar.add").isEnabled, "there is no block to add with it")
+
+        // This card's words are the whole of it to a test, so the tap lands beside them.
+        pick("Second card", expecting: "Card")
+        shot("theme-2-card")
+        pick("First card", expecting: "Text")
+        shot("theme-2-picked")
+        // Everywhere. A finger going up a slider scrolls what it is in, and one going along it mixes.
+        element("Sites.theme.everywhere").tap()
+        let exact = app.textFields["Sites.theme.exact"].firstMatch, hue = element("Sites.theme.slider.Hue")
+        for _ in 0..<4 where !hue.isHittable { element("Sites.theme.panel").swipeUp(velocity: .slow) }
+        let was = exact.value as? String, stood = hue.frame.minY
+        pull(hue, by: -60)
+        shot("theme-3-scrolled")
+        XCTAssertEqual(exact.value as? String, was, "scrolled, and not mixed")
+        XCTAssertLessThan(hue.frame.minY, stood, "and it did scroll")
+        let along = hue.coordinate(withNormalizedOffset: CGVector(dx: 0.3, dy: 0.5))
+        along.press(forDuration: 0.05, thenDragTo: along.withOffset(CGVector(dx: 80, dy: 6)))
+        XCTAssertNotEqual(exact.value as? String, was, "mixed")
+        shot("theme-3-mixed")
+        // By its exact value, a short pull further down: the changes have come up over it.
+        for _ in 0..<4 where exact.frame.maxY > element("Sites.theme.hold").frame.minY { pull(element("Sites.theme.slider.Strength"), by: -60) }
+        say("#C2410C", in: exact)
+        app.typeText("\n")
+        let changes = element("Sites.theme.changes")
+        XCTAssertTrue(changes.waitForExistence(timeout: 10))
+        XCTAssertEqual(changes.label, "1 Change")
+        shot("theme-3-changed")
+        // Held, the app is as people have it; let go, as the draft has it.
+        element("Sites.theme.hold").press(forDuration: 1.5)
+        changes.tap()
+        XCTAssertTrue(words("Ink goes from #2B2140 to #C2410C").waitForExistence(timeout: 10))
+        XCTAssertTrue(app.images.firstMatch.waitForExistence(timeout: 10), "in pictures of the app itself")
+        shot("theme-4-review")
+        app.buttons["Done"].firstMatch.tap()
+        element("SiteAppBar.closeSettings").tap()
+        XCTAssertTrue(element("Sites.theme.panel").waitForNonExistence(timeout: 5))
+
+        // Undone from the bar, the typed colour and then the mixed one, and the app used for a moment: Edit takes up the same tool.
+        element("SiteAppBar.undo").tap()
+        XCTAssertTrue(element("SiteAppBar.undo").isEnabled, "each is a step of its own")
+        element("SiteAppBar.undo").tap()
+        element("SiteAppBar.use").tap()
+        XCTAssertTrue(element("SiteAppBar.edit").waitForExistence(timeout: 5))
+        shot("theme-5-undone")
+        element("SiteAppBar.edit").tap()
+        pick("Invite a friend", expecting: "Text")
+        shot("theme-6-low")
+        XCTAssertFalse(changes.exists, "the change went with the undo")
+    }
+
+    /// The panel beside the page, as on a phone opened out: what is typed in it stands clear of the
+    /// keyboard. On its side, for a phone wide enough: `PHONE=iPhone-17-Pro-Max`.
+    func testWhatIsTypedBesideThePageIsInSight() throws {
+        XCUIDevice.shared.orientation = .landscapeLeft
+        defer { XCUIDevice.shared.orientation = .portrait }
+        launch("--dev-tools", "--themed")
+        startEditing()
+        guard app.windows.firstMatch.frame.width > 700 else { throw XCTSkip("too narrow for the settings to stand beside the page") }
+
+        use("Theme")
+        pick("Shift timing", expecting: "Text")
+        shot("beside-1-theme")
+        let exact = app.textFields["Sites.theme.exact"].firstMatch
+        let panel = element("Sites.theme.panel")
+        for _ in 0..<10 where exact.frame.maxY > panel.frame.maxY - 8 { pull(panel, by: -70) }
+        typed(in: exact, "beside-2-exact")
+    }
+
+    /// A finger up or down from here, that stops before it lifts.
+    private func pull(_ here: XCUIElement, by points: CGFloat) {
+        let start = here.coordinate(withNormalizedOffset: CGVector(dx: 0.3, dy: 0.5))
+        start.press(forDuration: 0.05, thenDragTo: start.withOffset(CGVector(dx: 0, dy: points)), withVelocity: .slow, thenHoldForDuration: 0.2)
+    }
+
+    /// Take up this way of working from the bar's menu.
+    private func use(_ tool: String) {
+        element("SiteAppBar.more").tap()
+        let line = app.buttons[tool].firstMatch
+        XCTAssertTrue(line.waitForExistence(timeout: 5), "\(tool) is in the bar's menu")
+        line.tap()
+    }
+
+    /// Tap this box, and see that the keyboard isn't over it.
+    private func typed(in box: XCUIElement, _ picture: String) {
+        XCTAssertTrue(box.waitForExistence(timeout: 5), picture)
+        box.tap()
+        let keyboard = app.keyboards.firstMatch
+        XCTAssertTrue(keyboard.waitForExistence(timeout: 5), "the keyboard is up")
+        sleep(1)  // the settings and the keyboard come to rest
+        shot(picture)
+        XCTAssertFalse(element("SiteAppBar.undo").isEnabled, "nothing typed yet, so nothing changed")
+        XCTAssertLessThanOrEqual(box.frame.maxY, keyboard.frame.minY, "what is typed is in sight")
+        app.typeText("\n")
+        XCTAssertTrue(keyboard.waitForNonExistence(timeout: 5))
+    }
+
+    /// Tap these words with Theme in hand, and see its panel name what colours them.
+    private func pick(_ start: String, expecting title: String) {
+        let there = words(start)
+        XCTAssertTrue(there.waitForExistence(timeout: 10), start)
+        there.tap()
+        XCTAssertTrue(element("Sites.theme.panel").waitForExistence(timeout: 10), "the panel comes up")
+        XCTAssertTrue(app.staticTexts[title].waitForExistence(timeout: 10), "\(start) is coloured by \(title)")
     }
 
     func testAnAppWithoutTheToolsHasNoCard() {
@@ -293,12 +412,13 @@ final class DevToolsUITests: XCTestCase {
 
 extension XCUIApplication {
     /// Opens a block's own size, scrolls to its last box, low in its list, and types in it.
-    func typeInTheLastBox(_ shot: (String) -> Void) {
+    func typeInTheLastBox(_ shot: (String) -> Void, whileUp: () -> Void = {}) {
         let settings = descendants(matching: .any)["Sites.inspector"].firstMatch
         let group = descendants(matching: .any)["Sites.group.Size and spacing"].firstMatch
         let box = descendants(matching: .any)["Sites.field.borderWidth"].firstMatch.textFields.firstMatch
-        for _ in 0..<14 where !group.isHittable { settings.swipeUp() }
-        group.tap()
+        for _ in 0..<20 where !group.isHittable && !box.isHittable { settings.swipeUp() }
+        // As a person left it the last time.
+        if !box.isHittable, group.value as? String == "Closed" { group.tap() }
         for _ in 0..<8 where !box.isHittable { settings.swipeUp(velocity: .slow) }
         shot("low-box-1")
         box.tap()
@@ -306,6 +426,8 @@ extension XCUIApplication {
         sleep(1)
         shot("low-box-2")
         XCTAssertTrue(keyboards.firstMatch.exists, "and keeps it")
+        XCTAssertLessThanOrEqual(box.frame.maxY, keyboards.firstMatch.frame.minY, "and is seen over it")
+        whileUp()
         typeText("2px")
         XCTAssertEqual(box.value as? String, "2px", "every letter")
         shot("low-box-3")

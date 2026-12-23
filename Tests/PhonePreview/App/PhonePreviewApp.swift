@@ -16,6 +16,7 @@ func say(_ text: String) { print(text); fflush(stdout) }
 ///     -mode sites -key …      the Sites section on that site, saved to memory only (SitesHarness.swift)
 ///     -mode panel -key …      the settings of a block of each of `-kinds`, in pictures (PanelCheck.swift)
 ///     -mode words -key …      a tap on every word on every page of that site, and what each led to (WordsCheck.swift)
+///     -mode theme -key … -do … its theme editor, driven by the steps in ThemeHarness.swift (Mac only)
 @main struct PhonePreviewApp: App {
     init() {
         // UIKit raises rather than fails; without this the reason is lost.
@@ -48,6 +49,7 @@ func say(_ text: String) { print(text); fflush(stdout) }
             case "site": SiteView()
             case "sites": SitesHarness()
             case "words": WordsCheckView()
+            case "theme": ThemeHarness()
             case "panel": PanelCheckView()
             default: PopoversView()
             }

@@ -55,7 +55,7 @@ extension SitesHarness {
 }
 
 /// The real client, with the pages' rows read as anyone with the site's key.
-private struct LocalServer: SiteServer {
+struct LocalServer: SiteServer {
     let client: SitesClient
     let visitorKey: String?
 

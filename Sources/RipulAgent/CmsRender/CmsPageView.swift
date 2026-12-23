@@ -1521,7 +1521,7 @@ final class CmsPageLoader: ObservableObject {
     /// What is laid over the site in a dev build, and the site under it. Both nil in any other.
     private var overlay: CmsSiteOverlay?
     private var underOverlay: CmsSiteSnapshot?
-    private var overlayChanges: AnyCancellable?
+    private var overlayChanges: Set<AnyCancellable> = []
 
     /// Draw the site through `overlay`, now and whenever it changes.
     func follow(_ overlay: CmsSiteOverlay?) {
@@ -1529,7 +1529,7 @@ final class CmsPageLoader: ObservableObject {
         self.overlay = overlay
         // One already on screen, from a copy kept on the phone.
         underOverlay = underOverlay ?? snapshotStore.cachedMemorySnapshot(cmsId: cmsId, visitorSiteKey: visitorSiteKey)
-        overlayChanges = overlay.changed.sink { [weak self] in self?.drawAgain() }
+        overlayChanges = [overlay.changed.sink { [weak self] in self?.drawAgain() }, overlay.$theme.dropFirst().sink { [weak self] in self?.triedTheme = $0 }]
         drawAgain()
     }
 

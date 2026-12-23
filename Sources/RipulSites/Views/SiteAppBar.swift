@@ -48,6 +48,7 @@ struct SiteAppBar: View {
         .onGeometryChange(for: CGSize.self) { $0.size } action: { room = $0 }
         .onChange(of: editor.selection) { stand() }
         .onChange(of: editor.selectedPart) { stand() }
+        .onChange(of: workspace.touched) { stand() }
         // The bar's window is made by hand, and SwiftUI tells it nothing of the scene.
         .onReceive(NotificationCenter.default.publisher(for: UIApplication.willResignActiveNotification)) { _ in Task { await editor.save() } } // perf-ok: only while the app's site is being edited in it
         .onReceive(NotificationCenter.default.publisher(for: UIApplication.didBecomeActiveNotification)) { _ in Task { await editor.refresh() } } // perf-ok: as above
@@ -60,8 +61,12 @@ struct SiteAppBar: View {
 
     /// Beside what was picked, and not over it.
     private func stand() {
-        guard let selection = editor.selection, let frame = workspace.active?.frame(of: selection, item: editor.selectedPart?.item) else { return }
-        settingsLead = frame.minX > room.width / 2
+        if let selection = editor.selection {
+            guard let frame = workspace.active?.frame(of: selection, item: editor.selectedPart?.item) else { return }
+            settingsLead = frame.minX > room.width / 2
+        } else if let touched = workspace.touched {
+            settingsLead = touched.x > room.width / 2
+        }
     }
 
     private var bar: some View {
@@ -77,7 +82,7 @@ struct SiteAppBar: View {
                     .accessibilityIdentifier("SiteAppBar.undo")
                 more
             } else {
-                Button("Edit", systemImage: "pencil") { workspace.use(workspace.tools.first?.id) }
+                Button("Edit", systemImage: "pencil") { workspace.carryOn() }
                     .labelStyle(.titleAndIcon)
                     .buttonStyle(.plain)
                     .font(.ripul(SiteText.row, weight: .semibold))
@@ -119,6 +124,9 @@ struct SiteAppBar: View {
 
     private var more: some View {
         RipulMenu {
+            Section { // theme-exempt: a menu's groups, not a list's
+                ForEach(workspace.tools, id: \.id) { tool in Button { workspace.use(tool.id) } label: { if workspace.tool?.id == tool.id { Label(tool.title, systemImage: "checkmark") } else { Text(tool.title) } } }
+            }
             Button("Redo", systemImage: "arrow.uturn.forward") { editor.redo() }.disabled(!editor.canRedo)
             Button("Pages", systemImage: "doc.on.doc") { lists = .pages }
             Button("New Page", systemImage: "doc.badge.plus") { sheet = .newPage }
@@ -139,6 +147,7 @@ struct SiteAppBar: View {
     /// The settings on a screen wide enough to stand them beside the page.
     private func settings(_ tool: any SiteTool) -> some View {
         tool.panel(workspace)
+            .modifier(SiteOverKeyboard(workspace: workspace))
             .padding(.top, 10)
             .overlay(alignment: .topTrailing) {
                 SitePanelClose {

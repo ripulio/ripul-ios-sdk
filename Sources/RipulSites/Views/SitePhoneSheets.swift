@@ -80,8 +80,9 @@ struct SitePhoneSheets: ViewModifier {
                 // Beside the page the settings cover none of it, and the keyboard its foot.
                 if hasSidePanel { workspace.panelTop = keyboard > 0 ? UIScreen.main.bounds.height - keyboard : nil }
             }
+            .environment(\.siteIsTyping, keyboard > 0)
             .onReceive(Self.beganTyping) { note in
-                guard showsSettings, let box = note.object as? UIView else { return }
+                guard workspace.tool != nil, workspace.showsPanel || hasSidePanel, let box = note.object as? UIView else { return }
                 // Once the settings have the height they have beside a keyboard.
                 Task { try? await Task.sleep(for: .milliseconds(400)); box.showWhileTyping() }
             }

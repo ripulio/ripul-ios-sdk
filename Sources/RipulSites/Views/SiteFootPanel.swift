@@ -27,7 +27,7 @@ struct SiteFootPanel: View {
     var body: some View {
         VStack(spacing: 0) {
             grip
-            tool.panel(workspace)
+            tool.panel(workspace).environment(\.siteHomeBar, isTyping ? 0 : foot)
         }
         .frame(height: max(80, min(room * 0.94, height - pull)))
         .clipShape(shape)
@@ -68,6 +68,22 @@ struct SiteFootPanel: View {
             .accessibilityAddTraits(.isButton)
             .accessibilityAction { isTall.toggle() }
             .accessibilityIdentifier("Sites.grip")
+    }
+}
+
+/// The keyboard comes up over the foot of settings that stand beside the page. They stay the size they are,
+/// and are told how much of them it covers, as they are of iOS's own bars.
+struct SiteOverKeyboard: ViewModifier {
+    @ObservedObject var workspace: SiteWorkspace
+    @State private var foot: CGFloat = 0
+
+    func body(content: Content) -> some View {
+        content
+            .safeAreaPadding(.bottom, workspace.panelTop.map { max(0, foot - $0) } ?? 0)
+            // iOS first asks how tall all of it would be in what the keyboard leaves. With what it covers counted
+            // again here, that was more than a phone on its side has, and the screen moved to make up for it.
+            .frame(minHeight: 0, maxHeight: .infinity, alignment: .top)
+            .onGeometryChange(for: CGFloat.self) { $0.frame(in: .global).maxY } action: { foot = $0 }
     }
 }
 

@@ -328,20 +328,20 @@ private struct CmsSkippedValue: Decodable {
 
 /// sRGB components 0…1. The maths the web runs on CSS strings (darken,
 /// alpha, getContrastText) runs here on parsed components.
-struct CmsRGBA: Equatable {
-    var r: Double, g: Double, b: Double, a: Double
+package struct CmsRGBA: Equatable, Sendable {
+    package var r: Double, g: Double, b: Double, a: Double
 
-    init(r: Double, g: Double, b: Double, a: Double = 1) {
+    package init(r: Double, g: Double, b: Double, a: Double = 1) {
         self.r = r; self.g = g; self.b = b; self.a = a
     }
 
     /// Hex `#rgb|#rrggbb|#rrggbbaa` or `rgb()/rgba()`.
-    init?(css: String?) {
+    package init?(css: String?) {
         guard let c = CmsCss.rgba(css) else { return nil }
         self = c
     }
 
-    var color: Color { Color(.sRGB, red: r, green: g, blue: b, opacity: a) }
+    package var color: Color { Color(.sRGB, red: r, green: g, blue: b, opacity: a) }
 
     /// MUI `darken`: each channel × (1 − coefficient); alpha kept.
     func darkened(_ coefficient: Double) -> CmsRGBA {
@@ -356,7 +356,7 @@ struct CmsRGBA: Equatable {
 
     /// MUI `getContrastText` (contrastThreshold 3): white when it reaches
     /// 3:1 against this fill, else rgba(0,0,0,0.87).
-    var contrastText: CmsRGBA { variant(.contrast) }
+    package var contrastText: CmsRGBA { variant(.contrast) }
 
     /// The colour's `.soft` wash or `.contrast` ink.
     func variant(_ variant: CmsColourName.Variant) -> CmsRGBA {
@@ -368,7 +368,7 @@ struct CmsRGBA: Equatable {
 // MARK: - Resolved theme
 
 public struct CmsPortalTheme {
-    let isDark: Bool
+    package let isDark: Bool
     let primary: Color
     let primaryContrast: Color
     let secondary: Color
@@ -924,7 +924,7 @@ public struct CmsPortalTheme {
     /// `mutedText` the secondary text colour, the rest their `color.*` token.
     public func color(role: CmsPaletteRole) -> Color { rgba(role: role).color }
 
-    func rgba(role: CmsPaletteRole) -> CmsRGBA {
+    package func rgba(role: CmsPaletteRole) -> CmsRGBA {
         roleRGBA[role] ?? lookup(role.rawValue) ?? roleRGBA[.mutedText] ?? CmsRGBA(r: 0, g: 0, b: 0)
     }
 
@@ -1052,12 +1052,13 @@ struct CmsPageBackground: ViewModifier {
     var pageFill: String? = nil
 
     func body(content: Content) -> some View {
-        if let fill = runtime.fill(pageFill) {
-            content.background(Rectangle().fill(fill).ignoresSafeArea())
-        } else if runtime.theme.setsPageBackground {
-            content.background(runtime.theme.background.ignoresSafeArea())
-        } else {
-            content
+        // The choice is inside the background: a page is not made again when its site first names one.
+        content.background {
+            if let fill = runtime.fill(pageFill) {
+                Rectangle().fill(fill).ignoresSafeArea()
+            } else if runtime.theme.setsPageBackground {
+                runtime.theme.background.ignoresSafeArea()
+            }
         }
     }
 }

@@ -26,6 +26,8 @@ protocol SiteTool: AnyObject {
     /// A phone is on screen, with an `overlay` to draw on: each one there when the tool is taken in
     /// hand, and each one opened after.
     func appeared(_ phone: SitePhone, in workspace: SiteWorkspace)
+    /// Something on a phone's page came, went, or was laid out again.
+    func moved(_ phone: SitePhone, in workspace: SiteWorkspace)
     /// The iPhone's panel was closed by the person.
     func closedPanel(_ workspace: SiteWorkspace)
 
@@ -40,6 +42,7 @@ extension SiteTool {
     func began(_ workspace: SiteWorkspace) {}
     func ended(_ workspace: SiteWorkspace) {}
     func appeared(_ phone: SitePhone, in workspace: SiteWorkspace) {}
+    func moved(_ phone: SitePhone, in workspace: SiteWorkspace) {}
     func closedPanel(_ workspace: SiteWorkspace) {}
     func hovered(_ point: CGPoint?, on phone: SitePhone, in workspace: SiteWorkspace) {}
 }

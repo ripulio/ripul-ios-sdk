@@ -45,6 +45,7 @@ It goes at the foot of the site's page called `settings` (`settingsPage:` names 
 ## The tools
 
 - **Edit this app.** The sheet goes, and a bar stands over the app. [A tap brings up the words that were tapped](sites.md#a-tap-gives-the-words-that-were-tapped), with the settings of the thing they are in; a held finger moves its block. The app's tab bar and back button go on working. **Use the app** (the play button) puts the editor's hands in its pockets and everything works as it does for people; Edit takes it up again. Outline, Add, Undo, and under the dots Redo, Pages, New Page, Versions. The bar moves to the top with a flick, when it covers what is wanted.
+- **Its colours.** Theme, in the bar's menu (•••): a tap says what colours a thing, and changes that alone or the colour everywhere ([the theme editor](sites-theme.md)). Edit takes up whichever of the two was in hand.
 - **Carry on with a draft** someone, or this app, left.
 - **Which build this is**, and its site.
 

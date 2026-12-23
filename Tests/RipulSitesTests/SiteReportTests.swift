@@ -87,11 +87,33 @@ final class SiteReportTests: XCTestCase {
           {"path":"pages.p.blocks.items.a.hidden","label":"x","branch":true,"target":false},
           {"path":"theme.palette.primary","label":"theme.palette › primary","branch":"#111","target":"#222"}]}
         """), now: before, before: before, catalogue: catalogue).clashes
-        XCTAssertEqual(clashes.map(\.title), ["Hello: Content", "Nine to five", "Title", "Hello: Hidden", "Theme: Palette: Primary"])
+        XCTAssertEqual(clashes.map(\.title), ["Hello: Content", "Nine to five", "Title", "Hello: Hidden", "Theme: Main"])
         XCTAssertEqual(clashes.map(\.place), ["Home", "Home", "Home", "Home", nil])
         XCTAssertEqual(clashes.map(\.mine), ["“Mine”", "Deleted", "Empty", "On", "“#111”"])
         XCTAssertEqual(clashes.map(\.live), ["“Theirs”", "Changed", "“Front”", "Off", "“#222”"])
         XCTAssertEqual(clashes[0].id, "pages.p.blocks.items.a.props.content", "the choice goes back by the server's own path")
+    }
+
+    func testAThemeIsSaidColourByColour() throws {
+        before.set(["theme"], to: try SiteJSON.decode(Data("""
+        {"primitives":{"lilac":"#A17AB1","teal":"#12CEA8"},"palette":{"primary":"lilac"},"semantic":{"recordLive":{"about":"The shift running now","light":"teal"}}}
+        """.utf8)))
+        var now = before!
+        now.set(["theme", "primitives", "teal"], to: .string("#0FA88A"))
+        now.set(["theme", "palette", "primary"], to: .string("teal"))
+        let changes = try review("""
+        {"changes":[{"path":"theme.primitives","label":"theme.primitives","kind":"modified"},{"path":"theme.palette","label":"theme.palette","kind":"modified"}],
+         "conflicts":[{"path":"theme.primitives.teal","label":"x","branch":"#0FA88A","target":"#00AA88"},{"path":"theme.darkPalette.mutedText","label":"x","branch":"a","target":"b"},
+          {"path":"theme.semantic.recordLive.light","label":"x","branch":"a","target":"b"},{"path":"theme.semantic.recordLive.dark","label":"x","branch":"a","target":"b"},
+          {"path":"theme.components.tabBar.selected","label":"x","branch":"a","target":"b"},{"path":"theme.components.form.save.dark","label":"x","branch":"a","target":"b"},
+          {"path":"theme.listStyles.cards.gap","label":"x","branch":1,"target":2}]}
+        """)
+        let report = SiteReport(changes, now: now, before: before, catalogue: catalogue)
+        XCTAssertEqual(report.changes.map(\.title), ["Theme"])
+        XCTAssertEqual(report.changes[0].details, ["Teal goes from #12CEA8 to #0FA88A", "Main uses teal instead of lilac"])
+        XCTAssertEqual(SiteReport(changes, now: now, before: nil, catalogue: catalogue).changes[0].details, ["Primitives", "Palette"], "without the old copy, which parts of it")
+        XCTAssertEqual(report.clashes.map(\.title), ["Theme: teal", "Theme: Quiet text, in the dark", "Theme: Record live", "Theme: Record live, in the dark",
+                                                     "Theme: Selected tab", "Theme: Save button, in the dark", "Theme: List styles: Cards: Gap"])
     }
 
     func testVersionsAreNamedForAPerson() throws {
