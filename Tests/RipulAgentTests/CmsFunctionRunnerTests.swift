@@ -38,6 +38,17 @@ final class CmsFunctionRunnerTests: XCTestCase {
         ]
     )
 
+    func testUTF8SourceAndJSONEndAtTheirExactByteLengths() throws {
+        for length in [15, 16, 31, 32, 47, 48, 983, 1024, 1125] {
+            let value = String(repeating: "x", count: length) + " £ Café"
+            let fn = CmsFunctionDef(id: "fn_exact", slug: "exact", name: "Echo",
+                inputs: [CmsFunctionInputDef(name: "v", type: "string")], resultType: "string",
+                code: "/*" + value + "*/function compute(input){return '£' + input.v;}")
+            let result = try CmsFunctionRunner.evaluateRawSync(fn, namedInputs: ["v": .string(value)]).get()
+            XCTAssertEqual(result, .string("£" + value))
+        }
+    }
+
     func testEvaluatesPureCalculationsAndRunsExampleTests() async {
         let state = await CmsFunctionRunner.evaluate(
             calcPayFn,

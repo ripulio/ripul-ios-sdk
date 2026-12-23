@@ -36,7 +36,7 @@ final class LiveStreamWireTests: XCTestCase {
     }
 
     func testAddressRoutes() {
-        XCTAssertEqual(LiveStreamAddresses.route(for: "192.168.0.228"), .lan)
+        XCTAssertEqual(LiveStreamAddresses.route(for: "192.168.10.20"), .lan)
         XCTAssertEqual(LiveStreamAddresses.route(for: "10.1.2.3"), .lan)
         XCTAssertEqual(LiveStreamAddresses.route(for: "172.20.10.2"), .lan)
         XCTAssertEqual(LiveStreamAddresses.route(for: "100.101.102.103"), .tailnet)

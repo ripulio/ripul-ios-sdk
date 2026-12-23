@@ -40,7 +40,7 @@ public struct SetValueTool: NativeTool {
 
     @MainActor
     public func execute(args: [String: Any]) async throws -> Any {
-        try SecureInputProtection.check()
+        try SecureInputProtection.checkScreen()
         #if canImport(UIKit)
         guard let value = args["value"] as? String else {
             return ["success": false, "error": "value is required"]

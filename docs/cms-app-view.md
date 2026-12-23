@@ -75,7 +75,7 @@ CmsAppView(
 
 ## Signing in with the site's own accounts
 
-A site whose members sign in with its own identity provider (the site key's `portalAuth` 'clerk', bring your own identity provider: WAC's business accounts at clerk.wac.rocks) signs them in on its own website. An app sends them there in the system's sign-in sheet, with no web view anywhere, and everything after the sign-in is native (`CmsPortalSignIn.swift`; the worker's side is `packages/api/src/siteKeys/nativeHandoff.ts` in chrome-extension, an authorization code with PKCE, RFC 7636):
+A site whose members sign in with its own identity provider (the site key's `portalAuth` 'clerk', bring your own identity provider: WAC's business accounts at workforce.example.com) signs them in on its own website. An app sends them there in the system's sign-in sheet, with no web view anywhere, and everything after the sign-in is native (`CmsPortalSignIn.swift`; the worker's side is `packages/api/src/siteKeys/nativeHandoff.ts` in chrome-extension, an authorization code with PKCE, RFC 7636):
 
 - **`CmsPortalSession(siteURL:providerKey:siteKey:redirect:keychainService:)`** is the sign-in. `signIn(using:)` takes the view's `@Environment(\.webAuthenticationSession)` and opens `<site>/portal-session?pk=…&siteKey=…&redirect=…&challenge=…` in it.
   - The page (chrome-extension `public/portal-session.html`) signs the person in with the provider on the site's own address. It then asks the worker for a one-time code (60 seconds, used once, bound to the redirect and the S256 challenge) and sends the browser to the redirect with it.
@@ -98,6 +98,21 @@ A host tab's content sits in a navigation stack of its own, so `.navigationTitle
 - **Pages** are drawn on their own, without the shell: `CmsAppView` replaces the shell, so the shell's other blocks (a top nav, a sidebar) are not drawn. A `pageOutlet` that a tab's page contains shows its empty message.
 - **No tab bar:** a site without a `tabBar` on its shell shows its landing page in one stack. Links push onto it; a link to the landing page pops back to it. `initialPageSlug` and an early `CmsAppController` request are routed there too (before 27 October 2026 a site with no tab bar dropped them).
 - **One runtime:** queries, selections and parameters are shared by every tab. A mutation run in one tab refreshes the queries it names wherever they are shown.
+
+## When there is no signal
+
+- **What is shown.** Rows already on screen stay. A query with `cache.persist: "device"` is also kept on the phone, so its page opens with no signal.
+- **What is saved.** A mutation with `action.offline: { "mode": "queue" }` waits on the phone (`CmsOfflineOutbox`) and is sent later, in the order it was made. Its `optimistic` rules draw it at once. Any other save is refused.
+- **What the person sees.** A round button beside the page's title while there is no signal or something waits, opening "Offline sync".
+- **How the app knows** (`CmsConnectivityMonitor`). The system says so, or a request fails: no connection, no answer, or 408, 502, 503 or 504.
+- **When it tries again:**
+  - The system reports the connection back: a second and a half later, or as soon as anything loads.
+  - A request failed and the system saw nothing wrong, as with a weak signal or a server away for a moment. Nothing will be reported then, so the app tries by itself after 3, 10, 30, 60 and 120 seconds, and stops.
+  - Coming back to the app, pulling to refresh or opening "Offline sync": at once.
+- **While it goes up,** a change that is in keeps what it drew, under the number the server gave the record, until the server is read again. What still waits is drawn on that same record.
+- **Never twice.** When a change was sent and only its answer was lost, the server may have it. The tries by themselves leave such a change alone. A save made by the site's own operations goes further: it is shown as failed, for the person to check.
+
+`tools/no-signal` takes the signal away from an app in a simulator, to try all this by hand. Tests: `CmsOfflineOutboxTests`, `CmsConnectionRetryTests`.
 
 ## Who sees which tab
 
@@ -127,8 +142,9 @@ Links inside a page (a nav item, a drill link, an action that opens a page) and 
 |---|---|---|
 | The glass bar, the classic bar before it, dark mode, Bold Text, Increase Contrast, Reduce Transparency, right to left, the large label on a long press at the largest text sizes | The system's `TabView`, unstyled | all |
 | Each tab keeps its place | `TabView` keeps every tab's view alive; each stack's path is kept in state per tab | all |
-| Tapping the selected tab pops to its first page; tapping again scrolls to the very top | The selection binding sees the same tab written again; `CmsAppReselect` pops when the stack is deeper than the first page, else scrolls to the top. "The top" is Apple's: the large title open again. A probe finds the page's `UIScrollView`, keeps the largest top inset seen at the current width (the inset with the title open), and scrolls to minus it. `ScrollPosition`'s top edge and a top anchor both stopped under the collapsed inline title (bar 54 pt against 105 pt open) | all |
-| Large titles | `.large` on each tab's first page, `.inline` on pushed pages | all |
+| Tapping the selected tab pops to its first page; tapping again scrolls to the very top | The selection binding sees the same tab written again; `CmsAppReselect` pops when the stack is deeper than the first page, else scrolls to the top. "The top" is Apple's: the large title open again. The page keeps the top inset it last had at its top (the inset with the title open) and scrolls to minus it. `ScrollPosition`'s top edge and a top anchor both stopped under the collapsed inline title (bar 54 pt against 105 pt open) | all |
+| VoiceOver reads the pages | Each section of a page is a hosting controller, handed the page's environment by `cmsInheriting`, which leaves it to find out for itself whether something is reading the screen. Handed that too, it says nothing | all |
+| Large titles | `.large` on each tab's first page, `.inline` on pushed pages. The page scrolls in a controller of ours (`CmsSectionScrollHost`), so it tells every controller below the bars which scroll view that is (`leadBars`); without it a title stays open over the page and the tab bar never shrinks | all |
 | Badges | The item's `badge`, tokens resolved (`badgeText(runtime:)`: blank, "0" and unresolved tokens show none), through `.badge` | all |
 | More than five tabs | The system shows four and More on an iPhone, the rest listed under More (a host tab too) | all |
 | Sidebar on iPad and Mac | `.tabViewStyle(.sidebarAdaptable)` | 18+ |
@@ -150,7 +166,22 @@ The page overlays the shared runtime drives (the drawer a sidebar layout opens, 
 
 ## The feature button
 
-`tabBar.featureButton` is an outsized, branded button in a slot of the bar that runs an action instead of opening a tab: WAC's centre WAC in / WAC out button, made general. The shape, the rules and WAC Next's configuration are in `chrome-extension/docs/architecture/cmsTabBar.md`, "The feature button". The plan, with what WAC's own app does: `docs/plans/cms-tab-bar-feature-button.md`.
+A site can use `tabBar.featureButton` for a branded action or give it a root page. On clients advertising `tabBar.featureTab@1`, set `targetPageSlug` on the button. Keep a tap action for earlier clients.
+
+```json
+{
+  "featureButton": {
+    "label": "Tour",
+    "targetPageSlug": "tour",
+    "open": { "page": "tour" },
+    "hold": { "run": "finish_visit", "seconds": 0.7 }
+  }
+}
+```
+
+When the visitor can open the target, the slot owns one navigation stack. A tap selects it. Tapping it again pops to the root, then scrolls to the top. Links to that page select the same tab and clear only its path. A completed hold runs only its own action. Its mutation can request navigation after it succeeds. The target stays fixed as query variants change the label, picture and hold.
+
+A blank, missing or inaccessible target leaves the slot in action mode. If the previously selected destination has become unavailable at launch, the first selectable tab opens. The offline checks in `Tests/CmsAppViewHarness/FeatureTabChecks.swift` cover both modes.
 
 Code:
 - `CmsTabBarFeature.swift`: decoding, variants, the slot. It builds on every platform and is held to `cmsTabBarFeature.cases.json` by `CmsTabBarFeatureTests`.
@@ -166,8 +197,7 @@ Code:
    - It has a label, so iOS 26 gives it a full slot. WAC's own app used an empty item, which shrank to zero width until it was selected.
    - **On a bottom bar its title is empty, and its icon carries the label.** The disc covers the reserved tab, but a label wider than the disc showed at its sides ("Finish shift" read "F … t" on Peter's phone, 31 October 2026). iOS 26 and 27's glass bar ignores an item's title colour and its own appearance, so `featureTitle` leaves the title empty at compact width. A bar names a button with no title by its image, and an SF Symbol's own name for `circle.circle.fill` is "Circle inside a filled circle". So there the icon is the symbol drawn into a bitmap that carries the button's label (`CmsFeatureTabIcon`, one image per label, kept), and VoiceOver reads "Finish shift". The slot keeps its full width (it still has an icon). A sidebar shows the title, as before.
    - **What didn't work, so it isn't tried again.** The `Tab`'s and the `Label`'s own `accessibilityLabel` don't reach the bar's button. Setting `accessibilityLabel` on the button through UIKit worked, but cost every tab its `tabbar.<slug>` identifier. A fresh `UIImage` of the same symbol kept the first label: SwiftUI takes two images of one symbol as equal and doesn't update the item.
-2. **The reserved tab is never selected.** The selection binding sees `feature`, runs the action and keeps the selected tab, so the other tabs keep their stacks and the remembered tab.
-   - **UIKit doesn't select it either.** The binding putting the old tab back came too late: UIKit had already selected the reserved tab, so the selected tab's screens left the window and came back. A page pushed then never got its safe area. WAC Next's On shift, opened after WAC in, drew its timer under the status and navigation bars (3 November 2026), and later pushes and disc taps did nothing until a relaunch. So the tracker puts `CmsFeatureTabGuard` in front of the tab bar controller's delegate (SwiftUI's), passing everything on but answering `shouldSelect` / `shouldSelectTab` with no for the reserved tab and running the action instead (again if SwiftUI replaces the delegate; logged as "tab bar feature guards its tab from selection"). Checked on the iPhone 17 simulator as user 64: On shift's safe area went 0 → 116 after WAC in, where before it stayed 0.
+2. **Selection depends on the destination.** A root tab uses the same SwiftUI selection binding and UIKit delegate path as the other tabs. For an action-only slot, `CmsFeatureTabGuard` intercepts both `shouldSelect` and `shouldSelectTab` before UIKit switches to the empty tab. Switching even briefly and restoring the earlier selection can lose the pushed page's top safe area. The SwiftUI binding handles equivalent selections from the keyboard, sidebar and VoiceOver.
 3. **The disc.** It is drawn over the `TabView` at the reserved tab's place, which is found in one of three ways, best first. Nothing depends on a private class or on accessibility being on.
    - **`button`:** the reserved tab's own button. The tracker takes the tab bar controller's own chrome (the tabs' screens skipped; the iPhone Duo's strip sits outside the `UITabBar`) and its `UIControl`s. It keeps the row most of them share, and the buttons near that row's usual size: iOS 27.0 keeps a 48 pt compact copy of the first tab on the same row as the 85 pt buttons. Copies at one place are merged, and the buttons are taken in bar order. With as many buttons as tabs, the reserved one is at the slot's index. Its accessibility label confirms it when there is one.
    - **`neighbours`:** with one button fewer (the reserved tab drawn at no width), midway between its neighbours' inner edges, as WAC's own app places its disc.
@@ -232,8 +262,21 @@ Code:
 - One floating chat button and one drawer at a time, in the selected tab: they come from the shared runtime, as on the web.
 - The selected tab is restored per scene, not per account.
 
+## Full app shell (v2)
+
+For flagship native apps that interleave CMS-driven tabs with heavy native SwiftUI screens (chat, browser, files, settings), `CmsAppView` adds opt-in v2 shell capabilities while preserving 100% source and behavioral compatibility for existing portal hosts:
+
+- **Synchronous frame-0 cold boot (`CmsSiteSnapshotStore.swift`):** Passing `bundledSnapshot: Data?` and/or `enableOfflineSnapshotCache: true` lets `CmsPageLoader` hydrate synchronously inside `init` from disk cache or a bundled snapshot (newer `updatedAt` wins on binary upgrades), eliminating the launch spinner and surviving offline launches while quietly refreshing from the network in the background.
+- **Interleaved native screens (`CmsHostScreen`) & `hostRoute`:** A `tabBar` item may specify `hostRoute` alongside `targetPageSlug`, plus optional `group` (e.g. `"machine"`) and `requiresAccount`. `CmsTabBarConfig.visibleShellTabs` preserves exact CMS-authored ordering across CMS pages and registered `hostScreens`. `CmsAppRoute` and `CmsAppController` support pushing CMS pages and native `CmsHostScreen`s onto the same navigation stack (`open(hostRoute:params:)`, `push(hostRoute:params:)`, `push(pageSlug:params:)`).
+- **Hidden-tab performance holds (`CmsHiddenTabHold`, `CmsFrozenTabSizeLayout`):** Keep-alive `CmsHostScreen` roots freeze their off-screen size and skip SwiftUI body re-evaluations while hidden, and every tab receives `@Environment(\.screenIsShown)` gated by both tab selection and cross-tab overlay coverage.
+- **Scoped lazy host modules (`CmsHostModule`, `CmsHostModuleCoordinator`):** Host data/action providers declare `queryPrefixes` (e.g. `["host:home_"]` or `["*"]`) and `actionPrefixes`. Modules activate lazily only while an active CMS page, drawer, or More sheet references their `host:*` queries, deactivate when leaving, and wire into pull-to-refresh (`refresh(runtime:)`).
+- **Shell chrome (`CmsShellChrome`) & `@host.<key>` badges:** Shared via `@Environment(\.cmsShellChrome)`. Live badge values sync into `CmsRuntime.hostBadges` so `@host.<key>` tokens on tabs and nav items update live without leaking raw tokens when absent or `"0"`.
+- **Customizable tab overflow (`CmsAppTabLayout`, `CmsAppTabOrderStore`):** Pure layout engine supporting 5-slot / 6-slot (`>= 430 pt`) bars, a dynamic pre-More recent slot, grouped overflow sections, foldable vertical rails (`dynamicRail`), and per-site `UserDefaults` reorder persistence merged over CMS default order so newly added CMS items land in More without displacing user-pinned tabs.
+- **CMS drawer (`drawerPageSlug`), More sheet (`morePageSlug`), cross-tab `hostOverlays`, and `customShellContainer`:** Optional `tabBar` props (`allowOverflow`, `drawerPageSlug`, `morePageSlug`) plus a pluggable `customShellContainer` adapter hook for host-owned floating bars or side rails.
+
 ## Tests
 
 - `Tests/RipulAgentTests/CmsTabBarTests.swift`, 15 tests (`swift test --filter CmsTabBarTests`): decoding (items, accessory, `minimizeOnScroll` and its default), finding the bar on the shell only, who sees which tab (visitor, member, role, designer; dropped items; ignored fields), identity and icon fallbacks, the routing rules (push, a tab's first page, the page on top, unknown pages, from a host tab, restoring the selected tab), the re-tap rule, `CmsPortalMenu`'s tabs, the block drawing nothing in a page, the layout while the site isn't loaded, and the per-site tab memory.
-- `Tests/CmsAppViewHarness`, 7 UI tests (XCUITest), passing on an iPhone 17 Pro simulator with iOS 26.4 on 27 October 2026. Run with `bash Tests/CmsAppViewHarness/run.sh <simulator udid> [screenshot dir]` on a borrowed simulator. A small host app opens the scratch site as its anonymous visitor, with an Account host tab. The tests check: the identifiers, the system label, the selected tab, the accessory and the large title; More holding the tabs after the fourth, the host tab included; each tab keeping its stack; a re-tap from two pages deep popping to the first page, then (after the shrunken bar is brought back) a re-tap scrolling Home to the top with its navigation bar back at its large-title height; with a key the server refuses (`--refused`), a status tab with Retry beside an Account tab whose Sign out can be reached; a link to a tab's first page selecting that tab; and the chosen tab coming back after the app is killed and relaunched. XCUITest does not see the badge on iOS 26.4; the screenshots show it.
+- `Tests/RipulAgentTests/CmsAppShellTests.swift` (`swift test --filter CmsAppShellTests`): offline snapshot decoding/precedence/frame-0 `CmsPageLoader` hydration, interleaved `hostRoute` tabs & `requiresAccount`, `@host.<key>` live badges, unified CMS/native routing, lazy `CmsHostModuleCoordinator` activation/deactivation/refresh/action dispatch, and `CmsAppTabLayout` 5/6-slot overflow, recent slot, grouping, custom-order merge, and dynamic rail layout.
+- `Tests/CmsAppViewHarness`, 7 UI tests (XCUITest), passing on an iPhone 17 Pro simulator with iOS 26.4 on 27 October 2026. Run with `PLAYGROUND_SITE_KEY=<the scratch site's publishable key> bash Tests/CmsAppViewHarness/run.sh <simulator udid> [screenshot dir]` on a borrowed simulator. A small host app opens the scratch site as its anonymous visitor, with an Account host tab. The tests check: the identifiers, the system label, the selected tab, the accessory and the large title; More holding the tabs after the fourth, the host tab included; each tab keeping its stack; a re-tap from two pages deep popping to the first page, then (after the shrunken bar is brought back) a re-tap scrolling Home to the top with its navigation bar back at its large-title height; with a key the server refuses (`--refused`), a status tab with Retry beside an Account tab whose Sign out can be reached; a link to a tab's first page selecting that tab; and the chosen tab coming back after the app is killed and relaunched. XCUITest does not see the badge on iOS 26.4; the screenshots show it.
 - On a simulator: the CMS Test Bed (`CmsBrowserView`) has **Open as app** under each site, which opens it in `CmsAppView` with a host tab, "Test Bed". `defaults write io.ripul.app io.ripul.cms.testBed.autoOpen "app:<cmsId>[|<pageSlug>[|<pk_…>]]"` opens a site that way at launch (with a publishable key, as that key's visitor). On the iPhone Duo simulator (iOS 27.1, a regular width) the bar showed as the system's side rail, with all seven tabs and the accessory below; switching, keeping place, re-tap pop and scroll, a link selecting a tab and the host tab were all driven there by hand. The scratch site is `tab-bar-iphone-scratch` (`cms_yiqxgp66pbjs`): six tabs (so More), a badge on Inbox, an accessory, a long Home page, and links that push.

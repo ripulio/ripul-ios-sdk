@@ -1,6 +1,5 @@
 #if os(iOS)
 import SwiftUI
-import UniformTypeIdentifiers
 
 /// Projects, second slice (Peter, 23 November 2026: "Brief, areas and a screen"): the Projects screen (each project a
 /// row or a card with its picture, opening its own page with its chats, questions, decisions, artefacts and progress:
@@ -61,60 +60,86 @@ public struct ProjectChatsSource {
         self.picture = picture
     }
 
+    /// Pre-indexed parent->children adjacency table built once per `bringFamilies` sweep so
+    /// projects with 100+ chats never rescan hundreds of sessions on the main thread per chat.
+    @MainActor
+    struct FamilyIndex {
+        private let under: [String: [UnifiedSession]]
+        private let keysByCanonical: [String: Set<String>]
+
+        init(sessions: [UnifiedSession], placements: [String: String]) {
+            func placement(_ session: UnifiedSession) -> String? {
+                guard !placements.isEmpty else { return nil }
+                func lookup(_ key: String) -> String? {
+                    placements[key] ?? (key.hasPrefix("cli_") ? placements[String(key.dropFirst(4))] : nil)
+                }
+                if let under = lookup(session.metadataKey) ?? lookup(session.id) { return under }
+                for key in session.matchKeys { if let under = lookup(key) { return under } }
+                return nil
+            }
+            var under: [String: [UnifiedSession]] = [:]
+            var keysByCanonical: [String: Set<String>] = [:]
+            under.reserveCapacity(sessions.count)
+            keysByCanonical.reserveCapacity(sessions.count * 2)
+            for session in sessions {
+                var parents: [String] = []
+                if let placed = placement(session) {
+                    if !placed.isEmpty { parents.append(placed) }
+                } else if let starter = session.startedBy {
+                    if let row = starter.sessionId { parents.append(row) }
+                    // A starter on another Mac is named with its Mac (`machine-…/cli_<uuid>`), as the list reads it.
+                    parents.append(SessionFamilies.onAnotherMac(starter.agentId)?.id ?? starter.agentId)
+                }
+                for parent in Set(parents.map(UnifiedSession.canonicalKey)) {
+                    under[parent, default: []].append(session)
+                }
+                let allKeys = Set((session.attentionKeys + [session.metadataKey]).map(UnifiedSession.canonicalKey))
+                for canonical in allKeys where keysByCanonical[canonical] == nil {
+                    keysByCanonical[canonical] = allKeys
+                }
+            }
+            self.under = under
+            self.keysByCanonical = keysByCanonical
+        }
+
+        var isEmpty: Bool { under.isEmpty }
+
+        func family(of chatIds: [String]) -> [ProjectFamilyMember] {
+            guard !under.isEmpty else { return [] }
+            var family: [ProjectFamilyMember] = []
+            var seen = Set(chatIds.map(UnifiedSession.canonicalKey))
+            var queue = chatIds
+            var head = 0
+            while head < queue.count, family.count < 100 {
+                let parent = queue[head]
+                head += 1
+                let wanted = UnifiedSession.canonicalKey(parent)
+                let parentKeys = keysByCanonical[wanted] ?? [wanted]
+                for key in parentKeys {
+                    for child in under[key] ?? [] {
+                        let id = child.projectChatId
+                        guard seen.insert(UnifiedSession.canonicalKey(id)).inserted else { continue }
+                        family.append(ProjectFamilyMember(chatId: id, parentChatId: parent, title: child.title))
+                        queue.append(id)
+                    }
+                }
+            }
+            return family
+        }
+    }
+
+    @MainActor
+    func familyIndex() -> FamilyIndex {
+        FamilyIndex(sessions: model.unifiedSessionsUnobserved, placements: model.sessionPlacements)
+    }
+
     /// The chats nested under these in the session list, and under those, by the ids the server keeps them under, each
     /// with the one it sits under: the list's own families (`SessionFamilies`), so the "children" a person sees are the
     /// ones that come (D9 in Projects). A person's placement wins; with none, a chat sits under the one that started
     /// it; placed "by itself", under none. Read unobserved.
     @MainActor
     func family(of chatIds: [String]) -> [ProjectFamilyMember] {
-        let sessions = model.unifiedSessionsUnobserved
-        let placements = model.sessionPlacements
-        func placement(_ session: UnifiedSession) -> String? {
-            guard !placements.isEmpty else { return nil }
-            func lookup(_ key: String) -> String? {
-                placements[key] ?? (key.hasPrefix("cli_") ? placements[String(key.dropFirst(4))] : nil)
-            }
-            if let under = lookup(session.metadataKey) ?? lookup(session.id) { return under }
-            for key in session.matchKeys { if let under = lookup(key) { return under } }
-            return nil
-        }
-        // Each chat under the keys of the one it sits under.
-        var under: [String: [UnifiedSession]] = [:]
-        for session in sessions {
-            var parents: [String] = []
-            if let placed = placement(session) {
-                if !placed.isEmpty { parents.append(placed) }
-            } else if let starter = session.startedBy {
-                if let row = starter.sessionId { parents.append(row) }
-                // A starter on another Mac is named with its Mac (`machine-…/cli_<uuid>`), as the list reads it.
-                parents.append(SessionFamilies.onAnotherMac(starter.agentId)?.id ?? starter.agentId)
-            }
-            for parent in Set(parents.map(UnifiedSession.canonicalKey)) { under[parent, default: []].append(session) }
-        }
-        guard !under.isEmpty else { return [] }
-        /// Every key a chat is known by, for finding what sits under it.
-        func keys(of chatId: String) -> Set<String> {
-            let wanted = UnifiedSession.canonicalKey(chatId)
-            guard let row = sessions.first(where: { $0.attentionKeys.contains { UnifiedSession.canonicalKey($0) == wanted } }) else {
-                return [wanted]
-            }
-            return Set((row.attentionKeys + [row.metadataKey]).map(UnifiedSession.canonicalKey))
-        }
-        var family: [ProjectFamilyMember] = []
-        var seen = Set(chatIds.map(UnifiedSession.canonicalKey))
-        var queue = chatIds
-        while !queue.isEmpty, family.count < 100 {
-            let parent = queue.removeFirst()
-            for key in keys(of: parent) {
-                for child in under[key] ?? [] {
-                    let id = child.projectChatId
-                    guard seen.insert(UnifiedSession.canonicalKey(id)).inserted else { continue }
-                    family.append(ProjectFamilyMember(chatId: id, parentChatId: parent, title: child.title))
-                    queue.append(id)
-                }
-            }
-        }
-        return family
+        familyIndex().family(of: chatIds)
     }
 
     /// A chat's title from the list's rows, read unobserved: a busy list must not redraw the tab asking.
@@ -124,6 +149,70 @@ public struct ProjectChatsSource {
         return model.unifiedSessionsUnobserved.first { session in
             session.attentionKeys.contains { PendingQuestionStore.canonical($0) == wanted }
         }?.title
+    }
+
+    /// Process-wide cache of canonical key -> session title keyed by `(model, titlesRev, idsRev, count)`
+    /// so CMS host-data builders never rescan hundreds of sessions inside SwiftUI `body`.
+    @MainActor
+    private struct CanonicalTitlesCache {
+        var modelId: ObjectIdentifier?
+        var titlesRevision: Int = -1
+        var idsRevision: Int = -1
+        var count: Int = -1
+        var map: [String: String] = [:]
+    }
+    @MainActor private static var canonicalTitlesCache = CanonicalTitlesCache()
+
+    /// Builds (or returns the cached) O(1) lookup table from canonical chat key to listed
+    /// session title without subscribing the caller to `RipulSessionListModel` updates.
+    @MainActor
+    func listedTitlesByCanonicalKey() -> [String: String] {
+        let sessions = model.unifiedSessionsUnobserved
+        let modelId = ObjectIdentifier(model)
+        let titlesRev = model.sessionTitlesRevisionUnobserved
+        let idsRev = model.unifiedSessionIdsRevisionUnobserved
+        if Self.canonicalTitlesCache.modelId == modelId,
+           Self.canonicalTitlesCache.titlesRevision == titlesRev,
+           Self.canonicalTitlesCache.idsRevision == idsRev,
+           Self.canonicalTitlesCache.count == sessions.count {
+            return Self.canonicalTitlesCache.map
+        }
+        var map: [String: String] = [:]
+        map.reserveCapacity(sessions.count * 2)
+        for session in sessions {
+            for key in session.attentionKeys {
+                let canonical = PendingQuestionStore.canonical(key)
+                if map[canonical] == nil {
+                    map[canonical] = session.title
+                }
+            }
+        }
+        Self.canonicalTitlesCache = CanonicalTitlesCache(
+            modelId: modelId,
+            titlesRevision: titlesRev,
+            idsRevision: idsRev,
+            count: sessions.count,
+            map: map
+        )
+        return map
+    }
+
+    /// Fast filter reusing an already-built `listedTitlesByCanonicalKey` map so callers
+    /// avoid re-scanning hundreds of sessions and re-canonicalizing thousands of keys.
+    @MainActor
+    static func notListed(_ chats: [ProjectChat], listedCanonicalKeys: [String: String], tabs: [ChatSession]) -> [ProjectChat] {
+        guard !chats.isEmpty else { return [] }
+        var tabKeys = Set<String>()
+        tabKeys.reserveCapacity(tabs.count * 3)
+        for tab in tabs {
+            tabKeys.insert(PendingQuestionStore.canonical(tab.id))
+            tabKeys.insert(PendingQuestionStore.canonical(tab.sourceChatId))
+            if let host = tab.hostChatId { tabKeys.insert(PendingQuestionStore.canonical(host)) }
+        }
+        return chats.filter { chat in
+            let canonical = PendingQuestionStore.canonical(chat.chatId)
+            return listedCanonicalKeys[canonical] == nil && !tabKeys.contains(canonical)
+        }
     }
 }
 
@@ -183,75 +272,6 @@ final class ProjectsScreenMemory {
     @ObservationIgnored var namesGiven: Set<String> = []
 }
 
-/// The Projects screen: the account's projects, newest activity first, in the view chosen in the top bar (Peter,
-/// 26 November 2026: "a similar list, thumbnail, large thumbnail view of projects where the image is the image of the
-/// lead artefact for the project, or the user can set an icon from sf symbols"). Each opens its own page
-/// (`ProjectPageView`: "a drill down and full screen for a project"), where its tabs are. Until then each was a card
-/// that opened in place (Peter, 23 November 2026: "make each project a disclosure"). Its brief and areas open from a
-/// project's menu and its page.
-@available(iOS 26.0, *)
-public struct ProjectsHubView: View {
-    /// Where the view chosen is kept, per device: a `RipulCollectionLayout`.
-    public static let layoutKey = "projects.layout"
-    let reloadToken: Int
-    let chats: ProjectChatsSource
-    let open: (ProjectSummary) -> Void
-    let openDetails: (ProjectSummary) -> Void
-    @State private var projects: [ProjectSummary] = []
-    @State private var loading = true
-    @State private var failed = false
-    /// The project whose picture its owner is choosing, from its menu.
-    @State private var choosingPicture: ProjectSummary?
-
-    public init(reloadToken: Int = 0, chats: ProjectChatsSource, open: @escaping (ProjectSummary) -> Void,
-                openDetails: @escaping (ProjectSummary) -> Void) {
-        self.reloadToken = reloadToken
-        self.chats = chats
-        self.open = open
-        self.openDetails = openDetails
-    }
-
-    public var body: some View {
-        ScrollView {
-            LazyVStack(spacing: 12) {
-                if failed {
-                    ProjectNotice(text: "The projects could not be read.") { Task { await load() } }
-                        .background(.ripul(.surface), in: RoundedRectangle(cornerRadius: 16, style: .continuous))
-                } else if projects.isEmpty {
-                    if loading {
-                        ProgressView().padding(.top, 40)
-                    } else {
-                        ContentUnavailableView(themed: "No projects yet", systemImage: "briefcase",
-                                               description: Text("A project gathers a piece of work's chats, questions and decisions. Make one with New Project."))
-                            .uiKitIdentifier("ProjectsHub.empty")
-                    }
-                }
-                ProjectsCollection(projects: projects, chats: chats, open: open, openBrief: openDetails,
-                                   choosePicture: { choosingPicture = $0 }, changed: { Task { await load() } })
-            }
-            .padding(.horizontal, 16)
-            .padding(.vertical, 12)
-        }
-        .scrollEdgeEffectHidden(true, for: .all)
-        .task(id: reloadToken) { await load() }
-        .refreshable { await load() }
-        .ripulSheet(item: $choosingPicture) { project in
-            ProjectPictureSheet(project: project, source: chats) { changed in
-                choosingPicture = nil
-                if changed { Task { await load() } }
-            }
-        }
-        .uiKitIdentifier("ProjectsHub")
-    }
-
-    private func load() async {
-        let read = await PendingQuestionStore.shared.projects()
-        loading = false
-        guard let read else { failed = true; return }
-        failed = false
-        if read != projects { projects = read }
-    }
-}
 
 /// A line in a project's card: there is nothing yet, or a read failed, with Try Again.
 struct ProjectNotice: View {
@@ -278,465 +298,7 @@ struct ProjectNotice: View {
     }
 }
 
-/// A project's chats: the Agents screen's own rows, live, for the chats in the project and the agents they started
-/// (`RipulSessionsPresentation.only`), then any the chat list does not hold, and Add Chats. A member of its team (D13)
-/// sees the ones shared with them, and changes nothing.
-@available(iOS 26.0, *)
-struct ProjectChatsTab: View {
-    let projectId: String
-    /// Read as a member of its team.
-    let isMember: Bool
-    let source: ProjectChatsSource
-    let refreshes: Int
-    let changed: () -> Void
-    @State private var project: ProjectDefinition?
-    @State private var failed = false
-    @State private var adding = false
-    /// The list's callbacks behind one reference, so its rows are not drawn again on each of this tab's renders.
-    @State private var actions = RipulSessionsViewActions()
-    /// Why taking a chat out failed, shown until the next try.
-    @State private var takeOutFailure: String?
-    /// Its coordinator is being started (D12), and why the last start failed.
-    @State private var startingCoordinator = false
-    @State private var coordinatorFailure: String?
 
-    var body: some View {
-        VStack(spacing: 0) {
-            if let project {
-                let member = isMember || project.isMember
-                ProjectCoordinatorRow(coordinatorChatId: project.coordinatorChatId,
-                                      name: project.coordinatorChatId.flatMap { chatTitle($0, in: project) } ?? project.coordinatorTitle,
-                                      starting: startingCoordinator,
-                                      start: member ? nil : { startCoordinator(project) },
-                                      open: project.coordinatorChatId.map(opens) == true ? { source.open($0, nil) } : nil)
-                    .padding(.leading, 16)
-                    .padding(.trailing, 6)
-                    .padding(.vertical, 8)
-                if let coordinatorFailure {
-                    ProjectNotice(text: coordinatorFailure) { startCoordinator(project) }
-                }
-                Divider()
-                if project.chats.isEmpty {
-                    ProjectNotice(text: "No chats in this project yet.")
-                } else {
-                    let open = source.open
-                    let _ = actions.update(onSelectSession: { _ in },
-                                           onPickUnifiedSession: { session in open(session.id, session.machineId) },
-                                           rowMenuAction: { session in member ? nil : takeOutAction(session, in: project) })
-                    if let takeOutFailure { ProjectNotice(text: takeOutFailure) }
-                    // The project's own chats only: one kept out of it is listed below on its own, and one taken
-                    // out of it is not drawn, though the list nests both under the chat that started them.
-                    RipulSessionsView(bridge: source.bridge, cache: source.cache, tokenProvider: source.tokenProvider,
-                                      actions: actions, model: source.model,
-                                      presentation: .only(chatIds: Set(project.chats.map(\.chatId))))
-                        .equatable()
-                    notListed(project, member: member)
-                }
-                startedOutside(project)
-            } else if failed {
-                ProjectNotice(text: "The project's chats could not be read.") { Task { await load() } }
-            } else {
-                ProgressView().frame(maxWidth: .infinity).padding(16)
-            }
-            if !(isMember || project?.isMember == true) {
-                Divider()
-                Button { adding = true } label: {
-                    Label("Add Chats", systemImage: "plus")
-                        .font(.ripul(.body))
-                        .frame(maxWidth: .infinity, alignment: .leading)
-                        .padding(.horizontal, 16)
-                        .padding(.vertical, 12)
-                        .contentShape(Rectangle())
-                }
-                .buttonStyle(.plain)
-                .foregroundStyle(.tint)
-                .disabled(project == nil)
-                .uiKitIdentifier("ProjectsHub.chats.add")
-            }
-        }
-        .task(id: refreshes) { await load() }
-        .ripulSheet(isPresented: $adding) {
-            AddChatsSheet(projectId: projectId, areas: project?.areas ?? [], source: source,
-                          inProject: Set(project?.chats.map(\.chatId) ?? [])) { added in
-                adding = false
-                if added {
-                    Task { await load() }
-                    changed()
-                }
-            }
-        }
-        .uiKitIdentifier("ProjectsHub.chats")
-    }
-
-    /// The project's chats the chat list does not hold (archived, or older than the list reaches), by the title the
-    /// server last saw; a tap opens one. Only once the list has settled, so one still loading lists nothing here. A
-    /// member of its team is told how many are not shared with them, and no more (D4: its chats only when shared).
-    @ViewBuilder
-    private func notListed(_ project: ProjectDefinition, member: Bool) -> some View {
-        // Chats joining or leaving the list, not each chat's every change.
-        let _ = source.model.unifiedSessionIdsRevision
-        let missing = source.model.hasSettledChats
-            ? Self.notListed(project.chats, sessions: source.model.unifiedSessionsUnobserved, tabs: source.bridge.tabsUnobserved)
-            : []
-        if member, !missing.isEmpty {
-            VStack(alignment: .leading, spacing: 0) {
-                Divider()
-                Text(missing.count == 1 ? "1 of its chats is not shared with you." : "\(missing.count) of its chats are not shared with you.")
-                    .font(.ripul(.caption))
-                    .foregroundStyle(.ripul(.textSecondary))
-                    .frame(maxWidth: .infinity, alignment: .leading)
-                    .padding(.horizontal, 16)
-                    .padding(.vertical, 12)
-                    .uiKitIdentifier("ProjectsHub.chats.notShared")
-            }
-        } else if !missing.isEmpty {
-            VStack(alignment: .leading, spacing: 0) {
-                Divider()
-                Text("Not in your chat list")
-                    .font(.ripul(.caption, weight: .semibold))
-                    .foregroundStyle(.ripul(.textSecondary))
-                    .padding(.horizontal, 16)
-                    .padding(.top, 12)
-                    .padding(.bottom, 4)
-                ForEach(missing) { chat in
-                    Button { source.open(chat.chatId, nil) } label: {
-                        Label(chat.title ?? "A chat", systemImage: "clock.arrow.circlepath")
-                            .font(.ripul(.subheadline))
-                            .foregroundStyle(.ripul(.text))
-                            .lineLimit(1)
-                            .frame(maxWidth: .infinity, alignment: .leading)
-                            .padding(.horizontal, 16)
-                            .padding(.vertical, 8)
-                            .contentShape(Rectangle())
-                    }
-                    .buttonStyle(.plain)
-                    .uiKitIdentifier("ProjectsHub.chats.notListed")
-                }
-            }
-            .padding(.bottom, 4)
-        }
-    }
-
-    /// Agents the project's chats started outside it, each with the reason its starter gave (Peter, 24 November 2026:
-    /// an agent may keep a side job out of the project, but never quietly). A tap opens the agent's chat. Peter, 25
-    /// November 2026, of "Started outside the project": "what does that mean", so it says what they are.
-    @ViewBuilder
-    private func startedOutside(_ project: ProjectDefinition) -> some View {
-        if let outside = project.outsideStarts, !outside.isEmpty {
-            VStack(alignment: .leading, spacing: 0) {
-                Divider()
-                Text("Kept out of this project")
-                    .font(.ripul(.caption, weight: .semibold))
-                    .foregroundStyle(.ripul(.textSecondary))
-                    .padding(.horizontal, 16)
-                    .padding(.top, 12)
-                Text("Side jobs its chats started for other work, with the reason they gave. They and their chats are not in it.")
-                    .font(.ripul(.caption))
-                    .foregroundStyle(.ripul(.textSecondary))
-                    .padding(.horizontal, 16)
-                    .padding(.top, 2)
-                    .padding(.bottom, 4)
-                ForEach(outside.prefix(10)) { start in
-                    Button { source.open(start.chatId, nil) } label: {
-                        VStack(alignment: .leading, spacing: 2) {
-                            Text(chatTitle(start.chatId, in: project) ?? start.title ?? "An agent's chat")
-                                .font(.ripul(.subheadline))
-                                .foregroundStyle(.ripul(.text))
-                                .lineLimit(1)
-                            Text((chatTitle(start.parentChatId, in: project) ?? start.parentTitle)
-                                .map { "Started by \($0): \(start.reason)" } ?? start.reason)
-                                .font(.ripul(.caption))
-                                .foregroundStyle(.ripul(.textSecondary))
-                                .lineLimit(2)
-                        }
-                        .frame(maxWidth: .infinity, alignment: .leading)
-                        .padding(.horizontal, 16)
-                        .padding(.vertical, 8)
-                        .contentShape(Rectangle())
-                    }
-                    .buttonStyle(.plain)
-                    .uiKitIdentifier("ProjectsHub.chats.startedOutside")
-                }
-            }
-            .padding(.bottom, 4)
-        }
-    }
-
-    /// Start the project's coordinator (D12), or a fresh one: it opens with its first message in the composer.
-    private func startCoordinator(_ project: ProjectDefinition) {
-        guard !startingCoordinator else { return }
-        startingCoordinator = true
-        coordinatorFailure = nil
-        Task {
-            let started = await ProjectCoordinator.start(projectId: project.id, projectName: project.name,
-                                                         chatIds: project.chats.map(\.chatId), source: source)
-            startingCoordinator = false
-            if case .failure(let error) = started { coordinatorFailure = error.message }
-            await load()
-            changed()
-        }
-    }
-
-    /// "Take Out of <project>" on a row that is one of the project's own chats, not one it only draws under them (Peter,
-    /// 25 November 2026: "How do we remove a chat from a project?"). It stays out, and the chats that came in with it
-    /// leave too (the server's `removeChatFromProject`); Add Chats puts it back.
-    private func takeOutAction(_ session: UnifiedSession, in project: ProjectDefinition) -> RipulRowMenuAction? {
-        let keys = Set((session.attentionKeys + [session.projectChatId]).map(UnifiedSession.canonicalKey))
-        guard let chat = project.chats.first(where: { keys.contains(UnifiedSession.canonicalKey($0.chatId)) }) else { return nil }
-        return RipulRowMenuAction(title: "Take Out of \(project.name)", systemImage: "minus.circle", destructive: true) {
-            Task { await takeOut(chat.chatId) }
-        }
-    }
-
-    private func takeOut(_ chatId: String) async {
-        if case .failure(let error) = await PendingQuestionStore.shared.removeChat(chatId, from: projectId) {
-            takeOutFailure = error.message
-            return
-        }
-        takeOutFailure = nil
-        await load()
-        changed()
-    }
-
-    /// A chat's title from the list's rows, else the server's.
-    private func chatTitle(_ chatId: String, in project: ProjectDefinition) -> String? {
-        source.listedTitle(chatId) ?? project.chats.first { $0.chatId == chatId }?.title
-    }
-
-    /// Whether the reader can open the chat: its owner always; a member of its team only one in their list (D13).
-    private func opens(_ chatId: String) -> Bool {
-        !(isMember || project?.isMember == true) || source.listedTitle(chatId) != nil
-    }
-
-    /// The chats none of the list's rows or this device's tabs is known by.
-    static func notListed(_ chats: [ProjectChat], sessions: [UnifiedSession], tabs: [ChatSession]) -> [ProjectChat] {
-        var listed = Set<String>()
-        for session in sessions {
-            for key in session.attentionKeys { listed.insert(PendingQuestionStore.canonical(key)) }
-        }
-        for tab in tabs {
-            listed.insert(PendingQuestionStore.canonical(tab.id))
-            listed.insert(PendingQuestionStore.canonical(tab.sourceChatId))
-            if let host = tab.hostChatId { listed.insert(PendingQuestionStore.canonical(host)) }
-        }
-        return chats.filter { !listed.contains(PendingQuestionStore.canonical($0.chatId)) }
-    }
-
-    private func load() async {
-        guard let read = await PendingQuestionStore.shared.projectDefinition(projectId) else { failed = project == nil; return }
-        failed = false
-        if read != project { project = read }
-        // Names and families are written to the project, which only its owner does.
-        guard !read.isMember else { return }
-        await giveNames(read)
-        if await bringFamilies(read) {
-            if let again = await PendingQuestionStore.shared.projectDefinition(projectId), again != project { project = again }
-            changed()
-        }
-    }
-
-    /// The names this device's list gives the project's chats, and the ones started outside it, where the server has
-    /// none or another (Peter, 25 November 2026: "What is going on here, 'a chat'"): another device whose list does not
-    /// hold a chat then shows its name. Once a run for each project, only once the list has settled.
-    private func giveNames(_ project: ProjectDefinition) async {
-        guard source.model.hasSettledChats, !ProjectsScreenMemory.shared.namesGiven.contains(project.id) else { return }
-        ProjectsScreenMemory.shared.namesGiven.insert(project.id)
-        var known: [(String, String?)] = project.chats.map { ($0.chatId, $0.title) }
-        for start in project.outsideStarts ?? [] {
-            known.append((start.chatId, start.title))
-            known.append((start.parentChatId, start.parentTitle))
-        }
-        var seen = Set<String>()
-        let names = known.compactMap { chatId, kept -> ProjectChatName? in
-            guard seen.insert(chatId).inserted, let listed = source.listedTitle(chatId)?.trimmingCharacters(in: .whitespacesAndNewlines),
-                  !listed.isEmpty, listed != kept else { return nil }
-            return ProjectChatName(chatId: chatId, title: listed)
-        }
-        _ = await PendingQuestionStore.shared.nameChats(names, in: project.id)
-    }
-
-    /// The tab draws each chat's started chats under it. Ones the project does not hold yet, started before families
-    /// came with a chat (D9 in Projects, Peter, 24 November 2026: "Family joins with it"), are brought in: once a run for
-    /// each chat, and only once the list has settled. The server leaves out ones in another project or started outside
-    /// one on purpose. Answers whether any joined.
-    private func bringFamilies(_ project: ProjectDefinition) async -> Bool {
-        guard source.model.hasSettledChats else { return false }
-        let members = Set(project.chats.map { UnifiedSession.canonicalKey($0.chatId) })
-        let memory = ProjectsScreenMemory.shared
-        var joined = 0
-        for chat in project.chats where !memory.familiesBrought.contains(chat.chatId) {
-            memory.familiesBrought.insert(chat.chatId)
-            let missing = source.family(of: [chat.chatId]).filter { !members.contains(UnifiedSession.canonicalKey($0.chatId)) }
-            guard !missing.isEmpty else { continue }
-            joined += await PendingQuestionStore.shared.bringFamily(of: chat.chatId, in: projectId, family: missing,
-                                                                    title: source.listedTitle(chat.chatId)) ?? 0
-        }
-        return joined > 0
-    }
-}
-
-/// A project's questions, newest first, drawn as the Questions screen draws them. One still waiting opens as its card,
-/// any other its chat; an answered one in your own chat can be kept as a decision from its menu.
-struct ProjectQuestionsTab: View {
-    let projectId: String
-    let projectName: String
-    /// Read as a member of its team: the project's own list of its owner's questions (D13).
-    let isMember: Bool
-    let refreshes: Int
-    let changed: () -> Void
-    @State private var model: QuestionHistoryModel
-    /// The answered question being kept as a decision (MakeDecisionSheet).
-    @State private var deciding: QuestionHistoryItem?
-
-    init(projectId: String, projectName: String, isMember: Bool, refreshes: Int, changed: @escaping () -> Void) {
-        self.projectId = projectId
-        self.projectName = projectName
-        self.isMember = isMember
-        self.refreshes = refreshes
-        self.changed = changed
-        _model = State(initialValue: isMember
-            ? QuestionHistoryModel(load: { filter, before in
-                await PendingQuestionStore.shared.projectQuestions(projectId, filter: filter, before: before)
-            })
-            : QuestionHistoryModel())
-    }
-
-    private var filter: QuestionHistoryFilter { QuestionHistoryFilter(project: projectName) }
-
-    var body: some View {
-        LazyVStack(spacing: 0) {
-            if model.items.isEmpty {
-                if model.failed {
-                    ProjectNotice(text: "The questions could not be read.") { Task { await model.reload(filter) } }
-                } else if model.loading {
-                    ProgressView().frame(maxWidth: .infinity).padding(16)
-                } else {
-                    ProjectNotice(text: "No questions in this project yet.")
-                }
-            }
-            ForEach(model.items) { item in
-                if item.id != model.items.first?.id { Divider().padding(.leading, 16) }
-                Button { WaitingOnYouCentre.shared.openListed(item) } label: {
-                    QuestionListRow(item: item, showsProject: false)
-                        .padding(.horizontal, 16)
-                        .padding(.vertical, 10)
-                        .frame(maxWidth: .infinity, alignment: .leading)
-                        .contentShape(Rectangle())
-                }
-                .buttonStyle(.plain)
-                // A member opens only a card waiting on them: the owner's chats are not theirs (D13).
-                .allowsHitTesting(!isMember || (item.isOpen && item.askedOfYou == true))
-                // Peter, 23 November 2026: "an answer becomes a decision".
-                .contextMenu {
-                    if item.canBecomeDecision && !isMember {
-                        Button { deciding = item } label: { Label("Make It a Decision", systemImage: "checkmark.seal") }
-                    }
-                }
-                .uiKitIdentifier("ProjectsHub.question")
-            }
-            if model.hasMore {
-                Divider()
-                Button { Task { await model.loadMore() } } label: {
-                    HStack(spacing: 8) {
-                        Text("Show More")
-                        if model.loading { ProgressView() }
-                    }
-                    .font(.ripul(.body))
-                    .frame(maxWidth: .infinity, alignment: .leading)
-                    .padding(.horizontal, 16)
-                    .padding(.vertical, 12)
-                    .contentShape(Rectangle())
-                }
-                .buttonStyle(.plain)
-                .foregroundStyle(.tint)
-                .disabled(model.loading)
-                .uiKitIdentifier("ProjectsHub.questions.more")
-            }
-        }
-        .task(id: [projectName, String(refreshes)]) { await model.reload(filter) }
-        .ripulSheet(item: $deciding, size: .form) { item in
-            MakeDecisionSheet(item: item) { kept in
-                deciding = nil
-                if kept != nil {
-                    Task { await model.reload(filter) }
-                    changed()
-                }
-            }
-        }
-        .uiKitIdentifier("ProjectsHub.questions")
-    }
-}
-
-/// A project's decisions: strategic, then release calls, then working rulings, each in number order. A row opens the
-/// chat its question was asked in.
-struct ProjectDecisionsTab: View {
-    let projectId: String
-    /// A decision opens its chat: never for a member of its team, whose the chats are not (D13).
-    let canOpenChats: Bool
-    let refreshes: Int
-    @State private var decisions: [ProjectDecision] = []
-    @State private var loading = true
-    @State private var failed = false
-    /// The decisions folded out.
-    @State private var openIds: Set<String> = []
-
-    private func openBinding(_ id: String) -> Binding<Bool> {
-        Binding(get: { openIds.contains(id) }, set: { open in if open { openIds.insert(id) } else { openIds.remove(id) } })
-    }
-
-    var body: some View {
-        LazyVStack(alignment: .leading, spacing: 0) {
-            if decisions.isEmpty {
-                if failed {
-                    ProjectNotice(text: "The decisions could not be read.") { Task { await load() } }
-                } else if loading {
-                    ProgressView().frame(maxWidth: .infinity).padding(16)
-                } else {
-                    ProjectNotice(text: "No decisions yet. Keep an answered question as one from its menu in Questions.")
-                }
-            }
-            ForEach(DecisionLevel.allCases, id: \.self) { level in
-                let group = decisions.filter { $0.level == level.rawValue }
-                if !group.isEmpty {
-                    Text(level.plural)
-                        .font(.ripul(.caption, weight: .semibold))
-                        .foregroundStyle(.ripul(.textSecondary))
-                        .padding(.horizontal, 16)
-                        .padding(.top, 12)
-                        .padding(.bottom, 2)
-                    ForEach(group) { decision in
-                        DecisionRow(decision: decision, isOpen: openBinding(decision.id),
-                                    onOpenChat: canOpenChats ? DecisionRow.chatOpener(for: decision) { decision in
-                                        if decision.sourceQuestionId != nil { PendingQuestionStore.shared.openSource(of: decision) }
-                                        else if let chatId = decision.sourceChatId { ProjectChatTitles.open(chatId) }
-                                    } : nil)
-                            .padding(.horizontal, 16)
-                            .padding(.vertical, 10)
-                            .frame(maxWidth: .infinity, alignment: .leading)
-                            .uiKitIdentifier("ProjectsHub.decision")
-                        if decision.id != group.last?.id { Divider().padding(.leading, 16) }
-                    }
-                }
-            }
-        }
-        .task(id: [projectId, String(refreshes)]) { await load() }
-        .uiKitIdentifier("ProjectsHub.decisions")
-    }
-
-    private func load() async {
-        let read = await PendingQuestionStore.shared.projectDecisions(projectId)
-        loading = false
-        guard let read else { failed = true; return }
-        failed = false
-        if read != decisions { decisions = read }
-    }
-}
-
-/// What the project's chats filed under it (Peter, 24 November 2026: "every observation it makes and every milestone it
-/// creates automatically links to that project", then "Artefacts and builds"): its milestones, newest first, each
-/// opening the chat that reached it; its open observations (tangents and loose ends, most severe first) in the rows the chat
-/// panel and the repository list use, with their actions; the artefacts its chats made, each opening its page; and the
-/// builds they asked for, each opening the chat that asked.
 @available(iOS 26.0, *)
 /// One record in a project's tabs: a build, or an artefact where the host draws no artefacts list of its own.
 struct ProjectRecordRow: View {
@@ -807,6 +369,7 @@ struct ProjectArtefactsTab: View {
     @State private var total = 0
     @State private var failed = false
     @State private var adding = false
+    @State private var creatingBoard = false
     @State private var problem: String?
 
     var body: some View {
@@ -850,21 +413,43 @@ struct ProjectArtefactsTab: View {
             } else {
                 ProgressView().frame(maxWidth: .infinity).padding(16)
             }
-            // Its owner links any artefact of theirs by hand (Peter, 25 November 2026: "How do I link an artefact").
-            if !isMember, records != nil {
+            // One-tap live Triage Board (available to owners and team members) and Add Artefact (owner-only).
+            if records != nil {
                 if let problem { ProjectNotice(text: problem) }
                 Divider()
-                Button { adding = true } label: {
-                    Label("Add Artefact", systemImage: "plus")
-                        .font(.ripul(.body))
-                        .frame(maxWidth: .infinity, alignment: .leading)
-                        .padding(.horizontal, 16)
-                        .padding(.vertical, 12)
-                        .contentShape(Rectangle())
+                Button { createTriageBoard() } label: {
+                    HStack(spacing: 8) {
+                        if creatingBoard {
+                            ProgressView().controlSize(.small)
+                        } else {
+                            Image(systemName: "checklist")
+                        }
+                        Text(creatingBoard ? "Creating Triage Board…" : "New Triage Board")
+                            .font(.ripul(.body))
+                    }
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .padding(.horizontal, 16)
+                    .padding(.vertical, 12)
+                    .contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)
                 .foregroundStyle(.tint)
-                .uiKitIdentifier("ProjectsHub.artefacts.add")
+                .disabled(creatingBoard)
+                .uiKitIdentifier("ProjectsHub.artefacts.newTriageBoard")
+                if !isMember {
+                    Divider()
+                    Button { adding = true } label: {
+                        Label("Add Artefact", systemImage: "plus")
+                            .font(.ripul(.body))
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                            .padding(.horizontal, 16)
+                            .padding(.vertical, 12)
+                            .contentShape(Rectangle())
+                    }
+                    .buttonStyle(.plain)
+                    .foregroundStyle(.tint)
+                    .uiKitIdentifier("ProjectsHub.artefacts.add")
+                }
             }
         }
         .task(id: [projectId, String(refreshes)]) { await load() }
@@ -881,6 +466,23 @@ struct ProjectArtefactsTab: View {
             }
         }
         .uiKitIdentifier("ProjectsHub.artefacts")
+    }
+
+    private func createTriageBoard() {
+        guard !creatingBoard else { return }
+        creatingBoard = true
+        problem = nil
+        Task {
+            defer { creatingBoard = false }
+            switch await PendingQuestionStore.shared.createProjectTriageBoard(projectId) {
+            case .success(let newId):
+                await load()
+                changed()
+                openPage(newId)
+            case .failure(let error):
+                problem = error.message
+            }
+        }
     }
 
     /// One artefact as the host's list draws it: its kind and revision from the server, and who brought it in.
@@ -932,702 +534,6 @@ struct ProjectArtefactsTab: View {
     }
 }
 
-@available(iOS 26.0, *)
-struct ProjectProgressTab: View {
-    let projectId: String
-    /// Read as a member of its team: its observations read only, chats opened only when shared with them (D13).
-    let isMember: Bool
-    let source: ProjectChatsSource
-    let refreshes: Int
-    /// An observation was closed or deleted: the card's count changed.
-    let changed: () -> Void
-    @State private var milestones: ProjectProgress?
-    @State private var observations: [AgentBridge.RepoObservation]?
-    @State private var failed = false
-    @State private var openId: String?
-    @State private var allMilestones = false
-    @State private var allObservations = false
-    @State private var allBuilds = false
-
-    /// Rows shown of each before Show All.
-    private static let shown = 8
-
-    var body: some View {
-        LazyVStack(alignment: .leading, spacing: 0) {
-            if let milestones, let observations {
-                // Its artefacts have a tab of their own (Peter, 26 November 2026).
-                let builds = milestones.builds ?? []
-                if milestones.milestones.isEmpty && observations.isEmpty && builds.isEmpty {
-                    ProjectNotice(text: "Nothing filed yet. The milestones, observations and builds its chats make are filed here by themselves.")
-                }
-                if !milestones.milestones.isEmpty { milestonesSection(milestones) }
-                if !observations.isEmpty { observationsSection(observations) }
-                if !builds.isEmpty { buildsSection(builds, total: milestones.buildCount ?? builds.count) }
-            } else if failed {
-                ProjectNotice(text: "The project's progress could not be read.") { Task { await load() } }
-            } else {
-                ProgressView().frame(maxWidth: .infinity).padding(16)
-            }
-        }
-        .task(id: [projectId, String(refreshes)]) { await load() }
-        .uiKitIdentifier("ProjectsHub.progress")
-    }
-
-    private func heading(_ text: String) -> some View {
-        Text(text)
-            .font(.ripul(.caption, weight: .semibold))
-            .foregroundStyle(.ripul(.textSecondary))
-            .padding(.horizontal, 16)
-            .padding(.top, 12)
-            .padding(.bottom, 2)
-    }
-
-    private func showAll(_ label: String, _ shown: Binding<Bool>) -> some View {
-        Button(label) { withAnimation(.snappy) { shown.wrappedValue = true } }
-            .font(.ripul(.subheadline))
-            .padding(.horizontal, 16)
-            .padding(.vertical, 10)
-            .uiKitIdentifier("ProjectsHub.progress.showAll")
-    }
-
-    @ViewBuilder
-    private func milestonesSection(_ read: ProjectProgress) -> some View {
-        heading(read.milestoneCount == 1 ? "1 milestone" : "\(read.milestoneCount) milestones")
-        let list = allMilestones ? read.milestones : Array(read.milestones.prefix(Self.shown))
-        ForEach(list, id: \.key) { milestone in
-            Button { source.open(milestone.chatId, nil) } label: {
-                HStack(alignment: .firstTextBaseline, spacing: 10) {
-                    Image(systemName: milestone.decided ? "diamond.fill" : "checkmark.circle.fill")
-                        .font(.ripulIcon(.caption))
-                        .foregroundStyle(milestone.decided ? .ripul(.info) : .ripul(.success))
-                        .accessibilityLabel(milestone.decided ? "Decided" : "Delivered")
-                    VStack(alignment: .leading, spacing: 2) {
-                        Text(milestone.title)
-                            .font(.ripul(.subheadline))
-                            .foregroundStyle(.ripul(.text))
-                            .multilineTextAlignment(.leading)
-                        Text(line(milestone))
-                            .font(.ripul(.caption))
-                            .foregroundStyle(.ripul(.textSecondary))
-                            .lineLimit(1)
-                    }
-                    Spacer(minLength: 0)
-                }
-                .padding(.horizontal, 16)
-                .padding(.vertical, 8)
-                .contentShape(Rectangle())
-            }
-            .buttonStyle(.plain)
-            .allowsHitTesting(opens(milestone.chatId))
-            .uiKitIdentifier("ProjectsHub.progress.milestone")
-        }
-        if !allMilestones && read.milestones.count > Self.shown {
-            showAll("Show All \(read.milestones.count)", $allMilestones)
-        } else if read.milestoneCount > read.milestones.count {
-            Text("The newest \(read.milestones.count) are shown.")
-                .font(.ripul(.caption))
-                .foregroundStyle(.ripul(.textSecondary))
-                .padding(.horizontal, 16)
-                .padding(.vertical, 8)
-        }
-    }
-
-    /// The chat that reached it, and when.
-    private func line(_ milestone: ProjectMilestone) -> String {
-        let chat = source.listedTitle(milestone.chatId) ?? "A chat"
-        guard let at = AgentBridge.observationDate(milestone.at) else { return chat }
-        return "\(chat) · \(ObservationRow.age(at))"
-    }
-
-    @ViewBuilder
-    /// Both kinds, tangents and loose ends: each row says which.
-    private func observationsSection(_ list: [AgentBridge.RepoObservation]) -> some View {
-        if !(milestones?.milestones.isEmpty ?? true) { Divider().padding(.top, 8) }
-        heading(list.count == 1 ? "1 open observation" : "\(list.count) open observations")
-        let shown = allObservations ? list : Array(list.prefix(Self.shown))
-        ForEach(shown) { observation in
-            ObservationRow(
-                observation: observation,
-                thisChatId: nil,
-                isOpen: Binding(get: { openId == observation.id }, set: { openId = $0 ? observation.id : nil }),
-                onPatch: { patch(observation.id, $0) },
-                onDelete: { delete(observation.id) },
-                onOpenChat: isMember ? nil : { source.open($0, nil) },
-                showRepository: true,
-                readOnly: isMember
-            )
-            .padding(.horizontal, 16)
-            .padding(.vertical, 8)
-            .uiKitIdentifier("ProjectsHub.progress.observation")
-        }
-        if !allObservations && list.count > Self.shown {
-            showAll("Show All \(list.count)", $allObservations)
-        }
-    }
-
-    @ViewBuilder
-    private func buildsSection(_ list: [ProjectRecord], total: Int) -> some View {
-        Divider().padding(.top, 8)
-        heading(total == 1 ? "1 build" : "\(total) builds")
-        ForEach(allBuilds ? list : Array(list.prefix(Self.shown)), id: \.key) { record in
-            let outcome = record.detail?["outcome"]
-            Button { source.open(record.chatId, nil) } label: {
-                ProjectRecordRow(symbol: outcome == "failed" ? "xmark.octagon.fill" : outcome == "shipped" ? "tram.fill" : "minus.circle",
-                                 tint: outcome == "failed" ? .ripul(.danger) : outcome == "shipped" ? .ripul(.success) : .ripul(.textSecondary),
-                                 title: Self.buildTitle(record), line: ProjectRecordRow.line(record, chatTitle: source.listedTitle),
-                                 problem: outcome == "failed" ? record.detail?["error"] : nil)
-            }
-            .buttonStyle(.plain)
-            .allowsHitTesting(opens(record.chatId))
-            .uiKitIdentifier("ProjectsHub.progress.build")
-        }
-        if !allBuilds && list.count > Self.shown { showAll("Show All \(list.count)", $allBuilds) }
-    }
-
-    /// A build in words: "Web deploy shipped", "iPhone build failed".
-    static func buildTitle(_ record: ProjectRecord) -> String {
-        let track = record.detail?["track"] ?? ""
-        let what: String = switch track {
-        case "web": "Web deploy"
-        case "ios": "iPhone build"
-        case "ios-sim": "Simulator build"
-        case "catalyst": "Mac app build"
-        case "mac-host": "Ripul Host build"
-        case "mac-canary": "Ripul Host canary"
-        case "testflight": "TestFlight upload"
-        case "": "Build"
-        default: "\(track) train"
-        }
-        guard let outcome = record.detail?["outcome"] else { return what }
-        return "\(what) \(outcome)"
-    }
-
-    /// Whether the reader can open a chat: the project's owner always; a member of its team one shared with them.
-    private func opens(_ chatId: String) -> Bool {
-        !isMember || source.listedTitle(chatId) != nil
-    }
-
-    private func patch(_ id: String, _ body: [String: Any]) {
-        Task {
-            await source.bridge.patchObservation(chatId: nil, id: id, patch: body)
-            await load()
-            changed()
-        }
-    }
-
-    private func delete(_ id: String) {
-        Task {
-            await source.bridge.deleteObservation(id: id)
-            openId = nil
-            await load()
-            changed()
-        }
-    }
-
-    private func load() async {
-        let bridge = source.bridge
-        async let readMilestones = PendingQuestionStore.shared.projectProgress(projectId)
-        async let readObservations = bridge.listObservations(project: projectId)
-        let (newMilestones, newObservations) = await (readMilestones, readObservations)
-        guard let newMilestones, let newObservations else {
-            failed = milestones == nil || observations == nil
-            return
-        }
-        failed = false
-        if newMilestones != milestones { milestones = newMilestones }
-        if newObservations != observations { observations = newObservations }
-    }
-}
-
-// MARK: - A project's page
-
-/// A project: its brief, areas, chats, and its decisions and questions, all changed from here.
-@available(iOS 26.0, *)
-public struct ProjectDetailView: View {
-    let projectId: String
-    /// For chats' titles; without it, the titles the server last saw.
-    let bridge: AgentBridge?
-    /// The app's session list, which Add Chats picks from; without it, the page offers no Add Chats.
-    let chats: ProjectChatsSource?
-    @State private var project: ProjectDefinition?
-    @State private var failed = false
-    @State private var titles: [String: String] = [:]
-    @State private var editingBrief = false
-    @State private var editingArea: ProjectArea?
-    @State private var addingArea = false
-    @State private var addingChats = false
-    @State private var problem: String?
-    /// Its coordinator is being started (D12), and why the last start failed.
-    @State private var startingCoordinator = false
-    @State private var coordinatorFailure: String?
-    /// The teams its owner is in, to put it in one (D13), and the one waiting on the owner's confirmation.
-    @State private var teams: [ProjectTeamChoice]?
-    @State private var sharingWith: ProjectTeamChoice?
-    /// How many artefacts it has, for its Records row.
-    @State private var artefactCount: Int?
-
-    public init(projectId: String, bridge: AgentBridge?, chats: ProjectChatsSource? = nil) {
-        self.projectId = projectId
-        self.bridge = bridge
-        self.chats = chats
-    }
-
-    public var body: some View {
-        List {
-            if let project {
-                briefSection(project)
-                coordinatorSection(project)
-                peopleSection(project)
-                areasSection(project)
-                chatsSection(project)
-                outsideSection(project)
-                recordsSection(project)
-            } else if failed {
-                Section {
-                    VStack(alignment: .leading, spacing: 8) {
-                        Label("The project could not be read.", systemImage: "exclamationmark.triangle")
-                            .font(.ripul(.subheadline))
-                            .foregroundStyle(.ripul(.warning))
-                        Button("Try Again") { Task { await load() } }
-                    }
-                }
-                .ripulThemedListRows()
-            } else {
-                Section { HStack { Spacer(); ProgressView(); Spacer() } }
-                    .ripulThemedListRows()
-            }
-            if let problem {
-                Section {
-                    Label(problem, systemImage: "exclamationmark.triangle")
-                        .font(.ripul(.subheadline))
-                        .foregroundStyle(.ripul(.warning))
-                }
-                .ripulThemedListRows()
-            }
-        }
-        .ripulThemedList()
-        .navigationTitle(project?.name ?? "Project")
-        .navigationBarTitleDisplayMode(.inline)
-        .toolbar(.visible, for: .navigationBar)
-        .toolbar {
-            // Its owner changes it; a member of its team reads it (D13).
-            if project?.isMember != true {
-                ToolbarItem(placement: .primaryAction) {
-                    Button("Edit") { editingBrief = true }
-                        .disabled(project == nil)
-                        .uiKitIdentifier("ProjectDetail.edit")
-                }
-            }
-        }
-        .ripulConfirmationDialog("Share \(project?.name ?? "the project") with \(sharingWith?.teamName ?? "the team")?",
-                                 isPresented: Binding(get: { sharingWith != nil }, set: { if !$0 { sharingWith = nil } }),
-                                 titleVisibility: .visible) {
-            Button("Share with \(sharingWith?.teamName ?? "the Team")") {
-                if let team = sharingWith { Task { await setTeam(team.teamId) } }
-                sharingWith = nil
-            }
-            Button("Cancel", role: .cancel) { sharingWith = nil }
-        } message: {
-            Text("Its members will read its decisions, questions, milestones, observations and artefacts. They see a chat only when it is shared with them.")
-        }
-        .task {
-            titles = bridge.map(ProjectChatTitles.read) ?? [:]
-            await load()
-        }
-        .refreshable { await load() }
-        .ripulSheet(isPresented: $editingBrief, size: .form) {
-            if let project {
-                ProjectBriefSheet(project: project) { saved in
-                    editingBrief = false
-                    if let saved { self.project = saved }
-                }
-            }
-        }
-        .ripulSheet(item: $editingArea, size: .form) { area in
-            ProjectAreaSheet(projectId: projectId, area: area, chats: project?.chats ?? [], titles: titles) { changed in
-                editingArea = nil
-                if changed { Task { await load() } }
-            }
-        }
-        .ripulSheet(isPresented: $addingArea, size: .form) {
-            ProjectAreaSheet(projectId: projectId, area: nil, chats: project?.chats ?? [], titles: titles) { changed in
-                addingArea = false
-                if changed { Task { await load() } }
-            }
-        }
-        .ripulSheet(isPresented: $addingChats) {
-            if let chats {
-                AddChatsSheet(projectId: projectId, areas: project?.areas ?? [], source: chats,
-                              inProject: Set(project?.chats.map(\.chatId) ?? [])) { changed in
-                    addingChats = false
-                    if changed { Task { await load() } }
-                }
-            }
-        }
-        .uiKitIdentifier("ProjectDetail")
-    }
-
-    private func load() async {
-        guard let read = await PendingQuestionStore.shared.projectDefinition(projectId) else { failed = project == nil; return }
-        failed = false
-        if read != project { project = read }
-        // The teams its owner could put it in.
-        if !read.isMember, teams == nil { teams = await PendingQuestionStore.shared.myTeams() }
-        if let count = await PendingQuestionStore.shared.projectArtefacts(projectId)?.total, count != artefactCount { artefactCount = count }
-        // Titles from the app's session list too, which holds every Mac's chats, not only this device's tabs.
-        if let chats {
-            var known = titles
-            for id in read.chats.map(\.chatId) + (read.outsideStarts ?? []).map(\.chatId) where known[id] == nil {
-                if let listed = chats.listedTitle(id) { known[id] = listed }
-            }
-            if known != titles { titles = known }
-        }
-    }
-
-    private func title(of chat: ProjectChat) -> String {
-        titles[chat.chatId] ?? chat.title ?? "A chat"
-    }
-
-    private func title(ofChatId chatId: String, in project: ProjectDefinition) -> String {
-        titles[chatId] ?? project.chats.first { $0.chatId == chatId }?.title ?? "A chat"
-    }
-
-    // The brief: what the work is for, as the person put it, what done means, and what agents may do without asking.
-    private func briefSection(_ project: ProjectDefinition) -> some View {
-        Section(themed: "Brief") {
-            briefRow("Goal", project.goal, empty: "No goal yet")
-            briefRow("In your words", project.words, empty: "Not written down yet")
-            briefRow("Done when", project.doneWhen, empty: "Not said yet")
-            VStack(alignment: .leading, spacing: 6) {
-                Text("Standing rules")
-                    .font(.ripul(.caption, weight: .semibold))
-                    .foregroundStyle(.ripul(.textSecondary))
-                if project.rules.isEmpty {
-                    Text("None yet")
-                        .font(.ripul(.subheadline))
-                        .foregroundStyle(.ripul(.textSecondary))
-                } else {
-                    ForEach(Array(project.rules.enumerated()), id: \.offset) { _, rule in
-                        Label(rule, systemImage: "checkmark.shield")
-                            .font(.ripul(.subheadline))
-                            .foregroundStyle(.ripul(.text))
-                    }
-                }
-            }
-            .uiKitIdentifier("ProjectDetail.rules")
-        }
-        .ripulThemedListRows()
-    }
-
-    private func briefRow(_ label: String, _ value: String?, empty: String) -> some View {
-        VStack(alignment: .leading, spacing: 4) {
-            Text(label)
-                .font(.ripul(.caption, weight: .semibold))
-                .foregroundStyle(.ripul(.textSecondary))
-            Text(value ?? empty)
-                .font(.ripul(.subheadline))
-                .foregroundStyle(value == nil ? .ripul(.textSecondary) : .ripul(.text))
-        }
-        .accessibilityElement(children: .combine)
-    }
-
-    // Its coordinator (D12): the chat that takes the brief forward, started from here or the project's card.
-    @ViewBuilder
-    private func coordinatorSection(_ project: ProjectDefinition) -> some View {
-        if project.coordinatorChatId != nil || (chats != nil && !project.isMember) {
-            Section {
-                ProjectCoordinatorRow(coordinatorChatId: project.coordinatorChatId,
-                                      name: project.coordinatorChatId.flatMap { id in
-                                          titles[id] ?? project.chats.first { $0.chatId == id }?.title
-                                      } ?? project.coordinatorTitle,
-                                      starting: startingCoordinator,
-                                      start: project.isMember ? nil : chats.map { source in { startCoordinator(project, source: source) } },
-                                      open: project.coordinatorChatId.map { opens($0, in: project) } == true ? { ProjectChatTitles.open($0) } : nil)
-                if let coordinatorFailure {
-                    Label(coordinatorFailure, systemImage: "exclamationmark.triangle")
-                        .font(.ripul(.subheadline))
-                        .foregroundStyle(.ripul(.warning))
-                }
-            } header: {
-                RipulSectionHeader { Text("Coordinator") }
-            } footer: {
-                RipulSectionFooter { Text("It takes the brief forward and starts agents for the areas. Every chat in the project is told which chat it is.") }
-            }
-            .ripulThemedListRows()
-        }
-    }
-
-    // Its people (D13 in Projects, Peter, 25 November 2026: "Team and members"): its owner and the team it belongs to,
-    // whose members read it. Its owner chooses the team; sharing with one is confirmed first.
-    private func peopleSection(_ project: ProjectDefinition) -> some View {
-        Section {
-            if !project.isMember, let teams, !teams.isEmpty {
-                RipulMenu {
-                    Button { Task { await setTeam(nil) } } label: {
-                        Label("Only You", systemImage: project.teamId == nil ? "checkmark" : "person")
-                    }
-                    ForEach(teams) { team in
-                        Button { if team.teamId != project.teamId { sharingWith = team } } label: {
-                            Label(team.teamName, systemImage: team.teamId == project.teamId ? "checkmark" : "person.2")
-                        }
-                    }
-                } label: {
-                    LabeledContent("Team", value: project.teamName ?? "Only you")
-                        .font(.ripul(.body))
-                        .contentShape(Rectangle())
-                }
-                .buttonStyle(.plain)
-                .uiKitIdentifier("ProjectDetail.team")
-            }
-            ForEach(project.people ?? []) { person in
-                LabeledContent(person.name, value: person.roleLabel)
-                    .font(.ripul(.body))
-                    .uiKitIdentifier("ProjectDetail.person")
-            }
-            if project.people == nil, project.isMember || teams?.isEmpty != false {
-                Text(project.teamName.map { "Shared with \($0)." } ?? "Only you see this project.")
-                    .font(.ripul(.subheadline))
-                    .foregroundStyle(.ripul(.textSecondary))
-            }
-        } header: {
-            RipulSectionHeader { Text("People") }
-        } footer: {
-            RipulSectionFooter {
-                Text(project.teamName.map { "\($0)'s members read its decisions, questions, milestones, observations and artefacts. They see a chat only when it is shared with them." }
-                     ?? "Put it in one of your teams, and the team's members read its decisions, questions, milestones, observations and artefacts.")
-            }
-        }
-        .ripulThemedListRows()
-    }
-
-    /// Put it in a team, or none.
-    private func setTeam(_ teamId: String?) async {
-        switch await PendingQuestionStore.shared.updateProject(projectId, ProjectPatch(teamId: teamId ?? "")) {
-        case .success(let saved):
-            problem = nil
-            if saved != project { project = saved }
-        case .failure(let error):
-            problem = error.message
-        }
-    }
-
-    /// Whether the reader can open a chat: its owner always; a member of its team one in their own list (D13).
-    private func opens(_ chatId: String, in project: ProjectDefinition) -> Bool {
-        !project.isMember || titles[chatId] != nil || chats?.listedTitle(chatId) != nil
-    }
-
-    private func startCoordinator(_ project: ProjectDefinition, source: ProjectChatsSource) {
-        guard !startingCoordinator else { return }
-        startingCoordinator = true
-        coordinatorFailure = nil
-        Task {
-            let started = await ProjectCoordinator.start(projectId: project.id, projectName: project.name,
-                                                         chatIds: project.chats.map(\.chatId), source: source)
-            startingCoordinator = false
-            if case .failure(let error) = started { coordinatorFailure = error.message }
-            await load()
-        }
-    }
-
-    // Areas: labels inside the project, each with a lead chat (the plan's decision 1).
-    private func areasSection(_ project: ProjectDefinition) -> some View {
-        Section(themed: "Areas") {
-            ForEach(project.areas) { area in
-                Button { editingArea = area } label: {
-                    VStack(alignment: .leading, spacing: 2) {
-                        Text(area.name)
-                            .font(.ripul(.body))
-                            .foregroundStyle(.ripul(.text))
-                        Text(areaLine(area, in: project))
-                            .font(.ripul(.caption))
-                            .foregroundStyle(.ripul(.textSecondary))
-                    }
-                }
-                .buttonStyle(.plain)
-                .allowsHitTesting(!project.isMember)
-                .uiKitIdentifier("ProjectDetail.area")
-            }
-            if !project.isMember {
-                Button { addingArea = true } label: { Label("Add Area", systemImage: "plus") }
-                    .uiKitIdentifier("ProjectDetail.addArea")
-            } else if project.areas.isEmpty {
-                Text("No areas")
-                    .font(.ripul(.subheadline))
-                    .foregroundStyle(.ripul(.textSecondary))
-            }
-        }
-        .ripulThemedListRows()
-    }
-
-    private func areaLine(_ area: ProjectArea, in project: ProjectDefinition) -> String {
-        let lead = area.leadChatId.map { "Led by \(title(ofChatId: $0, in: project))" } ?? "No lead chat"
-        return "\(lead) · \(area.chats) \(area.chats == 1 ? "chat" : "chats")"
-    }
-
-    // Chats: one project each (decision 2). A chat opens; its area is changed or it is taken out from its menu.
-    private func chatsSection(_ project: ProjectDefinition) -> some View {
-        Section(themed: "Chats") {
-            ForEach(project.chats) { chat in
-                Button { ProjectChatTitles.open(chat.chatId) } label: {
-                    VStack(alignment: .leading, spacing: 2) {
-                        Text(title(of: chat))
-                            .font(.ripul(.body))
-                            .foregroundStyle(.ripul(.text))
-                            .lineLimit(1)
-                        if let line = chatLine(chat, in: project) {
-                            Text(line)
-                                .font(.ripul(.caption))
-                                .foregroundStyle(.ripul(.textSecondary))
-                                .lineLimit(1)
-                        }
-                    }
-                }
-                .buttonStyle(.plain)
-                .allowsHitTesting(opens(chat.chatId, in: project))
-                .uiKitIdentifier("ProjectDetail.chat")
-                .swipeActions(edge: .trailing, allowsFullSwipe: false) {
-                    if !project.isMember {
-                        Button { Task { await takeOut(chat) } } label: { Label("Take Out", systemImage: "minus.circle") }
-                            .tint(Color.ripul(.warning))
-                    }
-                }
-                .contextMenu {
-                    if !project.isMember {
-                        Button { Task { await setArea(nil, for: chat) } } label: { Label("No Area", systemImage: "circle.dashed") }
-                        ForEach(project.areas) { area in
-                            Button { Task { await setArea(area.id, for: chat) } } label: { Label(area.name, systemImage: "square.grid.2x2") }
-                        }
-                        Divider()
-                        Button { Task { await takeOut(chat) } } label: { Label("Take Out of Project", systemImage: "minus.circle") }
-                    }
-                }
-            }
-            if chats != nil && !project.isMember {
-                Button { addingChats = true } label: { Label("Add Chats", systemImage: "plus") }
-                    .uiKitIdentifier("ProjectDetail.addChats")
-            }
-        }
-        .ripulThemedListRows()
-    }
-
-    /// A chat's part in the project (its coordinator, an area's lead), its area, and the agent that started it when it
-    /// joined that way: the project's agents and their roles (D13).
-    private func chatLine(_ chat: ProjectChat, in project: ProjectDefinition) -> String? {
-        let leads = project.areas.filter { $0.leadChatId == chat.chatId }.map(\.name)
-        let role = chat.chatId == project.coordinatorChatId ? "Coordinator" : leads.isEmpty ? nil : "Leads \(leads.joined(separator: ", "))"
-        let area = chat.areaId.flatMap { id in project.areas.first { $0.id == id }?.name }
-        let starter = chat.startedBy.map { "Started by \(title(ofChatId: $0, in: project))" }
-        let line = [role, area, starter].compactMap { $0 }.joined(separator: " · ")
-        return line.isEmpty ? nil : line
-    }
-
-    // Agents its chats started outside it, with the reasons they gave: never quietly (Peter, 24 November 2026).
-    @ViewBuilder
-    private func outsideSection(_ project: ProjectDefinition) -> some View {
-        if let outside = project.outsideStarts, !outside.isEmpty {
-            Section {
-                ForEach(outside) { start in
-                    Button { ProjectChatTitles.open(start.chatId) } label: {
-                        VStack(alignment: .leading, spacing: 2) {
-                            Text(titles[start.chatId] ?? "An agent's chat")
-                                .font(.ripul(.body))
-                                .foregroundStyle(.ripul(.text))
-                                .lineLimit(1)
-                            Text("\(title(ofChatId: start.parentChatId, in: project)): \(start.reason)")
-                                .font(.ripul(.caption))
-                                .foregroundStyle(.ripul(.textSecondary))
-                                .lineLimit(3)
-                        }
-                    }
-                    .buttonStyle(.plain)
-                    .uiKitIdentifier("ProjectDetail.startedOutside")
-                }
-            } header: {
-                RipulSectionHeader { Text("Started outside") }
-            } footer: {
-                RipulSectionFooter { Text("Agents its chats started for side jobs, with the reasons they gave.") }
-            }
-            .ripulThemedListRows()
-        }
-    }
-
-    // What the project has recorded.
-    private func recordsSection(_ project: ProjectDefinition) -> some View {
-        Section(themed: "Records") {
-            NavigationLink {
-                BugsProjectDetailHost(projectId: project.id)
-            } label: {
-                LabeledContent("Bugs", value: project.bugs.map(String.init) ?? "")
-                    .font(.ripul(.body))
-            }
-            .uiKitIdentifier("ProjectDetail.bugs")
-            NavigationLink {
-                DecisionListView(projectId: project.id) { decision in
-                    guard !project.isMember else { return }
-                    if decision.sourceQuestionId != nil { PendingQuestionStore.shared.openSource(of: decision) }
-                    else if let chatId = decision.sourceChatId { ProjectChatTitles.open(chatId) }
-                }
-                    .navigationTitle("Decisions")
-                    .navigationBarTitleDisplayMode(.inline)
-            } label: {
-                LabeledContent("Decisions", value: "\(project.decisions)")
-                    .font(.ripul(.body))
-            }
-            .uiKitIdentifier("ProjectDetail.decisions")
-            NavigationLink {
-                QuestionListView(project: project.name, load: project.isMember ? { [projectId = project.id] filter, before in
-                    await PendingQuestionStore.shared.projectQuestions(projectId, filter: filter, before: before)
-                } : nil) { item in
-                    // A member opens only a card waiting on them.
-                    if !project.isMember || (item.isOpen && item.askedOfYou == true) { WaitingOnYouCentre.shared.openListed(item) }
-                }
-                    .navigationTitle("Questions")
-                    .navigationBarTitleDisplayMode(.inline)
-            } label: {
-                LabeledContent("Questions", value: "\(project.questions)")
-                    .font(.ripul(.body))
-            }
-            .uiKitIdentifier("ProjectDetail.questions")
-            // Its artefacts, drawn as the card's Artefacts tab draws them.
-            NavigationLink {
-                ScrollView {
-                    ProjectArtefactsTab(projectId: project.id, isMember: project.isMember, source: chats,
-                                        chatTitle: { [titles] id in titles[id] ?? chats?.listedTitle(id) }, refreshes: 0,
-                                        changed: { Task { await load() } })
-                        .background(.ripul(.surface), in: RoundedRectangle(cornerRadius: 16, style: .continuous))
-                        .padding(16)
-                }
-                .scrollEdgeEffectHidden(true, for: .all)
-                .background(.ripul(.surfaceSunken))
-                .navigationTitle("Artefacts")
-                .navigationBarTitleDisplayMode(.inline)
-            } label: {
-                LabeledContent("Artefacts", value: artefactCount.map(String.init) ?? "")
-                    .font(.ripul(.body))
-            }
-            .uiKitIdentifier("ProjectDetail.artefacts")
-        }
-        .ripulThemedListRows()
-    }
-
-    private func takeOut(_ chat: ProjectChat) async {
-        if case .failure(let error) = await PendingQuestionStore.shared.removeChat(chat.chatId, from: projectId) {
-            problem = error.message
-        } else {
-            problem = nil
-        }
-        await load()
-    }
-
-    private func setArea(_ areaId: String?, for chat: ProjectChat) async {
-        if case .failure(let error) = await PendingQuestionStore.shared.addChat(chat.chatId, to: projectId, areaId: areaId) {
-            problem = error.message
-        } else {
-            problem = nil
-        }
-        await load()
-    }
-}
 
 // MARK: - Sheets
 
@@ -1661,6 +567,7 @@ public struct NewProjectSheet: View {
             }
             .ripulThemedList()
             .navigationTitle("New Project")
+            .toolbar { ScreenHelpToolbar(key: "projects") }
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) { Button("Cancel") { done(nil) } }
@@ -1766,6 +673,7 @@ struct ProjectBriefSheet: View {
             }
             .ripulThemedList()
             .navigationTitle("Edit Project")
+            .toolbar { ScreenHelpToolbar(key: "projects") }
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) { Button("Cancel") { done(nil) } }
@@ -1850,6 +758,7 @@ struct ProjectAreaSheet: View {
             }
             .ripulThemedList()
             .navigationTitle(area == nil ? "New Area" : "Area")
+            .toolbar { ScreenHelpToolbar(key: "projects") }
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) { Button("Cancel") { done(false) } }
@@ -1946,6 +855,7 @@ struct AddChatsSheet: View {
             }
             .background(.ripul(.surfaceSunken))
             .navigationTitle("Add Chats")
+            .toolbar { ScreenHelpToolbar(key: "projects") }
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) { Button("Cancel") { done(false) } }
@@ -2102,6 +1012,7 @@ struct ChatProjectSheet: View {
             }
             .ripulThemedList()
             .navigationTitle(current.project == nil ? "Add to Project" : "Project")
+            .toolbar { ScreenHelpToolbar(key: "projects") }
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) { Button("Cancel") { done(false) } }

@@ -230,6 +230,7 @@ public struct VoiceSettingsScreen: View {
             }.ripulThemedListRows()
         }.ripulThemedList()
         .navigationTitle("Voice")
+        .toolbar { ScreenHelpToolbar(key: "voice") }
         .onReceive(NotificationCenter.default.publisher(for: DeviceSpeechCredentials.changed)) { _ in hasDeviceKey = DeviceSpeechCredentials.isConfigured }
         #if os(macOS)
         .formStyle(.grouped)

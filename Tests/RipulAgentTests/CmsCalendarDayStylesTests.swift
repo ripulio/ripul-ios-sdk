@@ -1,4 +1,5 @@
 import XCTest
+import RipulTestSupport
 @testable import RipulAgent
 
 /// The Calendar Strip's day styles against the table both renderers share:
@@ -9,13 +10,9 @@ import XCTest
 final class CmsCalendarDayStylesTests: XCTestCase {
     typealias D = CmsCalendarDecorations
 
-    private static let table: [String: Any] = {
-        let url = URL(fileURLWithPath: #filePath)
-            .deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
-            .appendingPathComponent("chrome-extension/packages/shared-types/src/cmsCalendarDayStyles.cases.json")
-        let data = try! Data(contentsOf: url)
-        return try! JSONSerialization.jsonObject(with: data) as! [String: Any]
-    }()
+    private static let table = Result {
+        try RepositoryFixtures.sharedTable("cmsCalendarDayStyles.cases.json", from: #filePath)
+    }
 
     private func json(_ any: Any?) -> CmsJSON? {
         guard let any else { return nil }
@@ -23,8 +20,8 @@ final class CmsCalendarDayStylesTests: XCTestCase {
         return try! JSONDecoder().decode(CmsJSON.self, from: data)
     }
 
-    private func cases(_ key: String) -> [[String: Any]] {
-        let list = Self.table[key] as? [[String: Any]] ?? []
+    private func cases(_ key: String) throws -> [[String: Any]] {
+        let list = try Self.table.get()[key] as? [[String: Any]] ?? []
         XCTAssertFalse(list.isEmpty, "the table has \(key) cases")
         return list
     }
@@ -96,8 +93,8 @@ final class CmsCalendarDayStylesTests: XCTestCase {
         return out
     }
 
-    func testResolveCases() {
-        for c in cases("resolve") {
+    func testResolveCases() throws {
+        for c in try cases("resolve") {
             let name = c["name"] as? String ?? "?"
             let got = resolved(c["props"] as? [String: Any] ?? [:], hasImageChain: c["hasImageChain"] as? Bool ?? false)
             XCTAssertEqual(NSDictionary(dictionary: got), NSDictionary(dictionary: c["expect"] as? [String: Any] ?? [:]), name)
@@ -106,8 +103,8 @@ final class CmsCalendarDayStylesTests: XCTestCase {
 
     // MARK: days
 
-    func testDayCases() {
-        for c in cases("days") {
+    func testDayCases() throws {
+        for c in try cases("days") {
             let name = c["name"] as? String ?? "?"
             let props = c["props"] as? [String: Any] ?? [:]
             let rows = (c["rows"] as? [[String: Any]] ?? []).map { row in row.mapValues { json($0) ?? .null } }
@@ -130,8 +127,8 @@ final class CmsCalendarDayStylesTests: XCTestCase {
 
     // MARK: initials
 
-    func testInitialCases() {
-        let list = Self.table["initials"] as? [[String]] ?? []
+    func testInitialCases() throws {
+        let list = try Self.table.get()["initials"] as? [[String]] ?? []
         XCTAssertFalse(list.isEmpty, "the table has initials cases")
         for pair in list where pair.count == 2 {
             XCTAssertEqual(D.markerInitial(pair[0]), pair[1], pair[0])
@@ -151,8 +148,8 @@ final class CmsCalendarDayStylesTests: XCTestCase {
 
     // MARK: the month's grid
 
-    func testMonthGridResolveCases() {
-        let table = Self.table["monthGrid"] as? [String: Any] ?? [:]
+    func testMonthGridResolveCases() throws {
+        let table = try Self.table.get()["monthGrid"] as? [String: Any] ?? [:]
         let list = table["resolve"] as? [[String: Any]] ?? []
         XCTAssertFalse(list.isEmpty, "the table has monthGrid.resolve cases")
         for c in list {
@@ -166,8 +163,8 @@ final class CmsCalendarDayStylesTests: XCTestCase {
 
     /// Which weeks a month draws, as the web's monthGridShape: rows, and the
     /// grid's first and last days in whole weeks.
-    func testMonthGridShapeCases() {
-        let table = Self.table["monthGrid"] as? [String: Any] ?? [:]
+    func testMonthGridShapeCases() throws {
+        let table = try Self.table.get()["monthGrid"] as? [String: Any] ?? [:]
         let list = table["shapes"] as? [[String: Any]] ?? []
         XCTAssertFalse(list.isEmpty, "the table has monthGrid.shapes cases")
         for c in list {
@@ -197,8 +194,8 @@ final class CmsCalendarDayStylesTests: XCTestCase {
 
     /// A calendar's marker scale and each day's markers shown, as the web's
     /// markerScale and markersShown.
-    func testMarkerFitCases() {
-        let list = Self.table["markerFit"] as? [[String: Any]] ?? []
+    func testMarkerFitCases() throws {
+        let list = try Self.table.get()["markerFit"] as? [[String: Any]] ?? []
         XCTAssertFalse(list.isEmpty, "the table has markerFit cases")
         for c in list {
             let name = c["name"] as? String ?? "?"

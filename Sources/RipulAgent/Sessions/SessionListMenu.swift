@@ -199,6 +199,20 @@ public struct SessionListMenu: View {
             Label("Console Logs", systemImage: "doc.text.magnifyingglass")
         }
         .uiKitIdentifier("AgentScreen.listMenu.consoleLogsButton")
+
+        if RipulFirstPartyCms.shared.isConfigured {
+            Divider()
+            let cmsOn = RipulCmsAgents.isEnabled
+            Button {
+                RipulCmsAgents.setEnabled(!cmsOn)
+            } label: {
+                Label(
+                    cmsOn ? "Switch to Native Agents List" : "Try CMS Agents List (PoC)",
+                    systemImage: cmsOn ? "swift" : "sparkles"
+                )
+            }
+            .uiKitIdentifier("AgentScreen.listMenu.cmsAgentsToggle")
+        }
     }
 }
 
@@ -288,6 +302,7 @@ public struct NewSessionModelPicker: View {
             Task {
                 bridge.logSessionStartMarker("ios.tap", extra: "source=NewSessionModelPicker")
                 if let chatId = await bridge.createNewChat(modelOverride: picked.id) {
+                    await model.applyActiveTagFilterIfNeeded(to: chatId)
                     collapseList()
                     await bridge.focusSession(id: chatId)
                     bridge.scrollToBottom()

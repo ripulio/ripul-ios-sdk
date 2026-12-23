@@ -303,8 +303,9 @@ public struct MachineRowExpandable: View {
                 activeAccount = summary.active
                 return
             }
-            async let statusFetch = hostAuthBridge.fetchHostAuthStatus(machineId: machine.machineId)
-            async let accountsFetch = hostAuthBridge.fetchClaudeAccounts(machineId: machine.machineId)
+            let direct = machine.meta?["connection"] == "direct"
+            async let statusFetch = hostAuthBridge.fetchHostAuthStatus(machineId: machine.machineId, direct: direct)
+            async let accountsFetch = hostAuthBridge.fetchClaudeAccounts(machineId: machine.machineId, direct: direct)
             let (status, accounts) = await (statusFetch, accountsFetch)
             hostAuthStatus = status
             activeAccount = accounts.accounts.first { $0.slug == accounts.active }
@@ -518,9 +519,9 @@ public struct MachineRowExpandable: View {
                             .font(.ripul(.caption))
                             .foregroundStyle(.ripul(.warning))
                     } else if !machine.isOnline {
-                        Text("Offline")
+                        Text(machine.offlineStatusLabel)
                             .font(.ripul(.caption))
-                            .foregroundStyle(.ripul(.textSecondary))
+                            .foregroundStyle(machine.isTailscaleOffOnClient ? .ripul(.warning) : .ripul(.textSecondary))
                     } else if showMachineVitals, let vitals {
                         HStack(spacing: 4) {
                             Text(activeSessions.isEmpty

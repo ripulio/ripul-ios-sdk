@@ -87,13 +87,13 @@ every future port:
 
 | File | Role |
 |---|---|
-| `CmsJSON.swift` | Open JSON value tree for `props` bags and query rows. `displayString` renders scalars (whole doubles drop `.0`). Dictionary accessors `string/double/bool/object`. |
+| `../../RipulCmsCore/CmsJSON.swift` | Open JSON value tree for `props` bags and query rows. `displayString` renders scalars (whole doubles drop `.0`). Dictionary accessors `string/double/bool/object`. |
 | `CmsModels.swift` | Codable mirrors: `CmsBlock` (type/props/frame/bindings/children/hidden/visibleOn), `CmsPageBlocks` layout union (list/template/canvas/carousel/sidebar), `BlockFrame`/`ContainerFrame`, `CmsPage`, `CmsRenderDefinition` (id/pages/queries/theme), `CmsQueryDef` + `CmsQueryParamSource` (all three source variants), `CmsSiteKeySummary`. |
 | `CmsClient.swift` | HTTP to llm-proxy. Owner auth = injected Clerk `getToken` closure (SDK convention, see `SessionChannelClientConfig`); visitor auth = `visitorSessionToken`. Endpoints: `GET /admin/cms-definitions[/:id]`, `GET /admin/site-keys?organizationId=default`, `POST /v1/cms-definitions/:id/queries/:slug/run`. |
 | `CmsRuntime.swift` | The page-scoped data spine (§3). |
 | `CmsParameterKinds.swift` | Twin of `parameterKinds.ts`: `datePredicate` + `value` kinds, projections (range/operator/date, single/list) with the web's exact waiting semantics. |
-| `CmsDatePredicate.swift` | The predicate fold (§1.1). |
-| `CmsFormatValue.swift` | The display-format engine (§1.1). |
+| `../../RipulCmsCore/CmsDatePredicate.swift` | The predicate fold (§1.1). |
+| `../../RipulCmsCore/CmsFormatValue.swift` | The display-format engine (§1.1). |
 | `CmsPortalTheme.swift` | Theme v2 twin of `PortalThemeConfig` + `buildPortalTheme`/`deriveBrand` (portalTheme.ts): `darkPalette` layered over `palette` when dark, MUI light/dark defaults, derived brand tokens (accent = darken(primary, .35), tint, surfaceMuted; the brand gradient from the theme's `gradient` stops, dark stops when dark, else accent→primary), role radii, heading typography, button style. `resolve` ⇄ `COLOR_PATHS` (colorTokens.ts, the `color.*.soft` status washes included), `fill` (adds `color.gradient` → `LinearGradient`), `radius` ⇄ radiusTokens.ts. Decoding is lenient (a mistyped field is unset, never a failed load). Non-tokens fall through to `CmsCss.color` (hex + rgb()/rgba()). |
 | `CmsLayout.swift` | `CmsCss` (px/rem lengths, padding shorthand, hex/rgba colours) + `CmsBlockFrameModifier` (hug/fill/fixed along the stack axis) + `CmsContainerFrameModifier`. Both take `resolve` / `fill` / `radius` closures so frame colours, gradient backgrounds and `radius.*` tokens honour the theme. |
 | `CmsBlockRegistry.swift` | type→renderer map (+ `register` for host apps); `CmsBlockView` (frame application; **hidden/off-device blocks stay MOUNTED invisibly** — zero frame, opacity 0 — so they keep feeding outputs, same rule as the web); `CmsBlockContainerView` (list/row stacks, template slots stacked `main`-first, sidebar → `CmsSidebarLayoutView`); `CmsUnsupportedBlockView`. |

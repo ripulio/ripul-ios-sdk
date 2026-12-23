@@ -10,6 +10,13 @@ let package = Package(
     ],
     products: [
         .library(name: "RipulAgent", targets: ["RipulAgent"]),
+        // The site builder (Ripul's Sites section): a CMS site opened on real iPhone screens and
+        // changed there. Ripul's own app links it. Another app links it only in the builds its
+        // developers use, through RipulDevTools: docs/dev-and-prod-builds.md.
+        .library(name: "RipulSites", targets: ["RipulSites"]),
+        // The tools an app's developers open from a card in its Settings. A dev build links this;
+        // the build people get does not, so none of it is in there to find.
+        .library(name: "RipulDevTools", targets: ["RipulDevTools"]),
         // Command maps: sentence → an app's own actions, via the on-device
         // model and rules. Deliberately dependency-free and separate from
         // RipulAgent, so an app can adopt it without the agent stack — and so
@@ -25,6 +32,9 @@ let package = Package(
         // ready-made widget a host's widget extension lists. No dependencies, so an
         // extension links this alone. `RipulAgent` starts, updates and ends it.
         .library(name: "RipulLiveActivity", targets: ["RipulLiveActivity"]),
+        // A CMS site's Home Screen widgets: the widget type a host's widget extension lists,
+        // and its drawing (docs/plans/cms-ios-widgets.md). `RipulAgent` keeps their data.
+        .library(name: "RipulWidgets", targets: ["RipulWidgets"]),
         // The theme for a host that changes none of its source: a build-tool plug-in a
         // host switches on for its app target. Opt-in; a host that does not is untouched.
         .plugin(name: "RipulThemeRedirect", targets: ["RipulThemeRedirect"]),
@@ -43,7 +53,8 @@ let package = Package(
     targets: [
         .target(
             name: "CmsQuickJS",
-            exclude: ["LICENSE", "VERSION"],
+            exclude: ["VERSION"],
+            resources: [.copy("LICENSE")],
             publicHeadersPath: "include",
             cSettings: [
                 .define("CONFIG_VERSION", to: "\"2025-09-13\""),
@@ -53,7 +64,8 @@ let package = Package(
         .target(
             name: "RipulAgent",
             dependencies: [
-                "CmsQuickJS",
+                "RipulCmsCore",
+                "RipulCmsEngine",
                 "RipulThemeKit",
                 "RipulLiveActivity",
                 .product(name: "MarkdownUI", package: "swift-markdown-ui"),
@@ -69,14 +81,34 @@ let package = Package(
                 .process("Resources/providers.json"),
                 .copy("Resources/SwiftMath-LICENSE.txt"),
                 .copy("Resources/MermaidKit-LICENSE.txt"),
+                .copy("Resources/swift-cmark-LICENSE.txt"),
+                .copy("Resources/HighlightSwift-LICENSE.txt"),
+                .copy("Resources/NetworkImage-LICENSE.txt"),
+                .copy("Resources/swift-markdown-ui-LICENSE.txt"),
+                .copy("Resources/thinking-orbs-swift-LICENSE.txt"),
+                .copy("Resources/CmsQuickJS-LICENSE.txt"),
                 .process("Resources/InspectorEngine.js"),
                 .process("Resources/RipulBranding.xcassets"),
             ]
         ),
+        .target(
+            name: "RipulSites",
+            dependencies: ["RipulAgent", "RipulCmsCore", "RipulThemeKit"],
+            resources: [.process("Resources/cms-block-catalogue.json")]
+        ),
+        .target(name: "RipulDevTools", dependencies: ["RipulAgent", "RipulCmsCore", "RipulSites", "RipulThemeKit"]),
+        .testTarget(name: "RipulSitesTests", dependencies: ["RipulAgent", "RipulCmsCore", "RipulSites", "RipulDevTools"]),
+        .target(name: "RipulTestSupport", path: "Tests/Support"),
         .testTarget(
             name: "RipulAgentTests",
-            dependencies: ["RipulAgent"]
+            dependencies: ["RipulAgent", "RipulWidgets", "RipulTestSupport"]
         ),
+        // A CMS site's values, expressions, formats and layout nodes: Foundation only.
+        .target(name: "RipulCmsCore"),
+        // What reads a site's backend from the phone by its operations library: the same in the
+        // app and in a widget extension, so it links nothing of the app.
+        .target(name: "RipulCmsEngine", dependencies: ["CmsQuickJS", "RipulCmsCore"]),
+        .target(name: "RipulWidgets", dependencies: ["RipulCmsCore", "RipulCmsEngine"]),
         .target(name: "RipulCommands"),
         .target(name: "RipulLiveActivity"),
         .target(
@@ -86,7 +118,7 @@ let package = Package(
         ),
         .testTarget(
             name: "RipulThemeKitTests",
-            dependencies: ["RipulThemeKit"]
+            dependencies: ["RipulThemeKit", "RipulTestSupport"]
         ),
         .plugin(name: "RipulThemeRedirect", capability: .buildTool()),
         .testTarget(

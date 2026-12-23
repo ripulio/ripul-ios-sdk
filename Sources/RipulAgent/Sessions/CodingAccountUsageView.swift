@@ -218,7 +218,8 @@ public struct CodingAccountUsageView: View {
 }
 
 #if canImport(UIKit)
-/// CALayer-backed capsule fill that avoids `ColorShapeLayer` path rasterisation.
+/// CALayer-backed capsule fill that avoids `ColorShapeLayer` path rasterisation
+/// and SwiftUI `ImageLayer` backing-store VRAM allocations.
 struct CapsulePillSurface: UIViewRepresentable {
     let color: Color
 
@@ -226,6 +227,7 @@ struct CapsulePillSurface: UIViewRepresentable {
         let view = PillView()
         view.isUserInteractionEnabled = false
         view.isAccessibilityElement = false
+        view.insetsLayoutMarginsFromSafeArea = false
         return view
     }
 

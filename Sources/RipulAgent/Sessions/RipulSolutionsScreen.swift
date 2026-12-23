@@ -122,9 +122,61 @@ public struct RipulSolutionsScreen: View {
     /// console DevTools Tools tab).
     @State private var confirmAbsorption = false
     @State private var absorptionCollisions: [String]?
+    @ObservedObject private var cmsConfig = RipulFirstPartyCms.shared
+    @State private var cachedHostData: [String: [[String: CmsJSON]]] = [:]
+
+    private var cmsClientConfig: CmsClientConfig {
+        var cfg = cmsConfig.isConfigured
+            ? cmsConfig.clientConfig()
+            : CmsClientConfig(
+                getToken: management.tokenProvider,
+                baseUrl: management.baseURL.absoluteString,
+                origin: RipulDomain.siteURL,
+                preferClerkToken: true
+            )
+        // Solutions is already gated by the host (admin tab in Ripul app,
+        // developer audience in SDK hosts where `/v1/me` gates admin rows);
+        // always load the `solutions` CMS layout with Clerk auth + admin role
+        // so `CmsPageLoader` never falls back to anonymous visitor mode.
+        cfg.preferClerkToken = true
+        cfg.userRole = "admin"
+        if cfg.origin == nil { cfg.origin = RipulDomain.siteURL }
+        return cfg
+    }
+
+    private var hostInputs: RipulSolutionsCmsHostDataBuilder.Inputs {
+        RipulSolutionsCmsHostDataBuilder.Inputs(
+            showsTheme: !RipulThemeEngine.styleKinds.isEmpty || RipulThemeEngine.remoteTheme != nil,
+            canManageSiteKeys: canManageSiteKeys,
+            showsBuilds: management.buildsApp != nil,
+            showsSiteKeyAdmin: management.showsSiteKeyAdmin,
+            canManageUsers: canManageUsers,
+            canManageCms: canManageCms,
+            showsEndUserTesting: bridge.audience == .developer,
+            isEndUserTestingEnabled: bridge.isEndUserTestingEnabled
+        )
+    }
 
     public var body: some View {
-        rows
+        CmsPageView(
+            cmsId: RipulFirstPartyCms.ripulAppCmsId,
+            pageSlug: "solutions",
+            clientConfig: cmsClientConfig,
+            visitorSiteKey: cmsConfig.siteKey,
+            edgeSwipeEnabled: false,
+            themeSource: .host,
+            authReady: true,
+            hostData: cachedHostData.isEmpty ? RipulSolutionsCmsHostDataBuilder.build(hostInputs) : cachedHostData,
+            hostActionHandler: handleCmsAction,
+            scrollPerfPath: "solutions",
+            managesNavigationTitle: false,
+            hidesTopEdgeEffect: true,
+            bundledSnapshot: cmsConfig.bundledSnapshotData,
+            enableOfflineSnapshotCache: true
+        )
+            .onChange(of: hostInputs, initial: true) { _, next in
+                cachedHostData = RipulSolutionsCmsHostDataBuilder.build(next)
+            }
             // Opaque, like every other sidebar destination (Files, Dock, CMS
             // Test Bed). Without it the screen is only its glass panel and the
             // app sidebar shows straight through the gaps.
@@ -383,170 +435,45 @@ public struct RipulSolutionsScreen: View {
             }
     }
 
-    private var rows: some View {
-        ScrollView(.vertical) {
-            VStack(spacing: 0) {
-                if !RipulThemeEngine.styleKinds.isEmpty || RipulThemeEngine.remoteTheme != nil {
-                    row(title: "Theme", subtitle: "Edit elements and text, then publish to the app",
-                        icon: "paintpalette", identifier: "SolutionManagement.theme") { showingTheme = true }
-                    Divider().padding(.leading, 44)
+    private func handleCmsAction(_ name: String, _ params: [String: CmsJSON]) {
+        switch name {
+        case "solutions.openRow":
+            switch params["id"]?.displayString ?? "" {
+            case "theme": showingTheme = true
+            case "collections": showingCollections = true
+            case "macros": showingMacros = true
+            case "viewExplorer":
+                // Collapse the console first, then present over the HOST
+                // window (the explorer inspects the host app, never the
+                // console's own overlay window).
+                if #available(iOS 26.0, *) {
+                    RipulDevAssistantOverlay.shared.collapse()
+                    RipulViewExplorer.present(in: ScreenElementFinder.hostWindow(), bridge: bridge)
                 }
-                row(
-                    title: "Tool Collections",
-                    subtitle: "Group tools; agents expand a group on demand",
-                    icon: "folder.badge.gearshape",
-                    identifier: "SolutionManagement.collections"
-                ) { showingCollections = true }
-
-                Divider().padding(.leading, 44)
-
-                row(
-                    title: "Macros",
-                    subtitle: "Recorded workflows; publish one to make it agent-callable",
-                    icon: "record.circle",
-                    identifier: "SolutionManagement.macros"
-                ) { showingMacros = true }
-
-                Divider().padding(.leading, 44)
-
-                row(
-                    title: "Inspector",
-                    subtitle: "Inspect native and web elements; record macros",
-                    icon: "viewfinder",
-                    identifier: "SolutionManagement.viewExplorer"
-                ) {
-                    // Collapse the console first, then present over the HOST
-                    // window (the explorer inspects the host app, never the
-                    // console's own overlay window).
-                    if #available(iOS 26.0, *) {
-                        RipulDevAssistantOverlay.shared.collapse()
-                        RipulViewExplorer.present(in: ScreenElementFinder.hostWindow(), bridge: bridge)
-                    }
-                }
-
-                // Both sit on /admin/ routes demanding admin:manage_site_keys.
-                if canManageSiteKeys {
-                    Divider().padding(.leading, 44)
-
-                    row(
-                        title: "Solution Contexts",
-                        subtitle: "What a session can do — tools and prompt",
-                        icon: "square.stack.3d.up",
-                        identifier: "SolutionManagement.contexts"
-                    ) { showingContexts = true }
-
-                    Divider().padding(.leading, 44)
-                    row(
-                        title: "View Contexts",
-                        subtitle: "Tabs, chat features, and appearance",
-                        icon: "rectangle.3.group",
-                        identifier: "SolutionManagement.viewContexts"
-                    ) { showingViewContexts = true }
-                }
-
-                if management.buildsApp != nil {
-                    Divider().padding(.leading, 44)
-                    row(
-                        title: "Builds",
-                        subtitle: "Install a published build — history and release notes",
-                        icon: "shippingbox",
-                        identifier: "SolutionManagement.builds"
-                    ) { showingBuilds = true }
-                }
-
-                // `showsSiteKeyAdmin` is the host's answer (an ordinary SDK
-                // host leaves the platform's own workbench off its surface
-                // entirely); the permission is the server's. Both must hold.
-                if management.showsSiteKeyAdmin && canManageSiteKeys {
-                    Divider().padding(.leading, 44)
-                    row(
-                        title: "Site Keys",
-                        subtitle: "Assign contexts to apps — allowed, default, surfaces",
-                        icon: "key",
-                        identifier: "SolutionManagement.siteKeys"
-                    ) { showingSiteKeys = true }
-
-                    Divider().padding(.leading, 44)
-                    row(
-                        title: "Models",
-                        subtitle: "The model catalog — pricing, tiers, defaults",
-                        icon: "cube",
-                        identifier: "SolutionManagement.models"
-                    ) { showingModels = true }
-
-                    if canManageUsers {
-                        Divider().padding(.leading, 44)
-                        row(
-                            title: "Users",
-                            subtitle: "Ripul accounts from Clerk — role, tier, usage",
-                            icon: "person.2",
-                            identifier: "SolutionManagement.users"
-                        ) { showingUsers = true }
-
-                        // Same directory, same permission: the server gates
-                        // `/admin/notifications/*` on admin:manage_users too.
-                        Divider().padding(.leading, 44)
-                        row(
-                            title: "Messages",
-                            subtitle: "Push a notification to people or teams",
-                            icon: "paperplane",
-                            identifier: "SolutionManagement.messages"
-                        ) { showingMessages = true }
-                    }
-
-                    Divider().padding(.leading, 44)
-                    row(
-                        title: "Voice Profiles",
-                        subtitle: "Speech config site keys bind to — voice, language, terms",
-                        icon: "person.wave.2",
-                        identifier: "SolutionManagement.voiceProfiles"
-                    ) { showingVoiceProfiles = true }
-
-                    if canManageCms {
-                        Divider().padding(.leading, 44)
-                        row(
-                            title: "Row Billing",
-                            subtitle: "Bill CRM rows via Stripe — account, rules, prices",
-                            icon: "creditcard",
-                            identifier: "SolutionManagement.billing"
-                        ) { showingBilling = true }
-                    }
-                }
-
-                if bridge.audience == .developer {
-                    Divider().padding(.leading, 44)
-                    Toggle(isOn: Binding(
-                        get: { bridge.isEndUserTestingEnabled },
-                        set: { on in
-                            if on { confirmAbsorption = true } else { bridge.setEndUserTesting(false) }
-                        }
-                    )) {
-                        HStack(spacing: 12) {
-                            Image(systemName: "person.badge.key")
-                                .font(.ripulIcon(.body))
-                                .foregroundStyle(.tint)
-                                .frame(width: 24)
-                            VStack(alignment: .leading, spacing: 1) {
-                                Text("Include end-user tools")
-                                    .font(.ripul(.subheadline, weight: .medium))
-                                Text("Lend this dev agent the app's tools — this session only")
-                                    .font(.ripul(.caption))
-                                    .foregroundStyle(.ripul(.textSecondary))
-                            }
-                        }
-                    }
-                    .padding(.horizontal, 12)
-                    .padding(.vertical, 10)
-                    .uiKitIdentifier("SolutionManagement.endUserTesting")
-                }
+            case "contexts": showingContexts = true
+            case "viewContexts": showingViewContexts = true
+            case "builds": showingBuilds = true
+            case "siteKeys": showingSiteKeys = true
+            case "models": showingModels = true
+            case "users": showingUsers = true
+            case "messages": showingMessages = true
+            case "voiceProfiles": showingVoiceProfiles = true
+            case "billing": showingBilling = true
+            default: break
             }
-            .modifier(GlassPanelBackground())
-            .padding(.horizontal, 16)
-            .padding(.top, 8)
-            .padding(.bottom, 24)
+
+        case "solutions.toggleRow":
+            guard params["id"]?.displayString == "endUserTesting" else { return }
+            let enabled = params["enabled"]?.displayString == "true"
+            if enabled {
+                confirmAbsorption = true
+            } else {
+                bridge.setEndUserTesting(false)
+            }
+
+        default:
+            break
         }
-        .ripulHideScrollEdgeEffects()
-        .frame(maxWidth: .infinity, maxHeight: .infinity)
     }
 
     /// The replay HUD's return ticket: a finished replay's strip tap deep-
@@ -555,41 +482,6 @@ public struct RipulSolutionsScreen: View {
     private func consumeMacroDeepLink() {
         guard MacroDeepLink.pendingEditorMacro != nil else { return }
         showingMacros = true
-    }
-
-    @ViewBuilder
-    private func row(
-        title: String,
-        subtitle: String,
-        icon: String,
-        identifier: String,
-        action: @escaping () -> Void
-    ) -> some View {
-        Button(action: action) {
-            HStack(spacing: 12) {
-                Image(systemName: icon)
-                    .font(.ripulIcon(.body))
-                    .foregroundStyle(.tint)
-                    .frame(width: 24)
-                VStack(alignment: .leading, spacing: 1) {
-                    Text(title)
-                        .font(.ripul(.subheadline, weight: .medium))
-                        .foregroundStyle(.ripul(.text))
-                    Text(subtitle)
-                        .font(.ripul(.caption))
-                        .foregroundStyle(.ripul(.textSecondary))
-                }
-                Spacer()
-                Image(systemName: "chevron.right")
-                    .font(.ripulIcon(.caption))
-                    .foregroundStyle(.ripul(.textTertiary))
-            }
-            .padding(.horizontal, 12)
-            .padding(.vertical, 10)
-            .contentShape(Rectangle())
-        }
-        .buttonStyle(.plain)
-        .uiKitIdentifier(identifier)
     }
 }
 

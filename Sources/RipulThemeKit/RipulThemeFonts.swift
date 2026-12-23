@@ -1,6 +1,8 @@
 import SwiftUI
 #if canImport(UIKit)
 import UIKit
+#elseif canImport(AppKit)
+import AppKit
 #endif
 
 // MARK: - Fonts a view can use
@@ -43,13 +45,37 @@ extension Font {
 
     /// A fixed size in the theme's family, for the places a text style does not fit.
     /// With no theme, `Font.system(size:weight:)` (and `design: .monospaced` for `.code`).
-    public static func ripul(size: CGFloat, weight: Font.Weight? = nil, family: RipulFontFamily = .text) -> Font {
+    public static func ripul(
+        size: CGFloat,
+        weight: Font.Weight? = nil,
+        family: RipulFontFamily = .text,
+        italic: Bool = false
+    ) -> Font {
         let face = RipulTheme.face(family)
         guard face.hasPrefix("system") else {
+            if italic {
+                #if canImport(UIKit)
+                let base = UIFontDescriptor(fontAttributes: [.family: face])
+                if let italicDescriptor = base.withSymbolicTraits(.traitItalic) {
+                    let uiFont = UIFont(descriptor: italicDescriptor, size: size)
+                    let font = Font(uiFont)
+                    return weight.map { font.weight($0) } ?? font
+                }
+                #elseif canImport(AppKit)
+                let base = NSFontDescriptor(fontAttributes: [.family: face]).withSymbolicTraits(.italic)
+                if let nsFont = NSFont(descriptor: base, size: size) {
+                    let font = Font(nsFont)
+                    return weight.map { font.weight($0) } ?? font
+                }
+                #endif
+                let font = Font.custom(face, fixedSize: size).italic()
+                return weight.map { font.weight($0) } ?? font
+            }
             let font = Font.custom(face, fixedSize: size)
             return weight.map { font.weight($0) } ?? font
         }
-        return .system(size: size, weight: weight, design: RipulTheme.design(face))
+        let sys = Font.system(size: size, weight: weight, design: RipulTheme.design(face))
+        return italic ? sys.italic() : sys
     }
 
     /// The size of an SF Symbol. Never themed: a font on an `Image` is an icon size, not type.

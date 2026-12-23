@@ -52,6 +52,22 @@ final class CmsSidebarTests: XCTestCase {
         XCTAssertTrue(CmsChoiceList.queryOptions(rows, props: [:]).isEmpty, "no value column: no options")
     }
 
+    func testQuerySymbolsUseTheFirstDistinctRowAndLeaveOtherListsAlone() throws {
+        let rows = [
+            props(##"{"id":1,"badge":"  cup.and.saucer.fill ","ink":"#256C66","name":"Cafe"}"##),
+            props(#"{"id":1,"badge":"bag.fill","name":"Second role"}"#),
+            props(#"{"id":2,"badge":"  "}"#),
+            props(#"{"id":3,"badge":false}"#)
+        ]
+        let config = props(#"{"valueColumn":"id","labelColumn":"name","iconColumn":"badge","colorColumn":"ink"}"#)
+        let options = CmsChoiceList.queryOptions(rows, props: config)
+        XCTAssertEqual(options.map(\.id), ["1", "2", "3"])
+        XCTAssertEqual(options.compactMap(\.symbol), ["cup.and.saucer.fill"])
+        XCTAssertEqual(options.first?.color, "#256C66")
+        XCTAssertEqual(options.first?.row, rows.first)
+        XCTAssertTrue(CmsChoiceList.queryOptions(rows, props: ["valueColumn": .string("id")]).allSatisfy { $0.symbol == nil })
+    }
+
     // MARK: Choosing
 
     func testDefaultsTogglesAndMinimum() {
@@ -74,6 +90,19 @@ final class CmsSidebarTests: XCTestCase {
         XCTAssertEqual(highlight.toggled(["a"], option: options[0]), ["a"], "a highlight stays chosen")
         XCTAssertEqual(CmsChoiceList(props(#"{ "defaultSelection": ["b"] }"#)).initialSelection(options), ["b"])
         XCTAssertEqual(CmsChoiceList(props(#"{ "look": "fancy" }"#)).look, nil)
+    }
+
+    func testRefreshSelectsOnlyNewOptionsAndRetiresMissingOnes() {
+        let list = CmsChoiceList(props(#"{"selectionMode":"multi","minSelected":1,"selectNewOptions":true}"#))
+        let known: Set<String> = ["a", "b"]
+        XCTAssertEqual(list.refreshed(["b"], previous: known, available: ["b", "a", "c"]), ["b", "c"])
+        XCTAssertEqual(list.refreshed(["b"], previous: known, available: ["a", "b"]), ["b"])
+        XCTAssertEqual(list.refreshed(["a"], previous: known, available: ["b", "c"]), ["c"])
+        XCTAssertEqual(list.refreshed(["b"], previous: known, available: ["a"]), ["a"])
+        XCTAssertEqual(list.refreshed(["a"], previous: known, available: []), [])
+        XCTAssertEqual(list.refreshed([], previous: [], available: ["c"]), ["c"])
+        XCTAssertFalse(CmsChoiceList(props(#"{"selectionMode":"multi"}"#)).selectNewOptions)
+        XCTAssertFalse(CmsChoiceList(props(#"{"selectNewOptions":true}"#)).selectNewOptions)
     }
 
     // MARK: Output
@@ -103,6 +132,31 @@ final class CmsSidebarTests: XCTestCase {
     }
 
     // MARK: The drawer, openSidebar, sidebarWidth
+
+    func testPageReservesOnlyAnOptedInFinalHostSlot() throws {
+        let page = json(CmsPage.self, #"""
+        { "id": "p", "slug": "example", "title": "Page", "bodyType": "blocks",
+          "blocks": { "layout": "list", "items": [
+            { "id": "heading", "type": "masthead", "props": {} },
+            { "id": "fields", "type": "hostSlot", "props": {} },
+            { "id": "actions", "type": "hostSlot", "props": {}, "frame": { "pin": "bottom" } } ] } }
+        """#)
+        let parts = CmsLevers.pageParts(page.blocks)
+        XCTAssertEqual(parts.body?.allBlocks().map(\.id), ["heading", "fields"])
+        XCTAssertEqual(parts.footer?.id, "actions")
+        XCTAssertNil(CmsLevers.pageParts(parts.body).footer)
+        var footer = try XCTUnwrap(parts.footer)
+        let heading = try XCTUnwrap(parts.body?.allBlocks().first)
+        XCTAssertNil(CmsLevers.pageParts(.list(items: [footer, heading], frame: nil)).footer)
+        footer.hidden = true
+        XCTAssertNil(CmsLevers.pageParts(.list(items: [heading, footer], frame: nil)).footer)
+        footer.hidden = nil
+        footer.frame?.size = "fill"
+        XCTAssertNil(CmsLevers.pageParts(.list(items: [heading, footer], frame: nil)).footer)
+        footer.frame?.size = nil
+        footer.type = "cards"
+        XCTAssertNil(CmsLevers.pageParts(.list(items: [heading, footer], frame: nil)).footer)
+    }
 
     func testPinBottomSplitsTheRegion() {
         let page = json(CmsPage.self, #"""
@@ -157,6 +211,32 @@ final class CmsSidebarTests: XCTestCase {
         XCTAssertFalse(CmsEdgeDrag.startsAtEdge(30, width: 402, leading: true), "further in: the content's")
         XCTAssertTrue(CmsEdgeDrag.startsAtEdge(395, width: 402, leading: false))
         XCTAssertFalse(CmsEdgeDrag.startsAtEdge(200, width: 402, leading: false))
+    }
+
+    @MainActor
+    func testRowActionPushesDetailsWithoutChangingTheListFilter() {
+        let runtime = CmsRuntime(cmsId: "c", client: CmsClient(config: CmsClientConfig(getToken: { nil })))
+        runtime.openDrawer = CmsRuntime.DrawerRequest(edge: .leading, slot: .list(items: [], frame: nil))
+        let filter = props(#"{ "value": [2, 4] }"#)
+        runtime.setSelectedRows("filter", rows: [filter])
+        runtime.setSelectedRows("jobs", rows: [props(#"{ "id": 2 }"#)])
+        var action = props(#"""
+        {"actionType":"navigatePage","targetPageSlug":"details","selectRowForQuery":"jobs",
+         "form":{"mutationSlug":"edit_job"},"_formRow":{"id":4,"name":"Second job"}}
+        """#)
+        XCTAssertTrue(runtime.navigateFromRow(action))
+        XCTAssertEqual(runtime.selectedRow("jobs"), action.object("_formRow"))
+        XCTAssertEqual(runtime.selectedRow("filter"), filter)
+        XCTAssertEqual(runtime.pendingNavigation?.pageSlug, "details")
+        XCTAssertNil(runtime.openDrawer)
+        action["selectRowForQuery"] = nil
+        XCTAssertFalse(runtime.navigateFromRow(action))
+        action["selectRowForQuery"] = .string("jobs")
+        action["actionType"] = .string("mutation")
+        XCTAssertFalse(runtime.navigateFromRow(action))
+        action["actionType"] = .string("navigatePage")
+        action["_formRow"] = nil
+        XCTAssertFalse(runtime.navigateFromRow(action))
     }
 
     func testOpenSidebarOnACard() {

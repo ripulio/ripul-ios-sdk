@@ -75,7 +75,7 @@ struct CmsRotaPlanSheet: View {
         Section {
             Button { importing = true } label: { Label("Upload bookings, events or an old rota", systemImage: "arrow.up.doc") }
             HStack {
-                TextField("Or tell ask wac what's on", text: $note, axis: .vertical).lineLimit(1...4)
+                TextField("Or tell \(model.copy.assistant) what's on", text: $note, axis: .vertical).lineLimit(1...4)
                 Button {
                     let n = note.trimmingCharacters(in: .whitespacesAndNewlines)
                     guard !n.isEmpty else { return }
@@ -100,7 +100,7 @@ struct CmsRotaPlanSheet: View {
                     .font(.system(size: 14)).foregroundColor(theme.textSecondary)
             }
         } header: { Text("1 · What's on") } footer: {
-            Text("ask wac reads what you give it and suggests the shifts you need this \(model.word).")
+            Text("\(model.copy.assistantFirst) reads what you give it and suggests the shifts you need this \(model.word).")
         }
     }
 

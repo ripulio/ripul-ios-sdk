@@ -6,8 +6,14 @@ import UIKit
 struct PreviewTestHost: App {
     var body: some Scene {
         WindowGroup {
-            if ProcessInfo.processInfo.arguments.contains("--explorer-agent-touch-ui-tests") {
+            if ProcessInfo.processInfo.arguments.contains("--scroll-rig-ui-tests") {
+                NativeChatScrollRigSurface(configuration: .init(
+                    arguments: ProcessInfo.processInfo.arguments, context: "functional"))
+                    .ignoresSafeArea()
+            } else if ProcessInfo.processInfo.arguments.contains("--explorer-agent-touch-ui-tests") {
                 ExplorerAgentTouchHarness().ignoresSafeArea()
+            } else if ProcessInfo.processInfo.arguments.contains("--voice-mode-panel-ui-tests") {
+                VoiceModePanelHarness()
             } else if ProcessInfo.processInfo.arguments.contains("--preview-dock-ui-tests") {
                 PreviewDockHarness()
             } else if ProcessInfo.processInfo.arguments.contains("--simulator-preview-ui-tests") {
@@ -36,9 +42,14 @@ struct PreviewTestHost: App {
                 NativeChatFollowHarness().preferredColorScheme(.dark)
             } else if ProcessInfo.processInfo.arguments.contains("--native-chat-entry-ui-tests") {
                 NativeChatEntryHarnessSurface()
+            } else if ProcessInfo.processInfo.arguments.contains("--waiting-button-ui-tests") {
+                WaitingButtonHarnessSurface()
             } else if ProcessInfo.processInfo.arguments.contains("--native-chat-ui-tests") {
                 NativeChatHarnessSurface()
-                    .preferredColorScheme(ProcessInfo.processInfo.arguments.contains("--light-appearance") ? .light : .dark)
+                    .preferredColorScheme(
+                        (ProcessInfo.processInfo.arguments.contains("--light-appearance")
+                            || ProcessInfo.processInfo.arguments.contains("--light")) ? .light : .dark
+                    )
             } else if ProcessInfo.processInfo.arguments.contains("--preview-ui-tests") {
                 PreviewHarnessSurface().ignoresSafeArea()
             } else {
@@ -567,14 +578,6 @@ private struct NativeChatEntryHarnessSurface: View {
                                 }
                             }
                             .accessibilityIdentifier("NativeChatEntryHarness.nudge")
-                            Button("Switch") {
-                                // As Settings > Debug > Native Chat Performance > Owned chat list does.
-                                let key = NativeChatPerformance.key(.ownedList)
-                                let on = UserDefaults.standard.object(forKey: key) as? Bool ?? true
-                                UserDefaults.standard.set(!on, forKey: key)
-                                NativeChatPerformance.notifyChanged()
-                            }
-                            .accessibilityIdentifier("NativeChatEntryHarness.switchScroller")
                             Button("Hitches") {
                                 hitches.scroller = { [finder] in finder.find() }
                                 hitches.start(seconds: 60)
@@ -790,7 +793,14 @@ private struct NativeChatHarnessSurface: View {
         if ProcessInfo.processInfo.arguments.contains("--scene=3") { return 3 }
         if ProcessInfo.processInfo.arguments.contains("--scene=4") { return 4 }
         if ProcessInfo.processInfo.arguments.contains("--scene=5") { return 5 }
+        if ProcessInfo.processInfo.arguments.contains("--scene=6") { return 6 }
+        if ProcessInfo.processInfo.arguments.contains("--scene=7") { return 7 }
         return 1
+    }()
+    private let forcedColorScheme: ColorScheme? = {
+        if ProcessInfo.processInfo.arguments.contains("--dark") { return .dark }
+        if ProcessInfo.processInfo.arguments.contains("--light") { return .light }
+        return nil
     }()
 
     var body: some View {
@@ -847,8 +857,14 @@ private struct NativeChatHarnessSurface: View {
 
             NativeChatView(store: bridge.nativeChat, bridge: bridge)
         }
+        .preferredColorScheme(forcedColorScheme)
         .modifier(ToolCallDetailsPresenter(store: bridge.toolCallDetails, onDismiss: { _ in }))
         .onAppear {
+            if ProcessInfo.processInfo.arguments.contains("--thinking=folded") {
+                bridge.showThinkingMode = "folded"
+            } else if ProcessInfo.processInfo.arguments.contains("--thinking=none") {
+                bridge.showThinkingMode = "none"
+            }
             loadScene(scene)
         }
     }
@@ -864,6 +880,10 @@ private struct NativeChatHarnessSurface: View {
             bridge.nativeChat.applyBackfill(Self.scene4Entries())
         case 5:
             bridge.nativeChat.applyBackfill(Self.scene5Entries())
+        case 6:
+            bridge.nativeChat.applyBackfill(Self.scene6Entries())
+        case 7:
+            bridge.nativeChat.applyBackfill(Self.scene7Entries())
         default:
             bridge.nativeChat.applyBackfill(Self.scene1Entries())
         }
@@ -1297,6 +1317,274 @@ private struct NativeChatHarnessSurface: View {
         return [userMsg, reply]
     }
 
+    /// Dense agent work burst (`--scene=6`): mirrors a real multi-step audit session with
+    /// interleaved thinking, repeated single-type tool calls, multi-tool calls, and 3 peer
+    /// agent messages so folded coalescing, hug-content pill sizing, status discipline, and
+    /// inset-grouped comms cards can be verified visually on device.
+    private static func scene6Entries() -> [[String: Any]] {
+        // Older than 20 s so multi-tool bursts start collapsed, matching real history.
+        let t0: Double = (Date().timeIntervalSince1970 - 120) * 1000
+
+        func tool(
+            _ id: String,
+            label: String,
+            symbol: String,
+            status: String = "completed",
+            offsetMs: Double,
+            commsTarget: String? = nil
+        ) -> [String: Any] {
+            var tc: [String: Any] = [
+                "id": id,
+                "toolName": label,
+                "label": label,
+                "rendererName": label,
+                "symbol": symbol,
+                "status": status,
+                "timestamp": t0 + offsetMs,
+                "arguments": "{}",
+                "result": "ok",
+                "diagnostics": "{}",
+            ]
+            if let commsTarget {
+                tc["agentComms"] = [
+                    "kind": "send",
+                    "verb": "Message to",
+                    "target": ["name": commsTarget],
+                    "status": ["text": "Replied", "tone": "ok"],
+                    "sent": "Shared payslip verification findings and test numbers.",
+                    "reply": "Confirmed — matches the 3.1.80 test run.",
+                    "details": [] as [[String: Any]],
+                ] as [String: Any]
+            }
+            return [
+                "messageId": id,
+                "chatId": "chat-demo",
+                "role": "assistant",
+                "method": "llmRequest.toolStatus",
+                "content": "",
+                "status": status,
+                "timestamp": t0 + offsetMs,
+                "toolCall": tc,
+            ]
+        }
+
+        func thought(_ id: String, _ text: String, offsetMs: Double) -> [String: Any] {
+            [
+                "messageId": id,
+                "chatId": "chat-demo",
+                "role": "assistant",
+                "method": "llmRequest.toolStatus",
+                "content": "",
+                "status": "success",
+                "timestamp": t0 + offsetMs,
+                "thinking": ["content": text, "isStreaming": false] as [String: Any],
+            ]
+        }
+
+        let userPrompt: [String: Any] = [
+            "messageId": "u-audit",
+            "chatId": "chat-demo",
+            "role": "user",
+            "kind": "user",
+            "content": "Run the payslip audit and notify the three review threads once verified.",
+            "timestamp": t0,
+            "isOwnMessage": true,
+        ]
+
+        let singleToolAfterMsg: [String: Any] = [
+            "messageId": "a-mid",
+            "chatId": "chat-demo",
+            "role": "assistant",
+            "kind": "assistant",
+            "content": "Initial checks passed across all 145 cases. I have notified the three review threads and started the final verification pass.",
+            "timestamp": t0 + 3_200,
+            "respondent": [
+                "label": "Opus 4.6",
+                "modelId": "claude-opus-4-6",
+                "provider": "anthropic",
+                "contextPercent": 15,
+            ] as [String: Any],
+        ]
+
+        return [
+            userPrompt,
+            // Burst 1: 14 tools interleaved with 5 thinking steps + 3 agent comms cards
+            tool("s6-c1", label: "List files", symbol: "folder", offsetMs: 100),
+            tool("s6-c2", label: "Grep", symbol: "magnifyingglass", offsetMs: 200),
+            tool("s6-c3", label: "Read file", symbol: "eye", offsetMs: 300),
+            tool("s6-c4", label: "Grep", symbol: "magnifyingglass", offsetMs: 400),
+            tool("s6-c5", label: "Git status", symbol: "terminal", offsetMs: 500),
+            thought("s6-th1", "Checking the payslip calculation helpers against the holiday-overtime rules.", offsetMs: 600),
+            tool("s6-c6", label: "Read file", symbol: "eye", offsetMs: 700),
+            tool("s6-c7", label: "Read file", symbol: "eye", offsetMs: 800),
+            thought("s6-th2", "Cross-referencing the second batch of payroll fixtures.", offsetMs: 900),
+            tool("s6-c8", label: "Read file", symbol: "eye", offsetMs: 1_000),
+            tool("s6-c9", label: "Read file", symbol: "eye", offsetMs: 1_100),
+            thought("s6-th3", "Inspecting HEAD and recent commits on the 3.1.80 release branch.", offsetMs: 1_200),
+            tool("s6-c10", label: "Git + Head", symbol: "terminal", offsetMs: 1_300),
+            tool("s6-c11", label: "Git + Head", symbol: "terminal", offsetMs: 1_400),
+            thought("s6-th4", "Confirming the scheduled audit job and checking the diff.", offsetMs: 1_500),
+            tool("s6-c12", label: "Ripul schedule", symbol: "wrench.and.screwdriver", offsetMs: 1_600),
+            tool("s6-c13", label: "Git diff", symbol: "terminal", offsetMs: 1_700),
+            thought("s6-th5", "Scheduling follow-up and messaging all three peer review chats.", offsetMs: 1_800),
+            tool("s6-c14", label: "Ripul schedule", symbol: "wrench.and.screwdriver", offsetMs: 1_900),
+            tool("s6-m1", label: "Send to agent", symbol: "bubble.left.and.bubble.right", offsetMs: 2_000, commsTarget: "Wac 3.1 test lab handover"),
+            tool("s6-m2", label: "Send to agent", symbol: "bubble.left.and.bubble.right", offsetMs: 2_100, commsTarget: "WAC 3.1.4 calendar holiday-overtime display review"),
+            tool("s6-m3", label: "Send to agent", symbol: "bubble.left.and.bubble.right", offsetMs: 2_200, commsTarget: "Code review request for WAC Rails hotfix"),
+            // Burst 2: single-tool pill with count (to verify hug-content sizing & no green checkmark!)
+            thought("s6-th6", "Double-checking the final summary files before replying.", offsetMs: 2_400),
+            tool("s6-c15", label: "Read file", symbol: "eye", offsetMs: 2_500),
+            tool("s6-c16", label: "Read file", symbol: "eye", offsetMs: 2_600),
+            singleToolAfterMsg,
+        ]
+    }
+
+    /// Unified sender metaphor gallery (`--scene=7`): stacks every attributed native
+    /// sender (shared human, own group voice, user note, incoming peer agent, Answer
+    /// notice, plain Trainyard notice, Gemini assistant card, and Trainyard job card)
+    /// so top-edge cut-in tab consistency, edge alignment, human-only circular avatars,
+    /// and tap action crossfade can be audited together on device.
+    private static func scene7Entries() -> [[String: Any]] {
+        let t0: Double = 1_765_100_000_000
+
+        let sharedHuman: [String: Any] = [
+            "messageId": "s7-human-other",
+            "chatId": "chat-demo",
+            "role": "user",
+            "kind": "user",
+            "content": "Can we check that every sender card uses the same top-edge cut-in tab?",
+            "timestamp": t0,
+            "senderLabel": "Alex Rivera",
+            "senderUserId": "user-alex",
+            "isGroupChat": true,
+            "isOwnMessage": false,
+        ]
+
+        let ownGroupVoice: [String: Any] = [
+            "messageId": "s7-own-voice",
+            "chatId": "chat-demo",
+            "role": "user",
+            "kind": "user",
+            "content": "Yes — keep circular photos strictly for real people and move every system and agent label into the top border.",
+            "timestamp": t0 + 1_000,
+            "senderLabel": "Peter Maude",
+            "isGroupChat": true,
+            "isOwnMessage": true,
+            "isVoice": true,
+        ]
+
+        let noteMsg: [String: Any] = [
+            "messageId": "s7-note",
+            "chatId": "chat-demo",
+            "role": "user",
+            "kind": "userNote",
+            "content": "Verify top-edge cut-in tabs in both dark and light appearance with no redundant left stripes.",
+            "timestamp": t0 + 2_000,
+            "senderLabel": "Note",
+            "isNote": true,
+        ]
+
+        let peerAgent: [String: Any] = [
+            "messageId": "s7-peer-agent",
+            "chatId": "chat-demo",
+            "role": "user",
+            "kind": "user",
+            "content": "All 145 payroll verification cases passed on the 3.1.80 release branch.",
+            "timestamp": t0 + 3_000,
+            "senderLabel": "Wac 3.1 test lab (sent a message)",
+            "isGroupChat": true,
+            "isOwnMessage": false,
+            "senderAgent": [
+                "agentId": "cli_wac_test_lab",
+                "model": "claude-opus-4-6",
+                "runtime": "claude",
+            ] as [String: Any],
+        ]
+
+        let answerNotice: [String: Any] = [
+            "messageId": "s7-answer",
+            "chatId": "chat-demo",
+            "role": "user",
+            "kind": "user",
+            "content": "The answer to your earlier question came in from Peter Maude: \"Unify all native senders (Recommended)\".",
+            "timestamp": t0 + 4_000,
+            "senderLabel": "Answer",
+            "senderNotice": "answer",
+            "isGroupChat": true,
+            "isOwnMessage": false,
+        ]
+
+        let plainTrainyardNotice: [String: Any] = [
+            "messageId": "s7-trainyard-plain",
+            "chatId": "chat-demo",
+            "role": "user",
+            "kind": "user",
+            "content": "Trainyard: the ios train you asked for (train_10351) has arrived. Commit 2e337f603 shipped.",
+            "timestamp": t0 + 5_000,
+            "senderLabel": "Trainyard",
+            "senderNotice": "trainyard",
+            "isGroupChat": true,
+            "isOwnMessage": false,
+        ]
+
+        let geminiReply: [String: Any] = [
+            "messageId": "s7-gemini",
+            "chatId": "chat-demo",
+            "role": "assistant",
+            "kind": "assistant",
+            "content": "Re-running the test suite now via Trainyard (`job_8058`). I'll inspect every screenshot once the job completes.",
+            "timestamp": t0 + 6_000,
+            "respondent": [
+                "label": "Gemini 4 Neon Xhigh",
+                "modelId": "gemini-4-neon-xhigh",
+                "provider": "google",
+                "contextPercent": 28,
+            ] as [String: Any],
+        ]
+
+        let trainyardJob: [String: Any] = [
+            "messageId": "s7-job",
+            "chatId": "chat-demo",
+            "role": "user",
+            "kind": "user",
+            "content": "[Trainyard job · job_8058 · Succeeded]\nLabel: chat-stream-design iOS UI + unit tests (pass 2)",
+            "timestamp": t0 + 120_000,
+            "senderLabel": "Trainyard",
+            "senderNotice": "trainyard",
+            "isGroupChat": true,
+            "isOwnMessage": false,
+            "trainyardJob": [
+                "kind": "job",
+                "jobId": "job_8058",
+                "label": "chat-stream-design iOS UI + unit tests (pass 2)",
+                "outcome": "succeeded",
+                "exitCode": 0,
+                "startedAt": t0 + 6_000,
+                "endedAt": t0 + 120_000,
+                "durationMs": 114_000.0,
+                "cwd": "/Volumes/WD Black 4TB/Checkouts/worktrees/ripul/chat-stream-design",
+                "command": "bash ripul-ios-sdk/scripts/test-host-screen-preview.sh 0808E285",
+                "logFile": "/Users/dev/.ripul/trains/jobs/job_8058.log",
+                "ranOn": "Mac mini",
+                "whereNote": "Ran on Mac mini; its products are in place here.",
+                "logTail": (1...17).map { "line \($0): Test Case passed" }.joined(separator: "\n"),
+                "logTruncated": true,
+                "machineId": "machine-STUDIO",
+            ] as [String: Any],
+        ]
+
+        return [
+            sharedHuman,
+            ownGroupVoice,
+            noteMsg,
+            peerAgent,
+            answerNotice,
+            plainTrainyardNotice,
+            geminiReply,
+            trainyardJob,
+        ]
+    }
+
     /// A PNG, as base64, one point per pixel: a 100 px grid, a ring in the
     /// middle and its corners labelled, so a picture shows which part is in view.
     private static func testCard(width: CGFloat, height: CGFloat, hue: CGFloat) -> String {
@@ -1350,5 +1638,31 @@ private struct NativeChatLoadingHarnessSurface: View {
     }
     private func set(_ wire: [String: Any]) {
         bridge.nativeChat.applyLoadingState(NativeChatLoadingState(wire: wire)!, chatId: "loading-test")
+    }
+}
+
+private struct WaitingButtonHarnessSurface: View {
+    @State private var openedCount = 0
+
+    var body: some View {
+        VStack(spacing: 12) {
+            Text("opened=\(openedCount)")
+                .accessibilityIdentifier("WaitingButtonHarness.opened")
+        }
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .onAppear {
+            UserDefaults.standard.removeObject(forKey: "ripul.waitingOnYou.buttonPosition")
+            WaitingOnYouCentre.shared.offer(focusing: "fixture-question", asButton: true)
+            WaitingOnYouFloatingButtonWindow.show(count: 2)
+        }
+        .onChange(of: WaitingOnYouCentre.shared.isPresented) { _, presented in
+            if presented {
+                openedCount += 1
+                WaitingOnYouCentre.shared.close()
+            }
+        }
+        .onDisappear {
+            WaitingOnYouFloatingButtonWindow.hide()
+        }
     }
 }

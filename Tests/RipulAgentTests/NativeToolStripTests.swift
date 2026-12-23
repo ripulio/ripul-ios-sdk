@@ -1,11 +1,53 @@
 import XCTest
 import Combine
+import SwiftUI
 #if os(iOS)
+import UIKit
 import WebKit
+#elseif os(macOS)
+import AppKit
 #endif
 @testable import RipulAgent
 
 final class NativeToolStripTests: XCTestCase {
+    @MainActor func testStatusChangesKeepToolAndSummaryWidthsStable() {
+        #if os(macOS)
+        _ = NSApplication.shared
+        #endif
+        func measure(_ store: NativeToolStripStore) -> CGSize {
+            let strip = NativeToolStripContent(store: store).fixedSize()
+            #if os(iOS)
+            return UIHostingController(rootView: strip).sizeThatFits(in: CGSize(width: 500, height: 44))
+            #else
+            return NSHostingView(rootView: strip).fittingSize
+            #endif
+        }
+
+        for collapsed in [false, true] {
+            let store = NativeToolStripStore()
+            var snapshot = NativeToolStripSnapshot(
+                ownerId: "native-chat", chatId: "chat", groupId: "row", updatedAt: 1000,
+                tools: [NativeToolStripItem(id: "read", label: "Read", count: 3, rendererName: "Read", symbol: "eye")]
+            )
+            if collapsed {
+                snapshot.tools.append(NativeToolStripItem(id: "edit", label: "Edit", count: 1,
+                                                         rendererName: "Edit", symbol: "pencil"))
+            }
+            store.receive(snapshot, now: 22_000)
+            XCTAssertEqual(store.collapsed, collapsed)
+            let idle = measure(store)
+            XCTAssertGreaterThan(idle.width, 30)
+            for status: String? in ["pending", "running", "streaming", "failed", nil] {
+                snapshot.tools[0].status = status
+                store.receive(snapshot, now: 22_000)
+                XCTAssertEqual(store.collapsed, collapsed)
+                let size = measure(store)
+                XCTAssertEqual(size.width, idle.width, accuracy: 0.1)
+                XCTAssertEqual(size.height, idle.height, accuracy: 0.1)
+            }
+        }
+    }
+
     @MainActor func testBusyTasksStayVisibleAfterIdleAndTerminalStatusReleasesTheRow() {
         let store = NativeToolStripStore()
         let tools: [[String: Any]] = [["id": "a", "label": "Run tests", "count": 1, "status": "running"],
@@ -130,21 +172,91 @@ final class NativeToolStripTests: XCTestCase {
         XCTAssertNil(store.display)
     }
 
-    @MainActor func testOutputActivityDoesNotPublishDisplayAndRestartsIdle() {
+    @MainActor func testOutputActivityDoesNotPublishDisplayAndKeepsCollapsedRowCollapsedUntilTapped() {
         let store = NativeToolStripStore()
         store.receive(message(), now: 21_000)
         XCTAssertTrue(store.collapsed)
         var redraws = 0
         let subscription = store.$display.dropFirst().sink { _ in redraws += 1 }
         store.receive(message(time: 21_001), now: 21_001)
-        XCTAssertFalse(store.collapsed)
+        XCTAssertTrue(store.collapsed, "Once collapsed, output activity must not pop the summary pill back open")
         XCTAssertEqual(redraws, 0, "Output-only activity must not rebuild native buttons")
         store.expand()
+        XCTAssertFalse(store.collapsed, "Tapping expand opens the collapsed summary")
         store.receive(message(time: 21_001), now: 60_000)
         XCTAssertFalse(store.collapsed, "An equivalent replay preserves manual expansion")
         store.receive(message(time: 21_002), now: 60_000)
         XCTAssertTrue(store.collapsed)
         subscription.cancel()
+    }
+
+    @MainActor func testCollapsedRowStaysCollapsedAcrossNewToolsBusyWorkAndDetachedSyncUntilTapped() {
+        let registry = NativeChatRowStateRegistry()
+        let initialGroup = NativeChatToolGroup(
+            id: "grp-sticky",
+            chatId: "chat-1",
+            updatedAt: 1_000,
+            tools: [
+                NativeToolStripItem(id: "t1", label: "Read", count: 2, rendererName: "Read", symbol: "doc.text"),
+                NativeToolStripItem(id: "t2", label: "Grep", count: 1, rendererName: "Grep", symbol: "magnifyingglass"),
+            ],
+            callIdsByToolId: ["t1": ["c1", "c2"], "t2": ["c3"]],
+            taskRuns: [],
+            agentComms: [],
+            calls: [],
+            allCallIds: ["c1", "c2", "c3"]
+        )
+        let store = registry.toolStripStore(forRow: "toolGroup:grp-sticky", group: initialGroup)
+        XCTAssertTrue(store.collapsed, "Old multi-tool row starts collapsed")
+
+        // New tool call (even running) arrives after collapse: stays collapsed, updates count in place.
+        let nowMs = Date().timeIntervalSince1970 * 1000
+        let busyUpdate = NativeChatToolGroup(
+            id: "grp-sticky",
+            chatId: "chat-1",
+            updatedAt: nowMs,
+            tools: [
+                NativeToolStripItem(id: "t3", label: "Bash", count: 1, rendererName: "Bash", symbol: "terminal", status: "running"),
+                NativeToolStripItem(id: "t1", label: "Read", count: 2, rendererName: "Read", symbol: "doc.text"),
+                NativeToolStripItem(id: "t2", label: "Grep", count: 1, rendererName: "Grep", symbol: "magnifyingglass"),
+            ],
+            callIdsByToolId: ["t3": ["c4"], "t1": ["c1", "c2"], "t2": ["c3"]],
+            taskRuns: [],
+            agentComms: [],
+            calls: [],
+            allCallIds: ["c1", "c2", "c3", "c4"]
+        )
+        // Detached update (`!isPresented`) recreates the store in the registry: collapsed latch must survive.
+        let recreated = registry.toolStripStore(forRow: "toolGroup:grp-sticky", group: busyUpdate)
+        XCTAssertTrue(recreated.collapsed, "Detached updates on a collapsed burst must stay collapsed")
+        XCTAssertEqual(recreated.display?.tools.reduce(0) { $0 + $1.count }, 4)
+
+        // Live presented update with another tool still stays collapsed until explicitly tapped.
+        recreated.present { _ in }
+        defer { recreated.hide() }
+        let fifthTool = NativeChatToolGroup(
+            id: "grp-sticky",
+            chatId: "chat-1",
+            updatedAt: nowMs + 500,
+            tools: [
+                NativeToolStripItem(id: "t4", label: "Edit", count: 1, rendererName: "Edit", symbol: "pencil"),
+                NativeToolStripItem(id: "t3", label: "Bash", count: 1, rendererName: "Bash", symbol: "terminal"),
+                NativeToolStripItem(id: "t1", label: "Read", count: 2, rendererName: "Read", symbol: "doc.text"),
+                NativeToolStripItem(id: "t2", label: "Grep", count: 1, rendererName: "Grep", symbol: "magnifyingglass"),
+            ],
+            callIdsByToolId: ["t4": ["c5"], "t3": ["c4"], "t1": ["c1", "c2"], "t2": ["c3"]],
+            taskRuns: [],
+            agentComms: [],
+            calls: [],
+            allCallIds: ["c1", "c2", "c3", "c4", "c5"]
+        )
+        NativeChatRowStateRegistry.syncToolStripStore(recreated, with: fifthTool)
+        XCTAssertTrue(recreated.collapsed, "Further tools in a collapsed burst must not auto-reopen")
+        XCTAssertEqual(recreated.display?.tools.reduce(0) { $0 + $1.count }, 5)
+
+        // Only tapping expand opens it.
+        recreated.expand()
+        XCTAssertFalse(recreated.collapsed)
     }
 
     @MainActor func testSingleLozengeStaysVisibleAfterIdleRegardlessOfCallCount() {
@@ -191,6 +303,36 @@ final class NativeToolStripTests: XCTestCase {
         XCTAssertEqual(redraws, 0, "Output activity changes only the idle deadline")
         XCTAssertFalse(store.collapsed)
         subscription.cancel()
+    }
+
+    @MainActor func testPendingOrderDoesNotFollowARecycledOrClearedRow() async throws {
+        let store = NativeToolStripStore()
+        let a = NativeToolStripItem(id: "a", label: "Read", count: 1, rendererName: nil, symbol: nil)
+        let b = NativeToolStripItem(id: "b", label: "Edit", count: 1, rendererName: nil, symbol: nil)
+        let repeated = NativeToolStripItem(id: "b", label: "Edit", count: 2, rendererName: nil, symbol: nil)
+        func update(_ tools: [NativeToolStripItem], chat: String = "first") {
+            store.receive(NativeToolStripSnapshot(ownerId: "native-chat", chatId: chat, groupId: "row",
+                                                  updatedAt: Date().timeIntervalSince1970 * 1000, tools: tools),
+                          debounceReordering: true)
+        }
+        store.present { _ in }
+        defer { store.hide() }
+        update([a, b])
+        update([repeated, a])
+        XCTAssertEqual(store.display?.tools.map(\.id), ["a", "b"])
+        store.hide()
+        XCTAssertEqual(store.display?.tools.map(\.id), ["b", "a"], "Reappearing rows start in final order")
+        store.present { _ in }
+        update([a, b])
+        update([repeated, a])
+        update([repeated, a], chat: "other")
+        XCTAssertEqual(store.display?.chatId, "other")
+        XCTAssertEqual(store.display?.tools.map(\.id), ["b", "a"])
+        update([a, b])
+        update([repeated, a])
+        store.clear()
+        try await Task.sleep(for: .milliseconds(450))
+        XCTAssertNil(store.display)
     }
 
     @MainActor func testTapUsesCurrentOwnerAndIdentityAcrossReorderAndCompaction() {

@@ -4,8 +4,8 @@ import Foundation
 enum Config {
     /// The CMS definition id of `control-playground`: made-up data, every page public.
     static let cmsId = "cms_r55ri3v0pk02"
-    /// The site's publishable key (`sk_n3hk6kpwggfq`).
-    static let siteKey = "pk_live_qsq1sm5g186o0p3n3u544fh1"
+    /// Placeholder only. Set PLAYGROUND_SITE_KEY to your public site key.
+    static let siteKey = "pk_test_configure_me"
     /// The playground's own address (its custom domain), on the key's allowedOrigins,
     /// sent as `Origin` with every request.
     static let origin = "https://playground.ripul.io"
@@ -20,8 +20,9 @@ enum Config {
         let value: (String) -> String? = { name in
             (ProcessInfo.processInfo.environment[name] ?? UserDefaults.standard.string(forKey: name)).flatMap { $0.isEmpty ? nil : $0 }
         }
-        if let id = value("PLAYGROUND_CMS_ID"), let key = value("PLAYGROUND_SITE_KEY") {
-            return (id, key, value("PLAYGROUND_ORIGIN") ?? origin, false)
+        if let key = value("PLAYGROUND_SITE_KEY") {
+            let configuredId = value("PLAYGROUND_CMS_ID")
+            return (configuredId ?? cmsId, key, value("PLAYGROUND_ORIGIN") ?? origin, configuredId == nil)
         }
         return (cmsId, siteKey, origin, true)
     }

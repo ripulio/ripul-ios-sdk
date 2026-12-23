@@ -23,6 +23,7 @@ struct CmsActionInputSheet: View {
     @State private var running = false
     @State private var failure: String?
     @State private var pending: [String: CmsJSON]?
+    @State private var pendingConflict: (conflict: CmsMutationConflict, params: [String: CmsJSON])?
 
     init(runtime: CmsRuntime, title: String, inputs: [CmsActionInputDef], confirmMessage: String?,
          confirmLabel: String, onSave: @escaping ([String: CmsJSON]) async -> String?) {
@@ -66,6 +67,7 @@ struct CmsActionInputSheet: View {
             }
             .scrollDismissesKeyboard(.interactively)
             .disabled(running)
+            .cmsFormFields(runtime.theme)
             .navigationTitle(title)
             #if os(iOS)
             .navigationBarTitleDisplayMode(.inline)
@@ -74,6 +76,7 @@ struct CmsActionInputSheet: View {
                 ToolbarItem(placement: .cancellationAction) {
                     Button("Cancel") { dismiss() }
                         .disabled(running)
+                        .cmsFormCancel(runtime.theme)
                         .cmsInspectorID("Cms.actionInputSheet.cancel")
                 }
                 ToolbarItem(placement: .confirmationAction) {
@@ -82,6 +85,7 @@ struct CmsActionInputSheet: View {
                     } else {
                         Button("Save", action: save)
                             .disabled(!validation.ready)
+                            .cmsFormSave(runtime.theme)
                             .cmsInspectorID("Cms.actionInputSheet.save")
                     }
                 }
@@ -91,6 +95,24 @@ struct CmsActionInputSheet: View {
                 Button(confirmLabel) { if let params = pending { run(params) } }
             } message: {
                 Text(confirmMessage ?? "")
+            }
+            .ripulAlert(
+                pendingConflict?.conflict.message ?? "Conflict",
+                isPresented: Binding(get: { pendingConflict != nil }, set: { if !$0 { pendingConflict = nil } })
+            ) {
+                Button(pendingConflict?.conflict.confirmLabel ?? "Continue anyway") {
+                    if let pendingConflict {
+                        var retried = pendingConflict.params
+                        retried[pendingConflict.conflict.retryParam] = .object([
+                            "value": .bool(true),
+                            "type": .string("boolean"),
+                        ])
+                        run(retried)
+                    }
+                }
+                Button("Cancel", role: .cancel) { pendingConflict = nil }
+            } message: {
+                Text(pendingConflict?.conflict.summaryText() ?? "Matching items already exist.")
             }
         }
         .interactiveDismissDisabled(running)
@@ -106,12 +128,20 @@ struct CmsActionInputSheet: View {
 
     private func run(_ params: [String: CmsJSON]) {
         pending = nil
+        pendingConflict = nil
         failure = nil
         running = true
         Task {
             let refusal = await onSave(params)
             running = false
-            if let refusal { failure = refusal } else { dismiss() }
+            if let conflict = runtime.lastMutationConflict {
+                runtime.lastMutationConflict = nil
+                pendingConflict = (conflict, params)
+            } else if let refusal {
+                failure = refusal
+            } else {
+                dismiss()
+            }
         }
     }
 
@@ -139,16 +169,54 @@ struct CmsActionInputSheet: View {
                 Text(label).font(.ripul(.footnote)).foregroundStyle(.ripul(.textSecondary))
                 TextField(input.isRequired ? "Required" : "Optional", text: textBinding(input.name), axis: .vertical)
                     .lineLimit(3...8)
+                    .cmsFormValue(runtime.theme)
                     .autocorrectionDisabled()
                     .cmsInspectorID("Cms.actionInputSheet.multiline")
             }
+        case .markdown:
+            VStack(alignment: .leading, spacing: 6) {
+                Text(label).font(.ripul(.footnote)).foregroundStyle(.ripul(.textSecondary))
+                #if os(iOS)
+                if #available(iOS 26.0, *) {
+                    RipulMarkdownEditor(
+                        text: textBinding(input.name),
+                        placeholder: input.description ?? "Write in Markdown…",
+                        minHeight: 150,
+                        maxCharacters: input.validation?.maxLength,
+                        showTemplates: false,
+                        identifier: "Cms.actionInputSheet.markdown.\(input.name)"
+                    )
+                } else {
+                    TextField(label, text: textBinding(input.name), axis: .vertical).lineLimit(4...10)
+                }
+                #else
+                TextField(label, text: textBinding(input.name), axis: .vertical).lineLimit(4...10)
+                #endif
+            }
+        case .tags:
+            CmsTagChipField(
+                label: label,
+                placeholder: input.description ?? "Add tag…",
+                tags: tagsBinding(input.name),
+                suggestions: tagSuggestions(for: input),
+                accent: runtime.theme.primary
+            )
+            .onAppear {
+                if let query = input.optionsQuery { runtime.ensureLoaded(query.querySlug) }
+            }
         case .unsupported, .list, .dates:
             // A list or a set of days is entered in the record form (CmsRecordFormSheet).
-            LabeledContent(label) { Text("Can't be entered here") }
+            VStack(alignment: .leading, spacing: 2) {
+                Text(label).font(.subheadline.weight(.medium))
+                Text("Requires a newer version of the app to edit.")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+            }
         case .number, .text, .duration:
             LabeledContent {
                 TextField(label, text: textBinding(input.name), prompt: Text(input.isRequired ? "Required" : "Optional"))
                     .multilineTextAlignment(.trailing)
+                    .cmsFormValue(runtime.theme)
                     #if os(iOS)
                     .keyboardType(keyboard(for: input))
                     #endif
@@ -186,7 +254,15 @@ struct CmsActionInputSheet: View {
         let binding = dateBinding(input.name)
         let lower = lowerBound(for: input)
         let style = CmsDatePickerStyle.resolve(input, form: nil)
-        if style != .sheet {
+        if control == .date, input.confirmsDay {
+            let dates = input.dayPickerDates()
+            CmsDatePickerRow(input: input, form: nil, selection: binding.binding,
+                             suggestion: dates.suggestion, lower: lower, upper: dates.latest,
+                             tint: runtime.theme.primary)
+            if !input.isRequired, binding.wrappedValue != nil {
+                Button("Clear") { binding.wrappedValue = nil }
+            }
+        } else if style != .sheet {
             // `floating` or `inline` (`picker` on the input): a row showing the value.
             if !input.isRequired {
                 Toggle(label, isOn: Binding(
@@ -230,6 +306,8 @@ struct CmsActionInputSheet: View {
 
     /// The earliest value an input that must come after another may take.
     private func lowerBound(for input: CmsActionInputDef) -> Date? {
+        if input.type == "date", input.after == nil, let key = input.minimumDateFrom,
+           case .date(let start?)? = draft[key] { return start }
         guard let rule = input.after,
               case .date(let start?)? = draft[rule.input] else { return nil }
         return CmsActionForm.earliest(after: start, control: CmsActionForm.control(for: input))
@@ -268,6 +346,28 @@ struct CmsActionInputSheet: View {
             get: { if case .bool(let b)? = draft[name] { return b } else { return false } },
             set: { draft[name] = .bool($0); failure = nil }
         )
+    }
+
+    private func tagsBinding(_ name: String) -> Binding<[String]> {
+        Binding(
+            get: { if case .tags(let items)? = draft[name] { return items } else { return [] } },
+            set: { draft[name] = .tags($0); failure = nil }
+        )
+    }
+
+    private func tagSuggestions(for input: CmsActionInputDef) -> [String] {
+        var out: [String] = []
+        var seen = Set<String>()
+        if let query = input.optionsQuery, case .ok(let res) = runtime.state(for: query.querySlug) {
+            for row in res.rows {
+                guard let val = row[query.valueColumn].map({ CmsCards.text($0) }), !val.isEmpty else { continue }
+                if seen.insert(val.lowercased()).inserted { out.append(val) }
+            }
+        }
+        for choice in input.options?.choices ?? [] {
+            if !choice.value.isEmpty && seen.insert(choice.value.lowercased()).inserted { out.append(choice.value) }
+        }
+        return out
     }
 
     private func dateBinding(_ name: String) -> DateDraftBinding {

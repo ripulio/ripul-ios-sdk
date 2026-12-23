@@ -192,6 +192,7 @@ public final class NativeChatRowStateRegistry {
             if existing.signature != signature && !existing.store.isPresented {
                 stripSubscriptions.removeValue(forKey: key)?.cancel()
                 let updatedStore = NativeToolStripStore()
+                updatedStore.preserveState(from: existing.store)
                 isSyncingStrip = true
                 Self.syncToolStripStore(updatedStore, with: group)
                 isSyncingStrip = false
@@ -257,7 +258,8 @@ public final class NativeChatRowStateRegistry {
                 groupId: group.id,
                 updatedAt: group.updatedAt,
                 tools: visibleTools
-            )
+            ),
+            debounceReordering: true
         )
     }
 

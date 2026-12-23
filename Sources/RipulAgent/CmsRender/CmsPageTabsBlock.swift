@@ -18,10 +18,12 @@ struct CmsPageTabsBlockView: View {
     @State private var restored = false
 
     private struct Tab {
+        var key: String
         var label: String
         var blocks: [String]
         var floats: [String]
         var countQuery: String?
+        var countValue: String?
         var countColumn: String?
         var countEquals: String?
     }
@@ -34,11 +36,14 @@ struct CmsPageTabsBlockView: View {
         guard case .array(let raw) = block.props["tabs"] ?? .null else { return [] }
         return raw.compactMap { entry in
             guard let t = entry.objectValue, let label = t.string("label"), !label.isEmpty else { return nil }
+            let key = t.string("key").flatMap { $0.isEmpty ? nil : $0 } ?? label
             return Tab(
+                key: key,
                 label: label,
                 blocks: Self.refs(t.string("blocks")),
                 floats: Self.refs(t.string("floatBlocks")),
                 countQuery: t.string("countQuerySlug").flatMap { $0.isEmpty ? nil : $0 },
+                countValue: t.string("countValue").flatMap { $0.isEmpty ? nil : $0 },
                 countColumn: t.string("countColumn").flatMap { $0.isEmpty ? nil : $0 },
                 countEquals: t.string("countEquals")
             )
@@ -46,9 +51,49 @@ struct CmsPageTabsBlockView: View {
     }
 
     private var owner: String { block.slug ?? block.id }
-    private var storageKey: String { "ripul:pageTabs:\(runtime.cmsId):\(owner)" }
+    private var look: String { block.props.string("look") ?? "tabs" }
+    private var rememberSelection: Bool { block.props.bool("rememberSelection") ?? true }
+    private var onChangeHostAction: String? { block.props.string("onChangeHostAction").flatMap { $0.isEmpty ? nil : $0 } }
+
+    private var resolvedStorageKey: String {
+        let base = "ripul:pageTabs:\(runtime.cmsId):\(owner)"
+        guard let raw = block.props.string("storageKeyValue"), !raw.isEmpty else { return base }
+        let suffix = resolveTemplateValue(raw).trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !suffix.isEmpty, !suffix.contains("@") else { return base }
+        return "\(base):\(suffix)"
+    }
+
+    /// Resolves `@querySlug.column` (including `@host:slug.column`) from the runtime's
+    /// first query row or selected row, mirroring web `resolveTemplate`.
+    private func resolveTemplateValue(_ template: String) -> String {
+        if template.hasPrefix("@") {
+            let body = String(template.dropFirst())
+            if let dot = body.lastIndex(of: ".") {
+                let slug = String(body[..<dot])
+                let col = String(body[body.index(after: dot)...])
+                if !slug.isEmpty, !col.isEmpty {
+                    let row: [String: CmsJSON]? = {
+                        if case .ok(let res) = runtime.state(for: slug), let first = res.rows.first { return first }
+                        return runtime.selectedRow(slug)
+                    }()
+                    if let val = row?[col], val != .null {
+                        return val.displayString
+                    }
+                    return ""
+                }
+            }
+        }
+        return runtime.resolveString(block: block, propKey: template) ?? template
+    }
 
     private func count(_ tab: Tab) -> Int? {
+        if let rawVal = tab.countValue {
+            let resolved = resolveTemplateValue(rawVal).trimmingCharacters(in: .whitespacesAndNewlines)
+            if let num = Double(resolved), num.isFinite {
+                return max(0, Int(num))
+            }
+            return nil
+        }
         guard let slug = tab.countQuery, case .ok(let result) = runtime.state(for: slug) else { return nil }
         guard let column = tab.countColumn else { return result.rows.count }
         let want = (tab.countEquals ?? "").trimmingCharacters(in: .whitespaces).lowercased()
@@ -64,28 +109,67 @@ struct CmsPageTabsBlockView: View {
 
     var body: some View {
         let tabs = self.tabs
+        let storageKey = resolvedStorageKey
         if tabs.isEmpty {
             Text("Add tabs, each naming the blocks it shows.")
                 .font(.system(size: 13))
                 .foregroundColor(runtime.theme.textSecondary)
         } else {
-            Picker("", selection: Binding(get: { min(active, tabs.count - 1) }, set: choose)) {
-                ForEach(Array(tabs.enumerated()), id: \.offset) { index, tab in
-                    Text(label(tab)).tag(index)
+            Group {
+                if look == "pills" {
+                    ScrollView(.horizontal, showsIndicators: false) {
+                        HStack(spacing: 6) {
+                            ForEach(Array(tabs.enumerated()), id: \.offset) { index, tab in
+                                let selected = min(active, tabs.count - 1) == index
+                                Button {
+                                    choose(index, tabs: tabs, storageKey: storageKey)
+                                } label: {
+                                    Text(label(tab))
+                                        .font(runtime.theme.isHostTheme
+                                            ? .ripul(.subheadline, weight: selected ? .semibold : .regular)
+                                            : .system(size: 15, weight: selected ? .semibold : .regular))
+                                        .padding(.horizontal, 12)
+                                        .padding(.vertical, 7)
+                                        .background(
+                                            selected ? runtime.theme.primary.opacity(0.16) : runtime.theme.paper,
+                                            in: Capsule()
+                                        )
+                                        .foregroundStyle(selected ? runtime.theme.primary : runtime.theme.textSecondary)
+                                }
+                                .buttonStyle(.plain)
+                                .accessibilityAddTraits(selected ? .isSelected : [])
+                            }
+                        }
+                    }
+                    .ripulHideScrollEdgeEffects()
+                    .cmsInspectorID("Cms.pageTabs.pills")
+                } else {
+                    Picker("", selection: Binding(
+                        get: { min(active, tabs.count - 1) },
+                        set: { choose($0, tabs: tabs, storageKey: storageKey) }
+                    )) {
+                        ForEach(Array(tabs.enumerated()), id: \.offset) { index, tab in
+                            Text(label(tab)).tag(index)
+                        }
+                    }
+                    .pickerStyle(.segmented)
+                    .labelsHidden()
+                    .cmsInspectorID("Cms.pageTabs.picker")
                 }
             }
-            .pickerStyle(.segmented)
-            .labelsHidden()
-            .cmsInspectorID("Cms.pageTabs.picker")
             .onAppear {
                 if !restored {
                     restored = true
-                    active = UserDefaults.standard.integer(forKey: storageKey)
+                    active = rememberSelection ? UserDefaults.standard.integer(forKey: storageKey) : 0
                 }
                 for tab in tabs { if let q = tab.countQuery { runtime.ensureLoaded(q) } }
-                publish(tabs)
+                publish(tabs, notifyHost: true)
             }
-            .onChange(of: active) { _ in publish(tabs) }
+            .onChange(of: storageKey) { nextKey in
+                active = rememberSelection ? UserDefaults.standard.integer(forKey: nextKey) : 0
+                publish(tabs, notifyHost: true)
+            }
+            .onChange(of: active) { _ in publish(tabs, notifyHost: true) }
             .onDisappear {
                 runtime.setTabsHidden(owner, [])
                 runtime.setTabsFloating(owner, [])
@@ -93,18 +177,27 @@ struct CmsPageTabsBlockView: View {
         }
     }
 
-    private func choose(_ index: Int) {
+    private func choose(_ index: Int, tabs: [Tab], storageKey: String) {
         active = index
-        UserDefaults.standard.set(index, forKey: storageKey)
+        if rememberSelection {
+            UserDefaults.standard.set(index, forKey: storageKey)
+        }
     }
 
     /// Hide the other tabs' blocks (not those the open tab also shows) and
     /// float the open tab's chat.
-    private func publish(_ tabs: [Tab]) {
+    private func publish(_ tabs: [Tab], notifyHost: Bool = false) {
+        guard !tabs.isEmpty else { return }
         let index = min(active, tabs.count - 1)
         let open = Set(tabs[index].blocks)
         let hidden = tabs.enumerated().flatMap { $0.offset == index ? [] : $0.element.blocks }.filter { !open.contains($0) }
         runtime.setTabsHidden(owner, Set(hidden))
         runtime.setTabsFloating(owner, runtime.isDesignMode ? [] : Set(tabs[index].floats))
+        if notifyHost, let action = onChangeHostAction {
+            runtime.invokeHostAction(action, params: [
+                "tab": .string(tabs[index].key),
+                "index": .number(Double(index)),
+            ])
+        }
     }
 }

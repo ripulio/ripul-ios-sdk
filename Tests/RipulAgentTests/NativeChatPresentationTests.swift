@@ -16,7 +16,7 @@ final class NativeChatPresentationTests: XCTestCase {
             "respondentLabelText": "wac AI",
             "respondentLabelIcon": "✦",
             "respondentLabelColor": "#753589",
-            "agentAvatarImageUrl": "https://wac.rocks/icon.png",
+            "agentAvatarImageUrl": "https://acme.example.com/icon.png",
             "chatWindowBackgroundColor": "#FAFAFC",
             "chatAreaBackgroundColor": "#FFFFFF",
             "panelBackgroundColor": "#F3EEFA",
@@ -25,7 +25,7 @@ final class NativeChatPresentationTests: XCTestCase {
             "chatBorderRadius": "14px",
             "hideWelcomeScreen": false,
             "welcomeReady": true,
-            "welcomeLogoUrl": "https://wac.rocks/logo.png",
+            "welcomeLogoUrl": "https://acme.example.com/logo.png",
             "welcomeLogoWidth": "120px",
             "welcomeTitle": "How can I help?",
             "welcomeDescription": "Manage shifts and payslips.",
@@ -249,7 +249,8 @@ final class NativeChatPresentationTests: XCTestCase {
         XCTAssertFalse(config.allowsPlusItem("artefact"))
         XCTAssertTrue(config.hasAnyPlusItem)
 
-        // Legacy web chat:send replacement keeps native send button visible
+        // Legacy web chat:send replacement keeps native send button visible,
+        // and omits hideContextPickerButton -> hidden by default outside developer/admin contexts.
         let wacLegacy = NativeChatInputConfig.fromViewContextFeatures([
             "hideSendButton": true,
             "chatActionButtons": [
@@ -257,6 +258,16 @@ final class NativeChatPresentationTests: XCTestCase {
             ],
         ])
         XCTAssertFalse(wacLegacy.hideSendButton)
+        XCTAssertTrue(wacLegacy.hideContextPickerButton)
+
+        // Developer timeline mode shows context picker by default; non-dev contexts can explicitly opt in.
+        let devContext = NativeChatInputConfig.fromViewContextFeatures(["timelineMode": "developer"])
+        XCTAssertFalse(devContext.hideContextPickerButton)
+        let optInContext = NativeChatInputConfig.fromViewContextFeatures([
+            "timelineMode": "user",
+            "hideContextPickerButton": false,
+        ])
+        XCTAssertFalse(optInContext.hideContextPickerButton)
     }
 
     func testViewContextMutatorBubbleActionsPlusMenuAndPresets() {
@@ -389,5 +400,82 @@ final class NativeChatPresentationTests: XCTestCase {
             ),
             108
         )
+    }
+
+    func testParseFirstPartyStarterPresentationPayloadWithDrillDownIdeas() {
+        let payload: [String: Any] = [
+            "mode": "siteKey",
+            "hideWelcomeScreen": false,
+            "welcomeReady": true,
+            "welcomePromptStyle": "starter",
+            "welcomeEyebrow": "Coding agent",
+            "welcomeTitle": "What shall we work on?",
+            "welcomeEmphasis": "work on?",
+            "welcomePrompts": [
+                [
+                    "icon": "fa-folder-open",
+                    "title": "Explain this project",
+                    "description": "What it does and how it is laid out",
+                    "example": "Look through this folder and explain what the project does and how it is laid out.",
+                ],
+                [
+                    "icon": "fa-wand-magic-sparkles",
+                    "title": "Build a Ripul artefact",
+                    "description": "A small tool or page to keep, use and share",
+                    "example": "Make me an artefact.",
+                    "more": [
+                        "title": "What would be useful?",
+                        "emphasis": "be useful?",
+                        "rows": [
+                            [
+                                "icon": "fa-calculator",
+                                "title": "A calculator",
+                                "description": "Quotes, tips, margins",
+                                "example": "Make me an artefact: a calculator.",
+                            ],
+                        ],
+                    ],
+                ],
+            ],
+        ]
+
+        let parsed = NativeChatPresentationConfig.parse(payload)
+        XCTAssertEqual(parsed.welcomePromptStyle, .starter)
+        XCTAssertEqual(parsed.welcomeEyebrow, "Coding agent")
+        XCTAssertEqual(parsed.welcomeTitle, "What shall we work on?")
+        XCTAssertEqual(parsed.welcomeEmphasis, "work on?")
+        XCTAssertTrue(parsed.showsWelcomeScreen)
+        XCTAssertEqual(parsed.welcomePrompts.count, 2)
+        XCTAssertNil(parsed.welcomePrompts[0].more)
+        XCTAssertEqual(parsed.welcomePrompts[1].more?.title, "What would be useful?")
+        XCTAssertEqual(parsed.welcomePrompts[1].more?.emphasis, "be useful?")
+        XCTAssertEqual(parsed.welcomePrompts[1].more?.rows.count, 1)
+        XCTAssertEqual(parsed.welcomePrompts[1].more?.rows[0].title, "A calculator")
+
+        // Starter style requires at least one prompt row to show.
+        let emptyStarter = NativeChatPresentationConfig.parse([
+            "welcomePromptStyle": "starter",
+            "welcomeTitle": "What shall we work on?",
+            "welcomePrompts": [],
+        ])
+        XCTAssertFalse(emptyStarter.showsWelcomeScreen)
+    }
+
+    func testRipulCutDotShapeCoversBottomRightArcAndCutsTopLeft() {
+        let path = RipulCutDotShape().path(in: CGRect(x: 0, y: 0, width: 100, height: 100))
+        XCTAssertTrue(path.contains(CGPoint(x: 50, y: 50)), "Center should be inside the cut dot")
+        XCTAssertTrue(path.contains(CGPoint(x: 50, y: 90)), "Bottom arc should be filled")
+        XCTAssertTrue(path.contains(CGPoint(x: 85, y: 55)), "Right arc should be filled")
+        XCTAssertFalse(path.contains(CGPoint(x: 20, y: 20)), "Top-left cut corner should be outside")
+    }
+
+    func testStarterWebsiteDotRolesMatchWebsitePalette() {
+        XCTAssertEqual(NativeChatStarterView.dotRoles, [.accent, .starterCoral, .starterSun, .starterLilac])
+        XCTAssertEqual(RipulColorRole.starterCoral.defaultValue.light.reference, "#E2714F")
+        XCTAssertEqual(RipulColorRole.starterCoral.defaultValue.dark?.reference, "#F0947A")
+        XCTAssertEqual(RipulColorRole.starterSun.defaultValue.light.reference, "#D9A43C")
+        XCTAssertEqual(RipulColorRole.starterSun.defaultValue.dark?.reference, "#F1C56F")
+        XCTAssertEqual(RipulColorRole.starterLilac.defaultValue.light.reference, "#8D86D6")
+        XCTAssertEqual(RipulColorRole.starterLilac.defaultValue.dark?.reference, "#AAA4EE")
     }
 }

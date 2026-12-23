@@ -12,18 +12,52 @@ struct CmsMastheadBlockView: View {
     @Environment(\.openURL) private var openURL
     /// The frame's `overlap`: the band grows by it, under what cuts in.
     @Environment(\.cmsOverlap) private var overlap
+    private func slot(_ key: String, row: [String: CmsJSON]) -> AnyView? {
+        guard let node = block.props[key], node.objectValue != nil else { return nil }
+        var layout = block
+        layout.type = "layout"
+        layout.id += "__" + key
+        layout.props = ["root": node]
+        if let query = block.props.object("record")?["querySlug"] { layout.props["query"] = query }
+        return AnyView(CmsLayoutBlockView(block: layout, suppliedRow: row))
+    }
+
     /// A top bleed: the band runs under the status bar and keeps its text below it.
     @Environment(\.cmsBleed) private var bleed
 
     var body: some View {
         let style = CmsMasthead.style(runtime.themeConfig, named: block.props.string("style"))
+            .placingTitle(block.id == CmsMasthead.pageBlockId ? block.props.string("titlePlacement") : nil)
         let actions = Self.actions(block.props["actions"])
+        let record = block.props.object("record")
+        let detail = record?.string("querySlug").flatMap {
+            runtime.recordRow(for: $0, fallback: record?.string("fallbackQuery"))
+        }
+        let selected = record?.string("fallbackQuery").flatMap { runtime.selectedRow($0) }
+        let row = CmsMasthead.headerRow(detail: detail, selection: selected)
+        let title = record?.string("titleColumn").flatMap { row[$0]?.displayString }
+        let subtitle = record?.string("subtitleColumn").flatMap { row[$0]?.displayString }
+        let bandText = runtime.theme.color(role: style.text)
+        let offlineBadge: AnyView? = style.titleInBar ? nil : AnyView(
+            CmsOfflineStatusButton(
+                runtime: runtime,
+                connectivity: runtime.connectivity,
+                outbox: runtime.outbox,
+                size: 32,
+                foreground: bandText,
+                surfaceFill: bandText.opacity(0.18)
+            )
+        )
         CmsMastheadBand(style: style,
                         theme: runtime.theme,
-                        title: block.props.string("title"),
-                        subtitle: block.props.string("subtitle"),
+                        title: title.flatMap { $0.isEmpty ? nil : $0 } ?? block.props.string("title"),
+                        subtitle: subtitle.flatMap { $0.isEmpty ? nil : $0 } ?? block.props.string("subtitle"),
                         topInset: bleed?.underTop ?? 0,
-                        extraBottom: overlap)
+                        extraBottom: overlap,
+                        trailingInset: CGFloat(actions.count) * 48 + style.padding,
+                        trailingSlot: slot("trailing", row: row),
+                        trailingBadge: offlineBadge,
+                        bodySlot: slot("body", row: row))
             .toolbar {
                 if !actions.isEmpty {
                     ToolbarItemGroup(placement: .primaryAction) {
@@ -85,6 +119,76 @@ struct CmsMastheadBlockView: View {
     }
 }
 
+#if os(iOS)
+/// On a direct push the system can resolve the new status style while the
+/// previous controller still owns the bar. Apply it when the destination
+/// appears, also after Back from a preview. Leave the app's colour scheme alone.
+@available(iOS 27, *)
+private struct CmsMastheadAppearance: UIViewControllerRepresentable {
+    @Binding var visible: Bool
+
+    func makeUIViewController(context: Context) -> Observer {
+        let observer = Observer()
+        observer.visible = $visible
+        return observer
+    }
+
+    func updateUIViewController(_ controller: Observer, context: Context) {
+        controller.visible = $visible
+    }
+
+    final class Observer: UIViewController {
+        var visible: Binding<Bool>?
+
+        override func loadView() {
+            view = UIView()
+            view.isUserInteractionEnabled = false
+        }
+
+        override func viewDidAppear(_ animated: Bool) {
+            super.viewDidAppear(animated)
+            visible?.wrappedValue = true
+            navigationController?.setNeedsStatusBarAppearanceUpdate()
+            tabBarController?.setNeedsStatusBarAppearanceUpdate()
+        }
+
+        override func viewDidDisappear(_ animated: Bool) {
+            super.viewDidDisappear(animated)
+            visible?.wrappedValue = false
+        }
+    }
+}
+#endif
+
+/// The system bars are separate from the page colour scheme. A dark band
+/// can use light symbols while the fields, tab bar and sheets stay light.
+struct CmsMastheadBars: ViewModifier {
+    let lightContent: Bool
+    var pushed = false
+    @State private var appeared = false
+
+    func body(content: Content) -> some View {
+        #if os(iOS)
+        if #available(iOS 27, *), pushed && lightContent {
+            content
+                .toolbarColorScheme(.dark, for: .navigationBar)
+                .toolbarColorScheme(appeared ? .dark : nil, for: .statusBar)
+                .background { CmsMastheadAppearance(visible: $appeared).frame(width: 0, height: 0) }
+        } else if lightContent {
+            if #available(iOS 27, *) {
+                content.toolbarColorScheme(.dark, for: .statusBar, .navigationBar)
+            } else {
+                content.toolbarColorScheme(.dark, for: .navigationBar)
+            }
+        } else {
+            content
+        }
+        #else
+        content
+        #endif
+    }
+}
+
 /// The band: the style's fill (a palette role, or the brand gradient), its
 /// title big and its subtitle muted, leading or centred, at least the style's
 /// height, with the style's padding at the sides and under the text.
@@ -99,39 +203,159 @@ struct CmsMastheadBand: View {
     /// Extra fill under the text that a following surface covers, when the band
     /// isn't a block whose frame grows it (a form opened as a page).
     var extraBottom: CGFloat = 0
+    /// A page-form includes the navigation bar in its safe area. A metric
+    /// may use the space between Back and the trailing control.
+    var sharesNavigationRow = false
+    var trailingInset: CGFloat = 0
+    #if os(iOS)
+    @Environment(\.cmsLeadingBack) private var leadingBack
+    #endif
+    var trailingSlot: AnyView? = nil
+    var trailingBadge: AnyView? = nil
+    var bodySlot: AnyView? = nil
+
+    @ViewBuilder private var titleRow: some View {
+        if let trailingSlot {
+            HStack(spacing: 12) {
+                heading.layoutPriority(1)
+                Spacer(minLength: 0)
+                HStack(spacing: 8) {
+                    if let trailingBadge { trailingBadge.fixedSize() }
+                    trailingSlot.fixedSize(horizontal: true, vertical: false)
+                }
+            }
+        } else if let trailingBadge, !style.centred {
+            HStack(spacing: 12) {
+                heading.layoutPriority(1)
+                Spacer(minLength: 0)
+                trailingBadge.fixedSize()
+            }
+        } else if let trailingBadge {
+            heading
+                .frame(maxWidth: .infinity)
+                .overlay(alignment: .trailing) { trailingBadge.fixedSize() }
+        } else { heading }
+    }
+    @Environment(\.dynamicTypeSize) private var typeSize
+
+    private var joined: Bool {
+        #if os(iOS)
+        leadingBack != nil
+        #else
+        false
+        #endif
+    }
+
+    @ViewBuilder private var leadingRow: some View {
+        #if os(iOS)
+        if let leadingBack {
+            HStack(spacing: 6) {
+                leadingBack.foregroundStyle(theme.color(role: style.text))
+                titleRow
+            }
+        } else { titleRow }
+        #else
+        titleRow
+        #endif
+    }
+
+    private var useBar: Bool {
+        #if os(iOS)
+        style.titleInBar && !typeSize.isAccessibilitySize
+        #else
+        false
+        #endif
+    }
 
     var body: some View {
+        if useBar && style.barTitleLeading {
+            // Keep the full width of the band. Centre both lines as one unit in
+            // the same 44pt control row as Back. Newer bars leave space below it.
+            let bar = CmsMasthead.backRowInset
+            VStack(spacing: 8) {
+                leadingRow
+                    .fixedSize(horizontal: false, vertical: true)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .frame(minHeight: 44, alignment: .center)
+                    .padding(.leading, joined ? 18 : 68)
+                    .padding(.trailing, max(trailingInset, style.padding))
+                bodySlot?.padding(.horizontal, style.padding)
+            }
+                .padding(.top, joined ? topInset + 8 : max(0, topInset - bar))
+                .padding(.bottom, style.padding + extraBottom + (bar - 44) + 8)
+                .background(CmsMastheadFill(style: style, theme: theme))
+                .cmsInspectorID("Cms.masthead")
+        } else if useBar {
+            // Keep the native bar and its Back, Save and menu items. The band
+            // still paints behind them and provides the cut-in for the first card.
+            VStack(spacing: 8) {
+                if let trailingSlot {
+                    HStack { Spacer(); trailingSlot.fixedSize(horizontal: true, vertical: false) }
+                }
+                bodySlot
+            }
+                .padding(.horizontal, style.padding)
+                .padding(.top, topInset)
+                .padding(.bottom, min(12, style.padding) + extraBottom)
+                .frame(maxWidth: .infinity)
+                .background(CmsMastheadFill(style: style, theme: theme))
+                .cmsInspectorID("Cms.masthead")
+                .toolbar {
+                    ToolbarItem(placement: .principal) { barHeading }
+                }
+        } else {
+            let shared = sharesNavigationRow && style.centred && !typeSize.isAccessibilitySize
+                ? min(CGFloat(style.navigationOverlap), topInset) : 0
+            VStack(alignment: style.centred ? .center : .leading, spacing: 8) {
+                titleRow
+                bodySlot
+            }
+                .frame(maxWidth: .infinity, minHeight: style.height, alignment: style.centred ? .center : .leading)
+                .padding(.horizontal, shared > 0 ? max(64, style.padding) : style.padding)
+                .padding(.top, topInset - shared + (style.centred ? 0 : style.padding))
+                .padding(.bottom, style.padding + extraBottom)
+                .background(CmsMastheadFill(style: style, theme: theme))
+                .cmsInspectorID("Cms.masthead")
+        }
+    }
+
+    private var barHeading: some View {
+        // Reserve the height while a form is still loading its title.
+        heading
+            .fixedSize(horizontal: false, vertical: true)
+            .frame(maxWidth: .infinity, minHeight: 44,
+                   alignment: style.centred ? .center : .leading)
+    }
+
+    private var heading: some View {
         let text = theme.color(role: style.text)
         let titleText = Self.fill(title)
         let subtitleText = Self.fill(subtitle)
-        VStack(alignment: style.centred ? .center : .leading, spacing: 4) {
+        let maxBarSize = subtitleText.isEmpty ? 30.0 : 24.0
+        return VStack(alignment: style.centred ? .center : .leading, spacing: useBar ? 1 : 4) {
             if !titleText.isEmpty {
                 Text(titleText)
-                    .font(theme.font(size: style.titleSize, weight: Self.weight(style.titleWeight)))
+                    .font(theme.font(size: useBar ? min(maxBarSize, style.titleSize) : style.titleSize,
+                                     weight: Self.weight(style.titleWeight)))
                     .foregroundStyle(text)
                     .multilineTextAlignment(style.centred ? .center : .leading)
-                    .lineLimit(style.centred ? 2 : 1)
+                    // At accessibility sizes the title moves below the bar, so
+                    // it can use the measured band height instead of clipping.
+                    .lineLimit(style.titleInBar && typeSize.isAccessibilitySize ? 3 : (style.centred && !useBar ? 2 : 1))
                     .minimumScaleFactor(0.5)
                     .accessibilityAddTraits(.isHeader)
                     .cmsInspectorID("Cms.masthead.title")
             }
             if !subtitleText.isEmpty {
                 Text(subtitleText)
-                    .font(theme.font(size: style.subtitleSize, weight: .regular))
+                    .font(theme.font(size: useBar ? min(14, style.subtitleSize) : style.subtitleSize, weight: .regular))
                     .foregroundStyle(text.opacity(style.subtitleOpacity))
                     .multilineTextAlignment(style.centred ? .center : .leading)
+                    .lineLimit(useBar ? 1 : nil)
+                    .minimumScaleFactor(useBar && style.barTitleLeading ? 0.75 : 1)
                     .cmsInspectorID("Cms.masthead.subtitle")
             }
         }
-        // `height` is the text's room. A leading band has the padding above it too (WAC's
-        // settings band: inset, one title line, inset); a centred one starts its text right
-        // under the bars, as WAC's record masthead does, its metric level with the back button.
-        .frame(maxWidth: .infinity, minHeight: style.height, alignment: style.centred ? .center : .leading)
-        .padding(.horizontal, style.padding)
-        .padding(.top, topInset + (style.centred ? 0 : style.padding))
-        .padding(.bottom, style.padding + extraBottom)
-        .background(CmsMastheadFill(style: style, theme: theme))
-        .cmsInspectorID("Cms.masthead")
     }
 
     /// `{today}`, `{today|format}` and `{timeOfDay}` filled; other slots stay as written.
@@ -175,15 +399,191 @@ struct CmsDeviceSettingBlockView: View {
     @EnvironmentObject var runtime: CmsRuntime
 
     var body: some View {
-        if CmsMasthead.viewerChoiceAllowed(runtime.themeConfig) {
-            CmsFormPresentationPicker(cmsId: runtime.cmsId,
-                                      label: block.props.string("label") ?? "Forms open as",
-                                      description: block.props.string("description"))
-        } else if runtime.canDesign {
-            Text("Viewers can't choose how forms open: turn on viewerChoice in the theme's formPresentation.")
-                .font(.ripul(.caption))
-                .foregroundStyle(.ripul(.textSecondary))
+        switch block.props.string("setting") {
+        case "backButtonStyle":
+            #if os(iOS)
+            CmsBackButtonSetting(cmsId: runtime.cmsId, props: block.props)
+            #endif
+        case "rounding":
+            CmsRoundingSettingView(
+                key: block.props.string("settingKey").map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }.flatMap { $0.isEmpty ? nil : $0 } ?? "rounding",
+                label: block.props.string("label") ?? "Time rounding",
+                description: block.props.string("description"),
+                windowOptions: block.props.string("windowOptions"),
+                heading: block.props.string("heading"),
+                icons: (block.props.string("icon"), block.props.string("windowIcon")),
+                theme: runtime.theme
+            )
+        case "locationTracking":
+            CmsLocationTrackingSettingView(
+                key: block.props.string("settingKey").map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }.flatMap { $0.isEmpty ? nil : $0 } ?? "location_tracking",
+                label: block.props.string("label") ?? "Location tracking",
+                description: block.props.string("description"),
+                theme: runtime.theme
+            )
+        default:
+            if CmsMasthead.viewerChoiceAllowed(runtime.themeConfig) {
+                CmsFormPresentationPicker(cmsId: runtime.cmsId,
+                                          label: block.props.string("label") ?? "Forms open as",
+                                          description: block.props.string("description"))
+            } else if runtime.canDesign {
+                Text("Viewers can't choose how forms open: turn on viewerChoice in the theme's formPresentation.")
+                    .font(runtime.theme.words(.caption))
+                    .foregroundStyle(.ripul(.textSecondary))
+            }
         }
+    }
+}
+
+private struct CmsRoundingSettingView: View {
+    let key: String
+    let label: String
+    let description: String?
+    let windows: [Int]
+    /// `windowOptions: "1-30"`: every minute from the first to the last, on the system's stepper.
+    let range: ClosedRange<Int>?
+    /// A small line over the setting.
+    let heading: String?
+    /// SF Symbols beside the switch and the window.
+    let icons: (toggle: String?, window: String?)
+    let theme: CmsPortalTheme
+    @State private var enabled: Bool
+    @State private var windowMinutes: Int
+
+    init(key: String, label: String, description: String?, windowOptions: String?, heading: String? = nil,
+         icons: (String?, String?) = (nil, nil), theme: CmsPortalTheme) {
+        self.key = key
+        self.label = label
+        self.description = description
+        self.heading = heading.flatMap { $0.isEmpty ? nil : $0 }
+        self.icons = icons
+        self.theme = theme
+        let parsed = (windowOptions ?? "3,5,10,15")
+            .split(separator: ",")
+            .compactMap { Int($0.trimmingCharacters(in: .whitespaces)) }
+            .filter { (1...60).contains($0) }
+        self.windows = parsed.isEmpty ? [3, 5, 10, 15] : parsed
+        range = Self.range(windowOptions)
+        let current = CmsMutationAfter.roundingSetting(key)
+        _enabled = State(initialValue: current.on)
+        _windowMinutes = State(initialValue: current.windowMinutes)
+    }
+
+    static func range(_ options: String?) -> ClosedRange<Int>? {
+        let ends = (options ?? "").split(separator: "-", omittingEmptySubsequences: false).map { Int($0.trimmingCharacters(in: .whitespaces)) }
+        guard ends.count == 2, let first = ends[0], let last = ends[1], max(1, first) < min(60, last) else { return nil }
+        return max(1, first)...min(60, last)
+    }
+
+    private var window: Binding<Int> {
+        Binding(get: { windowMinutes }, set: { next in
+            windowMinutes = next
+            CmsMutationAfter.setRoundingWindow(key, minutes: next)
+        })
+    }
+
+    /// A name in the site's accent, as its other controls have it, with its symbol when there is one.
+    private func name(_ text: String, _ symbol: String?) -> some View {
+        HStack(spacing: 14) {
+            if let symbol, !symbol.isEmpty {
+                Image(systemName: symbol).font(.system(size: 20)) // theme-exempt: an SF Symbol's size, not text
+                    .foregroundStyle(theme.textPrimary).frame(width: 26).accessibilityHidden(true)
+            }
+            Text(text).font(theme.font(size: 17, weight: .medium)).foregroundStyle(theme.accent)
+        }
+    }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 16) {
+            if let heading {
+                Text(heading).font(theme.font(size: 14, weight: .regular)).foregroundStyle(theme.textPrimary)
+                    .padding(.bottom, -2)
+            }
+            Toggle(isOn: Binding(
+                get: { enabled },
+                set: { next in
+                    enabled = next
+                    CmsMutationAfter.setRounding(key, on: next)
+                }
+            )) { name(label, icons.toggle) }
+            .tint(theme.accent)
+            .cmsInspectorID("Cms.deviceSetting.rounding.toggle")
+
+            if enabled, let range {
+                Stepper(value: window, in: range) {
+                    HStack(spacing: 8) {
+                        name("Snap window", icons.window)
+                        Spacer()
+                        Text("\(windowMinutes) min").font(theme.font(size: 17, weight: .regular)).monospacedDigit()
+                            .foregroundStyle(theme.textSecondary)
+                    }
+                }
+                .cmsInspectorID("Cms.deviceSetting.rounding.window")
+            } else if enabled {
+                HStack(spacing: 8) {
+                    name("Snap window", icons.window)
+                    Spacer()
+                    Picker("Snap window", selection: window) {
+                        ForEach(windows, id: \.self) { m in
+                            Text("\(m) min").tag(m)
+                        }
+                    }
+                    .pickerStyle(.segmented)
+                    .labelsHidden()
+                    .frame(maxWidth: 220)
+                }
+            }
+
+            if let description, !description.isEmpty {
+                Text(description).font(theme.font(size: 13, weight: .regular)).foregroundStyle(theme.textSecondary)
+            }
+        }
+        .padding(.vertical, 20)
+        .padding(.horizontal, 20)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(theme.paper, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+        .shadow(color: .black.opacity(0.08), radius: 10, y: 5)
+        .cmsInspectorID("Cms.deviceSetting.rounding")
+    }
+}
+
+private struct CmsLocationTrackingSettingView: View {
+    let key: String
+    let label: String
+    let description: String?
+    let theme: CmsPortalTheme
+    @State private var enabled: Bool
+
+    init(key: String, label: String, description: String?, theme: CmsPortalTheme) {
+        self.key = key
+        self.label = label
+        self.description = description
+        self.theme = theme
+        _enabled = State(initialValue: CmsMutationAfter.locationTrackingSetting(key))
+    }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            Toggle(label, isOn: Binding(
+                get: { enabled },
+                set: { next in
+                    enabled = next
+                    CmsMutationAfter.setLocationTracking(key, on: next)
+                }
+            ))
+            .font(theme.words(.body, weight: .semibold))
+            .tint(theme.accent)
+            .cmsInspectorID("Cms.deviceSetting.locationTracking.toggle")
+
+            if let description, !description.isEmpty {
+                Text(description).font(theme.words(.footnote)).foregroundStyle(.ripul(.textSecondary))
+            }
+        }
+        .padding(.vertical, 12)
+        .padding(.horizontal, 16)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(Color.ripul(system: .secondarySystemGroupedBackground), in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+        .cmsInspectorID("Cms.deviceSetting.locationTracking")
     }
 }
 
@@ -286,8 +686,13 @@ struct CmsMastheadChrome: ViewModifier {
     var rounded = true
     var cutInset: CGFloat = CmsMastheadChrome.formInset
     var cutRadius: CGFloat = CmsMastheadChrome.formRadius
+    var pageFill: Color? = nil
+    var trailingInset: CGFloat = 0
     @State private var bandHeight: CGFloat = 0
     @State private var safeTop: CGFloat = 0
+    #if os(iOS)
+    @Environment(\.cmsLeadingBack) private var leadingBack
+    #endif
 
     /// A system inset grouped list's sides and corners (a Form's cards).
     static let formInset: CGFloat = 20
@@ -297,6 +702,9 @@ struct CmsMastheadChrome: ViewModifier {
     }
 
     func body(content: Content) -> some View {
+        // When the band has text between navigation controls, clipping the
+        // scrolling content protects it without painting over the text.
+        let shared = style.sharesNavigationRow
         content
             .onGeometryChange(for: CGFloat.self, of: { $0.safeAreaInsets.top }) { safeTop = $0 }
             // A fixed line on the screen: the list scrolls beneath it, so nothing is
@@ -307,33 +715,43 @@ struct CmsMastheadChrome: ViewModifier {
                     CmsBelowLine(cut: safeTop + bandHeight - style.overlap,
                                  radius: rounded ? cutRadius : 0, inset: cutInset)
                         .ignoresSafeArea()
+                } else if shared {
+                    CmsBelowLine(cut: safeTop, radius: 0, inset: 0).ignoresSafeArea()
                 } else {
                     Rectangle().ignoresSafeArea()
                 }
             }
+            #if os(iOS)
+            .contentShape(CmsBelowLine(cut: leadingBack == nil ? nil : max(0, bandHeight - style.overlap)))
+            #endif
             .scrollContentBackground(.hidden)
             .contentMargins(.top, max(0, bandHeight - style.overlap - listTopMargin), for: .scrollContent)
             .background(alignment: .top) {
                 GeometryReader { geometry in
                     VStack(spacing: 0) {
                         CmsMastheadBand(style: style, theme: theme, title: title, subtitle: subtitle,
-                                        topInset: geometry.safeAreaInsets.top, extraBottom: style.overlap)
+                                        topInset: geometry.safeAreaInsets.top, extraBottom: style.overlap,
+                                        sharesNavigationRow: true, trailingInset: trailingInset)
                             .onGeometryChange(for: CGFloat.self, of: { $0.size.height - geometry.safeAreaInsets.top }) { bandHeight = $0 }
                         Spacer(minLength: 0)
                     }
                     .ignoresSafeArea(edges: .top)
                 }
-                .background(theme.color(role: .background).ignoresSafeArea())
+                .background((pageFill ?? theme.color(role: .background)).ignoresSafeArea())
             }
             // What scrolls up goes under the band's colour at the status and
             // navigation bars, never under the bars uncovered.
             .overlay(alignment: .top) {
-                Color.clear.frame(height: 0)
-                    .background(CmsMastheadFill(style: style, theme: theme).ignoresSafeArea(edges: .top))
-                    .allowsHitTesting(false)
+                if !shared {
+                    Color.clear.frame(height: 0)
+                        .background(CmsMastheadFill(style: style, theme: theme).ignoresSafeArea(edges: .top))
+                        .allowsHitTesting(false)
+                }
             }
             #if os(iOS)
+            .modifier(CmsHostScrollEdgeEffectModifier(hide: true))
             .toolbarBackground(.hidden, for: .navigationBar)
+            .modifier(CmsMastheadBars(lightContent: style.lightStatusBar, pushed: true))
             #endif
     }
 }

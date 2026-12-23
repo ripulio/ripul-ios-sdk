@@ -47,4 +47,11 @@ enum CodingAccountDefaultFolder {
         if listed.contains(where: { $0.slug == active && $0.loggedIn }) { return nil }
         return "Chats on this Mac use an account that isn’t signed in. Choose one below."
     }
+
+    /// Short folder disambiguator shown in Manage accounts only when two local
+    /// profiles on the same Mac share an email address.
+    static func duplicateProfileTag(slug: String, isDuplicate: Bool) -> String? {
+        guard isDuplicate else { return nil }
+        return slug == Self.slug ? "~/.claude" : "Profile: \(slug)"
+    }
 }

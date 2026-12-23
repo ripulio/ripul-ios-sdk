@@ -24,6 +24,10 @@ private struct RipulSheetPresentation: ViewModifier {
     let size: RipulSheetSize
     let detents: Set<PresentationDetent>?
     let selection: Binding<PresentationDetent>?
+    #if targetEnvironment(macCatalyst)
+    /// Inside a phone preview a sheet is an iPhone's, sized by its detents.
+    @Environment(\.isInRipulPhonePreview) private var isInRipulPhonePreview
+    #endif
 
     @ViewBuilder
     func body(content: Content) -> some View {
@@ -44,7 +48,9 @@ private struct RipulSheetPresentation: ViewModifier {
     @ViewBuilder
     private func sized(_ content: some View) -> some View {
         #if targetEnvironment(macCatalyst)
-        if #available(iOS 18.0, *) {
+        if isInRipulPhonePreview {
+            content
+        } else if #available(iOS 18.0, *) {
             // Switched at the call rather than through a stored `any
             // PresentationSizing`: the sizes are distinct concrete types.
             switch size {
@@ -107,3 +113,25 @@ public extension View {
         sheet(item: item, onDismiss: onDismiss) { content($0).ripulSheet(size).ripulThemeRoot() }
     }
 }
+
+#if os(iOS)
+/// Calls back once the controller holding it has appeared, which in a sheet or a full-screen
+/// cover is when the slide up has finished (`viewDidAppear` runs after the transition completes;
+/// SwiftUI's `onAppear` and `task` run as it begins).
+struct PresentationEndReader: UIViewControllerRepresentable {
+    let ended: () -> Void
+    func makeUIViewController(context: Context) -> Controller { Controller(ended: ended) }
+    func updateUIViewController(_ controller: Controller, context: Context) {}
+    final class Controller: UIViewController {
+        let ended: () -> Void
+        init(ended: @escaping () -> Void) { self.ended = ended; super.init(nibName: nil, bundle: nil) }
+        required init?(coder: NSCoder) { fatalError() }
+        override func loadView() { view = UIView(); view.isUserInteractionEnabled = false }
+        override func viewDidAppear(_ animated: Bool) {
+            super.viewDidAppear(animated)
+            let ended = self.ended
+            DispatchQueue.main.async { ended() }
+        }
+    }
+}
+#endif

@@ -16,8 +16,10 @@
 #define CMS_QJS_MAX_OUTPUT   (8u * 1024)
 #define CMS_QJS_MALLOC_OVERHEAD 8
 
+// The function's own time. One waiting its turn on a busy phone has used none of its budget: by the
+// clock on the wall, a launch among other work turned a good function away now and then.
 static uint64_t cms_now_ns(void) {
-    return clock_gettime_nsec_np(CLOCK_UPTIME_RAW);
+    return clock_gettime_nsec_np(CLOCK_THREAD_CPUTIME_ID);
 }
 
 typedef struct {

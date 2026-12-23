@@ -247,3 +247,152 @@ private struct MachinePageControl: View {
         .uiKitIdentifier(identifier)
     }
 }
+
+public extension RipulSessionListModel {
+    /// Returns any CLI Ripul-tools warning notice for a machine, for host-side CMS adapters.
+    func machineToolsNotice(machineId: String) async -> String? {
+        await accountSummary(machineId: machineId).status.toolsNotice
+    }
+
+    /// Toggles the local disabled state for a machine on this device, for host-side CMS adapters.
+    func toggleMachineDisabledState(_ machine: RemoteMachine) {
+        toggleMachineDisabled(machine)
+    }
+}
+
+/// Presents native Machine control sheets and confirmations (`HostAlertsSheet`,
+/// `HostSignInSheet`, `HostScriptsSheet`, `RemoteActionSheet`, `MachineIconPicker`,
+/// and destructive action / host restart dialogs) for CMS-driven Machine screens.
+public struct MachineCmsControlSheets: ViewModifier {
+    public let machine: RemoteMachine?
+    public let bridge: AgentBridge
+    public let model: RipulSessionListModel
+    public let cache: RipulSessionCache
+    public let alerts: [HostAlert]
+    public let currentIcon: String?
+    @Binding public var showingAlerts: Bool
+    @Binding public var showingScripts: Bool
+    @Binding public var actionToRun: RemoteActionDescriptor?
+    @Binding public var actionConfirmation: RemoteActionDescriptor?
+    @Binding public var showingIconPicker: Bool
+    @Binding public var confirmingRestart: Bool
+    public let onScriptsChanged: () -> Void
+    public let onIconChanged: (String?) -> Void
+
+    @State private var pendingAlertProfile: String?
+    @State private var alertSignIn: AlertSignIn?
+    @State private var restartError: String?
+
+    private struct AlertSignIn: Identifiable { let id: String }
+
+    public init(
+        machine: RemoteMachine?,
+        bridge: AgentBridge,
+        model: RipulSessionListModel,
+        cache: RipulSessionCache,
+        alerts: [HostAlert],
+        currentIcon: String?,
+        showingAlerts: Binding<Bool>,
+        showingScripts: Binding<Bool>,
+        actionToRun: Binding<RemoteActionDescriptor?>,
+        actionConfirmation: Binding<RemoteActionDescriptor?>,
+        showingIconPicker: Binding<Bool>,
+        confirmingRestart: Binding<Bool>,
+        onScriptsChanged: @escaping () -> Void,
+        onIconChanged: @escaping (String?) -> Void
+    ) {
+        self.machine = machine
+        self.bridge = bridge
+        self.model = model
+        self.cache = cache
+        self.alerts = alerts
+        self.currentIcon = currentIcon
+        _showingAlerts = showingAlerts
+        _showingScripts = showingScripts
+        _actionToRun = actionToRun
+        _actionConfirmation = actionConfirmation
+        _showingIconPicker = showingIconPicker
+        _confirmingRestart = confirmingRestart
+        self.onScriptsChanged = onScriptsChanged
+        self.onIconChanged = onIconChanged
+    }
+
+    public func body(content: Content) -> some View {
+        content
+            .ripulSheet(isPresented: $showingAlerts, onDismiss: {
+                if let profile = pendingAlertProfile {
+                    pendingAlertProfile = nil
+                    alertSignIn = AlertSignIn(id: profile)
+                }
+            }) {
+                if let machine {
+                    HostAlertsSheet(
+                        machineName: machine.displayName,
+                        machineId: machine.machineId,
+                        alerts: alerts,
+                        onExecute: machine.isSharedWithMe ? nil : { action in
+                            await bridge.executeRemoteAction(machineId: machine.machineId, actionId: action.id)
+                        },
+                        onSignIn: machine.isSharedWithMe ? nil : { pendingAlertProfile = $0 }
+                    )
+                }
+            }
+            .ripulSheet(item: $alertSignIn) { request in
+                if let machine {
+                    HostSignInSheet(machine: machine, bridge: bridge, profile: request.id, startSignInImmediately: true)
+                }
+            }
+            .ripulSheet(isPresented: $showingScripts) {
+                if let machine {
+                    HostScriptsSheet(machine: machine, bridge: bridge, onScriptsChanged: onScriptsChanged)
+                }
+            }
+            .ripulSheet(item: $actionToRun) { action in
+                if let machine {
+                    RemoteActionSheet(action: action) { params in
+                        await bridge.executeRemoteAction(machineId: machine.machineId, actionId: action.id, params: params)
+                    }
+                }
+            }
+            .ripulConfirmationDialog(actionConfirmation?.displayName ?? "Run action", isPresented: Binding(
+                get: { actionConfirmation != nil },
+                set: { if !$0 { actionConfirmation = nil } }
+            ), titleVisibility: .visible, presenting: actionConfirmation) { action in
+                Button("Continue", role: .destructive) {
+                    actionToRun = action
+                    actionConfirmation = nil
+                }
+            } message: { _ in
+                Text("Runs on \(machine?.displayName ?? "this Mac").")
+            }
+            .ripulSheet(isPresented: $showingIconPicker) {
+                if let machine {
+                    MachineIconPicker(machineName: machine.displayName, currentIcon: currentIcon) { selected in
+                        RemoteMachine.setIcon(selected, for: machine.machineId, cache: cache)
+                        onIconChanged(selected)
+                    }
+                }
+            }
+            .ripulConfirmationDialog("Restart \(machine?.displayName ?? "host")?", isPresented: $confirmingRestart, titleVisibility: .visible) {
+                Button("Restart host", role: .destructive) {
+                    guard let machine else { return }
+                    Task {
+                        model.connectError = nil
+                        await model.restartMachine(machine)
+                        restartError = model.connectError
+                        model.connectError = nil
+                    }
+                }
+            } message: {
+                Text("Active connections will be interrupted while the host restarts.")
+            }
+            .ripulAlert("Could not restart host", isPresented: Binding(
+                get: { restartError != nil },
+                set: { if !$0 { restartError = nil } }
+            )) {
+                Button("OK") { restartError = nil }
+            } message: {
+                Text(restartError ?? "")
+            }
+    }
+}

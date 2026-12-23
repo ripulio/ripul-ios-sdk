@@ -389,6 +389,16 @@ public struct AgentView<TopBar: View>: View {
                     .ignoresSafeArea(.container, edges: configuration.respectsContainerSafeArea ? [] : .vertical)
                     .ignoresSafeArea(.keyboard)
                     #endif
+                #if os(iOS)
+                RoomTopicsOverlayView(
+                    bridge: bridge,
+                    topInset: nativeScrollerTopInset,
+                    bottomInset: nativeScrollerBottomInset(folded: false),
+                    tokenProvider: tokenProvider
+                )
+                .ignoresSafeArea(.container, edges: configuration.respectsContainerSafeArea ? [] : .vertical)
+                .ignoresSafeArea(.keyboard)
+                #endif
             }
 
             #if os(iOS)
@@ -421,6 +431,8 @@ public struct AgentView<TopBar: View>: View {
         }
         .onReceive(NotificationCenter.default.publisher(for: DeviceSpeechCredentials.changed)) { _ in voiceMode.stop() }
         .onReceive(NotificationCenter.default.publisher(for: SecureInputProtection.began)) { _ in voiceMode.stop() }
+        // perf-ok: one stop event per explicit Siri request, no polling.
+        .onReceive(NotificationCenter.default.publisher(for: RipulVoiceModeRequest.stopNotification)) { _ in voiceMode.stop() }
         .onRipulVoiceModeRequest(isConnected: bridge.isConnected) { honorVoiceModeRequest() }
         .screenShownTracker(shownBox, policy: .never, renders: $shownRenders) { shown in
             if shown { applyHeldGeometry() }
@@ -497,6 +509,7 @@ public struct AgentView<TopBar: View>: View {
                     turnState: NativeChatPerformance.isEnabled(.composerTurnLeaf) ? .inert : bridge.turnState.flags,
                     liveTurnState: bridge.turnState.flags,
                     contextOptions: configuration.composerContexts,
+                    defaultShowContextPicker: configuration.standalone || bridge.audience == .developer,
                     tokenProvider: tokenProvider,
                     onEnterVoiceMode: { [weak bridge] utterance in
                         guard let bridge else { return false }
@@ -524,7 +537,8 @@ public struct AgentView<TopBar: View>: View {
                 .modifier(KeyboardAttachedOverlayModifier(onHeightChange: updateComposerHeight,
                                                           onRestingDropChange: updateComposerRestingDrop,
                                                           onRestingLiftChange: updateComposerRestingLift,
-                                                          reachesBottomEdge: composerRestingDrop > 0))
+                                                          reachesBottomEdge: composerRestingDrop > 0,
+                                                          ignoresChromeWhenOffTab: true))
             }
         }
         // Hands-free voice mode — attached AFTER the composer overlay so it
@@ -556,7 +570,10 @@ public struct AgentView<TopBar: View>: View {
         }
         .modifier(ComposerClearanceObserver(
             onClearance: updateComposerClearance,
-            onCollapsed: updateComposerCollapsed
+            onCollapsed: updateComposerCollapsed,
+            onOffTabChanged: { offTab in
+                if !offTab { applyHeldGeometry() }
+            }
         ))
         .onChange(of: colorScheme) { newScheme in
             let theme: AgentTheme = newScheme == .dark ? .dark : .light
@@ -719,6 +736,7 @@ public struct AgentView<TopBar: View>: View {
         if let inset = held.navigationInset { held.navigationInset = nil; updateComposerClearance(inset) }
         if let lift = held.restingLift { held.restingLift = nil; updateComposerRestingLift(lift) }
         if let drop = held.restingDrop { held.restingDrop = nil; updateComposerRestingDrop(drop) }
+        if let collapsed = held.collapsed { held.collapsed = nil; updateComposerCollapsed(collapsed) }
     }
 
     private func updateComposerClearance(_ inset: CGFloat) {
@@ -732,8 +750,14 @@ public struct AgentView<TopBar: View>: View {
     }
 
     private func updateComposerCollapsed(_ collapsed: Bool) {
+        // Never animate composer-fold clearance or run web bottom-padding JS while this
+        // chat is hidden behind another tab (`!shownBox.shown` or `ChatOwnLayer` off-tab).
+        if !shownBox.shown || ComposerChromeRest.offTab || holdsGeometry {
+            heldGeometry.collapsed = collapsed
+            return
+        }
         guard composerFold.collapsed != collapsed else { return }
-        if collapsed, NativeChatPerformance.isEnabled(.smoothFollow) {
+        if collapsed {
             withAnimation(.easeOut(duration: 0.25)) { composerFold.collapsed = collapsed }
         } else {
             composerFold.collapsed = collapsed
@@ -746,7 +770,7 @@ public struct AgentView<TopBar: View>: View {
     private func updateComposerHeight(_ height: CGFloat) {
         guard height > 0 else { return }
         if height != chatInputMeasuredHeight { HostLayoutTimer.step("composer height \(Int(chatInputMeasuredHeight))->\(Int(height))") }
-        if height < chatInputMeasuredHeight, NativeChatPerformance.isEnabled(.smoothFollow) {
+        if height < chatInputMeasuredHeight {
             // The composer collapsing as a sent message of several lines clears it: the
             // chat comes down into the space on a curve. Set plainly, its content shrank
             // in one step and SwiftUI moved a chat at its end down by the whole drop at
@@ -1164,6 +1188,7 @@ extension ChatComposer: Equatable {
                 && lhs.bottomInset == rhs.bottomInset
                 && lhs.contextOptions.map(\.id) == rhs.contextOptions.map(\.id)
                 && lhs.contextOptions.map(\.title) == rhs.contextOptions.map(\.title)
+                && lhs.defaultShowContextPicker == rhs.defaultShowContextPicker
                 && (lhs.tokenProvider == nil) == (rhs.tokenProvider == nil)
                 && (lhs.onEnterVoiceMode == nil) == (rhs.onEnterVoiceMode == nil)
         }
@@ -1213,6 +1238,9 @@ private struct ChatComposer: View {
     /// 17's fixture, `_turnState changed`, 22 November 2026).
     let liveTurnState: RipulAgentTurnFlags
     var contextOptions: [RipulComposerContext]
+    /// Embedded end-user chats hide the dev screen/element context picker until
+    /// web sends an explicit `chatInput:config` opting it in.
+    var defaultShowContextPicker: Bool = true
     var tokenProvider: (() -> String?)?
     /// Mic long-press. Receives the composer's current text (empty when the
     /// box is blank); returns true when voice mode actually started, so the
@@ -1435,9 +1463,23 @@ private struct ChatComposer: View {
         .onChange(of: bridge.pendingInputAppend) { text in
             if let text {
                 if restoringChatID == draftChatID { restoringChatID = nil }
-                chatMessage += text
+                if !chatMessage.isEmpty,
+                   let last = chatMessage.last, !last.isWhitespace,
+                   let first = text.first, !first.isWhitespace {
+                    chatMessage += " " + text
+                } else {
+                    chatMessage += text
+                }
                 bridge.pendingInputAppend = nil
             }
+        }
+        .onChange(of: bridge.pendingImageAttachments.map(\.id)) { _ in
+            guard !bridge.pendingImageAttachments.isEmpty else { return }
+            if restoringChatID == draftChatID { restoringChatID = nil }
+            let incoming = bridge.pendingImageAttachments
+            bridge.pendingImageAttachments = []
+            imageAttachments.append(contentsOf: incoming)
+            saveDraft()
         }
     }
 
@@ -1618,7 +1660,7 @@ private struct ChatComposer: View {
             speechProvider: speechProvider,
             onEnterVoiceMode: (onEnterVoiceMode == nil || bridge.chatInputConfig.hideMicButton) ? nil : handleEnterVoiceMode,
             allowsAttachments: !bridge.chatInputConfig.hideAddButton && bridge.chatInputConfig.hasAnyPlusItem,
-            showsContextPicker: !bridge.chatInputConfig.hideContextPickerButton,
+            showsContextPicker: (bridge.hasReceivedChatInputConfig || defaultShowContextPicker) && !bridge.chatInputConfig.hideContextPickerButton,
             inputConfig: bridge.chatInputConfig,
             contextStore: bridge.composerContexts,
             contextSessionID: bridge.currentSourceChatId,
@@ -1763,7 +1805,7 @@ private struct ChatComposer: View {
             speechProvider: speechProvider,
             onEnterVoiceMode: (onEnterVoiceMode == nil || bridge.chatInputConfig.hideMicButton) ? nil : handleEnterVoiceMode,
             allowsAttachments: !bridge.chatInputConfig.hideAddButton && bridge.chatInputConfig.hasAnyPlusItem,
-            showsContextPicker: !bridge.chatInputConfig.hideContextPickerButton,
+            showsContextPicker: (bridge.hasReceivedChatInputConfig || defaultShowContextPicker) && !bridge.chatInputConfig.hideContextPickerButton,
             inputConfig: bridge.chatInputConfig,
             contextStore: bridge.composerContexts,
             contextSessionID: bridge.currentSourceChatId,
@@ -1954,6 +1996,7 @@ private struct MinimizeRequest: ViewModifier {
 private struct ComposerClearanceObserver: ViewModifier {
     let onClearance: (CGFloat) -> Void
     let onCollapsed: (Bool) -> Void
+    let onOffTabChanged: (Bool) -> Void
     @Environment(\.ripulComposerChrome) private var composerChrome
     @Environment(\.composerClearanceChrome) private var clearanceChrome
 
@@ -1971,6 +2014,7 @@ private struct ComposerClearanceObserver: ViewModifier {
         content
             .onReceive(clearancePublisher, perform: onClearance)
             .onReceive(collapsedPublisher, perform: onCollapsed)
+            .onReceive(ComposerChromeRest.offTabPublisher, perform: onOffTabChanged)
     }
 }
 
@@ -1984,6 +2028,7 @@ final class HiddenChatGeometry {
     var navigationInset: CGFloat?
     var restingLift: CGFloat?
     var restingDrop: CGFloat?
+    var collapsed: Bool?
     /// The window is changing size (`turnSettlesChatChromeOnce`).
     var turning = false
 }

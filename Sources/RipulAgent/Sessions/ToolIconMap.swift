@@ -220,7 +220,7 @@ enum ToolIconMap {
         "await_agent": "bubble.left.and.bubble.right",
         "archive_agent": "bubble.left.and.bubble.right",
 
-        // Device tools (iPhone inspection + voice)
+        // Device tools (iPhone inspection + voice + UI automation)
         "iphone_inspect": "iphone",
         "device_console_logs": "ladybug",
         "device_network_logs": "arrow.left.arrow.right",
@@ -229,6 +229,44 @@ enum ToolIconMap {
         "device_evaluate": "testtube.2",
         "host_speak": "person.wave.2",
         "device_speak": "person.wave.2",
+        "device_tap_element": "hand.tap",
+        "device_touch": "hand.point.up.left",
+        "device_inspect_screen": "rectangle.3.group.bubble",
+        "device_wait_for_element": "clock.badge.checkmark",
+        "device_type_text": "keyboard",
+        "device_set_value": "slider.horizontal.3",
+        "device_scroll_element": "arrow.up.and.down",
+        "device_open_app_url": "link",
+        "device_screenshot": "camera",
+        "device_screen_frame": "camera",
+        "host_bridge_screenshot": "camera",
+        "device_connect_simulator_app": "iphone.radiowaves.left.and.right",
+        "device_set_working_device": "iphone",
+        "device_alert": "exclamationmark.bubble",
+        "presentImages": "photo.on.rectangle",
+
+        // Ripul workflow & knowledge tools
+        "milestone": "flag.checkered",
+        "read_milestones": "flag.checkered",
+        "observation": "eye",
+        "read_observations": "eye",
+        "bug": "ladybug",
+        "decision": "checkmark.seal",
+        "ripul_schedule": "clock.arrow.2.circlepath",
+        "schedule": "clock.arrow.2.circlepath",
+        "schedule_report": "bell.badge",
+        "find_tools": "magnifyingglass",
+        "ToolSearch": "magnifyingglass",
+        "question_card": "questionmark.bubble",
+        "update_steps": "checklist",
+        "post_to_room": "bubble.left.and.text.bubble.right",
+        "post_to_thread": "bubble.left.and.text.bubble.right",
+        "room_topic": "bubble.left.and.text.bubble.right",
+        "ripul_guide": "book.pages",
+        "shortcut": "pin",
+        "project": "folder",
+        "manage_artefact": "cube",
+        "present_artefact": "cube",
 
         // MCP-served web tools common in CLI sessions (bare forms of
         // mcp__ripul_tools__* — reached via the prefix strip)
@@ -257,5 +295,40 @@ enum ToolIconMap {
             bare = String(bare[range.upperBound...])
         }
         return symbols[bare] ?? fallback
+    }
+
+    /// Maps the resolved SF Symbol name to a Web/Android `NavIcon` key so
+    /// cross-platform CMS `richList` rows render matching tool icons.
+    static func material(for toolName: String?) -> String {
+        switch symbol(for: toolName) {
+        case "eye": return "visibility"
+        case "square.and.pencil", "pencil", "pencil.line": return "edit"
+        case "magnifyingglass", "doc.text.magnifyingglass": return "search"
+        case "terminal", "chevron.left.forwardslash.chevron.right": return "code"
+        case "checklist", "list.bullet", "list.bullet.rectangle": return "checklist"
+        case "sparkles", "wand.and.stars": return "sparkles"
+        case "globe", "safari", "network": return "language"
+        case "questionmark.bubble", "questionmark.circle", "exclamationmark.bubble": return "help"
+        case "checkmark.circle", "checkmark.seal": return "check"
+        case "folder": return "folder"
+        case "doc.text", "doc.plaintext", "doc.on.doc", "doc.badge.plus": return "document"
+        case "trash", "trash.fill", "trash.slash": return "delete"
+        case "bubble.left.and.bubble.right", "bubble.left.and.text.bubble.right": return "chat"
+        case "flag.checkered": return "flag"
+        case "ladybug": return "bug"
+        case "pin": return "pin"
+        case "iphone", "iphone.radiowaves.left.and.right": return "devices"
+        case "clock.arrow.2.circlepath", "clock.arrow.circlepath", "clock.badge.checkmark": return "schedule"
+        case "link": return "link"
+        case "gearshape", "slider.horizontal.3": return "settings"
+        case "person", "person.2", "person.wave.2": return "person"
+        case "arrow.left.arrow.right": return "swap"
+        case "tablecells", "square.grid.3x3", "square.grid.2x2": return "table"
+        case "info.circle": return "info"
+        case "bell.badge": return "notifications"
+        case "key": return "key"
+        case "stop.circle", "xmark.octagon": return "stop"
+        default: return "build"
+        }
     }
 }

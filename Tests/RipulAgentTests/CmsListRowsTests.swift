@@ -1,6 +1,7 @@
 import XCTest
 import SwiftUI
 @testable import RipulAgent
+@testable import RipulCmsCore
 
 /// Richer list rows (plan docs/plans/cms-list-rows.md): a grid's `listRow`,
 /// a column's own presentation (style rules, chips, image chains), formats
@@ -8,6 +9,31 @@ import SwiftUI
 final class CmsListRowsTests: XCTestCase {
     private func json(_ s: String) -> CmsJSON { try! JSONDecoder().decode(CmsJSON.self, from: Data(s.utf8)) }
     private func row(_ s: String) -> [String: CmsJSON] { json(s).objectValue! }
+
+    func testFloatingActionClearsTheFirstAmountAndTheGroupDisclosure() {
+        let add = CGRect(x: 318, y: 689, width: 56, height: 56)
+        let first = CGRect(x: 16, y: 686, width: 358, height: 73)
+        let heading = CGRect(x: 16, y: 686, width: 358, height: 44)
+        for item in [first, heading, first.offsetBy(dx: 0, dy: -42)] {
+            let inset = CmsFloatingActionArea.clearance(row: item, button: add, rightToLeft: false)
+            XCTAssertEqual(item.maxX - inset, add.minX)
+        }
+        for item in [first.offsetBy(dx: 0, dy: -70), first.offsetBy(dx: 0, dy: 59),
+                     first.offsetBy(dx: 0, dy: -410), CGRect(x: 16, y: 685, width: 288, height: 98)] {
+            XCTAssertEqual(CmsFloatingActionArea.clearance(row: item, button: add, rightToLeft: false), 0)
+        }
+        XCTAssertEqual(CmsFloatingActionArea.clearance(row: first, button: .zero, rightToLeft: false), 0)
+    }
+
+    func testListClearanceUsesTheActualButtonAndWritingDirection() {
+        let row = CGRect(x: 24, y: 591, width: 340, height: 132)
+        let right = CGRect(x: 318, y: 608, width: 56, height: 56)
+        let left = CGRect(x: 16, y: 608, width: 56, height: 56)
+        XCTAssertEqual(CmsFloatingActionArea.clearance(row: row, button: right, rightToLeft: false), 46)
+        XCTAssertEqual(CmsFloatingActionArea.clearance(row: row, button: left, rightToLeft: true), 48)
+        XCTAssertEqual(CmsFloatingActionArea.clearance(row: row, button: right.offsetBy(dx: 0, dy: 122),
+                                                       rightToLeft: false), 0)
+    }
 
     // MARK: Formats with quoted text
 
@@ -143,6 +169,30 @@ final class CmsListRowsTests: XCTestCase {
         XCTAssertEqual(CmsListRowLayout(json(#"{ "title": "{a}", "leading": { "image": "logo" } }"#))?.leading, .image("logo"))
     }
 
+    func testOptionalGroupLabelsAndRowBadgesKeepTheirOwnColumns() throws {
+        let layout = try XCTUnwrap(CmsListRowLayout(json("""
+        { "title": "{length}", "groupHeader": { "title": "{period}", "detail": "{range}" },
+          "lines": [{ "text": "{name}", "iconColumn": "symbol", "colorColumn": "color", "caption": true, "spanTrailing": true }],
+          "trailing": { "text": "{total}", "colorColumn": "tint" }, "accentColumn": "warning" }
+        """)))
+        XCTAssertEqual(layout.columnNames, ["length", "period", "range", "name", "symbol", "color", "total", "tint", "warning"])
+        XCTAssertEqual(layout.groupHeader?.detail, "{range}")
+        XCTAssertEqual(layout.lines.first?.iconColumn, "symbol")
+        XCTAssertEqual(layout.lines.first?.colorColumn, "color")
+        XCTAssertEqual(layout.lines.first?.caption, true)
+        XCTAssertEqual(layout.lines.first?.spanTrailing, true)
+        XCTAssertEqual(layout.trailing?.colorColumn, "tint")
+        let plain = try XCTUnwrap(CmsListRowLayout(json("""
+        { "title": "{name}", "groupHeader": { "title": "" },
+          "lines": [{ "text": "{detail}", "iconColumn": "", "colorColumn": "" }], "accentColumn": "" }
+        """)))
+        XCTAssertNil(plain.groupHeader)
+        XCTAssertNil(plain.accentColumn)
+        XCTAssertEqual(plain.lines, [.init(text: "{detail}")])
+        XCTAssertEqual(plain.lines.first?.spanTrailing, false)
+        XCTAssertEqual(plain.columnNames, ["name", "detail"])
+    }
+
     func testSlotsDrawInTheirColumnsOwnFormat() {
         let columns: [String: CmsColumnPresentation] = [
             "hours": CmsColumnPresentation(key: "hours", json: ["format": .string(#"0.##"h""#)]),
@@ -219,5 +269,83 @@ final class CmsListRowsTests: XCTestCase {
         XCTAssertEqual(CmsNavIcon.symbol(for: "check"), "checkmark.circle.fill")
         XCTAssertNotNil(CmsNavIcon.symbol(for: "sick"))
         XCTAssertNotNil(CmsNavIcon.symbol(for: "holiday"))
+    }
+
+    func testRelativeFormatAndEpochTimestamps() {
+        let now = Date(timeIntervalSince1970: 1_765_447_200) // 2026-12-11T10:00:00Z
+        XCTAssertTrue(CmsFormatValue.isRelativePattern("relative"))
+        XCTAssertFalse(CmsFormatValue.isDatePattern("relative"))
+        let twoHoursAgoMs = String(Int64((now.timeIntervalSince1970 - 7200) * 1000))
+        let parsed = CmsFormatValue.toDate(twoHoursAgoMs)
+        XCTAssertNotNil(parsed)
+        XCTAssertEqual(CmsFormatValue.formatRelative(parsed!, now: now), "2h ago")
+        XCTAssertEqual(CmsFormatValue.formatRelative(now.addingTimeInterval(-30), now: now), "just now")
+        XCTAssertEqual(CmsFormatValue.formatRelative(now.addingTimeInterval(-3 * 86400), now: now), "3d ago")
+    }
+
+    func testHideAndRowWideStyleRules() {
+        let col = CmsColumnPresentation(key: "kind", json: [
+            "styleRules": .array([
+                .object(["when": .object(["op": .string("=="), "value": .string("bug")]),
+                         "style": .object(["hide": .bool(true)])]),
+                .object(["when": .object(["op": .string("=="), "value": .string("feature")]),
+                         "style": .object(["text": .string("Feature"), "fg": .string("color.secondary"), "icon": .string("star")])]),
+            ]),
+        ])
+        XCTAssertEqual(col.text(row(#"{ "kind": "bug" }"#)), "")
+        XCTAssertNil(col.chip(row(#"{ "kind": "bug" }"#)))
+        XCTAssertEqual(col.chip(row(#"{ "kind": "feature" }"#))?.text, "Feature")
+
+        let status = CmsColumnPresentation(key: "status", json: [
+            "styleRules": .array([
+                .object(["when": .object(["op": .string("in"), "values": .array([.string("verified"), .string("wont_fix")])]),
+                         "style": .object(["rowWide": .bool(true), "strikethrough": .bool(true), "opacity": .number(0.65)])]),
+            ]),
+        ])
+        let closed = CmsColumnPresentation.rowStyle(row: row(#"{ "status": "verified" }"#), columns: [col, status])
+        XCTAssertTrue(closed.strikethrough)
+        XCTAssertEqual(closed.opacity, 0.65)
+        let open = CmsColumnPresentation.rowStyle(row: row(#"{ "status": "open" }"#), columns: [col, status])
+        XCTAssertFalse(open.strikethrough)
+        XCTAssertNil(open.opacity)
+    }
+
+    func testRichListRowLayoutDecoding() {
+        let layout = CmsListRowLayout(json(#"""
+        {
+          "leading": { "dot": "severity" },
+          "titleBadge": "number",
+          "title": "{title}",
+          "badges": ["kind", "targetRelease", "priority", "platform", "component", "extra1", "extra2"],
+          "lines": ["{projectName} · {updatedAt}"],
+          "chip": "status",
+          "chipPosition": "titleTrailing"
+        }
+        """#))
+        XCTAssertNotNil(layout)
+        XCTAssertEqual(layout?.leading, .dot("severity"))
+        XCTAssertEqual(layout?.titleBadge, "number")
+        XCTAssertEqual(layout?.chipPosition, "titleTrailing")
+        XCTAssertEqual(layout?.badges.count, 6, "badges capped at maxBadges")
+        XCTAssertTrue(layout?.columnNames.contains("severity") == true)
+        XCTAssertTrue(layout?.columnNames.contains("number") == true)
+        XCTAssertTrue(layout?.columnNames.contains("priority") == true)
+
+        let style = CmsResolvedListStyle(config: nil, block: "system", dark: false)
+        XCTAssertEqual(layout?.separatorLeadingInset(style: style), style.paddingHorizontal + 19,
+                       "separator starts after the 9 pt dot + 10 pt gap")
+        let plainLayout = CmsListRowLayout(json(#"{ "title": "{title}" }"#))
+        XCTAssertEqual(plainLayout?.separatorLeadingInset(style: style), style.paddingHorizontal)
+    }
+
+    @MainActor
+    func testRuntimeReconcilesSelectedRowOnReload() {
+        let runtime = CmsRuntime(cmsId: "cms_test", client: CmsClient(config: CmsClientConfig(getToken: { nil })))
+        runtime.setSelectedRows("list_bugs", rows: [row(#"{ "id": "bug_1", "title": "Old title" }"#)])
+        runtime.reconcileSelections(for: "list_bugs", rows: [
+            row(#"{ "id": "bug_1", "title": "Updated title" }"#),
+            row(#"{ "id": "bug_2", "title": "Other" }"#),
+        ])
+        XCTAssertEqual(runtime.selectedRow("list_bugs")?.string("title"), "Updated title")
     }
 }

@@ -1,7 +1,20 @@
 import SwiftUI
+#if canImport(UIKit)
+import UIKit
+#endif
 #if os(macOS)
 import AppKit
 #endif
+
+/// Where a native CMS view draws its palette and typography from.
+/// - `site`: the CMS site's own `PortalThemeConfig` (default — standalone portals like WAC).
+/// - `host`: inherit live colours and font families from the embedding app's `RipulTheme`
+///   (updating automatically on `.ripulThemeDidChange`), while keeping structural layout
+///   settings (`listStyles`, `shape`, `buttons`) from the CMS site definition.
+public enum CmsThemeSource: Equatable, Sendable {
+    case site
+    case host
+}
 
 /// Swift twin of the portal theme: `PortalThemeConfig` (stored on the CMS
 /// definition, cmsDefinitionsService.ts) + `buildPortalTheme` / `deriveBrand`
@@ -14,6 +27,7 @@ import AppKit
 /// config, so one mistyped field (a weight stored as "800") must degrade to
 /// "unset", never fail the whole page load.
 public struct CmsPortalThemeConfig: Codable, Equatable {
+    /// Each a colour, or the name of one of the theme's `primitives` or meanings (`tokens` follows it).
     public struct Palette: Codable, Equatable {
         public var primary: String?
         public var secondary: String?
@@ -63,26 +77,22 @@ public struct CmsPortalThemeConfig: Codable, Equatable {
             error = c.lossyString(.error)
         }
 
-        /// `{ ...self, ...over }` — the web's darkPalette layering. Unset keys
-        /// in `over` keep this palette's value.
-        func layered(with over: Palette?) -> Palette {
-            guard let over else { return self }
-            return Palette(
-                primary: over.primary ?? primary, secondary: over.secondary ?? secondary,
-                background: over.background ?? background, paper: over.paper ?? paper,
-                text: over.text ?? text, mutedText: over.mutedText ?? mutedText,
-                divider: over.divider ?? divider, accent: over.accent ?? accent,
-                tint: over.tint ?? tint, surfaceMuted: over.surfaceMuted ?? surfaceMuted,
-                success: over.success ?? success, warning: over.warning ?? warning,
-                error: over.error ?? error
-            )
+        /// What each role it sets is written as.
+        var links: [CmsPaletteRole: String] {
+            let all: [CmsPaletteRole: String?] = [
+                .primary: primary, .secondary: secondary, .accent: accent, .tint: tint,
+                .background: background, .paper: paper, .surfaceMuted: surfaceMuted, .divider: divider,
+                .text: text, .mutedText: mutedText,
+                .success: success, .warning: warning, .error: error,
+            ]
+            return all.compactMapValues { $0 }
         }
     }
 
     /// The site's brand gradient (`gradient` in PortalThemeConfig): what
     /// `color.gradient` paints. Unset stops: accent → primary.
     public struct Gradient: Codable, Equatable {
-        /// Two or more CSS colours, first to last along the sweep, evenly spaced.
+        /// Two or more colours or names of them, first to last along the sweep, evenly spaced.
         public var stops: [String]?
         /// The sweep's direction in CSS degrees. Unset: `buttons.gradientAngle`, else 135.
         public var angle: Double?
@@ -192,9 +202,15 @@ public struct CmsPortalThemeConfig: Codable, Equatable {
     }
 
     public var mode: String?
+    /// Raw colours by name (`plum`: `#4C2258`), as JSON: what the palette and `semantic` link to (CmsThemeTokens).
+    public var primitives: [String: CmsJSON]?
     public var palette: Palette?
     /// Layered over `palette` when the portal renders dark.
     public var darkPalette: Palette?
+    /// The site's own meanings, as JSON: a page names one as `color.<name>`.
+    public var semantic: [String: CmsJSON]?
+    /// What the CMS draws by itself (`tabBar.selected`), as JSON: the names are `CmsThemePart`'s.
+    public var components: [String: CmsJSON]?
     public var gradient: Gradient?
     public var typography: Typography?
     public var spacing: Double?
@@ -212,6 +228,7 @@ public struct CmsPortalThemeConfig: Codable, Equatable {
     /// The site's masthead styles, by name, as JSON (CmsMasthead.swift).
     public var mastheads: [String: CmsJSON]?
     /// `standard` | a key of `mastheads`; unset = `standard`.
+    public var defaultPageMasthead: CmsJSON?
     public var defaultMasthead: String?
     /// How record forms open: `{ default: sheet|page, viewerChoice }`, as JSON.
     public var formPresentation: CmsJSON?
@@ -231,21 +248,36 @@ public struct CmsPortalThemeConfig: Codable, Equatable {
     public init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
         mode = c.lossyString(.mode)
+        primitives = try? c.decodeIfPresent([String: CmsJSON].self, forKey: .primitives)
         palette = try? c.decodeIfPresent(Palette.self, forKey: .palette)
         darkPalette = try? c.decodeIfPresent(Palette.self, forKey: .darkPalette)
+        semantic = try? c.decodeIfPresent([String: CmsJSON].self, forKey: .semantic)
+        components = try? c.decodeIfPresent([String: CmsJSON].self, forKey: .components)
         gradient = try? c.decodeIfPresent(Gradient.self, forKey: .gradient)
         typography = try? c.decodeIfPresent(Typography.self, forKey: .typography)
         spacing = c.lossyDouble(.spacing)
         shape = try? c.decodeIfPresent(Shape.self, forKey: .shape)
         buttons = try? c.decodeIfPresent(Buttons.self, forKey: .buttons)
-        listStyles = c.lossyListStyles(.listStyles)
+        // A style that names a colour the site doesn't have keeps its built-in one.
+        let tokens = tokens
+        func styles(_ key: CodingKeys) -> [String: CmsJSON]? {
+            (try? c.decodeIfPresent([String: CmsJSON].self, forKey: key))?.mapValues(tokens.withoutUnknownColours)
+        }
+        listStyles = styles(.listStyles)?.compactMapValues(CmsListStyle.init(json:))
         defaultListStyle = c.lossyString(.defaultListStyle)
-        cardStyles = try? c.decodeIfPresent([String: CmsJSON].self, forKey: .cardStyles)
+        cardStyles = styles(.cardStyles)
         defaultCardStyle = c.lossyString(.defaultCardStyle)
-        mastheads = try? c.decodeIfPresent([String: CmsJSON].self, forKey: .mastheads)
+        mastheads = styles(.mastheads)
+        defaultPageMasthead = try? c.decode(CmsJSON.self, forKey: .defaultPageMasthead)
         defaultMasthead = c.lossyString(.defaultMasthead)
         formPresentation = try? c.decodeIfPresent(CmsJSON.self, forKey: .formPresentation)
         inputs = try? c.decodeIfPresent(CmsJSON.self, forKey: .inputs)
+    }
+
+    /// The theme's colours as names linked to names, and the way through them.
+    public var tokens: CmsThemeTokens {
+        CmsThemeTokens(primitives: primitives, palette: palette?.links ?? [:], darkPalette: darkPalette?.links ?? [:],
+                       semantic: semantic, components: components)
     }
 }
 
@@ -269,23 +301,20 @@ private extension KeyedDecodingContainer {
         return out
     }
 
-    /// Each style that decodes; an entry that is not an object is skipped.
-    func lossyListStyles(_ key: Key) -> [String: CmsListStyle]? {
-        guard let raw = try? decodeIfPresent([String: CmsJSON].self, forKey: key) else { return nil }
-        var out: [String: CmsListStyle] = [:]
-        for (name, value) in raw {
-            guard value.objectValue != nil, let data = try? JSONEncoder().encode(value),
-                  let style = try? JSONDecoder().decode(CmsListStyle.self, from: data) else { continue }
-            out[name] = style
-        }
-        return out
-    }
-
     /// Number, accepting a numeric string; nil otherwise.
     func lossyDouble(_ key: Key) -> Double? {
         if let n = try? decodeIfPresent(Double.self, forKey: key) { return n }
         if let s = try? decodeIfPresent(String.self, forKey: key) { return Double(s.trimmingCharacters(in: .whitespaces)) }
         return nil
+    }
+}
+
+private extension CmsListStyle {
+    /// From a theme's JSON; nil for anything but an object.
+    init?(json: CmsJSON) {
+        guard json.objectValue != nil, let data = try? JSONEncoder().encode(json),
+              let style = try? JSONDecoder().decode(CmsListStyle.self, from: data) else { return nil }
+        self = style
     }
 }
 
@@ -325,17 +354,14 @@ struct CmsRGBA: Equatable {
         CmsRGBA(r: r, g: g, b: b, a: min(max(value, 0), 1))
     }
 
-    /// WCAG relative luminance (MUI `getLuminance`).
-    var luminance: Double {
-        func lin(_ v: Double) -> Double { v <= 0.03928 ? v / 12.92 : pow((v + 0.055) / 1.055, 2.4) }
-        return 0.2126 * lin(r) + 0.7152 * lin(g) + 0.0722 * lin(b)
-    }
-
     /// MUI `getContrastText` (contrastThreshold 3): white when it reaches
     /// 3:1 against this fill, else rgba(0,0,0,0.87).
-    var contrastText: CmsRGBA {
-        let ratio = (1.0 + 0.05) / (luminance + 0.05)
-        return ratio >= 3 ? CmsRGBA(r: 1, g: 1, b: 1) : CmsRGBA(r: 0, g: 0, b: 0, a: 0.87)
+    var contrastText: CmsRGBA { variant(.contrast) }
+
+    /// The colour's `.soft` wash or `.contrast` ink.
+    func variant(_ variant: CmsColourName.Variant) -> CmsRGBA {
+        let c = variant.of(r: r, g: g, b: b)
+        return CmsRGBA(r: c.r, g: c.g, b: c.b, a: c.a)
     }
 }
 
@@ -372,8 +398,13 @@ public struct CmsPortalTheme {
     let accentRGBA: CmsRGBA
     let tintRGBA: CmsRGBA
     let surfaceMutedRGBA: CmsRGBA
+    private let infoRGBA: CmsRGBA
     /// Every palette role's colour, for list styles (which name roles).
     let roleRGBA: [CmsPaletteRole: CmsRGBA]
+    /// The site's own meanings, by the name a page gives them: `color.recordPending`.
+    let ownRGBA: [String: CmsRGBA]
+    /// The parts the site gives a colour of its own.
+    let partRGBA: [CmsThemePart: CmsRGBA]
     /// Brand gradient: the theme's stops (its dark ones when dark), or
     /// accent → primary, at `gradientAngle` CSS degrees.
     let gradient: LinearGradient
@@ -401,6 +432,9 @@ public struct CmsPortalTheme {
     /// background. Only then does a native page paint `background`; a site
     /// that sets none keeps iOS's own system background.
     let setsPageBackground: Bool
+    /// True when this theme follows the embedding host app's live `RipulTheme`
+    /// rather than the CMS site's standalone palette & typography.
+    public let isHostTheme: Bool
     /// The site's body font family (`typography.fontFamily`'s first family),
     /// when it is installed on this device; nil = the system font.
     let fontFamily: String?
@@ -411,36 +445,99 @@ public struct CmsPortalTheme {
     /// Tracking in em — multiply by the font size for points.
     let headingLetterSpacing: Double?
 
-    public init(config: CmsPortalThemeConfig?, effectiveDark: Bool = false) {
+    public init(config: CmsPortalThemeConfig?, effectiveDark: Bool = false, source: CmsThemeSource = .site) {
         let dark: Bool
-        switch config?.mode {
-        case "dark": dark = true
-        case "light": dark = false
-        default: dark = effectiveDark
+        if source == .host {
+            dark = effectiveDark
+        } else {
+            switch config?.mode {
+            case "dark": dark = true
+            case "light": dark = false
+            default: dark = effectiveDark
+            }
         }
         isDark = dark
-        let base = config?.palette ?? CmsPortalThemeConfig.Palette()
-        let palette = dark ? base.layered(with: config?.darkPalette) : base
+        isHostTheme = (source == .host)
+        // Every link followed to its colour, in this mode. A role the site leaves unset, or links to
+        // nothing, isn't here, and takes the default below.
+        let tokens = config?.tokens ?? CmsThemeTokens()
+        let palette = tokens.colours(dark: dark)
 
         func rgba(_ raw: String?, _ fallback: String) -> CmsRGBA {
             CmsRGBA(css: raw) ?? CmsRGBA(css: fallback)!
         }
         // MUI createTheme defaults per mode (light / dark).
-        let primaryRGBA = rgba(palette.primary, dark ? "#90caf9" : "#1976d2")
-        let secondaryRGBA = rgba(palette.secondary, dark ? "#ce93d8" : "#9c27b0")
-        let textRGBA = rgba(palette.text, dark ? "#ffffff" : "rgba(0,0,0,0.87)")
+        let sitePrimaryRGBA = rgba(palette[.primary], dark ? "#90caf9" : "#1976d2")
+        let siteSecondaryRGBA = rgba(palette[.secondary], dark ? "#ce93d8" : "#9c27b0")
+        let siteTextRGBA = rgba(palette[.text], dark ? "#ffffff" : "rgba(0,0,0,0.87)")
+        let siteMutedTextRGBA = rgba(palette[.mutedText], dark ? "rgba(255,255,255,0.7)" : "rgba(0,0,0,0.6)")
+        let siteBgRGBA = rgba(palette[.background], dark ? "#121212" : "#ffffff")
+        let sitePaperRGBA = rgba(palette[.paper], dark ? "#121212" : "#ffffff")
+        let siteDividerRGBA = rgba(palette[.divider], dark ? "rgba(255,255,255,0.12)" : "rgba(0,0,0,0.12)")
+        let siteSuccessRGBA = rgba(palette[.success], dark ? "#66bb6a" : "#2e7d32")
+        let siteWarningRGBA = rgba(palette[.warning], dark ? "#ffa726" : "#ed6c02")
+        let siteErrorRGBA = rgba(palette[.error], dark ? "#f44336" : "#d32f2f")
+        let siteInfoRGBA = (dark ? CmsRGBA(css: "#29b6f6") : CmsRGBA(css: "#0288d1"))!
+
+        let primaryRGBA: CmsRGBA
+        let primaryContrastRGBA: CmsRGBA
+        let secondaryRGBA = siteSecondaryRGBA
+        let textRGBA: CmsRGBA
+        let mutedTextRGBA: CmsRGBA
+        let bgRGBA: CmsRGBA
+        let paperRGBA: CmsRGBA
+        let dividerRGBA: CmsRGBA
+        let successRGBA: CmsRGBA
+        let warningRGBA: CmsRGBA
+        let errorRGBA: CmsRGBA
+        let infoRGBA: CmsRGBA
+        let accentRGBA: CmsRGBA
+        let tintRGBA: CmsRGBA
+        let surfaceMutedRGBA: CmsRGBA
+
+        if source == .host {
+            primaryRGBA = Self.hostRGBA(.accent, dark: dark, fallback: sitePrimaryRGBA)
+            primaryContrastRGBA = Self.hostRGBA(.onAccent, dark: dark, fallback: primaryRGBA.contrastText)
+            bgRGBA = Self.hostRGBA(.surfaceSunken, dark: dark, fallback: siteBgRGBA)
+            paperRGBA = Self.hostRGBA(.surface, dark: dark, fallback: sitePaperRGBA)
+            textRGBA = Self.hostRGBA(.text, dark: dark, fallback: siteTextRGBA)
+            mutedTextRGBA = Self.hostRGBA(.textSecondary, dark: dark, fallback: siteMutedTextRGBA)
+            dividerRGBA = Self.hostRGBA(.separator, dark: dark, fallback: siteDividerRGBA)
+            successRGBA = Self.hostRGBA(.success, dark: dark, fallback: siteSuccessRGBA)
+            warningRGBA = Self.hostRGBA(.warning, dark: dark, fallback: siteWarningRGBA)
+            errorRGBA = Self.hostRGBA(.danger, dark: dark, fallback: siteErrorRGBA)
+            infoRGBA = Self.hostRGBA(.info, dark: dark, fallback: siteInfoRGBA)
+            accentRGBA = primaryRGBA.darkened(0.18)
+            tintRGBA = primaryRGBA.withAlpha(dark ? 0.18 : 0.10)
+            // Recessed fill inside `paper` cards matches Ripul's native `surfaceSunken` wells.
+            surfaceMutedRGBA = bgRGBA
+        } else {
+            primaryRGBA = sitePrimaryRGBA
+            primaryContrastRGBA = sitePrimaryRGBA.contrastText
+            bgRGBA = siteBgRGBA
+            paperRGBA = sitePaperRGBA
+            textRGBA = siteTextRGBA
+            mutedTextRGBA = siteMutedTextRGBA
+            dividerRGBA = siteDividerRGBA
+            successRGBA = siteSuccessRGBA
+            warningRGBA = siteWarningRGBA
+            errorRGBA = siteErrorRGBA
+            infoRGBA = siteInfoRGBA
+            // deriveBrand — mirror exactly.
+            accentRGBA = CmsRGBA(css: palette[.accent]) ?? primaryRGBA.darkened(0.35)
+            tintRGBA = CmsRGBA(css: palette[.tint]) ?? primaryRGBA.withAlpha(dark ? 0.18 : 0.08)
+            surfaceMutedRGBA = CmsRGBA(css: palette[.surfaceMuted]) ?? textRGBA.withAlpha(dark ? 0.06 : 0.035)
+        }
+
         primary = primaryRGBA.color
-        primaryContrast = primaryRGBA.contrastText.color
+        primaryContrast = primaryContrastRGBA.color
         secondary = secondaryRGBA.color
         secondaryContrast = secondaryRGBA.contrastText.color
-        background = rgba(palette.background, dark ? "#121212" : "#ffffff").color
-        paper = rgba(palette.paper, dark ? "#121212" : "#ffffff").color
+        background = bgRGBA.color
+        paper = paperRGBA.color
         textPrimary = textRGBA.color
-        textSecondary = rgba(palette.mutedText, dark ? "rgba(255,255,255,0.7)" : "rgba(0,0,0,0.6)").color
-        divider = rgba(palette.divider, dark ? "rgba(255,255,255,0.12)" : "rgba(0,0,0,0.12)").color
-        let successRGBA = rgba(palette.success, dark ? "#66bb6a" : "#2e7d32")
-        let warningRGBA = rgba(palette.warning, dark ? "#ffa726" : "#ed6c02")
-        let errorRGBA = rgba(palette.error, dark ? "#f44336" : "#d32f2f")
+        textSecondary = mutedTextRGBA.color
+        divider = dividerRGBA.color
         success = successRGBA.color
         warning = warningRGBA.color
         error = errorRGBA.color
@@ -448,12 +545,9 @@ public struct CmsPortalTheme {
         successSoft = successRGBA.withAlpha(0.14).color
         warningSoft = warningRGBA.withAlpha(0.14).color
         errorSoft = errorRGBA.withAlpha(0.14).color
-        info = (dark ? CmsRGBA(css: "#29b6f6") : CmsRGBA(css: "#0288d1"))!.color
+        info = infoRGBA.color
+        self.infoRGBA = infoRGBA
 
-        // deriveBrand — mirror exactly.
-        let accentRGBA = CmsRGBA(css: palette.accent) ?? primaryRGBA.darkened(0.35)
-        let tintRGBA = CmsRGBA(css: palette.tint) ?? primaryRGBA.withAlpha(dark ? 0.18 : 0.08)
-        let surfaceMutedRGBA = CmsRGBA(css: palette.surfaceMuted) ?? textRGBA.withAlpha(dark ? 0.06 : 0.035)
         self.primaryRGBA = primaryRGBA
         self.accentRGBA = accentRGBA
         self.tintRGBA = tintRGBA
@@ -461,25 +555,45 @@ public struct CmsPortalTheme {
         accent = accentRGBA.color
         tint = tintRGBA.color
         surfaceMuted = surfaceMutedRGBA.color
-        roleRGBA = [
+        let roles: [CmsPaletteRole: CmsRGBA] = [
             .primary: primaryRGBA, .secondary: secondaryRGBA, .accent: accentRGBA, .tint: tintRGBA,
-            .background: rgba(palette.background, dark ? "#121212" : "#ffffff"),
-            .paper: rgba(palette.paper, dark ? "#121212" : "#ffffff"),
+            .background: bgRGBA,
+            .paper: paperRGBA,
             .surfaceMuted: surfaceMutedRGBA,
-            .divider: rgba(palette.divider, dark ? "rgba(255,255,255,0.12)" : "rgba(0,0,0,0.12)"),
+            .divider: dividerRGBA,
             .text: textRGBA,
-            .mutedText: rgba(palette.mutedText, dark ? "rgba(255,255,255,0.7)" : "rgba(0,0,0,0.6)"),
+            .mutedText: mutedTextRGBA,
             .success: successRGBA, .warning: warningRGBA, .error: errorRGBA,
         ]
+        roleRGBA = roles
+        /// Where a link leads, as a colour. In a host's colours, one that goes through a role is the
+        /// host's: `recordPending` → `warning` is its warning, not the site's orange.
+        func colour(_ trace: CmsThemeTokens.Trace) -> CmsRGBA? {
+            if source == .host, let role = trace.role { return roles[role] }
+            switch trace.end {
+            case .colour(let css): return CmsRGBA(css: css)
+            case .role(let role): return roles[role]
+            case .broken: return nil
+            }
+        }
+        var own: [String: CmsRGBA] = [:]
+        for name in tokens.semantic.keys {
+            let named = "color.\(name)"
+            guard CmsColourName(named)?.isRole == false else { continue }
+            own[named] = colour(tokens.meaning(name, dark: dark))
+        }
+        ownRGBA = own
+        var parts: [CmsThemePart: CmsRGBA] = [:]
+        for part in CmsThemePart.allCases { parts[part] = tokens.part(part, dark: dark).flatMap(colour) }
+        partRGBA = parts
         // brandGradient (portalTheme.ts): own stops, dark ones when dark, else
         // accent → primary; fewer than two readable stops is no gradient of its own.
         func readable(_ stops: [String]?) -> [CmsRGBA]? {
-            let parsed = (stops ?? []).compactMap { CmsRGBA(css: $0) }
+            let parsed = (stops ?? []).compactMap { colour(tokens.follow($0, dark: dark)) }
             return parsed.count >= 2 ? parsed : nil
         }
         let ownGradient = config?.gradient
-        let stops = (dark ? readable(ownGradient?.darkStops) : nil)
-            ?? readable(ownGradient?.stops)
+        let stops = (source == .host ? nil : (dark ? readable(ownGradient?.darkStops) : nil) ?? readable(ownGradient?.stops))
             ?? [accentRGBA, primaryRGBA]
         gradientStops = stops
         let angle = ownGradient?.angle ?? config?.buttons?.gradientAngle ?? 135
@@ -501,15 +615,54 @@ public struct CmsPortalTheme {
         buttonFontWeight = config?.buttons?.fontWeight.map(CmsTypography.weight(css:))
         buttonUppercase = config?.buttons?.textTransform == "uppercase"
 
-        setsPageBackground = palette.background != nil
+        // In host mode, let the embedding Ripul screen's own background shine through edge-to-edge.
+        setsPageBackground = source == .host ? false : (palette[.background] != nil)
         let typography = config?.typography
-        // The first family in each stack this device has: a site's stack names its
-        // web font first (freight-sans-pro), then the one an app bundles (Source Sans 3).
-        fontFamily = CmsSiteText.installedFamily(stack: typography?.fontFamily)
-        // Headings resolving to nothing fall back to the body family, as the web's inherit.
-        headingFontFamily = CmsSiteText.installedFamily(stack: typography?.headingFontFamily) ?? fontFamily
+        if source == .host {
+            let hostFace = RipulTheme.face(.text)
+            fontFamily = hostFace.hasPrefix("system") ? nil : CmsSiteText.installedFamily(stack: hostFace)
+            headingFontFamily = fontFamily
+        } else {
+            // The first family in each stack this device has: a site's stack names its
+            // web font first (freight-sans-pro), then the one an app bundles (Source Sans 3).
+            fontFamily = CmsSiteText.installedFamily(stack: typography?.fontFamily)
+            // Headings resolving to nothing fall back to the body family, as the web's inherit.
+            headingFontFamily = CmsSiteText.installedFamily(stack: typography?.headingFontFamily) ?? fontFamily
+        }
         headingWeight = typography?.headingWeight.map(CmsTypography.weight(css:))
         headingLetterSpacing = typography?.headingLetterSpacing
+    }
+
+    /// Resolve one `RipulTheme` semantic role to concrete sRGB components for the requested appearance.
+    static func hostRGBA(_ role: RipulColorRole, dark: Bool, fallback: CmsRGBA) -> CmsRGBA {
+        let value = RipulTheme.color(role)
+        let literal = (dark ? value.dark : nil) ?? value.light
+        if case .rgba(let r, let g, let b, let a) = literal {
+            return CmsRGBA(r: r, g: g, b: b, a: a)
+        }
+        #if canImport(UIKit)
+        let uiColor = RipulTheme.platformColor(value)
+            .resolvedColor(with: UITraitCollection(userInterfaceStyle: dark ? .dark : .light))
+        var r: CGFloat = 0, g: CGFloat = 0, b: CGFloat = 0, a: CGFloat = 0
+        if uiColor.getRed(&r, green: &g, blue: &b, alpha: &a) {
+            return CmsRGBA(r: Double(r), g: Double(g), b: Double(b), a: Double(a))
+        }
+        #elseif canImport(AppKit)
+        let appearance = NSAppearance(named: dark ? .darkAqua : .aqua)
+        var resolved: CmsRGBA?
+        appearance?.performAsCurrentDrawingAppearance {
+            if let srgb = RipulTheme.platformColor(value).usingColorSpace(.sRGB) {
+                resolved = CmsRGBA(
+                    r: Double(srgb.redComponent),
+                    g: Double(srgb.greenComponent),
+                    b: Double(srgb.blueComponent),
+                    a: Double(srgb.alphaComponent)
+                )
+            }
+        }
+        if let resolved { return resolved }
+        #endif
+        return fallback
     }
 
     /// `family` when this device has it, else nil (the system font draws).
@@ -524,10 +677,150 @@ public struct CmsPortalTheme {
         #endif
     }
 
+    private static let faceCacheLock = NSLock()
+    private static var faceCache: [String: String] = [:]
+
+    /// Resolves the closest upright, non-condensed PostScript face for a multi-face
+    /// installed font family (e.g. "Avenir Next" + `.heavy` -> "AvenirNext-Heavy").
+    /// SwiftUI's `Font.custom(family, size:).weight(weight)` ignores `.weight` on
+    /// many static multi-face families on iOS and falls back to Regular.
+    public static func faceName(family: String, weight: Font.Weight) -> String {
+        let key = "\(family)#\(weightKey(weight))"
+        faceCacheLock.lock()
+        if let cached = faceCache[key] {
+            faceCacheLock.unlock()
+            return cached
+        }
+        faceCacheLock.unlock()
+
+        var bestName = family
+        var bestDistance = CGFloat.greatestFiniteMagnitude
+        #if os(iOS)
+        let target = uiFontWeight(weight).rawValue
+        for psName in UIFont.fontNames(forFamilyName: family) {
+            guard let uiFont = UIFont(name: psName, size: 16) else { continue }
+            let symbolic = uiFont.fontDescriptor.symbolicTraits
+            if symbolic.contains(.traitItalic) || symbolic.contains(.traitCondensed) { continue }
+            let traits = uiFont.fontDescriptor.object(forKey: .traits) as? [UIFontDescriptor.TraitKey: Any]
+            let faceWeight = (traits?[.weight] as? CGFloat) ?? UIFont.Weight.regular.rawValue
+            let dist = abs(faceWeight - target)
+            if dist < bestDistance {
+                bestDistance = dist
+                bestName = psName
+            }
+        }
+        #elseif os(macOS)
+        let target = nsFontWeight(weight).rawValue
+        for member in NSFontManager.shared.availableMembers(ofFontFamily: family) ?? [] {
+            guard let psName = member.first as? String, let nsFont = NSFont(name: psName, size: 16) else { continue }
+            let symbolic = nsFont.fontDescriptor.symbolicTraits
+            if symbolic.contains(.italic) || symbolic.contains(.condensed) { continue }
+            let traits = nsFont.fontDescriptor.object(forKey: .traits) as? [NSFontDescriptor.TraitKey: Any]
+            let faceWeight = (traits?[.weight] as? CGFloat) ?? NSFont.Weight.regular.rawValue
+            let dist = abs(faceWeight - target)
+            if dist < bestDistance {
+                bestDistance = dist
+                bestName = psName
+            }
+        }
+        #endif
+
+        faceCacheLock.lock()
+        faceCache[key] = bestName
+        faceCacheLock.unlock()
+        return bestName
+    }
+
+    private static func weightKey(_ weight: Font.Weight) -> String {
+        switch weight {
+        case .ultraLight: return "ultraLight"
+        case .thin: return "thin"
+        case .light: return "light"
+        case .medium: return "medium"
+        case .semibold: return "semibold"
+        case .bold: return "bold"
+        case .heavy: return "heavy"
+        case .black: return "black"
+        default: return "regular"
+        }
+    }
+
+    #if os(iOS)
+    private static func uiFontWeight(_ weight: Font.Weight) -> UIFont.Weight {
+        switch weight {
+        case .ultraLight: return .ultraLight
+        case .thin: return .thin
+        case .light: return .light
+        case .medium: return .medium
+        case .semibold: return .semibold
+        case .bold: return .bold
+        case .heavy: return .heavy
+        case .black: return .black
+        default: return .regular
+        }
+    }
+    #elseif os(macOS)
+    private static func nsFontWeight(_ weight: Font.Weight) -> NSFont.Weight {
+        switch weight {
+        case .ultraLight: return .ultraLight
+        case .thin: return .thin
+        case .light: return .light
+        case .medium: return .medium
+        case .semibold: return .semibold
+        case .bold: return .bold
+        case .heavy: return .heavy
+        case .black: return .black
+        default: return .regular
+        }
+    }
+    #endif
+
     /// A font at `size` and `weight` in the site's family, or the system font.
     public func font(size: CGFloat, weight: Font.Weight) -> Font {
         guard let fontFamily else { return .system(size: size, weight: weight) }
-        return Font.custom(fontFamily, size: size).weight(weight)
+        return Font.custom(Self.faceName(family: fontFamily, weight: weight), size: size)
+    }
+
+    /// The same at exactly `size`, for one that already follows the person's text size (`@ScaledMetric`):
+    /// `Font.custom(_:size:)` grows by itself, so it would scale such a size a second time.
+    func font(exactly size: CGFloat, weight: Font.Weight) -> Font {
+        guard let fontFamily else { return .system(size: size, weight: weight) }
+        return Font.custom(Self.faceName(family: fontFamily, weight: weight), fixedSize: size)
+    }
+
+    #if os(iOS)
+    /// The site's family for a UIKit control, or nil when the site names none.
+    func uiFont(size: CGFloat, weight: Font.Weight) -> UIFont? {
+        fontFamily.flatMap { UIFont(name: Self.faceName(family: $0, weight: weight), size: size) }
+    }
+    #endif
+
+    /// A Dynamic-Type-scaling font at `size` and `weight` in the site's family, or the system font.
+    public func font(size: CGFloat, weight: Font.Weight, relativeTo style: Font.TextStyle) -> Font {
+        guard let fontFamily else { return .system(size: size, weight: weight) }
+        return Font.custom(Self.faceName(family: fontFamily, weight: weight), size: size, relativeTo: style)
+    }
+
+    /// A system text style in the site's family, growing with the person's text size. A site with no family
+    /// keeps the system's own font and size; `size` is the family's at the default text size.
+    public func font(_ style: Font.TextStyle, weight: Font.Weight = .regular, size: CGFloat? = nil) -> Font {
+        guard let fontFamily else { return .system(style, weight: weight) }
+        return .custom(Self.faceName(family: fontFamily, weight: weight), size: size ?? Self.points(style), relativeTo: style)
+    }
+
+    private static func points(_ style: Font.TextStyle) -> CGFloat {
+        switch style {
+        case .largeTitle: return 34
+        case .title: return 28
+        case .title2: return 22
+        case .title3: return 20
+        case .callout: return 16
+        case .subheadline: return 15
+        case .footnote: return 13
+        case .caption: return 12
+        case .caption2: return 11
+        default: return 17
+        }
     }
 
     /// CSS `linear-gradient(<angle>deg, …)` direction as SwiftUI unit points:
@@ -588,7 +881,7 @@ public struct CmsPortalTheme {
         case "color.info": return info
         case "color.success": return success
         case "color.text.primary": return textPrimary
-        case "color.text.secondary": return textSecondary
+        case "color.text.secondary", "color.mutedText": return textSecondary
         case "color.text.disabled": return isDark ? Color(white: 1, opacity: 0.5) : Color(white: 0, opacity: 0.38)
         case "color.background": return background
         case "color.paper": return paper
@@ -603,15 +896,44 @@ public struct CmsPortalTheme {
         case "color.warning.soft": return warningSoft
         case "color.error.soft": return errorSoft
         case "color.gradient": return nil
-        default: return CmsCss.color(value)
+        default: break
         }
+        if let named = lookup(value) { return named.color }
+        // One of the site's own that it doesn't have (check_site: colour-unknown) draws in the muted
+        // text colour, as on the web: readable as words, and plain as a fill.
+        return CmsColourName(value) == nil ? CmsCss.color(value) : textSecondary
     }
 
-    /// A palette role's colour: `text` is the text colour, `mutedText` the
-    /// secondary text colour, the rest their `color.*` token.
+    /// The colour a `color.*` name has in this theme (the web's `lookupColor`); nil for a name it
+    /// doesn't have, and for anything that isn't one.
+    func lookup(_ value: String) -> CmsRGBA? {
+        if let own = ownRGBA[value] { return own }
+        switch value {
+        case "color.info": return infoRGBA
+        case "color.common.white": return CmsRGBA(r: 1, g: 1, b: 1)
+        case "color.common.black": return CmsRGBA(r: 0, g: 0, b: 0)
+        case "color.text.disabled": return isDark ? CmsRGBA(r: 1, g: 1, b: 1, a: 0.5) : CmsRGBA(r: 0, g: 0, b: 0, a: 0.38)
+        default: break
+        }
+        guard let name = CmsColourName(value),
+              let base = name.role.map({ roleRGBA[$0] }) ?? ownRGBA["color.\(name.name)"] else { return nil }
+        return name.variant.map(base.variant) ?? base
+    }
+
+    /// A role's colour, or that of any other colour a style names: `text` is the text colour,
+    /// `mutedText` the secondary text colour, the rest their `color.*` token.
     public func color(role: CmsPaletteRole) -> Color { rgba(role: role).color }
 
-    func rgba(role: CmsPaletteRole) -> CmsRGBA { roleRGBA[role] ?? CmsRGBA(r: 0, g: 0, b: 0) }
+    func rgba(role: CmsPaletteRole) -> CmsRGBA {
+        roleRGBA[role] ?? lookup(role.rawValue) ?? roleRGBA[.mutedText] ?? CmsRGBA(r: 0, g: 0, b: 0)
+    }
+
+    /// The colour the site gives one of the parts the CMS draws by itself (`theme.components`);
+    /// nil keeps the CMS's own.
+    public func part(_ part: CmsThemePart) -> Color? { partRGBA[part]?.color }
+
+    /// The names of the site's own colours, as a page writes them.
+    package var ownColourNames: [String] { ownRGBA.keys.sorted() }
 
     /// Background fill: `color.gradient` → the brand LinearGradient; any
     /// other value resolves as a colour. nil = no paint.
@@ -702,7 +1024,7 @@ struct CmsSiteColorScheme: ViewModifier {
     var ownsWindow: Bool
 
     func body(content: Content) -> some View {
-        let forced = runtime.themeConfig?.forcedColorScheme
+        let forced = runtime.themeSource == .host ? nil : runtime.themeConfig?.forcedColorScheme
         if let forced {
             if ownsWindow {
                 content.environment(\.colorScheme, forced).preferredColorScheme(forced)

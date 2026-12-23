@@ -498,6 +498,8 @@ struct VoiceModeOverlay: View {
 struct VoiceModeCompactPanel: View {
     @ObservedObject var controller: VoiceModeController
     var tokenProvider: (() -> String?)? = nil
+    /// The visible capsule's frame in global coordinates; nil when the caller does not track it.
+    var onCapsuleFrame: ((CGRect) -> Void)? = nil
     @State private var pulsing = false
 
     private var accentColor: Color {
@@ -620,6 +622,7 @@ struct VoiceModeCompactPanel: View {
         .overlay(Capsule().strokeBorder(accentColor.opacity(0.4), lineWidth: 1))
         .contentShape(Capsule())
         .onTapGesture { controller.handleTap() }
+        .onGeometryChange(for: CGRect.self) { $0.frame(in: .global) } action: { onCapsuleFrame?($0) }
         .padding(.horizontal, 16)
         .onAppear { pulsing = true }
         .uiKitIdentifier("VoiceModeCompactPanel.panel")

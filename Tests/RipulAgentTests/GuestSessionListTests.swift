@@ -125,7 +125,7 @@ final class GuestSessionListTests: XCTestCase {
             "id": "shared_1", "sourceChatId": "shared_1", "displayName": "Shared", "createdAt": 1_700_000_000_000.0,
             "provider": "claude-cli", "providerLabel": "Claude", "modelId": "claude-opus-5",
             "hostChatId": "cli_abc", "isSharedGuest": true, "projectName": "ripul", "gitBranch": "main",
-            "latestReplyAuthorName": "Sandsend Retreats", "typingNames": ["George"],
+            "latestReplyAuthorName": "AlderBay Retreats", "typingNames": ["George"],
             "latestHumanReplyAt": 1_700_000_010_000.0,
         ]
         let session = try XCTUnwrap(ChatSession.fromWire(wire))
@@ -135,11 +135,11 @@ final class GuestSessionListTests: XCTestCase {
         XCTAssertEqual(session.isSharedGuest, true)
         XCTAssertEqual(session.projectName, "ripul")
         XCTAssertEqual(session.gitBranch, "main")
-        XCTAssertEqual(session.latestReplyAuthorName, "Sandsend Retreats")
+        XCTAssertEqual(session.latestReplyAuthorName, "AlderBay Retreats")
         XCTAssertEqual(session.latestHumanReplyAt, Date(timeIntervalSince1970: 1_700_000_010))
         XCTAssertEqual(session.typingNames, ["George"])
         let cached = try JSONDecoder().decode(ChatSession.self, from: JSONEncoder().encode(session))
-        XCTAssertEqual(cached.latestReplyAuthorName, "Sandsend Retreats")
+        XCTAssertEqual(cached.latestReplyAuthorName, "AlderBay Retreats")
         XCTAssertEqual(cached.latestHumanReplyAt, session.latestHumanReplyAt)
         XCTAssertTrue(cached.typingNames.isEmpty, "Typing must never survive a cached session")
         var ownReply = wire
@@ -156,16 +156,16 @@ final class GuestSessionListTests: XCTestCase {
         await settle()
         XCTAssertNil(model.unifiedSessions.first?.ripulSession?.latestReplyAuthorName)
 
-        shared.latestReplyAuthorName = "Sandsend Retreats"
+        shared.latestReplyAuthorName = "AlderBay Retreats"
         bridge.sessions = [shared]
         await settle()
-        XCTAssertEqual(model.unifiedSessions.first?.ripulSession?.latestReplyAuthorName, "Sandsend Retreats")
+        XCTAssertEqual(model.unifiedSessions.first?.ripulSession?.latestReplyAuthorName, "AlderBay Retreats")
 
         shared.typingNames = ["George"]
         bridge.sessions = [shared]
         await settle()
         XCTAssertEqual(model.unifiedSessions.first?.ripulSession?.typingNames, ["George"])
-        XCTAssertEqual(model.unifiedSessions.first?.ripulSession?.latestReplyAuthorName, "Sandsend Retreats")
+        XCTAssertEqual(model.unifiedSessions.first?.ripulSession?.latestReplyAuthorName, "AlderBay Retreats")
         shared.typingNames = []
         bridge.sessions = [shared]
         await settle()

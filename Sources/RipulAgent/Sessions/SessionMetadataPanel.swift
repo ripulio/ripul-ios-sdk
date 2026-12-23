@@ -10,7 +10,7 @@ import AppKit
 ///
 /// Ported verbatim from the native app (`Shared/SessionMetadataPanel.swift`)
 /// for the M8 whole-screen extraction — keep semantics identical to the app.
-@available(iOS 15.0, macOS 13.0, *)
+@available(iOS 16.0, macOS 13.0, *)
 public struct SessionMetadataPanel: View {
     public enum Editor: Hashable {
         case description, note
@@ -41,6 +41,7 @@ public struct SessionMetadataPanel: View {
     let session: ChatSession?
     @Binding private var editRequest: EditRequest?
     private let onDismiss: (() -> Void)?
+    private let onOpenArtefact: ((String) -> Void)?
     @State private var selectedTab: Tab = .messages
     @State private var editorToReveal: Editor?
     @State private var editorRevision = 0
@@ -83,11 +84,12 @@ public struct SessionMetadataPanel: View {
     @State private var addingNote = false
     @State private var noteDraft = ""
 
-    public init(bridge: AgentBridge, session: ChatSession?, editRequest: Binding<EditRequest?> = .constant(nil), onDismiss: (() -> Void)? = nil) {
+    public init(bridge: AgentBridge, session: ChatSession?, editRequest: Binding<EditRequest?> = .constant(nil), onDismiss: (() -> Void)? = nil, onOpenArtefact: ((String) -> Void)? = nil) {
         self.bridge = bridge
         self.session = session
         self._editRequest = editRequest
         self.onDismiss = onDismiss
+        self.onOpenArtefact = onOpenArtefact
     }
 
     public var body: some View {
@@ -290,6 +292,7 @@ public struct SessionMetadataPanel: View {
         let loaded = await bridge.getSessionMetadata(sessionId: chatId)
         guard !Task.isCancelled else { return }
         metadata = loaded
+        if let loaded { bridge.chatPins.apply(chatId: chatId, metadata: loaded) }
         loading = false
     }
 
@@ -330,6 +333,7 @@ public struct SessionMetadataPanel: View {
         guard let loaded = await bridge.getSessionMetadata(sessionId: chatId) else { return }
         guard !Task.isCancelled, session?.sourceChatId == chatId else { return }
         metadata = loaded
+        bridge.chatPins.apply(chatId: chatId, metadata: loaded)
     }
 
     private struct AnchorRequest: Hashable {
@@ -524,12 +528,14 @@ public struct SessionMetadataPanel: View {
         guard let sessionId = session?.sourceChatId else { return }
         Task {
             if var updated = await bridge.patchSessionMetadata(sessionId: sessionId, patch: patch) {
-                // A patch's reply does not say whose chat it is; that has not changed.
-                updated.isChatMember = metadata?.isChatMember ?? false
-                updated.viewerId = metadata?.viewerId
+                if updated.viewerId == nil {
+                    updated.isChatMember = metadata?.isChatMember ?? false
+                    updated.viewerId = metadata?.viewerId
+                }
                 metadata = updated
                 if patch.keys.contains(where: { $0.hasSuffix("Shortcut") || $0 == "removeShortcutId" }) {
-                    NotificationCenter.default.post(name: .ripulChatShortcutsChanged, object: nil)
+                    bridge.chatPins.apply(chatId: sessionId, metadata: updated)
+                    NotificationCenter.default.post(name: .ripulChatShortcutsChanged, object: sessionId)
                 }
             }
         }
@@ -573,9 +579,11 @@ public struct SessionMetadataPanel: View {
 
     @ViewBuilder
     private var shortcutsSection: some View {
-        if let metadata {
-            SessionShortcutsSection(
-                shortcuts: metadata.shortcuts,
+        if let chatId = session?.sourceChatId, let metadata {
+            SessionPinnedSectionBridge(
+                chatId: chatId,
+                fallbackShortcuts: metadata.shortcuts,
+                pins: bridge.chatPins,
                 isExpanded: $shortcutsExpanded,
                 patch: patch,
                 canEditLinks: !metadata.isChatMember,
@@ -583,6 +591,12 @@ public struct SessionMetadataPanel: View {
                 onJump: {
                     bridge.scrollToMessage($0)
                     onDismiss?()
+                },
+                onOpenArtefact: onOpenArtefact.map { open in
+                    { id in
+                        onDismiss?()
+                        open(id)
+                    }
                 }
             )
         }

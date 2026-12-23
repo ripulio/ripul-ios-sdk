@@ -16,6 +16,16 @@ import SwiftUI
 public enum RipulVoiceModeRequest {
     public static let notification = Notification.Name("ripulStartVoiceMode")
 
+    public static let stopNotification = Notification.Name("ripulStopVoiceMode")
+
+    @MainActor
+    public static func stop() {
+        pending = false
+        pendingCommands = false
+        pendingFullScreen = false
+        NotificationCenter.default.post(name: stopNotification, object: nil)
+    }
+
     /// True while a request is waiting to be honoured.
     public static var pending = false
 
@@ -57,6 +67,9 @@ public enum RipulVoiceModeRequest {
         /// The person has finished. Voice mode ends.
         case finished
     }
+
+    /// Host-only read-back shortcut. Nil means this is ordinary dictation.
+    @MainActor public static var readBack: ((String) async -> String?)?
 
     /// Set once by the host. Without one a command session is ordinary voice
     /// mode.

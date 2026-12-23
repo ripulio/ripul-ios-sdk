@@ -1,0 +1,247 @@
+import SwiftUI
+#if canImport(UIKit)
+import UIKit
+#elseif canImport(AppKit)
+import AppKit
+#endif
+#if canImport(SafariServices) && os(iOS)
+import SafariServices
+#endif
+
+struct CmsInAppBrowserLink: Identifiable {
+    let id = UUID()
+    let url: URL
+}
+
+enum CmsClipboardHelper {
+    static func copy(_ value: String) {
+        #if canImport(UIKit)
+        UIPasteboard.general.string = value
+        #elseif canImport(AppKit)
+        NSPasteboard.general.clearContents()
+        NSPasteboard.general.setString(value, forType: .string)
+        #endif
+    }
+}
+
+#if canImport(SafariServices) && os(iOS)
+struct CmsSafariSheetView: UIViewControllerRepresentable {
+    let url: URL
+    func makeUIViewController(context: Context) -> SFSafariViewController {
+        let controller = SFSafariViewController(url: url)
+        controller.dismissButtonStyle = .close
+        return controller
+    }
+    func updateUIViewController(_ uiViewController: SFSafariViewController, context: Context) {}
+}
+#endif
+
+/// Runs a card-shaped action for one row, outside a cards block: a swipe
+/// action on a grid list row or a link list row (CmsSwipe). The cards' rules:
+/// a run's inputs filled from the row's slots, inputs left out asked for in
+/// the mutation's form, a confirm before it runs (the action's own text, else
+/// the mutation's), its success message, and a failure said.
+@MainActor
+final class CmsItemActionRunner: ObservableObject {
+    struct Confirm {
+        var slug: String
+        var params: [String: CmsJSON]
+        var title: String?
+        var message: String
+        var label: String
+        var destructive: Bool
+        var query: String?
+    }
+    struct Ask { var slug: String; var params: [String: CmsJSON]; var inputs: [CmsActionInputDef]; var label: String }
+
+    @Published var confirm: Confirm?
+    @Published var asking: Ask?
+    @Published var failure: String?
+    @Published var note: String?
+    @Published var recordForm: CmsRecordFormRequest?
+    @Published var safariLink: CmsInAppBrowserLink?
+    /// The mutation a press started, until the page shows what it did.
+    @Published private(set) var working: String?
+
+    /// A swipe action on a row: asks first when it says to.
+    func perform(_ swipe: CmsSwipe.Action, row: [String: CmsJSON]?, query: String?, runtime: CmsRuntime, openURL: (URL) -> Void) {
+        perform(swipe.action, label: swipe.label, confirm: swipe.confirm, confirmTitle: swipe.confirmTitle,
+                confirmLabel: swipe.confirmLabel, destructive: swipe.confirmsInRed,
+                row: row, query: query, runtime: runtime, openURL: openURL)
+    }
+
+    /// Any card-shaped action for a row (a swipe's, or a primitives node's tap).
+    func perform(_ action: CmsCardAction, label: String, held: Bool = false, confirm ownConfirm: String? = nil,
+                 confirmTitle: String? = nil, confirmLabel: String? = nil, destructive: Bool = false,
+                 row: [String: CmsJSON]?, query: String?, runtime: CmsRuntime, openURL: (URL) -> Void) {
+        switch action {
+        case .openPage(let page, let params, let other):
+            // As a card's open: the row (with the params filled) becomes its query's selection, or the one named.
+            if let query = other ?? query, var selected = row {
+                for (name, value) in CmsCards.inputs(params, row: row) { selected[name] = value.objectValue?["value"] ?? value }
+                runtime.setSelectedRows(query, rows: [selected])
+            }
+            runtime.navigate(toPage: page)
+        case .openTab(let page):
+            runtime.navigate(toPage: page)
+        case .openURL(let address, let inApp, let copy, let copyMessage):
+            let fill: (String) -> String = { template in
+                guard let row else { return template.contains("{") ? "" : template }
+                return CmsListRowLayout.fill(template, row: row) { CmsColumnPresentation(key: $0, json: [:]) } ?? ""
+            }
+            if let copy {
+                let value = fill(copy).trimmingCharacters(in: .whitespacesAndNewlines)
+                if !value.isEmpty {
+                    CmsClipboardHelper.copy(value)
+                    let msg = copyMessage.map(fill).flatMap { $0.isEmpty ? nil : $0 } ?? "Copied"
+                    showNote(msg)
+                }
+            }
+            let filled = fill(address).trimmingCharacters(in: .whitespacesAndNewlines)
+            if let url = URL(string: filled) {
+                #if canImport(SafariServices) && os(iOS)
+                if inApp, let scheme = url.scheme?.lowercased(), scheme == "http" || scheme == "https" {
+                    safariLink = CmsInAppBrowserLink(url: url)
+                    return
+                }
+                #endif
+                openURL(url)
+            }
+        case .openCopy(let template, let message):
+            let fill: (String) -> String = { text in
+                guard let row else { return text.contains("{") ? "" : text }
+                return CmsListRowLayout.fill(text, row: row) { CmsColumnPresentation(key: $0, json: [:]) } ?? ""
+            }
+            let value = fill(template).trimmingCharacters(in: .whitespacesAndNewlines)
+            if !value.isEmpty {
+                CmsClipboardHelper.copy(value)
+                let msg = message.map(fill).flatMap { $0.isEmpty ? nil : $0 } ?? "Copied"
+                showNote(msg)
+            }
+        case .openModal(let slug):
+            let hasRow = row.map { !$0.isEmpty } ?? false
+            if let query, let row, hasRow {
+                runtime.setSelectedRows(query, rows: [row])
+            }
+            let key = CmsCardAction.modalOpenKey(slug)
+            if !key.isEmpty {
+                runtime.setSelectedRows(key, rows: [hasRow ? (row ?? [:]) : ["open": .bool(true)]])
+            }
+        case .openSidebar(let edge):
+            runtime.openSidebar(edge: edge)
+        case .openForm(let spec):
+            if let row, let offline = CmsRecordFormRequest.offlineQueuedItem(from: row, runtime: runtime) {
+                recordForm = offline
+            } else {
+                recordForm = CmsRecordFormRequest(spec: spec, row: row ?? [:])
+            }
+        case .openHost(let name, let params):
+            runtime.invokeCardHostAction(name, params: params, row: row)
+        case .openWeb(let address, let title):
+            CmsWebPage.open(address, title: title, row: row, runtime: runtime)
+        case .run(let slug, let inputs, _):
+            let params = CmsCards.inputs(inputs, row: row)
+            let def = runtime.mutationDefs[slug]
+            let asked = CmsActionForm.askedInputs(def, paramMap: inputs)
+            if !asked.isEmpty {
+                asking = Ask(slug: slug, params: params, inputs: asked, label: label)
+            } else if !held, let message = ownConfirm ?? def?.confirmMessage.flatMap({ $0.isEmpty ? nil : $0 }) {
+                confirm = Confirm(slug: slug, params: params, title: confirmTitle, message: message,
+                                  label: confirmLabel ?? label, destructive: destructive, query: query)
+            } else {
+                Task { await execute(slug, params: params, runtime: runtime, shownBy: query) }
+            }
+        case .show, .close:
+            break
+        }
+    }
+
+    /// Returns a failure's message (for the input sheet, which shows it). `shownBy` is the query whose row shows the
+    /// change: a press is still working until that row is in.
+    @discardableResult
+    func execute(_ slug: String, params: [String: CmsJSON], runtime: CmsRuntime, reportFailure: Bool = true,
+                 shownBy query: String? = nil) async -> String? {
+        working = slug
+        defer { working = nil }
+        let shown = query.flatMap { runtime.mutationDefs[slug]?.invalidateQueries?.contains($0) == true ? $0 : nil }
+        let before = shown.map { runtime.rowsShown($0) }
+        let outcome = await runtime.runMutation(slug, params: params)
+        if case .failed(let message) = outcome {
+            if reportFailure { failure = message }
+            return message
+        }
+        if let message = runtime.mutationDefs[slug]?.successMessage, !message.isEmpty { showNote(message) }
+        if let shown, let before { await runtime.rows(shown, differFrom: before) }
+        return nil
+    }
+
+    func showNote(_ message: String) {
+        withAnimation { note = message }
+        Task {
+            try? await Task.sleep(nanoseconds: 2_500_000_000)
+            withAnimation { if note == message { note = nil } }
+        }
+    }
+}
+
+/// The runner's confirm, its asked inputs, its failure, its note and its record form.
+struct CmsItemActionRunnerPresenter: ViewModifier {
+    @ObservedObject var runner: CmsItemActionRunner
+    let runtime: CmsRuntime
+
+    func body(content: Content) -> some View {
+        content
+            .ripulAlert(runner.confirm?.title ?? runner.confirm?.label ?? "", isPresented: Binding(get: { runner.confirm != nil }, set: { if !$0 { runner.confirm = nil } })) {
+                Button("Cancel", role: .cancel) {}
+                Button(runner.confirm?.label ?? "OK", role: runner.confirm?.destructive == true ? .destructive : nil) {
+                    if let c = runner.confirm { Task { await runner.execute(c.slug, params: c.params, runtime: runtime, shownBy: c.query) } }
+                }
+            } message: {
+                Text(runner.confirm?.message ?? "")
+            }
+            .ripulSheet(isPresented: Binding(get: { runner.asking != nil }, set: { if !$0 { runner.asking = nil } })) {
+                if let ask = runner.asking {
+                    let def = runtime.mutationDefs[ask.slug]
+                    let save: ([String: CmsJSON]) async -> String? = { form in
+                        var merged = ask.params
+                        merged.merge(form) { _, new in new }
+                        return await runner.execute(ask.slug, params: merged, runtime: runtime, reportFailure: false)
+                    }
+                    if let def, def.opensRecordForm {
+                        CmsRecordFormSheet(runtime: runtime, mutation: def, inputs: ask.inputs, values: ask.params, onSave: save)
+                    } else {
+                        CmsActionInputSheet(
+                            runtime: runtime,
+                            title: def?.name.flatMap { $0.isEmpty ? nil : $0 } ?? ask.label,
+                            inputs: ask.inputs,
+                            confirmMessage: def?.confirmMessage,
+                            confirmLabel: ask.label,
+                            onSave: save
+                        )
+                    }
+                }
+            }
+            .ripulAlert("Couldn't run that", isPresented: Binding(get: { runner.failure != nil }, set: { if !$0 { runner.failure = nil } })) {
+                Button("OK", role: .cancel) {}
+            } message: {
+                Text(runner.failure ?? "")
+            }
+            .overlay(alignment: .bottom) {
+                if let note = runner.note {
+                    Text(note)
+                        .font(runtime.theme.words(.subheadline))
+                        .padding(.horizontal, 16).padding(.vertical, 10)
+                        .background(.regularMaterial, in: Capsule())
+                        .padding(.bottom, 8)
+                        .transition(.move(edge: .bottom).combined(with: .opacity))
+                        .accessibilityAddTraits(.updatesFrequently)
+                }
+            }
+            .modifier(CmsRecordFormPresenter(runtime: runtime, request: $runner.recordForm))
+            #if canImport(SafariServices) && os(iOS)
+            .ripulSheet(item: $runner.safariLink) { link in
+                CmsSafariSheetView(url: link.url).ignoresSafeArea()
+            }
+            #endif
+    }
+}

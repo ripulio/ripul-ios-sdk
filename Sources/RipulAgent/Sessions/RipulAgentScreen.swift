@@ -48,8 +48,7 @@ public struct RipulAgentScreenSlots {
     /// The same, with the chat's id as well as its share link. A host that
     /// sets this is called here instead of `onInviteByEmail`.
     public var onInvitePeople: ((_ shareURL: String, _ chatId: String) -> Void)?
-    /// Screen-tip button builder (e.g. the app's ScreenTipButton) for the
-    /// list-mode title lozenge.
+    /// Host help button for list, chat and viewer titles.
     public var screenTip: ((String) -> AnyView)?
     /// `ripul://choose` hand-off state; picking a session returns it to the
     /// calling app instead of opening it.
@@ -61,18 +60,21 @@ public struct RipulAgentScreenSlots {
     /// Host presentation preferences in the screen's ellipsis menu, in both list
     /// and chat mode. Kept separate from per-session actions.
     public var hostMenuItems: (() -> AnyView)?
-    /// The host renders its own root bar over the session LIST (the
-    /// first-party Agents|Plans shell: stock segmented control + the same
-    /// SessionListMenu). This screen's bar then hides in list mode only —
-    /// chat, metadata, commit and file-viewer states keep the unified bar
-    /// with all of its earned machinery. nil/false = standalone screen,
-    /// bar always on.
+    /// The host hides this screen's list-mode top bar (e.g. closed iPhone Duo
+    /// portrait where list controls move into the side rail). Chat, metadata,
+    /// commit and file-viewer states keep the unified bar. false = bar always on,
+    /// morphing seamlessly between list and chat modes.
     public var hidesListModeBar: Bool
+    /// The host moves chat top-bar edge buttons (Back, Topics, Menu) into the
+    /// closed iPhone Duo's portrait side rail. When true, the compact title
+    /// lozenge omits the inline `?` screen-help disc (reclaiming ~36pt inside
+    /// the pill) and surfaces it in the expanded title popover instead.
+    public var movesChatControlsToDuoRail: Bool
     /// Reserves space above the session list for a floating list top bar.
     /// Set false when the host moves the list's controls into the Duo's side
     /// rail so the panel reclaims the top bar's height.
     public var reservesListTopBarSpace: Bool
-    /// Header title of the sessions panel ("Sessions" by default; "Agents" when
+    /// Header title of the agents panel (empty by default; "Agents" when
     /// the host drops the "Agents" top bar lozenge in closed Duo portrait).
     public var sessionsPanelTitle: String
     public var sessionColumnVisibility: Binding<NavigationSplitViewVisibility>?
@@ -100,6 +102,8 @@ public struct RipulAgentScreenSlots {
     /// Reports the width reserved by the split session list column (`0` when not split)
     /// directly without installing a `PreferenceKey` reducer across the screen's subtree.
     public var onSessionColumnWidthChanged: ((CGFloat) -> Void)?
+    /// Opens a Ripul artefact natively inside the host app instead of bouncing out to Safari.
+    public var onOpenArtefact: ((String) -> Void)?
 
     public init(
         showingSidebar: Binding<Bool>? = nil,
@@ -113,15 +117,17 @@ public struct RipulAgentScreenSlots {
         onListedSessionsChanged: (([RipulListedSession]) -> Void)? = nil,
         hostMenuItems: (() -> AnyView)? = nil,
         hidesListModeBar: Bool = false,
+        movesChatControlsToDuoRail: Bool = false,
         reservesListTopBarSpace: Bool = true,
-        sessionsPanelTitle: String = "Sessions",
+        sessionsPanelTitle: String = "",
         sessionColumnVisibility: Binding<NavigationSplitViewVisibility>? = nil,
         onNewChat: ((String?) -> Void)? = nil,
         onMinimizeChat: (() -> Void)? = nil,
         onExpandFromPanel: (() -> Void)? = nil,
         onMoveToWindow: ((String) -> Void)? = nil,
         presentsOpenedChat: ((_ sessionId: String) -> Bool)? = nil,
-        onSessionColumnWidthChanged: ((CGFloat) -> Void)? = nil
+        onSessionColumnWidthChanged: ((CGFloat) -> Void)? = nil,
+        onOpenArtefact: ((String) -> Void)? = nil
     ) {
         self.showingSidebar = showingSidebar
         self.onNavigateToFiles = onNavigateToFiles
@@ -133,6 +139,7 @@ public struct RipulAgentScreenSlots {
         self.topBarTrailingAccessory = topBarTrailingAccessory
         self.hostMenuItems = hostMenuItems
         self.hidesListModeBar = hidesListModeBar
+        self.movesChatControlsToDuoRail = movesChatControlsToDuoRail
         self.reservesListTopBarSpace = reservesListTopBarSpace
         self.sessionsPanelTitle = sessionsPanelTitle
         self.sessionColumnVisibility = sessionColumnVisibility
@@ -143,6 +150,7 @@ public struct RipulAgentScreenSlots {
         self.onMoveToWindow = onMoveToWindow
         self.presentsOpenedChat = presentsOpenedChat
         self.onSessionColumnWidthChanged = onSessionColumnWidthChanged
+        self.onOpenArtefact = onOpenArtefact
     }
 }
 
@@ -159,6 +167,10 @@ public struct RipulAgentScreenSlots {
 public struct RipulAgentScreen: View {
     @Environment(\.ripulWindowContext) private var workspace
     @Environment(\.supportsMultipleWindows) private var supportsMultipleWindows
+    #if os(iOS) && !targetEnvironment(macCatalyst)
+    @Environment(\.ripulShellTopBarRaw) private var rawShellTopBar
+    @Environment(\.ripulShellTopBarRoute) private var shellTopBarRoute
+    #endif
     /// Read through `ScreenShownTracker` (`screenShownLeaves`): only handlers use it, so a tab
     /// switch need not re-run the whole screen.
     @State private var shownBox = ScreenShownBox()
@@ -285,33 +297,18 @@ public struct RipulAgentScreen: View {
     @State private var sessionProviders: [String: String] = [:]
     @StateObject private var codexFastMode = CodexFastModeSettings()
     @State private var sessionModelIds: [String: String] = [:]
-    /// Expanded/contracted state of the chat title lozenge. A single tap
-    /// toggles it and the choice is remembered across chats AND launches,
-    /// because it is a preferred layout, not a one-off reveal.
-    ///
-    /// @State with a manual write-through, NOT @AppStorage: an @AppStorage
-    /// mutation re-enters the view through the UserDefaults publisher OUTSIDE
-    /// the withAnimation transaction, so the lozenge snapped open instead of
-    /// morphing. Same fix, same reason as the sidebar machine disclosures.
-    /// Namespace for the title lozenge's glass morph. Owned HERE, not by the
-    /// bar: the two states are two glass shapes sharing one id, and the id has
-    /// to live with the branches for the container to morph between them.
-    @Namespace private var titleGlassNS
-    @State private var chatTitleLozengeExpanded =
-        UserDefaults.standard.bool(forKey: "ripul.chatTitleLozengeExpanded")
-    /// The pill was opened by its Shortcuts button, so the panel shows only
-    /// the chat's shortcuts. A menu rather than a preferred layout: never
-    /// remembered, and closed by a choice from it, a chat change or leaving
-    /// the chat. Read only while `chatTitleLozengeExpanded`; collapsing
-    /// leaves it as it was, so the closing panel keeps its contents.
-    @State private var titleLozengeShortcutsOnly = false
+    /// The popover belongs to one source in this chat. Never restore a menu on launch.
+    private enum ChatPanel: String {
+        case title, shortcuts, topics
+    }
+    @State private var chatPanel: ChatPanel?
+    /// Compact bar-visible snapshot of `bridge.roomTopics` so `RipulAgentScreen`
+    /// only re-evaluates when room/topic title-bar state actually changes.
+    @State private var roomTopicBar = RoomTopicBarSnapshot()
     /// Machine display name → SF Symbol, for the top-bar row's machine glyph.
     /// Cached rather than derived per body pass — the bar re-renders on every
     /// live activity tick and this reads the defaults suite.
     @State private var machineIcons: [String: String] = [:]
-    /// The active chat's key shortcuts, for the title lozenge, keyed by the
-    /// chat they were read for so a late reply never shows on another chat.
-    @State private var lozengeShortcuts: (chatId: String, items: [AgentBridge.ChatShortcut])?
     @State private var codexModelsByMachineId: [String: [ModelInfo]] = [:]
     @State private var codexModelLoadsInFlight = Set<String>()
     @State private var rawModeError: String = ""
@@ -364,8 +361,6 @@ public struct RipulAgentScreen: View {
     }
     @State private var commitViewInfo: CommitViewInfo?
     @State private var parentGlobalY: CGFloat = 0
-    /// `NativeChatPerformance.keyboardStableReader`, taken again when a switch changes.
-    @State private var readsKeyboardStableY = NativeChatPerformance.isEnabled(.keyboardStableReader)
     /// Where the floating top bar sits in its window, fed by `WindowTopChrome`
     /// — see topBarOverlay for why it can be neither inherited from the
     /// hierarchy nor read from UIApplication during body. `top` is the window's
@@ -473,7 +468,8 @@ public struct RipulAgentScreen: View {
             bridge: bridge,
             session: bridge.activeSession,
             editRequest: $metadataEditRequest,
-            onDismiss: { if showingMetadata { showingMetadata = false } }
+            onDismiss: { if showingMetadata { showingMetadata = false } },
+            onOpenArtefact: slots.onOpenArtefact
         )
     }
 
@@ -671,14 +667,19 @@ public struct RipulAgentScreen: View {
             showingMetadata: showingMetadata,
             suppressEdgeSwipe: mirrorOwnsWebview || slots.onExpandFromPanel != nil,
             bridge: bridge,
-            backGestureClosesOverlay: bridge.fileViewerTitle != nil || bridge.artefactPageTitle != nil,
+            backGestureClosesOverlay: bridge.fileViewerTitle != nil || bridge.artefactPageTitle != nil || roomTopicBar.hasActiveTopic,
             hasCommitView: commitViewInfo != nil,
             hostBack: rootBack?.includesChat == true ? rootBack : nil,
             onCommitViewDismiss: dismissCommitView,
             onOverlayBackSwipe: {
                 // The file viewer wins the bar, so it wins the gesture too.
                 if bridge.fileViewerTitle != nil { bridge.requestFileViewerClose() }
-                else { bridge.requestArtefactPageClose() }
+                else if bridge.artefactPageTitle != nil { bridge.requestArtefactPageClose() }
+                else if roomTopicBar.hasActiveTopic {
+                    chatPanel = nil
+                    bridge.hostingWindow?.endEditing(true)
+                    bridge.roomTopics.popTopic()
+                }
             },
             sessionList: {
                 sessionListColumn(dismiss: {
@@ -688,19 +689,40 @@ public struct RipulAgentScreen: View {
                 })
                 .overlay(alignment: .top) {
                     if showsSessionSplit && !slots.hidesListModeBar {
-                        GlassTopBar(title: "Sessions", showLeading: slots.showingSidebar != nil,
-                            onLeading: { slots.showingSidebar?.wrappedValue = true }) {
-                            sessionListMenuItems
+                        ZStack(alignment: .top) {
+                            TopSafeAreaGlass(topInset: topChrome.top)
+                            GlassTopBar(
+                                title: "Agents",
+                                leadingIcon: "line.3.horizontal",
+                                showLeading: slots.showingSidebar != nil,
+                                screenKey: "agent",
+                                screenTip: slots.screenTip,
+                                onLeading: {
+                                    if let showingSidebar = slots.showingSidebar {
+                                        withAnimation(.spring(response: 0.35, dampingFraction: 0.86)) {
+                                            showingSidebar.wrappedValue.toggle()
+                                        }
+                                    }
+                                },
+                                actionIcon: slots.onNewChat != nil ? "plus" : nil,
+                                onAction: slots.onNewChat.map { newChat in { newChat(nil) } },
+                                actionLabel: slots.onNewChat != nil ? "New Chat" : nil
+                            ) {
+                                sessionListMenuItems
+                            }
+                            // Split-view list column always renders its own local top bar.
+                            .environment(\.ripulShellTopBar, nil)
+                            .topChromeExclusion(topChrome)
+                            .padding(.top, topChrome.top)
                         }
-                        .topChromeExclusion(topChrome)
-                        .padding(.top, topChrome.top)
+                        .ignoresSafeArea(edges: .top)
                     }
                 }
             },
             chat: {
                 agentWebView(fillsSafeArea: !showsSessionSplit)
                     .overlay(alignment: .trailing) {
-                        if !isListMode && !showingMetadata && !mirrorOwnsWebview {
+                        if !isListMode && !showingMetadata && !mirrorOwnsWebview && !roomTopicBar.hasActiveTopic {
                             // From the right edge, or from the tab rail where
                             // it stands there (see ReservedEdgeSwipeView).
                             ReservedEdgeSwipeView(
@@ -748,22 +770,14 @@ public struct RipulAgentScreen: View {
         layout
         .ignoresSafeArea(.keyboard)
         .background {
-            // `NativeChatPerformance.keyboardStableReader`: off, for an A/B of what a touch
-            // costs, the screen's place in the window is not read at all.
-            if readsKeyboardStableY {
-                GeometryReader { geo in
-                    Color.clear.preference(key: KeyboardStableYKey.self, value: geo.frame(in: .global).minY)
-                }
-                .onPreferenceChange(KeyboardStableYKey.self) { minY in
-                    let clamped = min(0, minY)
-                    widthTracker.lastParentGlobalY = clamped
-                    if screenIsShown, parentGlobalY != clamped { parentGlobalY = clamped }
-                }
+            GeometryReader { geo in
+                Color.clear.preference(key: KeyboardStableYKey.self, value: geo.frame(in: .global).minY)
             }
-        }
-        .onReceive(NotificationCenter.default.publisher(for: NativeChatPerformance.changed)) { _ in
-            let reads = NativeChatPerformance.isEnabled(.keyboardStableReader)
-            if reads != readsKeyboardStableY { readsKeyboardStableY = reads }
+            .onPreferenceChange(KeyboardStableYKey.self) { minY in
+                let clamped = min(0, minY)
+                widthTracker.lastParentGlobalY = clamped
+                if screenIsShown, parentGlobalY != clamped { parentGlobalY = clamped }
+            }
         }
         .background(WindowTopChrome { chrome in
             widthTracker.latestTopChrome = chrome
@@ -810,6 +824,19 @@ public struct RipulAgentScreen: View {
             }
             .padding(.leading, showsSessionSplit ? sessionPaneWidth + 1 : 0)
         }
+        // Room topic push navigation — slides the selected topic full-width over
+        // the room (no modal popover), sharing GlassTopBar and interactive back-swipe.
+        #if os(iOS)
+        .overlay {
+            RoomTopicsNavigationOverlay(
+                bridge: bridge,
+                topInset: topChrome.contentClearance(below: GlassTopBarLayout.contentReservation),
+                containerWidth: detailOverlayWidth
+            )
+            .padding(.leading, showsSessionSplit ? sessionPaneWidth + 1 : 0)
+            .padding(.trailing, metadataIsDocked ? dockedMetadataWidth : 0)
+        }
+        #endif
         // On a wide screen the metadata panel is always docked as a permanent
         // trailing column (no toggle); compact uses the slide-out overlay above.
         // Keep metadata outside the chat/file overlays. A native inspector can
@@ -1187,10 +1214,14 @@ public struct RipulAgentScreen: View {
                 Task { await refreshCodexModelsIfNeeded(for: session) }
                 Task { await refreshFavoriteDirectories() }
             }
-            closeLozengeShortcuts()
+            chatPanel = nil
+            bridge.roomTopics.popTopic()
         }
-        .onChange(of: expandedTitleAvailable) { available in
-            if !available { closeLozengeShortcuts() }
+        .onChange(of: chatTitleAvailable) { available in
+            if !available {
+                chatPanel = nil
+                if isListMode { bridge.roomTopics.popTopic() }
+            }
         }
         // A tab's provider or model, not its size or who is typing: those
         // change several times a second while a chat streams.
@@ -1213,27 +1244,36 @@ public struct RipulAgentScreen: View {
         bridge.activeSession?.sourceChatId
     }
 
-    /// The key shortcuts of the chat on screen.
-    private var keyShortcuts: [AgentBridge.ChatShortcut] {
-        guard let held = lozengeShortcuts, held.chatId == activeSourceChatId else { return [] }
-        return held.items
+    /// The pinned items of the chat on screen, newest first.
+    private var pinnedItems: [AgentBridge.ChatShortcut] {
+        bridge.chatPins.items(for: activeSourceChatId)
     }
 
     private func loadLozengeShortcuts() async {
         guard let chatId = activeSourceChatId else { return }
-        guard let metadata = await bridge.getSessionMetadata(sessionId: chatId) else { return }
-        guard !Task.isCancelled, chatId == activeSourceChatId else { return }
-        let items = metadata.headerShortcuts
-        if lozengeShortcuts?.chatId != chatId || lozengeShortcuts?.items != items {
-            lozengeShortcuts = (chatId, items)
-        }
-        // The last one went while the list was open: nothing left to show.
-        if items.isEmpty { closeLozengeShortcuts() }
+        await bridge.chatPins.load(chatId: chatId, using: bridge)
     }
 
-    /// Open a key shortcut: a pinned message jumps the chat to it, a link opens.
-    private func openLozengeShortcut(_ url: URL) {
+    /// Open a pinned item: a pinned message jumps the chat to it, a Ripul
+    /// artefact opens in-app when the host supports it, and other links open externally.
+    private func openLozengeShortcut(_ shortcut: AgentBridge.ChatShortcut) {
+        if let anchor = shortcut.anchor { bridge.scrollToMessage(anchor); return }
+        if shortcut.isNote { return }
+        if let artefactId = shortcut.artefactId, let onOpenArtefact = slots.onOpenArtefact {
+            onOpenArtefact(artefactId)
+            return
+        }
+        openLozengeShortcutURL(shortcut.url)
+    }
+
+    private func openLozengeShortcutURL(_ url: URL) {
         if let anchor = AgentBridge.messageAnchor(from: url) { bridge.scrollToMessage(anchor); return }
+        if let match = pinnedItems.first(where: { $0.url == url }),
+           let artefactId = match.artefactId,
+           let onOpenArtefact = slots.onOpenArtefact {
+            onOpenArtefact(artefactId)
+            return
+        }
         guard !RipulSecureConnection.open(url) else { return }
         // Opened directly, not through `@Environment(\.openURL)`: that action can't be compared,
         // so this screen's body ran again whenever a sheet came or went (New Chat's +, 17 November
@@ -1245,43 +1285,29 @@ public struct RipulAgentScreen: View {
         #endif
     }
 
-    /// Whether the pill is open on its Shortcuts button's list.
-    private var lozengeShortcutsOpen: Bool {
-        titleLozengeExpandedNow && titleLozengeShortcutsOnly
+    /// True when the active session on screen is a Ripul room (`room_…`).
+    private var isActiveRoom: Bool {
+        if roomTopicBar.isRoom { return true }
+        guard let raw = activeSourceChatId else { return false }
+        let canonical = bridge.canonicalHostChatId(for: raw) ?? raw
+        return canonical.hasPrefix("room_")
     }
 
-    /// The chat's key shortcuts as one "Shortcuts" button inside the title
-    /// lozenge, after the chat's name: a word, where an icon per shortcut
-    /// widened the pill with every one. A tap opens the pill with only the
-    /// shortcuts, and a second tap closes it. It stays mounted in both of the
-    /// pill's states, so the morph only ever grows one view. Outside the
-    /// header's tap gestures, so its tap does not also toggle the full panel.
+    /// Shows the single Topics button in the room's title bar (both in the room
+    /// and while inside a pushed topic so switching topics is always one tap).
+    private var showsRoomTopicsButton: Bool {
+        chatTitleAvailable && isActiveRoom
+    }
+
+    /// Compact Pin icon button inside the title lozenge, replacing the wide "Shortcuts" word pill.
     @ViewBuilder
-    private var lozengeShortcutsButton: some View {
-        if !keyShortcuts.isEmpty {
-            let open = lozengeShortcutsOpen
-            Button(action: toggleLozengeShortcuts) {
-                Text("Shortcuts")
-                    .font(.ripul(.caption2, weight: .semibold))
-                    .foregroundStyle(.ripul(.text))
-                    .lineLimit(1)
-                    .fixedSize()
-                    .padding(.horizontal, 10)
-                    .padding(.vertical, 5)
-                    // Flat, not glass, like the panel's own controls: it sits
-                    // inside the pill's glass. A stronger fill while its list
-                    // is open says the next tap closes it.
-                    .background(open ? AnyShapeStyle(.fill.secondary) : AnyShapeStyle(.fill.tertiary), in: Capsule())
-                    // The pill's whole height takes the tap.
-                    .frame(height: 44)
-                    .contentShape(Rectangle())
-            }
-            .buttonStyle(.plain)
-            .help(open ? "Hide shortcuts" : "Show this chat's shortcuts")
-            .accessibilityLabel("Shortcuts")
-            .accessibilityAddTraits(open ? .isSelected : [])
-            .uiKitIdentifier("RipulAgentScreen.chatTitleMorphLozenge.shortcuts")
-            .padding(.trailing, 6)
+    private func lozengePinButton(session: ChatSession?) -> some View {
+        ChatPinsTitleButton(
+            chatId: session?.sourceChatId,
+            pins: bridge.chatPins,
+            isOpen: chatPanel == .shortcuts
+        ) {
+            chatPanel = (chatPanel == .shortcuts ? nil : .shortcuts)
         }
     }
 
@@ -1314,56 +1340,98 @@ public struct RipulAgentScreen: View {
     /// its inset reports 0 and the bar sits flush as before. Beside a corner
     /// camera the row moves up into the band and `topChromeExclusion` keeps
     /// its controls out of the camera's reserved region.
+    /// True when the compact shell owns the single persistent top bar across tabs.
+    /// Reads only `host.enabled` (flips only on compact <-> split or sign-in),
+    /// never `activeRoute` or `revision`.
+    private var usesShellTopBar: Bool {
+        #if os(iOS) && !targetEnvironment(macCatalyst)
+        if let host = rawShellTopBar as? RipulShellTopBarHost,
+           host.enabled,
+           shellTopBarRoute != nil,
+           !showsSessionSplit {
+            return true
+        }
+        #endif
+        return false
+    }
+
+    /// Top-bar transition curve matching the active horizontal slide: easeOutQuint
+    /// (`chatOpenAnimation`) when pushing into a chat or room topic, and
+    /// `chatSlideSpring` when popping back to the list or room.
+    private var topBarSlideAnimation: Animation {
+        if isListMode { return chatSlideSpring }
+        if roomTopicBar.hasActiveTopic { return chatOpenAnimation }
+        return bridge.roomTopics.lastTopicTransitionWasPop ? chatSlideSpring : chatOpenAnimation
+    }
+
     @ViewBuilder private var topBarOverlay: some View {
         if configuration.standalone || bridge.currentPageContext.showNativeHeader {
-            // Hidden (not removed) while the host's root bar covers list
-            // mode, so the glass containers stay mounted and the reappear on
-            // chat entry is a fade on the same value the bar's own content
-            // already animates on.
-            // Yields at regular width too. The host's root bar floats over the
-            // whole split there, so keeping this one would stack the screen's
-            // "Agents" lozenge behind the root bar's Agents|Plans picker.
+            // Hidden (not removed) only when the host hides the list-mode bar
+            // (e.g. closed iPhone Duo portrait where list controls move into
+            // the side rail). In normal compact mode the single unified bar
+            // stays mounted and morphs in Liquid Glass between list and chat
+            // (and across all compact tabs when shell-hosted).
             let hiddenForHostBar = slots.hidesListModeBar
                 && isListMode
                 && !showingMetadata
                 && bridge.fileViewerTitle == nil
-            ZStack(alignment: .top) {
-                safeAreaGlass
+                && bridge.artefactPageTitle == nil
+            if usesShellTopBar {
+                // Shell overlay owns `TopSafeAreaGlass` and top-bar drawing;
+                // mount only `unifiedTopBar` (which publishes its spec and
+                // renders an empty placeholder locally).
                 unifiedTopBar
-                    // The bar's gutter gives way beside the system's tab rail,
-                    // as the chat's messages and composer do.
                     .environment(\.ripulRailGutters, true)
-                    .topChromeExclusion(topChrome)
-                    .padding(.top, topChrome.top)
-                    .opacity(titleLozengeExpandedNow ? 0 : 1)
-                    .allowsHitTesting(!titleLozengeExpandedNow)
-                    .accessibilityHidden(titleLozengeExpandedNow)
-                // The chat title morph, a SIBLING of the bar rather than its
-                // centre slot. Only the collapsed pill reserves the edge
-                // buttons' space; the open panel covers them, including the
-                // host's minimise button, within the bar's 12pt gutters.
-                chatTitleMorphOverlay
-                    // Across the bar's whole width, still centred, so the gutter
-                    // beside the tab rail is read from the bar's edge, as the
-                    // bar's own is. Read from the collapsed pill, which hugs
-                    // its title, giving the 12pt way moved the very edge it was
-                    // read from, which took the 12pt back: a title in a 12pt
-                    // band of widths flipped between two widths without end, at
-                    // rest (Peter on the Duo, 1 November 2026).
-                    .frame(maxWidth: .infinity)
-                    .railGutters(titleLozengeExpandedNow ? 12 : 12 + GlassTopBarLayout.outerBarPadding + centerLozengeInset)
-                    .topChromeExclusion(topChrome)
-                    .padding(.top, topChrome.top + 4)
+                    .environment(\.ripulShellTopBarHidden, hiddenForHostBar)
+                    .environment(\.ripulShellTopBarAnimation, topBarSlideAnimation)
+                    .environment(\.ripulShellTopBarRevision, agentShellTopBarRevision(session: bridge.activeSession))
+            } else {
+                ZStack(alignment: .top) {
+                    safeAreaGlass
+                    unifiedTopBar
+                        // The bar's gutter gives way beside the system's tab rail,
+                        // as the chat's messages and composer do.
+                        .environment(\.ripulRailGutters, true)
+                        // Split-view detail column always renders its own local bar.
+                        .environment(\.ripulShellTopBar, nil)
+                        .topChromeExclusion(topChrome)
+                        .padding(.top, topChrome.top)
+                }
+                .offset(y: parentGlobalY < 0 ? -parentGlobalY : 0)
+                .opacity(hiddenForHostBar ? 0 : 1)
+                .allowsHitTesting(!hiddenForHostBar)
+                .accessibilityHidden(hiddenForHostBar)
             }
-            .offset(y: parentGlobalY < 0 ? -parentGlobalY : 0)
-            .opacity(hiddenForHostBar ? 0 : 1)
-            .allowsHitTesting(!hiddenForHostBar)
-            // TEMPORARILY no .animation(value: hiddenForHostBar) here: an
-            // ancestor value-animation can strip inherited transactions from
-            // its whole subtree when its own value is unchanged, and this one
-            // sits above the lozenge morph and the diagnostic twin. The
-            // hide/show fade snaps until this is re-plumbed.
         }
+    }
+
+    /// Key tracking everything rendered inside `titleLozengeContent` so the
+    /// shared shell top bar refreshes whenever the chat title, row metadata,
+    /// shortcuts, or presented popover changes.
+    private func agentShellTopBarRevision(session: ChatSession?) -> String {
+        let unified = unifiedRow(for: session)
+        let pickedModelId = session.flatMap { sessionModelIds[$0.id] } ?? ""
+        let shortcuts = bridge.chatPins.items(for: session?.sourceChatId).map(\.id).joined(separator: ",")
+        return [
+            isListMode ? "L" : "C",
+            showingMetadata ? "M" : "",
+            commitViewInfo?.shortSha ?? "",
+            chatPanel?.rawValue ?? "",
+            showsRoomTopicsButton ? "RT" : "",
+            roomTopicBar.revisionKey,
+            session?.id ?? "",
+            session?.displayName ?? "",
+            unified?.id ?? "",
+            unified?.title ?? "",
+            unified?.messageCount.map(String.init) ?? "",
+            unified?.projectName ?? "",
+            unified?.gitBranch ?? "",
+            pickedModelId,
+            bridge.isAgentRunning ? "R" : "",
+            shortcuts,
+            rootBack?.title ?? "",
+            topBarSubtitle(session: session) ?? ""
+        ].joined(separator: "|")
     }
 
     /// Single top bar that stays fixed during swipe and morphs its content on completion.
@@ -1377,26 +1445,25 @@ public struct RipulAgentScreen: View {
         } else if let artefactTitle = bridge.artefactPageTitle {
             artefactPageTopBar(title: artefactTitle)
         } else {
-            // NO glass container at this level. The lozenge morph's container
-            // lives in `titleLozengeContent`, wrapped immediately around the
-            // two branches — a container here would nest around it (nested
-            // containers don't compose), and a container this far from the
-            // branches, across the GlassTopBar component boundary, never
-            // morphed either. The bar's edge buttons draw their glass
-            // standalone, which needs no container.
+            // `GlassTopBar` owns the single `GlassEffectContainer` (`glassSpacing`)
+            // wrapping leading, persistent title pill, list "+" action, and trailing
+            // menu so controls morph together without nested containers.
             agentTopBarContent(session: activeSession)
         }
     }
 
+    /// Shows the primary "+" New Chat button beside the overflow menu in list mode.
+    private var showsListNewChatButton: Bool {
+        isListMode && !showingMetadata && commitViewInfo == nil && slots.onNewChat != nil
+    }
+
     /// Inset so the pill doesn't overlap with buttons on either side.
-    /// Trailing side can have two buttons (scrollUp 44 + spacing 8 + menu 44
-    /// = 96px), so pad symmetrically to the larger side when the scroll button
-    /// is visible. A host accessory button adds another 52px (44 + 8).
+    /// List mode carries "+" beside "…" (56 + 52 = 108); chat mode drops "+"
+    /// so the title pill grows wider (56). A host accessory adds another 52.
     private var centerLozengeInset: CGFloat {
-        // Chat used to pad to 108 to clear a scroll-up accessory; that button
-        // now exists ONLY inside the expanded lozenge, so both modes use the
-        // single-button 56 — and the expanded form gets the freed width.
-        56 + (slots.topBarTrailingAccessory != nil ? 52 : 0)
+        56
+            + ((showsListNewChatButton || showsRoomTopicsButton) ? 52 : 0)
+            + (slots.topBarTrailingAccessory != nil ? 52 : 0)
     }
 
     /// The agent bar IS `GlassTopBar` — this screen supplies slot content only.
@@ -1407,16 +1474,28 @@ public struct RipulAgentScreen: View {
     private func agentTopBarContent(session: ChatSession?) -> some View {
         GlassTopBar(
             title: "",
-            // No AnyView. Erasing this slot's type stops SwiftUI retaining
-            // the `.animation(_:value:)` inside titleLozengeContent across
-            // updates, so the morph never animated at all.
+            leadingIcon: agentLeadingIcon,
+            showLeading: hasAgentLeading,
+            leadingIdentifier: agentLeadingIdentifier,
+            leadingAccessibilityLabel: agentLeadingLabel,
+            onLeading: agentLeadingAction(session: session),
+            actionIcon: showsRoomTopicsButton
+                ? "bubble.left.and.text.bubble.right"
+                : (showsListNewChatButton ? "plus" : nil),
+            onAction: showsRoomTopicsButton
+                ? { chatPanel = .topics }
+                : (showsListNewChatButton ? { slots.onNewChat?(nil) } : nil),
+            actionLabel: showsRoomTopicsButton
+                ? (roomTopicBar.openCount > 0 ? "Topics (\(roomTopicBar.openCount))" : "Topics")
+                : (showsListNewChatButton ? "New Chat" : nil),
+            // Keep the same source glass across list, chat and shell transitions.
             center: { titleLozengeContent(session: session) },
-            // In a chat the centre slot draws its own glass in BOTH states so
-            // the contracted capsule and the expanded panel are one glass id
-            // leaving and re-entering the container — which is the morph.
-            // Elsewhere the lozenge names a screen and the bar's pill is right.
-            centerOwnsGlass: expandedTitleAvailable,
-            leading: agentLeading(session: session),
+            centerOwnsGlass: false,
+            centerOwnsPadding: true,
+            centerIdentifier: "RipulAgentScreen.chatTitleMorphLozenge",
+            // Matches the 8pt gap between "+" and "…" so controls stay separate
+            // circles at rest and Liquid Glass morph when "+" enters or leaves.
+            glassSpacing: 8,
             trailingOuter: agentHostAccessory,
             // Kick a favourites refresh as the menu opens. The fetch is async
             // so this presentation may still show the cached list, but Menu
@@ -1424,47 +1503,35 @@ public struct RipulAgentScreen: View {
             // open is fresh even if every earlier trigger raced the relay boot.
             onMenuOpen: { Task { await refreshFavoriteDirectories() } },
             centerInset: centerLozengeInset,
-            // A floating panel is dragged by this bar: the host moves it, so
-            // the same drag must not also open the screen overview.
-            switcherEnabled: slots.onExpandFromPanel == nil,
-            onDoubleTapTitle: toggleTitleInspector,
-            // No tap here in chat: the morphing pill is `chatTitleMorphOverlay`,
-            // stacked over this slot, and it owns the single/double taps.
-            // Elsewhere the lozenge names a screen and never had a tap.
+            // Leave drags to the floating panel host or the open popover.
+            switcherEnabled: slots.onExpandFromPanel == nil && chatPanel == nil,
+            // Taps are owned directly by `titleLozengeContent` so header buttons
+            // (Shortcuts, screen help) and disclosed controls sit outside them.
+            onDoubleTapTitle: nil,
             onTapTitle: nil,
             menuKey: agentMenuKey(session: session)
         ) {
             agentMenuContent(session: session)
         }
-        // Sync the title bar to the chat<->list slide so the lozenge, title and
-        // buttons travel on the SAME timeline as the panel. Mirror the container's
-        // slideAnimation: brake (chatOpenAnimation) when opening into the chat,
-        // spring (chatSlideSpring) when closing back to the list. The previous
-        // fixed 0.6s spring desynced from the (variable) slide duration — e.g. the
-        // lozenge settled in 0.6s while the panel was still travelling.
+        .popovers(
+            title: chatTitleAvailable ? chatPopover(for: .title, session: session) : nil,
+            action: showsRoomTopicsButton ? chatPopover(for: .topics, session: session) : nil
+        )
+        // `RipulAgentScreen` resolves `rootBack` itself (including `rootBackSource`
+        // and keyboard dismissal), so clear the environment key for `GlassTopBar`.
+        .environment(\.ripulRootBack, nil)
+        // Sync the title bar to the chat<->list and room<->topic slides so the
+        // lozenge, title and buttons travel on the SAME timeline as the panel.
         .animation(isListMode ? chatSlideSpring : chatOpenAnimation, value: isListMode)
+        .animation(roomTopicBar.hasActiveTopic ? chatOpenAnimation : chatSlideSpring, value: roomTopicBar.hasActiveTopic)
         .animation(.spring(response: 0.6, dampingFraction: 0.65), value: showingMetadata)
-        // No .animation(value: chatTitleLozengeExpanded) here — the morph's
-        // spring lives on its glass container in `titleLozengeContent`.
-        // A second implicit transaction on the same value would compete with
-        // it and re-introduce the snap.
     }
 
-    /// Expanded AND in a state where expansion is meaningful. The pill shape,
-    /// the header's line limit and the disclosed block all key off this one
-    /// value so they can never disagree mid-animation.
-    private var titleLozengeExpandedNow: Bool {
-        chatTitleLozengeExpanded && expandedTitleAvailable
-    }
-
-    /// Whether the expanded lozenge (and its tap toggle) applies right now:
-    /// chat only. List/metadata/commit/file-viewer states name a screen or a
-    /// file, not a chat, so the lozenge there keeps its old tap-through
-    /// behaviour and never morphs.
-    private var expandedTitleAvailable: Bool {
+    private var chatTitleAvailable: Bool {
         !isListMode
             && !showingMetadata
             && bridge.fileViewerTitle == nil
+            && bridge.artefactPageTitle == nil
             && commitViewInfo == nil
     }
 
@@ -1473,77 +1540,97 @@ public struct RipulAgentScreen: View {
         bridge.toggleElementDebugger()
     }
 
-    private func toggleTitleLozenge() {
-        // withAnimation at the mutation site — the driver WAC's Glass Sandbox
-        // morphs with on this same phone. (The .animation(value:) container
-        // driver, copied from BrowserScreen, snapped in this screen every
-        // time.) Persist + console log stay deferred a tick so no
-        // bridge/WebKit work runs inside the morph's transaction.
-        // Tuned on-device: 0.5/0.58 read as latent. Shorter response = the
-        // growth starts and lands faster; lower damping = a visible bounce.
-        withAnimation(.spring(response: 0.32, dampingFraction: 0.55)) {
-            // Opening from the title is always the full panel.
-            if !chatTitleLozengeExpanded { titleLozengeShortcutsOnly = false }
-            chatTitleLozengeExpanded.toggle()
+    /// Shortcuts and the title share the same glass pill. Only the presenting
+    /// source can clear its selection when UIKit dismisses a popover.
+    private func chatPopover(for source: ChatPanel, session: ChatSession?) -> GlassTopBarPopover {
+        let panel: ChatPanel = source == .title && chatPanel == .shortcuts ? .shortcuts : source
+        let presented = Binding<Bool>(
+            get: { chatPanel == panel },
+            set: { if !$0, chatPanel == panel { chatPanel = nil } }
+        )
+        return GlassTopBarPopover(isPresented: presented) { close in
+            AnyView(chatPopoverContent(panel, session: session, close: close))
         }
-        rememberTitleLozenge(from: "tap")
     }
 
-    /// The Shortcuts button: opens the pill on the shortcuts alone (from the
-    /// pill, or narrowing the full panel), and closes it when they are what
-    /// it shows.
-    private func toggleLozengeShortcuts() {
-        withAnimation(.spring(response: 0.32, dampingFraction: 0.55)) {
-            if lozengeShortcutsOpen {
-                chatTitleLozengeExpanded = false
-            } else {
-                titleLozengeShortcutsOnly = true
-                chatTitleLozengeExpanded = true
+    @ViewBuilder
+    private func chatPopoverContent(_ panel: ChatPanel, session: ChatSession?, close: @escaping () -> Void) -> some View {
+        if panel == .shortcuts, let chatId = session?.sourceChatId ?? activeSourceChatId {
+            ChatPinsPanel(
+                chatId: chatId,
+                pins: bridge.chatPins,
+                bridge: bridge,
+                onOpenShortcut: { shortcut in
+                    close()
+                    openLozengeShortcut(shortcut)
+                },
+                onClose: close
+            )
+            .padding(14)
+            .frame(idealWidth: 360, maxWidth: 380, alignment: .leading)
+            .presentationCompactAdaptation(.popover)
+        } else {
+            let topicPanel = panel == .topics || roomTopicBar.hasActiveTopic
+            VStack(alignment: .leading, spacing: 10) {
+                HStack(alignment: .center, spacing: 6) {
+                    lozengeHeader(session: session, expanded: true)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .frame(minHeight: 44)
+                        .contentShape(Rectangle())
+                        .modifier(TitleTapGestures(
+                            onTap: close,
+                            onDoubleTap: toggleTitleInspector
+                        ))
+                    if !topicPanel {
+                        ChatCostLozengeBadge(store: bridge.chatCost, chatId: session?.sourceChatId, expanded: true)
+                        if slots.movesChatControlsToDuoRail, let screenTip = slots.screenTip {
+                            screenTip("chat")
+                        }
+                    }
+                    Button(action: close) {
+                        Image(systemName: "xmark")
+                            .font(.ripulIcon(size: 11, weight: .semibold))
+                            .foregroundStyle(.ripul(.textSecondary))
+                            .frame(width: 28, height: 28)
+                            .background(.fill.tertiary, in: Circle())
+                            .frame(width: 44, height: 44)
+                            .contentShape(Rectangle())
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityLabel(panel == .topics ? "Close topics navigator" : "Close panel")
+                    .uiKitIdentifier(topicPanel
+                        ? "RipulAgentScreen.chatTitleMorphLozenge.closeTopics"
+                        : "RipulAgentScreen.chatTitleMorphLozenge.closeTitle")
+                }
+                if panel == .topics {
+                    RoomTopicsBarPanel(controller: bridge.roomTopics, onClose: close)
+                } else if roomTopicBar.hasActiveTopic {
+                    RoomTopicInfoBarPanel(
+                        controller: bridge.roomTopics,
+                        roomName: session?.displayName ?? "Room",
+                        onClose: close
+                    )
+                } else {
+                    expandedTitleContent(session: session, shortcutsOnly: false, close: close)
+                }
             }
-        }
-        rememberTitleLozenge(from: "shortcuts")
-    }
-
-    /// Closes the pill when it shows only the shortcuts. The remembered state
-    /// is already closed: opening the list wrote it.
-    private func closeLozengeShortcuts() {
-        guard chatTitleLozengeExpanded, titleLozengeShortcutsOnly else { return }
-        withAnimation(.spring(response: 0.32, dampingFraction: 0.55)) {
-            chatTitleLozengeExpanded = false
+            .padding(14)
+            .frame(idealWidth: 360, maxWidth: 380, alignment: .leading)
+            .presentationCompactAdaptation(.popover)
         }
     }
 
-    /// Remembers whether the full panel is open; the shortcuts list never is.
-    /// Persist + console log stay deferred a tick so no bridge/WebKit work
-    /// runs inside the morph's transaction.
-    private func rememberTitleLozenge(from source: String) {
-        let expanded = chatTitleLozengeExpanded
-        let shortcutsOnly = titleLozengeShortcutsOnly
-        Task { @MainActor in
-            UserDefaults.standard.set(expanded && !shortcutsOnly, forKey: "ripul.chatTitleLozengeExpanded")
-            bridge.logToWebConsole("[AgentScreen] title lozenge \(source) -> expanded=\(expanded) shortcutsOnly=\(shortcutsOnly)")
-        }
-    }
-
-    /// Contents of the lozenge's expanded form. Strings derive from the SAME
-    /// sources as the compact row (`unifiedRow`, `topBarSubtitle`,
-    /// `ModelIdentity`) so the two presentations can never disagree about
-    /// what chat this is.
-    // NOT @ViewBuilder: the metadata builder accumulates `rows` with appends
-    // inside `if`s, which produce `()` and can't be builder branches.
-    private func expandedTitleContent(session: ChatSession?) -> some View {
+    private func expandedTitleContent(session: ChatSession?, shortcutsOnly: Bool, close: @escaping () -> Void) -> some View {
         let unified = session.flatMap { unifiedRow(for: $0) }
-        let shortcutsOnly = titleLozengeShortcutsOnly
         return ExpandedChatTitleContent(
             metadata: shortcutsOnly ? [] : expandedTitleMetadata(session: session, unified: unified),
             costStore: shortcutsOnly ? nil : bridge.chatCost,
             costChatId: session?.sourceChatId,
-            shortcuts: keyShortcuts.map { .init(id: $0.id, title: $0.title, symbol: $0.symbol, url: $0.url) },
+            shortcuts: Array(pinnedItems.filter { !$0.isNote }.prefix(3)).map { .init(id: $0.id, title: $0.title, symbol: $0.symbol, url: $0.url) },
             shortcutsOnly: shortcutsOnly,
             onOpenShortcut: { url in
-                openLozengeShortcut(url)
-                // A choice from the Shortcuts list closes it, as a menu's does.
-                closeLozengeShortcuts()
+                close()
+                openLozengeShortcutURL(url)
             },
             onPreviousUserMessage: { bridge.scrollToUserMessage(direction: "up") },
             onNextUserMessage: { bridge.scrollToUserMessage(direction: "down") },
@@ -1598,79 +1685,76 @@ public struct RipulAgentScreen: View {
         return rows
     }
 
-    /// Leading button — morphs between chevron.left and line.3.horizontal.
-    /// Hidden only when the session list actually fits beside the chat.
-    /// A regular size class alone does not guarantee that. Also hidden in list
-    /// mode when the host has no sidebar to open.
-    private func agentLeading(session: ChatSession?) -> (() -> AnyView)? {
-        // A floating panel holds the one chat, so there is no list to go back
-        // to: the seat opens the screen at full size instead. Metadata and a
-        // commit view keep their own back button below.
-        if let expand = slots.onExpandFromPanel, !isListMode, !showingMetadata, commitViewInfo == nil {
+    /// Whether the leading slot shows a button in the current layout/mode.
+    private var hasAgentLeading: Bool {
+        if roomTopicBar.hasActiveTopic { return true }
+        if slots.onExpandFromPanel != nil, !isListMode, !showingMetadata, commitViewInfo == nil {
+            return true
+        }
+        #if targetEnvironment(macCatalyst)
+        if canShowSessionSplit { return true }
+        #endif
+        return (!showsSessionSplit || showingMetadata || commitViewInfo != nil)
+            && (!isListMode || slots.showingSidebar != nil || rootBack != nil)
+    }
+
+    private var showsExpandFromPanelLeading: Bool {
+        !roomTopicBar.hasActiveTopic && slots.onExpandFromPanel != nil && !isListMode && !showingMetadata && commitViewInfo == nil
+    }
+
+    /// Leading icon driven through `GlassTopBar`'s built-in leading button so
+    /// the same persistent glass circle morphs smoothly between `line.3.horizontal`
+    /// and `chevron.left` across list <-> chat and across all compact tabs.
+    private var agentLeadingIcon: String {
+        if roomTopicBar.hasActiveTopic { return "chevron.left" }
+        if showsExpandFromPanelLeading { return "arrow.up.left.and.arrow.down.right" }
+        #if targetEnvironment(macCatalyst)
+        if canShowSessionSplit { return "sidebar.left" }
+        #endif
+        return (isListMode && rootBack == nil) ? "line.3.horizontal" : "chevron.left"
+    }
+
+    private var agentLeadingIdentifier: String {
+        if roomTopicBar.hasActiveTopic { return "AgentScreen.topBar.topicBackButton" }
+        if showsExpandFromPanelLeading { return "AgentScreen.topBar.expandFromPanel" }
+        #if targetEnvironment(macCatalyst)
+        if canShowSessionSplit { return "AgentScreen.topBar.sessionColumnToggle" }
+        #endif
+        return "AgentScreen.topBar.leadingButton"
+    }
+
+    private var agentLeadingLabel: String {
+        if roomTopicBar.hasActiveTopic { return "Back to room" }
+        if showsExpandFromPanelLeading { return "Open chat at full size" }
+        #if targetEnvironment(macCatalyst)
+        if canShowSessionSplit { return "Toggle Sessions Sidebar" }
+        #endif
+        if let rootBack, isListMode || (rootBack.includesChat && !showingMetadata && commitViewInfo == nil) {
+            return "Back to \(rootBack.title)"
+        }
+        return isListMode ? "Show app sidebar" : "Back to sessions"
+    }
+
+    private func agentLeadingAction(session: ChatSession?) -> () -> Void {
+        if roomTopicBar.hasActiveTopic {
             return {
-                AnyView(Button(action: expand) {
-                    Image(systemName: "arrow.up.left.and.arrow.down.right")
-                        .font(.ripulIcon(size: 16, weight: .semibold))
-                        .foregroundStyle(.ripul(.text))
-                        .frame(width: 44, height: 44)
-                        .modifier(GlassCircleModifier(glassStyle: "clear"))
-                }
-                .accessibilityLabel("Open chat at full size")
-                .uiKitIdentifier("AgentScreen.topBar.expandFromPanel"))
+                chatPanel = nil
+                bridge.hostingWindow?.endEditing(true)
+                bridge.roomTopics.popTopic()
             }
+        }
+        if let expand = slots.onExpandFromPanel, showsExpandFromPanelLeading {
+            return expand
         }
         #if targetEnvironment(macCatalyst)
         if canShowSessionSplit {
             return {
-                AnyView(Button {
-                    showingSessionList.wrappedValue = false
-                    columnVisibility.wrappedValue = columnVisibility.wrappedValue == .detailOnly ? .all : .detailOnly
-                } label: {
-                    Image(systemName: "sidebar.left")
-                        .frame(width: 44, height: 44)
-                        .modifier(GlassCircleModifier(glassStyle: "clear"))
-                }
-                .accessibilityLabel("Toggle Sessions Sidebar")
-                .uiKitIdentifier("AgentScreen.topBar.sessionColumnToggle"))
+                showingSessionList.wrappedValue = false
+                columnVisibility.wrappedValue = columnVisibility.wrappedValue == .detailOnly ? .all : .detailOnly
             }
         }
         #endif
-        guard (!showsSessionSplit || showingMetadata || commitViewInfo != nil),
-              !isListMode || slots.showingSidebar != nil || rootBack != nil
-        else { return nil }
-        // Opened from another of the host's screens, the list goes back to it
-        // rather than opening the sidebar (`RipulRootBack`).
-        let inList = isListMode && rootBack == nil
-        let backLabel: String = {
-            if let rootBack, isListMode || (rootBack.includesChat && !showingMetadata && commitViewInfo == nil) {
-                return "Back to \(rootBack.title)"
-            }
-            return isListMode ? "Show app sidebar" : "Back to sessions"
-        }()
-        let action = unifiedLeadingAction(session: session)
-        return {
-            AnyView(
-                Button(action: action) {
-                    // Cross-fade burger<->chevron with plain opacity. This is the
-                    // whole reason the leading slot is overridden instead of using
-                    // the bar's default symbol-replace: contentTransition runs on
-                    // its own timeline and would not lock to the slide, whereas
-                    // opacity is a plain animatable property governed by the bar's
-                    // .animation(value: showingSessionList) — so it travels on the
-                    // exact same timeline as the panel.
-                    ZStack {
-                        Image(systemName: "line.3.horizontal").opacity(inList ? 1 : 0)
-                        Image(systemName: "chevron.left").opacity(inList ? 0 : 1)
-                    }
-                    .font(.ripulIcon(size: 18, weight: .semibold))
-                    .foregroundStyle(.ripul(.text))
-                    .frame(width: 44, height: 44)
-                    .modifier(GlassCircleModifier(glassStyle: "clear"))
-                }
-                .accessibilityLabel(backLabel)
-                .uiKitIdentifier("AgentScreen.topBar.leadingButton")
-            )
-        }
+        return unifiedLeadingAction(session: session)
     }
 
     /// Host chrome (e.g. WAC's minimize button). It sits OUTBOARD of the
@@ -1680,10 +1764,61 @@ public struct RipulAgentScreen: View {
         return { AnyView(accessory().transition(.scale.combined(with: .opacity))) }
     }
 
-    /// Split out of the bar expression: with all three branches inline the type
+    /// Split out of the bar expression: with all branches inline the type
     /// checker gives up ("unable to type-check in reasonable time") on iOS.
     @ViewBuilder
     private func agentMenuContent(session: ChatSession?) -> some View {
+        if roomTopicBar.hasActiveTopic {
+            activeTopicMenuItems
+        } else {
+            regularAgentMenuContent(session: session)
+        }
+    }
+
+    @ViewBuilder
+    private var activeTopicMenuItems: some View {
+        Button {
+            bridge.roomTopics.onToggleActiveTopicStatus?()
+        } label: {
+            Label(
+                roomTopicBar.activeTopicStatus == "closed" ? "Reopen topic" : "Resolve topic",
+                systemImage: roomTopicBar.activeTopicStatus == "closed" ? "arrow.uturn.backward.circle" : "checkmark.circle"
+            )
+        }
+        .uiKitIdentifier("AgentScreen.topicMenu.toggleStatus")
+
+        if roomTopicBar.activeTopicForked {
+            Label("Forked · Isolated context", systemImage: "arrow.triangle.branch")
+        } else if roomTopicBar.activeTopicCanFork {
+            Button {
+                bridge.roomTopics.onRequestForkActiveTopic?()
+            } label: {
+                Label("Fork into own chat", systemImage: "arrow.triangle.branch")
+            }
+            .uiKitIdentifier("AgentScreen.topicMenu.fork")
+        }
+
+        Divider()
+
+        Button {
+            chatPanel = nil
+            bridge.roomTopics.selectViewMode(.topics)
+        } label: {
+            Label("All topics", systemImage: "bubble.left.and.text.bubble.right")
+        }
+        .uiKitIdentifier("AgentScreen.topicMenu.allTopics")
+
+        Button {
+            chatPanel = nil
+            bridge.roomTopics.selectViewMode(.feed)
+        } label: {
+            Label("All room feed", systemImage: "text.alignleft")
+        }
+        .uiKitIdentifier("AgentScreen.topicMenu.allFeed")
+    }
+
+    @ViewBuilder
+    private func regularAgentMenuContent(session: ChatSession?) -> some View {
         // First in a group chat's menu, and in no other: what the people the
         // owner invited may use of the owner's. It had been a member's row in
         // the Invite by Email sheet, where nobody looking for it would look.
@@ -1755,6 +1890,9 @@ public struct RipulAgentScreen: View {
             .task(id: codexFastModeContext) {
                 async let groups: Void = refreshGroupChats()
                 let session = bridge.activeSession
+                let rawRoomId = session?.sourceChatId
+                let canonicalRoomId = rawRoomId.flatMap { bridge.canonicalHostChatId(for: $0) } ?? rawRoomId
+                bridge.roomTopics.setRoom(canonicalRoomId, tokenProvider: tokenProvider)
                 await codexFastMode.refresh(bridge: bridge, chatId: session?.sourceChatId,
                     modelId: session.flatMap { sessionModelIds[$0.id] })
                 await groups
@@ -1766,6 +1904,10 @@ public struct RipulAgentScreen: View {
             // screen does not observe; mirror it so the menu key moves with it.
             .onReceive(bridge.navigationStore.$showThinkingMode) { mode in
                 if menuThinkingMode != mode { menuThinkingMode = mode }
+            }
+            .onReceive(bridge.roomTopics.$barSnapshot) { snapshot in
+                if roomTopicBar.activeTopicId != snapshot.activeTopicId { chatPanel = nil }
+                if roomTopicBar != snapshot { roomTopicBar = snapshot }
             }
     }
 
@@ -1827,7 +1969,7 @@ public struct RipulAgentScreen: View {
         if isListMode {
             return {
                 if let showingSidebar = slots.showingSidebar {
-                    withAnimation(.spring(response: 0.32, dampingFraction: 0.86)) { showingSidebar.wrappedValue = true }
+                    withAnimation(.spring(response: 0.35, dampingFraction: 0.86)) { showingSidebar.wrappedValue.toggle() }
                 }
             }
         } else {
@@ -1835,132 +1977,44 @@ public struct RipulAgentScreen: View {
                 // As the swipe back does: the composer gives up focus, keeping
                 // its draft, rather than taking it again when the chat returns.
                 bridge.hostingWindow?.endEditing(true)
-                withAnimation(.spring(response: 0.32, dampingFraction: 0.86)) {
+                withAnimation(chatSlideSpring) {
                     showingSessionList.wrappedValue = true
                 }
             }
         }
     }
 
-    /// Contents of the top-bar pill. Kept as its own function rather than
-    /// inlined in `agentTopBarContent`: with both branches inline the type
-    /// checker gives up on the enclosing expression ("unable to type-check in
-    /// reasonable time") when building for iOS. Not `@ViewBuilder` — the body
-    /// binds `expanded` before returning a single container.
+    /// Keep the source pill compact while iOS presents and dismisses the popover.
     private func titleLozengeContent(session: ChatSession?) -> some View {
-        Group {
-            if expandedTitleAvailable {
-                // In a chat the morphing pill does NOT live in this slot at
-                // all — it is `chatTitleMorphOverlay`, a sibling of the bar in
-                // `topBarOverlay`. Six attempts at running the Liquid Glass
-                // morph through the bar's slot indirection snapped; the
-                // overlay gives the morph the address pill's flat topology
-                // with no component boundary above it. This placeholder only
-                // reserves the bar's compact height so the edge buttons and
-                // the switcher-pull surface keep their geometry.
-                Color.clear.frame(height: 44)
-            } else {
-                // List / metadata / commit / file viewer: the lozenge names a
-                // screen, there is nothing to expand, and the bar supplies the
-                // pill as it does for every other screen.
+        let inChat = chatTitleAvailable
+        let showTip = (isListMode || (inChat && !slots.movesChatControlsToDuoRail)) && slots.screenTip != nil
+        let showPins = inChat && !roomTopicBar.hasActiveTopic
+        return HStack(spacing: 0) {
+            HStack(spacing: 6) {
                 lozengeHeader(session: session, expanded: false)
-            }
-        }
-    }
-
-    /// The chat title pill and its expanded panel, mounted BESIDE the bar in
-    /// `topBarOverlay` rather than inside the bar's centre slot.
-    ///
-    /// This is a SINGLE-SHAPE morph — Glass Lab experiment #4's technique,
-    /// and the only morphing technique the Lab proved works for this case on
-    /// this device. One persistent view carries the glass; its padding,
-    /// width, corner radius and disclosed content animate INSIDE it under
-    /// `withAnimation`, and the glass re-renders crisply at each frame.
-    ///
-    /// Do NOT rewrite this as two branches handing off a shared
-    /// `glassEffectID` (the BrowserScreen recipe, tried seven times): the Lab
-    /// showed a same-id swap between two views does not morph here in either
-    /// animation driver — it snaps. Experiments #1/#5 (grow-out, merge) work,
-    /// so containers and ids are fine for OTHER shapes of morph; the
-    /// pill-to-panel handoff specifically is not one of them.
-    @ViewBuilder
-    private var chatTitleMorphOverlay: some View {
-        if expandedTitleAvailable {
-            let session = bridge.activeSession
-            let expanded = chatTitleLozengeExpanded
-            VStack(alignment: .leading, spacing: 0) {
-                HStack(alignment: expanded ? .top : .center, spacing: 0) {
-                    HStack(alignment: expanded ? .top : .center, spacing: 6) {
-                        lozengeHeader(session: session, expanded: expanded)
-                            .frame(maxWidth: expanded ? .infinity : nil, alignment: .leading)
-                        ChatCostLozengeBadge(
-                            store: bridge.chatCost,
-                            chatId: session?.sourceChatId,
-                            expanded: expanded
-                        )
-                    }
-                    .padding(.leading, expanded ? 14 : 12)
-                    .padding(.trailing, keyShortcuts.isEmpty ? (expanded ? 14 : 12) : 2)
-                    .padding(.top, expanded ? 10 : 0)
-                    .padding(.bottom, expanded ? 9 : 0)
-                    .frame(minHeight: expanded ? nil : 44)
-                    .contentShape(Rectangle())
-                    // This visible overlay owns both taps; the bar's recognizer
-                    // is underneath it. The header excludes the disclosed
-                    // controls so their taps cannot also collapse the panel.
-                    .modifier(TitleTapGestures(
-                        onTap: toggleTitleLozenge,
-                        onDoubleTap: toggleTitleInspector
-                    ))
-                    lozengeShortcutsButton
-                }
-                if expanded {
-                    // No .transition: the reveal is the panel's height growth
-                    // alone. A transition would translate/fade the block while
-                    // the frame is also animating and the two fight.
-                    expandedTitleContent(session: session)
-                        .padding(.horizontal, 14)
-                        .padding(.bottom, 10)
+                if inChat && !roomTopicBar.hasActiveTopic {
+                    ChatCostLozengeBadge(store: bridge.chatCost, chatId: session?.sourceChatId, expanded: false)
                 }
             }
+            .clipped()
+            .padding(.leading, 12)
+            .padding(.trailing, showPins ? 2 : (showTip ? 8 : 12))
             .frame(minHeight: 44)
-            // The panel gets the full bar width, independent of edge buttons.
-            // Keep a readable minimum, capped to fit even a narrow column.
-            // Collapsed still hugs its content in the original centre slot.
-            .frame(minWidth: expanded ? min(320, max(0, detailOverlayWidth - 24 - topChrome.left - topChrome.right)) : nil,
-                   maxWidth: expanded ? .infinity : nil, alignment: .leading)
-            // 22 circular at the compact 44pt height IS a capsule, so the
-            // contracted pill is geometrically unchanged; 16 continuous is
-            // the app-wide panel radius. One shape type either way keeps the
-            // radius interpolating instead of cutting.
-            .contentShape(.rect(cornerRadius: expanded ? 16 : 22))
-            .ripulGlassEffect(expanded ? .regular : .clear, in: .rect(cornerRadius: expanded ? 16 : 22), site: "lozenge")
-            // Driven by withAnimation inside toggleTitleLozenge — no
-            // .animation(value:) here.
-            .simultaneousGesture(
-                LongPressGesture(minimumDuration: 1.0).onEnded { _ in
-                    NotificationCenter.default.post(name: .ripulShowDevTools, object: nil)
-                }
-            )
-            #if os(iOS)
-            // The overview pull, mounted HERE as well as on the bar row. This
-            // pill is a sibling stacked over the bar, not a child of it, so a
-            // drag that begins on it never reaches the row's recogniser — the
-            // exact spot every other screen's lozenge invites you to pull from
-            // went dead in chat when the morphing pill took the slot over. The
-            // taps above are exclusive only against each other; a 3pt move
-            // fails them and the pull carries on. Off while the panel is
-            // disclosed, where a vertical drag reads as a stray touch on its
-            // controls rather than a request for the board.
-            .screenSwitcherPull(.down, enabled: !expanded, allowsHorizontal: true)
-            #endif
-            .uiKitIdentifier("RipulAgentScreen.chatTitleMorphLozenge")
+            .contentShape(Rectangle())
+            .modifier(TitleTapGestures(
+                onTap: inChat ? { chatPanel = .title } : nil,
+                onDoubleTap: toggleTitleInspector
+            ))
+            if showPins {
+                lozengePinButton(session: session)
+            }
+            if showTip, let screenTip = slots.screenTip {
+                screenTip(isListMode ? "agent" : "chat").padding(.trailing, 8)
+            }
         }
     }
 
-
-    /// The lozenge's identity line, shared by both states so the chat is named
-    /// the same way whether the pill is a capsule or a panel.
+    /// The compact title and popover show the same chat identity.
     @ViewBuilder
     private func lozengeHeader(session: ChatSession?, expanded: Bool) -> some View {
         if let unified = unifiedRow(for: session) {
@@ -1986,23 +2040,19 @@ public struct RipulAgentScreen: View {
             .frame(maxWidth: expanded || bridge.isAgentRunning ? .infinity : nil, alignment: .leading)
         } else {
             let showTip = isListMode && slots.screenTip != nil
-            HStack(spacing: 8) {
-                VStack(alignment: showTip ? .leading : .center, spacing: 1) {
-                    Text(unifiedTitle(session: session))
-                        .font(.ripul(.caption))
-                        .fontWeight(.semibold)
-                        .foregroundColor(.ripul(.text))
+            VStack(alignment: (showTip || expanded) ? .leading : .center, spacing: 1) {
+                Text(unifiedTitle(session: session))
+                    .font(.ripul(.caption))
+                    .fontWeight(.semibold)
+                    .foregroundColor(.ripul(.text))
+                    .lineLimit(expanded ? 2 : 1)
+                    .contentTransition(.interpolate)
+                if let sub = unifiedSubtitle(session: session) {
+                    Text(sub)
+                        .font(.ripul(.caption2))
+                        .foregroundStyle(.ripul(.textSecondary))
                         .lineLimit(1)
                         .contentTransition(.interpolate)
-                    if let sub = unifiedSubtitle(session: session) {
-                        Text(sub)
-                            .font(.ripul(.caption2))
-                            .foregroundStyle(.ripul(.textSecondary))
-                            .contentTransition(.interpolate)
-                    }
-                }
-                if isListMode, let screenTip = slots.screenTip {
-                    screenTip("agent")
                 }
             }
         }
@@ -2016,6 +2066,7 @@ public struct RipulAgentScreen: View {
     private func unifiedRow(for session: ChatSession?) -> UnifiedSession? {
         guard !isListMode,
               !showingMetadata,
+              !roomTopicBar.hasActiveTopic,
               bridge.fileViewerTitle == nil,
               bridge.artefactPageTitle == nil,
               let session else { return nil }
@@ -2028,6 +2079,9 @@ public struct RipulAgentScreen: View {
 
     private func unifiedTitle(session: ChatSession?) -> String {
         if showingMetadata { return "Session Info" }
+        if roomTopicBar.hasActiveTopic {
+            return roomTopicBar.activeTopicTitle ?? "Topic"
+        }
         if let info = commitViewInfo, session?.id == info.tabId {
             return info.sessionTitle
         }
@@ -2036,6 +2090,9 @@ public struct RipulAgentScreen: View {
 
     private func unifiedSubtitle(session: ChatSession?) -> String? {
         if showingMetadata { return session?.displayName }
+        if roomTopicBar.hasActiveTopic {
+            return session?.displayName ?? "Room"
+        }
         if let info = commitViewInfo, session?.id == info.tabId {
             return info.shortSha
         }
@@ -2050,6 +2107,8 @@ public struct RipulAgentScreen: View {
         GlassTopBar(
             title: title,
             subtitle: "Artefact",
+            screenKey: "artefacts",
+            screenTip: slots.screenTip,
             onLeading: { bridge.requestArtefactPageClose() },
             trailingOuter: agentHostAccessory,
             centerInset: centerLozengeInset
@@ -2063,6 +2122,8 @@ public struct RipulAgentScreen: View {
         GlassTopBar(
             title: title,
             subtitle: "Viewing File",
+            screenKey: "files",
+            screenTip: slots.screenTip,
             onLeading: { bridge.requestFileViewerClose() },
             trailingOuter: agentHostAccessory,
             centerInset: centerLozengeInset
@@ -2177,6 +2238,7 @@ public struct RipulAgentScreen: View {
     }
 
     private func agentMenuKey(session: ChatSession?) -> String {
+        if roomTopicBar.hasActiveTopic { return "topic|\(roomTopicBar.revisionKey)" }
         if showingMetadata { return "meta|\(session?.sourceChatId ?? "-")" }
         if isListMode {
             // SessionListMenu renders from the machines roster (default-machine
@@ -2186,7 +2248,8 @@ public struct RipulAgentScreen: View {
             let machines = model.machines
                 .map { "\($0.machineId):\($0.isOnline ? "1" : "0"):\($0.displayName)" }
                 .joined(separator: ",")
-            return "list|\(defaultMachineId)|\(machines)"
+            let cmsAgents = RipulCmsAgents.isEnabled ? "cms" : "native"
+            return "list|\(defaultMachineId)|\(machines)|\(cmsAgents)"
         }
         var parts: [String] = [
             "chat",
@@ -2230,7 +2293,9 @@ public struct RipulAgentScreen: View {
             if let newChat = slots.onNewChat { newChat(nil); return }
             Task {
                 bridge.logSessionStartMarker("ios.tap", extra: "source=AgentScreen.menu.newChat")
-                _ = await bridge.createNewChat()
+                if let chatId = await bridge.createNewChat() {
+                    await model.applyActiveTagFilterIfNeeded(to: chatId)
+                }
             }
         } label: {
             Label("New Chat", systemImage: "plus.message")

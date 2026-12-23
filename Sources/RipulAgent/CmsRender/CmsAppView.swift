@@ -1,5 +1,41 @@
 #if os(iOS)
+import Combine
 import SwiftUI
+
+/// A host may bind one tab to an isolated page session (for example a
+/// different account). Keep the site's tab identity, navigation and other
+/// tabs. Never share the two pages' query caches or form actions.
+struct CmsTabSource: EnvironmentKey {
+    static let defaultValue: CmsTabSource? = nil
+    let root: String
+    let content: AnyView
+    let onLeave: () -> Void
+
+    // SwiftUI can report onDisappear while materialising an inactive tab
+    // underneath a full-screen cover. Only react to a real change of selection.
+    func selectionChanged(from previous: String?, to current: String?, featureSlug: String? = nil) {
+        let owner = featureSlug == root ? CmsAppTabID.feature : CmsAppTabID.site(root)
+        guard previous == owner, previous != current else { return }
+        onLeave()
+    }
+}
+
+private extension EnvironmentValues {
+    var cmsTabSource: CmsTabSource? {
+        get { self[CmsTabSource.self] }
+        set { self[CmsTabSource.self] = newValue }
+    }
+}
+
+public extension CmsAppView {
+    /// When inactive, the site's normal root page owns this tab.
+    func cmsTabSource<Content: View>(for root: String, isActive: Bool,
+                                     onLeave: @escaping () -> Void,
+                                     @ViewBuilder content: () -> Content) -> some View {
+        let source = isActive ? CmsTabSource(root: root, content: AnyView(content()), onLeave: onLeave) : nil
+        return environment(\.cmsTabSource, source)
+    }
+}
 
 /// A tab the host app adds beside the site's own (an Account tab with Sign
 /// out: the CMS does not own sign-in). Its content is drawn inside a
@@ -51,102 +87,116 @@ public struct CmsAppHostTab: Identifiable {
     }
 }
 
-/// Opens pages in a `CmsAppView` from outside it: a link into the app, a
-/// notification. Create one, keep it, pass it to the view. Requests made
-/// before the site has loaded are carried out once it has.
-@MainActor
-public final class CmsAppController: ObservableObject {
-    enum Request: Equatable {
-        case page(slug: String, viewRef: String?)
-        case hostTab(String)
-    }
+extension CmsAppController {
+    // MARK: Links that start the app
 
-    @Published var pending: Request?
-
-    public init() {}
-
-    /// Open a page of the site. A tab's first page selects that tab, popped to
-    /// that page; any other page is pushed onto the selected tab. A page this
-    /// visitor cannot open is ignored, as a dead link is on the web.
-    public func open(pageSlug: String, viewRef: String? = nil) {
-        pending = .page(slug: pageSlug, viewRef: viewRef)
-    }
-
-    /// Open a link into the app: `<scheme>://ripul-page/<slug>`, the link a
-    /// running record's Live Activity carries. True when it was one. Call it
-    /// from the host's `.onOpenURL`.
+    /// The same link, for the `.onOpenURL` on the app's first view:
+    ///
+    ///     .onOpenURL { url in if CmsAppController.open(link: url) { return } … }
+    ///
+    /// A Home Screen widget or a Live Activity often starts the app, before there is a site to
+    /// open the page in. The link waits for the site to load, or for the person to sign in, and is
+    /// forgotten after ten minutes.
     @discardableResult
-    public func handle(url: URL) -> Bool {
+    public static func open(link url: URL) -> Bool {
         guard url.host == "ripul-page", let slug = url.pathComponents.dropFirst().first, !slug.isEmpty else { return false }
-        open(pageSlug: slug)
+        waiting.send((slug, Date()))
         return true
     }
 
-    /// Select one of the host's own tabs, by its id.
-    public func select(hostTab id: String) {
-        pending = .hostTab(id)
+    static let waiting = CurrentValueSubject<(slug: String, at: Date)?, Never>(nil)
+
+    /// The page a link asked for, once.
+    static func takeLink(now: Date = Date()) -> String? {
+        guard let link = waiting.value else { return nil }
+        waiting.send(nil)
+        return now.timeIntervalSince(link.at) < 600 ? link.slug : nil
     }
 }
 
 /// A CMS site as a whole app: the site's `tabBar` block drawn as iOS's own
-/// tab bar, one navigation stack per tab, and all tabs sharing one load of the
-/// site and one data runtime. A site with no tab bar shows its landing page in
-/// one stack, as `CmsPageView` does.
+/// tab bar (or a host-provided custom shell container), one navigation stack
+/// per tab, interleaved CMS pages and registered native `CmsHostScreen`s,
+/// offline frame-0 snapshot boot, scoped lazy `CmsHostModule`s, live shell
+/// chrome (`CmsShellChrome`), CMS drawer/More sheets, and cross-tab overlays.
 ///
-/// The bar is the system's `TabView`, never a drawing of one, and its surface
-/// is never restyled: the site's theme may set the tint and nothing else.
-///
-/// ```swift
-/// CmsAppView(
-///     cmsId: "cms_abc",
-///     clientConfig: config,
-///     visitorSiteKey: "pk_…",
-///     hostTabs: [
-///         CmsAppHostTab(id: "account", title: "Account", systemImage: "person.crop.circle") {
-///             AccountScreen()
-///         }
-///     ]
-/// )
-/// ```
+/// A site with no tab bar shows its landing page in one stack, as `CmsPageView`
+/// does. Existing callers (wac-next, portals) keep 100% source and behavioral
+/// compatibility via defaulted v2 parameters.
 ///
 /// What each iOS convention does and how is in `docs/cms-app-view.md`.
 public struct CmsAppView: View {
     public let cmsId: String
 
     @StateObject private var loader: CmsPageLoader
-    @ObservedObject private var controller: CmsAppController
+    @StateObject private var ownedController = CmsAppController()
+    @StateObject private var ownedChrome = CmsShellChrome()
     @Environment(\.colorScheme) private var colorScheme
+    @Environment(\.scenePhase) private var scenePhase
 
+    private let externalController: CmsAppController?
+    private let externalChrome: CmsShellChrome?
     private let hostTabs: [CmsAppHostTab]
+    private let hostScreens: [CmsHostScreen]
+    private let hostModules: [any CmsHostModule]
+    private let hostOverlays: [CmsHostOverlay]
     private let hostActions: [String: @MainActor () -> Void]
+    private let hostActionHandler: (@MainActor (String, [String: CmsJSON]) -> Void)?
+    private let hostSlots: [String: @MainActor ([String: CmsJSON]) -> AnyView]
+    private let pageScreenOverrides: [String: @MainActor (CmsPageScreenContext) -> AnyView]
     private let initialPageSlug: String?
     private let showsDeveloperTools: Bool
     private let showsShellChat: Bool
     private let statusTabTitle: String
     private let statusTabSystemImage: String
+    private let hasAccount: Bool
+    private let userRole: String?
+    private let places: CmsBlockPlaces?
+    private let theme: CmsPortalThemeConfig?
+    private let customShellContainer: (@MainActor (CmsCustomShellContext) -> AnyView)?
+
+    /// What a dev build lays over the site (`RipulDevTools`). Nil in every other.
+    @Environment(\.cmsSiteOverlay) private var overlay
+
+    private var activeController: CmsAppController { externalController ?? ownedController }
+    private var activeChrome: CmsShellChrome { externalChrome ?? ownedChrome }
 
     /// - Parameters:
     ///   - cmsId: The CMS definition id.
     ///   - clientConfig: Auth, base URL and the app's `origin`, as for `CmsPageView`.
     ///   - visitorSiteKey: The site key's publishable key (visitor or member
     ///     mode); nil loads as the site's owner.
-    ///   - hostTabs: The host app's own tabs, placed before or after the site's.
-    ///     A host tab gives way to a site tab whose page slug is its id.
-    ///   - hostActions: What the app does for a card's `open: { host: <name> }`, by
-    ///     name (`"signOut"`). A button, tap or accessory naming one not here is left out.
-    ///   - controller: Opens pages from outside the view (links into the app).
+    ///   - hostTabs: Legacy leading/trailing host tabs (retained for compatibility).
+    ///     A host tab gives way to a site tab whose page slug or `hostRoute` is its id.
+    ///   - hostActions: Zero-argument host actions for a card's `open: { host: <name> }`.
+    ///   - controller: Opens pages, native routes, drawer, or More from outside the view.
     ///   - initialPageSlug: A page to open once the site has loaded, instead of
     ///     the tab chosen last time.
     ///   - showsDeveloperTools: The runtime inspector (and, for a designer, the
     ///     Edit/Preview pill) on every page. Off for apps people use.
-    ///   - showsShellChat: The site shell's floating chat ("Ask us") on every
-    ///     tab, as the bottom accessory or the floating button. Off by default:
-    ///     the chat is Ripul's web chat in a web view, and a CMS app shows native
-    ///     controls only until a native chat exists.
-    ///   - statusTabTitle, statusTabSystemImage: The tab that stands in for the
-    ///     site's tabs while the site is loading, failed to load or refused
-    ///     access, beside the host's own tabs (so Account and Sign out stay
-    ///     reachable). Only drawn when there are host tabs.
+    ///   - showsShellChat: The site shell's floating chat ("Ask us") on every tab.
+    ///   - statusTabTitle, statusTabSystemImage: Placeholder tab while unavailable.
+    ///   - themeSource: `.site` (portal palette) or `.host` (live `RipulTheme`).
+    ///   - hostScreens: Registered native SwiftUI screens addressable via CMS
+    ///     `hostRoute` tabs, nav items, or `CmsAppController.open(hostRoute:)`.
+    ///   - hostModules: Scoped lazy `host:*` dataset & action providers activated
+    ///     only while active CMS pages reference their prefixes.
+    ///   - hostOverlays: Cross-tab overlays rendered above the shell (e.g. floating chat).
+    ///   - hostActionHandler: Parameterised fallback handler for CMS `hostAction`s
+    ///     not claimed by a `CmsHostModule` or built-in shell action.
+    ///   - hostSlots: Native SwiftUI views for CMS `hostSlot` blocks.
+    ///   - bundledSnapshot: Optional binary-bundled JSON snapshot for frame-0 cold
+    ///     boot and offline launch (zero loading spinner).
+    ///   - enableOfflineSnapshotCache: Persist/read live CMS snapshots on disk so
+    ///     subsequent launches boot synchronously on frame 0 and survive offline.
+    ///   - shellChrome: Shared live chrome state (badges, tab bar tuck/hide, overlays).
+    ///   - hasAccount: False when signed out / standalone (hides `requiresAccount` tabs).
+    ///   - feed: The site as someone is editing it, instead of the server's (`CmsSiteFeed`).
+    ///   - places: Told where every block is, for an editor to select them on screen.
+    ///   - theme: Draw the site in this theme instead of its own, to try it out.
+    ///   - customShellContainer: Optional outer chrome adapter (e.g. custom floating
+    ///     tab bar or foldable rail) while `CmsAppView` owns loading, routing,
+    ///     modules, drawer/More sheets, and hidden-tab performance holds.
     public init(
         cmsId: String,
         clientConfig: CmsClientConfig,
@@ -158,21 +208,61 @@ public struct CmsAppView: View {
         showsDeveloperTools: Bool = false,
         showsShellChat: Bool = false,
         statusTabTitle: String = "Home",
-        statusTabSystemImage: String = "house"
+        statusTabSystemImage: String = "house",
+        themeSource: CmsThemeSource = .site,
+        hostScreens: [CmsHostScreen] = [],
+        hostModules: [any CmsHostModule] = [],
+        hostOverlays: [CmsHostOverlay] = [],
+        hostActionHandler: (@MainActor (String, [String: CmsJSON]) -> Void)? = nil,
+        hostSlots: [String: @MainActor ([String: CmsJSON]) -> AnyView] = [:],
+        pageScreenOverrides: [String: @MainActor (CmsPageScreenContext) -> AnyView] = [:],
+        bundledSnapshot: Data? = nil,
+        enableOfflineSnapshotCache: Bool = false,
+        shellChrome: CmsShellChrome? = nil,
+        hasAccount: Bool = true,
+        feed: CmsSiteFeed? = nil,
+        places: CmsBlockPlaces? = nil,
+        theme: CmsPortalThemeConfig? = nil,
+        customShellContainer: (@MainActor (CmsCustomShellContext) -> AnyView)? = nil
     ) {
         self.statusTabTitle = statusTabTitle
         self.statusTabSystemImage = statusTabSystemImage
         self.cmsId = cmsId
         self.hostTabs = hostTabs
+        self.hostScreens = hostScreens
+        self.hostModules = hostModules
+        self.hostOverlays = hostOverlays
         self.hostActions = hostActions
+        self.hostActionHandler = hostActionHandler
+        self.hostSlots = hostSlots
+        self.pageScreenOverrides = pageScreenOverrides
         self.initialPageSlug = initialPageSlug
         self.showsDeveloperTools = showsDeveloperTools
         self.showsShellChat = showsShellChat
-        _controller = ObservedObject(wrappedValue: controller ?? CmsAppController())
-        _loader = StateObject(wrappedValue: CmsPageLoader(cmsId: cmsId, clientConfig: clientConfig, visitorSiteKey: visitorSiteKey))
+        self.hasAccount = hasAccount
+        self.userRole = clientConfig.userRole
+        self.places = places
+        self.theme = theme
+        self.customShellContainer = customShellContainer
+        self.externalController = controller
+        self.externalChrome = shellChrome
+        _loader = StateObject(wrappedValue: CmsPageLoader(
+            cmsId: cmsId,
+            clientConfig: clientConfig,
+            visitorSiteKey: visitorSiteKey,
+            themeSource: themeSource,
+            initialPageSlug: initialPageSlug,
+            bundledSnapshot: bundledSnapshot,
+            enableOfflineSnapshotCache: enableOfflineSnapshotCache,
+            feed: feed
+        ))
     }
 
     public var body: some View {
+        let controller = activeController
+        let chrome = activeChrome
+        let places = places ?? overlay?.places
+        let hostActions = overlay.map { hostActions.merging($0.actions) { own, _ in own } } ?? hostActions
         Group {
             switch loader.state {
             case .loaded:
@@ -181,11 +271,22 @@ public struct CmsAppView: View {
                     loader: loader,
                     runtime: loader.runtime,
                     controller: controller,
+                    chrome: chrome,
                     hostTabs: hostTabs,
+                    hostScreens: hostScreens,
+                    hostModules: hostModules,
+                    hostOverlays: hostOverlays,
+                    hostActions: hostActions,
+                    hostActionHandler: hostActionHandler,
+                    hostSlots: hostSlots,
+                    pageScreenOverrides: pageScreenOverrides,
                     initialPageSlug: initialPageSlug,
                     showsDeveloperTools: showsDeveloperTools,
-                    showsShellChat: showsShellChat
+                    showsShellChat: showsShellChat,
+                    hasAccount: hasAccount,
+                    customShellContainer: customShellContainer
                 )
+                .environment(\.cmsLoadingView, nil)
             default:
                 switch CmsAppLayout.whileNotLoaded(hostTabCount: hostTabs.count) {
                 case .statusOnly:
@@ -202,18 +303,40 @@ public struct CmsAppView: View {
                 }
             }
         }
+        .environment(\.cmsBlockPlaces, places)
+        .environment(\.cmsShellChrome, chrome)
         // A site that forces light or dark sets it for the whole app: the
         // status bar, the tab bar and the pages agree.
         .modifier(CmsSiteColorScheme(runtime: loader.runtime, ownsWindow: true))
         .onAppear {
+            places?.runtime = loader.runtime
+            overlay?.controller = controller
+            loader.follow(overlay)
+            loader.triedTheme = theme
+            loader.preferredFirstPage = initialPageSlug
             loader.runtime.hostActions = hostActions
+            loader.runtime.hostSlots = hostSlots
             // The site's account menu offers Sign out when the app handles it.
             if let signOut = hostActions["signOut"] { loader.runtime.onSignOut = signOut }
+            loader.updateHostUserRole(userRole, hasAccount: hasAccount)
             loader.runtime.updateEffectiveDark(colorScheme == .dark)
             loader.load(pageSlug: nil)
         }
         .onChange(of: colorScheme) { newScheme in
             loader.runtime.updateEffectiveDark(newScheme == .dark)
+        }
+        .onChange(of: theme) { _, theme in loader.triedTheme = theme }
+        .onChange(of: scenePhase) { _, phase in
+            // A signed-in session refreshes what it holds itself.
+            loader.sceneChanged(phase)
+            guard phase == .active, loader.runtime.client.launchSession == nil else { return }
+            loader.refreshDefinitionIfStale(pageSlug: nil, minInterval: 15)
+        }
+        .onChange(of: userRole) { _, newRole in
+            loader.updateHostUserRole(newRole, hasAccount: hasAccount)
+        }
+        .onChange(of: hasAccount) { _, signedIn in
+            loader.updateHostUserRole(userRole, hasAccount: signedIn)
         }
     }
 }
@@ -296,7 +419,7 @@ private struct CmsAppStatusTabsView: View {
                 get: { hostPaths[entry.id] ?? NavigationPath() },
                 set: { hostPaths[entry.id] = $0 }
             )) {
-                host.content()
+                host.content().environment(\.cmsLoadingView, nil)
             }
         } else {
             CmsPageLoadStatusView(state: state, retry: retry)
@@ -329,28 +452,46 @@ enum CmsFeatureTabIcon {
 }
 
 private struct CmsAppTabsView: View {
+    @Environment(\.cmsTabSource) private var tabSource
     let cmsId: String
     let loader: CmsPageLoader
     @ObservedObject var runtime: CmsRuntime
     @ObservedObject var controller: CmsAppController
+    @ObservedObject var chrome: CmsShellChrome
     let hostTabs: [CmsAppHostTab]
+    let hostScreens: [CmsHostScreen]
+    let hostModules: [any CmsHostModule]
+    let hostOverlays: [CmsHostOverlay]
+    let hostActions: [String: @MainActor () -> Void]
+    let hostActionHandler: (@MainActor (String, [String: CmsJSON]) -> Void)?
+    let hostSlots: [String: @MainActor ([String: CmsJSON]) -> AnyView]
+    let pageScreenOverrides: [String: @MainActor (CmsPageScreenContext) -> AnyView]
     let initialPageSlug: String?
     let showsDeveloperTools: Bool
     let showsShellChat: Bool
+    let hasAccount: Bool
+    let customShellContainer: (@MainActor (CmsCustomShellContext) -> AnyView)?
     /// Compact width: the bar is along the bottom, where the disc covers the
     /// reserved tab (`featureTitle`).
     @Environment(\.horizontalSizeClass) private var sizeClass
+    @Environment(\.cmsBlockPlaces) private var places
 
     @State private var nav: CmsAppNavigationState?
     @State private var didSetUp = false
     @State private var hostPaths: [String: NavigationPath] = [:]
     @State private var singlePath: [CmsAppRoute] = []
     @State private var scrollSignals: [String: Int] = [:]
-    /// Bumped when the feature button's reserved tab is selected (VoiceOver,
-    /// the sidebar, More, the keyboard): the overlay runs its action.
+    @State private var moduleCoordinator: CmsHostModuleCoordinator
+    @State private var customTabOrder: [String]
+    @State private var recentOverflowTabID: String?
+    @State private var barSlots: Int = 5
+    /// An action-only selection from VoiceOver, the sidebar, More or keyboard.
     @State private var featureSignal = 0
     /// Bumped by the reserved tab's VoiceOver action for the feature button's hold.
     @State private var featureHoldSignal = 0
+    /// Dynamic non-root CMS page opened via `CmsAppController` or CMS link when
+    /// running inside a `customShellContainer` whose per-tab stacks are host-managed.
+    @State private var dynamicSheetRoute: CmsAppRoute?
     /// A page to open once the person's pages have been read again after signing in.
     @State private var afterSignIn: String?
     /// The selected tab, kept across launches, one per site: the scene's own
@@ -358,27 +499,65 @@ private struct CmsAppTabsView: View {
     /// state iOS dropped, as after the app is killed, still opens there).
     @SceneStorage private var sceneTab: String
     private let memory: CmsAppTabMemory
+    private let orderStore: CmsAppTabOrderStore
+
+    /// A phone in a preview starts where a new one does, and leaves what the app itself remembers alone.
+    @Environment(\.ripulPhone) private var previewPhone
 
     private var storedTab: String {
-        get { sceneTab.isEmpty ? memory.stored : sceneTab }
+        get { previewPhone != nil ? "" : sceneTab.isEmpty ? memory.stored : sceneTab }
         nonmutating set {
+            guard previewPhone == nil else { return }
             sceneTab = newValue
             memory.stored = newValue
         }
     }
 
-    init(cmsId: String, loader: CmsPageLoader, runtime: CmsRuntime, controller: CmsAppController,
-         hostTabs: [CmsAppHostTab], initialPageSlug: String?, showsDeveloperTools: Bool, showsShellChat: Bool) {
+    init(
+        cmsId: String,
+        loader: CmsPageLoader,
+        runtime: CmsRuntime,
+        controller: CmsAppController,
+        chrome: CmsShellChrome,
+        hostTabs: [CmsAppHostTab],
+        hostScreens: [CmsHostScreen],
+        hostModules: [any CmsHostModule],
+        hostOverlays: [CmsHostOverlay],
+        hostActions: [String: @MainActor () -> Void],
+        hostActionHandler: (@MainActor (String, [String: CmsJSON]) -> Void)?,
+        hostSlots: [String: @MainActor ([String: CmsJSON]) -> AnyView],
+        pageScreenOverrides: [String: @MainActor (CmsPageScreenContext) -> AnyView],
+        initialPageSlug: String?,
+        showsDeveloperTools: Bool,
+        showsShellChat: Bool,
+        hasAccount: Bool,
+        customShellContainer: (@MainActor (CmsCustomShellContext) -> AnyView)?
+    ) {
         self.cmsId = cmsId
         self.loader = loader
         self.runtime = runtime
         self.controller = controller
+        self.chrome = chrome
         self.hostTabs = hostTabs
+        self.hostScreens = hostScreens
+        self.hostModules = hostModules
+        self.hostOverlays = hostOverlays
+        self.hostActions = hostActions
+        self.hostActionHandler = hostActionHandler
+        self.hostSlots = hostSlots
+        self.pageScreenOverrides = pageScreenOverrides
         self.initialPageSlug = initialPageSlug
         self.showsDeveloperTools = showsDeveloperTools
         self.showsShellChat = showsShellChat
-        memory = CmsAppTabMemory(cmsId: cmsId)
+        self.hasAccount = hasAccount
+        self.customShellContainer = customShellContainer
+        let memory = CmsAppTabMemory(cmsId: cmsId)
+        self.memory = memory
+        let orderStore = CmsAppTabOrderStore(cmsId: cmsId)
+        self.orderStore = orderStore
         _sceneTab = SceneStorage(wrappedValue: "", memory.key)
+        _moduleCoordinator = State(initialValue: CmsHostModuleCoordinator(modules: hostModules))
+        _customTabOrder = State(initialValue: orderStore.storedOrder)
     }
 
     // MARK: Site model
@@ -388,6 +567,21 @@ private struct CmsAppTabsView: View {
     }
 
     private var openableSlugs: Set<String> { Set(loader.availablePages.map(\.slug)) }
+
+    private var hostScreensByID: [String: CmsHostScreen] {
+        Dictionary(hostScreens.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
+    }
+
+    private var registeredHostRouteSet: Set<String> {
+        Set(hostScreens.map(\.id))
+    }
+
+    private var hostScreenDefaults: [String: (title: String, systemImage: String)] {
+        Dictionary(
+            hostScreens.map { ($0.id, (title: $0.defaultTitle, systemImage: $0.defaultSystemImage)) },
+            uniquingKeysWith: { first, _ in first }
+        )
+    }
 
     /// The shell's floating chat ("Ask us"): CmsAppView draws no shell, so it
     /// keeps the chat itself, on every tab.
@@ -401,7 +595,7 @@ private struct CmsAppTabsView: View {
     /// systems, it is the floating button.
     private var chatInAccessory: Bool {
         guard #available(iOS 26, *) else { return false }
-        return shellChat != nil && tabBar?.accessory == nil && !siteTabs.isEmpty
+        return shellChat != nil && tabBar?.accessory == nil && hasTabs
     }
 
     private func registerShellChat() {
@@ -414,12 +608,28 @@ private struct CmsAppTabsView: View {
         tabBar?.visibleToolbar(membership: runtime.membership, canDesign: runtime.canDesign) ?? []
     }
 
-    private var siteTabs: [CmsAppSiteTab] {
-        tabBar?.visibleTabs(openableSlugs: openableSlugs, membership: runtime.membership, canDesign: runtime.canDesign) ?? []
+    private var roots: CmsAppTabRoots {
+        CmsAppTabRoots(bar: tabBar, openableSlugs: openableSlugs,
+                       membership: runtime.membership, canDesign: runtime.canDesign)
+    }
+
+    /// There is a tab bar to draw: a tab this person gets, or a feature button with a page of its own.
+    private var hasTabs: Bool { !resolvedShellTabs.isEmpty || roots.featureSlug != nil }
+
+    private var resolvedShellTabs: [CmsAppResolvedTab] {
+        tabBar?.visibleShellTabs(
+            openableSlugs: openableSlugs,
+            registeredHostRoutes: registeredHostRouteSet,
+            hostDefaults: hostScreenDefaults,
+            membership: runtime.membership,
+            canDesign: runtime.canDesign,
+            hasAccount: hasAccount
+        ) ?? []
     }
 
     private enum TabKind {
         case site(CmsAppSiteTab)
+        case hostScreen(CmsHostScreen, CmsAppResolvedTab)
         case host(CmsAppHostTab)
         /// The feature button's reserved slot (CmsTabBarFeatureView.swift).
         case feature
@@ -427,6 +637,14 @@ private struct CmsAppTabsView: View {
 
     /// The feature button, when the site's bar has one for the iPhone.
     private var feature: CmsTabBarFeature? { tabBar?.featureButton }
+
+    private func hidesBar(_ tabID: String) -> Bool {
+        guard sizeClass == .compact, tabBar?.hideOnPush == true,
+              let top = nav?.paths[tabID]?.last else { return false }
+        return !top.keepsTabBar(page(top.pageSlug))
+    }
+
+    private var barHidden: Bool { nav.map { hidesBar($0.selected) } ?? false }
 
     /// Its label and icon for the reserved tab: what VoiceOver, a sidebar and More show.
     private var featureLook: CmsTabBarFeature.Resolved? {
@@ -455,42 +673,118 @@ private struct CmsAppTabsView: View {
         let title: String
         let systemImage: String
         let accessibilityIdentifier: String
+        let group: String?
     }
 
-    /// The host's tabs less those a site tab of the same id has taken over.
-    /// Less those shown only while the site is unavailable.
+    /// The host's legacy tabs less those a site tab or CMS-authored `hostRoute`
+    /// of the same id has taken over, and less unavailable-only tabs.
     private var shownHostTabs: [CmsAppHostTab] {
         let loaded = hostTabs.filter { !$0.onlyWhileSiteUnavailable }
-        let ids = CmsAppLayout.shownHostTabIDs(loaded.map(\.id), sitePageSlugs: siteTabs.map(\.pageSlug))
-        return loaded.filter { ids.contains($0.id) }
+        let claimedBySite = CmsAppLayout.shownHostTabIDs(loaded.map(\.id), sitePageSlugs: roots.pages.map(\.rootSlug))
+        let claimedByHostRoute = Set(resolvedShellTabs.compactMap(\.hostRoute))
+        return loaded.filter { claimedBySite.contains($0.id) && !claimedByHostRoute.contains($0.id) }
     }
 
     private var tabs: [AppTab] {
         func host(_ tab: CmsAppHostTab) -> AppTab {
-            AppTab(id: CmsAppTabID.host(tab.id), kind: .host(tab), title: tab.title,
-                   systemImage: tab.systemImage, accessibilityIdentifier: "tabbar.\(tab.id)")
+            AppTab(
+                id: CmsAppTabID.host(tab.id),
+                kind: .host(tab),
+                title: tab.title,
+                systemImage: tab.systemImage,
+                accessibilityIdentifier: "tabbar.\(tab.id)",
+                group: nil
+            )
         }
         let hostTabs = shownHostTabs
-        let site = siteTabs.map {
-            AppTab(id: $0.id, kind: .site($0), title: $0.title, systemImage: $0.systemImage,
-                   accessibilityIdentifier: $0.accessibilityIdentifier)
+        let screens = hostScreensByID, roots = roots
+        let cmsOrdered: [AppTab] = resolvedShellTabs.compactMap { resolved in
+            switch resolved.target {
+            case .page(let slug):
+                // The feature button's own page is its tab, not another beside it.
+                guard slug != roots.featureSlug else { return nil }
+                let siteTab = CmsAppSiteTab(item: resolved.item, pageSlug: slug)
+                return AppTab(
+                    id: resolved.id,
+                    kind: .site(siteTab),
+                    title: resolved.title,
+                    systemImage: resolved.systemImage,
+                    accessibilityIdentifier: resolved.accessibilityIdentifier,
+                    group: resolved.item.group
+                )
+            case .host(let route):
+                guard let screen = screens[route] else { return nil }
+                return AppTab(
+                    id: resolved.id,
+                    kind: .hostScreen(screen, resolved),
+                    title: resolved.title,
+                    systemImage: resolved.systemImage,
+                    accessibilityIdentifier: resolved.accessibilityIdentifier,
+                    group: resolved.item.group
+                )
+            }
         }
         var all = hostTabs.filter { $0.placement == .leading }.map(host)
-            + site
+            + cmsOrdered
             + hostTabs.filter { $0.placement == .trailing }.map(host)
-        // The feature button's slot counts every tab in the bar, the host's
-        // included, so WAC Next's centre sits between Records and Jobs.
-        if let feature, let look = featureLook, !site.isEmpty {
+        // Every tab counts towards the slot's position, the host's included.
+        if let feature, let look = featureLook, hasTabs {
             let index = CmsTabBarFeature.slotIndex(feature.slot, tabCount: all.count)
-            all.insert(AppTab(id: CmsAppTabID.feature, kind: .feature, title: featureTitle(look.label),
-                              systemImage: CmsButtonMenu.symbolName(look.icon) ?? "circle.circle.fill",
-                              accessibilityIdentifier: CmsTabBarFeatureSlotTracker.identifier), at: index)
+            all.insert(AppTab(
+                id: CmsAppTabID.feature,
+                kind: .feature,
+                title: featureTitle(look.label),
+                systemImage: CmsButtonMenu.symbolName(look.icon) ?? "circle.circle.fill",
+                accessibilityIdentifier: CmsTabBarFeatureSlotTracker.identifier,
+                group: nil
+            ), at: index)
         }
         return all
     }
 
+    private func layoutItems(from tabs: [AppTab]) -> [CmsAppTabLayout.Item] {
+        tabs.compactMap { tab in
+            let target: CmsAppTabTarget
+            switch tab.kind {
+            case .site(let site): target = .page(site.pageSlug)
+            case .hostScreen(let screen, _): target = .host(screen.id)
+            case .host(let legacy): target = .host(legacy.id)
+            case .feature: return nil
+            }
+            return CmsAppTabLayout.Item(
+                id: tab.id,
+                target: target,
+                title: tab.title,
+                systemImage: tab.systemImage,
+                badge: badge(tab),
+                group: tab.group,
+                isEnabled: true,
+                accessibilityIdentifier: tab.accessibilityIdentifier
+            )
+        }
+    }
+
+    private func tabLayout(from tabs: [AppTab]) -> CmsAppTabLayout {
+        CmsAppTabLayout(
+            items: layoutItems(from: tabs),
+            customOrder: customTabOrder,
+            barSlots: barSlots,
+            recentID: recentOverflowTabID
+        )
+    }
+
+    private var isCoveredByOverlay: Bool {
+        chrome.overlayCoversScreen || hostOverlays.contains(where: \.coversUnderlyingTab)
+    }
+
     private func page(_ slug: String) -> CmsPage? {
         loader.availablePages.first { $0.slug == slug }
+    }
+
+    private func shellSupportPage(_ slug: String?) -> CmsPage? {
+        guard let slug, !slug.isEmpty else { return nil }
+        return loader.availablePages.first { $0.slug == slug }
+            ?? loader.allPages.first { $0.slug == slug }
     }
 
     private var landingPage: CmsPage? {
@@ -503,31 +797,189 @@ private struct CmsAppTabsView: View {
 
     var body: some View {
         let tabs = self.tabs
+        let layout = tabLayout(from: tabs)
         Group {
-            if siteTabs.isEmpty {
+            if let customShellContainer, !resolvedShellTabs.isEmpty {
+                let byID = Dictionary(tabs.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
+                customShellContainer(CmsCustomShellContext(
+                    tabs: layout.allItems,
+                    layout: layout,
+                    selectedTabID: selection,
+                    controller: controller,
+                    chrome: chrome,
+                    runtime: runtime,
+                    renderTabContent: { tabID in
+                        if let tab = byID[tabID] {
+                            return AnyView(customShellTabContent(tab))
+                        }
+                        if tabID.hasPrefix("page:") {
+                            let slug = String(tabID.dropFirst(5))
+                            return AnyView(customShellPageView(slug: slug, params: [:], tabID: tabID))
+                        }
+                        if tabID.hasPrefix("host:") {
+                            let route = String(tabID.dropFirst(5))
+                            if let screen = hostScreensByID[route] {
+                                return AnyView(customShellHostView(screen: screen, tabID: tabID))
+                            }
+                        }
+                        return AnyView(EmptyView())
+                    },
+                    renderPage: { slug, params in
+                        AnyView(NavigationStack {
+                            pageView(slug, isRoot: false, scrollSignal: 0)
+                                .navigationDestination(for: CmsAppRoute.self) { route in
+                                    destination(route, isVisible: true)
+                                }
+                        })
+                    }
+                ))
+                .overlay { CmsDrawerOverlay(runtime: runtime) }
+                .ripulSheet(item: $dynamicSheetRoute) { route in
+                    NavigationStack {
+                        destination(route, isVisible: true)
+                            .toolbar {
+                                ToolbarItem(placement: .topBarTrailing) {
+                                    Button("Done") { dynamicSheetRoute = nil }
+                                }
+                            }
+                    }
+                    .environment(\.cmsShellChrome, chrome)
+                    .environmentObject(runtime)
+                }
+            } else if !hasTabs {
                 singleStack
             } else {
                 tabView(tabs)
             }
         }
-        .onAppear { setUp(tabs); installFormPages(); anchorShellSources(); registerShellChat() }
-        .onChange(of: loader.allPages.map(\.id)) { _, _ in registerShellChat() }
-        .onReceive(runtime.$queries) { _ in anchorShellSources() }
+        .modifier(CmsCalendarPanelHost())
+        .onGeometryChange(for: CGFloat.self) { proxy in
+            proxy.size.width
+        } action: { width in
+            let next = CmsAppTabLayout.barSlots(windowWidth: width)
+            if barSlots != next { barSlots = next }
+        }
+        .overlay {
+            if !hostOverlays.isEmpty {
+                let ctx = CmsHostOverlayContext(
+                    selectedTabID: nav?.selected ?? "",
+                    controller: controller,
+                    chrome: chrome,
+                    runtime: runtime
+                )
+                ZStack {
+                    ForEach(hostOverlays) { overlay in
+                        overlay.content(ctx)
+                            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: overlay.alignment)
+                    }
+                }
+            }
+        }
+        .onAppear {
+            syncHostBindings()
+            setUp()
+            installFormPages()
+            anchorShellSources()
+            registerShellChat()
+            syncChromeBadges()
+            syncActiveHostModules()
+        }
+        .onDisappear {
+            moduleCoordinator.deactivateAll()
+        }
+        .onChange(of: loader.allPages.map(\.id)) { _, _ in
+            registerShellChat()
+            syncActiveHostModules()
+        }
+        .onChange(of: nav?.selected) { _, newSelection in
+            if let newSelection, controller.selectedTabID != newSelection {
+                controller.selectedTabID = newSelection
+            }
+            syncActiveHostModules()
+        }
+        .onChange(of: nav?.paths) { _, _ in
+            syncActiveHostModules()
+        }
+        .onChange(of: places == nil ? nil : pageOnScreen, initial: true) { _, page in if let page { places?.shows(page) } }
+        .onChange(of: chrome.badges) { _, _ in
+            syncChromeBadges()
+        }
+        .onChange(of: chrome.isDrawerOpen) { _, open in
+            if open {
+                presentShellDrawer()
+            } else if runtime.openDrawer != nil {
+                runtime.closeDrawer()
+            }
+            syncActiveHostModules()
+        }
+        .onChange(of: chrome.isMoreSheetOpen) { _, open in
+            if open {
+                seedDefaultMoreDataIfNeeded(layout: layout)
+            }
+            syncActiveHostModules()
+        }
+        // A signed-in session's site can change under the same pages.
+        .onChange(of: runtime.client.launchSession == nil ? [] : loader.allPages) { _, _ in refreshTabs() }
+        .onReceive(runtime.queriesDidChange) { _ in anchorShellSources() }
         // A countdown, a summary or a page after a mutation (`action.after`).
         .modifier(CmsMutationAfterOverlay(runtime: runtime))
+        .modifier(CmsRecordFormPresenter(runtime: runtime, request: $runtime.switchedForm))
         .modifier(CmsRunningActivitySync(runtime: runtime))
+        .modifier(CmsWidgetSync(runtime: runtime))
+        .modifier(CmsLocationTrailSync(runtime: runtime))
+        .modifier(CmsOfflineBannerModifier(runtime: runtime, connectivity: runtime.connectivity, outbox: runtime.outbox))
         // Links inside pages (nav blocks, drill links) arrive here.
         .onReceive(runtime.$pendingNavigation) { navigation in
             guard let navigation else { return }
             runtime.pendingNavigation = nil
-            open(navigation.pageSlug)
+            open(navigation.pageSlug, params: navigation.params)
+        }
+        .onReceive(runtime.$pendingHostNavigation) { navigation in
+            guard let navigation else { return }
+            runtime.pendingHostNavigation = nil
+            openHostRoute(navigation.route, params: navigation.params)
+        }
+        .onChange(of: tabSource?.root) { _, _ in runtime.closeDrawer() }
+        .onChange(of: nav?.selected) { previous, current in
+            tabSource?.selectionChanged(from: previous, to: current, featureSlug: roots.featureSlug)
         }
         .onReceive(controller.$pending) { request in
-            guard let request, nav != nil || siteTabs.isEmpty else { return }
+            guard let request, nav != nil || !hasTabs else { return }
             controller.pending = nil
             handle(request)
         }
+        .onReceive(CmsAppController.waiting) { link in
+            guard link != nil, nav != nil || !hasTabs, let slug = CmsAppController.takeLink() else { return }
+            open(slug)
+        }
         .onChange(of: runtime.signInGeneration) { _ in followSignIn() }
+        .onChange(of: roots.featureSlug) { _ in refreshTabs() }
+        // The shell's CMS-driven overflow More sheet (`morePageSlug`).
+        .ripulSheet(isPresented: $chrome.isMoreSheetOpen) {
+            if let morePage = shellSupportPage(tabBar?.morePageSlug) {
+                NavigationStack {
+                    CmsPageBody(
+                        page: morePage,
+                        runtime: runtime,
+                        designController: loader.designController,
+                        edgeSwipeEnabled: false,
+                        hostsPageOverlays: false,
+                        showsDesignTools: showsDeveloperTools,
+                        onHostRefresh: { await moduleCoordinator.refreshActive(runtime: runtime) },
+                        hidesTopEdgeEffect: false
+                    )
+                    .navigationTitle(morePage.title)
+                    .navigationBarTitleDisplayMode(.inline)
+                    .toolbar {
+                        ToolbarItem(placement: .topBarTrailing) {
+                            Button("Done") { chrome.closeMore() }
+                        }
+                    }
+                }
+                .environment(\.cmsShellChrome, chrome)
+                .environmentObject(runtime)
+            }
+        }
         // The site's own sign-in, for a page that needs a signed-in member.
         .ripulSheet(item: $runtime.signInRequest, size: .form) { request in
             if let signIn = runtime.siteSignIn {
@@ -548,8 +1000,141 @@ private struct CmsAppTabsView: View {
         }
     }
 
+    /// The page at the top of the selected tab, for an editor (`CmsBlockPlaces`).
+    private var pageOnScreen: CmsPage? {
+        let slug: String?
+        if let nav {
+            slug = nav.paths[nav.selected]?.last { $0.isPageRoute }?.pageSlug ?? nav.rootSlugs[nav.selected]
+        } else {
+            slug = singlePath.last { $0.isPageRoute }?.pageSlug ?? landingPage?.slug
+        }
+        return slug.flatMap(page)
+    }
+
+    private func syncChromeBadges() {
+        if runtime.hostBadges != chrome.badges {
+            runtime.hostBadges = chrome.badges
+        }
+    }
+
+    private func syncHostBindings() {
+        moduleCoordinator.updateModules(hostModules)
+        runtime.hostActions = hostActions
+        runtime.hostSlots = hostSlots
+        if let signOut = hostActions["signOut"] { runtime.onSignOut = signOut }
+        let coordinator = moduleCoordinator
+        let fallbackHandler = hostActionHandler
+        runtime.onHostAction = { name, params in
+            if coordinator.handleAction(name, params: params, runtime: runtime, controller: controller, chrome: chrome) {
+                return
+            }
+            if handleBuiltInShellAction(name, params: params) {
+                return
+            }
+            fallbackHandler?(name, params)
+        }
+    }
+
+    private func handleBuiltInShellAction(_ name: String, params: [String: CmsJSON]) -> Bool {
+        switch name {
+        case "shell.openDrawer":
+            chrome.openDrawer()
+            return true
+        case "shell.closeDrawer":
+            chrome.closeDrawer()
+            return true
+        case "shell.openMore":
+            chrome.openMore()
+            return true
+        case "shell.closeMore":
+            chrome.closeMore()
+            return true
+        case "shell.selectTab":
+            let wasFromMore = chrome.isMoreSheetOpen
+            chrome.closeMore()
+            chrome.closeDrawer()
+            if let pageSlug = params["pageSlug"]?.stringValue ?? params["page_slug"]?.stringValue, !pageSlug.isEmpty {
+                if wasFromMore { recentOverflowTabID = CmsAppTabID.site(pageSlug) }
+                open(pageSlug)
+                return true
+            }
+            if let hostRoute = params["hostRoute"]?.stringValue ?? params["host_route"]?.stringValue, !hostRoute.isEmpty {
+                if wasFromMore { recentOverflowTabID = CmsAppTabID.host(hostRoute) }
+                openHostRoute(hostRoute)
+                return true
+            }
+            if let rawID = params["id"]?.stringValue ?? params["tab"]?.stringValue, !rawID.isEmpty {
+                if wasFromMore { recentOverflowTabID = rawID }
+                if rawID.hasPrefix("page:") {
+                    open(String(rawID.dropFirst(5)))
+                    return true
+                } else if rawID.hasPrefix("host:") {
+                    openHostRoute(String(rawID.dropFirst(5)))
+                    return true
+                } else if openableSlugs.contains(rawID) {
+                    open(rawID)
+                    return true
+                } else if registeredHostRouteSet.contains(rawID) {
+                    openHostRoute(rawID)
+                    return true
+                }
+            }
+            return false
+        case "shell.reorderTabs":
+            if let arr = params["order"]?.arrayValue {
+                let ids = arr.compactMap(\.stringValue).filter { !$0.isEmpty }
+                customTabOrder = ids
+                orderStore.storedOrder = ids
+                return true
+            }
+            return false
+        default:
+            return false
+        }
+    }
+
+    private func presentShellDrawer() {
+        guard let drawerPage = shellSupportPage(tabBar?.drawerPageSlug),
+              let blocks = drawerPage.blocks else { return }
+        runtime.openDrawer = CmsRuntime.DrawerRequest(
+            edge: .leading,
+            slot: blocks,
+            title: nil,
+            onDismiss: { [weak chrome] in chrome?.closeDrawer() }
+        )
+    }
+
+    private func seedDefaultMoreDataIfNeeded(layout: CmsAppTabLayout) {
+        guard runtime.queries["host:shell_more_rows"] == nil else { return }
+        runtime.setHostQuery("host:shell_more_rows", rows: layout.defaultMoreRows(selectedID: nav?.selected))
+    }
+
+    private func syncActiveHostModules() {
+        guard !hostModules.isEmpty else { return }
+        var needed = Set<String>()
+        if let selected = nav?.selected,
+           let topSlug = nav?.topSlug(of: selected),
+           let activePage = page(topSlug) {
+            needed.formUnion(CmsHostModuleCoordinator.collectHostQueries(in: activePage))
+        } else if nav == nil, let activePage = singlePath.last(where: \.isPageRoute).flatMap({ page($0.pageSlug) }) ?? landingPage {
+            needed.formUnion(CmsHostModuleCoordinator.collectHostQueries(in: activePage))
+        }
+        if let shell = loader.shellPage {
+            needed.formUnion(CmsHostModuleCoordinator.collectHostQueries(in: shell))
+        }
+        if chrome.isDrawerOpen || runtime.openDrawer != nil,
+           let drawerPage = shellSupportPage(tabBar?.drawerPageSlug) {
+            needed.formUnion(CmsHostModuleCoordinator.collectHostQueries(in: drawerPage))
+        }
+        if chrome.isMoreSheetOpen,
+           let morePage = shellSupportPage(tabBar?.morePageSlug) {
+            needed.formUnion(CmsHostModuleCoordinator.collectHostQueries(in: morePage))
+        }
+        moduleCoordinator.syncActiveModules(forHostQueries: needed, runtime: runtime, controller: controller, chrome: chrome)
+    }
+
     /// The site's own sign-in form (its first `authForm`), whose heading and
-    /// words the sheet uses: "Sign in to Sandsend Retreats".
+    /// words the sheet uses: "Sign in to AlderBay Retreats".
     private var signInFormProps: [String: CmsJSON] {
         for page in loader.allPages {
             if let form = page.blocks?.allBlocks().first(where: { $0.type == "authForm" }) { return form.props }
@@ -581,7 +1166,15 @@ private struct CmsAppTabsView: View {
         }
     }
 
-    private func setUp(_ tabs: [AppTab]) {
+    private var navHostTabsInput: [(id: String, hostRoute: String, stackManaged: Bool)] {
+        let screens = hostScreensByID
+        return resolvedShellTabs.compactMap { resolved in
+            guard case .host(let route) = resolved.target, let screen = screens[route] else { return nil }
+            return (id: resolved.id, hostRoute: route, stackManaged: !screen.managesOwnNavigationBar)
+        }
+    }
+
+    private func setUp() {
         // CmsAppView replaces the shell: no page is routed into an outlet.
         runtime.outletPage = nil
         guard !didSetUp else { return }
@@ -590,26 +1183,22 @@ private struct CmsAppTabsView: View {
         // first page is the landing page. Either way the initial page and an
         // early controller request are routed now (a site with no tab bar
         // used to drop them).
-        if !siteTabs.isEmpty {
-            nav = CmsAppNavigationState(
-                siteTabs: siteTabs.map { (id: $0.id, rootSlug: $0.pageSlug) },
-                // The feature's slot is never selected, so never remembered.
-                tabIDs: tabs.map(\.id).filter { $0 != CmsAppTabID.feature },
-                selected: storedTab.isEmpty ? nil : CmsAppLayout.rememberedTab(
-                    storedTab, shownHostTabIDs: shownHostTabs.map(\.id), sitePageSlugs: siteTabs.map(\.pageSlug))
-            )
-        }
+        refreshTabs()
         if let initialPageSlug, !initialPageSlug.isEmpty { open(initialPageSlug) }
         if let request = controller.pending {
             controller.pending = nil
             handle(request)
         }
-        if let nav { storedTab = nav.selected }
+        if let slug = CmsAppController.takeLink() { open(slug) }
+        if let nav {
+            storedTab = nav.selected
+            controller.selectedTabID = nav.selected
+        }
     }
 
     private func handle(_ request: CmsAppController.Request) {
         switch request {
-        case .page(let slug, let viewRef):
+        case .page(let slug, let viewRef, let params):
             if let viewRef {
                 // Same channel as a nav item's targetViewRef.
                 let parts = viewRef.split(separator: ":", maxSplits: 1).map(String.init)
@@ -617,37 +1206,102 @@ private struct CmsAppTabsView: View {
                     runtime.gridViewRequest = CmsRuntime.GridViewRequest(gridId: parts[0], viewId: parts[1])
                 }
             }
-            open(slug)
+            open(slug, params: params)
+        case .pushPage(let slug, let params):
+            pushPage(slug, params: params)
         case .hostTab(let id):
             // A host tab the site has taken over: its site tab.
-            let tab = CmsAppLayout.rememberedTab(CmsAppTabID.host(id), shownHostTabIDs: shownHostTabs.map(\.id),
-                                                 sitePageSlugs: siteTabs.map(\.pageSlug))
+            let tab = roots.remembered(CmsAppTabID.host(id), shownHostTabIDs: shownHostTabs.map(\.id))
             if nav?.tabIDs.contains(tab) == true {
                 nav?.selected = tab
                 storedTab = tab
+                controller.selectedTabID = tab
             }
+        case .hostRoute(let route, let params):
+            openHostRoute(route, params: params)
+        case .pushHostRoute(let route, let params):
+            pushHostRoute(route, params: params)
+        case .openDrawer:
+            chrome.openDrawer()
+        case .closeDrawer:
+            chrome.closeDrawer()
+        case .openMore:
+            chrome.openMore()
+        case .closeMore:
+            chrome.closeMore()
         }
     }
 
-    private func open(_ slug: String) {
+    private func open(_ slug: String, params: [String: String] = [:]) {
         if !openableSlugs.contains(slug), needsSignIn(slug) { return }
         let section = CmsAppSection.shell(for: slug, pages: loader.allPages, siteShellId: loader.shellPageId)?.slug
         guard var state = nav else {
             // No tab bar: the one stack. Its first page is the landing page.
             guard openableSlugs.contains(slug) else { return }
-            if slug == landingPage?.slug {
+            if slug == landingPage?.slug && params.isEmpty {
                 singlePath = []
-            } else if singlePath.last?.pageSlug != slug {
-                if let section, openableSlugs.contains(section), !singlePath.contains(where: { $0.pageSlug == section }) {
+            } else if singlePath.last?.pageSlug != slug || singlePath.last?.params != params {
+                if let section, openableSlugs.contains(section), !singlePath.contains(where: { $0.isPageRoute && $0.pageSlug == section }) {
                     singlePath.append(CmsAppRoute(pageSlug: section))
                 }
-                singlePath.append(CmsAppRoute(pageSlug: slug))
+                singlePath.append(CmsAppRoute(pageSlug: slug, params: params))
             }
             return
         }
-        state.open(pageSlug: slug, openableSlugs: openableSlugs, sectionShell: section)
+        if customShellContainer != nil,
+           let state = nav,
+           !state.rootSlugs.values.contains(slug),
+           openableSlugs.contains(slug) {
+            dynamicSheetRoute = CmsAppRoute(pageSlug: slug, params: params)
+            return
+        }
+        state.open(pageSlug: slug, params: params, openableSlugs: openableSlugs, sectionShell: section)
         nav = state
         storedTab = state.selected
+        controller.selectedTabID = state.selected
+    }
+
+    private func pushPage(_ slug: String, params: [String: String] = [:]) {
+        if !openableSlugs.contains(slug), needsSignIn(slug) { return }
+        if customShellContainer != nil, openableSlugs.contains(slug) {
+            dynamicSheetRoute = CmsAppRoute(pageSlug: slug, params: params)
+            return
+        }
+        guard var state = nav else {
+            guard openableSlugs.contains(slug) else { return }
+            singlePath.append(CmsAppRoute(pageSlug: slug, params: params))
+            return
+        }
+        state.push(pageSlug: slug, params: params, openableSlugs: openableSlugs)
+        nav = state
+        storedTab = state.selected
+        controller.selectedTabID = state.selected
+    }
+
+    private func openHostRoute(_ route: String, params: [String: String] = [:]) {
+        guard var state = nav else {
+            guard registeredHostRouteSet.contains(route) else { return }
+            if singlePath.last?.hostRoute != route || singlePath.last?.params != params {
+                singlePath.append(CmsAppRoute(hostRoute: route, params: params))
+            }
+            return
+        }
+        state.open(hostRoute: route, params: params, registeredHostRoutes: registeredHostRouteSet)
+        nav = state
+        storedTab = state.selected
+        controller.selectedTabID = state.selected
+    }
+
+    private func pushHostRoute(_ route: String, params: [String: String] = [:]) {
+        guard var state = nav else {
+            guard registeredHostRouteSet.contains(route) else { return }
+            singlePath.append(CmsAppRoute(hostRoute: route, params: params))
+            return
+        }
+        state.push(hostRoute: route, params: params, registeredHostRoutes: registeredHostRouteSet)
+        nav = state
+        storedTab = state.selected
+        controller.selectedTabID = state.selected
     }
 
     /// A page of the site this person cannot open yet, on a site with its own
@@ -664,19 +1318,28 @@ private struct CmsAppTabsView: View {
         return true
     }
 
-    /// Signed in or out: the tabs and stacks this person now has, then the
-    /// page they were headed for, if they may open it.
-    private func followSignIn() {
-        let tabs = self.tabs
-        if let state = nav {
-            nav = state.following(
-                siteTabs: siteTabs.map { (id: $0.id, rootSlug: $0.pageSlug) },
-                tabIDs: tabs.map(\.id).filter { $0 != CmsAppTabID.feature },
-                openableSlugs: openableSlugs
-            )
-        } else if let cut = singlePath.firstIndex(where: { $0.formID == nil && !openableSlugs.contains($0.pageSlug) }) {
-            singlePath = Array(singlePath.prefix(cut))
+    /// The tabs and stacks this person has now: when the site first loads, after signing in or out,
+    /// and when a refreshed site changes them.
+    private func refreshTabs() {
+        guard hasTabs else {
+            nav = nil
+            if let cut = singlePath.firstIndex(where: { $0.isPageRoute && !openableSlugs.contains($0.pageSlug) }) {
+                singlePath = Array(singlePath.prefix(cut))
+            }
+            return
         }
+        let roots = roots, ids = roots.selectableIDs(tabs.map(\.id))
+        if let state = nav {
+            nav = state.following(siteTabs: roots.pages, hostTabs: navHostTabsInput, tabIDs: ids, openableSlugs: openableSlugs)
+        } else {
+            let saved = roots.remembered(storedTab, shownHostTabIDs: shownHostTabs.map(\.id))
+            nav = CmsAppNavigationState(siteTabs: roots.pages, hostTabs: navHostTabsInput, tabIDs: ids, selected: saved)
+        }
+        if let nav, storedTab != nav.selected { storedTab = nav.selected }
+    }
+
+    private func followSignIn() {
+        refreshTabs()
         if let slug = afterSignIn {
             afterSignIn = nil
             if openableSlugs.contains(slug) { open(slug) }
@@ -692,27 +1355,41 @@ private struct CmsAppTabsView: View {
             get: { nav?.selected ?? "" },
             set: { newValue in
                 guard var state = nav else { return }
-                // The feature button's slot runs its action; the tab selected stays.
-                if newValue == CmsAppTabID.feature {
+                // Only an action-only slot intercepts selection.
+                if newValue == CmsAppTabID.feature, state.rootSlugs[newValue] == nil {
                     featureSignal += 1
                     return
                 }
+                // One that has gone can't be chosen; one that has just come can.
+                guard state.tabIDs.contains(newValue) || tabs.contains(where: { $0.id == newValue }) else { return }
                 if newValue == state.selected {
                     reselect(newValue)
                 } else {
                     state.selected = newValue
                     nav = state
                     storedTab = newValue
+                    controller.selectedTabID = newValue
                 }
             }
         )
+    }
+
+    /// Past the fourth tab of more than five, iOS lists them under More, and opens one from there
+    /// without writing the selection. Its page went on being told it was off screen, and drew nothing.
+    private func isUnderMore(_ tab: String) -> Bool {
+        let ids = tabs.map(\.id)
+        return ids.count > 5 && ids.firstIndex(of: tab).map { $0 >= 4 } == true
+    }
+
+    private func selectFeature() {
+        selection.wrappedValue = CmsAppTabID.feature
     }
 
     private func reselect(_ tab: String) {
         let depth = nav?.paths[tab]?.count ?? hostPaths[tab]?.count ?? 0
         switch CmsAppReselect.action(stackDepth: depth) {
         case .popToRoot:
-            if nav?.rootSlugs[tab] != nil {
+            if nav?.stackManagedTabIDs.contains(tab) == true {
                 nav?.paths[tab] = []
             } else {
                 hostPaths[tab] = NavigationPath()
@@ -738,6 +1415,16 @@ private struct CmsAppTabsView: View {
 
     // MARK: The bar
 
+    /// Keep the tab controls stationary while a report hands a drag from
+    /// its calendar to the table. A second moving edge obscures the last row.
+    private var minimizeTabs: Bool {
+        if let nav, nav.paths[nav.selected]?.isEmpty != false,
+           let slug = nav.rootSlugs[nav.selected],
+           let blocks = page(slug)?.blocks, let pinned = CmsLevers.pinnedBlock(blocks),
+           CmsPinnedReport(blocks: blocks, calendar: pinned) != nil { return false }
+        return tabBar?.minimizeOnScroll ?? true
+    }
+
     @ViewBuilder
     private func tabView(_ tabs: [AppTab]) -> some View {
         if #available(iOS 18, *) {
@@ -753,9 +1440,9 @@ private struct CmsAppTabsView: View {
             }
             .tabViewStyle(.sidebarAdaptable)
             .modifier(CmsTabBarSystemBehaviours(
-                accessory: tabBar?.accessory,
-                chat: chatInAccessory ? shellChat : nil,
-                minimizeOnScroll: tabBar?.minimizeOnScroll ?? true,
+                accessory: barHidden ? nil : tabBar?.accessory,
+                chat: !barHidden && chatInAccessory ? shellChat : nil,
+                minimizeOnScroll: minimizeTabs,
                 runtime: runtime
             ))
             .modifier(CmsTabBarTint(runtime: runtime))
@@ -782,13 +1469,16 @@ private struct CmsAppTabsView: View {
     /// The feature button's disc over its reserved tab, and its action's sheets.
     @ViewBuilder
     private var featureOverlay: some View {
+        // A push can hide the disc without ending ownership of the tab bar.
         if let feature {
             let all = tabs
-            CmsTabBarFeatureOverlay(feature: feature, hasAccessory: tabBar?.accessory != nil || chatInAccessory,
+            CmsTabBarFeatureOverlay(feature: feature, barHidden: barHidden,
+                                    hasAccessory: tabBar?.accessory != nil || chatInAccessory,
                                     selectSignal: featureSignal, holdSignal: featureHoldSignal,
                                     selection: nav?.selected ?? "", runtime: runtime,
                                     slotIndex: all.firstIndex { $0.id == CmsAppTabID.feature } ?? 0,
-                                    buttonCount: all.count)
+                                    buttonCount: all.count,
+                                    selectRoot: roots.featureSlug == nil ? nil : selectFeature)
         }
     }
 
@@ -826,22 +1516,123 @@ private struct CmsAppTabsView: View {
     private func badge(_ tab: AppTab) -> String? {
         switch tab.kind {
         case .site(let site): return site.item.badgeText(runtime: runtime)
+        case .hostScreen(_, let resolved): return resolved.item.badgeText(runtime: runtime)
         case .host(let host): return host.badge
         case .feature: return nil
         }
     }
 
     @ViewBuilder
+    private func customShellTabContent(_ tab: AppTab) -> some View {
+        switch tab.kind {
+        case .site(let site):
+            customShellPageView(slug: site.pageSlug, params: [:], tabID: tab.id)
+        case .hostScreen(let screen, _):
+            customShellHostView(screen: screen, tabID: tab.id)
+        case .host(let host):
+            host.content()
+        case .feature:
+            Color.clear.accessibilityHidden(true)
+        }
+    }
+
+    @ViewBuilder
+    private func customShellPageView(slug: String, params: [String: String], tabID: String) -> some View {
+        let isSelected = nav?.selected == tabID
+        let isVisible = isSelected && !isCoveredByOverlay
+        if let override = pageScreenOverrides[slug] {
+            override(CmsPageScreenContext(
+                slug: slug,
+                page: page(slug),
+                params: params,
+                isVisible: isVisible,
+                controller: controller,
+                chrome: chrome,
+                runtime: runtime
+            ))
+        } else {
+            pageStack(slug, tabID: tabID, isVisible: isVisible)
+        }
+    }
+
+    @ViewBuilder
+    private func customShellHostView(screen: CmsHostScreen, tabID: String) -> some View {
+        let isSelected = nav?.selected == tabID
+        let isVisible = isSelected && !isCoveredByOverlay
+        let ctx = CmsHostScreenContext(
+            route: screen.id,
+            params: [:],
+            isVisible: isVisible,
+            isPushed: false,
+            controller: controller,
+            chrome: chrome,
+            runtime: runtime
+        )
+        if screen.managesOwnNavigationBar {
+            screen.content(ctx)
+        } else {
+            NavigationStack(path: pathBinding(tabID)) {
+                screen.content(ctx)
+                    .navigationDestination(for: CmsAppRoute.self) { route in
+                        destination(route, isVisible: isVisible)
+                    }
+            }
+        }
+    }
+
+    @ViewBuilder
     private func tabContent(_ tab: AppTab) -> some View {
         let isSelected = nav?.selected == tab.id
+        let isVisible = isSelected && !isCoveredByOverlay
         Group {
             switch tab.kind {
             case .site(let site):
-                NavigationStack(path: pathBinding(tab.id)) {
-                    pageView(site.pageSlug, isRoot: true, scrollSignal: scrollSignals[tab.id] ?? 0)
-                        .navigationDestination(for: CmsAppRoute.self) { route in
-                            destination(route)
+                if let override = pageScreenOverrides[site.pageSlug] {
+                    override(CmsPageScreenContext(
+                        slug: site.pageSlug,
+                        page: page(site.pageSlug),
+                        params: [:],
+                        isVisible: isVisible,
+                        controller: controller,
+                        chrome: chrome,
+                        runtime: runtime
+                    ))
+                } else {
+                    pageStack(site.pageSlug, tabID: tab.id, isVisible: isVisible)
+                }
+            case .hostScreen(let screen, _):
+                let ctx = CmsHostScreenContext(
+                    route: screen.id,
+                    params: [:],
+                    isVisible: isVisible,
+                    isPushed: false,
+                    controller: controller,
+                    chrome: chrome,
+                    runtime: runtime
+                )
+                let rootView = Group {
+                    if screen.managesOwnNavigationBar {
+                        screen.content(ctx)
+                    } else {
+                        NavigationStack(path: pathBinding(tab.id)) {
+                            screen.content(ctx)
+                                .navigationDestination(for: CmsAppRoute.self) { route in
+                                    destination(route, isVisible: isVisible)
+                                }
                         }
+                    }
+                }
+                if screen.keepAlive {
+                    CmsFrozenTabSizeLayout(isActive: isVisible) {
+                        CmsHiddenTabHold(isShown: isVisible) {
+                            rootView
+                        }
+                        .equatable()
+                    }
+                    .cmsSiteTheme(runtime.themeConfig)
+                } else {
+                    rootView
+                        .cmsSiteTheme(runtime.themeConfig)
                 }
             case .host(let host):
                 NavigationStack(path: hostPathBinding(tab.id)) {
@@ -850,11 +1641,18 @@ private struct CmsAppTabsView: View {
                 // The host's own screens can draw in the site's list style.
                 .cmsSiteTheme(runtime.themeConfig)
             case .feature:
-                // Never shown: selecting the slot runs the action instead.
-                Color.clear.accessibilityHidden(true)
+                if let slug = roots.featureSlug {
+                    pageStack(slug, tabID: tab.id, isVisible: isVisible)
+                } else {
+                    Color.clear.accessibilityHidden(true)
+                }
             }
         }
-        .modifier(CmsAccessoryStrip(accessory: tabBar?.accessory, runtime: runtime))
+        .environment(\.screenIsShown, isVisible)
+        .environment(\.cmsShellChrome, chrome)
+        .onAppear { if nav?.selected != tab.id, isUnderMore(tab.id) { selection.wrappedValue = tab.id } }
+        .modifier(CmsTabPageTint(runtime: runtime))
+        .modifier(CmsAccessoryStrip(accessory: hidesBar(tab.id) ? nil : tabBar?.accessory, runtime: runtime))
         // The page-level overlays the shared runtime drives: drawn in the
         // selected tab only, so a drawer opens once, over that tab's pages.
         .overlay(alignment: .bottomTrailing) {
@@ -862,11 +1660,43 @@ private struct CmsAppTabsView: View {
         }
     }
 
-    /// A pushed route: a record form opened as a page, else a site page.
+    /// A tab's first page, or what the host puts in its place (`cmsTabSource`), and the pages opened from it.
+    private func pageStack(_ slug: String, tabID: String, isVisible: Bool) -> some View {
+        NavigationStack(path: pathBinding(tabID)) {
+            Group {
+                if let tabSource, tabSource.root == slug {
+                    tabSource.content
+                } else {
+                    pageView(slug, isRoot: true, scrollSignal: scrollSignals[tabID] ?? 0)
+                }
+            }
+            .navigationDestination(for: CmsAppRoute.self) { route in
+                destination(route, isVisible: isVisible)
+                    .toolbar(hidesBar(tabID) ? .hidden : .automatic, for: .tabBar)
+            }
+        }
+    }
+
+    /// A pushed route: a record form opened as a page, a registered native host
+    /// screen, a section shell list, or a CMS site page.
     @ViewBuilder
-    private func destination(_ route: CmsAppRoute) -> some View {
+    private func destination(_ route: CmsAppRoute, isVisible: Bool) -> some View {
         if let id = route.formID {
             if let make = runtime.formPages[id] { make() } else { EmptyView() }
+        } else if let hostRoute = route.hostRoute, let screen = hostScreensByID[hostRoute] {
+            let ctx = CmsHostScreenContext(
+                route: hostRoute,
+                params: route.params,
+                isVisible: isVisible,
+                isPushed: true,
+                controller: controller,
+                chrome: chrome,
+                runtime: runtime
+            )
+            screen.content(ctx)
+                .environment(\.screenIsShown, isVisible)
+                .environment(\.cmsShellChrome, chrome)
+                .cmsSiteTheme(runtime.themeConfig)
         } else if let shell = page(route.pageSlug), CmsAppSection.isSectionShell(shell, siteShellId: loader.shellPageId) {
             CmsAppSectionListView(
                 shell: shell,
@@ -883,36 +1713,72 @@ private struct CmsAppTabsView: View {
     /// Record forms opened as pages (CmsMasthead.swift) push onto the
     /// selected tab's own stack, so the system's back and swipe return.
     private func installFormPages() {
+        runtime.sitePage = { slug in AnyView(pageView(slug, isRoot: false, scrollSignal: 0)) }
         runtime.pushFormPage = { id, make in
             let route = CmsAppRoute(pageSlug: "", formID: id)
             if var state = nav {
                 // A host tab's stack is the host's own: the form opens as a sheet there.
-                guard state.rootSlugs[state.selected] != nil else { return false }
+                guard state.stackManagedTabIDs.contains(state.selected) else { return false }
                 runtime.formPages[id] = make
                 state.paths[state.selected, default: []].append(route)
                 nav = state
-                return true
+            } else {
+                runtime.formPages[id] = make
+                singlePath.append(route)
             }
-            runtime.formPages[id] = make
-            singlePath.append(route)
+            // The stack now owns the page. A sheet fallback still needs its drawer.
+            runtime.closeDrawer()
             return true
         }
-        runtime.closeFormPage = { id in
+        runtime.returnToPushedPage = { slug in
+            if var state = nav {
+                guard let path = state.paths[state.selected],
+                      let kept = CmsAppRoute.returning(to: slug, in: path) else { return false }
+                state.paths[state.selected] = kept
+                nav = state
+            } else {
+                guard let kept = CmsAppRoute.returning(to: slug, in: singlePath) else { return false }
+                singlePath = kept
+            }
+            return true
+        }
+        runtime.closeFormPage = { id, parent in
             if var state = nav {
                 for (tab, path) in state.paths {
-                    if let i = path.firstIndex(where: { $0.formID == id }) { state.paths[tab] = Array(path.prefix(i)) }
+                    if let remaining = CmsAppRoute.closingForm(id, in: path, dismissingParent: parent) {
+                        state.paths[tab] = remaining
+                    }
                 }
                 nav = state
-            } else if let i = singlePath.firstIndex(where: { $0.formID == id }) {
-                singlePath = Array(singlePath.prefix(i))
+            } else if let remaining = CmsAppRoute.closingForm(id, in: singlePath, dismissingParent: parent) {
+                singlePath = remaining
             }
             runtime.formPages[id] = nil
+        }
+    }
+
+    private func pageHasInlineOfflineHost(_ page: CmsPage) -> Bool {
+        if let mh = page.masthead?.objectValue {
+            let style = CmsMasthead.style(runtime.themeConfig, named: mh.string("style"))
+                .placingTitle(mh.string("titlePlacement"))
+            if !style.titleInBar { return true }
+        }
+        return (page.blocks?.allBlocks() ?? []).contains { block in
+            if block.type == "masthead" {
+                let style = CmsMasthead.style(runtime.themeConfig, named: block.props.string("style"))
+                    .placingTitle(block.id == CmsMasthead.pageBlockId ? block.props.string("titlePlacement") : nil)
+                return !style.titleInBar
+            }
+            guard block.type == "cards", block.frame?.bleed == true,
+                  let items = block.props["items"]?.arrayValue else { return false }
+            return items.contains { $0.objectValue?["card"]?.objectValue?["accessory"]?.objectValue != nil }
         }
     }
 
     @ViewBuilder
     private func pageView(_ slug: String, isRoot: Bool, scrollSignal: Int) -> some View {
         if let page = page(slug) {
+            let hasInlineOfflineHost = pageHasInlineOfflineHost(page)
             CmsPageBody(
                 page: page,
                 runtime: runtime,
@@ -921,12 +1787,21 @@ private struct CmsAppTabsView: View {
                 // a side region opens it by the edge swipe (the strip only
                 // shows where there is a region); a pushed page keeps the edge.
                 edgeSwipeEnabled: isRoot,
+                pushedPage: !isRoot,
                 hostsPageOverlays: false,
                 showsDesignTools: showsDeveloperTools,
-                scrollToTopSignal: scrollSignal
+                scrollToTopSignal: scrollSignal,
+                onHostRefresh: hostModules.isEmpty ? nil : { await moduleCoordinator.refreshActive(runtime: runtime) }
             )
             .navigationBarTitleDisplayMode(isRoot ? .large : .inline)
             .toolbar {
+                if !hasInlineOfflineHost {
+                    CmsOfflineToolbarContent(
+                        runtime: runtime,
+                        connectivity: runtime.connectivity,
+                        outbox: runtime.outbox
+                    )
+                }
                 // The tab bar's toolbar blocks (a bell, the account avatar) on each
                 // tab's first page, where a website keeps them in its top bar.
                 if isRoot, !toolbarBlocks.isEmpty {
@@ -950,7 +1825,8 @@ private struct CmsAppTabsView: View {
     // MARK: No tab bar
 
     private var singleStack: some View {
-        NavigationStack(path: $singlePath) {
+        let isVisible = !isCoveredByOverlay
+        return NavigationStack(path: $singlePath) {
             Group {
                 if let landing = landingPage {
                     pageView(landing.slug, isRoot: true, scrollSignal: 0)
@@ -959,29 +1835,17 @@ private struct CmsAppTabsView: View {
                 }
             }
             .navigationDestination(for: CmsAppRoute.self) { route in
-                destination(route)
+                destination(route, isVisible: isVisible)
             }
         }
+        .environment(\.screenIsShown, isVisible)
+        .environment(\.cmsShellChrome, chrome)
         .overlay(alignment: .bottomTrailing) { CmsFloatingChatHost(runtime: runtime) }
         .overlay { CmsDrawerOverlay(runtime: runtime) }
     }
 }
 
 // MARK: - System behaviours
-
-/// The site's tint, when its theme names a primary colour. Nothing else about
-/// the bar is set: no appearance, no background, no shadow.
-private struct CmsTabBarTint: ViewModifier {
-    @ObservedObject var runtime: CmsRuntime
-
-    func body(content: Content) -> some View {
-        if runtime.themeConfig?.palette?.primary != nil {
-            content.tint(runtime.theme.primary)
-        } else {
-            content
-        }
-    }
-}
 
 /// iOS 26's bottom accessory and the bar shrinking on scroll.
 @available(iOS 18, *)
@@ -1034,6 +1898,27 @@ private struct CmsAccessoryStrip: ViewModifier {
             }
         } else {
             content
+        }
+    }
+}
+
+/// Trailing navigation bar offline/sync indicator that only emits a `ToolbarItem`
+/// when offline or syncing, avoiding an empty Liquid Glass toolbar capsule online.
+private struct CmsOfflineToolbarContent: ToolbarContent {
+    @ObservedObject var runtime: CmsRuntime
+    @ObservedObject var connectivity: CmsConnectivityMonitor
+    @ObservedObject var outbox: CmsOfflineOutbox
+
+    var body: some ToolbarContent {
+        if !connectivity.isOnline || outbox.pendingCount > 0 || outbox.failedCount > 0 {
+            ToolbarItem(placement: .topBarTrailing) {
+                CmsOfflineStatusButton(
+                    runtime: runtime,
+                    connectivity: connectivity,
+                    outbox: outbox,
+                    size: 30
+                )
+            }
         }
     }
 }

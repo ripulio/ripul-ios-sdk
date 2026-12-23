@@ -62,38 +62,148 @@ private final class HeldPanelStackHeight {
 
 // MARK: - Filter Button
 
+/// Shared measured geometry for the 2x2 Sessions header controls (tag tab bar,
+/// Select button, Search field, Filter button). Kept in a leaf `@Observable`
+/// box so updating header dimensions never re-evaluates the session rows.
+@available(iOS 26.0, macOS 26.0, *)
+@MainActor
+@Observable
+private final class SessionsHeaderMetrics {
+    var tabBarHeight: CGFloat = 0
+    var selectWidth: CGFloat = 0
+    private(set) var prefersCompactSelect: Bool = false
+    @ObservationIgnored private var compactLayout = SessionsTrailingCompactLayout()
+
+    func setTabBarHeight(_ value: CGFloat) {
+        guard value > 0, abs(tabBarHeight - value) >= 0.25 else { return }
+        tabBarHeight = value
+    }
+
+    func setSelectWidth(_ value: CGFloat) {
+        guard value > 0 else { return }
+        if abs(selectWidth - value) >= 0.25 {
+            selectWidth = value
+        }
+        if compactLayout.updateTrailingWidth(value, canCompact: true) {
+            prefersCompactSelect = compactLayout.isCompact
+        }
+    }
+
+    func updateTabWidths(viewportWidth: CGFloat, naturalWidth: CGFloat) {
+        if compactLayout.updateTabs(viewportWidth: viewportWidth, naturalWidth: naturalWidth) {
+            prefersCompactSelect = compactLayout.isCompact
+        }
+    }
+
+    func resetTabWidths() {
+        if compactLayout.resetTabs() {
+            prefersCompactSelect = compactLayout.isCompact
+        }
+    }
+}
+
 /// The Sessions filter button's chrome. Beside the search field it takes the
-/// field's rounded rectangle, height and material, so the two read as one row;
-/// in the header it is Select's glass capsule, and stretches to Select's height
-/// (the header holds the two at one height). Tinted while a filter is on.
+/// field's rounded rectangle, height and material, and matches Select's width
+/// so the 2x2 header controls align cleanly; in the header it is Select's glass
+/// capsule, matching the header control height. Tinted while a filter is on.
 private struct SessionsFilterChrome: ViewModifier {
     let besideSearch: Bool
     let active: Bool
+    var minWidth: CGFloat? = nil
+    var minHeight: CGFloat? = nil
 
     func body(content: Content) -> some View {
         if besideSearch {
+            let horizontalPadding: CGFloat = (!active && (minWidth ?? .infinity) < 42) ? 4 : 10
             content
                 .frame(minWidth: 22, minHeight: 22)
-                .padding(.horizontal, 10)
-                .padding(.vertical, 6)
+                .padding(.horizontal, horizontalPadding)
+                .padding(.vertical, minHeight != nil ? 4 : 6)
+                .frame(minWidth: minWidth, minHeight: minHeight)
                 .background(.ripul(.accent).opacity(active ? 0.15 : 0), in: .rect(cornerRadius: 10)) // theme-mapping: the filter's accent tint, as the theme's accent
                 .background(.ultraThinMaterial, in: .rect(cornerRadius: 10))
                 .contentShape(.rect(cornerRadius: 10))
         } else if active {
             content
-                .padding(.horizontal, 8)
-                .padding(.vertical, 4)
-                .frame(maxHeight: .infinity)
+                .padding(.horizontal, minHeight != nil ? 12 : 8)
+                .padding(.vertical, minHeight != nil ? 0 : 4)
+                .frame(height: minHeight)
+                .frame(maxHeight: minHeight == nil ? .infinity : nil)
                 .background(.ripul(.accent).opacity(0.15), in: Capsule()) // theme-mapping: the filter's accent tint, as the theme's accent
                 .contentShape(Capsule())
         } else {
             content
-                .padding(.horizontal, 8)
-                .padding(.vertical, 4)
-                .frame(maxHeight: .infinity)
+                .padding(.horizontal, minHeight != nil ? 12 : 8)
+                .padding(.vertical, minHeight != nil ? 0 : 4)
+                .frame(height: minHeight)
+                .frame(maxHeight: minHeight == nil ? .infinity : nil)
                 .modifier(GlassCapsuleBackground())
                 .contentShape(Capsule())
         }
+    }
+}
+
+/// Leaf header wrapper for Select (and optional inline Filter when no search
+/// field is shown), reading `metrics.tabBarHeight` and publishing Select's
+/// measured width without invalidating `GlassSessionsList`'s row tree.
+@available(iOS 26.0, macOS 26.0, *)
+private struct SessionsHeaderTrailingControls<FilterMenu: View>: View {
+    let metrics: SessionsHeaderMetrics
+    let hasTagTabs: Bool
+    let showsInlineFilter: Bool
+    let showsSelect: Bool
+    let isSelecting: Bool
+    let isSelectDisabled: Bool
+    let onToggleSelect: () -> Void
+    @ViewBuilder let inlineFilterMenu: (_ matchedHeight: CGFloat?) -> FilterMenu
+
+    var body: some View {
+        let matchedHeight: CGFloat? = (hasTagTabs && metrics.tabBarHeight > 0) ? metrics.tabBarHeight : nil
+        HStack(spacing: 8) {
+            if showsInlineFilter {
+                inlineFilterMenu(matchedHeight)
+            }
+            if showsSelect {
+                GlassSelectButton(
+                    isSelecting: isSelecting,
+                    height: matchedHeight,
+                    iconOnly: hasTagTabs && metrics.prefersCompactSelect,
+                    action: onToggleSelect
+                )
+                    .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { width in
+                        metrics.setSelectWidth(width)
+                    }
+                    .uiKitIdentifier("GlassSessionsList.sessions.selectButton")
+                    .opacity(isSelectDisabled ? 0 : 1)
+                    .disabled(isSelectDisabled)
+            }
+        }
+        .fixedSize()
+    }
+}
+
+/// Leaf Search + Filter row aligned horizontally and vertically with the tag
+/// tab bar and Select button above it.
+@available(iOS 26.0, macOS 26.0, *)
+private struct SessionsSearchFilterRow<FilterMenu: View>: View {
+    let metrics: SessionsHeaderMetrics
+    let hasTagTabs: Bool
+    let alignsFilterWithSelect: Bool
+    let showsFilterMenu: Bool
+    @Binding var searchText: String
+    @ViewBuilder let filterMenu: (_ matchedWidth: CGFloat?, _ matchedHeight: CGFloat?) -> FilterMenu
+
+    var body: some View {
+        let matchedHeight: CGFloat? = (hasTagTabs && metrics.tabBarHeight > 0) ? metrics.tabBarHeight : nil
+        let matchedWidth: CGFloat? = (alignsFilterWithSelect && metrics.selectWidth > 0) ? metrics.selectWidth : nil
+        HStack(spacing: 8) {
+            GlassSearchField("Search agents", text: $searchText, minHeight: matchedHeight)
+                .uiKitIdentifier("GlassSessionsList.sessions.searchField")
+            if showsFilterMenu {
+                filterMenu(matchedWidth, matchedHeight)
+            }
+        }
+        .padding(.horizontal, 16)
     }
 }
 
@@ -174,9 +284,11 @@ public struct RemoteSearchState: Equatable {
     public let archivedIds: Set<String>
     public let isSearching: Bool
     public let includesArchived: Bool
+    public let includesMessages: Bool
     public let allKnownTags: [String]
     public let isLoadingFilterMatches: Bool
     public let onToggleArchived: (Bool) -> Void
+    public let onToggleMessages: (Bool) -> Void
     public let onOpenArchived: (UnifiedSession) -> Void
     public let onFilterChanged: (_ tag: String?, _ project: String?) -> Void
 
@@ -185,6 +297,7 @@ public struct RemoteSearchState: Equatable {
             && lhs.query == rhs.query
             && lhs.isSearching == rhs.isSearching
             && lhs.includesArchived == rhs.includesArchived
+            && lhs.includesMessages == rhs.includesMessages
             && lhs.isLoadingFilterMatches == rhs.isLoadingFilterMatches
             && lhs.allKnownTags == rhs.allKnownTags
             && lhs.archivedIds == rhs.archivedIds
@@ -200,9 +313,11 @@ public struct RemoteSearchState: Equatable {
         archivedIds: Set<String>,
         isSearching: Bool,
         includesArchived: Bool,
+        includesMessages: Bool = false,
         allKnownTags: [String],
         isLoadingFilterMatches: Bool,
         onToggleArchived: @escaping (Bool) -> Void,
+        onToggleMessages: @escaping (Bool) -> Void = { _ in },
         onOpenArchived: @escaping (UnifiedSession) -> Void,
         onFilterChanged: @escaping (_ tag: String?, _ project: String?) -> Void
     ) {
@@ -213,9 +328,11 @@ public struct RemoteSearchState: Equatable {
         self.archivedIds = archivedIds
         self.isSearching = isSearching
         self.includesArchived = includesArchived
+        self.includesMessages = includesMessages
         self.allKnownTags = allKnownTags
         self.isLoadingFilterMatches = isLoadingFilterMatches
         self.onToggleArchived = onToggleArchived
+        self.onToggleMessages = onToggleMessages
         self.onOpenArchived = onOpenArchived
         self.onFilterChanged = onFilterChanged
     }
@@ -315,6 +432,8 @@ public struct GlassSessionsList: View {
     /// Optional universal-link opener (was DeepLinkHandler.shared).
     var onOpenUniversalLink: ((URL) -> Void)? = nil
     var onListedSessionsChanged: (([RipulListedSession]) -> Void)? = nil
+    /// Reports the active tag filter tab (`nil` for "All") for `.full` lists.
+    var onActiveTagFilterChanged: ((String?) -> Void)? = nil
     /// The ticked rows, in `RipulSessionsPresentation.picking`.
     var onPickedSessionsChanged: (([UnifiedSession]) -> Void)? = nil
     var olderChats: OlderChatsRow? = nil
@@ -324,13 +443,12 @@ public struct GlassSessionsList: View {
     /// A host's own item for a row's menu (`RipulSessionsViewActions.rowMenuAction`).
     var rowMenuAction: ((UnifiedSession) -> RipulRowMenuAction?)?
     var visibility: SessionListVisibility? = nil
-    /// Panel header title ("Sessions" by default; "Agents" when the Agents
+    /// Panel header title (empty by default; "Agents" when the Agents
     /// top bar yields its buttons to the closed Duo's portrait side rail).
-    var sessionsPanelTitle: String = "Sessions"
+    var sessionsPanelTitle: String = ""
     /// Follow display top corners when no top bar sits above the panel.
     var followsContainerTopCorners: Bool = false
 
-    @State private var needsAnswerOnly = false
     /// The tabs' host chat ids, for `attentionKeys`: rebuilt when the tabs change.
     @State private var hostIndex = SessionHostIndex()
     @Binding var searchText: String
@@ -368,6 +486,7 @@ public struct GlassSessionsList: View {
     /// order is next taken (the rows appearing, the app coming back, Refresh).
     @State private var heldRecentChatIds: Set<String>?
     @State private var sessionOrderRelease: Task<Void, Never>?
+    @Environment(\.ripulScreenHelp) private var screenHelp
     @Environment(\.scenePhase) private var sessionListScenePhase
     private var listIsSeen: Bool { visibility?.isSeen ?? true }
     @State private var rowActions = SessionRowActionBox()
@@ -383,6 +502,7 @@ public struct GlassSessionsList: View {
     @State private var actionBarNavigationClearance = MeasuredClearance()
     #endif
     @State private var actionBarHeight: CGFloat = 0
+    @State private var headerMetrics = SessionsHeaderMetrics()
     // NOTE: the optimistic active-row override now lives inside GlassRichList,
     // which owns the tap that sets it and the `activeToken` change that clears
     // it. Keeping a copy here would have meant two sources for one highlight.
@@ -473,6 +593,7 @@ public struct GlassSessionsList: View {
         inviteManager: RipulInviteManager? = nil,
         emptyStateOverride: (() -> AnyView)? = nil,
         onListedSessionsChanged: (([RipulListedSession]) -> Void)? = nil,
+        onActiveTagFilterChanged: ((String?) -> Void)? = nil,
         onPickedSessionsChanged: (([UnifiedSession]) -> Void)? = nil,
         onOpenUniversalLink: ((URL) -> Void)? = nil,
         olderChats: OlderChatsRow? = nil,
@@ -480,7 +601,7 @@ public struct GlassSessionsList: View {
         presentation: RipulSessionsPresentation = .full,
         rowMenuAction: ((UnifiedSession) -> RipulRowMenuAction?)? = nil,
         visibility: SessionListVisibility? = nil,
-        sessionsPanelTitle: String = "Sessions",
+        sessionsPanelTitle: String = "",
         followsContainerTopCorners: Bool = false,
         searchText: Binding<String>,
         renamingSession: Binding<ChatSession?>,
@@ -541,6 +662,7 @@ public struct GlassSessionsList: View {
         self._renamingSession = renamingSession
         self._renameText = renameText
         self.onListedSessionsChanged = onListedSessionsChanged
+        self.onActiveTagFilterChanged = onActiveTagFilterChanged
         self.onPickedSessionsChanged = onPickedSessionsChanged
         self.olderChats = olderChats
         self.remoteSearch = remoteSearch
@@ -612,6 +734,7 @@ public struct GlassSessionsList: View {
     /// The height of the window the list is in, where the platform can say.
     private static func windowHeight() -> CGFloat? {
         #if canImport(UIKit)
+        guard Thread.isMainThread else { return nil }
         return MainActor.assumeIsolated { RipulChrome.appWindow()?.bounds.height }
         #else
         return nil
@@ -746,7 +869,8 @@ public struct GlassSessionsList: View {
 
     private func sessionsPanel(sessions: [UnifiedSession], families: SessionFamilies) -> some View {
         var rows = families.rowsWithFolds(sessions)
-        if let older = olderChatsListRow(listing: sessions) { rows.append(older) }
+        if let searchMessages = searchMessagesListRow() { rows.append(searchMessages) }
+        else if let older = olderChatsListRow(listing: sessions) { rows.append(older) }
         // What the row closure needs of the rows, not the rows: SwiftUI compares
         // what the closure holds once a row on every update of the list, and
         // the rows are a new array each time, compared chat by chat.
@@ -766,39 +890,47 @@ public struct GlassSessionsList: View {
             collapsible: false,
             followsContainerTopCorners: followsContainerTopCorners,
             followsContainerBottomCorners: true,
+            headerBottomPadding: showsSearchField ? (topQuickFilterTags.isEmpty ? 8 : 6) : 10,
             titleAccessory: {
                 let isDragTagMode = cloudFeatures && !isPicking && isDraggingRow
                 let isApplyingTagToSelection = cloudFeatures && hasBatchSelection && !isDragTagMode
                 let commonSelectedTags: Set<String> = isApplyingTagToSelection
                     ? Set(BatchSessionTagsEditor.commonUserTags(in: selectedSessions).map { $0.lowercased() })
                     : []
-                SessionsHeaderLozenges(
-                    needsAnswerOnly: $needsAnswerOnly,
-                    topTags: topQuickFilterTags,
-                    activeTag: activeTagFilter,
-                    isApplyingToSelection: isApplyingTagToSelection,
-                    appliedToAllSelectedTags: commonSelectedTags,
-                    isDragTargetMode: isDragTagMode,
-                    onTapTag: { tag in
-                        switch SessionQuickTagFilters.actionForTap(
-                            tag: tag,
-                            currentFilter: activeTagFilter,
-                            hasSelectedSessions: hasBatchSelection,
-                            canApplyTags: cloudFeatures
-                        ) {
-                        case .setFilter(let nextFilter):
-                            selectedTagFilter = nextFilter
-                        case .applyToSelected(let tagToApply):
-                            applyQuickTagToSelectedSessions(tagToApply)
-                        }
-                    },
-                    onDropToTag: { carried, tag in
-                        drop(carried, onTag: tag)
-                    },
-                    onDragSessionEnded: {
-                        if isDraggingRow { isDraggingRow = false }
+                // Wrap in an HStack so GlassSectionPanel's `.frame(maxWidth: .infinity)` on
+                // `titleAccessory` applies to the group as one view instead of expanding
+                // `screenHelp` to share half the row width with `SessionsHeaderLozenges`.
+                HStack(spacing: 8) {
+                    // Closed Duo portrait moves the Agents title into the panel.
+                    if sessionsPanelTitle == "Agents", !isDragTagMode, let screenHelp {
+                        screenHelp("agent")
                     }
-                )
+                    SessionsHeaderLozenges(
+                        topTags: topQuickFilterTags,
+                        activeTag: activeTagFilter,
+                        isApplyingToSelection: isApplyingTagToSelection,
+                        appliedToAllSelectedTags: commonSelectedTags,
+                        isDragTargetMode: isDragTagMode,
+                        onSelectTagFilter: { selectedTagFilter = $0 },
+                        onApplyTag: { applyQuickTagToSelectedSessions($0) },
+                        onDropToTag: { carried, tag in
+                            drop(carried, onTag: tag)
+                        },
+                        onDragSessionEnded: {
+                            if isDraggingRow { isDraggingRow = false }
+                        },
+                        onTabBarHeightChange: { height in
+                            headerMetrics.setTabBarHeight(height)
+                        },
+                        onTabWidthsChange: { viewportWidth, naturalWidth in
+                            headerMetrics.updateTabWidths(viewportWidth: viewportWidth, naturalWidth: naturalWidth)
+                        }
+                    )
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .onChange(of: topQuickFilterTags.isEmpty) { _, isEmpty in
+                        if isEmpty { headerMetrics.resetTabWidths() }
+                    }
+                }
             },
             trailing: {
                 // While dragging a row over a list with quick tags, let the enlarged
@@ -807,50 +939,71 @@ public struct GlassSessionsList: View {
                 // No search field to sit at the end of: the filter waits by
                 // Select instead, at Select's height.
                 if !hidesForDragTargets, (showsFilterMenu && !showsSearchField) || (cloudFeatures && !isPicking) {
-                    HStack(spacing: 8) {
-                        if showsFilterMenu && !showsSearchField {
-                            filterMenu(besideSearch: false)
-                        }
-                        // A picker is always selecting: there is nothing to switch.
-                        if cloudFeatures && !isPicking {
-                            GlassSelectButton(isSelecting: isSelecting) {
-                                if isSelecting {
-                                    isSelecting = false
-                                    selectedSessionIds.removeAll()
-                                } else {
-                                    isSelecting = true
-                                }
+                    SessionsHeaderTrailingControls(
+                        metrics: headerMetrics,
+                        hasTagTabs: !topQuickFilterTags.isEmpty,
+                        showsInlineFilter: showsFilterMenu && !showsSearchField,
+                        showsSelect: cloudFeatures && !isPicking,
+                        isSelecting: isSelecting,
+                        isSelectDisabled: unifiedSessions.isEmpty,
+                        onToggleSelect: {
+                            if isSelecting {
+                                isSelecting = false
+                                selectedSessionIds.removeAll()
+                            } else {
+                                isSelecting = true
                             }
-                            .uiKitIdentifier("GlassSessionsList.sessions.selectButton")
-                            .opacity(unifiedSessions.isEmpty ? 0 : 1)
-                            .disabled(unifiedSessions.isEmpty)
+                        },
+                        inlineFilterMenu: { matchedHeight in
+                            filterMenu(besideSearch: false, minHeight: matchedHeight)
                         }
-                    }
-                    .fixedSize()
+                    )
                 }
             }
         ) {
             VStack(spacing: 8) {
                 // Everything that narrows the list on one row: the search, and
-                // the filter at its end.
+                // the filter at its end, aligned with the tag tabs and Select above.
                 if showsSearchField {
-                    HStack(spacing: 8) {
-                        GlassSearchField("Search sessions", text: $searchText)
-                            .uiKitIdentifier("GlassSessionsList.sessions.searchField")
-                        if showsFilterMenu {
-                            filterMenu(besideSearch: true)
-                        }
+                    SessionsSearchFilterRow(
+                        metrics: headerMetrics,
+                        hasTagTabs: !topQuickFilterTags.isEmpty,
+                        alignsFilterWithSelect: cloudFeatures && !isPicking && !unifiedSessions.isEmpty,
+                        showsFilterMenu: showsFilterMenu,
+                        searchText: $searchText
+                    ) { matchedWidth, matchedHeight in
+                        filterMenu(besideSearch: true, minWidth: matchedWidth, minHeight: matchedHeight)
                     }
-                    .padding(.horizontal, 16)
                     if isSearching, let remoteSearch {
                         HStack(spacing: 8) {
+                            Button {
+                                remoteSearch.onToggleMessages(!remoteSearch.includesMessages)
+                            } label: {
+                                HStack(spacing: 4) {
+                                    Image(systemName: "text.magnifyingglass")
+                                        .font(.ripulIcon(.caption2))
+                                    Text("In messages")
+                                        .font(.ripul(.caption))
+                                }
+                                .foregroundStyle(remoteSearch.includesMessages ? Color.accentColor : Color.ripul(.textSecondary))
+                                .padding(.horizontal, 10)
+                                .padding(.vertical, 4)
+                                .background(
+                                    Capsule()
+                                        .fill(remoteSearch.includesMessages
+                                              ? Color.accentColor.opacity(0.14)
+                                              : Color.ripul(.textSecondary).opacity(0.12))
+                                )
+                            }
+                            .buttonStyle(.plain)
+                            .uiKitIdentifier("GlassSessionsList.sessions.includeMessagesToggle")
                             Button {
                                 remoteSearch.onToggleArchived(!remoteSearch.includesArchived)
                             } label: {
                                 HStack(spacing: 4) {
                                     Image(systemName: remoteSearch.includesArchived ? "archivebox.fill" : "archivebox")
                                         .font(.ripulIcon(.caption2))
-                                    Text("Include archived")
+                                    Text("Archived")
                                         .font(.ripul(.caption))
                                 }
                                 .foregroundStyle(remoteSearch.includesArchived ? Color.accentColor : Color.ripul(.textSecondary))
@@ -869,7 +1022,7 @@ public struct GlassSessionsList: View {
                             if remoteSearch.isSearching {
                                 HStack(spacing: 6) {
                                     ProgressView().controlSize(.mini)
-                                    Text("Searching all Macs…")
+                                    Text("Searching…")
                                         .font(.ripul(.caption))
                                         .foregroundStyle(.ripul(.textSecondary))
                                 }
@@ -877,22 +1030,8 @@ public struct GlassSessionsList: View {
                             }
                         }
                         .padding(.horizontal, 16)
-                    } else if remoteSearch?.isLoadingFilterMatches == true {
-                        HStack(spacing: 6) {
-                            ProgressView().controlSize(.mini)
-                            Text("Loading older matching chats…")
-                                .font(.ripul(.caption))
-                                .foregroundStyle(.ripul(.textSecondary))
-                            Spacer(minLength: 0)
-                        }
-                        .padding(.horizontal, 16)
-                        .uiKitIdentifier("GlassSessionsList.sessions.filterLoadingIndicator")
                     }
                 }
-                if needsAnswerOnly {
-                    unmatchedAttention
-                }
-
                 if let inviteJoinError {
                     Label(inviteJoinError, systemImage: "exclamationmark.triangle.fill")
                         .font(.ripul(.caption))
@@ -916,24 +1055,23 @@ public struct GlassSessionsList: View {
                         PerfJournal.appendMeasurement(String(format: "[LISTLIVE] row tapped %.4f", CACurrentMediaTime()))
                         #endif
                         // A picker ticks a chat's row rather than opening it; a fold still opens.
-                        if isPicking, invite(for: session) == nil, session.id != Self.olderChatsRowId,
+                        if isPicking, invite(for: session) == nil, !Self.isFooterActionRow(session.id),
                            families.fold(ofRow: session.id) == nil {
                             toggleSelected(session)
                             return
                         }
                         if !selectedSessionIds.isEmpty { selectedSessionIds.removeAll() }
-                        if session.id == Self.olderChatsRowId { if olderChats?.state == .more { olderChats?.load(isSearching ? searchText : nil) } }
+                        if session.id == Self.searchMessagesRowId { remoteSearch?.onToggleMessages(true) }
+                        else if session.id == Self.olderChatsRowId { if olderChats?.state == .more { olderChats?.load(isSearching ? searchText : nil) } }
                         else if let fold = families.fold(ofRow: session.id) { toggle(fold) }
                         else if let invite = invite(for: session) { joinInvite(invite) }
-                        else if needsAnswerOnly, let question = attention(for: session),
-                           let open = PendingQuestionStore.shared.openQuestion { open(question) }
                         else if isSearching, let remoteSearch, remoteSearch.archivedIds.contains(session.id) {
                             remoteSearch.onOpenArchived(session)
                         }
                         else { onOpenUnifiedSession(session) }
                     },
                     onToggleSelect: { session in
-                        guard invite(for: session) == nil, session.id != Self.olderChatsRowId,
+                        guard invite(for: session) == nil, !Self.isFooterActionRow(session.id),
                               families.fold(ofRow: session.id) == nil else { return }
                         toggleSelected(session)
                     },
@@ -941,7 +1079,9 @@ public struct GlassSessionsList: View {
                         { await refresh(); await refreshGroupChats() }
                     },
                     row: { session in
-                      if session.id == Self.olderChatsRowId, let olderChats {
+                      if session.id == Self.searchMessagesRowId, let remoteSearch {
+                        searchMessagesRow(remoteSearch, nothingMatched: nothingListed)
+                      } else if session.id == Self.olderChatsRowId, let olderChats {
                         olderChatsRow(olderChats, nothingMatched: nothingListed, listedCount: sessions.count)
                       } else if let fold = SessionFamilies.foldDrawn(by: session) {
                         // The end of a family with more started chats than it shows.
@@ -953,7 +1093,7 @@ public struct GlassSessionsList: View {
                       }
                     },
                     swipe: { session in
-                        if session.id == Self.olderChatsRowId || families.fold(ofRow: session.id) != nil {
+                        if Self.isFooterActionRow(session.id) || families.fold(ofRow: session.id) != nil {
                         EmptyView()
                         } else if let invite = invite(for: session) {
                         Button(role: .destructive) {
@@ -981,7 +1121,7 @@ public struct GlassSessionsList: View {
                         }
                     },
                     rowMenu: { session in
-                        if session.id == Self.olderChatsRowId || families.fold(ofRow: session.id) != nil {
+                        if Self.isFooterActionRow(session.id) || families.fold(ofRow: session.id) != nil {
                             EmptyView()
                         } else if let invite = invite(for: session) {
                             Button(invite.accepted == true ? "Open" : "Join", systemImage: "arrow.right.circle") { joinInvite(invite) }
@@ -1008,7 +1148,16 @@ public struct GlassSessionsList: View {
                 // drawer before it changed the rows' heights on every frame, which
                 // a Mac window showing many rows could not keep up with.
                 .revealsRowChanges(when: [closedFamilies, openFamilies])
-                .unhighlightedRows { $0.id == Self.olderChatsRowId || $0.id.hasPrefix(SessionFamilies.foldRowPrefix) }
+                .onDoubleTapRow(
+                    canDoubleTap: { session in
+                        !isPicking && families.heads[session.id] != nil
+                    },
+                    perform: { session in
+                        guard let head = families.heads[session.id] else { return }
+                        toggleStartedChats(for: session, isClosed: head.isClosed)
+                    }
+                )
+                .unhighlightedRows { Self.isFooterActionRow($0.id) || $0.id.hasPrefix(SessionFamilies.foldRowPrefix) }
                 .onContinuousHover { phase in
                     switch phase {
                     case .active:
@@ -1061,11 +1210,12 @@ public struct GlassSessionsList: View {
     private func emptyState(visible: Int) -> GlassListEmptyState? {
         if isLoadingRemoteSessions && unifiedSessions.isEmpty { return .loading }
         if unifiedSessions.isEmpty { return .empty("No sessions found.") }
-        if visible == 0 && needsAnswerOnly {
-            // Waiting items with no row are listed above the list instead.
-            return PendingQuestionStore.shared.questions.isEmpty ? .noMatches("Nothing needs your answer.") : nil
+        if visible == 0 {
+            if isSearching && remoteSearch?.isSearching == true {
+                return .noMatches("Searching across all Macs…")
+            }
+            return .noMatches("No matches for \"\(searchText)\".")
         }
-        if visible == 0 { return .noMatches("No matches for \"\(searchText)\".") }
         return nil
     }
 
@@ -1130,7 +1280,7 @@ public struct GlassSessionsList: View {
             .equatable()
             if isSearching, let remoteSearch {
                 let isArchivedHit = remoteSearch.archivedIds.contains(session.id)
-                let snippet = remoteSearch.snippetsById[session.id]
+                let snippet = remoteSearch.includesMessages ? remoteSearch.snippetsById[session.id] : nil
                 if isArchivedHit || snippet != nil {
                     HStack(alignment: .firstTextBaseline, spacing: 6) {
                         if isArchivedHit {
@@ -1231,6 +1381,15 @@ public struct GlassSessionsList: View {
             }
         )
         .groupedRows({ families.groupSlice(ofRow: $0.id) }, joinsNext: { families.isJoinedToFold($0.id) })
+        .onDoubleTapRow(
+            canDoubleTap: { session in
+                !isPicking && families.heads[session.id] != nil
+            },
+            perform: { session in
+                guard let head = families.heads[session.id] else { return }
+                toggleStartedChats(for: session, isClosed: head.isClosed)
+            }
+        )
         .unhighlightedRows { $0.id.hasPrefix(SessionFamilies.foldRowPrefix) }
         .modifier(AdaptiveSessionRowDensity())
         .environment(\.sessionRowsKeepOneHeight, true)
@@ -1297,6 +1456,7 @@ public struct GlassSessionsList: View {
         }
         let isPinned = sessionStore.isPinned(anyOf: session.readStateKeys)
         Button {
+            if sessionOrderRelease != nil { releaseSessionOrder() }
             bridge.setSessionPinned(!isPinned, session)
         } label: {
             Label(isPinned ? "Unpin" : "Pin", systemImage: isPinned ? "pin.slash" : "pin")
@@ -1698,7 +1858,7 @@ public struct GlassSessionsList: View {
     /// search field, at the field's height and in its material, or by Select,
     /// at Select's height, when the list is too short for a search field. Just
     /// the icon until a filter is on; then it names the filter, in the accent.
-    private func filterMenu(besideSearch: Bool) -> some View {
+    private func filterMenu(besideSearch: Bool, minWidth: CGFloat? = nil, minHeight: CGFloat? = nil) -> some View {
         RipulMenu { MenuIcons {
             if hasGroupChats {
                 RipulMenuPicker("Filter by Chats", selection: $groupChatsOnly) {
@@ -1740,7 +1900,7 @@ public struct GlassSessionsList: View {
                 }
             }
             .foregroundStyle(.ripul(hasActiveFilter ? .accent : .textSecondary)) // theme-mapping: the filter's accent, as the theme's accent
-            .modifier(SessionsFilterChrome(besideSearch: besideSearch, active: hasActiveFilter))
+            .modifier(SessionsFilterChrome(besideSearch: besideSearch, active: hasActiveFilter, minWidth: minWidth, minHeight: minHeight))
         }
         .accessibilityLabel(hasActiveFilter ? "Filter: \(filterLabel)" : "Filter")
         .uiKitIdentifier("GlassSessionsList.sessions.projectFilterMenu")
@@ -1783,7 +1943,7 @@ public struct GlassSessionsList: View {
         // with about 300 chats (5 November 2026).
         // A chat joining or leaving still counts: the list also names its chats
         // to the host (open the chat about X).
-        if !listIsSeen, let kept = arrangementWhileHidden.families,
+        if (!listIsSeen || ChatSlideProbe.isHolding), let kept = arrangementWhileHidden.families,
            arrangementWhileHidden.chatCount == unifiedSessions.count { return kept }
         // What only reorders the rows is read unobserved: `ListOrderWatcher` observes it
         // while the list can be seen and moves `orderTick`. Observed here, the body went
@@ -1811,7 +1971,6 @@ public struct GlassSessionsList: View {
             heldRecent: heldRecentChatIds,
             searchText: searchText,
             remoteSearchRevision: remoteSearch?.revision ?? 0,
-            needsAnswerOnly: needsAnswerOnly,
             groupFilter: activeGroupFilter,
             projectFilter: activeProjectFilter,
             tagFilter: activeTagFilter,
@@ -1875,7 +2034,6 @@ public struct GlassSessionsList: View {
         var heldRecent: Set<String>?
         var searchText: String
         var remoteSearchRevision: Int
-        var needsAnswerOnly: Bool
         var groupFilter: Bool
         var projectFilter: String?
         var tagFilter: String?
@@ -1927,7 +2085,8 @@ public struct GlassSessionsList: View {
         // Invitations use the same recency ordering as chats. Keeping them in
         // this layout also preserves pinned rows and keeps chat families together.
         let invites = visibleInviteRows
-        var base = matchingSessions + invites
+        let searchResult = resolvedSearchMatches()
+        var base = searchResult.sessions + invites
         // Pinned chats, recency, working or asking and mentions are read unobserved:
         // `ListOrderWatcher` observes them while the list can be seen (`orderTick`).
         _ = orderTick
@@ -1950,22 +2109,32 @@ public struct GlassSessionsList: View {
                 uniquingKeysWith: max
             )
         }
+        var searchTiers = searchResult.tiersById
+        if !searchTiers.isEmpty {
+            for invite in invites { searchTiers[invite.id] = 3 }
+        }
+        let hasActiveSearch = !searchTiers.isEmpty
         return MainThreadSampler.time("list.arrange.core") { SessionFamilies.arrange(
             base,
             open: openFamilies,
             closed: closedFamilies,
             // Retain each parent branch's open/closed and fold state during search
-            // and tag/project/group filters; only "needs answer" flattens folds so
-            // waiting child chats are never hidden behind a closed parent.
-            folds: !needsAnswerOnly,
+            // and tag/project/group filters, while auto-revealing any closed/folded
+            // parent whose child directly matches the search query.
+            folds: true,
             isPinned: isRecentPresentation || sessionStore.pinnedChatKeysUnobserved.isEmpty
                 ? { _ in false } : { sessionStore.isPinned($0, observed: false) },
+            priority: hasActiveSearch ? { searchTiers[$0.id] ?? -1 } : { _ in 0 },
             recency: { buckets[$0.id] ?? sortBucket(for: $0, in: currentTabs, observeRecency: false) },
             mustShow: { session in
                 MainThreadSampler.time("list.arrange.mustShow") {
                     sessionStore.isWorkingOrAskingUnobserved(session) || attention(for: session, in: currentTabs) != nil
                 }
             },
+            mustReveal: hasActiveSearch ? {
+                guard let tier = searchTiers[$0.id] else { return false }
+                return tier >= 2 || tier == 0
+            } : { _ in false },
             heldOrder: heldOrder,
             placedUnder: placement(of:),
             maxConversations: maxConversations.map { $0 + invites.count }
@@ -1990,7 +2159,7 @@ public struct GlassSessionsList: View {
 
     private func canDrag(_ session: UnifiedSession, in families: SessionFamilies) -> Bool {
         cloudFeatures && !session.isSharedGuest && invite(for: session) == nil
-            && session.id != Self.olderChatsRowId && families.fold(ofRow: session.id) == nil
+            && !Self.isFooterActionRow(session.id) && families.fold(ofRow: session.id) == nil
     }
 
     /// What a row carries when picked up: all selected draggable rows if this
@@ -2024,7 +2193,7 @@ public struct GlassSessionsList: View {
         guard cloudFeatures,
               let destination = dropDestination(for: target, in: families),
               !destination.isSharedGuest,
-              destination.id != Self.olderChatsRowId else { return false }
+              !Self.isFooterActionRow(destination.id) else { return false }
         let ids = SessionFamilies.draggedSessionIds(carried)
         guard !ids.isEmpty,
               ids.allSatisfy({ id in unifiedSessions.contains(where: { $0.id == id }) }) else { return false }
@@ -2071,20 +2240,80 @@ public struct GlassSessionsList: View {
         SessionFamilies.arrange(unifiedSessions, folds: false, recency: { _ in 0 }, placedUnder: placement(of:))
     }
 
-    // MARK: - Older Chats, the last row
+    // MARK: - Older Chats & Search-in-Messages footer rows
 
     private static let olderChatsRowId = "older-chats"
+    private static let searchMessagesRowId = "search-in-messages"
+
+    private static func isFooterActionRow(_ id: String) -> Bool {
+        id == olderChatsRowId || id == searchMessagesRowId
+    }
+
+    /// Opens or closes a family's started chats (used by both the parent's leading
+    /// icon button and double-tapping a parent row).
+    private func toggleStartedChats(for session: UnifiedSession, isClosed: Bool) {
+        if isClosed {
+            closedFamilies.subtract([session.id, session.metadataKey])
+        } else {
+            closedFamilies.insert(session.id)
+            closedFamilies.insert(session.metadataKey)
+        }
+    }
 
     /// Opens a family's fold, or closes it again.
     private func toggle(_ fold: SessionFamilies.Fold) {
         if fold.isOpen { openFamilies.remove(fold.parentId) } else { openFamilies.insert(fold.parentId) }
     }
 
-    /// The Older Chats row the list ends with: not while rows are being picked
-    /// or only chats waiting on an answer are shown, and not under an empty
-    /// list unless a search found nothing in what is loaded so far.
+    /// Footer action row offering one-tap opt-in to full-text message search while
+    /// searching titles/metadata. Replaces the legacy paged "Look in older chats"
+    /// row when live cross-Mac search is active.
+    private func searchMessagesListRow() -> UnifiedSession? {
+        let trimmed = searchText.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard trimmed.count >= 2, let remoteSearch, !remoteSearch.includesMessages,
+              !isSelecting else { return nil }
+        return UnifiedSession(
+            id: Self.searchMessagesRowId, title: "Search inside messages",
+            lastUsed: .distantPast, hasKnownActivity: false,
+            gitBranch: nil, messageCount: nil, projectName: nil, provider: nil, providerLabel: nil,
+            machineName: nil, matchKeys: [], cachedIsOpen: false, ripulSession: nil)
+    }
+
+    private func searchMessagesRow(_ remoteSearch: RemoteSearchState, nothingMatched: Bool) -> some View {
+        let trimmed = searchText.trimmingCharacters(in: .whitespacesAndNewlines)
+        return HStack(spacing: 12) {
+            Image(systemName: "text.magnifyingglass")
+                .font(.ripulIcon(size: 16))
+                .foregroundStyle(.ripul(.info))
+                .frame(width: 28)
+                .uiKitIdentifier("GlassSessionsList.searchMessages.icon")
+            VStack(alignment: .leading, spacing: 2) {
+                Text("Search inside messages")
+                    .font(.ripul(.body))
+                    .foregroundStyle(.ripul(.info))
+                    .uiKitIdentifier("GlassSessionsList.searchMessages.title")
+                if nothingMatched {
+                    Text(remoteSearch.isSearching
+                         ? "Searching titles across all Macs…"
+                         : "No title matches for \"\(trimmed)\".")
+                        .font(.ripul(.caption))
+                        .foregroundStyle(.ripul(.textSecondary))
+                        .uiKitIdentifier("GlassSessionsList.searchMessages.noMatches")
+                }
+            }
+            Spacer(minLength: 8)
+        }
+        .padding(.vertical, 6)
+        .contentShape(Rectangle())
+        .uiKitIdentifier("GlassSessionsList.searchMessages.row")
+    }
+
+    /// The Older Chats row the list ends with: not while rows are being picked,
+    /// not during live cross-Mac search (which already queries all history),
+    /// and not under an empty list unless a search found nothing in what is loaded so far.
     private func olderChatsListRow(listing sessions: [UnifiedSession]) -> UnifiedSession? {
-        guard let olderChats, !isSelecting, !needsAnswerOnly else { return nil }
+        guard let olderChats, !isSelecting else { return nil }
+        if isSearching && remoteSearch != nil { return nil }
         if sessions.isEmpty && (!isSearching || olderChats.state == .end) { return nil }
         return UnifiedSession(
             id: Self.olderChatsRowId, title: "Older chats",
@@ -2095,23 +2324,16 @@ public struct GlassSessionsList: View {
 
     private func olderChatsRow(_ older: OlderChatsRow, nothingMatched: Bool, listedCount: Int) -> some View {
         let title = switch older.state {
-        case .more: isSearching ? "Look in older chats" : "Older chats"
-        case .loading: "Loading older chats…"
+        case .more, .loading: isSearching ? "Look in older chats" : "Older chats"
         case .end: "No older chats"
         }
-        let detail = older.state == .more ? older.note : nil
+        // Loading blocks repeat taps but keeps the footer and any retry note in place.
         return HStack(spacing: 12) {
-            Group {
-                if older.state == .loading {
-                    ProgressView().controlSize(.small)
-                } else {
-                    Image(systemName: older.state == .end ? "checkmark.circle" : "clock.arrow.circlepath")
-                        .font(.ripulIcon(size: 16)) // theme-mapping: a new row, its icon as an invitation row's
-                        .foregroundStyle(.ripul(older.state == .end ? .textSecondary : .info)) // theme-mapping: a new row, in the invitation row's action colour
-                }
-            }
-            .frame(width: 28)
-            .uiKitIdentifier("GlassSessionsList.olderChats.icon")
+            Image(systemName: older.state == .end ? "checkmark.circle" : "clock.arrow.circlepath")
+                .font(.ripulIcon(size: 16))
+                .foregroundStyle(.ripul(older.state == .end ? .textSecondary : .info))
+                .frame(width: 28)
+                .uiKitIdentifier("GlassSessionsList.olderChats.icon")
             VStack(alignment: .leading, spacing: 2) {
                 Text(title)
                     .font(.ripul(.body)) // theme-mapping: a new row, its title as a chat row's
@@ -2125,7 +2347,7 @@ public struct GlassSessionsList: View {
                         .foregroundStyle(.ripul(.textSecondary)) // theme-mapping: a new row, its detail as an invitation row's
                         .uiKitIdentifier("GlassSessionsList.olderChats.noMatches")
                 }
-                if let detail {
+                if older.state != .end, let detail = older.note {
                     Text(detail)
                         .font(.ripul(.caption)) // theme-mapping: a new row, its detail as an invitation row's
                         .foregroundStyle(.ripul(.warning)) // theme-mapping: a Mac that did not answer, as the invite join error
@@ -2196,10 +2418,9 @@ public struct GlassSessionsList: View {
     /// project, tag or group, so those filters hide them, as does a list of named chats.
     private var visibleInviteRows: [UnifiedSession] {
         guard !activeGroupFilter, activeProjectFilter == nil, activeTagFilter == nil, namedChatIds == nil else { return [] }
-        let query = searchText.trimmingCharacters(in: .whitespaces).lowercased()
+        let terms = SessionFamilies.searchQueryTerms(searchText)
         return inviteRows.filter { row in
-            (!needsAnswerOnly || attention(for: row) != nil)
-                && (query.isEmpty || row.title.lowercased().contains(query))
+            terms.isEmpty || terms.allSatisfy { row.title.lowercased().contains($0) }
         }
     }
 
@@ -2317,68 +2538,16 @@ public struct GlassSessionsList: View {
         )
     }
 
-    /// Items waiting on you whose chat has no row here: a chat you were
-    /// invited to but have not opened on this device, or one whose row does
-    /// not know the id the server names it by. Without these the filter
-    /// counted them and then showed nothing.
-    @ViewBuilder
-    private var unmatchedAttention: some View {
-        let store = PendingQuestionStore.shared
-        // Every row's keys once, not every row's again for each question.
-        let listed = store.questions.isEmpty ? []
-            : Set(unifiedSessions.flatMap { attentionKeys(for: $0) }.map(PendingQuestionStore.canonical))
-        let unmatched = store.questions.filter { !listed.contains(PendingQuestionStore.canonical($0.chatId)) }
-        if !unmatched.isEmpty {
-            VStack(spacing: 6) {
-                ForEach(unmatched) { question in
-                    Button { openUnmatched(question) } label: {
-                        HStack(alignment: .top, spacing: 10) {
-                            Image(systemName: question.isMention ? "at.circle.fill" : "questionmark.bubble.fill")
-                                .foregroundStyle(.tint)
-                            VStack(alignment: .leading, spacing: 2) {
-                                Text(question.isMention ? "\(question.fromName ?? "Someone") mentioned you · \(question.title)" : question.title)
-                                    .font(.ripul(.body, weight: .bold))
-                                    .foregroundStyle(.ripul(.text))
-                                    .lineLimit(1)
-                                Text(question.question)
-                                    .font(.ripul(.caption))
-                                    .foregroundStyle(.ripul(.textSecondary))
-                                    .lineLimit(2)
-                            }
-                            Spacer(minLength: 0)
-                        }
-                        .padding(.horizontal, 16)
-                        .padding(.vertical, 6)
-                        .contentShape(Rectangle())
-                    }
-                    .buttonStyle(.plain)
-                    .uiKitIdentifier("GlassSessionsList.unmatchedAttention.row")
-                }
-            }
-        }
-    }
-
-    /// Open a waiting item's chat. A chat this device holds only as an
-    /// invitation is joined first; joining one already joined refocuses it.
-    private func openUnmatched(_ question: PendingAgentQuestion) {
-        let store = PendingQuestionStore.shared
-        let wanted = PendingQuestionStore.canonical(question.chatId)
-        guard let invite = inviteManager?.invites.first(where: { $0.chatId.map(PendingQuestionStore.canonical) == wanted }) else {
-            store.openQuestion?(question)
-            return
-        }
-        Task {
-            let result = await bridge.joinShareLink(token: invite.token)
-            guard let tabId = result.tabId else { return }
-            if question.isMention { store.clearMentions(anyOf: [question.chatId]) }
-            needsAnswerOnly = false
-            RipulOpenSessionRequest.open(sessionId: tabId)
-        }
-    }
-
     /// The sessions the header's filters and the search leave, in no order.
     private var matchingSessions: [UnifiedSession] {
-        let trimmed = searchText.trimmingCharacters(in: .whitespaces)
+        resolvedSearchMatches().sessions
+    }
+
+    /// Applies presentation/header filters and search, returning the retained sessions
+    /// alongside each directly matching session's relevance tier (used to rank title
+    /// matches ahead of repo/branch/body hits and auto-reveal matching children).
+    private func resolvedSearchMatches() -> (sessions: [UnifiedSession], tiersById: [String: Int]) {
+        let trimmed = searchText.trimmingCharacters(in: .whitespacesAndNewlines)
         var base = unifiedSessions
         if case .only(let ids) = presentation {
             // Only the chats it names, never one the list only nests under them: a project's own chats.
@@ -2396,9 +2565,6 @@ public struct GlassSessionsList: View {
                 !attentionKeys(for: session, in: currentTabs).contains { left.contains(UnifiedSession.canonicalKey($0)) }
             }
         }
-        if needsAnswerOnly {
-            base = base.filter { attention(for: $0) != nil }
-        }
         // Chats + project + tag filters (header dropdown & quick tags) — applied before
         // text search. Whenever a parent matches a filter, keep all of its descendants
         // so children under a matching branch are never filtered out.
@@ -2415,19 +2581,33 @@ public struct GlassSessionsList: View {
                 $0.tags.contains(where: { $0.caseInsensitiveCompare(tag) == .orderedSame })
             }
         }
-        if !trimmed.isEmpty {
-            let q = trimmed.lowercased()
+        var tiersById: [String: Int] = [:]
+        let terms = SessionFamilies.searchQueryTerms(trimmed)
+        if !terms.isEmpty {
             let preSearchPool = base
-            base = SessionFamilies.filterKeepingDescendants(in: preSearchPool, placedUnder: placement(of:)) { s in
-                s.title.lowercased().contains(q)
-                    || (s.projectName?.lowercased().contains(q) ?? false)
-                    || (s.gitBranch?.lowercased().contains(q) ?? false)
-                    || (remoteSearch?.snippetsById[s.id] != nil)
+            let remoteReady = remoteSearch.map { $0.query.caseInsensitiveCompare(trimmed) == .orderedSame } ?? false
+            let allowMessageHits = remoteReady && (remoteSearch?.includesMessages == true)
+            let remoteHitIds: Set<String> = allowMessageHits ? Set(remoteSearch?.sessions.map(\.id) ?? []) : []
+            let remoteHitUuids: Set<String> = allowMessageHits
+                ? Set((remoteSearch?.sessions ?? []).map { UnifiedSession.cliUuid(for: $0.metadataKey) })
+                : []
+
+            for s in preSearchPool {
+                let hasMessageHit = allowMessageHits && (
+                    remoteSearch?.snippetsById[s.id] != nil
+                    || remoteHitIds.contains(s.id)
+                    || remoteHitUuids.contains(UnifiedSession.cliUuid(for: s.metadataKey))
+                )
+                if let tier = SessionFamilies.searchMatchTier(for: s, terms: terms, hasMessageHit: hasMessageHit) {
+                    tiersById[s.id] = tier
+                }
             }
-            // Merge live cross-Mac FTS5 + D1 catalog hits (deduped by id and
+            base = SessionFamilies.filterKeepingDescendants(in: preSearchPool, placedUnder: placement(of:)) { s in
+                tiersById[s.id] != nil
+            }
+            // Merge live cross-Mac + D1 catalog hits (deduped by id and
             // canonical CLI UUID so rows already in `base` keep live state).
-            if let remoteSearch, !remoteSearch.sessions.isEmpty,
-               remoteSearch.query.caseInsensitiveCompare(trimmed) == .orderedSame {
+            if remoteReady, let remoteSearch, !remoteSearch.sessions.isEmpty {
                 var seenIds = Set(base.map(\.id))
                 var seenUuids = Set(base.map { UnifiedSession.cliUuid(for: $0.metadataKey) })
                 var addedRemote = false
@@ -2436,10 +2616,12 @@ public struct GlassSessionsList: View {
                     if let tag = activeTagFilter,
                        !hit.tags.contains(where: { $0.caseInsensitiveCompare(tag) == .orderedSame }) { continue }
                     if activeGroupFilter && !isGroupChat(hit) { continue }
+                    guard let tier = SessionFamilies.searchMatchTier(for: hit, terms: terms, hasMessageHit: allowMessageHits) else { continue }
                     let uuid = UnifiedSession.cliUuid(for: hit.metadataKey)
                     guard !seenIds.contains(hit.id), !seenUuids.contains(uuid) else { continue }
                     seenIds.insert(hit.id)
                     seenUuids.insert(uuid)
+                    tiersById[hit.id] = tier
                     base.append(hit)
                     addedRemote = true
                 }
@@ -2452,7 +2634,7 @@ public struct GlassSessionsList: View {
                 }
             }
         }
-        return base
+        return (base, tiersById)
     }
 
     /// Best-known "last active" time for a session. Checks (in order):
@@ -2715,12 +2897,7 @@ public struct GlassSessionsList: View {
         #endif
         let _: Void = {
             rowActions.onToggleStartedChats = { session, isClosed in
-                if isClosed {
-                    closedFamilies.subtract([session.id, session.metadataKey])
-                } else {
-                    closedFamilies.insert(session.id)
-                    closedFamilies.insert(session.metadataKey)
-                }
+                toggleStartedChats(for: session, isClosed: isClosed)
             }
             rowActions.onSessionAction = { action, session in
                 handleSessionAction(action, session: session)
@@ -2878,7 +3055,7 @@ public struct GlassSessionsList: View {
         .animation(.easeInOut(duration: 0.25), value: hasBatchSelection)
         .onAppear {
             machinesExpanded = storedMachinesExpanded
-            if !isSearching && activeTagFilter == nil && activeProjectFilter == nil && !activeGroupFilter && !needsAnswerOnly {
+            if !isSearching && activeTagFilter == nil && activeProjectFilter == nil && !activeGroupFilter {
                 onListedSessionsChanged?(listedSessions)
             }
         }
@@ -2888,9 +3065,12 @@ public struct GlassSessionsList: View {
             if invitesSection == nil { await inviteManager?.fetchInvites() }
         }
         .onChange(of: listedSessions) { _, rows in
-            if !isSearching && activeTagFilter == nil && activeProjectFilter == nil && !activeGroupFilter && !needsAnswerOnly {
+            if !isSearching && activeTagFilter == nil && activeProjectFilter == nil && !activeGroupFilter {
                 onListedSessionsChanged?(rows)
             }
+        }
+        .onChange(of: activeTagFilter, initial: true) { _, newTag in
+            onActiveTagFilterChanged?(newTag)
         }
         .onChange(of: machinesExpanded) { _, new in storedMachinesExpanded = new }
         // Drop a stale query when the list shrinks below the search threshold.
@@ -3266,78 +3446,121 @@ private struct ListOrderWatcher: View {
     }
 }
 
-/// The header's inline lozenges beside the panel title: the waiting-questions
-/// chip (when anything is waiting) followed by quick-filter lozenges for the
-/// top 5 most common tags in the session list, all on the same row.
+/// Header strip for the agents panel: first-class native tag filter tabs
+/// ("All" plus the top 5 most common tags), expanding to fill the available
+/// horizontal space beside Select and scrolling cleanly if tags overflow.
 ///
-/// While rows are selected in select mode, tapping a tag lozenge applies that
-/// tag to the selected rows instead of filtering. While a session row is being
-/// dragged, the tag lozenges enlarge into drop targets that tag the dragged
-/// session(s).
-///
-/// `PendingQuestionStore` is still observed only by `SessionsAttentionAccessory`
-/// so question changes never invalidate `GlassSessionsList.body`.
+/// While rows are selected in select mode, tapping a tag pill applies that
+/// tag to the selected rows instead of filtering. While an agent row is being
+/// dragged, the tag pills enlarge into drop targets that tag the dragged
+/// row(s).
 @available(iOS 26.0, macOS 26.0, *)
 struct SessionsHeaderLozenges: View {
-    @Binding var needsAnswerOnly: Bool
     let topTags: [String]
     let activeTag: String?
     var isApplyingToSelection: Bool = false
     var appliedToAllSelectedTags: Set<String> = []
     var isDragTargetMode: Bool = false
-    let onTapTag: (String) -> Void
+    let onSelectTagFilter: (String?) -> Void
+    var onApplyTag: ((String) -> Void)? = nil
     var onDropToTag: ((String, String) -> Void)? = nil
     var onDragSessionEnded: (() -> Void)? = nil
+    var onTabBarHeightChange: ((CGFloat) -> Void)? = nil
+    var onTabWidthsChange: ((_ viewportWidth: CGFloat, _ naturalWidth: CGFloat) -> Void)? = nil
 
     @State private var dropTargetState = SessionQuickTagFilters.DragDropTargetState()
+    #if !os(iOS)
+    @State private var availableWidth: CGFloat = 0
+    #endif
+
+    private var showsInteractiveChips: Bool {
+        (isDragTargetMode || isApplyingToSelection) && !topTags.isEmpty
+    }
+
+    private var filterTabTags: [String] {
+        SessionQuickTagFilters.tabTags(topTags: topTags, activeTag: activeTag)
+    }
 
     var body: some View {
-        if topTags.isEmpty {
-            SessionsAttentionAccessory(needsAnswerOnly: $needsAnswerOnly)
-        } else {
-            ScrollView(.horizontal, showsIndicators: false) {
-                HStack(spacing: isDragTargetMode ? 8 : 6) {
-                    if !isDragTargetMode {
-                        SessionsAttentionAccessory(needsAnswerOnly: $needsAnswerOnly)
-                    }
-                    ForEach(topTags, id: \.self) { tag in
-                        let isSelected = !isApplyingToSelection && !isDragTargetMode
-                            && (activeTag.map { $0.caseInsensitiveCompare(tag) == .orderedSame } ?? false)
-                        let alreadyOnAllSelected = isApplyingToSelection
-                            && appliedToAllSelectedTags.contains(tag.lowercased())
-                        let isTargeted = isDragTargetMode && dropTargetState.isTargeted(tag)
-                        let isDimmed = dropTargetState.isDimmed(tag, isDragTargetMode: isDragTargetMode)
-                        SessionTagQuickFilterChip(
-                            tag: tag,
-                            isSelected: isSelected,
-                            isApplyingToSelection: isApplyingToSelection,
-                            alreadyOnAllSelected: alreadyOnAllSelected,
-                            isDragTarget: isDragTargetMode,
-                            isDropTargeted: isTargeted,
-                            isDimmedForDrag: isDimmed,
-                            onDropTargetChanged: { targeted in
-                                if targeted {
-                                    dropTargetState.enter(tag)
-                                } else {
-                                    dropTargetState.exit(tag)
+        let tabTags = filterTabTags
+        if showsInteractiveChips || !tabTags.isEmpty {
+            Group {
+                if showsInteractiveChips {
+                    ScrollView(.horizontal, showsIndicators: false) {
+                        HStack(spacing: isDragTargetMode ? 8 : 6) {
+                            ForEach(topTags, id: \.self) { tag in
+                                let alreadyOnAllSelected = isApplyingToSelection
+                                    && appliedToAllSelectedTags.contains(tag.lowercased())
+                                let isTargeted = isDragTargetMode && dropTargetState.isTargeted(tag)
+                                let isDimmed = dropTargetState.isDimmed(tag, isDragTargetMode: isDragTargetMode)
+                                SessionTagQuickFilterChip(
+                                    tag: tag,
+                                    isSelected: false,
+                                    isApplyingToSelection: isApplyingToSelection,
+                                    alreadyOnAllSelected: alreadyOnAllSelected,
+                                    isDragTarget: isDragTargetMode,
+                                    isDropTargeted: isTargeted,
+                                    isDimmedForDrag: isDimmed,
+                                    onDropTargetChanged: { targeted in
+                                        if targeted {
+                                            dropTargetState.enter(tag)
+                                        } else {
+                                            dropTargetState.exit(tag)
+                                        }
+                                    },
+                                    onDropPayload: onDropToTag.map { handler in { carried in handler(carried, tag) } },
+                                    onDragSessionEnded: {
+                                        dropTargetState.reset()
+                                        onDragSessionEnded?()
+                                    }
+                                ) {
+                                    onApplyTag?(tag)
                                 }
-                            },
-                            onDropPayload: onDropToTag.map { handler in { carried in handler(carried, tag) } },
-                            onDragSessionEnded: {
-                                dropTargetState.reset()
-                                onDragSessionEnded?()
+                                .zIndex(isTargeted ? 10 : 0)
                             }
-                        ) {
-                            onTapTag(tag)
                         }
-                        .zIndex(isTargeted ? 10 : 0)
+                        .padding(.vertical, isDragTargetMode ? 8 : 2)
+                        .padding(.horizontal, isDragTargetMode ? 8 : 0)
                     }
+                    .scrollBounceBehavior(.basedOnSize, axes: .horizontal)
+                    .scrollEdgeEffectHidden(true, for: .all)
+                } else {
+                    #if os(iOS)
+                    SessionTagFilterTabs(
+                        tabTags: tabTags,
+                        activeTag: activeTag,
+                        onSelectTagFilter: onSelectTagFilter,
+                        onTabWidthsChange: onTabWidthsChange
+                    )
+                    .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { height in
+                        onTabBarHeightChange?(height)
+                    }
+                    .padding(.vertical, 2)
+                    #else
+                    ScrollView(.horizontal, showsIndicators: false) {
+                        HStack(spacing: 6) {
+                            SessionTagFilterTabs(
+                                tabTags: tabTags,
+                                activeTag: activeTag,
+                                availableWidth: availableWidth,
+                                onSelectTagFilter: onSelectTagFilter
+                            )
+                            .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { height in
+                                onTabBarHeightChange?(height)
+                            }
+                        }
+                        .padding(.vertical, 2)
+                    }
+                    .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { width in
+                        if abs(availableWidth - width) >= 0.25 {
+                            availableWidth = width
+                        }
+                    }
+                    .scrollBounceBehavior(.basedOnSize, axes: .horizontal)
+                    .scrollEdgeEffectHidden(true, for: .all)
+                    #endif
                 }
-                .padding(.vertical, isDragTargetMode ? 8 : 0)
-                .padding(.horizontal, isDragTargetMode ? 8 : 0)
             }
-            .scrollBounceBehavior(.basedOnSize, axes: .horizontal)
-            .scrollEdgeEffectHidden(true, for: .all)
             .fixedSize(horizontal: false, vertical: true)
             .animation(.spring(duration: 0.22, bounce: 0.18), value: isDragTargetMode)
             .onChange(of: isDragTargetMode) { _, active in
@@ -3348,9 +3571,312 @@ struct SessionsHeaderLozenges: View {
     }
 }
 
-/// One quick-filter tag lozenge on the Sessions panel header row, matching
-/// `SessionsAttentionChip` and `GlassSelectButton` in height and pill chrome.
-/// Enlarges into a drop target while a session row is being dragged, and pops
+/// First-class native segmented tabs for filtering agents by tag ("All" plus
+/// the top tags). Uses `UISegmentedControl` with content-apportioned segment
+/// widths on iOS / Catalyst, filling the available horizontal header width
+/// when all tabs fit and scrolling smoothly when they overflow; falls back to
+/// SwiftUI's segmented `Picker` on macOS.
+@available(iOS 26.0, macOS 26.0, *)
+struct SessionTagFilterTabs: View {
+    let tabTags: [String]
+    let activeTag: String?
+    var availableWidth: CGFloat = 0
+    let onSelectTagFilter: (String?) -> Void
+    var onTabWidthsChange: ((_ viewportWidth: CGFloat, _ naturalWidth: CGFloat) -> Void)? = nil
+
+    private var titles: [String] {
+        [SessionQuickTagFilters.allTabTitle] + tabTags.map(SessionQuickTagFilters.label(for:))
+    }
+
+    private var selectedIndex: Int {
+        SessionQuickTagFilters.selectedTabIndex(activeTag: activeTag, in: tabTags)
+    }
+
+    var body: some View {
+        #if os(iOS)
+        SessionTagSegmentedControl(
+            titles: titles,
+            selectedIndex: selectedIndex,
+            availableWidth: availableWidth,
+            onSelectIndex: { index in
+                onSelectTagFilter(SessionQuickTagFilters.tagFilter(forTabIndex: index, in: tabTags))
+            },
+            onTabWidthsChange: onTabWidthsChange
+        )
+        #else
+        Picker("Filter by tag", selection: Binding(
+            get: { selectedIndex },
+            set: { index in
+                onSelectTagFilter(SessionQuickTagFilters.tagFilter(forTabIndex: index, in: tabTags))
+            }
+        )) {
+            ForEach(Array(titles.enumerated()), id: \.offset) { index, title in
+                Text(title).tag(index)
+            }
+        }
+        .pickerStyle(.segmented)
+        .labelsHidden()
+        .frame(minWidth: availableWidth > 0 ? availableWidth : nil)
+        .fixedSize(horizontal: availableWidth <= 0, vertical: true)
+        .accessibilityLabel("Filter by tag")
+        .uiKitIdentifier("GlassSessionsList.tagQuickFilters.tabs")
+        #endif
+    }
+}
+
+#if os(iOS)
+/// Horizontal scroll container around `UISegmentedControl` for tag filter tabs.
+/// Expands the segmented control to fill its viewport when all tabs fit (keeping
+/// `clipsToBounds = false` and `cornerRadius = 0` so there is zero offscreen
+/// `roundedClip` pass and iOS 26 Liquid Glass thumb optics stay unclipped), and
+/// enables horizontal scrolling with a matching capsule clip only while segments
+/// overflow the viewport — preventing a sharp rectangular right edge on narrow
+/// headers such as closed Duo portrait.
+@available(iOS 26.0, *)
+final class SessionTagSegmentedScrollView: UIScrollView {
+    let control = UISegmentedControl()
+    var onLayoutWidthChanged: ((CGFloat) -> Void)?
+    var onWidthsChanged: ((_ viewportWidth: CGFloat, _ naturalWidth: CGFloat) -> Void)?
+    private var lastReportedLayoutWidth: CGFloat = 0
+    private var lastReportedViewportWidth: CGFloat = 0
+    private var lastReportedNaturalWidth: CGFloat = 0
+    private var widthsNotificationScheduled = false
+
+    override init(frame: CGRect) {
+        super.init(frame: frame)
+        showsHorizontalScrollIndicator = false
+        showsVerticalScrollIndicator = false
+        alwaysBounceVertical = false
+        alwaysBounceHorizontal = false
+        bounces = true
+        delaysContentTouches = false
+        canCancelContentTouches = true
+        contentInsetAdjustmentBehavior = .never
+        topEdgeEffect.isHidden = true
+        bottomEdgeEffect.isHidden = true
+        leftEdgeEffect.isHidden = true
+        rightEdgeEffect.isHidden = true
+        backgroundColor = .clear
+        clipsToBounds = false
+
+        control.apportionsSegmentWidthsByContent = true
+        control.accessibilityLabel = "Filter by tag"
+        control.accessibilityIdentifier = "GlassSessionsList.tagQuickFilters.tabs"
+        addSubview(control)
+    }
+
+    required init?(coder: NSCoder) {
+        fatalError("init(coder:) has not been implemented")
+    }
+
+    override func touchesShouldCancel(in view: UIView) -> Bool {
+        true
+    }
+
+    var naturalControlSize: CGSize {
+        let intrinsic = control.intrinsicContentSize
+        let fallback = control.sizeThatFits(.zero)
+        let width = ceil((intrinsic.width != UIView.noIntrinsicMetric && intrinsic.width > 0)
+            ? intrinsic.width
+            : fallback.width)
+        let height = ceil((intrinsic.height != UIView.noIntrinsicMetric && intrinsic.height > 0)
+            ? intrinsic.height
+            : fallback.height)
+        return CGSize(width: width, height: height)
+    }
+
+    override func layoutSubviews() {
+        super.layoutSubviews()
+        let viewportWidth = bounds.width
+        let viewportHeight = bounds.height
+        guard viewportWidth > 0, viewportHeight > 0 else { return }
+
+        if abs(lastReportedLayoutWidth - viewportWidth) >= 0.5 {
+            lastReportedLayoutWidth = viewportWidth
+            onLayoutWidthChanged?(viewportWidth)
+        }
+
+        let naturalWidth = naturalControlSize.width
+        if abs(lastReportedViewportWidth - viewportWidth) >= 0.5
+            || abs(lastReportedNaturalWidth - naturalWidth) >= 0.5 {
+            lastReportedViewportWidth = viewportWidth
+            lastReportedNaturalWidth = naturalWidth
+            if !widthsNotificationScheduled {
+                widthsNotificationScheduled = true
+                DispatchQueue.main.async { [weak self] in
+                    guard let self else { return }
+                    self.widthsNotificationScheduled = false
+                    self.onWidthsChanged?(self.lastReportedViewportWidth, self.lastReportedNaturalWidth)
+                }
+            }
+        }
+        let contentWidth = max(naturalWidth, viewportWidth)
+        let targetFrame = CGRect(x: 0, y: 0, width: contentWidth, height: viewportHeight)
+        if control.frame != targetFrame {
+            control.frame = targetFrame
+        }
+        let targetContentSize = CGSize(width: contentWidth, height: viewportHeight)
+        if contentSize != targetContentSize {
+            contentSize = targetContentSize
+        }
+
+        let overflows = contentWidth > viewportWidth + 0.5
+        if isScrollEnabled != overflows {
+            isScrollEnabled = overflows
+        }
+        let maxOffsetX = max(0, contentWidth - viewportWidth)
+        if contentOffset.x > maxOffsetX {
+            contentOffset.x = maxOffsetX
+        }
+
+        if overflows {
+            let radius = viewportHeight / 2
+            if !clipsToBounds { clipsToBounds = true }
+            if layer.cornerCurve != .continuous { layer.cornerCurve = .continuous }
+            if abs(layer.cornerRadius - radius) >= 0.25 { layer.cornerRadius = radius }
+        } else {
+            if clipsToBounds { clipsToBounds = false }
+            if layer.cornerRadius != 0 { layer.cornerRadius = 0 }
+        }
+    }
+}
+
+@available(iOS 26.0, *)
+struct SessionTagSegmentedControl: UIViewRepresentable {
+    let titles: [String]
+    let selectedIndex: Int
+    var availableWidth: CGFloat = 0
+    let onSelectIndex: (Int) -> Void
+    var onTabWidthsChange: ((_ viewportWidth: CGFloat, _ naturalWidth: CGFloat) -> Void)? = nil
+
+    @Environment(\.dynamicTypeSize) private var dynamicTypeSize
+
+    static let maxSegmentWidth: CGFloat = 140
+    private static let horizontalTitlePadding: CGFloat = 24
+    private static let minUncappedRowWidth: CGFloat = 320
+
+    func makeCoordinator() -> Coordinator {
+        Coordinator(onSelectIndex: onSelectIndex)
+    }
+
+    func makeUIView(context: Context) -> SessionTagSegmentedScrollView {
+        let scrollView = SessionTagSegmentedScrollView()
+        let coordinator = context.coordinator
+        scrollView.control.addTarget(
+            coordinator,
+            action: #selector(Coordinator.valueChanged(_:)),
+            for: .valueChanged
+        )
+        scrollView.onLayoutWidthChanged = { [weak scrollView, weak coordinator] width in
+            guard let scrollView, let coordinator else { return }
+            coordinator.applyWidthCapsIfNeeded(
+                on: scrollView.control,
+                availableWidth: width,
+                force: false
+            )
+        }
+        scrollView.onWidthsChanged = onTabWidthsChange
+        sync(scrollView, coordinator: coordinator)
+        return scrollView
+    }
+
+    func updateUIView(_ uiView: SessionTagSegmentedScrollView, context: Context) {
+        context.coordinator.onSelectIndex = onSelectIndex
+        uiView.onWidthsChanged = onTabWidthsChange
+        sync(uiView, coordinator: context.coordinator)
+    }
+
+    func sizeThatFits(_ proposal: ProposedViewSize, uiView: SessionTagSegmentedScrollView, context: Context) -> CGSize? {
+        let natural = uiView.naturalControlSize
+        let idealWidth = max(natural.width, availableWidth)
+        let width: CGFloat
+        if let proposed = proposal.width {
+            width = proposed.isFinite ? max(0, proposed) : idealWidth
+        } else {
+            width = idealWidth
+        }
+        return CGSize(width: width, height: natural.height)
+    }
+
+    private func sync(_ scrollView: SessionTagSegmentedScrollView, coordinator: Coordinator) {
+        let control = scrollView.control
+        let titlesChanged = coordinator.currentTitles != titles
+        let typeSizeChanged = coordinator.currentDynamicTypeSize != dynamicTypeSize
+        let effectiveWidth = scrollView.bounds.width > 0 ? scrollView.bounds.width : availableWidth
+
+        if titlesChanged {
+            coordinator.currentTitles = titles
+            control.removeAllSegments()
+            for (index, title) in titles.enumerated() {
+                control.insertSegment(withTitle: title, at: index, animated: false)
+            }
+        }
+        if titlesChanged || typeSizeChanged {
+            coordinator.currentDynamicTypeSize = dynamicTypeSize
+        }
+        let widthsUpdated = coordinator.applyWidthCapsIfNeeded(
+            on: control,
+            availableWidth: effectiveWidth,
+            force: titlesChanged || typeSizeChanged
+        )
+        if titlesChanged || widthsUpdated {
+            scrollView.setNeedsLayout()
+        }
+        let target = (0..<titles.count).contains(selectedIndex)
+            ? selectedIndex
+            : UISegmentedControl.noSegment
+        if control.selectedSegmentIndex != target {
+            control.selectedSegmentIndex = target
+        }
+    }
+
+    final class Coordinator: NSObject {
+        var currentTitles: [String] = []
+        var currentDynamicTypeSize: DynamicTypeSize?
+        var currentShouldCapLongSegments: Bool?
+        var onSelectIndex: (Int) -> Void
+
+        init(onSelectIndex: @escaping (Int) -> Void) {
+            self.onSelectIndex = onSelectIndex
+        }
+
+        @discardableResult
+        func applyWidthCapsIfNeeded(
+            on control: UISegmentedControl,
+            availableWidth: CGFloat,
+            force: Bool
+        ) -> Bool {
+            let font = UIFont.ripul(.footnote, weight: .semibold)
+            let estimatedWidths = currentTitles.map {
+                ceil(($0 as NSString).size(withAttributes: [.font: font]).width)
+                    + SessionTagSegmentedControl.horizontalTitlePadding
+            }
+            let totalEstimated = estimatedWidths.reduce(0, +)
+            let shouldCapLongSegments = totalEstimated
+                > max(availableWidth, SessionTagSegmentedControl.minUncappedRowWidth)
+            let capChanged = currentShouldCapLongSegments != shouldCapLongSegments
+            guard force || capChanged else { return false }
+            currentShouldCapLongSegments = shouldCapLongSegments
+            for (index, estimated) in estimatedWidths.enumerated() {
+                let capped = (shouldCapLongSegments && estimated > SessionTagSegmentedControl.maxSegmentWidth)
+                    ? SessionTagSegmentedControl.maxSegmentWidth
+                    : 0
+                control.setWidth(capped, forSegmentAt: index)
+            }
+            control.invalidateIntrinsicContentSize()
+            return true
+        }
+
+        @objc func valueChanged(_ sender: UISegmentedControl) {
+            onSelectIndex(sender.selectedSegmentIndex)
+        }
+    }
+}
+#endif
+
+/// One tag pill shown on the agents panel header row in select-apply or
+/// drag-to-tag mode, matching `GlassSelectButton` in height and pill chrome.
+/// Enlarges into a drop target while an agent row is being dragged, and pops
 /// to solid accent in front of the drag when actively accepting a drop.
 @available(iOS 26.0, macOS 26.0, *)
 struct SessionTagQuickFilterChip: View {
@@ -3856,62 +4382,6 @@ private struct TagChipDropDelegate: DropDelegate {
     }
 }
 #endif
-
-/// Whether the chip shows, decided on its own leaf too: read in the list's
-/// header, every question asked or answered in any chat drew every row of the
-/// list again, behind an open chat as well (131 ms of an iPhone 17 Pro Max
-/// fling, 12 November 2026).
-@available(iOS 26.0, macOS 26.0, *)
-private struct SessionsAttentionAccessory: View {
-    @Binding var needsAnswerOnly: Bool
-
-    var body: some View {
-        if PendingQuestionStore.shared.waitingCount > 0 || needsAnswerOnly {
-            SessionsAttentionChip(needsAnswerOnly: $needsAnswerOnly)
-        }
-    }
-}
-
-/// Kept on its own leaf so changes inside `PendingQuestionStore.waiting`
-/// redraw the chip without re-evaluating `GlassSessionsList.body`.
-@available(iOS 26.0, macOS 26.0, *)
-private struct SessionsAttentionChip: View {
-    @Binding var needsAnswerOnly: Bool
-
-    var body: some View {
-        let store = PendingQuestionStore.shared
-        let count = store.waiting.count
-        Button {
-            if needsAnswerOnly { needsAnswerOnly = false } else { WaitingOnYouCentre.shared.open() }
-        } label: {
-            HStack(spacing: 4) {
-                Image(systemName: needsAnswerOnly ? "checkmark.circle.fill" : "questionmark.bubble")
-                    .font(.ripulIcon(.caption2, weight: .semibold)) // theme-mapping: a new control, nothing is replaced
-                Text(store.hasMentions ? "\(count) for you" : "\(count) to answer")
-                    .font(.ripul(.caption, weight: .semibold)) // theme-mapping: a new control, nothing is replaced
-                    .lineLimit(1)
-            }
-            .foregroundStyle(.ripul(.accent)) // theme-mapping: a new control, nothing is replaced
-            .padding(.horizontal, 8)
-            .padding(.vertical, 4)
-            .background(.ripul(.accent).opacity(needsAnswerOnly ? 0.28 : 0.12), in: Capsule()) // theme-mapping: a new control, nothing is replaced
-            .overlay(Capsule().strokeBorder(.ripul(.accent).opacity(needsAnswerOnly ? 0 : 0.4), lineWidth: 1)) // theme-mapping: a new control, nothing is replaced
-            .contentShape(Capsule())
-        }
-        .buttonStyle(.plain)
-        .fixedSize()
-        .contextMenu {
-            Button { WaitingOnYouCentre.shared.open() } label: { Label("Answer Them", systemImage: "rectangle.stack") }
-            Button { needsAnswerOnly.toggle() } label: {
-                Label(needsAnswerOnly ? "Show All Chats" : "Show Only These Chats",
-                      systemImage: needsAnswerOnly ? "line.3.horizontal.decrease.circle.fill" : "line.3.horizontal.decrease.circle")
-            }
-        }
-        .accessibilityAddTraits(needsAnswerOnly ? .isSelected : [])
-        .accessibilityHint(needsAnswerOnly ? "Shows all chats again" : "Opens Waiting on You")
-        .uiKitIdentifier("GlassSessionsList.needsAnswerFilter")
-    }
-}
 
 /// Context-menu thinking-mode picker kept on its own leaf so `@ObservedObject`
 /// changes on `NavigationStore` (`navigatingToSessionId`, `showThinkingMode`)

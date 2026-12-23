@@ -12,8 +12,6 @@ import Foundation
 /// on top of these.
 public enum NativeChatPerformance {
     public enum Option: String, CaseIterable, Identifiable, Sendable {
-        /// The follow of a streaming tail asks for 60 frames a second; old: the display's rate.
-        case followRate
         /// The composer's glow at 12 frames a second and its shimmer at 20; old: Working Animations.
         case slowLoops
         /// Spinners stepped by the render server at 8 a second, only while on screen; old: system spinners.
@@ -22,22 +20,6 @@ public enum NativeChatPerformance {
         case incrementalRows
         /// The page stops its own chat pipeline and sends changes at most every 33 ms; old: both run.
         case leanForwarding
-        /// In a chat of more than 80 rows the mounted band holds still during a fling and
-        /// grows at rest; old: it moves with the scroll, mounting and dropping rows mid-fling.
-        case steadyBand
-        /// Following the end glides on a spring, at once and through layout passes, down
-        /// as well as up, holding the first row on screen still (5 November 2026); old: a
-        /// glide that set off at full speed, waited for layout passes, and went to the end
-        /// at once when the end came up or the band shrank.
-        case smoothFollow
-        /// The chat drawn by a UIKit list with one owner of its scroll position (9 November
-        /// 2026, `docs/plans/native-chat-viewport-owner.md`); old: the SwiftUI scroller with
-        /// its band and coordinator. Read when a chat view is made.
-        case ownedList
-        /// Message text can be selected in place; old: none, so a finger landing on a
-        /// message is offered to fewer recognizers. For measuring what selection costs a
-        /// touch (10 November 2026). Read when a message is drawn.
-        case textSelection
         /// The owned list places its rows once a layout, after its passes, and only those
         /// near the screen (11 November 2026); old: every mounted row placed in every pass.
         /// Read on every layout.
@@ -45,33 +27,15 @@ public enum NativeChatPerformance {
         /// Past 200 mounted rows the owned list drops two a layout (11 November 2026);
         /// old: down to 160 at once, about 40 hosting controllers freed in one frame.
         case gentleTrim
-        /// While the chat moves, a message far from the screen stays in the window, hidden
-        /// and out of its view controller, and leaves it once the chat has rested half a
-        /// second (12 November 2026). On a simulator, flinging chat-a, one came back in
-        /// 0.1 ms against 1.8 ms taken out of the window and put back, where SwiftUI lays
-        /// the whole row out again; long scrolls on the Duo brought back 165-204 rows
-        /// each. At rest only near rows stay: hidden ones laid out again for the keyboard.
-        /// Off by default since the evening of 12 November 2026: with it on, every one of
-        /// Peter's real scrolls on the Duo ended in a 148-322 ms frame about a quarter of a
-        /// second after the scroll stopped, all UIKit and its gesture system with none of
-        /// our code on the stack (4 of 4); with it off, none did (0 of 8). Synthetic flings
-        /// never showed it. Old: far messages leave the window at once. Read on every layout.
-        case hiddenFarRows
-        /// The bars and composer fold away as the chat scrolls and come back (the shell's
-        /// `WorkspaceChromeScrollTracking`, a display link publishing their frame each
-        /// frame). On the Duo, late frames in a fling were the main thread busy 16-21 ms
-        /// with under 1 ms of the list's layout, and the 8 ms sampler found SwiftUI graph
-        /// updates and the tracker's tick: off, for an A/B, they stay put. Read each frame.
-        /// Off by default since 15 November 2026 until it is rebuilt: in Peter's own use (a
-        /// busy chat opened cold and flicked through at once) the 17 Pro Max made 10-16
-        /// late frames with it on and 1 with it off, each frame of a fold redrawing the
-        /// shell's SwiftUI for 5-15 ms (Peter: "do what you need to do").
-        case barsFollowScroll
         /// The buttons of a message's tool calls are Liquid Glass. On Peter's Duo (13 November
         /// 2026) a scroll through a chat full of tool calls missed a frame every second or two
         /// with the main thread idle, the GPU's frames: glass is redrawn from what lies behind
         /// it in every frame that moves, and such a chat shows dozens. Off, for an A/B: the
         /// bordered capsules from before iOS 26. Read when a message is drawn.
+        /// Off by default on iOS since 14 December 2026: a 660-row ABBA on the 17 Pro Max
+        /// reduced late-frame time from 1634–1724 ms to 397–476 ms per sweep, and offscreen
+        /// passes from 28 to 19. The capsules keep their shape, labels and actions. Other
+        /// platforms retain their existing default; an explicit setting still wins.
         case glassToolButtons
         /// A touch landing on a chat that is still coasting goes to the list, which stops,
         /// and not into the messages under the finger, as on the system's own lists. On the
@@ -90,10 +54,6 @@ public enum NativeChatPerformance {
         /// search; old: every touch on the chat also searched the web view and its views.
         /// Read when the chat is drawn.
         case quietPageUnderChat
-        /// For measuring only: the closed drawer is taken out of the view tree, and built
-        /// when it starts to open. Off by default, as building it then costs the opening
-        /// its first frames. Read when the shell is drawn.
-        case closedDrawerOutOfTree
         /// A room's incoming bubble (`NativeAdaptiveGroupBubbleLayout`) keeps the sizes it
         /// measured for a width from its sizing to its placing. It measures its text at two
         /// widths to choose where the sender goes, in both passes, so four measurements of
@@ -110,35 +70,6 @@ public enum NativeChatPerformance {
         /// A row still joins the window half a screen before it shows. On by default since
         /// 24 November 2026 under a `.on` key. Old: a screen above and below. Read in each layout.
         case tightWindow
-        /// In one column, while a chat rests over the session list and covers it, the list
-        /// is not drawn. Under the Central Command room on the 17 Pro Max it was 698 of the
-        /// window's 1,716 layers in use, its glass panel included, which the render server
-        /// prepared every frame though none of it showed (15 November 2026); in a scroll's
-        /// first frames from rest the render server spent most of its time walking and
-        /// clipping layers. The back swipe draws it again from its first frame. Off by default
-        /// until measured. Old: drawn under the chat. Read when the columns are laid out.
-        case hideCoveredList
-        /// UIKit's own scroll edge effects on the chat list: the soft blur where messages
-        /// pass under the status bar. On the 17 Pro Max the render server spent about a third
-        /// of its time capturing what lies behind glass and blurs, and a scroll's frames
-        /// ran short of time whenever its clock was low (15 November 2026). Off by default since
-        /// 24 November 2026 under a `.off` key (`passes` & `render` median improved cleanly).
-        /// Read at once.
-        case scrollEdgeEffects
-        /// The chat list asks the display for 120 Hz from a finger's start to the end of its
-        /// coast, and stops at rest. With the blur under the status bar hidden, the room on the
-        /// 17 Pro Max missed twice the frames and both the app and the render server took
-        /// longer for the same work, as if the clocks dropped with the load (15 November
-        /// 2026); a steady rate through the coast may keep them up. Off by default until
-        /// measured. Read at once.
-        case motion120
-        /// The Agent screen reads its own place in the window (a GeometryReader's global
-        /// frame) to hold the top bar still while the keyboard lifts the screen. Every touch's
-        /// hit test marks the root's positions dirty and SwiftUI then works through what
-        /// depends on them, 10-13 ms of a finger landing on a coasting chat on the 17 Pro Max
-        /// (15 November 2026). Off, for an A/B of what that reader adds: it is not read, and
-        /// the top bar does not hold still for the keyboard. On by default. Read at once.
-        case keyboardStableReader
         /// The two-row composer is one glass surface: its plus, history, context and
         /// microphone buttons keep their icons but not a glass circle each inside the
         /// composer's glass, and its frosting is the glass's own (`.regular`), not a separate
@@ -167,12 +98,6 @@ public enum NativeChatPerformance {
         /// window, never reproduced with synthetic touches: this holds fewer. On by default since
         /// 24 November 2026 under a `.on` key. Read in each layout.
         case holdPassedRows
-        /// For measuring: the composer drawn with a solid fill, no glass and no frosting, and
-        /// its buttons without glass of their own. With its glass and the status-bar blur
-        /// hidden from a debugger, the room's frames shown late fell by about 90% on the 17
-        /// Pro Max, but planned one-frame gaps rose (16 November 2026); this switch makes that
-        /// comparison a proper one. Off by default; not a design. Read at once.
-        case composerPlain
         /// The tab bar's own glass is the only glass under it while it is open. The workspace
         /// bar puts a glass capsule behind the system's tab bar so the bar can fold into the
         /// round button as a chat scrolls; open, the system bar keeps a platter of its own
@@ -192,7 +117,10 @@ public enum NativeChatPerformance {
         case topBarGlassGroup
         /// The top bar keeps its glass buttons and title pill but not the blurred capsule
         /// behind them (`GlassTopBarOuterBackground`, the pure zero-tint Gaussian blur capsule).
-        /// Off by default: it changes how scrolling text blurs behind the bar. Read at once.
+        /// On by default since 10 December 2026 under a `.on` key: nesting `BackdropBlurEffectView`
+        /// (`CABackdropLayer` + `roundedClip`) behind `GlassEffectContainer`'s Liquid Glass pills
+        /// added +8–10 offscreen passes and +1.1 ms GPU per 120 Hz frame on iPhone 17 Pro Max
+        /// (App Store builds already hid this untinted private-filter backdrop). Read at once.
         case topBarNoOuterBlur
         /// A message's tool-call buttons are one group of glass (`GlassEffectContainer`,
         /// spacing 0), still pressable as before. On by default since 24 November 2026 under
@@ -274,16 +202,6 @@ public enum NativeChatPerformance {
         /// all four whole: 175-300 ms busy per switch on the 15 Pro Max (19 November 2026,
         /// `tabBench`). Off by default until measured. Read at each flip.
         case screenShownLeaves
-        /// Every button and pill in the two-row composer (plus, history, context, microphone,
-        /// pause, play, stop, send, note, the composer's actions and the recent @ pills) keeps its
-        /// icon or text but not a glass shape of its own; the composer's own glass and frosting
-        /// stay as they are. The March design for the left buttons (a62d81635 meant to suppress
-        /// their nested glass and passed nil, which draws clear glass); Peter asked for every
-        /// button to match (16 November 2026). Measured on the Duo in the Central Command room
-        /// with the left four only: 36 offscreen passes a frame against 44, the same missed
-        /// frames on flicks. Off by default until Peter has chosen between this, today's and
-        /// `composerFilledButtons`. Read at once.
-        case composerPlainButtons
         /// Every button and pill in the two-row composer keeps its circle or capsule, drawn as a
         /// translucent fill rather than glass: the shape stays, with no backdrop for the render
         /// server to capture as messages move under it. Measured on the Duo in the Central
@@ -291,39 +209,9 @@ public enum NativeChatPerformance {
         /// each button in its own glass. Peter chose it over plain buttons and today's glass on
         /// 16 November 2026, so it is on by default, stored under a new key (`.filled`) so a
         /// phone that kept it off while it was measured takes the default. It wins over
-        /// `composerPlainButtons`, `composerPlain` and `composerOneGlass` for the buttons, and
-        /// those are cleared once at launch (`ComposerButtonLook.clearOldSwitchesOnce`). Read at once.
+        /// `composerOneGlass` for the buttons, and legacy keys are cleared once at launch
+        /// (`ComposerButtonLook.clearOldSwitchesOnce`). Read at once.
         case composerFilledButtons
-        /// A running chat's stepping loops (the tool spinner, 8 steps a second, and the
-        /// waiting glyph, about 7) ask the render server for the composer glow's frames (12
-        /// a second, or the Working Animations rate) rather than their own. Each still steps
-        /// at its own rate, on the glow's frames, so the screen is drawn about 12 times a
-        /// second instead of about 29: on the 15 Pro Max a running chat drew 29 frames a
-        /// second at 7.7 ms each, 221 ms of render server a second, the three loops falling
-        /// on different frames (16 November 2026). Measured on and off on the 15 Pro Max
-        /// (0b77c9681, a running chat, off-on-on-off): 23-27 frames a second either way,
-        /// 147-164 ms of render server a second on against 161-233 off. The loops were not
-        /// what drew the frames; the running chat's own content (streamed text, tool rows,
-        /// the title pill following each tool) was. Off, and a candidate for removal.
-        /// Loops started after the change take it.
-        case sharedLoopFrames
-        /// For measuring only: the workspace tab bar (`WorkspaceNativeTabBar`, with the
-        /// system's own glass platter and lens) drawn at zero opacity, so the render server
-        /// stops blurring what scrolls under it. The bar still takes its space and nothing
-        /// moves; it cannot be pressed. `hideTabBar` hides the system tab bar, not this one
-        /// (17 November 2026, asked by the session-list agent). Off by default. Read at once.
-        case workspaceBarLeftOut
-        /// The chat pane in a hosting controller of its own, and a picture of it slides instead
-        /// of the chat: under the finger on a swipe back, through its landing, and through an
-        /// open's slide in (`ChatPaneHost`). A SwiftUI slide moved and laid out the chat's
-        /// views and redrew its glass every frame: 70-110 offscreen passes a frame on a swipe
-        /// back on the 15 Pro Max against 7 at rest (17 November 2026). Measured with the
-        /// slide bench on the 15 (352c14c7d, off-on-on-off-off, four rounds each): back swipes
-        /// 76-80 ms late per swipe against 81-97 off, within noise, each keeping its one 55-75
-        /// ms frame (the list re-attaching as the swipe starts); opens worse, 142-196 ms against
-        /// 101-115, the fresh picture's `afterScreenUpdates: true` landing on the tap. Off, and
-        /// a candidate for removal. Read at launch.
-        case snapshotSlides
         /// A picture of the covered session list, taken as it hides, is what a swipe back
         /// reveals; the live list is shown again once the list is at rest (`DetachableHost`).
         /// Showing the hidden list on the swipe's first frame cost that frame 55-75 ms of main
@@ -437,6 +325,9 @@ public enum NativeChatPerformance {
         /// On by default since 22 November 2026: on the Test iPhone 12, flicking the list, the
         /// strut cost 130 ms a minute off (11,378 measures) and 5 ms on, with the same rows.
         case rowStrutCache
+        /// Reuse row sizes and alignment dimensions until the layout changes.
+        /// Off until the same-build phone comparison verifies its cost.
+        case sessionRowLayoutCache
         /// The Agents screen's list and chat as child controllers of one UIKit container, the
         /// list hidden while the chat covers it (`docs/plans/agents-split-container.md`,
         /// Step 1a). Read when the screen is made. Off by default until measured.
@@ -473,15 +364,6 @@ public enum NativeChatPerformance {
         /// sweep on the 17 Pro Max, 19 November 2026). On by default since 24 November 2026 under a
         /// `.on` key. Read as the chat grows.
         case growthReachesOneSide
-        /// The next page of older history is asked for further ahead: six screens from the first
-        /// row while the reader moves, two at rest (three and one before), and again as soon as
-        /// the last page has landed rather than 1.5 s after asking. A fast read back reached the
-        /// top before its page came, and the page then went in mid-scroll (worst frames 105-148
-        /// ms on the Test iPhone 12, 20 November 2026). Measured there over 8 interleaved rounds of
-        /// the history bench from a fresh launch: no difference (12.6 against 13.9 hitches, 398
-        /// against 379 ms lost; the order of the arms mattered more), so it stays off. Read in
-        /// each scroll.
-        case olderPagesAskedEarly
         /// A chat on a hidden tab keeps its geometry (the bar's top chrome, the composer's
         /// clearance and resting lift) to itself until it is shown, instead of writing it into its
         /// state and running its body again. A turn of the 17 Pro Max with Home shown redrew the
@@ -493,16 +375,6 @@ public enum NativeChatPerformance {
         /// Home shown the hidden AgentView redrew on `composerRestingDrop` (about 0.75 a fold over
         /// 20 folds), so that is held too. Read as each value arrives.
         case hiddenChatHoldsGeometry
-        /// The app's window skips a scene update that brings the same launch (a turn, a fold,
-        /// coming back to the app): the scene hands it a new binding each time, which SwiftUI
-        /// reports as `_launch changed` and answers by running the whole window from its root.
-        /// Every turn of the 17 Pro Max did this, as did Peter's Duo on coming back (21 November
-        /// 2026). Its own state and environment still update it. Measured on the 17 Pro Max (4
-        /// rounds of turns, 21 November 2026): no effect. The window still ran on `_launch changed`
-        /// every turn, since SwiftUI updates a scene's binding itself whatever `.equatable()` says,
-        /// and that run is one small body (turns stayed 157-260 ms busy either way). Stays off.
-        /// Read in each scene update.
-        case windowSkipsSameLaunch
         /// A turn or fold settles the chat's chrome once: the bar's top chrome, the composer's
         /// clearance, resting drop and lift that arrive while the window changes size are held and
         /// the last of each applied when the change ends. On the 17 Pro Max a turn to portrait set
@@ -612,12 +484,6 @@ public enum NativeChatPerformance {
         /// sequences left a landscape-height layout in an upright window (23 November 2026). Off
         /// by default until proven. Read at each mismatch.
         case layoutCheckRelayout
-        /// Tall incoming group messages (relayed agent messages, people, room posts) split into
-        /// parts again, as before 86d3d9f490 kept them whole: their parts were laid out out of line
-        /// with the avatar's column, so they stay whole by default. For measuring what keeping
-        /// them whole costs (the nightly history bench's hitches rose the night it landed, 24
-        /// November 2026). Off by default. Read as the chat's rows are built.
-        case splitGroupMessages
         /// Pulling the screen switcher open leaves the chat on its own layer: a cover over the
         /// rail stays, a full-window one is hidden and shown again as the overview closes. Taken
         /// down, the chat moved back into the shell as the pull began, every row attached again:
@@ -666,6 +532,12 @@ public enum NativeChatPerformance {
         /// that stored it during the A/B takes the default; `ripul://perf?nativeChat.listPulseHalfRate=off`
         /// turns it off. Read as a pulse starts.
         case listPulseHalfRate
+        /// A chat shorter than the screen rests just above the composer, where a longer one's end
+        /// is, and each message comes up from there. Before it, a new chat started under the title
+        /// bar, filled downward and began to scroll only once the screen was full (Peter, 22
+        /// December 2026: "I want it to scroll up smoothly from the bottom, even on a new chat").
+        /// A look, not a cost, so on by default. Read on every layout of the chat.
+        case shortChatsRestAtEnd
 
         public var id: String { rawValue }
 
@@ -676,10 +548,10 @@ public enum NativeChatPerformance {
         /// (`NativeChatPerformanceDefaultsTests` lists every default for review).
         public var defaultsOn: Bool {
             switch self {
-            case .sceneSizeHold, .followRate, .slowLoops, .pacedSpinners, .incrementalRows, .leanForwarding, .steadyBand,
-                 .smoothFollow, .ownedList, .textSelection, .nearPlacement, .gentleTrim, .glassToolButtons,
+            case .sceneSizeHold, .slowLoops, .pacedSpinners, .incrementalRows, .leanForwarding,
+                 .nearPlacement, .gentleTrim,
                  .coastTouchStops, .quietDrawer, .quietPageUnderChat,
-                 .keyboardStableReader, .composerOneGlass, .tabBarOneGlass, .moveOnlyNearRows,
+                 .composerOneGlass, .tabBarOneGlass, .moveOnlyNearRows,
                  .pulsesFollowTab, .voiceStartOffMain, .composerFilledButtons, .chatLayerListPicture,
                  .chatLayerListPictureHold, .fastObservationDates, .voiceModeLeaf, .prewarmListedChats,
                  .coveredListIdle, .rowStrutCache, .listPulseHalfRate, .hiddenScreensIgnoreKeyboard,
@@ -688,56 +560,46 @@ public enum NativeChatPerformance {
                  .turnPredictsShellMeasures, .agesPauseWhileScrolling,
                  .groupBubbleCache, .groupBubbleMeasuresOnce, .toolStripFramesByGeometryChange,
                  .listSkipsIdleUpdates, .edgeExposureOncePerTouch, .consoleLogsWaitForRest,
-                 .growthReachesOneSide, .topBarGlassGroup, .toolStripGlassGroup,
-                 .scrollButtonFadeOnly, .tightWindow, .holdPassedRows:
+                 .growthReachesOneSide, .topBarGlassGroup, .topBarNoOuterBlur, .toolStripGlassGroup,
+                 .scrollButtonFadeOnly, .tightWindow, .holdPassedRows,
+                 .shortChatsRestAtEnd:
                 return true
-            case .hiddenFarRows, .barsFollowScroll, .closedDrawerOutOfTree,
-                 .hideCoveredList, .motion120, .composerPlain, .scrollEdgeEffects,
-                 .topBarNoOuterBlur,
-                 .warmAroundTouches,
-                 .screenShownLeaves, .composerPlainButtons, .sharedLoopFrames,
-                 .workspaceBarLeftOut, .snapshotSlides, .chatLandTwoStep, .chatLayerListLiveWhenQuiet,
+            case .warmAroundTouches, .sessionRowLayoutCache,
+                 .screenShownLeaves,
+                 .chatLandTwoStep, .chatLayerListLiveWhenQuiet,
                  .keepComposerChrome, .composerChromeKeptOffTab, .composerSpeechKept, .composerTurnLeaf, .foldKeepsBarMetrics, .parkedAgentPage,
                  .composerRoomQuiet, .prebuildChatOnRest, .composerQuietGeometry, .liveSlides,
                  .composerSkipsParent, .siriContextOffMain, .resignKeyboardOnEdgeTouch, .openTailBand,
                  .agentSplitContainer, .parkedCoverDropsFarRows,
-                 .olderPagesAskedEarly, .hiddenChatHoldsGeometry,
-                 .windowSkipsSameLaunch,
-                 .textDrawnOffMain, .layoutCheckRelayout, .splitGroupMessages,
+                 .hiddenChatHoldsGeometry,
+                 .textDrawnOffMain, .layoutCheckRelayout,
                  .turnInsetsFromOwnPose:
                 return false
+            case .glassToolButtons:
+                #if os(iOS) && !targetEnvironment(macCatalyst)
+                return false
+                #else
+                return true
+                #endif
             }
         }
 
         public var title: String {
             switch self {
-            case .followRate: return "Follow at 60 fps"
             case .slowLoops: return "Slow composer glow"
             case .pacedSpinners: return "Paced spinners"
             case .incrementalRows: return "Update changed rows only"
             case .leanForwarding: return "Lean page forwarding"
-            case .steadyBand: return "Steady band in long chats"
-            case .smoothFollow: return "Smooth follow"
-            case .ownedList: return "Owned chat list"
-            case .textSelection: return "Select text in messages"
             case .nearPlacement: return "Place rows near the screen"
             case .gentleTrim: return "Drop rows a few at a time"
-            case .hiddenFarRows: return "Hide far messages in place"
-            case .barsFollowScroll: return "Bars follow the scroll"
             case .glassToolButtons: return "Glass tool buttons"
             case .coastTouchStops: return "A touch stops a coasting chat"
             case .quietDrawer: return "Leave the closed drawer out of touches"
             case .quietPageUnderChat: return "Leave the page under the chat out of touches"
-            case .closedDrawerOutOfTree: return "Build the drawer only to open it"
             case .groupBubbleCache: return "Measure a room's bubble once"
             case .tightWindow: return "Fewer rows in the window"
-            case .hideCoveredList: return "Leave the covered list undrawn"
-            case .scrollEdgeEffects: return "Blur under the status bar"
-            case .motion120: return "Hold 120 Hz while the chat moves"
-            case .keyboardStableReader: return "Top bar holds still for the keyboard"
             case .composerOneGlass: return "One glass composer"
             case .holdPassedRows: return "Keep passed messages ready"
-            case .composerPlain: return "Plain composer (measuring)"
             case .tabBarOneGlass: return "One glass under the tab bar"
             case .topBarGlassGroup: return "Top bar glass as one group"
             case .topBarNoOuterBlur: return "Top bar without its blurred capsule"
@@ -751,11 +613,7 @@ public enum NativeChatPerformance {
             case .pulsesFollowTab: return "Row pulses stop on other tabs"
             case .voiceStartOffMain: return "Voice mode starts the mic off the main thread"
             case .screenShownLeaves: return "Tab switches re-run only what catches up"
-            case .composerPlainButtons: return "Composer buttons without glass"
             case .composerFilledButtons: return "Composer buttons filled, not glass"
-            case .sharedLoopFrames: return "Loops share frames"
-            case .workspaceBarLeftOut: return "Tab bar left out (measuring)"
-            case .snapshotSlides: return "Slide a picture of the chat"
             case .chatLayerListPicture: return "Reveal a picture of the list"
             case .chatLayerListPictureHold: return "Keep the list picture through the landing"
             case .chatLandTwoStep: return "Land a swipe back in two steps"
@@ -777,14 +635,13 @@ public enum NativeChatPerformance {
             case .openTailBand: return "Open a chat at its last rows first"
             case .coveredListIdle: return "Covered session list does nothing"
             case .rowStrutCache: return "Session rows measure their line height once"
+            case .sessionRowLayoutCache: return "Reuse session row measurements"
             case .agentSplitContainer: return "Agents screen as a UIKit container"
             case .sceneSizeHold: return "Keep the screen's size while away"
             case .listSkipsIdleUpdates: return "Chat list skips updates that change nothing"
             case .parkedCoverDropsFarRows: return "Hidden chat keeps only on-screen messages"
             case .growthReachesOneSide: return "Chat prepares all of its history above at rest"
-            case .olderPagesAskedEarly: return "Older messages fetched further ahead"
             case .hiddenChatHoldsGeometry: return "Hidden chat waits to be shown to follow a turn"
-            case .windowSkipsSameLaunch: return "Window ignores scene updates that change nothing"
             case .turnSettlesChatChromeOnce: return "A turn or fold lays the chat out once"
             case .turnPredictsShellMeasures: return "A turn or fold updates the shell once"
             case .hiddenScreensIgnoreKeyboard: return "Hidden screens ignore the keyboard"
@@ -794,11 +651,11 @@ public enum NativeChatPerformance {
             case .textDrawnOffMain: return "Message text laid out off the main thread"
             case .agesPauseWhileScrolling: return "Chat ages pause while scrolling"
             case .layoutCheckRelayout: return "Lay out again when a pose goes wrong"
-            case .splitGroupMessages: return "Tall group messages drawn in parts"
             case .switcherKeepsChatCover: return "Screen switcher keeps the chat in place"
             case .turnInsetsFromOwnPose: return "Turns learn the rail's room only from that pose"
             case .chatCoverInPlace: return "An open chat stays in the Agent tab"
             case .listPulseHalfRate: return "Running pulse at 15 frames a second"
+            case .shortChatsRestAtEnd: return "New chats start at the bottom"
             case .prewarmListedChats: return "Wake the list's first chats"
             case .resignKeyboardOnEdgeTouch: return "Keyboard away as a finger lands on the edge"
             }
@@ -806,8 +663,6 @@ public enum NativeChatPerformance {
 
         public var detail: String {
             switch self {
-            case .followRate:
-                return "Scrolling to new text while a reply streams asks for 60 frames a second. Off: the display's full rate, up to 120."
             case .slowLoops:
                 return "The composer's glow breathes at 12 frames a second and its shimmer sweeps at 20. Off: they run at the Working Animations rate."
             case .pacedSpinners:
@@ -816,22 +671,10 @@ public enum NativeChatPerformance {
                 return "Each streamed change updates only the rows it touched. Off: every row is rebuilt, sorted and compared on each change."
             case .leanForwarding:
                 return "While native chat shows, the page stops drawing its own chat and sends changes at most every 33 ms. Off: the page keeps its full chat pipeline running."
-            case .steadyBand:
-                return "In a chat of more than 80 rows, the rows kept ready hold still while you fling and are added a few at a time once it stops. Off: they move with the scroll, adding and dropping rows mid-fling."
-            case .smoothFollow:
-                return "A sent message and a streaming reply glide to the end on a spring, at once, and the chat comes down with the keyboard. Off: the glide waits for layout and the chat goes to the end at once when the keyboard drops."
-            case .ownedList:
-                return "The chat is a UIKit list with one owner of its scroll position: nothing on screen moves when messages land above it or the composer folds and unfolds. Off: the SwiftUI scroller from before 9 November 2026. Open the chat again after changing it."
-            case .textSelection:
-                return "Message text can be selected where it is. Off: it can't, and a finger landing on a message is offered to fewer gesture recognizers. Open the chat again after changing it."
             case .nearPlacement:
                 return "Each layout moves the messages near the screen once. Off: every message kept ready is moved in every pass of a layout, up to six times a frame."
             case .gentleTrim:
                 return "Past 200 messages kept ready, the farthest are dropped two a frame. Off: about 40 are dropped in one frame."
-            case .hiddenFarRows:
-                return "While you scroll, a message far from the screen is hidden where it is, so one scrolled back to shows again at once; it leaves the window once the chat rests. Off: it leaves the window at once, and coming back is laid out again in the frame it returns in."
-            case .barsFollowScroll:
-                return "The top bar and the composer fold away as you scroll and come back. Off: they stay where they are while you scroll."
             case .glassToolButtons:
                 return "A message's tool-call buttons are Liquid Glass. Off: plain bordered capsules, which the GPU need not redraw from what lies behind them as the chat scrolls. Open the chat again after changing it."
             case .coastTouchStops:
@@ -840,26 +683,14 @@ public enum NativeChatPerformance {
                 return "While the drawer is closed, a touch does not look for what it landed on in the drawer behind the screen. Off: every touch searches the closed drawer too. Relaunch after changing it."
             case .quietPageUnderChat:
                 return "While a chat is drawn natively, a touch does not look into the web page under it. Off: every touch on the chat searches the page's views too."
-            case .closedDrawerOutOfTree:
-                return "For measuring: the drawer is built only when it starts to open, not kept behind the screen. Its opening then starts with building it. Relaunch after changing it."
             case .groupBubbleCache:
                 return "A room message's bubble keeps the sizes it measured when it is placed. Off: its text is measured at both widths again."
             case .tightWindow:
                 return "Messages join the window half a screen before they show, and leave it half a screen after. Off: a whole screen."
-            case .hideCoveredList:
-                return "While a chat covers the session list, the list is not drawn under it; a back swipe draws it again. Off: it is drawn under the chat. Open the chat again after changing it."
-            case .scrollEdgeEffects:
-                return "Messages passing under the status bar are softly blurred by the system. Off: no blur there, so the render server skips its backdrop and blur each frame."
-            case .motion120:
-                return "While a finger or a coast moves the chat, the display is asked for 120 frames a second, through the end of the coast. Off: the system lowers the rate as the coast slows."
-            case .keyboardStableReader:
-                return "The Agent screen reads where it sits in the window, so its top bar stays put while the keyboard lifts the screen. Off: no reading, which every touch otherwise refreshes, and the bar moves with the screen."
             case .composerOneGlass:
                 return "The composer's buttons sit on its glass without a glass circle each, and its frosting is the glass's own: fewer backdrops for the GPU to redraw as the chat scrolls. Off: each button has its own glass, over a blur under clear glass."
             case .holdPassedRows:
                 return "Messages you scroll past stay hidden where they are, up to 60, so scrolling back only shows them. Off: they leave once the chat rests, and each one scrolled back is laid out and drawn again."
-            case .composerPlain:
-                return "For measuring: the composer is a solid card with plain buttons, no glass. Off: Liquid Glass."
             case .tabBarOneGlass:
                 return "While the tab bar is open, only the system's own glass is drawn under it; the extra capsule shows only as it folds into the round button. Off: both are drawn."
             case .topBarNoOuterBlur:
@@ -886,8 +717,6 @@ public enum NativeChatPerformance {
                 return "Voice mode brings the microphone up on a queue of its own, so the screen keeps moving while it starts. Off: the screen waits for it."
             case .screenShownLeaves:
                 return "Switching tabs re-runs the Agents screen, its list and the chat only where they must catch up on being shown. Off: each runs whole on every switch."
-            case .composerPlainButtons:
-                return "Every button and pill in the composer sits on its glass without a glass shape of its own; the composer keeps its frosting. Off: each has its own glass."
             case .composerFilledButtons:
                 return "Every button and pill in the composer keeps its circle or capsule as a soft fill instead of glass; the composer keeps its frosting. Off: each has its own glass."
             case .chatLayerListPictureHold:
@@ -900,6 +729,8 @@ public enum NativeChatPerformance {
                 return "A finger resting on a row lays the chat out out of sight, so its slide has nothing new to draw. Off: the chat is laid out as it slides."
             case .listPulseHalfRate:
                 return "A running chat's pulse in the list redraws 15 times a second instead of 30, halving what the screen redraws while agents work. Off: 30 times a second."
+            case .shortChatsRestAtEnd:
+                return "A chat shorter than the screen sits just above the message box, and each message slides up from there. Off: it starts under the title bar and fills downward until the screen is full."
             case .keyboardReadByChatHost:
                 return "When the keyboard comes up, only the chat moves its last message clear of it; the screen around it, the message box included, isn't rebuilt. Off: the whole screen follows the keyboard."
             case .groupBubbleMeasuresOnce:
@@ -914,8 +745,6 @@ public enum NativeChatPerformance {
                 return "When the phone turns or the Duo folds, the Agents screen guesses its new width only from widths it measured in that same pose, so a guess can't carry the last pose's rail into the next one. Off: a turn can learn from a width measured in the pose before."
             case .chatCoverInPlace:
                 return "An open chat stays where it is in the Agent tab and the tab's other views are hidden around it, so opening a chat, going back and turning or folding don't build the chat again. Off: the chat moves onto its own layer over the tab and back, and is built again each time."
-            case .splitGroupMessages:
-                return "Very tall messages from agents and people in a group are drawn in parts, as your own are. Their parts don't yet line up with the sender's picture, so this is for measuring. Off: they are drawn whole."
             case .layoutCheckRelayout:
                 return "After the phone turns, folds or shares the screen, if the app finds its own layout wrong (part of the screen left empty, the list under the rail), it lays itself out again. Off: it only notes the mistake in its log."
             case .agesPauseWhileScrolling:
@@ -926,12 +755,8 @@ public enum NativeChatPerformance {
                 return "A turn or fold uses the tab bar and column sizes the app last saw at the new size, so the screen is laid out once instead of two or three times. Off: they are measured again after each turn."
             case .turnSettlesChatChromeOnce:
                 return "While the phone turns or the Duo folds, the message box and the bar over the chat wait for the final size and move once. Off: they follow each size on the way."
-            case .windowSkipsSameLaunch:
-                return "A turn, a fold or coming back to the app no longer rebuilds the whole window when nothing it shows has changed. Off: the window rebuilds from its root each time."
             case .hiddenChatHoldsGeometry:
                 return "A chat behind another tab takes a turn or fold only when you come back to it, so a turn on Home doesn't redraw it. Off: it redraws with every turn."
-            case .olderPagesAskedEarly:
-                return "Scrolling back through a chat asks for older messages six screens before the top, and again as soon as each page arrives. Off: three screens before, and no sooner than 1.5 s after the last."
             case .growthReachesOneSide:
                 return "At the end of a chat, the messages above are all prepared while it rests, up to 160, so scrolling back through history has nothing new to build. Off: up to 80 above are prepared."
             case .parkedCoverDropsFarRows:
@@ -942,6 +767,8 @@ public enum NativeChatPerformance {
                 return "While Ripul is in the background, the screen keeps its size and appearance, so the pictures iOS takes for the app switcher don't lay it out again at other sizes; the real size is applied once on return. Off: each picture lays the whole screen out. Takes effect when the window is next made."
             case .agentSplitContainer:
                 return "The agents list and the chat are two separate screens inside one container, and the list is hidden while a chat covers it. Off: one SwiftUI layout holds both. Takes effect when the Agents screen is next made."
+            case .sessionRowLayoutCache:
+                return "Reuses a session row's measurements until its content or layout changes. Keeps separator and text alignment unchanged. Off while its scrolling cost is being measured."
             case .rowStrutCache:
                 return "Each session row's line height is measured once per text size and reused, not measured again every time the list lays out. Off: measured on every layout."
             case .coveredListIdle:
@@ -980,12 +807,6 @@ public enum NativeChatPerformance {
                 return "A swipe back lands in two steps: the bars switch first, the list's rows a moment later. Off: both on the same frame."
             case .chatLayerListPicture:
                 return "A swipe back from a chat reveals a picture of the session list, and the live list replaces it once the swipe has landed. Off: the live list is shown as the swipe starts."
-            case .snapshotSlides:
-                return "Opening a chat and swiping back move a picture of it, so nothing in it is laid out or redrawn under the finger. Off: the chat itself moves. Relaunch after changing it."
-            case .workspaceBarLeftOut:
-                return "For measuring: the tab bar is not drawn, so nothing is blurred under it; it cannot be pressed. Off: the tab bar as always."
-            case .sharedLoopFrames:
-                return "A running chat's spinner and waiting glyph step on the composer glow's frames, so the screen is drawn about 12 times a second. Off: each asks for its own frames, about 29 a second together."
             }
         }
 
@@ -1016,8 +837,8 @@ public enum NativeChatPerformance {
             case .edgeExposureOncePerTouch: return "ripul.nativeChatPerf.edgeExposureOncePerTouch.on"
             case .consoleLogsWaitForRest: return "ripul.nativeChatPerf.consoleLogsWaitForRest.on"
             case .growthReachesOneSide: return "ripul.nativeChatPerf.growthReachesOneSide.on"
-            case .scrollEdgeEffects: return "ripul.nativeChatPerf.scrollEdgeEffects.off"
             case .topBarGlassGroup: return "ripul.nativeChatPerf.topBarGlassGroup.on"
+            case .topBarNoOuterBlur: return "ripul.nativeChatPerf.topBarNoOuterBlur.on"
             case .toolStripGlassGroup: return "ripul.nativeChatPerf.toolStripGlassGroup.on"
             case .scrollButtonFadeOnly: return "ripul.nativeChatPerf.scrollButtonFadeOnly.on"
             case .tightWindow: return "ripul.nativeChatPerf.tightWindow.on"
@@ -1037,10 +858,13 @@ public enum NativeChatPerformance {
     /// mounts a layout while it moves, in place of its own number, for an A/B on a phone
     /// (`NativeChatListScroller.overscanMountsWhileMoving`). Nil keeps the list's.
     @MainActor public static var debugOverscanMountsWhileMoving: Int?
-    /// `ripul://perf?motionMin=80`: the lowest rate `motion120` asks for while the chat moves,
-    /// in place of 120, in case holding 120 Hz into a coast's slow tail costs frames of its
-    /// own where the system would ease to 60 (Antigravity, 15 November 2026).
-    @MainActor public static var debugMotionMinimumRate: Float = 120
+    /// `ripul://perf?list.forceLayoutMeasurements=on|off`: opt into synchronous
+    /// row layout for MDLAYOUT/attach timing. Normal probes leave UIKit's layout
+    /// scheduling alone; forcing a pass can itself change the measured frame.
+    @MainActor public static var debugForceLayoutMeasurements = false
+    /// `ripul://perf?history.reuseRows=on|off`: compare older-page insertion with
+    /// the full-history sort and tool-group rebuild, without changing rendering.
+    @MainActor public static var debugReuseOlderPageRows = true
     /// `ripul://perf?heldRowsCap=16`: how many hidden rows `holdPassedRows` keeps in the
     /// window, in place of 60, to size it by measurement (nil keeps 60).
     @MainActor public static var debugHeldRowsCap: Int?
@@ -1056,6 +880,26 @@ public enum NativeChatPerformance {
     /// starts a scroll (14 November 2026: 16-24 ms, much of it SwiftUI's gesture system
     /// making the reply swipe's recogniser as the finger landed). Messages drawn after.
     @MainActor public static var debugRowGesturesOff: Set<String> = []
+    #endif
+
+    #if DEBUG
+    /// `ripul://perf?pill=hidden` (or `fixed`, `above`, `current`): the trailing pill beside the bottom
+    /// bar, to measure what its glass costs. Beside the open bar only the open Duo has room for
+    /// it, so its glass lies over the scrolling content there and nowhere else, and it is
+    /// resized in every frame of the fold (22 December 2026). In memory: a relaunch is `current`.
+    public enum TrailingPillArm: String, CaseIterable, Sendable {
+        /// Not drawn and not laid out. It keeps its claims, so no floating button takes its place.
+        case hidden
+        /// Beside the open bar it keeps its open size through the fold, and only moves.
+        case fixed
+        /// Over the bar's trailing end, open and folded, on screens with no bar of their own
+        /// beside it (Home): a second live glass over the scrolling content, sized and moved by
+        /// the fold as beside the Duo's bar, on a phone with no room for it there. Drawn with
+        /// no button to show too.
+        case above
+        case current
+    }
+    @MainActor public static var debugTrailingPill: TrailingPillArm = .current
     #endif
 
     /// Whether one part of the bars' fold follows it (always, outside the A/B above).
@@ -1126,7 +970,7 @@ public enum NativeChatPerformance {
     }
 
     /// A switch's value: a Bool from Settings, or the text of a launch argument
-    /// (`-ripul.nativeChatPerf.ownedList NO`), which UserDefaults keeps as a string.
+    /// (`-ripul.nativeChatPerf.textDrawnOffMain YES`), which UserDefaults keeps as a string.
     /// Read as a Bool alone, a launch argument was ignored, and A/B tests that passed
     /// one ran the new behaviour on both sides (12 November 2026).
     private static func flag(_ value: Any?) -> Bool? {

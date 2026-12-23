@@ -9,6 +9,10 @@ final class ThemeDocumentHandoffTests: XCTestCase {
     private static let loud = Data(##"{"schema":1,"name":"Loud","roles":{"ripul.accent":"#FF00FF"},"typography":{"families":{"text":"Georgia"}}}"##.utf8)
     private static let plain = Data(#"{"schema":1,"name":"Ripul","palette":{},"roles":{}}"#.utf8)
 
+    override func setUp() async throws {
+        RipulTheme.resetToDefaults()
+    }
+
     override func tearDown() async throws {
         RipulTheme.resetToDefaults()
     }

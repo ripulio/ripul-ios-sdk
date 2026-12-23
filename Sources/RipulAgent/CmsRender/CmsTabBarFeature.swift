@@ -2,9 +2,8 @@ import Foundation
 
 /// The tab bar's feature button (`tabBar.featureButton`; plan
 /// docs/plans/cms-tab-bar-feature-button.md, docs/cms-app-view.md "The
-/// feature button"): an outsized, branded button in a slot of the bar that
-/// runs an action instead of opening a tab, as WAC's centre WAC In / WAC Out
-/// button does. The rules are the web's
+/// feature button"): a branded button that runs an action or opens its
+/// own root page. The rules are the web's
 /// (`packages/shared-types/src/cmsTabBarFeature.ts`), held equal by
 /// `cmsTabBarFeature.cases.json` (CmsTabBarFeatureTests).
 ///
@@ -106,6 +105,8 @@ struct CmsTabBarFeature: Equatable {
 
     /// `nil` is `center`; else how many tabs come before it.
     var slot: Int?
+    /// A fixed destination across variants. The tap action remains the fallback.
+    var targetPageSlug: String?
     var query: String?
     var look: Look
     var act: Act?
@@ -116,6 +117,8 @@ struct CmsTabBarFeature: Equatable {
     init?(_ json: CmsJSON?) {
         guard let o = json?.objectValue else { return nil }
         if case .number(let n)? = o["slot"], n == n.rounded() { slot = Int(n) } else { slot = nil }
+        targetPageSlug = o.string("targetPageSlug")?.trimmingCharacters(in: .whitespacesAndNewlines)
+        if targetPageSlug?.isEmpty == true { targetPageSlug = nil }
         query = o.string("query").flatMap { $0.isEmpty ? nil : $0 }
         look = Look(o)
         act = Act(o)

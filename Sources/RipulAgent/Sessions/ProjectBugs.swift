@@ -90,6 +90,18 @@ public enum BugStatus: String, Codable, CaseIterable, Sendable {
         case .wontFix, .duplicate: return .ripul(.textTertiary)
         }
     }
+
+    /// Statuses a user is allowed to set on `bug`, matching server permissions in `bugs.ts`.
+    public static func allowedTransitions(for bug: ProjectBug) -> [BugStatus] {
+        if bug.canTriage { return BugStatus.allCases }
+        guard bug.canVerify else { return [bug.status] }
+        var options: [BugStatus] = [bug.status]
+        if bug.status == .fixed { options.append(.verified) }
+        if bug.status == .fixed || bug.status.isClosed {
+            if !options.contains(.open) { options.append(.open) }
+        }
+        return options
+    }
 }
 
 public enum BugSeverity: String, Codable, CaseIterable, Sendable {
@@ -117,6 +129,94 @@ public enum BugSeverity: String, Codable, CaseIterable, Sendable {
     }
 }
 
+public enum BugKind: String, Codable, CaseIterable, Sendable {
+    case bug
+    case feature
+    case improvement
+
+    public var label: String {
+        switch self {
+        case .bug: return "Bug"
+        case .feature: return "Feature Request"
+        case .improvement: return "Improvement"
+        }
+    }
+
+    public var shortLabel: String {
+        switch self {
+        case .bug: return "Bug"
+        case .feature: return "Feature"
+        case .improvement: return "Improvement"
+        }
+    }
+
+    public var icon: String {
+        switch self {
+        case .bug: return "ladybug"
+        case .feature: return "sparkles"
+        case .improvement: return "arrow.up.circle"
+        }
+    }
+
+    public var color: Color {
+        switch self {
+        case .bug: return .ripul(.danger)
+        case .feature: return .ripul(.accent)
+        case .improvement: return .ripul(.info)
+        }
+    }
+}
+
+public enum BugPriority: String, Codable, CaseIterable, Sendable {
+    case urgent
+    case high
+    case normal
+    case low
+
+    public var label: String {
+        switch self {
+        case .urgent: return "Urgent"
+        case .high: return "High"
+        case .normal: return "Normal"
+        case .low: return "Low"
+        }
+    }
+
+    public var icon: String {
+        switch self {
+        case .urgent: return "flame.fill"
+        case .high: return "arrow.up"
+        case .normal: return "equal"
+        case .low: return "arrow.down"
+        }
+    }
+
+    public var color: Color {
+        switch self {
+        case .urgent: return .ripul(.danger)
+        case .high: return .ripul(.warning)
+        case .normal: return .ripul(.info)
+        case .low: return .ripul(.textTertiary)
+        }
+    }
+}
+
+public enum BugPlatformPresets {
+    public static let standard: [String] = ["iOS", "Android", "Web", "Mac", "Backend"]
+
+    public static func merged(with extras: [String]) -> [String] {
+        var result = standard
+        for item in extras {
+            let trimmed = item.trimmingCharacters(in: .whitespacesAndNewlines)
+            guard !trimmed.isEmpty else { continue }
+            if !result.contains(where: { $0.caseInsensitiveCompare(trimmed) == .orderedSame }) {
+                result.append(trimmed)
+            }
+        }
+        return result
+    }
+}
+
 public struct ProjectBug: Codable, Equatable, Hashable, Identifiable, Sendable {
     public let id: String
     public var projectId: String? = nil
@@ -124,13 +224,19 @@ public struct ProjectBug: Codable, Equatable, Hashable, Identifiable, Sendable {
     public let number: Int
     public let title: String
     public let description: String
+    public var kind: BugKind? = nil
     public let status: BugStatus
     public let severity: BugSeverity
+    public var priority: BugPriority? = nil
+    public var targetRelease: String? = nil
+    public var platform: String? = nil
+    public var component: String? = nil
     public var areaId: String? = nil
     public var areaName: String? = nil
     public var repoKey: String? = nil
     public var files: [String]? = nil
     public var labels: [String]? = nil
+    public var reportedBy: String? = nil
     public let reportedById: String
     public let reportedByName: String
     public let reportedByKind: String
@@ -160,6 +266,7 @@ public struct ProjectBug: Codable, Equatable, Hashable, Identifiable, Sendable {
 
     public var isMember: Bool { role == "member" }
     public var keyLabel: String { "B\(number)" }
+    public var resolvedKind: BugKind { kind ?? .bug }
     public var attachmentsTotal: Int { attachmentCount ?? 0 }
 }
 
@@ -234,6 +341,11 @@ public struct BugListPage: Codable, Equatable, Sendable {
     public let bugs: [ProjectBug]
     public let counts: BugCounts
     public let projects: [BugProjectOption]
+    public var releases: [String]? = nil
+    public var platforms: [String]? = nil
+    public var components: [String]? = nil
+    public var reporters: [String]? = nil
+    public var labels: [String]? = nil
 }
 
 public struct BugFilter: Equatable, Hashable, Sendable {
@@ -241,43 +353,88 @@ public struct BugFilter: Equatable, Hashable, Sendable {
     /// "active", "closed", "all", or a single status rawValue
     public var status: String = "active"
     public var severity: String? = nil
+    public var kind: String? = nil
+    public var priority: String? = nil
+    public var targetRelease: String? = nil
+    public var platform: String? = nil
+    public var component: String? = nil
+    public var reportedBy: String? = nil
     public var search: String = ""
+    public var limit: Int? = nil
 
-    public init(project: String? = nil, status: String = "active", severity: String? = nil, search: String = "") {
+    public init(project: String? = nil, status: String = "active", severity: String? = nil,
+                kind: String? = nil, priority: String? = nil, targetRelease: String? = nil,
+                platform: String? = nil, component: String? = nil, reportedBy: String? = nil,
+                search: String = "", limit: Int? = nil) {
         self.project = project
         self.status = status
         self.severity = severity
+        self.kind = kind
+        self.priority = priority
+        self.targetRelease = targetRelease
+        self.platform = platform
+        self.component = component
+        self.reportedBy = reportedBy
         self.search = search
+        self.limit = limit
     }
 }
 
 public struct BugCreateInput: Encodable, Sendable {
     public let title: String
     public var description: String? = nil
+    public var kind: BugKind = .bug
     public var severity: BugSeverity = .medium
+    public var priority: BugPriority? = nil
+    public var targetRelease: String? = nil
+    public var platform: String? = nil
+    public var component: String? = nil
+    public var reportedBy: String? = nil
+    public var repoKey: String? = nil
     public var projectId: String? = nil
     public var areaId: String? = nil
+    public var files: [String]? = nil
     public var labels: [String]? = nil
     public var force: Bool? = nil
 
-    public init(title: String, description: String? = nil, severity: BugSeverity = .medium,
-                projectId: String? = nil, areaId: String? = nil, labels: [String]? = nil, force: Bool? = nil) {
+    public init(title: String, description: String? = nil, kind: BugKind = .bug, severity: BugSeverity = .medium,
+                priority: BugPriority? = nil, targetRelease: String? = nil, platform: String? = nil,
+                component: String? = nil, reportedBy: String? = nil, repoKey: String? = nil, projectId: String? = nil, areaId: String? = nil,
+                files: [String]? = nil, labels: [String]? = nil, force: Bool? = nil) {
         self.title = title
         self.description = description
+        self.kind = kind
         self.severity = severity
+        self.priority = priority
+        self.targetRelease = targetRelease
+        self.platform = platform
+        self.component = component
+        self.reportedBy = reportedBy
+        self.repoKey = repoKey
         self.projectId = projectId
         self.areaId = areaId
+        self.files = files
         self.labels = labels
         self.force = force
     }
 }
 
 public struct BugPatch: Encodable, Sendable {
+    public var projectId: String? = nil
     public var title: String? = nil
     public var description: String? = nil
+    public var kind: BugKind? = nil
     public var status: BugStatus? = nil
     public var severity: BugSeverity? = nil
+    /// Priority raw value ("urgent", "high", "normal", "low"), or "" to clear.
+    public var priority: String? = nil
+    public var targetRelease: String? = nil
+    public var platform: String? = nil
+    public var component: String? = nil
+    public var reportedBy: String? = nil
+    public var repoKey: String? = nil
     public var areaId: String? = nil
+    public var files: [String]? = nil
     public var labels: [String]? = nil
     public var fixedIn: String? = nil
     public var resolution: String? = nil
@@ -285,15 +442,27 @@ public struct BugPatch: Encodable, Sendable {
     public var duplicateOf: String? = nil
     public var comment: String? = nil
 
-    public init(title: String? = nil, description: String? = nil, status: BugStatus? = nil,
-                severity: BugSeverity? = nil, areaId: String? = nil, labels: [String]? = nil,
+    public init(projectId: String? = nil, title: String? = nil, description: String? = nil, kind: BugKind? = nil,
+                status: BugStatus? = nil, severity: BugSeverity? = nil, priority: String? = nil,
+                targetRelease: String? = nil, platform: String? = nil, component: String? = nil,
+                reportedBy: String? = nil,
+                repoKey: String? = nil, areaId: String? = nil, files: [String]? = nil, labels: [String]? = nil,
                 fixedIn: String? = nil, resolution: String? = nil, followUp: String? = nil,
                 duplicateOf: String? = nil, comment: String? = nil) {
+        self.projectId = projectId
         self.title = title
         self.description = description
+        self.kind = kind
         self.status = status
         self.severity = severity
+        self.priority = priority
+        self.targetRelease = targetRelease
+        self.platform = platform
+        self.component = component
+        self.reportedBy = reportedBy
+        self.repoKey = repoKey
         self.areaId = areaId
+        self.files = files
         self.labels = labels
         self.fixedIn = fixedIn
         self.resolution = resolution
@@ -314,10 +483,30 @@ extension PendingQuestionStore {
         var query: [URLQueryItem] = [URLQueryItem(name: "status", value: filter.status)]
         if let project = filter.project { query.append(URLQueryItem(name: "project", value: project)) }
         if let severity = filter.severity { query.append(URLQueryItem(name: "severity", value: severity)) }
+        if let kind = filter.kind { query.append(URLQueryItem(name: "kind", value: kind)) }
+        if let priority = filter.priority { query.append(URLQueryItem(name: "priority", value: priority)) }
+        if let targetRelease = filter.targetRelease { query.append(URLQueryItem(name: "targetRelease", value: targetRelease)) }
+        if let platform = filter.platform { query.append(URLQueryItem(name: "platform", value: platform)) }
+        if let component = filter.component { query.append(URLQueryItem(name: "component", value: component)) }
+        if let reportedBy = filter.reportedBy { query.append(URLQueryItem(name: "reportedBy", value: reportedBy)) }
+        if let limit = filter.limit { query.append(URLQueryItem(name: "limit", value: String(limit))) }
         let search = filter.search.trimmingCharacters(in: .whitespacesAndNewlines)
         if !search.isEmpty { query.append(URLQueryItem(name: "q", value: String(search.prefix(200)))) }
         guard let (status, data) = await Self.projectsCall("bugs", query: query, token: token), status == 200 else { return nil }
         return await Task.detached(priority: .userInitiated) { Self.decodeBugListPage(data) }.value
+    }
+
+    public func bugMetadataSuggestions(projectId: String? = nil) async -> (releases: [String], platforms: [String], components: [String], reporters: [String], labels: [String]) {
+        guard let page = await listBugs(BugFilter(project: projectId, status: "all", limit: 1)) else {
+            return ([], BugPlatformPresets.standard, [], [], [])
+        }
+        return (
+            page.releases ?? [],
+            BugPlatformPresets.merged(with: page.platforms ?? []),
+            page.components ?? [],
+            page.reporters ?? [],
+            page.labels ?? []
+        )
     }
 
     public func bugDetail(_ id: String) async -> (bug: ProjectBug, comments: [BugComment], attachments: [BugAttachment])? {
@@ -405,6 +594,16 @@ extension PendingQuestionStore {
         durationMs: Int? = nil
     ) async -> Result<BugAttachment, ProjectRequestError> {
         guard let token = historyToken() else { return .failure(ProjectRequestError(message: "Sign in to upload evidence.")) }
+        if let standaloneTransport = PendingQuestionStore.standaloneApiTransport {
+            let fullPath = Self.attachmentUploadPath(
+                bugId: bugId, filename: filename, commentId: commentId, caption: caption,
+                width: width, height: height, durationMs: durationMs
+            )
+            guard let (status, replyData) = await standaloneTransport("POST", fullPath, ["Content-Type": mediaType], data) else {
+                return .failure(ProjectRequestError(message: "Upload failed: Mac could not be reached."))
+            }
+            return Self.parseAttachmentStatus(status, data: replyData)
+        }
         guard let request = Self.attachmentUploadRequest(
             bugId: bugId, mediaType: mediaType, filename: filename, size: data.count,
             commentId: commentId, caption: caption, width: width, height: height, durationMs: durationMs,
@@ -433,6 +632,22 @@ extension PendingQuestionStore {
         durationMs: Int? = nil
     ) async -> Result<BugAttachment, ProjectRequestError> {
         guard let token = historyToken() else { return .failure(ProjectRequestError(message: "Sign in to upload evidence.")) }
+        if let standaloneTransport = PendingQuestionStore.standaloneApiTransport {
+            let fullPath = Self.attachmentUploadPath(
+                bugId: bugId, filename: filename, commentId: commentId, caption: caption,
+                width: width, height: height, durationMs: durationMs
+            )
+            let fileData: Data
+            do {
+                fileData = try await Task.detached(priority: .utility) { try Data(contentsOf: fileURL) }.value
+            } catch {
+                return .failure(ProjectRequestError(message: "Video upload failed: \(error.localizedDescription)"))
+            }
+            guard let (status, replyData) = await standaloneTransport("POST", fullPath, ["Content-Type": mediaType], fileData) else {
+                return .failure(ProjectRequestError(message: "Video upload failed: Mac could not be reached."))
+            }
+            return Self.parseAttachmentStatus(status, data: replyData)
+        }
         guard let request = Self.attachmentUploadRequest(
             bugId: bugId, mediaType: mediaType, filename: filename, size: size,
             commentId: commentId, caption: caption, width: width, height: height, durationMs: durationMs,
@@ -456,6 +671,21 @@ extension PendingQuestionStore {
         }
         if (200...299).contains(status) { return .success(()) }
         return .failure(ProjectRequestError(message: Self.decodeErrorReply(data) ?? "Could not delete attachment."))
+    }
+
+    nonisolated private static func attachmentUploadPath(
+        bugId: String, filename: String, commentId: String?, caption: String?, width: Int?, height: Int?, durationMs: Int?
+    ) -> String {
+        var components = URLComponents()
+        components.path = "/v1/bugs/\(pathPart(bugId))/attachments"
+        var items: [URLQueryItem] = [URLQueryItem(name: "filename", value: filename)]
+        if let commentId, !commentId.isEmpty { items.append(URLQueryItem(name: "commentId", value: commentId)) }
+        if let caption, !caption.isEmpty { items.append(URLQueryItem(name: "caption", value: caption)) }
+        if let width, width > 0 { items.append(URLQueryItem(name: "width", value: String(width))) }
+        if let height, height > 0 { items.append(URLQueryItem(name: "height", value: String(height))) }
+        if let durationMs, durationMs > 0 { items.append(URLQueryItem(name: "durationMs", value: String(durationMs))) }
+        components.queryItems = items
+        return components.string ?? "/v1/bugs/\(pathPart(bugId))/attachments"
     }
 
     nonisolated private static func attachmentUploadRequest(
@@ -483,12 +713,16 @@ extension PendingQuestionStore {
         return request
     }
 
-    nonisolated private static func parseAttachmentResponse(_ data: Data, response: URLResponse) -> Result<BugAttachment, ProjectRequestError> {
-        let status = (response as? HTTPURLResponse)?.statusCode ?? 0
+    nonisolated private static func parseAttachmentStatus(_ status: Int, data: Data) -> Result<BugAttachment, ProjectRequestError> {
         if (200...299).contains(status), let att = decodeAttachmentReply(data)?.attachment {
             return .success(att)
         }
         return .failure(ProjectRequestError(message: decodeErrorReply(data) ?? "Upload failed (HTTP \(status))."))
+    }
+
+    nonisolated private static func parseAttachmentResponse(_ data: Data, response: URLResponse) -> Result<BugAttachment, ProjectRequestError> {
+        let status = (response as? HTTPURLResponse)?.statusCode ?? 0
+        return parseAttachmentStatus(status, data: data)
     }
 
     struct BugReply: Decodable { let bug: ProjectBug }

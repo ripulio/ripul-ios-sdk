@@ -17,6 +17,18 @@ import UIKit
 ///
 /// The switcher's pictures then show the content at its kept size: the same pose is right, and
 /// another pose's picture is the kept layout cut to fit.
+private struct HeldRoot<Root: View>: View {
+    let content: Root
+    let environment: EnvironmentValues
+    let colorScheme: ColorScheme
+
+    var body: some View {
+        content
+            .environment(\.self, environment)
+            .environment(\.colorScheme, colorScheme)
+    }
+}
+
 public struct ActiveSceneSizeHold<Content: View>: UIViewControllerRepresentable {
     let content: Content
 
@@ -24,28 +36,29 @@ public struct ActiveSceneSizeHold<Content: View>: UIViewControllerRepresentable 
         self.content = content()
     }
 
-    public func makeUIViewController(context: Context) -> Controller { Controller() }
+    public func makeUIViewController(context: Context) -> Controller {
+        Controller(content: content, environment: context.environment)
+    }
 
     public func updateUIViewController(_ controller: Controller, context: Context) {
-        controller.setRoot(AnyView(content.environment(\.self, context.environment)),
-                           colorScheme: context.environment.colorScheme)
+        controller.setRoot(content, environment: context.environment)
     }
 
     public final class Controller: UIViewController {
-        private let host = UIHostingController<AnyView>(rootView: AnyView(EmptyView()))
+        private let host: UIHostingController<HeldRoot<Content>>
         /// The scene is in the background: the content keeps its frame and traits. Not while only
         /// inactive: in Split View or Slide Over Ripul stays on screen without focus, and a resize
         /// then must reach it (an upright window drawn at the landscape layout, the bottom third
         /// black; the stage-1 agent, 23 November 2026).
         private var held = false
-        /// The newest root given while held, and its appearance. Each is applied at once, under
+        /// The newest root given while held, and its environment. Each is applied at once, under
         /// the appearance the hold began with, so the snapshots' light/dark pass draws nothing;
         /// on return it is given again only if the appearance really changed. Holding the roots
         /// until the return moved the shell's own re-render on going away (`root=y` with
         /// `sizes=0` on every return) into the return: about a 220 ms block between foreground
         /// and active on the Test iPhone 12 (stage-1 agent, obs_mwskhfw4, 24 November 2026).
-        private var latestHeldRoot: (root: AnyView, colorScheme: ColorScheme)?
-        private var colorScheme: ColorScheme = .light
+        private var latestHeld: (content: Content, environment: EnvironmentValues)?
+        private var colorScheme: ColorScheme
         private var heldColorScheme: ColorScheme = .light
         #if DEBUG
         private var rootsWhileHeld = 0
@@ -55,6 +68,19 @@ public struct ActiveSceneSizeHold<Content: View>: UIViewControllerRepresentable 
         private var heldAt: CFTimeInterval = 0
         private var sizesWhileHeld = 0
         #endif
+
+        init(content: Content, environment: EnvironmentValues) {
+            self.colorScheme = environment.colorScheme
+            self.host = UIHostingController(
+                rootView: HeldRoot(content: content, environment: environment, colorScheme: environment.colorScheme)
+            )
+            super.init(nibName: nil, bundle: nil)
+        }
+
+        @available(*, unavailable)
+        required init?(coder: NSCoder) {
+            fatalError("init(coder:) has not been implemented")
+        }
 
         override public func viewDidLoad() {
             super.viewDidLoad()
@@ -95,18 +121,18 @@ public struct ActiveSceneSizeHold<Content: View>: UIViewControllerRepresentable 
             observers.forEach(NotificationCenter.default.removeObserver)
         }
 
-        func setRoot(_ root: AnyView, colorScheme: ColorScheme) {
-            self.colorScheme = colorScheme
+        func setRoot(_ content: Content, environment: EnvironmentValues) {
+            self.colorScheme = environment.colorScheme
             if held {
-                latestHeldRoot = (root, colorScheme)
-                host.rootView = AnyView(root.environment(\.colorScheme, heldColorScheme))
+                latestHeld = (content, environment)
+                host.rootView = HeldRoot(content: content, environment: environment, colorScheme: heldColorScheme)
                 #if DEBUG
                 rootsWhileHeld += 1
                 #endif
                 return
             }
-            latestHeldRoot = nil
-            host.rootView = root
+            latestHeld = nil
+            host.rootView = HeldRoot(content: content, environment: environment, colorScheme: environment.colorScheme)
         }
 
         private func hold() {
@@ -142,12 +168,12 @@ public struct ActiveSceneSizeHold<Content: View>: UIViewControllerRepresentable 
                                                  CACurrentMediaTime() - heldAt, kept.width, kept.height,
                                                  view.bounds.width, view.bounds.height, sizesWhileHeld,
                                                  rootsWhileHeld,
-                                                 latestHeldRoot.map { $0.colorScheme != heldColorScheme ? "y" : "n" } ?? "n"))
+                                                 latestHeld.map { $0.environment.colorScheme != heldColorScheme ? "y" : "n" } ?? "n"))
             #endif
-            if let latest = latestHeldRoot, latest.colorScheme != heldColorScheme {
-                host.rootView = latest.root
+            if let latest = latestHeld, latest.environment.colorScheme != heldColorScheme {
+                host.rootView = HeldRoot(content: latest.content, environment: latest.environment, colorScheme: latest.environment.colorScheme)
             }
-            latestHeldRoot = nil
+            latestHeld = nil
             view.setNeedsLayout()
         }
 

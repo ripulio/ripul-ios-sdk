@@ -22,13 +22,38 @@ public final class RipulChooseMode: ObservableObject {
     @Published public private(set) var active = false
     public private(set) var appName: String?
     private var callback: URL?
+    private let allowedCallback: URL?
 
-    public init() {}
+    public convenience init() { self.init(allowedCallback: URL(string: "wac://ripul-session")!) }
 
-    public func begin(callback: URL, appName: String?) {
-        self.callback = callback
-        self.appName = appName
+    /// SDK hosts can register one exact hand-off URL for their own integration.
+    /// Set this in native code, never from the incoming deep link.
+    public init(allowedCallback: URL) {
+        self.allowedCallback = Self.normalizedCallback(allowedCallback)
+    }
+
+    private static func normalizedCallback(_ url: URL) -> URL? {
+        guard var parts = URLComponents(url: url, resolvingAgainstBaseURL: false),
+              let scheme = parts.scheme?.lowercased(),
+              !["javascript", "data", "file", "ripul", "http", "about", "blob"].contains(scheme),
+              let host = parts.percentEncodedHost?.lowercased(), !host.isEmpty, !host.contains("%"),
+              parts.user == nil, parts.password == nil, parts.port == nil, parts.fragment == nil else { return nil }
+        // The callback result replaces the caller's query with the picked session.
+        parts.scheme = scheme
+        parts.percentEncodedHost = host
+        parts.query = nil
+        return parts.url
+    }
+
+    /// A deep link does not identify its sender. Accept only the exact
+    /// configured endpoint and ignore a caller-supplied display name.
+    @discardableResult
+    public func begin(callback: URL, appName _: String?) -> Bool {
+        guard let allowedCallback, Self.normalizedCallback(callback) == allowedCallback else { return false }
+        self.callback = allowedCallback
+        self.appName = allowedCallback.scheme == "https" ? allowedCallback.host : allowedCallback.scheme?.uppercased()
         active = true
+        return true
     }
 
     public func cancel() { active = false; callback = nil; appName = nil }

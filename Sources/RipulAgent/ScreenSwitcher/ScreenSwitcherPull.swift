@@ -122,6 +122,7 @@ public struct ScreenSwitcherPullModifier: ViewModifier {
     /// decided, it costs the same but nothing is moving yet, so there is nothing
     /// for it to interrupt.
     @State private var prepared: UIImage?
+    @State private var didAttemptCapture = false
 
     /// The chrome drag's last event, by the event's own clock, and its travel
     /// before anything was absorbed. When events are further apart than a
@@ -179,6 +180,7 @@ public struct ScreenSwitcherPullModifier: ViewModifier {
                     axis = .undecided
                     origin = .zero
                     prepared = nil
+                    didAttemptCapture = false
                 }
                 state = true
             }
@@ -199,8 +201,9 @@ public struct ScreenSwitcherPullModifier: ViewModifier {
                     // the same event and the stall is the chrome's first frame.
                     let chromeBound = onChromeDrag != nil && abs(dy) >= abs(dx)
                         && (hostTakesPull || direction.travel(dy) < 0)
-                    if prepared == nil, let switcher, !chromeBound {
-                        prepared = ScreenSnapshotter.capture(window: switcher.owningWindow)
+                    if !didAttemptCapture, prepared == nil, let switcher, !chromeBound {
+                        didAttemptCapture = true
+                        prepared = ScreenSnapshotter.capture(window: switcher.owningWindow, maxPixelWidth: 640)
                     }
                     guard max(abs(dx), abs(dy)) >= decisionDistance else { return }
 

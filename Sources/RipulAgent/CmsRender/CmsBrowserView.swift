@@ -30,8 +30,12 @@ public struct CmsBrowserView: View {
         var id: String { "\(cmsId)|\(pageSlug)|\(visitorKey ?? "owner")|\(asApp)" }
     }
 
-    public init(clientConfig: CmsClientConfig) {
+    /// A host that shows sites itself, as the Mac app does in a phone preview; nil opens them full screen.
+    private let onOpen: ((CmsPreviewTarget) -> Void)?
+
+    public init(clientConfig: CmsClientConfig, onOpen: ((CmsPreviewTarget) -> Void)? = nil) {
         self.clientConfig = clientConfig
+        self.onOpen = onOpen
         _loader = StateObject(wrappedValue: CmsDefinitionListLoader(clientConfig: clientConfig))
     }
 
@@ -58,18 +62,15 @@ public struct CmsBrowserView: View {
                         // The site as a visitor arrives: its landing page,
                         // inside its shell and design.
                         Button {
-                            presented = PortalPresentation(
-                                cmsId: definition.id,
-                                pageSlug: "",
-                                visitorKey: visitorKeyByCms[definition.id]
-                            )
+                            open(definition, page: nil)
                         } label: {
                             Label("Open site", systemImage: "rectangle.portrait.and.arrow.forward")
                         }
                         .cmsInspectorID("CmsBrowser.openSite.\(definition.id)")
                         #if os(iOS)
-                        // The site as an app: its tab bar as the system's.
-                        Button {
+                        // The site as an app: its tab bar as the system's. A phone preview
+                        // always shows that, so it needs no second way in.
+                        if onOpen == nil { Button {
                             presented = PortalPresentation(
                                 cmsId: definition.id,
                                 pageSlug: "",
@@ -79,7 +80,7 @@ public struct CmsBrowserView: View {
                         } label: {
                             Label("Open as app", systemImage: "menubar.dock.rectangle")
                         }
-                        .cmsInspectorID("CmsBrowser.openApp.\(definition.id)")
+                        .cmsInspectorID("CmsBrowser.openApp.\(definition.id)") }
                         #endif
                         NavigationLink {
                             SiteDomainsScreen(clientConfig: clientConfig, cmsId: definition.id)
@@ -104,6 +105,11 @@ public struct CmsBrowserView: View {
                 let asApp = auto.hasPrefix("app:")
                 if asApp { auto.removeFirst(4) }
                 let parts = auto.split(separator: "|", maxSplits: 2, omittingEmptySubsequences: false).map(String.init)
+                if let onOpen {
+                    onOpen(CmsPreviewTarget(cmsId: parts[0], siteName: parts[0], pageSlug: parts.count > 1 ? parts[1] : "",
+                                            visitorKey: parts.count > 2 && !parts[2].isEmpty ? parts[2] : nil))
+                    return
+                }
                 presented = PortalPresentation(
                     cmsId: parts[0],
                     pageSlug: parts.count > 1 ? parts[1] : "",
@@ -141,6 +147,16 @@ public struct CmsBrowserView: View {
         }
     }
 
+    private func open(_ definition: CmsRenderDefinition, page: CmsPage?) {
+        let visitorKey = visitorKeyByCms[definition.id]
+        if let onOpen {
+            onOpen(CmsPreviewTarget(cmsId: definition.id, siteName: definition.name ?? definition.id, pageSlug: page?.slug ?? "",
+                                    pageTitle: page.map { $0.title.isEmpty ? $0.slug : $0.title }, visitorKey: visitorKey))
+        } else {
+            presented = PortalPresentation(cmsId: definition.id, pageSlug: page?.slug ?? "", visitorKey: visitorKey)
+        }
+    }
+
     private func portalPage(_ portal: PortalPresentation) -> some View {
         CmsPageView(
             cmsId: portal.cmsId,
@@ -168,11 +184,7 @@ public struct CmsBrowserView: View {
         let visitorKey = visitorKeyByCms[definition.id]
         let hiddenFromVisitor = visitorKey != nil && page.requiresAuth != false
         Button {
-            presented = PortalPresentation(
-                cmsId: definition.id,
-                pageSlug: page.slug,
-                visitorKey: visitorKey
-            )
+            open(definition, page: page)
         } label: {
             HStack {
                 Text(page.title.isEmpty ? page.slug : page.title)

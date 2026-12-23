@@ -118,6 +118,10 @@ The web half is `chrome-extension/src/cms/blocks/cards/`. The shared shapes are 
 
 ## Card styles
 
+The accessory's label also names the button of the question its mutation asks (`confirmMessage`), as a card button's does: "Delete", not "OK".
+
+The native card can show a trailing text action using `accessory.look`. Set it to `filled`, `outlined`, `tinted` or `plain` to display the accessory label using the card's button style. The action and availability checks stay the same. If the value is absent or unrecognised, the accessory uses its round image, initials or symbol.
+
 - **Theme fields:** `cardStyles` and `defaultCardStyle` on `CmsPortalThemeConfig`.
 - **Choosing a style:** the block's `cardStyle`, else the theme's default, else `elevated`. A name that names no style is passed over.
 - **Built-ins:** `plain`, `elevated` and `outlined` differ only in their surface. They are the shared table; `CmsCardsTests` decodes `cmsCardStyles.builtin.json` and compares.

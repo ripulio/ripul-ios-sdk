@@ -40,7 +40,7 @@ struct NativeAnsweredQuestionView<AdditionalContext: View>: View {
             // Keep a short question visible for answers such as Yes/No. The full
             // Markdown question remains available in the disclosure below.
             if !ask.question.isEmpty {
-                Text(LocalizedStringKey(ask.question))
+                Text(QuestionCardMarkdown.previewAttributed(ask.question))
                     .font(.ripul(.subheadline, weight: .medium))
                     .foregroundStyle(.ripul(.text))
                     .lineLimit(2)
@@ -112,7 +112,7 @@ struct NativeAnsweredQuestionView<AdditionalContext: View>: View {
                     .font(.ripul(.subheadline))
                     .foregroundStyle(.ripul(.text))
                 if let description = option.description, !description.isEmpty {
-                    Text(description)
+                    Text(QuestionCardMarkdown.inlineAttributed(description))
                         .font(.ripul(.caption))
                         .foregroundStyle(.ripul(.textSecondary))
                 }

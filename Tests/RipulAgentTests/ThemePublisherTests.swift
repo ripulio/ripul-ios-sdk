@@ -99,7 +99,7 @@ final class ThemePublisherTests: XCTestCase {
         let client = RipulThemePublisher(baseURL: base, tokenProvider: { "t" }, fetch: { request in
             switch request.url?.path {
             case "/api/v1/app-themes/app/versions":
-                return (Data(#"{"versions":[{"id":9,"etag":"b","publishedAt":"2026-10-06T14:13:54.924Z","publishedBy":"eden@wac.rocks","bytes":20},{"id":3,"etag":"a","publishedAt":"2026-10-06T10:56:19.475Z","publishedBy":"wac:1","bytes":10}]}"#.utf8), self.response(200))
+                return (Data(#"{"versions":[{"id":9,"etag":"b","publishedAt":"2026-10-06T14:13:54.924Z","publishedBy":"editor@acme.example.com","bytes":20},{"id":3,"etag":"a","publishedAt":"2026-10-06T10:56:19.475Z","publishedBy":"acme:1","bytes":10}]}"#.utf8), self.response(200))
             case "/api/v1/app-themes/app/versions/3":
                 return (Data(#"{"id":3,"document":{"title":"older","nested":{"x":1}}}"#.utf8), self.response(200))
             default: return (Data(), self.response(404))
@@ -107,7 +107,7 @@ final class ThemePublisherTests: XCTestCase {
         })
         let versions = try await client.versions(id: "app")
         XCTAssertEqual(versions.map(\.id), [9, 3])
-        XCTAssertEqual(versions[0].publishedBy, "eden@wac.rocks")
+        XCTAssertEqual(versions[0].publishedBy, "editor@acme.example.com")
         XCTAssertNotNil(versions[1].publishedAt)
         let document = try await client.document(id: "app", version: versions[1])
         let object = try XCTUnwrap(JSONSerialization.jsonObject(with: document) as? [String: Any])

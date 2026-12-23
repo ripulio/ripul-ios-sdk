@@ -1,4 +1,5 @@
 import XCTest
+import RipulTestSupport
 import SwiftUI
 @testable import RipulAgent
 
@@ -14,10 +15,7 @@ final class CmsListStylesTests: XCTestCase {
 
     /// The web's table, shared by both renderers.
     private func sharedTable() throws -> [String: Any] {
-        let url = URL(fileURLWithPath: #filePath)
-            .deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
-            .deletingLastPathComponent()
-            .appendingPathComponent("chrome-extension/packages/shared-types/src/cmsListStyles.builtin.json")
+        let url = try RepositoryFixtures.sharedTypes("cmsListStyles.builtin.json", from: #filePath)
         let data = try Data(contentsOf: url)
         return try XCTUnwrap(JSONSerialization.jsonObject(with: data) as? [String: Any])
     }
@@ -236,6 +234,26 @@ final class CmsListStylesTests: XCTestCase {
         XCTAssertTrue(CmsPortalTheme(config: darkOnly, effectiveDark: true).setsPageBackground)
     }
 
+    #if os(iOS)
+    /// A site's typeface grows once with the person's text size, as far as the system font does.
+    @MainActor func testTheSitesTypefaceFollowsTheTextSizeOnce() throws {
+        let site = CmsPortalTheme(config: try theme(##"{ "typography": { "fontFamily": "Avenir Next" } }"##))
+        XCTAssertEqual(site.fontFamily, "Avenir Next")
+        func height(_ theme: CmsPortalTheme, _ size: DynamicTypeSize) -> CGFloat {
+            UIHostingController(rootView: Text("Hg")
+                .modifier(CmsScaledFont(theme: theme, size: 17, weight: .regular, relativeTo: .headline))
+                .fixedSize().environment(\.dynamicTypeSize, size))
+                .sizeThatFits(in: CGSize(width: 1000, height: 1000)).height
+        }
+        let traits = UITraitCollection(preferredContentSizeCategory: .accessibilityLarge)
+        let grown = UIFontMetrics(forTextStyle: .headline).scaledValue(for: 17, compatibleWith: traits) / 17
+        XCTAssertGreaterThan(grown, 1.5)
+        for theme in [site, CmsPortalTheme(config: nil)] {
+            XCTAssertEqual(height(theme, .accessibility2) / height(theme, .large), grown, accuracy: 0.08)
+        }
+    }
+    #endif
+
     func testFontFamilyOnlyWhenInstalled() throws {
         let helvetica = try theme(##"{ "typography": { "fontFamily": "'Helvetica Neue', sans-serif" } }"##)
         XCTAssertEqual(CmsPortalTheme(config: helvetica).fontFamily, "Helvetica Neue",
@@ -247,7 +265,8 @@ final class CmsListStylesTests: XCTestCase {
         XCTAssertNil(CmsPortalTheme(config: nil).fontFamily)
         let style = CmsResolvedListStyle(config: helvetica, block: "cards", dark: false)
         XCTAssertEqual(style.fontFamily, "Helvetica Neue")
-        XCTAssertEqual(style.titleFont, Font.custom("Helvetica Neue", size: 17).weight(.semibold))
+        XCTAssertEqual(style.titleFont, Font.custom(CmsPortalTheme.faceName(family: "Helvetica Neue", weight: .semibold), size: 17),
+                       "the family's own semibold face")
         XCTAssertEqual(CmsResolvedListStyle(config: missing, block: "cards", dark: false).titleFont,
                        Font.system(size: 17, weight: .semibold))
     }

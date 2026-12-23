@@ -63,16 +63,37 @@ public enum SiteKeyValidator {
         return CachedValidation(result: result, ageSeconds: Date().timeIntervalSince1970 - validatedAt)
     }
 
+    /// Drops the launch copy of a key whose site keeps a store of its own (`CmsSiteCache`): that store
+    /// holds the public definition only, never the token this one carries.
+    static func forgetValidation(siteKey: String, baseURL: URL) {
+        let key = cacheKey(siteKey: siteKey, contextId: nil, surface: nil, baseURL: baseURL)
+        if UserDefaults.standard.object(forKey: key) != nil { UserDefaults.standard.removeObject(forKey: key) }
+    }
+
     private static func storeResult(
         _ result: ValidationResult,
         siteKey: String, contextId: String?, surface: String?, baseURL: URL
     ) {
         guard result.sessionToken != nil || result.configJSON != nil else { return }
+        let key = cacheKey(siteKey: siteKey, contextId: contextId, surface: surface, baseURL: baseURL)
+        // Skip redundant writes when the same token+config was stored recently
+        // (avoids 4-5×/min UserDefaults.didChangeNotification churn mid-scroll).
+        if let existing = cachedResult(siteKey: siteKey, contextId: contextId, surface: surface, baseURL: baseURL),
+           existing.result.sessionToken == result.sessionToken,
+           existing.result.configJSON == result.configJSON,
+           existing.ageSeconds >= 0 && existing.ageSeconds < 5 * 60 {
+            return
+        }
         var json: [String: Any] = ["validatedAt": Date().timeIntervalSince1970]
         if let t = result.sessionToken { json["sessionToken"] = t }
         if let c = result.configJSON { json["configJSON"] = c }
         if let data = try? JSONSerialization.data(withJSONObject: json) {
-            UserDefaults.standard.set(data, forKey: cacheKey(siteKey: siteKey, contextId: contextId, surface: surface, baseURL: baseURL))
+            ScrollDeferredDefaults.writeEncodedDataWhenIdle(
+                data,
+                forKey: key,
+                in: UserDefaults.standard,
+                deferKey: "siteKeyValidation.\(key)"
+            )
         }
     }
 
@@ -96,6 +117,8 @@ public enum SiteKeyValidator {
     ///   - origin: the host app's own address, for a key that allows it rather
     ///     than the Ripul portal host (`CmsClientConfig.origin`). Nil or empty
     ///     presents the origin of `baseURL`.
+    ///   - remembers: keep the answer, its token included, for the next launch. Off for a caller whose
+    ///     host keeps nothing of a check on the device.
     ///
     /// A refused context/surface comes back as a 403 and fails validation with
     /// the server's message logged. That is deliberate: falling back to the
@@ -106,7 +129,8 @@ public enum SiteKeyValidator {
         contextId: String? = nil,
         surface: String? = nil,
         baseURL: URL,
-        origin appOrigin: String? = nil
+        origin appOrigin: String? = nil,
+        remembers: Bool = true
     ) async -> ValidationResult {
         let url = baseURL.appendingPathComponent("api/v1/site-key/validate")
         let origin = presentedOrigin(appOrigin, baseURL: baseURL)
@@ -120,6 +144,9 @@ public enum SiteKeyValidator {
         request.timeoutInterval = 15
         request.setValue("application/json", forHTTPHeaderField: "Content-Type")
         request.setValue(origin, forHTTPHeaderField: "Origin")
+        // The answer carries the site's design. Without this the server takes the app for one from
+        // before a site's own colours and sends it with every colour written out.
+        request.setValue(CmsBlockRegistry.capabilities.joined(separator: ","), forHTTPHeaderField: CmsPrimitives.capabilitiesHeader)
         // Field names mirror the worker contract (handleSiteKeyValidate);
         // scripts/selftest-api.mjs asserts the parity.
         var body: [String: Any] = ["siteKey": siteKey]
@@ -177,7 +204,7 @@ public enum SiteKeyValidator {
 
             let result = ValidationResult(sessionToken: sessionToken, configJSON: configJSON)
             // Remember it for the next launch's fast path (see CachedValidation).
-            storeResult(result, siteKey: siteKey, contextId: contextId, surface: surface, baseURL: baseURL)
+            if remembers { storeResult(result, siteKey: siteKey, contextId: contextId, surface: surface, baseURL: baseURL) }
             return result
         } catch {
             NSLog("[SiteKeyValidator] Network error: %@", error.localizedDescription)

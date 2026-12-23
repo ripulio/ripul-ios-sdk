@@ -68,12 +68,24 @@ public struct SpeakTool: NativeTool {
         guard !trimmed.isEmpty else {
             return ["spoken": false, "reason": "Empty text — nothing to speak."]
         }
-        guard VoiceModeCoordinator.shared.deliver(trimmed, answer: bool("answer", from: args)) else {
+        let callerChatId = (args["_callerChatId"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines)
+        let callerTitle = (args["_callerTitle"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines)
+        let speech = VoiceAgentSpeech(
+            text: trimmed,
+            answer: bool("answer", from: args),
+            callerChatId: callerChatId?.isEmpty == true ? nil : callerChatId,
+            callerTitle: callerTitle?.isEmpty == true ? nil : callerTitle
+        )
+        switch VoiceModeCoordinator.shared.deliver(speech) {
+        case .spoken:
+            return ["spoken": true]
+        case .queued(let note):
+            return ["spoken": true, "queued": true, "note": note]
+        case .notListening:
             return [
                 "spoken": false,
                 "reason": "No voice conversation is active — the user is reading, not listening. Put your answer in the written reply instead.",
             ]
         }
-        return ["spoken": true]
     }
 }

@@ -23,7 +23,7 @@ struct CmsGallery: Equatable {
         var isVideo: Bool { CmsGallery.isVideo(src) }
     }
 
-    enum Layout: String { case carousel, grid, row, masonry }
+    enum Layout: String { case carousel, grid, row, masonry, strip }
 
     var items: [Item]
     var layout: Layout
@@ -37,14 +37,37 @@ struct CmsGallery: Equatable {
     var columns: Int
 
     /// The web's defaults (GalleryBlock.tsx `defaults`). Items without a
-    /// `src` are left out, as the web's `validItems`.
-    init(_ props: [String: CmsJSON]) {
-        items = (props["items"]?.arrayValue ?? []).compactMap { raw -> Item? in
-            guard let o = raw.objectValue, let src = o.string("src")?.trimmingCharacters(in: .whitespaces), !src.isEmpty else { return nil }
-            return Item(src: src, alt: o.string("alt").flatMap { $0.isEmpty ? nil : $0 },
-                        poster: o.string("poster").flatMap { $0.isEmpty ? nil : $0 },
-                        autoPlay: o.bool("autoPlay") == true, loop: o.bool("loop") == true,
-                        controls: o.bool("controls") ?? true)
+    /// `src` are left out, as the web's `validItems`. When `rows` are supplied
+    /// from a bound `querySlug`, maps them via `urlColumn` / `altColumn` / `filterColumn`.
+    init(_ props: [String: CmsJSON], rows: [[String: CmsJSON]]? = nil) {
+        if let rows {
+            let urlCol = props.string("urlColumn").flatMap { $0.isEmpty ? nil : $0 } ?? "url"
+            let altCol = props.string("altColumn").flatMap { $0.isEmpty ? nil : $0 } ?? "filename"
+            let filterCol = props.string("filterColumn").flatMap { $0.isEmpty ? nil : $0 }
+            let filterEmpty = props.bool("filterEmpty") ?? true
+            let filtered: [[String: CmsJSON]]
+            if let filterCol {
+                filtered = rows.filter { row in
+                    let raw = row[filterCol]
+                    let isBlank = raw == nil || raw == .null || raw!.displayString.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+                    return filterEmpty ? isBlank : !isBlank
+                }
+            } else {
+                filtered = rows
+            }
+            items = filtered.compactMap { row -> Item? in
+                guard let src = row[urlCol]?.displayString.trimmingCharacters(in: .whitespacesAndNewlines), !src.isEmpty else { return nil }
+                let alt = row[altCol]?.displayString.trimmingCharacters(in: .whitespacesAndNewlines)
+                return Item(src: src, alt: (alt?.isEmpty == false) ? alt : nil, poster: nil, autoPlay: false, loop: false, controls: true)
+            }
+        } else {
+            items = (props["items"]?.arrayValue ?? []).compactMap { raw -> Item? in
+                guard let o = raw.objectValue, let src = o.string("src")?.trimmingCharacters(in: .whitespaces), !src.isEmpty else { return nil }
+                return Item(src: src, alt: o.string("alt").flatMap { $0.isEmpty ? nil : $0 },
+                            poster: o.string("poster").flatMap { $0.isEmpty ? nil : $0 },
+                            autoPlay: o.bool("autoPlay") == true, loop: o.bool("loop") == true,
+                            controls: o.bool("controls") ?? true)
+            }
         }
         layout = props.string("layoutMode").flatMap(Layout.init(rawValue:)) ?? .grid
         fill = props.string("objectFit") != "contain"

@@ -27,6 +27,9 @@ import CoreGraphics
 ///   become distance to glide. A glide in flight keeps its lag and speed through a
 ///   history change: the change neither adds to it nor consumes it.
 /// - Entering, the chat sits at its end on every commit, without a glide.
+/// - A chat shorter than the screen rests at its end too, just above the composer, when the
+///   layout says so (`Geometry.restAtEnd`): a row added to it is distance to glide, as in a
+///   long chat. A new chat's first messages come up from under the composer (`rise`).
 /// - Each layout is consumed once: committing the same geometry again moves nothing.
 ///   An intent set since (the end at once, a row to hold) is placed by that commit.
 struct NativeChatViewport: Equatable {
@@ -64,7 +67,32 @@ struct NativeChatViewport: Equatable {
         var end: CGFloat { max(-topInset, contentHeight + bottomInset - viewportHeight) }
         var start: CGFloat { -topInset }
 
+        /// A chat shorter than the screen rests on the bottom clearance (`restAtEnd`).
+        private(set) var restsAtEnd = false
+        /// All of the chat is on screen: it has one resting place, and none to read at.
+        var fits: Bool { end <= start + 0.5 }
+        /// Where a new chat's first messages come up from: the first row just under the bottom
+        /// clearance, out of sight behind the composer.
+        var below: CGFloat {
+            guard restsAtEnd, let first = topList.first else { return start }
+            return min(start, first + bottomInset - viewportHeight)
+        }
+        /// The lowest a chat following its end may be: its first row at the bottom edge of the
+        /// screen. Not `below`, which rises with the keyboard: a short chat was thrown up by it.
+        var floor: CGFloat {
+            guard restsAtEnd, let first = topList.first else { return start }
+            return min(start, first - viewportHeight)
+        }
+
         init() {}
+
+        /// Rests content shorter than the screen on the bottom clearance rather than under the
+        /// bar: the room left over goes above the first row. The rows keep their places in the
+        /// content, so only the offset moves as the chat grows into that room and past it.
+        mutating func restAtEnd() {
+            restsAtEnd = true
+            topInset = max(topInset, viewportHeight - contentHeight - bottomInset)
+        }
 
         /// Rows `order`, each id's place in it (`index`), and their tops in that order.
         init(order: [String], index: [String: Int], tops: [CGFloat]) {
@@ -126,6 +154,10 @@ struct NativeChatViewport: Equatable {
     private(set) var stiffUntil: Double = 0
     /// `follow(instantly:)` asked for the end: the next commit goes there.
     private var jumpToEnd = false
+    /// The entry has been laid out at the chat's end at least once.
+    private(set) var entryPlaced = true
+    /// `rise()`: commits hold the chat below the composer until the glide's first step.
+    private var rising = false
 
     /// Distance from the end: positive while the end is below the screen.
     var lag: CGFloat { (geometry?.end ?? offset) - offset }
@@ -139,7 +171,20 @@ struct NativeChatViewport: Equatable {
         intent = .entering
         enterUntil = now + seconds
         velocity = 0
+        entryPlaced = false
+        rising = false
         if let geometry { offset = geometry.end }
+    }
+
+    /// The first messages of a new chat landed in it, empty until now: they come up from under
+    /// the composer, and what follows glides, rather than being placed at the end for the rest
+    /// of the entry.
+    mutating func rise() {
+        intent = .following
+        enterUntil = 0
+        velocity = 0
+        jumpToEnd = false
+        rising = true
     }
 
     /// Go to the end and stay there; `instantly` jumps instead of gliding.
@@ -148,6 +193,7 @@ struct NativeChatViewport: Equatable {
         if instantly {
             jumpToEnd = true
             velocity = 0
+            rising = false
         }
     }
 
@@ -156,6 +202,7 @@ struct NativeChatViewport: Equatable {
         let top = geometry?.top(of: rowID) ?? offset
         intent = .reading(rowID: rowID, screenOffset: screenOffset ?? (top - offset))
         velocity = 0
+        rising = false
     }
 
     /// A finger took the chat, or it coasts: the offset is UIKit's until `settle`.
@@ -163,6 +210,7 @@ struct NativeChatViewport: Equatable {
         intent = .manual
         velocity = 0
         enterUntil = 0
+        rising = false
     }
 
     /// UIKit moved the offset (a finger, a coast, a bounce).
@@ -170,11 +218,11 @@ struct NativeChatViewport: Equatable {
         self.offset = offset
     }
 
-    /// The finger and any coast are done: follow when within `pinDistance` of the end,
-    /// else read the first row on screen.
+    /// The finger and any coast are done: follow when within `pinDistance` of the end or with
+    /// all of the chat on screen, else read the first row on screen.
     mutating func settle(pinDistance: CGFloat = 32) {
         guard let geometry else { intent = .following; return }
-        if geometry.end - offset <= pinDistance {
+        if geometry.end - offset <= pinDistance || geometry.fits {
             intent = .following
         } else if let row = geometry.firstVisible(at: offset) {
             intent = .reading(rowID: row.id, screenOffset: row.top - offset)
@@ -201,9 +249,21 @@ struct NativeChatViewport: Equatable {
         // (Peter's Duo, 12 November 2026: lag 0.7 pt, velocity 5 pt/s, some 22 frames a second
         // for minutes, holding the chat list's updates as if the chat were being scrolled).
         let liveOffset = geometry != nil && abs(liveOffset - offset) < pixel ? offset : liveOffset
-        if intent == .entering, now >= enterUntil { intent = .following }
-        let jump = jumpToEnd
+        var jump = jumpToEnd
+        if intent == .entering, now >= enterUntil {
+            intent = .following
+            // An entry not laid out in time (its chat hidden, the phone busy) still opens at its
+            // end: the live offset is the last chat's, and gliding from it could bring a short
+            // chat down from above.
+            if !entryPlaced { jump = true }
+        }
         jumpToEnd = false
+        if isFollowing { entryPlaced = true }
+        if rising, !new.order.isEmpty {
+            geometry = new
+            offset = new.below
+            return offset
+        }
         guard let old = geometry else {
             geometry = new
             offset = isFollowing ? new.end : clamp(liveOffset, in: new)
@@ -248,6 +308,7 @@ struct NativeChatViewport: Equatable {
     /// The next glide step after `dt` seconds, or nil when there is nothing to glide.
     mutating func advance(by dt: Double, now: Double) -> CGFloat? {
         guard intent == .following, let geometry, dt > 0 else { return nil }
+        rising = false
         let target = geometry.end
         let away = target - offset
         if abs(away) <= 0.5 && abs(velocity) < 1 {
@@ -297,9 +358,10 @@ struct NativeChatViewport: Equatable {
 
     /// Following, the offset may sit past the end while the end rises (the keyboard
     /// going down, the composer shrinking): the glide brings it down. Never above the
-    /// start, and never more than a screen and a quarter past the end.
+    /// start, or in a chat that rests at its end its floor, for a row added there to glide
+    /// up and the keyboard to lift it; and never more than a screen and a quarter past the end.
     private func clampForFollow(_ value: CGFloat, in geometry: Geometry) -> CGFloat {
         let ceiling = geometry.end + geometry.viewportHeight * 1.25
-        return min(max(value, geometry.start), ceiling)
+        return min(max(value, geometry.floor), ceiling)
     }
 }

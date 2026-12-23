@@ -268,6 +268,14 @@ extension PendingQuestionStore {
 
     nonisolated static func projectsCall(_ path: String, method: String = "GET", body: Data? = nil,
                                          query: [URLQueryItem] = [], token: String) async -> (Int, Data)? {
+        if let standaloneTransport = PendingQuestionStore.standaloneApiTransport {
+            var components = URLComponents()
+            components.path = "/v1/\(path)"
+            if !query.isEmpty { components.queryItems = query }
+            let fullPath = components.string ?? "/v1/\(path)"
+            let headers = body != nil ? ["Content-Type": "application/json"] : [:]
+            return await standaloneTransport(method, fullPath, headers, body)
+        }
         var url = AgentConfiguration.defaultBaseURL.appendingPathComponent("api/v1/\(path)")
         if !query.isEmpty, var parts = URLComponents(url: url, resolvingAgainstBaseURL: false) {
             parts.queryItems = query
@@ -316,250 +324,21 @@ extension PendingQuestionStore {
 }
 
 #if os(iOS)
-/// A project's decisions, strategic first, then release calls, then working rulings, each in number order: the
-/// app's Decisions screen. A row opens the chat its question was asked in.
+/// A project's decisions, strategic first, then release calls, then working rulings, each in number order,
+/// powered by the `ripul-app` CMS `decisions` page (`RipulCmsDecisionsListView`).
 public struct DecisionListView: View {
     let projectId: String
+    let canOpenChats: Bool
     let open: (ProjectDecision) -> Void
-    @State private var decisions: [ProjectDecision] = []
-    @State private var loading = true
-    @State private var failed = false
-    /// The decisions folded out.
-    @State private var openIds: Set<String> = []
 
-    private func openBinding(_ id: String) -> Binding<Bool> {
-        Binding(get: { openIds.contains(id) }, set: { open in if open { openIds.insert(id) } else { openIds.remove(id) } })
-    }
-
-    public init(projectId: String, open: @escaping (ProjectDecision) -> Void) {
+    public init(projectId: String, canOpenChats: Bool = true, open: @escaping (ProjectDecision) -> Void) {
         self.projectId = projectId
+        self.canOpenChats = canOpenChats
         self.open = open
     }
 
     public var body: some View {
-        List {
-            if failed {
-                Section {
-                    VStack(alignment: .leading, spacing: 8) {
-                        Label("The decisions could not be read.", systemImage: "exclamationmark.triangle")
-                            .font(.ripul(.subheadline))
-                            .foregroundStyle(.ripul(.warning))
-                        Button("Try Again") { Task { await load() } }
-                            .uiKitIdentifier("DecisionList.retry")
-                    }
-                }
-                .ripulThemedListRows()
-            }
-            ForEach(DecisionLevel.allCases, id: \.self) { level in
-                let group = decisions.filter { $0.level == level.rawValue }
-                if !group.isEmpty {
-                    Section(themed: level.plural) {
-                        ForEach(group) { decision in
-                            DecisionRow(decision: decision, isOpen: openBinding(decision.id),
-                                        onOpenChat: DecisionRow.chatOpener(for: decision, open: open))
-                                .uiKitIdentifier("DecisionList.row")
-                        }
-                    }
-                    .ripulThemedListRows()
-                }
-            }
-            if decisions.isEmpty && !failed {
-                Section {
-                    if loading {
-                        HStack { Spacer(); ProgressView(); Spacer() }
-                    } else {
-                        ContentUnavailableView(themed: "No decisions yet", systemImage: "checkmark.seal",
-                                               description: Text("Keep an answered question as a decision from its row in Questions."))
-                            .uiKitIdentifier("DecisionList.empty")
-                    }
-                }
-                .ripulThemedListRows()
-            }
-        }
-        .ripulThemedList()
-        .task(id: projectId) { await load() }
-        .refreshable { await load() }
-        .uiKitIdentifier("DecisionList")
-    }
-
-    private func load() async {
-        loading = true
-        let read = await PendingQuestionStore.shared.projectDecisions(projectId)
-        loading = false
-        guard let read else { failed = true; return }
-        failed = false
-        if read != decisions { decisions = read }
-    }
-}
-
-/// A decision that folds out (Peter, 24 November 2026: "it should fold out to make it clear with an iconic X next to the
-/// individual choices, also are we missing some narrative about the decision question"). Folded, it shows its number
-/// and level, what it was about, what was chosen and how many other options were weighed. Open, it adds what was being
-/// decided and why, every option on its own line with its card's words (a tick on the one chosen, an X on each not
-/// taken), what would reopen it, who decided, and its chat.
-struct DecisionRow: View {
-    let decision: ProjectDecision
-    @Binding var isOpen: Bool
-    /// Opens the question it came from in its chat, or a ruling's chat; nil when there is none.
-    var onOpenChat: (() -> Void)? = nil
-    private static let relative = RelativeDateTimeFormatter()
-
-    var body: some View {
-        VStack(alignment: .leading, spacing: 10) {
-            Button { withAnimation(.snappy) { isOpen.toggle() } } label: { summary }
-                .buttonStyle(.plain)
-                .accessibilityValue(isOpen ? "Open" : "Folded")
-                .accessibilityHint(isOpen ? "Folds the decision away." : "Shows why it was decided and every option weighed.")
-                .uiKitIdentifier("DecisionRow.summary")
-            if isOpen {
-                details
-                    .transition(.opacity)
-            }
-        }
-        .padding(.vertical, 2)
-    }
-
-    private var summary: some View {
-        VStack(alignment: .leading, spacing: 6) {
-            HStack(alignment: .firstTextBaseline, spacing: 8) {
-                Text("D\(decision.number)")
-                    .font(.ripul(.caption, weight: .semibold))
-                    .foregroundStyle(decision.inForce ? .ripul(.success) : .ripul(.textSecondary))
-                    .padding(.horizontal, 8)
-                    .padding(.vertical, 3)
-                    .background((decision.inForce ? Color.ripul(.success) : Color.ripul(.textSecondary)).opacity(0.14), in: Capsule())
-                Text(levelLine)
-                    .font(.ripul(.caption, weight: .semibold))
-                    .foregroundStyle(.ripul(.textSecondary))
-                    .lineLimit(1)
-                Spacer(minLength: 4)
-                Text(Self.relative.localizedString(for: Date(timeIntervalSince1970: decision.createdAt / 1000), relativeTo: Date()))
-                    .font(.ripul(.caption))
-                    .foregroundStyle(.ripul(.textSecondary))
-                    .lineLimit(1)
-                Image(systemName: "chevron.right")
-                    .font(.ripulIcon(.caption, weight: .semibold))
-                    .foregroundStyle(.ripul(.textSecondary))
-                    .rotationEffect(.degrees(isOpen ? 90 : 0))
-                    .accessibilityHidden(true)
-            }
-            Text(Self.title(decision.title))
-                .font(.ripul(.body))
-                .foregroundStyle(.ripul(.text))
-                .multilineTextAlignment(.leading)
-                .lineLimit(isOpen ? nil : 3)
-            // Open, what was chosen leads the options below, with its card's words.
-            if !isOpen {
-                Label {
-                    Text(decision.decision).lineLimit(3)
-                } icon: { Image(systemName: "checkmark.seal") }
-                    .font(.ripul(.subheadline, weight: .semibold))
-                    .foregroundStyle(.ripul(.text))
-            }
-            if !isOpen, others > 0 {
-                Text(others == 1 ? "1 other option weighed" : "\(others) other options weighed")
-                    .font(.ripul(.caption))
-                    .foregroundStyle(.ripul(.textSecondary))
-            }
-        }
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .contentShape(Rectangle())
-    }
-
-    @ViewBuilder
-    private var details: some View {
-        VStack(alignment: .leading, spacing: 12) {
-            if let context = decision.context {
-                Text(context)
-                    .font(.ripul(.subheadline))
-                    .foregroundStyle(.ripul(.text))
-                    .fixedSize(horizontal: false, vertical: true)
-                    .uiKitIdentifier("DecisionRow.context")
-            }
-            VStack(alignment: .leading, spacing: 10) {
-                ForEach(Array(choices.enumerated()), id: \.offset) { _, choice in
-                    choiceRow(choice)
-                }
-            }
-            if let reopen = decision.reopenWhen {
-                Text("Reopen if: " + reopen)
-                    .font(.ripul(.caption))
-                    .foregroundStyle(.ripul(.textSecondary))
-                    .fixedSize(horizontal: false, vertical: true)
-            }
-            if let replaces = decision.replaces {
-                Text("Replaces D\(replaces)")
-                    .font(.ripul(.caption))
-                    .foregroundStyle(.ripul(.textSecondary))
-            }
-            if let decidedBy = decision.decidedBy {
-                Text(decidedByLine(decidedBy))
-                    .font(.ripul(.caption))
-                    .foregroundStyle(.ripul(.textSecondary))
-                    .lineLimit(2)
-            }
-            if let onOpenChat {
-                Button(decision.sourceQuestionId != nil ? "Open the Question in Its Chat" : "Open Its Chat",
-                       systemImage: "bubble.left.and.text.bubble.right") { onOpenChat() }
-                    .font(.ripul(.subheadline))
-                    .buttonStyle(.borderless)
-                    .uiKitIdentifier("DecisionRow.openChat")
-            }
-        }
-    }
-
-    /// A tick on the option chosen, an X on each not taken, with the card's words for it under its name.
-    private func choiceRow(_ choice: DecisionChoice) -> some View {
-        HStack(alignment: .firstTextBaseline, spacing: 10) {
-            Image(systemName: choice.isChosen ? "checkmark.circle.fill" : "xmark.circle")
-                .font(.ripulIcon(.subheadline, weight: .semibold))
-                .foregroundStyle(choice.isChosen ? .ripul(.success) : .ripul(.textSecondary))
-                .accessibilityLabel(choice.isChosen ? "Chosen" : "Not taken")
-            VStack(alignment: .leading, spacing: 2) {
-                Text(choice.label)
-                    .font(.ripul(.subheadline, weight: choice.isChosen ? .semibold : .regular))
-                    .foregroundStyle(choice.isChosen ? .ripul(.text) : .ripul(.textSecondary))
-                    .fixedSize(horizontal: false, vertical: true)
-                if let description = choice.description {
-                    Text(description)
-                        .font(.ripul(.caption))
-                        .foregroundStyle(.ripul(.textSecondary))
-                        .fixedSize(horizontal: false, vertical: true)
-                }
-            }
-        }
-        .accessibilityElement(children: .combine)
-        .uiKitIdentifier("DecisionRow.choice")
-    }
-
-    /// Every option weighed, the chosen one first: the server's, or what was chosen and the options not taken.
-    private var choices: [DecisionChoice] {
-        if let choices = decision.choices, !choices.isEmpty { return choices }
-        return [DecisionChoice(label: decision.decision, chosen: true)] + (decision.optionsNotTaken ?? []).map { DecisionChoice(label: $0) }
-    }
-
-    private var others: Int { choices.filter { !$0.isChosen }.count }
-
-    /// A title as a heading: without the colon a card's question often ends with.
-    static func title(_ text: String) -> String {
-        text.replacingOccurrences(of: #"\s*[:：]\s*$"#, with: "", options: .regularExpression)
-    }
-
-    /// Where its chat opens: the question it came from, or a ruling's chat.
-    static func chatOpener(for decision: ProjectDecision, open: @escaping (ProjectDecision) -> Void) -> (() -> Void)? {
-        decision.sourceChatId == nil ? nil : { open(decision) }
-    }
-
-    /// The level, a working ruling's area, and whether it was replaced.
-    private var levelLine: String {
-        [decision.levelLabel, decision.level == DecisionLevel.working.rawValue ? decision.areaName : nil, decision.inForce ? nil : "Replaced"]
-            .compactMap { $0 }.joined(separator: " · ")
-    }
-
-    /// A person decides; an agent's working ruling is ruled, by its chat.
-    private func decidedByLine(_ decidedBy: String) -> String {
-        if decision.byAgent { return "Ruled by \(decidedBy), an agent" }
-        return decision.answeredBy.map { "Decided by \(decidedBy), answered by \($0)" } ?? "Decided by \(decidedBy)"
+        RipulCmsDecisionsListView(projectId: projectId, canOpenChats: canOpenChats, embedded: false, open: open)
     }
 }
 
@@ -632,6 +411,7 @@ struct MakeDecisionSheet: View {
             }
             .ripulThemedList()
             .navigationTitle("Make It a Decision")
+            .toolbar { ScreenHelpToolbar(key: "questions") }
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) {

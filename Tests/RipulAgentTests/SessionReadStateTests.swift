@@ -34,6 +34,33 @@ final class SessionReadStateTests: XCTestCase {
                        cachedIsOpen: false, ripulSession: tab)
     }
 
+    func testReadBackSelectsTheLastVisibleReplyAndLeavesReadStateAlone() async {
+        let cache = cache()
+        let bridge = bridge(cache)
+        let chat = "cli_abc"
+        var hidden = NativeChatMessage(id: "h", chatId: chat, role: .assistant, content: "Hidden", timestamp: 4)
+        hidden.hiddenInChat = true
+        bridge.nativeChat.applyMessages([
+            .init(id: "a", chatId: chat, role: .assistant, content: "older", timestamp: 1),
+            .init(id: "b", chatId: chat, role: .assistant, content: "<spoken>Short.</spoken> **Full** reply.", timestamp: 2),
+            .init(id: "c", chatId: chat, role: .user, content: "My question", timestamp: 3),
+            hidden,
+            .init(id: "d", chatId: chat, role: .assistant, content: "", method: "Bash", timestamp: 5),
+            .init(id: "e", chatId: "different", role: .assistant, content: "Another chat", timestamp: 6),
+        ], chatId: chat)
+        let seen = await bridge.lastSpokenReply(chatId: "abc")
+        XCTAssertEqual(seen, "Full reply.")
+        XCTAssertTrue(waiting(cache).isEmpty)
+        turn(bridge, "Completed", chat: chat, at: Date())
+        let before = waiting(cache)
+        XCTAssertEqual(before, [chat])
+        let unread = await bridge.lastSpokenReply(chatId: chat)
+        XCTAssertEqual(unread, seen)
+        XCTAssertEqual(waiting(cache), before)
+        let other = await bridge.lastSpokenReply(chatId: "unknown")
+        XCTAssertNil(other)
+    }
+
     func testSelectedChatIdentitySurvivesPartialListRefreshButNotNavigation() {
         let bridge = bridge(cache())
         let first = ChatSession(id: "tab-a", sourceChatId: "chat-a", displayName: "A", createdAt: .distantPast)

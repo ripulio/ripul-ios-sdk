@@ -16,12 +16,13 @@ struct NativeToolStripSnapshot: Decodable, Equatable {
     let chatId: String
     let groupId: String
     let updatedAt: Double
-    let tools: [NativeToolStripItem]
+    var tools: [NativeToolStripItem]
     /// The web still hides this row's copy from before a chat re-entry: the
     /// strip goes straight in, with no crossfade to run against.
     var warm: Bool? = nil
 
     var scope: String { ownerId + ":" + groupId }
+    var totalCalls: Int { tools.reduce(0) { $0 + $1.count } }
 }
 
 /// Only this leaf publishes during tool bursts. Never publish these values on
@@ -44,11 +45,24 @@ public final class NativeToolStripStore: ObservableObject {
     private var latest: NativeToolStripSnapshot?
     var latestGroup: NativeChatToolGroup?
     private var idleTask: Task<Void, Never>?
+    private var reorderTask: Task<Void, Never>?
     private var send: (([String: Any]) -> Void)?
     private var presented = false
     var isPresented: Bool { presented }
-    private var revealedActivity: Double?
+    /// Scope (`ownerId:groupId`) currently latched collapsed. Once a row
+    /// collapses into its summary pill, it stays collapsed across further tool
+    /// updates and detached store recreations until the user taps `expand()`
+    /// (or the scope changes / drops to a single lozenge).
+    private var collapsedScope: String?
+    private var revealed: (scope: String, activity: Double)?
     private var consumedTouch = false
+
+    /// Preserves collapsed and manually expanded state when `NativeChatRowStateRegistry`
+    /// recreates a detached store for the same row/group.
+    func preserveState(from previous: NativeToolStripStore) {
+        collapsedScope = previous.collapsedScope
+        revealed = previous.revealed
+    }
 
     func receive(_ message: [String: Any], now: Double = Date().timeIntervalSince1970 * 1000) {
         guard let data = try? JSONSerialization.data(withJSONObject: message),
@@ -56,20 +70,72 @@ public final class NativeToolStripStore: ObservableObject {
         receive(next, now: now)
     }
 
-    func receive(_ next: NativeToolStripSnapshot, now: Double = Date().timeIntervalSince1970 * 1000) {
+    func receive(_ next: NativeToolStripSnapshot, now: Double = Date().timeIntervalSince1970 * 1000,
+                 debounceReordering: Bool = false) {
         guard !next.ownerId.isEmpty, !next.chatId.isEmpty, !next.groupId.isEmpty,
               !next.tools.isEmpty, next.updatedAt.isFinite,
               next.tools.allSatisfy({ !$0.id.isEmpty && !$0.label.isEmpty && $0.count > 0 }),
               Set(next.tools.map(\.id)).count == next.tools.count else { return }
-        let scopeChanged = latest?.scope != next.scope
-        let activityChanged = scopeChanged || latest?.updatedAt != next.updatedAt || latest?.tools != next.tools
+        let previous = latest
+        let scopeChanged = previous?.scope != next.scope || previous?.chatId != next.chatId
+        let toolsChanged = scopeChanged || previous?.tools != next.tools
         latest = next
-        if scopeChanged || display?.tools != next.tools { display = next }
-        if activityChanged {
-            revealedActivity = nil
+        if collapsedScope != next.scope { collapsedScope = nil }
+        if revealed?.scope != next.scope { revealed = nil }
+        if toolsChanged {
+            if debounceReordering, !scopeChanged, presented, !collapsed, let previous, let display {
+                updateOrder(from: previous, to: next, showing: display)
+            } else {
+                cancelReorder()
+                display = next
+            }
+        }
+        if toolsChanged || previous?.updatedAt != next.updatedAt {
+            if revealed?.activity != next.updatedAt { revealed = nil }
             scheduleIdle(now: now)
         }
         if scopeChanged { self.scopeChanged?(); acknowledge() }
+    }
+
+    /// Keep existing buttons in their relative order while calls arrive. New groups
+    /// enter at the leading edge immediately. Always use fresh counts, actions and status.
+    private func updateOrder(from previous: NativeToolStripSnapshot, to next: NativeToolStripSnapshot,
+                             showing current: NativeToolStripSnapshot) {
+        let arrived = next.totalCalls > previous.totalCalls
+        guard arrived || reorderTask != nil else {
+            display = next
+            return
+        }
+
+        var byID = Dictionary(uniqueKeysWithValues: next.tools.map { ($0.id, $0) })
+        let existing = current.tools.compactMap { byID.removeValue(forKey: $0.id) }
+        var held = next
+        held.tools = next.tools.filter { byID[$0.id] != nil } + existing
+        if held.tools != current.tools { display = held }
+        guard held.tools != next.tools else {
+            cancelReorder()
+            return
+        }
+
+        // Neither results nor spinner changes should prolong the quiet period.
+        guard arrived else { return }
+        cancelReorder()
+        reorderTask = Task { [weak self] in
+            try? await Task.sleep(for: .milliseconds(350))
+            guard !Task.isCancelled else { return }
+            self?.settleOrder()
+        }
+    }
+
+    private func cancelReorder() {
+        reorderTask?.cancel()
+        reorderTask = nil
+    }
+
+    private func settleOrder() {
+        guard reorderTask != nil else { return }
+        cancelReorder()
+        display = latest
     }
 
     func present(send: @escaping ([String: Any]) -> Void) {
@@ -86,6 +152,7 @@ public final class NativeToolStripStore: ObservableObject {
 
     func hide() {
         presented = false
+        settleOrder()
         idleTask?.cancel()
         idleTask = nil
         presentationChanged?(false)
@@ -101,11 +168,13 @@ public final class NativeToolStripStore: ObservableObject {
         }
         idleTask?.cancel()
         idleTask = nil
+        cancelReorder()
         latest = nil
         latestGroup = nil
         display = nil
         scopeChanged?()
-        revealedActivity = nil
+        collapsedScope = nil
+        revealed = nil
         setCollapsed(false)
     }
 
@@ -126,8 +195,10 @@ public final class NativeToolStripStore: ObservableObject {
     }
 
     func expand() {
-        revealedActivity = latest?.updatedAt
+        collapsedScope = nil
+        if let latest { revealed = (scope: latest.scope, activity: latest.updatedAt) }
         idleTask?.cancel()
+        idleTask = nil
         setCollapsed(false)
     }
 
@@ -138,6 +209,10 @@ public final class NativeToolStripStore: ObservableObject {
     }
 
     private func setCollapsed(_ next: Bool) {
+        if next, let scope = latest?.scope {
+            collapsedScope = scope
+            settleOrder()
+        }
         // @Published emits even for false -> false. A result heartbeat must
         // reset the deadline without redrawing the buttons already on screen.
         if collapsed != next { collapsed = next }
@@ -149,9 +224,19 @@ public final class NativeToolStripStore: ObservableObject {
         guard let latest else { return }
         // A summary cannot simplify a single lozenge, even with many calls.
         // Also reopen a previously collapsed row if grouping reduces it to one.
+        guard latest.tools.count > 1 else {
+            collapsedScope = nil
+            setCollapsed(false)
+            return
+        }
+        // Once a row has collapsed into its summary pill, keep it collapsed
+        // across further tool updates or busy work until the user taps expand().
+        if collapsedScope == latest.scope {
+            setCollapsed(true)
+            return
+        }
         guard !latest.tools.contains(where: { ToolTaskStatus.isBusy($0.status) }) else { setCollapsed(false); return }
-        guard latest.tools.count > 1 else { setCollapsed(false); return }
-        guard revealedActivity != latest.updatedAt else { return }
+        guard revealed?.scope != latest.scope || revealed?.activity != latest.updatedAt else { return }
         let remaining = max(0, min(20_000, latest.updatedAt + 20_000 - now))
         setCollapsed(remaining == 0)
         guard remaining > 0, presented else { return }
@@ -182,37 +267,187 @@ struct NativeToolStrip: View {
     }
 }
 
+struct NativeToolStripThinkingAccessory {
+    let stepCount: Int
+    let isStreaming: Bool
+    let isExpanded: Bool
+    let onToggle: () -> Void
+}
+
+/// Shared inline thinking toggle pill: used both beside a coalesced tool strip and on
+/// standalone folded thinking rows so every activity pill in the stream obeys one grammar.
+struct NativeThinkingPillButton: View {
+    enum Surface {
+        /// Standalone or on the activity strip: matches tool lozenges (Liquid Glass capsule).
+        case canvas
+        /// Inside an assistant message card: quiet flat capsule (never nests glass inside a card).
+        case embedded
+    }
+
+    let stepCount: Int
+    let isStreaming: Bool
+    let isExpanded: Bool
+    var surface: Surface = .canvas
+    let action: () -> Void
+    @ScaledMetric(relativeTo: .caption) private var pillLabelMinHeight: CGFloat = 18
+
+    private var accessibilityText: String {
+        if isStreaming {
+            return stepCount > 1 ? "Thinking, \(stepCount) steps" : "Thinking"
+        }
+        let verb = isExpanded ? "Hide thinking" : "Show thinking"
+        return stepCount > 1 ? "\(verb), \(stepCount) steps" : verb
+    }
+
+    var body: some View {
+        switch surface {
+        case .canvas:
+            Button(action: action) {
+                pillLabel
+            }
+            .modifier(ToolStripButtonStyle())
+            .accessibilityLabel(accessibilityText)
+            .accessibilityIdentifier("NativeChat.thinking.toggle")
+        case .embedded:
+            Button(action: action) {
+                pillLabel
+                    .font(.ripul(.caption, weight: .medium))
+                    .padding(.horizontal, 10)
+                    .padding(.vertical, 5)
+                    .background(
+                        Capsule(style: .continuous)
+                            .fill(Color.ripul(.text).opacity(0.06))
+                    )
+            }
+            .buttonStyle(.plain)
+            .accessibilityLabel(accessibilityText)
+            .accessibilityIdentifier("NativeChat.thinking.toggle")
+        }
+    }
+
+    private var pillLabel: some View {
+        HStack(spacing: 6) {
+            if isStreaming {
+                RenderServerSpinner(color: .ripul(.info), size: 12)
+            } else {
+                Image(systemName: "brain.head.profile")
+                    .foregroundStyle(isExpanded ? .ripul(.info) : .ripul(.textSecondary))
+            }
+            Text(isStreaming ? "Thinking…" : "Thinking")
+                .ripulText()
+                .lineLimit(1)
+                .fixedSize(horizontal: true, vertical: false)
+            if stepCount > 1 {
+                NativeActivityCountBadge(count: stepCount)
+            }
+            Image(systemName: "chevron.down")
+                .font(.ripulIcon(size: 10, weight: .semibold))
+                .foregroundStyle(.ripul(.textTertiary))
+                .rotationEffect(.degrees(isExpanded ? 180 : 0))
+        }
+        .frame(minHeight: pillLabelMinHeight)
+    }
+}
+
+/// Shared monospaced count badge for repeated tools and coalesced thinking steps.
+struct NativeActivityCountBadge: View {
+    let count: Int
+    @ScaledMetric(relativeTo: .caption2) private var badgeMinSize: CGFloat = 16
+
+    var body: some View {
+        Text("\(count)").ripulText()
+            .font(.ripul(.caption2, weight: .semibold))
+            .monospacedDigit()
+            .lineLimit(1)
+            .fixedSize(horizontal: true, vertical: false)
+            .padding(.horizontal, 5)
+            .padding(.vertical, 1)
+            .frame(minWidth: badgeMinSize, minHeight: badgeMinSize)
+            .background(.ripul(.textQuaternary), in: Capsule())
+    }
+}
+
+/// Hugs the child's intrinsic width up to `maxWidth`, then truncates — unlike
+/// `.frame(maxWidth:)` which greedily expands short labels to `maxWidth` outside
+/// a horizontal `ScrollView`. Never re-measures inside `placeSubviews`.
+struct MaxWidthCapLayout: Layout {
+    let maxWidth: CGFloat
+
+    func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
+        guard let child = subviews.first else { return .zero }
+        let cap = proposal.width.map { min($0, maxWidth) } ?? maxWidth
+        let ideal = child.sizeThatFits(.unspecified)
+        if ideal.width <= cap {
+            return ideal
+        }
+        return child.sizeThatFits(ProposedViewSize(width: cap, height: proposal.height))
+    }
+
+    func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
+        guard let child = subviews.first else { return }
+        child.place(
+            at: CGPoint(x: bounds.minX, y: bounds.midY),
+            anchor: .leading,
+            proposal: ProposedViewSize(width: bounds.width, height: bounds.height)
+        )
+    }
+}
+
 struct NativeToolStripContent: View {
     @ObservedObject var store: NativeToolStripStore
     var onButtonFrames: (([String: CGRect]) -> Void)? = nil
+    var thinkingAccessory: NativeToolStripThinkingAccessory? = nil
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var pressRegions = ToolPressRegions()
+    @ScaledMetric(relativeTo: .caption) private var pillLabelMinHeight: CGFloat = 18
     /// `NativeChatPerformance.toolStripFramesByGeometryChange`, read when the strip is made.
     private let framesByGeometryChange = NativeChatPerformance.isEnabled(.toolStripFramesByGeometryChange)
 
     var body: some View {
         let _ = MainThreadSampler.count("ToolStrip.body")
         let needsButtonFrames = onButtonFrames != nil || (store.display?.tools.contains { $0.defaultAction != nil } ?? false)
+        let hasThinking = thinkingAccessory != nil
         Group {
             if let snapshot = store.display {
                 if store.collapsed {
                     HStack(spacing: 0) {
-                        summaryButton(for: snapshot)
-                            .background {
-                                if onButtonFrames != nil { buttonFrame("summary") }
+                        if let thinking = thinkingAccessory {
+                            ToolStripGlassGroup {
+                                HStack(spacing: 8) {
+                                    summaryButton(for: snapshot)
+                                        .background {
+                                            if onButtonFrames != nil { buttonFrame("summary") }
+                                        }
+                                    thinkingButton(thinking)
+                                }
                             }
+                        } else {
+                            summaryButton(for: snapshot)
+                                .background {
+                                    if onButtonFrames != nil { buttonFrame("summary") }
+                                }
+                        }
                         Spacer(minLength: 0)
                     }
-                    .padding(.horizontal, 2)
                     .frame(height: 44)
+                    .accessibilityElement(children: .contain)
                     .accessibilityIdentifier("NativeToolStrip")
-                } else if snapshot.tools.count == 1, onButtonFrames == nil, snapshot.tools[0].label.count <= 24 {
+                } else if snapshot.tools.count == 1, onButtonFrames == nil, snapshot.tools[0].label.count <= (hasThinking ? 16 : 24) {
                     HStack(spacing: 0) {
-                        toolButton(snapshot.tools[0], needsButtonFrames: needsButtonFrames)
+                        if let thinking = thinkingAccessory {
+                            ToolStripGlassGroup {
+                                HStack(spacing: 8) {
+                                    toolButton(snapshot.tools[0], needsButtonFrames: needsButtonFrames)
+                                    thinkingButton(thinking)
+                                }
+                            }
+                        } else {
+                            toolButton(snapshot.tools[0], needsButtonFrames: needsButtonFrames)
+                        }
                         Spacer(minLength: 0)
                     }
-                    .padding(.horizontal, 2)
                     .frame(height: 44)
+                    .accessibilityElement(children: .contain)
                     .accessibilityIdentifier("NativeToolStrip")
                 } else {
                     ScrollViewReader { proxy in
@@ -223,8 +458,11 @@ struct NativeToolStripContent: View {
                                         .id(tool.id)
                                         .transition(reduceMotion ? .identity : .move(edge: .leading).combined(with: .opacity))
                                 }
+                                if let thinking = thinkingAccessory {
+                                    thinkingButton(thinking)
+                                }
                             } }
-                            .padding(.horizontal, 2)
+                            .padding(.trailing, 2)
                             .frame(height: 44)
                             .animation((reduceMotion || !store.isPresented) ? nil : .smooth(duration: 0.3), value: snapshot.tools.map(\.id))
                         }
@@ -237,6 +475,7 @@ struct NativeToolStripContent: View {
                         }
                     }
                     .frame(height: 44)
+                    .accessibilityElement(children: .contain)
                     .accessibilityIdentifier("NativeToolStrip")
                 }
             }
@@ -250,23 +489,41 @@ struct NativeToolStripContent: View {
         ))
     }
 
+    @ViewBuilder private func thinkingButton(_ accessory: NativeToolStripThinkingAccessory) -> some View {
+        NativeThinkingPillButton(
+            stepCount: accessory.stepCount,
+            isStreaming: accessory.isStreaming,
+            isExpanded: accessory.isExpanded,
+            surface: .canvas,
+            action: accessory.onToggle
+        )
+    }
+
+    /// The symbol always determines the layout, even when the spinner takes its place.
+    private func toolIcon<Indicator: View>(_ symbol: String, indicator: Indicator?) -> some View {
+        Image(systemName: symbol)
+            .foregroundStyle(.ripul(.textSecondary))
+            .frame(minWidth: 12)
+            .opacity(indicator == nil ? 1 : 0)
+            .overlay { indicator }
+            .animation(nil, value: indicator != nil)
+    }
+
     @ViewBuilder private func toolButton(_ tool: NativeToolStripItem, needsButtonFrames: Bool) -> some View {
         ToolDefaultActionButton(action: { store.select(tool.id, fromTouch: true) },
             defaultAction: tool.defaultAction.map { action in { store.performDefault(tool.id, actionId: action.id) } },
             defaultActionTitle: tool.defaultAction?.title) {
             HStack(spacing: 6) {
-                if let status = tool.status { ToolTaskStatus(status: status) }
-                Image(systemName: tool.symbol ?? ToolIconMap.symbol(for: tool.rendererName ?? "tool"))
-                    .foregroundStyle(.ripul(.textSecondary))
-                Text(tool.label).ripulText().lineLimit(1).frame(maxWidth: tool.status == nil ? nil : 240)
+                toolIcon(tool.symbol ?? ToolIconMap.symbol(for: tool.rendererName ?? "tool"),
+                         indicator: tool.status.map { ToolTaskStatus(status: $0) })
+                MaxWidthCapLayout(maxWidth: 240) {
+                    Text(tool.label).ripulText().lineLimit(1)
+                }
                 if tool.count > 1 {
-                    Text("\(tool.count)").ripulText()
-                        .font(.ripul(.caption2, weight: .semibold))
-                        .monospacedDigit()
-                        .padding(.horizontal, 5).padding(.vertical, 2)
-                        .background(.ripul(.textQuaternary), in: Capsule())
+                    NativeActivityCountBadge(count: tool.count)
                 }
             }
+            .frame(minHeight: pillLabelMinHeight)
         }
         .accessibilityLabel("\(tool.label)\(tool.status.map { ", " + ToolTaskStatus.title($0) } ?? ""), \(tool.count) \(tool.count == 1 ? "call" : "calls")")
         .accessibilityHint(tool.defaultAction.map { "Open tool details. Touch and hold to \($0.title)." } ?? "Open tool details")
@@ -279,10 +536,22 @@ struct NativeToolStripContent: View {
     }
 
     @ViewBuilder private func summaryButton(for snapshot: NativeToolStripSnapshot) -> some View {
+        let totalCalls = snapshot.totalCalls
+        let hasBusyTool = snapshot.tools.contains { ToolTaskStatus.isBusy($0.status) }
         Button(action: store.expand) {
-            Label("\(snapshot.tools.reduce(0) { $0 + $1.count }) tool calls", systemImage: "chevron.right")
-                .foregroundStyle(.ripul(.accent))
+            HStack(spacing: 6) {
+                toolIcon("wrench.and.screwdriver", indicator: hasBusyTool ? RenderServerSpinner(size: 12) : nil)
+                Text("\(totalCalls) tool \(totalCalls == 1 ? "call" : "calls")")
+                    .ripulText()
+                    .lineLimit(1)
+                    .fixedSize(horizontal: true, vertical: false)
+                Image(systemName: "chevron.right")
+                    .font(.ripulIcon(size: 10, weight: .semibold))
+                    .foregroundStyle(.ripul(.textTertiary))
+            }
+            .frame(minHeight: pillLabelMinHeight)
         }
+        .accessibilityLabel("\(totalCalls) tool \(totalCalls == 1 ? "call" : "calls")")
         .accessibilityHint("Show individual tools")
         .accessibilityIdentifier("NativeToolStrip.summary")
         .modifier(ToolStripButtonStyle())
@@ -450,7 +719,7 @@ private struct ToolStripButtonFrames: PreferenceKey {
 /// The strip's glass buttons as one group while `NativeChatPerformance.toolStripGlassGroup` is
 /// on: spacing 0, so each keeps its own capsule and stays pressable as before. Off, each button
 /// is drawn on its own.
-private struct ToolStripGlassGroup<Content: View>: View {
+struct ToolStripGlassGroup<Content: View>: View {
     @ViewBuilder let content: Content
 
     var body: some View {
@@ -463,7 +732,7 @@ private struct ToolStripGlassGroup<Content: View>: View {
     }
 }
 
-private struct ToolStripButtonStyle: ViewModifier {
+struct ToolStripButtonStyle: ViewModifier {
     func body(content: Content) -> some View {
         // Settings > Debug > Native Chat Performance > Glass tool buttons: off for an A/B of
         // what the glass costs the GPU while a chat full of tool calls scrolls.

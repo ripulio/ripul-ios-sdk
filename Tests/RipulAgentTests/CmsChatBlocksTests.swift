@@ -1,19 +1,16 @@
 import XCTest
+import RipulTestSupport
 @testable import RipulAgent
 
 /// Inline CMS chat blocks tested against the shared cross-platform contract table:
 /// `chrome-extension/packages/shared-types/src/cmsChatBlocks.cases.json`
 final class CmsChatBlocksTests: XCTestCase {
-    private static let table: [String: Any] = {
-        let url = URL(fileURLWithPath: #filePath)
-            .deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
-            .appendingPathComponent("chrome-extension/packages/shared-types/src/cmsChatBlocks.cases.json")
-        let data = try! Data(contentsOf: url)
-        return try! JSONSerialization.jsonObject(with: data) as! [String: Any]
-    }()
+    private static let table = Result {
+        try RepositoryFixtures.sharedTable("cmsChatBlocks.cases.json", from: #filePath)
+    }
 
-    func testSharedTable() {
-        let cases = Self.table["cases"] as! [[String: Any]]
+    func testSharedTable() throws {
+        let cases = try Self.table.get()["cases"] as! [[String: Any]]
         XCTAssertFalse(cases.isEmpty)
 
         for c in cases {
@@ -84,16 +81,48 @@ final class CmsChatBlocksTests: XCTestCase {
         XCTAssertNil(root.children?.last?.longPress)
     }
 
+    @MainActor
+    func testImageGridOpensTappedOccurrenceInResolvedOrder() throws {
+        let source = """
+        {
+          "type": "layout", "title": "Before",
+          "rows": { "slides": [{ "url": "https://example.org/b.jpg" }, { "url": "https://example.org/a.jpg" }] },
+          "root": { "kind": "grid", "columns": 2, "children": [
+            { "kind": "image", "src": "https://example.org/a.jpg", "tap": { "open": { "page": "home" } } },
+            { "kind": "image", "src": "file:///private/photo.jpg" },
+            { "kind": "image", "src": "https://example.org/mask.svg", "template": true },
+            { "kind": "scroll", "children": [
+              { "kind": "repeat", "rows": "slides", "child": { "kind": "image", "src": "{url}" } }
+            ]}
+          ]}
+        }
+        """
+        guard case .ok(.layout(let layout)) = CmsChatBlocks.parse(source) else { return XCTFail("Invalid grid") }
+        let root = try XCTUnwrap(CmsPrimitives.resolve(
+            layout.root, row: layout.row, rows: { .ready(layout.rows?[$0] ?? []) }
+        ).root)
+        var gallery: NativeChatImageGallery?
+        let standalone = CmsPrimitiveView.Standalone(root: root, title: layout.title) { gallery = $0 }
+        XCTAssertNil(root.children?.first?.tap)
+        XCTAssertEqual(standalone.imagePreviews.count, 3)
+        let last = try XCTUnwrap(root.children?.last?.children?.last)
+        try XCTUnwrap(standalone.imagePreviews[last.key]).open()
+        let selection = try XCTUnwrap(gallery)
+        XCTAssertEqual(selection.initialIndex, 2)
+        XCTAssertEqual(selection.attachments.compactMap(\.url), [
+            "https://example.org/a.jpg", "https://example.org/b.jpg", "https://example.org/a.jpg"
+        ])
+        XCTAssertEqual(selection.pages(around: 2).map(\.id), selection.attachments.suffix(2).map(\.id))
+        XCTAssertEqual(selection.pages(around: 1).count, 3)
+        XCTAssertEqual(selection.pages(around: 0).count, 2)
+    }
+
     /// The recipes and examples `describe_block_type` hands agents
     /// (`chrome-extension/packages/shared-types/src/cmsChatBlockCatalog.json`). Every recipe must draw here
     /// as it does on the web, or agents would be told a block works that the apps can't show.
-    private static let catalog: [String: Any] = {
-        let url = URL(fileURLWithPath: #filePath)
-            .deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
-            .appendingPathComponent("chrome-extension/packages/shared-types/src/cmsChatBlockCatalog.json")
-        let data = try! Data(contentsOf: url)
-        return try! JSONSerialization.jsonObject(with: data) as! [String: Any]
-    }()
+    private static let catalog = Result {
+        try RepositoryFixtures.sharedTable("cmsChatBlockCatalog.json", from: #filePath)
+    }
 
     private static func source(_ block: Any) -> String {
         String(data: try! JSONSerialization.data(withJSONObject: block), encoding: .utf8)!
@@ -103,8 +132,8 @@ final class CmsChatBlocksTests: XCTestCase {
         (node.kind == "image" ? [node.src ?? ""] : []) + (node.children ?? []).flatMap(pictures)
     }
 
-    func testCatalogRecipesDrawHere() {
-        let recipes = Self.catalog["recipes"] as! [[String: Any]]
+    func testCatalogRecipesDrawHere() throws {
+        let recipes = try Self.catalog.get()["recipes"] as! [[String: Any]]
         XCTAssertFalse(recipes.isEmpty)
         for recipe in recipes {
             let id = recipe["id"] as! String
@@ -126,8 +155,8 @@ final class CmsChatBlocksTests: XCTestCase {
         }
     }
 
-    func testCatalogSupportExamplesParseHere() {
-        let support = Self.catalog["support"] as! [[String: Any]]
+    func testCatalogSupportExamplesParseHere() throws {
+        let support = try Self.catalog.get()["support"] as! [[String: Any]]
         XCTAssertFalse(support.isEmpty)
         for entry in support where (entry["ios"] as? String) != "no" {
             let feature = entry["feature"] as! String

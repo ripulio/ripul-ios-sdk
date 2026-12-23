@@ -573,10 +573,17 @@ struct RipulViewContextInspectorSheet: View {
             }.ripulThemedListRows()
 
         case .context:
+            let timelineMode = (features["timelineMode"] as? String)?.lowercased()
+            let isDeveloperContext = timelineMode == "developer" || timelineMode == "admin"
             Section {
-                Toggle("Show Context Picker button", isOn: invertedBoolBinding("hideContextPickerButton"))
+                Toggle(
+                    "Show Context Picker button",
+                    isOn: invertedBoolBinding("hideContextPickerButton", defaultVisible: isDeveloperContext)
+                )
             } footer: {
-                RipulSectionFooter { Text("Lets users attach app screen / element context to a prompt.") }
+                RipulSectionFooter {
+                    Text("Lets users attach app screen or element context (Current screen, Selected element). Hidden by default outside developer mode; always available in developer mode.")
+                }
             }.ripulThemedListRows()
 
         case .mic:

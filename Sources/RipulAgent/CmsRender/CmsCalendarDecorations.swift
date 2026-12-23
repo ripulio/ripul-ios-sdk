@@ -23,6 +23,8 @@ enum CmsCalendarDecorations {
         var value: String
         var color: String
         var label: String?
+        /// The date's fill can be translucent while its legend stays opaque.
+        var opacity: Double = 1
     }
 
     /// How a day's colour is drawn: a solid shape, a ring, a tint behind the
@@ -44,27 +46,34 @@ enum CmsCalendarDecorations {
         var ring: Bool { style == .ring }
     }
 
-    /// The ring's colour when the day's rows give more than one.
+    /// The ring's colour when the day has multiple distinct keys or colours.
     enum WhenSeveral: Equatable { case first, neutral, color(String) }
 
-    /// A second channel on the same day (paydays): a ring outside the shape.
+    /// An independent ring around the date, even on a day with no markers.
     struct DayRing: Equatable {
         var column: String
         var values: [FillValue]
         var colorColumn: String? = nil
+        var keyColumn: String? = nil
+        var labelColumn: String? = nil
         var whenSeveral: WhenSeveral = .first
         var width: Double = 2
         var gap: Double = 1
+        var inside = false
+
+        var outset: Double { inside ? 0 : gap + width }
+        func inset(side: Double) -> Double {
+            inside ? min(gap, max(0, side / 2 - width)) : -outset
+        }
     }
 
-    /// A day's ring: the colour to draw (`neutral`: the theme's on-surface
-    /// colour), the value that decided it, and whether its rows held more
-    /// than one colour of their own. The web's `DayRing`.
+    /// A day's ring and the names of the records it represents for VoiceOver.
     struct RingMark: Hashable {
         static let neutral = "neutral"
         var color: String
         var value: String
         var several: Bool
+        var labels: [String] = []
     }
 
     struct ImageEntry: Equatable {
@@ -75,7 +84,7 @@ enum CmsCalendarDecorations {
 
     enum MarkerLook: String { case auto, dots, images }
     enum MarkerPlacement: String { case below, overlap, inside, corner }
-    enum MarkerOverflow: String { case count, plus, none }
+    enum MarkerOverflow: String { case count, plus, none, badge }
     enum ImageShape: String { case circle, rounded }
     /// What an `images` marker draws with no image: a neutral placeholder, a
     /// full-size disc in the row's colour, or that disc with the label's initial.
@@ -109,6 +118,8 @@ enum CmsCalendarDecorations {
         /// The column holding the row's icon (an SF Symbol name): a badge, the icon on a
         /// disc in the marker's colour when no picture loads (the web's `iconColumn`).
         var iconColumn: String? = nil
+        /// An independent glyph on the date, outside the distinct marker count.
+        var accessoryIconColumn: String? = nil
 
         /// Whether markers draw images (or their placeholders) rather than plain dots; icons are sized as images are.
         var usesImages: Bool { look == .images || (look == .auto && (!image.isEmpty || iconColumn != nil)) }
@@ -142,7 +153,9 @@ enum CmsCalendarDecorations {
         for entry in list {
             guard let e = entry.objectValue, let value = cellText(e["value"]),
                   let color = e["color"]?.stringValue, isColor(color) else { continue }
-            values.append(FillValue(value: value, color: color.trimmingCharacters(in: .whitespaces), label: text(e["label"])))
+            let opacity = e.double("opacity").flatMap { (0...1).contains($0) ? $0 : nil } ?? 1
+            values.append(FillValue(value: value, color: color.trimmingCharacters(in: .whitespaces),
+                                    label: text(e["label"]), opacity: opacity))
         }
         return values
     }
@@ -180,9 +193,11 @@ enum CmsCalendarDecorations {
         case let c? where isColor(c): several = .color(c.trimmingCharacters(in: .whitespaces))
         default: several = .first
         }
-        return DayRing(column: column, values: values, colorColumn: text(obj["colorColumn"]), whenSeveral: several,
-                       width: points(obj["width"]) ?? 2,
-                       gap: obj["gap"]?.doubleValue.flatMap { $0.isFinite && $0 >= 0 ? $0 : nil } ?? 1)
+        return DayRing(column: column, values: values, colorColumn: text(obj["colorColumn"]),
+                       keyColumn: text(obj["keyColumn"]), labelColumn: text(obj["labelColumn"]),
+                       whenSeveral: several, width: points(obj["width"]) ?? 2,
+                       gap: obj["gap"]?.doubleValue.flatMap { $0.isFinite && $0 >= 0 ? $0 : nil } ?? 1,
+                       inside: obj.string("placement") == "inside")
     }
 
     static func todayStyle(_ raw: CmsJSON?) -> TodayStyle { raw?.stringValue.flatMap(TodayStyle.init(rawValue:)) ?? .auto }
@@ -252,7 +267,8 @@ enum CmsCalendarDecorations {
                        imageBackground: color(obj["imageBackground"]),
                        imageFallback: obj["imageFallback"]?.stringValue.flatMap(ImageFallback.init(rawValue:)) ?? .placeholder,
                        labelColumn: text(obj["labelColumn"]),
-                       iconColumn: text(obj["iconColumn"]))
+                       iconColumn: text(obj["iconColumn"]),
+                       accessoryIconColumn: text(obj["accessoryIconColumn"]))
     }
 
     /// The space between markers: as written, but never overlapping past half
@@ -294,20 +310,10 @@ enum CmsCalendarDecorations {
 
     // MARK: - Colours
 
-    /// Mirror of COLOR_PATHS' keys in colorTokens.ts (bar `color.gradient`, a fill).
-    static let colorTokens: Set<String> = [
-        "color.primary", "color.primary.contrast", "color.secondary", "color.secondary.contrast",
-        "color.error", "color.warning", "color.info", "color.success",
-        "color.text.primary", "color.text.secondary", "color.text.disabled",
-        "color.background", "color.paper", "color.divider", "color.common.white", "color.common.black",
-        "color.accent", "color.tint", "color.surfaceMuted",
-        "color.success.soft", "color.warning.soft", "color.error.soft", "color.primary.soft",
-    ]
-
-    /// `#rgb`, `#rrggbb` or a colour token.
+    /// `#rgb`, `#rrggbb` or a colour's name (`color.primary`, `color.recordPending`).
     static func isColor(_ value: String?) -> Bool {
         guard let v = value?.trimmingCharacters(in: .whitespaces), !v.isEmpty else { return false }
-        if colorTokens.contains(v) { return true }
+        if v.hasPrefix("color.") { return CmsPaletteRole(rawValue: v) != nil }
         guard v.hasPrefix("#") else { return false }
         let hex = v.dropFirst()
         return (hex.count == 3 || hex.count == 6) && hex.allSatisfy(\.isHexDigit)
@@ -413,6 +419,14 @@ enum CmsCalendarDecorations {
         /// Distinct keys beyond `max` ("+n").
         var overflow: Int
         var ring: RingMark? = nil
+        var accessoryIcon: String? = nil
+
+        var hasMarkers: Bool { !markers.isEmpty || overflow > 0 }
+
+        var markerDescription: String {
+            let labels = markers.map(\.label)
+            return (labels + (overflow > 0 ? ["+\(overflow)"] : [])).joined(separator: ", ")
+        }
     }
 
     /// What a row's image chain offers, in order: https addresses, source lookups by value. Empty values skip.
@@ -425,6 +439,75 @@ enum CmsCalendarDecorations {
         }
     }
 
+    struct HeaderSelection {
+        let label: String
+        let style: Markers
+        let items: Day
+    }
+
+    static func headerSelection(_ config: [String: CmsJSON], rows: [[String: CmsJSON]],
+                                selection: String?) -> HeaderSelection? {
+        guard !rows.isEmpty, let label = text(config["labelColumn"]) else { return nil }
+        let key = text(config["valueColumn"]) ?? "id"
+        let ids = Set((selection ?? "").split(separator: ",")
+            .map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }.filter { !$0.isEmpty })
+        let matches = ids.isEmpty ? [] : rows.filter { ids.contains(cellText($0[key]) ?? "") }
+        // An absent or stale selection means all, matching the web selector.
+        let active = matches.isEmpty ? rows : matches
+        let title: String
+        if active.count == 1 {
+            title = cellText(active[0][label]) ?? ""
+        } else {
+            let pattern = active.count == rows.count
+                ? config.string("allLabel") ?? "All {count}"
+                : config.string("manyLabel") ?? "{count} selected"
+            title = pattern.replacingOccurrences(of: "{count}", with: String(active.count))
+        }
+        let limit = Int(min(5, max(1, config["maxIcons"]?.doubleValue ?? 3)))
+        let style = Markers(keyColumn: key, colorColumn: text(config["colorColumn"]), max: limit,
+                            size: 22, image: imageChain(config["image"]), look: .images, gap: -5,
+                            border: .init(width: 1, color: "paper"),
+                            imageBackground: text(config["imageBackground"]) ?? "paper",
+                            imageFallback: .initial, labelColumn: label, iconColumn: text(config["iconColumn"]))
+        let badges = active.prefix(limit).enumerated().map { index, row in
+            marker(cellText(row[key]) ?? String(index), row: row, config: style)
+        }
+        return HeaderSelection(label: title, style: style, items: Day(markers: badges, overflow: 0))
+    }
+
+    private static func marker(_ key: String, row: [String: CmsJSON], config: Markers) -> DayMarker {
+        let own = config.colorColumn.flatMap { row[$0]?.stringValue }
+        let valid = isColor(own)
+        func value(_ column: String?) -> String? {
+            guard let column, let s = cellText(row[column])?.trimmingCharacters(in: .whitespacesAndNewlines),
+                  !s.isEmpty else { return nil }
+            return s
+        }
+        return DayMarker(key: key, label: value(config.labelColumn) ?? key,
+                         color: valid ? own!.trimmingCharacters(in: .whitespaces) : paletteColor(key),
+                         fromPalette: !valid, images: config.look == .dots ? [] : imageCandidates(row, config.image),
+                         icon: config.look == .dots ? nil : value(config.iconColumn))
+    }
+
+    /// The report title describes a selection, even when its date range is
+    /// empty. Read its ordered items from the title row, independently of days.
+    static func titleMarkers(_ raw: CmsJSON?, row: [String: CmsJSON]) -> (Markers, Day)? {
+        guard let config = markers(raw), let column = text(raw?.objectValue?["column"]),
+              case .array(let items)? = row[column] else { return nil }
+        let limit = config.max ?? defaultMax
+        var seen = Set<String>()
+        var shown: [DayMarker] = []
+        for item in items {
+            guard let fields = item.objectValue,
+                  let key = cellText(fields[config.keyColumn])?.trimmingCharacters(in: .whitespacesAndNewlines),
+                  !key.isEmpty, seen.insert(key).inserted else { continue }
+            guard shown.count < limit else { continue }
+            shown.append(marker(key, row: fields, config: config))
+        }
+        guard !shown.isEmpty else { return nil }
+        return (config, Day(markers: shown, overflow: seen.count - shown.count))
+    }
+
     /// Each day's shape, ring and markers, keyed by local day. Days with none are left out.
     static func decorate(rows: [[String: CmsJSON]], dateColumn: String, fill: DayFill?, markers: Markers?,
                          ring: DayRing? = nil) -> [String: Day] {
@@ -434,14 +517,15 @@ enum CmsCalendarDecorations {
         var ringRank: [String: Int] = [:]
         for (i, v) in (ring?.values ?? []).enumerated() where ringRank[v.value] == nil { ringRank[v.value] = i }
         var best: [String: Int] = [:]
-        // The ring: the first listed value on the day decides; of the rows
-        // holding it, the first's own colour (`colorColumn`) and how many
-        // distinct own colours they hold (trimmed, lower-cased).
+        // Only the highest priority value contributes to the ring. Count
+        // distinct colours by default, or distinct records when a key is set.
         var ringBest: [String: Int] = [:]
         var ringFirst: [String: String] = [:]
         var ringOwn: [String: Set<String>] = [:]
+        var ringLabels: [String: [String]] = [:]
         var keys: [String: [(String, [String: CmsJSON])]] = [:]
         var seen: [String: Set<String>] = [:]
+        var accessories: [String: String] = [:]
 
         for row in rows {
             guard let day = localDayKey(row[dateColumn]) else { continue }
@@ -453,12 +537,22 @@ enum CmsCalendarDecorations {
                     ringBest[day] = r
                     ringFirst[day] = nil
                     ringOwn[day] = []
+                    ringLabels[day] = []
                 }
-                if let own = ring.colorColumn.flatMap({ row[$0]?.stringValue }), isColor(own) {
-                    let c = own.trimmingCharacters(in: .whitespaces)
-                    if ringFirst[day] == nil { ringFirst[day] = c }
-                    ringOwn[day, default: []].insert(c.lowercased())
+                let own = ring.colorColumn.flatMap { color(row[$0]) }
+                if ringFirst[day] == nil { ringFirst[day] = own }
+                let key = ring.keyColumn.flatMap { cellText(row[$0]) }
+                if let key = key ?? own?.lowercased() {
+                    ringOwn[day, default: []].insert(key)
                 }
+                if let label = ring.labelColumn.flatMap({ text(row[$0]) }),
+                   ringLabels[day]?.contains(label) != true {
+                    ringLabels[day, default: []].append(label)
+                }
+            }
+            if let column = markers?.accessoryIconColumn, markers?.placement == .overlap,
+               accessories[day] == nil, let icon = text(row[column]) {
+                accessories[day] = icon
             }
             if let markers, let key = cellText(row[markers.keyColumn]), !(seen[day]?.contains(key) ?? false) {
                 seen[day, default: []].insert(key)
@@ -467,26 +561,14 @@ enum CmsCalendarDecorations {
         }
 
         let max = markers?.max ?? defaultMax
-        // `look: dots` never asks for an image, whatever the chain says.
-        let chain = markers?.look == .dots ? [] : (markers?.image ?? [])
         var out: [String: Day] = [:]
-        for day in Set(best.keys).union(keys.keys).union(ringBest.keys) {
+        for day in Set(best.keys).union(keys.keys).union(ringBest.keys).union(accessories.keys) {
             let dayFill = best[day].flatMap { fill?.values[$0] }
             // `onlyWithFill`: markers only on a day that has a fill colour.
             let all = markers?.onlyWithFill == true && dayFill == nil ? [] : (keys[day] ?? [])
-            let shown = all.prefix(max).map { key, row -> DayMarker in
-                let own = markers?.colorColumn.flatMap { row[$0]?.stringValue }
-                let valid = isColor(own)
-                let label = markers?.labelColumn.flatMap { cellText(row[$0])?.trimmingCharacters(in: .whitespacesAndNewlines) }
-                return DayMarker(key: key,
-                                 label: label.flatMap { $0.isEmpty ? nil : $0 } ?? key,
-                                 color: valid ? own!.trimmingCharacters(in: .whitespaces) : paletteColor(key),
-                                 fromPalette: !valid,
-                                 images: imageCandidates(row, chain),
-                                 icon: markers?.look == .dots ? nil : markers?.iconColumn
-                                    .flatMap { cellText(row[$0])?.trimmingCharacters(in: .whitespacesAndNewlines) }
-                                    .flatMap { $0.isEmpty ? nil : $0 })
-            }
+            let shown = markers.map { config in
+                all.prefix(max).map { marker($0.0, row: $0.1, config: config) }
+            } ?? []
             var mark: RingMark?
             if let ring, let r = ringBest[day] {
                 let several = (ringOwn[day]?.count ?? 0) > 1
@@ -496,10 +578,11 @@ enum CmsCalendarDecorations {
                 case (true, .color(let c)): color = c
                 default: break
                 }
-                mark = RingMark(color: color, value: ring.values[r].value, several: several)
+                mark = RingMark(color: color, value: ring.values[r].value, several: several, labels: ringLabels[day] ?? [])
             }
-            guard dayFill != nil || !all.isEmpty || mark != nil else { continue }
-            out[day] = Day(fill: dayFill, markers: Array(shown), overflow: all.count - shown.count, ring: mark)
+            guard dayFill != nil || !all.isEmpty || mark != nil || accessories[day] != nil else { continue }
+            out[day] = Day(fill: dayFill, markers: shown, overflow: all.count - shown.count,
+                           ring: mark, accessoryIcon: accessories[day])
         }
         return out
     }
@@ -546,6 +629,10 @@ enum CmsCalendarDecorations {
     /// then the overflow for `hidden`, 2 points after coins (else `gap`), its
     /// width estimated at 0.6 of its font a character (`markerRowWidth`).
     static func markerRowWidth(shown: Int, hidden: Int, _ m: MarkerRowMetrics) -> Double {
+        if m.overflow == .badge, hidden > 0 {
+            // The count occupies one full slot in the stack, including the same overlap.
+            return Double(shown + 1) * m.size + Double(shown) * m.gap + 2 * m.border
+        }
         let markers = shown > 0 ? Double(shown) * m.size + Double(shown - 1) * m.gap + 2 * m.border : 0
         guard let text = overflowText(hidden, m.overflow) else { return markers }
         return markers + (shown > 0 ? (m.gap < 0 ? 2 : m.gap) : 0) + 0.6 * overflowFont(m) * Double(text.count)
@@ -573,6 +660,7 @@ enum CmsCalendarDecorations {
     static func markersShown(count: Int, max maxShown: Int, cellWidth: Double, _ m: MarkerRowMetrics,
                              scale: Double = 1) -> Int {
         var shown = Swift.max(0, Swift.min(count, maxShown))
+        if m.overflow == .badge, count > maxShown, shown > 0 { shown -= 1 }
         guard cellWidth > 0 else { return shown }
         let at = m.scaled(scale)
         while shown > 0, markerRowWidth(shown: shown, hidden: count - shown, at) > cellWidth + 0.5 { shown -= 1 }
@@ -605,25 +693,27 @@ typealias CmsPlatformImage = NSImage
 #endif
 
 /// Markers' images for one page, in memory, per size. Each candidate loads
-/// once; a 404 is remembered for the whole session (`missing`) and never
-/// asked for again; any other failure is remembered by this page only.
+/// once per page. Visitor sources have their own bounded session cache.
 @MainActor
 final class CmsMarkerImageCache {
     /// Answers for one candidate: the image, or nil with whether it was a 404.
     typealias Fetch = (CmsCalendarDecorations.ImageCandidate, Int) async -> (CmsPlatformImage?, notFound: Bool)
 
-    static var missing: Set<String> = []
+    final class Misses { var keys = Set<String>() }
+    private let missing: Misses
+    private var context: (client: CmsClient, cmsId: String)?
     private var entries: [String: Task<CmsPlatformImage?, Never>] = [:]
     private let fetch: Fetch
 
-    init(fetch: @escaping Fetch) {
+    init(missing: Misses = Misses(), fetch: @escaping Fetch) {
+        self.missing = missing
         self.fetch = fetch
     }
 
     /// Loads through the page's client: a source by `GET …/images/:source`
     /// with the page's credentials, an https address directly.
     convenience init(client: CmsClient, cmsId: String) {
-        self.init { candidate, size in
+        self.init(missing: client.imageMisses) { candidate, size in
             do {
                 let data: Data
                 switch candidate {
@@ -635,20 +725,20 @@ final class CmsMarkerImageCache {
                         + "/images/\(source.addingPercentEncoding(withAllowedCharacters: .urlPathAllowed) ?? source)?v=\(v)&size=\(size)"
                     data = try await client.raw(path)
                 case .url(let address):
-                    guard let url = URL(string: address) else { return (nil, true) }
-                    let (body, response) = try await URLSession.shared.data(from: url)
-                    if let http = response as? HTTPURLResponse, !(200..<300).contains(http.statusCode) {
-                        return (nil, http.statusCode == 404)
+                    if let decoded = CmsDataImageCache.image(forDataURL: address) {
+                        return (decoded, false)
                     }
-                    data = body
+                    guard let url = URL(string: address) else { return (nil, true) }
+                    return (try await CmsImageCache.shared.image(url), false)
                 }
-                return (CmsPlatformImage(data: data), false)
+                return (await CmsImageCache.shared.localImage(data), false)
             } catch CmsClientError.http(404, _) {
                 return (nil, true)
             } catch {
                 return (nil, false)
             }
         }
+        context = (client, cmsId)
     }
 
     /// One cache per rendered page (its runtime), shared by every calendar on it, gone with the page.
@@ -662,13 +752,20 @@ final class CmsMarkerImageCache {
     }
 
     func image(_ candidate: CmsCalendarDecorations.ImageCandidate, size: Int) async -> CmsPlatformImage? {
-        let key = CmsCalendarDecorations.cacheKey(candidate, size: size)
-        if Self.missing.contains(key) { return nil }
+        if let context, let launch = context.client.launchSession {
+            guard launch.isActive else { return nil }
+            if case .source(let source, let value) = candidate, let site = context.client.imageSite {
+                guard site.cmsId == context.cmsId else { return nil }
+                return await launch.snapshots.sourceImage(site, source: source, value: value, size: size, launch: launch)
+            }
+        }
+        let key = (context?.cmsId ?? "") + "|" + CmsCalendarDecorations.cacheKey(candidate, size: size)
+        if missing.keys.contains(key) { return nil }
         if let task = entries[key] { return await task.value }
-        let fetch = self.fetch
+        let fetch = self.fetch, missing = self.missing
         let task = Task<CmsPlatformImage?, Never> { @MainActor in
             let (image, notFound) = await fetch(candidate, size)
-            if notFound { Self.missing.insert(key) }
+            if notFound, missing.keys.count < 384 { missing.keys.insert(key) }
             return image
         }
         entries[key] = task
@@ -677,6 +774,28 @@ final class CmsMarkerImageCache {
 
     func resolve(_ candidates: [CmsCalendarDecorations.ImageCandidate], size: Int) async -> CmsPlatformImage? {
         await CmsCalendarDecorations.resolveChain(candidates, size: size) { c, s in await self.image(c, size: s) }
+    }
+}
+
+/// Synchronous memory cache for base64 `data:image/...` URIs (live device/simulator thumbnails
+/// and inline raster badges) so repeated SwiftUI renders paint immediately without re-decoding.
+enum CmsDataImageCache {
+    private static let cache: NSCache<NSString, CmsPlatformImage> = {
+        let c = NSCache<NSString, CmsPlatformImage>()
+        c.countLimit = 64
+        return c
+    }()
+
+    static func image(forDataURL src: String) -> CmsPlatformImage? {
+        guard CmsPrimitives.isSafeRasterDataImageURI(src),
+              let comma = src.firstIndex(of: ",") else { return nil }
+        let key = src as NSString
+        if let hit = cache.object(forKey: key) { return hit }
+        let payload = String(src[src.index(after: comma)...])
+        guard let data = Data(base64Encoded: payload, options: .ignoreUnknownCharacters),
+              let img = CmsPlatformImage(data: data) else { return nil }
+        cache.setObject(img, forKey: key)
+        return img
     }
 }
 

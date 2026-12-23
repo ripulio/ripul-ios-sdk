@@ -550,9 +550,13 @@ public struct NativeChatMessage: Identifiable, Equatable {
     public var senderAgent: NativeChatAgentSender? = nil
     public var senderNotice: NativeChatNoticeSender? = nil
     public var trainyardJob: NativeTrainyardJobNotice? = nil
+    public var trainyardNotice: NativeTrainyardNotice? = nil
     public var deliveryStatus: String? = nil
     /// In a room: a line per agent the message asked, with its buttons (drawn instead of `deliveryStatus`).
     public var roomAgents: [NativeRoomAgentLine] = []
+    /// In a room: topic id/title when an agent or person filed this feed message into a topic.
+    public var filedTopicId: String? = nil
+    public var filedTopicTitle: String? = nil
     public var respondent: NativeRespondentInfo? = nil
     public var tabs: [NativeMessageTab] = []
     public var table: NativeMessageTable? = nil
@@ -668,6 +672,22 @@ struct NativeChatAgentCommsItem: Equatable, Identifiable {
     let detail: ToolCallDetail?
 }
 
+public struct NativeChatThinkingStep: Equatable, Identifiable {
+    public let id: String
+    public let content: String
+    public let isStreaming: Bool
+    /// Short label for the activity that immediately followed this thought (e.g. "Read file"),
+    /// shown as step context when a multi-step folded thinking panel expands.
+    public let nextActivityLabel: String?
+
+    public init(id: String, content: String, isStreaming: Bool, nextActivityLabel: String? = nil) {
+        self.id = id
+        self.content = content
+        self.isStreaming = isStreaming
+        self.nextActivityLabel = nextActivityLabel
+    }
+}
+
 public struct NativeChatToolGroup: Equatable, Identifiable {
     public let id: String
     public let chatId: String
@@ -678,9 +698,40 @@ public struct NativeChatToolGroup: Equatable, Identifiable {
     let agentComms: [NativeChatAgentCommsItem]
     let calls: [ToolCallDetail]
     public let allCallIds: [String]
+    /// Folded thinking steps coalesced into this work burst (populated in `.folded` mode so
+    /// alternating Thinking/Tool rows stay on one unified activity strip).
+    public let foldedThinking: [NativeChatThinkingStep]
+
+    init(
+        id: String,
+        chatId: String,
+        updatedAt: Double,
+        tools: [NativeToolStripItem],
+        callIdsByToolId: [String: [String]],
+        taskRuns: [NativeChatTaskRunItem],
+        agentComms: [NativeChatAgentCommsItem],
+        calls: [ToolCallDetail],
+        allCallIds: [String],
+        foldedThinking: [NativeChatThinkingStep] = []
+    ) {
+        self.id = id
+        self.chatId = chatId
+        self.updatedAt = updatedAt
+        self.tools = tools
+        self.callIdsByToolId = callIdsByToolId
+        self.taskRuns = taskRuns
+        self.agentComms = agentComms
+        self.calls = calls
+        self.allCallIds = allCallIds
+        self.foldedThinking = foldedThinking
+    }
 
     public var totalToolCount: Int {
         tools.reduce(0) { $0 + $1.count } + taskRuns.count + agentComms.count
+    }
+
+    var hasEmbeddedCards: Bool {
+        !taskRuns.isEmpty || !agentComms.isEmpty
     }
 }
 
@@ -787,13 +838,15 @@ private final class NativeChatHeldPage: @unchecked Sendable {
     let entries: [[String: Any]]
     let truncatedCount: Int
     let chatId: String?
+    let historyWindowStart: Double?
     private let lock = NSLock()
     private var parsedMessages: [NativeChatMessage]?
 
-    init(entries: [[String: Any]], truncatedCount: Int, chatId: String?) {
+    init(entries: [[String: Any]], truncatedCount: Int, chatId: String?, historyWindowStart: Double?) {
         self.entries = entries
         self.truncatedCount = truncatedCount
         self.chatId = chatId
+        self.historyWindowStart = historyWindowStart
     }
 
     /// The parsed messages, or nil while the parse still runs (the page is then parsed
@@ -824,6 +877,9 @@ public final class NativeChatMessageStore: ObservableObject {
         guard chatId == currentChatId, state != loadingState else { return }
         loadingState = state
         announce()
+        if state.phase == .ready {
+            continuePendingJump()
+        }
     }
 
     /// Each change to the rows, once it is made, for a list that takes them itself
@@ -860,12 +916,36 @@ public final class NativeChatMessageStore: ObservableObject {
     /// The web chat's place, kept when Native Chat is turned on from it. A chat
     /// that is entered has none: it opens at its end.
     public var pendingScrollRestoration: NativeChatScrollPosition? = nil
+    /// A jump-to-message command buffered in case `NativeChatView` has not yet appeared
+    /// or subscribed to `scrollCommands` (e.g. navigating from Home or Waiting on You).
+    public var pendingScrollToMessage: (chatId: String?, rowId: String, highlight: Bool)? = nil
     /// Latest scroll snapshot recorded by `NativeChatView` for syncing back to Web Chat.
     public var lastScrollSnapshot: NativeChatScrollPosition? = nil
     /// Where the last patch's time went: reading the page's messages, merging them with the
     /// chat's, and the rows. In the bridge's `nativeChat.patch` mark, so a late frame names it:
     /// a streamed update of one message cost 2.5-6 ms (iPhone Duo, 15 November 2026).
     public internal(set) var lastPatchTimings = (parseMs: 0.0, mergeMs: 0.0, rowsMs: 0.0)
+    #if DEBUG
+    /// Explains the existing older-page decision in the same retained hitch mark.
+    /// Captured Duo pages parsed during coasts despite arriving above the viewport;
+    /// distinguish their classification from a missing or inactive list callback.
+    private(set) var lastPatchRouting = (page: "unchecked", holding: false, callback: false,
+                                        held: false, beforeTimestamp: 0.0, rejectedTimestamp: 0.0)
+    #endif
+    /// Used inside `ChatSlideProbe.mark`'s autoclosure, so it is formatted only
+    /// when a recording already needs the patch timing mark.
+    var lastPatchRoutingMark: String {
+        #if DEBUG
+        let route = lastPatchRouting
+        // Its own mark fits the list's existing 100-character limit, including
+        // the compared millisecond timestamps; the timing mark stays separate.
+        return String(format: "nativeChat.page %@ h=%d cb=%d held=%d before=%.0f reject=%.0f",
+                      route.page, route.holding ? 1 : 0, route.callback ? 1 : 0, route.held ? 1 : 0,
+                      route.beforeTimestamp, route.rejectedTimestamp)
+        #else
+        return ""
+        #endif
+    }
     /// Live callback registered by `NativeChatView` to sample the exact scroll offset on toggle-off.
     public var captureLiveScrollSnapshot: (() -> NativeChatScrollPosition?)? = nil
     private var awaitingWebToggleRestore: Bool = false
@@ -882,6 +962,7 @@ public final class NativeChatMessageStore: ObservableObject {
     public func enterChat() {
         awaitingWebToggleRestore = false
         pendingScrollRestoration = nil
+        pendingScrollToMessage = nil
         scrollCommands.send(.enter)
     }
 
@@ -922,6 +1003,11 @@ public final class NativeChatMessageStore: ObservableObject {
         let id: String?
         let ts: Double?
         var chatId: String?
+        /// Canonicalized chat IDs we expect to enter when jumping from outside the chat.
+        /// While non-nil and `seenExpectedChat == false`, the jump waits for `currentChatId`
+        /// to match one of these instead of evaluating or cancelling against the previous chat.
+        let expectedChatIds: Set<String>?
+        var seenExpectedChat: Bool
         let until: Date
         /// How many older messages were left and what the oldest loaded row was when the last page was asked for.
         var askedAtTruncatedCount: Int?
@@ -937,36 +1023,75 @@ public final class NativeChatMessageStore: ObservableObject {
     /// history in when it is not loaded. Gives up after 90 seconds, when all of the chat is here without it, or when
     /// another chat is opened.
     public func jump(toMessageId id: String) {
-        jump(toMessageId: id, ts: nil)
+        jump(toMessageId: id, ts: nil, expectedChatIds: nil)
     }
 
     /// Show the message with `id`, or fall back to the row at/before `ts` once loaded history covers `ts`,
-    /// paging older history in until found.
-    public func jump(toMessageId id: String?, ts: Double? = nil) {
+    /// paging older history in until found. When `expectedChatIds` is provided (navigating from another
+    /// screen or chat), waits until `currentChatId` switches to one of those chats before searching or paging.
+    public func jump(toMessageId id: String?, ts: Double? = nil, expectedChatIds: Set<String>? = nil) {
         guard id != nil || ts != nil else { return }
-        pendingJump = PendingJump(id: id, ts: ts, chatId: currentChatId, until: Date().addingTimeInterval(90))
+        let normalizedExpected: Set<String>? = expectedChatIds.flatMap { ids in
+            let cleaned = Set(ids.filter { !$0.isEmpty }.flatMap { [$0, PendingQuestionStore.canonical($0)] })
+            return cleaned.isEmpty ? nil : cleaned
+        }
+        let matchesNow = normalizedExpected.map { Self.matchesExpectedChat(currentChatId, expected: $0) } ?? true
+        pendingJump = PendingJump(
+            id: id,
+            ts: ts,
+            chatId: matchesNow ? currentChatId : nil,
+            expectedChatIds: normalizedExpected,
+            seenExpectedChat: matchesNow,
+            until: Date().addingTimeInterval(90)
+        )
         jumpWatch = rowsDidChange.sink { [weak self] in self?.continuePendingJump() }
         continuePendingJump()
+    }
+
+    private static func matchesExpectedChat(_ chatId: String?, expected: Set<String>) -> Bool {
+        guard let chatId, !chatId.isEmpty else { return false }
+        return expected.contains(chatId) || expected.contains(PendingQuestionStore.canonical(chatId))
     }
 
     /// The jump's next step, after each change of the rows: show the message, ask for an older page, wait, or stop.
     private func continuePendingJump() {
         guard var jump = pendingJump else { return }
-        if jump.chatId == nil { jump.chatId = currentChatId }
-        guard Date() < jump.until, jump.chatId == nil || jump.chatId == currentChatId else { return endJump() }
+        guard Date() < jump.until else { return endJump() }
+        if let expected = jump.expectedChatIds {
+            if !jump.seenExpectedChat {
+                guard Self.matchesExpectedChat(currentChatId, expected: expected) else {
+                    pendingJump = jump
+                    return
+                }
+                jump.seenExpectedChat = true
+                jump.chatId = currentChatId
+            } else if jump.chatId != currentChatId {
+                return endJump()
+            }
+        } else {
+            if jump.chatId == nil { jump.chatId = currentChatId }
+            guard jump.chatId == nil || jump.chatId == currentChatId else { return endJump() }
+        }
         if let id = jump.id, let rowId = resolveNativeRowId(forWebRowId: id) {
             endJump()
+            pendingScrollToMessage = (currentChatId, rowId, true)
             scrollCommands.send(.message(id: rowId, highlight: true))
             return
         }
         if let ts = jump.ts {
-            let earliestTs = messages.first?.timestamp
-            let coversTimestamp = (earliestTs != nil && earliestTs! <= ts)
-                || (loadingState.phase == .ready && truncatedCount == 0)
-            if coversTimestamp, let rowId = resolveNativeRowId(forTimestamp: ts) {
-                endJump()
-                scrollCommands.send(.message(id: rowId, highlight: true))
-                return
+            let earliestTs = historyWindowStartTimestamp ?? messages.first(where: { $0.timestamp > 0 })?.timestamp
+            let fullyLoaded = loadingState.phase == .ready && truncatedCount == 0
+            // When we also have a correlationId, give a 5-second cushion past `ts` before falling back
+            // to timestamp matching so a page boundary right next to `ts` pages one more time for the exact row.
+            let thresholdTs = jump.id != nil ? ts - 5_000 : ts
+            let coversTimestamp = (earliestTs != nil && earliestTs! <= thresholdTs) || fullyLoaded
+            if coversTimestamp {
+                if let rowId = resolveNativeRowId(forTimestamp: ts) ?? (fullyLoaded ? rows.first?.id : nil) {
+                    endJump()
+                    pendingScrollToMessage = (currentChatId, rowId, true)
+                    scrollCommands.send(.message(id: rowId, highlight: true))
+                    return
+                }
             }
         }
         guard loadingState.phase == .ready, let chatId = currentChatId else { pendingJump = jump; return }
@@ -1011,7 +1136,13 @@ public final class NativeChatMessageStore: ObservableObject {
     /// row was rebuilt for each step, 2-4 ms of main thread in a chat of 200 rows on an
     /// iPhone 17 Pro Max (11 November 2026). The result equals a full rebuild
     /// (`NativeChatTailRebuildTests`).
-    private func rebuildRows(from next: [NativeChatMessage], dirtyMessageIds: Set<String>?, incremental: Bool) {
+    private func rebuildRows(from next: [NativeChatMessage], dirtyMessageIds: Set<String>?, incremental: Bool,
+                             olderPageCount: Int = 0, unchangedHistoryFrom: Int = 0) {
+        if let head = rebuildOlderPageHead(next, addedCount: olderPageCount,
+                                          unchangedFrom: unchangedHistoryFrom, dirtyMessageIds: dirtyMessageIds) {
+            replaceAllRows(head.rows, dirtyRowIds: incremental ? head.dirtyRowIds : nil, starts: head.starts)
+            return
+        }
         if let tail = tailRebuild(next, dirtyMessageIds: dirtyMessageIds) {
             tailRebuildCount += 1
             replaceAllRows(tail.rows, dirtyRowIds: incremental ? tail.dirtyRowIds : nil, starts: tail.starts)
@@ -1028,6 +1159,45 @@ public final class NativeChatMessageStore: ObservableObject {
         if PerfSwitch.isOff("tailRows") { return false }
         #endif
         return NativeChatPerformance.isEnabled(.incrementalRows)
+    }
+
+    /// A new older page may follow stray early records already in the store. Rebuild
+    /// the head through the first unchanged visible non-tool message after the last
+    /// insertion. Its positive timestamp and flushed tools restore the builder's old
+    /// state, so the remaining rows can be kept with their message indices shifted.
+    private func rebuildOlderPageHead(_ next: [NativeChatMessage], addedCount: Int,
+                                     unchangedFrom: Int, dirtyMessageIds dirty: Set<String>?)
+        -> (rows: [NativeChatRow], starts: [NativeChatRowStart], dirtyRowIds: Set<String>)? {
+        guard addedCount > 0, Self.tailRebuildEnabled, let dirty,
+              let starts = rowStarts, starts.count == rows.count,
+              messages.indices.contains(unchangedFrom),
+              let boundary = messages[unchangedFrom...].firstIndex(where: {
+                  !$0.hiddenInChat && $0.mergedIntoQuestionId == nil && !$0.isToolRow && $0.timestamp > 0
+              }),
+              let keptFrom = starts.firstIndex(where: { $0.message > boundary }) else { return nil }
+        let oldHead = rows[..<keptFrom]
+        let headMessages = Array(next.prefix(addedCount + boundary + 1))
+        let run = Self.buildRowRun(headMessages, previousRows: oldHead, dirtyMessageIds: dirty)
+
+        // Unusual IDs can collide with a kept row's generated ID (toolGroup:, gap:,
+        // thinking:). Let the full builder handle its existing deduplication rule.
+        var seen = Set<String>(minimumCapacity: run.rows.count)
+        for row in run.rows {
+            guard seen.insert(row.id).inserted,
+                  (rowIndexById[row.id].map { $0 < keptFrom } ?? true) else { return nil }
+        }
+        var oldById: [String: NativeChatRow] = [:]
+        for row in oldHead { oldById[row.id] = row }
+        var dirtyRows = Set(run.rows.filter { oldById[$0.id] != $0 }.map(\.id))
+        for row in oldHead where !seen.contains(row.id) { dirtyRows.insert(row.id) }
+
+        var result = run.rows
+        result.append(contentsOf: rows[keptFrom...])
+        var resultStarts = run.starts
+        resultStarts.append(contentsOf: starts[keptFrom...].map {
+            NativeChatRowStart(message: $0.message + addedCount, previousTimestamp: $0.previousTimestamp)
+        })
+        return (result, resultStarts, dirtyRows)
     }
 
     private func tailRebuild(_ next: [NativeChatMessage], dirtyMessageIds dirty: Set<String>?)
@@ -1090,7 +1260,29 @@ public final class NativeChatMessageStore: ObservableObject {
     private var accumulatedDirtyRowIds: Set<String> = []
     private var dirtyRowsRequireFullScan: Bool = true
 
-    public init() {}
+    private var parkedHostObserver: NSObjectProtocol?
+
+    public init() {
+        #if os(iOS)
+        // perf-ok: event-driven tab visibility change; flushes parked chat patches on return to chat
+        parkedHostObserver = NotificationCenter.default.addObserver(
+            forName: RipulChatLayerState.chatHostHiddenChanged,
+            object: nil,
+            queue: .main
+        ) { [weak self] _ in
+            MainActor.assumeIsolated {
+                guard let self, !RipulChatLayerState.isChatHostHidden else { return }
+                self.flushPendingParkedPatches()
+            }
+        }
+        #endif
+    }
+
+    deinit {
+        if let parkedHostObserver {
+            NotificationCenter.default.removeObserver(parkedHostObserver)
+        }
+    }
 
     /// Consumes the union of row IDs that changed since the last call, or returns `nil`
     /// if a full rebuild/backfill occurred and all rows must be re-evaluated.
@@ -1155,7 +1347,9 @@ public final class NativeChatMessageStore: ObservableObject {
             webRowIdByNativeRowId[msg.id] = webId
         case .gap(let gap):
             webRowIdByNativeRowId[row.id] = "gap_\(gap.id)"
-        case .user, .note, .assistant, .taskNotification, .systemStatus, .error, .cliEvent:
+        case .user(let msg), .assistant(let msg):
+            webRowIdByNativeRowId[row.id] = msg.part?.messageId ?? row.id
+        case .note, .taskNotification, .systemStatus, .error, .cliEvent:
             webRowIdByNativeRowId[row.id] = row.id
         }
     }
@@ -1188,7 +1382,9 @@ public final class NativeChatMessageStore: ObservableObject {
                 map[msg.id] = webId
             case .gap(let gap):
                 map[row.id] = "gap_\(gap.id)"
-            case .user, .note, .assistant, .taskNotification, .systemStatus, .error, .cliEvent:
+            case .user(let msg), .assistant(let msg):
+                map[row.id] = msg.part?.messageId ?? row.id
+            case .note, .taskNotification, .systemStatus, .error, .cliEvent:
                 map[row.id] = row.id
             }
         }
@@ -1317,10 +1513,13 @@ public final class NativeChatMessageStore: ObservableObject {
         truncatedCount newTruncatedCount: Int = 0,
         chatId: String? = nil,
         scrollPosition: [String: Any]? = nil,
-        loadingState newLoadingState: NativeChatLoadingState = .ready
+        loadingState newLoadingState: NativeChatLoadingState = .ready,
+        historyWindowStart: Double? = nil
     ) {
         // The page's whole state anew: pages held for the list's rest are stale.
         dropHeldOlderPages()
+        historyWindowStartTimestamp = nil
+        noteHistoryWindow(historyWindowStart, truncatedCount: newTruncatedCount)
         #if DEBUG
         // Where a first window's main thread goes: 100 ms on a room's open on Peter's Duo
         // (18 November 2026), with this method on top of the stack.
@@ -1424,9 +1623,11 @@ public final class NativeChatMessageStore: ObservableObject {
     public func applyMessages(
         _ incoming: [NativeChatMessage],
         chatId: String,
-        loadingState newLoadingState: NativeChatLoadingState = .ready
+        loadingState newLoadingState: NativeChatLoadingState = .ready,
+        truncatedCount newTruncatedCount: Int = 0
     ) {
         dropHeldOlderPages()
+        historyWindowStartTimestamp = nil
         var dedupById: [String: Int] = [:]
         var unique: [NativeChatMessage] = []
         unique.reserveCapacity(incoming.count)
@@ -1445,16 +1646,17 @@ public final class NativeChatMessageStore: ObservableObject {
             return lhs.offset < rhs.offset
         }.map(\.element)
 
+        let clampedTruncated = max(0, newTruncatedCount)
         let chatChanged = (chatId != currentChatId)
         let loadingChanged = (newLoadingState != loadingState)
-        guard sorted != messages || truncatedCount != 0 || chatChanged || loadingChanged else { return }
+        guard sorted != messages || clampedTruncated != truncatedCount || chatChanged || loadingChanged else { return }
 
         indexById = [:]
         indexById.reserveCapacity(sorted.count)
         for (idx, msg) in sorted.enumerated() {
             indexById[msg.id] = idx
         }
-        truncatedCount = 0
+        truncatedCount = clampedTruncated
         loadingState = newLoadingState
         currentChatId = chatId
 
@@ -1492,6 +1694,10 @@ public final class NativeChatMessageStore: ObservableObject {
     /// cost the frame it landed in, the patch 11-13 ms on Peter's Duo (12 November 2026),
     /// for rows the reader could not reach before the coast ended. Nil holds nothing.
     public var holdsOlderPages: (() -> Bool)?
+    /// The server's loaded window can start long after a stray live record. On
+    /// Duo a chat's `start` record retained yesterday's timestamp, so comparing
+    /// pages with `messages.first` bypassed every hold (15 December 2026).
+    private var historyWindowStartTimestamp: Double?
     private var heldOlderPages: [NativeChatHeldPage] = []
     /// Parses held pages while they wait: released as the reader neared them, a page was
     /// parsed in the frame it landed in, a 54 ms frame mid-scroll on an iPhone 17 Pro Max
@@ -1513,7 +1719,52 @@ public final class NativeChatMessageStore: ObservableObject {
         heldOlderPages = []
         for page in pages {
             applyPatch(page.entries, truncatedCount: page.truncatedCount, chatId: page.chatId, holding: false,
-                       parsed: page.parsed)
+                       parsed: page.parsed, historyWindowStart: page.historyWindowStart)
+        }
+    }
+
+    private struct PendingParkedPatch {
+        let entries: [[String: Any]]
+        let removedIds: [String]
+        let truncatedCount: Int
+        let chatId: String?
+        let historyWindowStart: Double?
+    }
+
+    private var pendingParkedPatches: [PendingParkedPatch] = []
+
+    /// Test seam overriding the parked-chat scroll-deferral predicate on macOS/iOS.
+    var parkedPatchDeferralCheck: (() -> Bool)? = nil
+
+    var pendingParkedPatchCount: Int { pendingParkedPatches.count }
+
+    private func shouldDeferParkedPatch() -> Bool {
+        if let override = parkedPatchDeferralCheck {
+            return override()
+        }
+        #if os(iOS)
+        return (RipulChatLayerState.isChatHostHidden && ChatSlideProbe.isHolding)
+            || ChatSlideProbe.isHoldingScroll(otherThan: "owned")
+        #else
+        return false
+        #endif
+    }
+
+    /// Applies patches queued while the chat host was parked behind another tab
+    /// (such as Home) during active scrolling.
+    public func flushPendingParkedPatches() {
+        guard !pendingParkedPatches.isEmpty else { return }
+        let queued = pendingParkedPatches
+        pendingParkedPatches.removeAll(keepingCapacity: true)
+        for patch in queued {
+            applyPatch(
+                patch.entries,
+                removedIds: patch.removedIds,
+                truncatedCount: patch.truncatedCount,
+                chatId: patch.chatId,
+                holding: false,
+                historyWindowStart: patch.historyWindowStart
+            )
         }
     }
 
@@ -1521,26 +1772,65 @@ public final class NativeChatMessageStore: ObservableObject {
         heldOlderPagesFallback?.cancel()
         heldOlderPagesFallback = nil
         heldOlderPages = []
+        pendingParkedPatches.removeAll(keepingCapacity: true)
     }
 
-    /// Every entry a message not held yet and older than the first one held: a page of
-    /// history loaded above, which changes nothing the reader sees until they reach it.
-    private func isOlderPage(_ entries: [[String: Any]]) -> Bool {
-        guard !entries.isEmpty, let first = messages.first?.timestamp else { return false }
-        for entry in entries {
-            guard let id = entry["messageId"] as? String, !id.isEmpty, indexById[id] == nil,
-                  let timestamp = (entry["timestamp"] as? NSNumber)?.doubleValue, timestamp < first else { return false }
+    private func noteHistoryWindow(_ before: Double?, truncatedCount: Int) {
+        guard truncatedCount > 0 else {
+            historyWindowStartTimestamp = nil
+            return
         }
-        return true
+        guard let before, before.isFinite else { return }
+        // A delayed held page must not move the known window forward again.
+        // Backfills/reset replace the window; live records do not redefine it.
+        historyWindowStartTimestamp = historyWindowStartTimestamp.map { min($0, before) } ?? before
+    }
+
+    /// A new page above the loaded history may follow stray old live records.
+    /// Holding it is safe while the list asks. Only pages before every existing
+    /// message can use direct prepending; other older pages need a stable merge.
+    private func olderPageRoute(_ entries: [[String: Any]]) -> (holdable: Bool, prepend: Bool) {
+        guard !entries.isEmpty, let first = messages.first?.timestamp else {
+            #if DEBUG
+            lastPatchRouting.page = "empty"
+            #endif
+            return (false, false)
+        }
+        let before = historyWindowStartTimestamp ?? first
+        var prepend = true
+        for entry in entries {
+            guard let id = entry["messageId"] as? String, !id.isEmpty, indexById[id] == nil else {
+                #if DEBUG
+                let id = entry["messageId"] as? String ?? ""
+                lastPatchRouting.page = id.isEmpty ? "missing-id" : "existing-id"
+                lastPatchRouting.rejectedTimestamp = (entry["timestamp"] as? NSNumber)?.doubleValue ?? 0
+                #endif
+                return (false, false)
+            }
+            guard let timestamp = (entry["timestamp"] as? NSNumber)?.doubleValue, timestamp < before else {
+                #if DEBUG
+                lastPatchRouting.page = "not-strictly-older"
+                lastPatchRouting.rejectedTimestamp = (entry["timestamp"] as? NSNumber)?.doubleValue ?? 0
+                #endif
+                return (false, false)
+            }
+            prepend = prepend && timestamp < first
+        }
+        #if DEBUG
+        lastPatchRouting.page = "older"
+        #endif
+        return (true, prepend)
     }
 
     public func applyPatch(
         _ entries: [[String: Any]],
         removedIds: [String] = [],
         truncatedCount newTruncatedCount: Int = 0,
-        chatId: String? = nil
+        chatId: String? = nil,
+        historyWindowStart: Double? = nil
     ) {
-        applyPatch(entries, removedIds: removedIds, truncatedCount: newTruncatedCount, chatId: chatId, holding: true)
+        applyPatch(entries, removedIds: removedIds, truncatedCount: newTruncatedCount, chatId: chatId,
+                   holding: true, historyWindowStart: historyWindowStart)
     }
 
     /// `parsed`: `entries` already parsed (a held page's, off the main thread).
@@ -1550,16 +1840,64 @@ public final class NativeChatMessageStore: ObservableObject {
         truncatedCount newTruncatedCount: Int,
         chatId: String?,
         holding: Bool,
-        parsed: [NativeChatMessage]? = nil
+        parsed: [NativeChatMessage]? = nil,
+        historyWindowStart: Double? = nil
     ) {
         lastPatchTimings = (0, 0, 0)
-        if let chatId, let currentChatId, chatId != currentChatId { return }
-        if messages.isEmpty || currentChatId == nil {
-            applyBackfill(entries, truncatedCount: newTruncatedCount, chatId: chatId, loadingState: loadingState)
+        #if DEBUG
+        lastPatchRouting = ("unchecked", holding, holdsOlderPages != nil, false,
+                            historyWindowStartTimestamp ?? messages.first?.timestamp ?? 0, 0)
+        #endif
+        if let chatId, let currentChatId, chatId != currentChatId {
+            #if DEBUG
+            lastPatchRouting.page = "other-chat"
+            #endif
             return
         }
-        if holding, removedIds.isEmpty, let holds = holdsOlderPages, isOlderPage(entries), holds() {
-            let page = NativeChatHeldPage(entries: entries, truncatedCount: newTruncatedCount, chatId: chatId ?? currentChatId)
+        // While the chat host is parked behind another tab (e.g. Home) and that
+        // screen is actively scrolling, queue live streaming patches instead of
+        // parsing/diffing NativeChatMessage arrays on the main thread mid-fling.
+        if holding && shouldDeferParkedPatch() {
+            #if DEBUG
+            lastPatchRouting.page = "parked-scroll-held"
+            lastPatchRouting.held = true
+            #endif
+            pendingParkedPatches.append(PendingParkedPatch(
+                entries: entries,
+                removedIds: removedIds,
+                truncatedCount: newTruncatedCount,
+                chatId: chatId,
+                historyWindowStart: historyWindowStart
+            ))
+            #if os(iOS)
+            ChatSlideProbe.afterSlide("nativeChat.parkedPatches.\(ObjectIdentifier(self).hashValue)") { [weak self] in
+                self?.flushPendingParkedPatches()
+            }
+            #endif
+            return
+        }
+        if holding && !pendingParkedPatches.isEmpty {
+            flushPendingParkedPatches()
+        }
+        if messages.isEmpty || currentChatId == nil {
+            #if DEBUG
+            lastPatchRouting.page = "initial-backfill"
+            #endif
+            applyBackfill(entries, truncatedCount: newTruncatedCount, chatId: chatId, loadingState: loadingState,
+                          historyWindowStart: historyWindowStart)
+            return
+        }
+        #if DEBUG
+        if !removedIds.isEmpty { lastPatchRouting.page = "removals" }
+        #endif
+        let route = removedIds.isEmpty ? olderPageRoute(entries) : (holdable: false, prepend: false)
+        let holdPage = holding && route.holdable && (holdsOlderPages?() ?? false)
+        #if DEBUG
+        lastPatchRouting.held = holdPage
+        #endif
+        if holdPage {
+            let page = NativeChatHeldPage(entries: entries, truncatedCount: newTruncatedCount,
+                                         chatId: chatId ?? currentChatId, historyWindowStart: historyWindowStart)
             heldOlderPages.append(page)
             Self.heldPageParsing.async { page.store(page.entries.compactMap(Self.parseMessage)) }
             if heldOlderPagesFallback == nil {
@@ -1571,6 +1909,7 @@ public final class NativeChatMessageStore: ObservableObject {
             }
             return
         }
+        noteHistoryWindow(historyWindowStart, truncatedCount: newTruncatedCount)
         let parseStarted = CACurrentMediaTime()
         let incoming = parsed ?? entries.compactMap(Self.parseMessage)
         let mergeStarted = CACurrentMediaTime()
@@ -1601,6 +1940,17 @@ public final class NativeChatMessageStore: ObservableObject {
         }
 
         let incremental = NativeChatPerformance.isEnabled(.incrementalRows)
+        // The loaded history window can follow an older session-start/live record.
+        // Such a page is not a strict prepend, but still only inserts new messages:
+        // merge it into the old order and rebuild through the last insertion.
+        let canMergeOlderPage = route.holdable && (route.prepend || (
+            messages.allSatisfy { $0.timestamp.isFinite } && incoming.allSatisfy { $0.timestamp.isFinite }
+        ))
+        #if DEBUG
+        let reuseOlderRows = incremental && canMergeOlderPage && NativeChatPerformance.debugReuseOlderPageRows
+        #else
+        let reuseOlderRows = incremental && canMergeOlderPage
+        #endif
         let canUseExistingIndex = incremental && !removedAny
         var fallbackPosition: [String: Int] = [:]
         if !canUseExistingIndex {
@@ -1652,14 +2002,39 @@ public final class NativeChatMessageStore: ObservableObject {
         guard changed || countChanged else { return }
 
         let needsSortAndReindex = !incremental || removedAny || timestampChanged || appendedOutOfOrder
+            || (reuseOlderRows && addedAny)
+        var unchangedHistoryFrom = 0
         if needsSortAndReindex {
             // Chronological, ties in the order held (a new row after its equals), as a backfill sorts.
-            next = next.enumerated().sorted { lhs, rhs in
+            // A new older page cannot reorder existing messages. Sort only its new
+            // entries, then merge with the already ordered history. Existing equal
+            // timestamps come first, matching the full stable sort.
+            let sortStart = reuseOlderRows ? messages.count : 0
+            var ordered = next[sortStart...].enumerated().sorted { lhs, rhs in
                 if lhs.element.timestamp != rhs.element.timestamp {
                     return lhs.element.timestamp < rhs.element.timestamp
                 }
                 return lhs.offset < rhs.offset
             }.map(\.element)
+            if reuseOlderRows {
+                if route.prepend {
+                    ordered.append(contentsOf: messages)
+                } else {
+                    var merged: [NativeChatMessage] = []
+                    merged.reserveCapacity(next.count)
+                    for message in ordered {
+                        while unchangedHistoryFrom < messages.count,
+                              messages[unchangedHistoryFrom].timestamp <= message.timestamp {
+                            merged.append(messages[unchangedHistoryFrom])
+                            unchangedHistoryFrom += 1
+                        }
+                        merged.append(message)
+                    }
+                    merged.append(contentsOf: messages[unchangedHistoryFrom...])
+                    ordered = merged
+                }
+            }
+            next = ordered
             indexById = [:]
             for (idx, msg) in next.enumerated() { indexById[msg.id] = idx }
         }
@@ -1681,8 +2056,12 @@ public final class NativeChatMessageStore: ObservableObject {
             return
         }
 
-        rebuildRows(from: next, dirtyMessageIds: (!incremental || needsSortAndReindex) ? nil : dirtyMessageIds,
-                    incremental: incremental)
+        // An older page can merge boundary tool groups, but leaves the remaining
+        // history unchanged. Rebuild the head through a stable boundary, or retain
+        // dirty IDs for the full builder when the boundary is not safe to reuse.
+        rebuildRows(from: next, dirtyMessageIds: (!incremental || (needsSortAndReindex && !reuseOlderRows)) ? nil : dirtyMessageIds,
+                    incremental: incremental, olderPageCount: reuseOlderRows ? next.count - messages.count : 0,
+                    unchangedHistoryFrom: unchangedHistoryFrom)
         if #available(iOS 16.0, macOS 14.0, *) {
             NativeChatImagePreloader.shared.preload(messages: incoming)
         }
@@ -1785,6 +2164,7 @@ public final class NativeChatMessageStore: ObservableObject {
 
     public func clear() {
         dropHeldOlderPages()
+        historyWindowStartTimestamp = nil
         guard !messages.isEmpty || truncatedCount != 0 || loadingState != .loading else { return }
         loadingState = .loading
         replaceAllRows([], dirtyRowIds: nil)
@@ -1881,7 +2261,7 @@ public final class NativeChatMessageStore: ObservableObject {
             out.append(.note(msg))
             return out
         } else if msg.role == .user {
-            return [.user(msg)]
+            return NativeChatMessageParts.split(msg).map { .user($0) }
         } else if msg.systemStatus != nil || msg.method == "system-status" {
             return [.systemStatus(msg)]
         } else if let cliEvent = msg.cliEvent {
@@ -1902,7 +2282,7 @@ public final class NativeChatMessageStore: ObservableObject {
                 return [.assistant(msg)]
             }
         } else {
-            return [.assistant(msg)]
+            return NativeChatMessageParts.split(msg).map { .assistant($0) }
         }
     }
 
@@ -2177,7 +2557,8 @@ public final class NativeChatMessageStore: ObservableObject {
                     result.append(.assistant(msg))
                 }
             } else {
-                result.append(.assistant(msg))
+                // Split finalized tall `.assistant` messages into ~screen-sized parts (`splitTallMessages`).
+                for part in NativeChatMessageParts.split(msg) { result.append(.assistant(part)) }
             }
         }
 
@@ -2232,7 +2613,7 @@ public final class NativeChatMessageStore: ObservableObject {
                             label: tc.label,
                             rendererName: tc.rendererName,
                             symbol: tc.symbol,
-                            status: tc.status,
+                            status: Self.stripStatus(for: tc.status, taskStatus: resolvedDetail.task?.status),
                             defaultAction: tc.defaultAction
                         )
                     )
@@ -2246,7 +2627,7 @@ public final class NativeChatMessageStore: ObservableObject {
                         label: rawName,
                         rendererName: rawName,
                         symbol: nil,
-                        status: msg.status,
+                        status: Self.stripStatus(for: msg.status, taskStatus: nil),
                         defaultAction: nil
                     )
                 )
@@ -2275,13 +2656,13 @@ public final class NativeChatMessageStore: ObservableObject {
                 callIds: [],
                 rendererName: compactedRenderer,
                 symbol: call.symbol,
-                status: call.status,
+                status: nil,
                 defaultAction: call.defaultAction
             )
             entry.count += 1
             entry.callIds.append(call.id)
-            entry.status = call.status
-            entry.defaultAction = call.defaultAction
+            entry.status = Self.mergeStripStatus(existing: entry.status, incoming: call.status)
+            entry.defaultAction = call.defaultAction ?? entry.defaultAction
             groupedByKey[key] = entry
             orderedKeys.removeAll { $0 == key }
             orderedKeys.append(key)
@@ -2336,6 +2717,162 @@ public final class NativeChatMessageStore: ObservableObject {
             agentComms: agentComms,
             calls: calls,
             allCallIds: allCallIds
+        )
+    }
+
+    /// Only background tasks (`detail.task`), actively running/pending calls, and failed calls
+    /// carry a status indicator on a tool lozenge. Completed mundane calls stay monochrome so
+    /// status colour signals active work or failure, matching web `toolGroupSummary.ts`.
+    nonisolated static func stripStatus(for callStatus: String?, taskStatus: String?) -> String? {
+        if let taskStatus, !taskStatus.isEmpty {
+            return taskStatus
+        }
+        guard let raw = callStatus?.trimmingCharacters(in: .whitespacesAndNewlines), !raw.isEmpty else {
+            return nil
+        }
+        let lower = raw.lowercased()
+        if lower == "running" || lower == "pending" || lower == "streaming" || lower == "in_progress" {
+            return lower == "in_progress" ? "running" : lower
+        }
+        if lower == "failed" || lower == "error" {
+            return lower
+        }
+        return nil
+    }
+
+    /// Preserves active > error > task status when combining repeated tool calls under one pill.
+    nonisolated static func mergeStripStatus(existing: String?, incoming: String?) -> String? {
+        func rank(_ status: String?) -> Int {
+            guard let s = status?.lowercased(), !s.isEmpty else { return 0 }
+            if s == "running" || s == "pending" || s == "streaming" || s == "in_progress" { return 3 }
+            if s == "failed" || s == "error" { return 2 }
+            return 1
+        }
+        let incomingRank = rank(incoming)
+        let existingRank = rank(existing)
+        if incomingRank == 0 && existingRank == 0 { return nil }
+        return incomingRank >= existingRank ? (incoming ?? existing) : existing
+    }
+
+    /// Merges consecutive `NativeChatToolGroup`s (and any interleaved folded thinking steps) into
+    /// a single chronologically faithful work burst, summing repeated tools and keeping a stable ID.
+    nonisolated static func mergeToolGroups(
+        _ groups: [NativeChatToolGroup],
+        foldedThinking: [NativeChatThinkingStep] = []
+    ) -> NativeChatToolGroup {
+        precondition(!groups.isEmpty)
+        if groups.count == 1 && foldedThinking.isEmpty {
+            return groups[0]
+        }
+        let first = groups[0]
+        if groups.count == 1 {
+            return NativeChatToolGroup(
+                id: first.id,
+                chatId: first.chatId,
+                updatedAt: first.updatedAt,
+                tools: first.tools,
+                callIdsByToolId: first.callIdsByToolId,
+                taskRuns: first.taskRuns,
+                agentComms: first.agentComms,
+                calls: first.calls,
+                allCallIds: first.allCallIds,
+                foldedThinking: foldedThinking
+            )
+        }
+
+        let updatedAt = groups.map(\.updatedAt).max() ?? first.updatedAt
+        var distinctLabels = Set<String>()
+        for group in groups {
+            for item in group.tools { distinctLabels.insert(item.label) }
+        }
+        let compact = distinctLabels.count > 5
+
+        var orderedKeys: [String] = []
+        var groupedByKey: [String: (
+            label: String,
+            count: Int,
+            callIds: [String],
+            rendererName: String?,
+            symbol: String?,
+            status: String?,
+            defaultAction: ToolDefaultAction?
+        )] = [:]
+
+        var taskRuns: [NativeChatTaskRunItem] = []
+        var agentComms: [NativeChatAgentCommsItem] = []
+        var calls: [ToolCallDetail] = []
+        var allCallIds: [String] = []
+
+        for group in groups {
+            // `group.tools` is stored newest-first; walk reversed to preserve chronological order.
+            for item in group.tools.reversed() {
+                let renderer = item.rendererName ?? ""
+                let compactedLabel: String
+                let compactedRenderer: String?
+                if compact, renderer.hasPrefix("Bash:"),
+                   let firstExec = renderer.dropFirst(5).components(separatedBy: " + ").first,
+                   !firstExec.isEmpty {
+                    compactedRenderer = "Bash:\(firstExec)"
+                    compactedLabel = item.label.components(separatedBy: " + ").first ?? item.label
+                } else {
+                    compactedRenderer = item.rendererName
+                    compactedLabel = item.label
+                }
+                let key = "tool:\(compactedLabel)"
+                var entry = groupedByKey[key] ?? (
+                    label: compactedLabel,
+                    count: 0,
+                    callIds: [],
+                    rendererName: compactedRenderer,
+                    symbol: item.symbol,
+                    status: nil,
+                    defaultAction: item.defaultAction
+                )
+                entry.count += item.count
+                let ids = group.callIdsByToolId[item.id] ?? [item.id]
+                entry.callIds.append(contentsOf: ids)
+                entry.status = mergeStripStatus(existing: entry.status, incoming: item.status)
+                entry.defaultAction = item.defaultAction ?? entry.defaultAction
+                if entry.symbol == nil { entry.symbol = item.symbol }
+                groupedByKey[key] = entry
+                orderedKeys.removeAll { $0 == key }
+                orderedKeys.append(key)
+            }
+            taskRuns.append(contentsOf: group.taskRuns)
+            agentComms.append(contentsOf: group.agentComms)
+            calls.append(contentsOf: group.calls)
+            allCallIds.append(contentsOf: group.allCallIds)
+        }
+
+        var mergedTools: [NativeToolStripItem] = []
+        var mergedCallIdsByToolId: [String: [String]] = [:]
+        for key in orderedKeys.reversed() {
+            guard let entry = groupedByKey[key], let firstId = entry.callIds.first else { continue }
+            mergedTools.append(
+                NativeToolStripItem(
+                    id: firstId,
+                    label: entry.label,
+                    count: entry.count,
+                    rendererName: entry.rendererName,
+                    symbol: entry.symbol,
+                    defaultAction: entry.defaultAction,
+                    status: entry.status
+                )
+            )
+            mergedCallIdsByToolId[firstId] = entry.callIds
+        }
+
+        return NativeChatToolGroup(
+            id: first.id,
+            chatId: first.chatId,
+            updatedAt: updatedAt,
+            tools: mergedTools,
+            callIdsByToolId: mergedCallIdsByToolId,
+            taskRuns: taskRuns,
+            agentComms: agentComms,
+            calls: calls,
+            allCallIds: allCallIds,
+            foldedThinking: foldedThinking
         )
     }
 
@@ -2441,8 +2978,15 @@ public final class NativeChatMessageStore: ObservableObject {
         incoming.senderAgent = (msg["senderAgent"] as? [String: Any]).flatMap(NativeChatAgentSender.init)
         incoming.senderNotice = (msg["senderNotice"] as? String).flatMap(NativeChatNoticeSender.init(rawValue:))
         incoming.trainyardJob = (msg["trainyardJob"] as? [String: Any]).flatMap(NativeTrainyardJobNotice.init(dict:))
+        incoming.trainyardNotice = (msg["trainyardNotice"] as? [String: Any]).flatMap(NativeTrainyardNotice.init(dict:))
         incoming.deliveryStatus = msg["deliveryStatus"] as? String
         incoming.roomAgents = NativeRoomAgentLine.parse(msg["roomAgents"])
+        if let filed = msg["filedTopic"] as? [String: Any],
+           let tid = filed["threadId"] as? String, !tid.isEmpty,
+           let ttitle = filed["title"] as? String, !ttitle.isEmpty {
+            incoming.filedTopicId = tid
+            incoming.filedTopicTitle = ttitle
+        }
         incoming.respondent = Self.parseRespondent(msg["respondent"])
         incoming.tabs = Self.parseTabs(msg["tabs"])
         incoming.table = Self.parseTable(msg["table"])

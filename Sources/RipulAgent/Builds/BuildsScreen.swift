@@ -66,6 +66,7 @@ public struct RipulBuildsScreen<ExtraSections: View>: View {
             }
         }.ripulThemedList()
         .navigationTitle("Builds")
+        .toolbar { ScreenHelpToolbar(key: "builds") }
         .refreshable {
             async let feed: Void = store.refresh()
             async let extra: Void = onRefresh()

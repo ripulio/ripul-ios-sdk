@@ -237,7 +237,8 @@ struct CmsSiteText: Equatable {
         return names.first { $0.lowercased() == wanted }
     }
 
-    /// The window's width, the `vw` a phone's browser measures sizes against.
+    /// The window's width, the `vw` a phone's browser measures sizes against. A view reads
+    /// `\.cmsViewportWidth`, which knows about a phone in a preview.
     @MainActor
     static var viewportWidth: CGFloat {
         #if os(iOS)
@@ -312,10 +313,11 @@ struct CmsSiteFont: ViewModifier {
     /// CSS weight over the style's own (`600` for a semibold label).
     var weight: Double? = nil
     @EnvironmentObject private var runtime: CmsRuntime
+    @Environment(\.cmsViewportWidth) private var viewportWidth
 
     func body(content: Content) -> some View {
         let style = runtime.themeConfig?.typography?.styles?[variant]
-        let size = CmsCssLength.points(style?.fontSize, viewport: CmsSiteText.viewportWidth) ?? fallback
+        let size = CmsCssLength.points(style?.fontSize, viewport: viewportWidth) ?? fallback
         let family = CmsSiteText.installedFamily(stack: style?.fontFamily) ?? runtime.theme.fontFamily
         let w = CmsTypography.weight(css: weight ?? style?.fontWeight ?? 400)
         return content.modifier(Scaled(family: family, size: size, weight: w, italic: style?.fontStyle == "italic", relativeTo: relativeTo))
@@ -335,8 +337,7 @@ struct CmsSiteFont: ViewModifier {
         }
 
         func body(content: Content) -> some View {
-            var font = family.map { Font.custom($0, fixedSize: size) } ?? .system(size: size)
-            font = font.weight(weight)
+            var font = family.map { Font.custom(CmsPortalTheme.faceName(family: $0, weight: weight), fixedSize: size) } ?? .system(size: size, weight: weight)
             if italic { font = font.italic() }
             return content.font(font)
         }

@@ -27,6 +27,11 @@ final class LoopbackSignInReturn {
     /// opens no app.
     static let scheme = "ripul-sign-in"
 
+    enum ResponseMode {
+        case redirectToCallbackScheme
+        case htmlDone
+    }
+
     enum Outcome: Equatable {
         /// The address the browser returned to, exactly as it asked for it.
         case returned(String)
@@ -36,14 +41,18 @@ final class LoopbackSignInReturn {
 
     let port: UInt16
     let path: String
+    let responseMode: ResponseMode
     private let state: String
     private var listeners: [NWListener] = []
+    private var readyListenerIds: Set<ObjectIdentifier> = []
     private var connections: [UUID: NWConnection] = [:]
+    private var isStopped = false
     private(set) var outcome: Outcome?
+    var onOutcome: ((Outcome) -> Void)?
 
     /// The return `authorizeURL` asks for, when it is to this device's loopback
     /// and carries a state. Nil otherwise: that sign-in returns elsewhere.
-    init?(authorizeURL: URL) {
+    init?(authorizeURL: URL, responseMode: ResponseMode = .redirectToCallbackScheme) {
         let items = URLComponents(url: authorizeURL, resolvingAgainstBaseURL: false)?.queryItems ?? []
         guard let redirect = items.first(where: { $0.name == "redirect_uri" })?.value,
               let target = URLComponents(string: redirect), target.scheme?.lowercased() == "http",
@@ -52,16 +61,12 @@ final class LoopbackSignInReturn {
               let state = items.first(where: { $0.name == "state" })?.value, !state.isEmpty else { return nil }
         self.port = UInt16(port)
         self.path = target.path.isEmpty ? "/" : target.path
+        self.responseMode = responseMode
         self.state = state
     }
 
-    /// Listens on the port on 127.0.0.1 and ::1. False when neither could be
-    /// had: on the Mac being signed in, or a simulator sharing its loopback,
-    /// the tool itself holds the port, and the browser returns to it directly.
-    /// The iPhone simulator held both; on a Mac (Catalyst) one process cannot
-    /// hold both on one port, and the second is refused. A browser tries both
-    /// for `localhost`, so either one is enough.
     func start() async -> Bool {
+        isStopped = false
         var listening = false
         for host in ["127.0.0.1", "::1"] {
             if await listen(on: host) { listening = true }
@@ -69,9 +74,22 @@ final class LoopbackSignInReturn {
         return listening
     }
 
-    func stop() {
+    /// Re-binds loopback listeners if iOS suspended them while the user switched
+    /// to a 2FA app and returned to Ripul.
+    func ensureListening() async -> Bool {
+        guard !isStopped, outcome == nil else { return false }
+        if !readyListenerIds.isEmpty { return true }
         listeners.forEach { $0.cancel() }
         listeners = []
+        readyListenerIds = []
+        return await start()
+    }
+
+    func stop() {
+        isStopped = true
+        listeners.forEach { $0.cancel() }
+        listeners = []
+        readyListenerIds = []
         connections.values.forEach { $0.cancel() }
         connections = [:]
     }
@@ -86,12 +104,15 @@ final class LoopbackSignInReturn {
         }
         let ready = await withCheckedContinuation { (continuation: CheckedContinuation<Bool, Never>) in
             var settled = false
-            listener.stateUpdateHandler = { state in
+            let listenerId = ObjectIdentifier(listener)
+            listener.stateUpdateHandler = { [weak self] state in
                 Task { @MainActor in
                     switch state {
                     case .ready:
+                        self?.readyListenerIds.insert(listenerId)
                         if !settled { settled = true; continuation.resume(returning: true) }
                     case .failed, .cancelled, .waiting:
+                        self?.readyListenerIds.remove(listenerId)
                         // `.waiting` is a port already taken: it would wait for it, and the
                         // browser's return must not.
                         if !settled { settled = true; listener.cancel(); continuation.resume(returning: false) }
@@ -139,15 +160,32 @@ final class LoopbackSignInReturn {
             Self.outcome(ofRequestTarget: $0, path: path, port: port, state: state)
         }
         var response: String
+        var capturedOutcome: Outcome?
         if let found, outcome == nil {
             outcome = found
-            response = "HTTP/1.1 302 Found\r\nLocation: \(Self.scheme)://returned\r\n"
+            capturedOutcome = found
+            switch responseMode {
+            case .redirectToCallbackScheme:
+                response = "HTTP/1.1 302 Found\r\nLocation: \(Self.scheme)://returned\r\n"
+                    + "Cache-Control: no-store\r\nContent-Length: 0\r\nConnection: close\r\n\r\n"
+            case .htmlDone:
+                let html = "<!doctype html><html><body style=\"font-family:-apple-system,sans-serif;text-align:center;padding:48px 20px;\"><p>Returning to Ripul…</p></body></html>"
+                let bodyLength = html.utf8.count
+                response = "HTTP/1.1 200 OK\r\nContent-Type: text/html; charset=utf-8\r\n"
+                    + "Cache-Control: no-store\r\nContent-Length: \(bodyLength)\r\nConnection: close\r\n\r\n\(html)"
+            }
         } else {
             response = "HTTP/1.1 \(found == nil ? "404 Not Found" : "409 Conflict")\r\n"
+                + "Cache-Control: no-store\r\nContent-Length: 0\r\nConnection: close\r\n\r\n"
         }
-        response += "Cache-Control: no-store\r\nContent-Length: 0\r\nConnection: close\r\n\r\n"
+        let callback = onOutcome
         connection.send(content: Data(response.utf8), completion: .contentProcessed { [weak self] _ in
-            Task { @MainActor in self?.connections.removeValue(forKey: id)?.cancel() }
+            Task { @MainActor in
+                self?.connections.removeValue(forKey: id)?.cancel()
+                if let capturedOutcome {
+                    callback?(capturedOutcome)
+                }
+            }
         })
     }
 

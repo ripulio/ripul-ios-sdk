@@ -3,6 +3,78 @@ import SwiftUI
 import UIKit
 #endif
 
+/// An editable row in a card or ScrollView where native List swipe actions
+/// aren't available. Even a full swipe only reveals the destructive button.
+public struct CmsSwipeToDeleteRow<Content: View>: View {
+    private let open: () -> Void
+    private let delete: () -> Void
+    private let content: Content
+    private let card: Bool
+    private let deletes: Bool
+    private let font: Font
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.layoutDirection) private var direction
+    @ScaledMetric private var width: CGFloat = 96
+    @State private var revealed = false
+    @State private var drag: CGFloat = 0
+
+    /// `card`: the content is a card of its own, which slides over the button and keeps its shadow.
+    /// `deletes` false leaves only the tap.
+    public init(card: Bool = false, deletes: Bool = true, font: Font = .headline,
+                open: @escaping () -> Void, delete: @escaping () -> Void,
+                @ViewBuilder content: () -> Content) {
+        self.card = card
+        self.deletes = deletes
+        self.font = font
+        self.open = open
+        self.delete = delete
+        self.content = content()
+    }
+
+    private var sign: CGFloat { direction == .rightToLeft ? 1 : -1 }
+    private var start: CGFloat { revealed ? width : 0 }
+    private var distance: CGFloat { min(width, max(0, start + drag)) }
+
+    private func settle(_ show: Bool) {
+        withAnimation(reduceMotion ? nil : .easeOut(duration: 0.2)) {
+            drag = 0
+            revealed = show
+        }
+    }
+
+    public var body: some View {
+        Button {
+            if revealed { settle(false) } else { open() }
+        } label: {
+            content.frame(maxWidth: .infinity, minHeight: 52, alignment: .leading)
+                .contentShape(Rectangle())
+        }
+        .accessibilityActions { if deletes { Button("Delete") { settle(false); delete() } } }
+        .offset(x: card ? sign * distance : 0)
+        // Keep the identifying text visible while the trailing action slides in.
+        .padding(.trailing, card ? 0 : distance)
+        .background(alignment: .trailing) {
+            Button(role: .destructive) {
+                settle(false)
+                delete()
+            } label: {
+                Text("Delete").font(font).foregroundStyle(.white)
+                    .frame(width: width).frame(maxHeight: .infinity)
+                    .background(Color.red, in: RoundedRectangle(cornerRadius: card ? 10 : 12))
+            }
+            .offset(x: card ? 0 : -sign * (width - distance))
+            .opacity(card && distance == 0 ? 0 : 1)
+            .allowsHitTesting(revealed)
+            .accessibilityHidden(!revealed)
+        }
+        .buttonStyle(.plain)
+        .clipShape(Rectangle().inset(by: card ? -40 : 0))
+        .contentShape(Rectangle())
+        .modifier(CmsHorizontalSwipe(changed: { if deletes { drag = sign * $0.width } },
+                                     ended: { if deletes { settle(start + sign * $0.width > width / 2) } }))
+    }
+}
+
 /// A horizontal pager's drag inside a vertical scroll, split the way iOS
 /// splits it: a drag that starts mostly horizontal is the pager's (and the
 /// scroll view's pan waits for it), one that starts mostly vertical never

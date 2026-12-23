@@ -1,0 +1,59 @@
+{
+  "id": "museum", "landingPageId":"home", "shellPageId":"shell",
+  "queries":[{"slug":"booking"},{"slug":"visit"},{"slug":"collection"}],
+  "apiOperations":[
+    {"schemaVersion":1,"slug":"booking_read","kind":"read","allowedOrigins":["museum"],"inputs":[{"name":"id","type":"integer","required":true}],"steps":[{"id":"call","kind":"http","method":"GET","path":"/bookings/{id}/read","pathParams":{"id":{"ref":"$input.id"}},"successPath":"success","originId":"museum","extract":{"id":{"paths":["id"],"type":"integer"},"visitors":{"paths":["visitors"],"type":"integer"}}}],"output":{"ref":"$steps.call"}},
+    {"schemaVersion":1,"slug":"booking_edit","kind":"write","allowedOrigins":["museum"],"inputs":[{"name":"id","type":"integer","required":true},{"name":"visitors","type":"integer","required":true}],"steps":[{"id":"call","kind":"http","method":"PATCH","path":"/bookings/{id}/edit","pathParams":{"id":{"ref":"$input.id"}},"successPath":"success","originId":"museum","extract":{"id":{"paths":["id"],"type":"integer"},"visitors":{"paths":["visitors"],"type":"integer"}},"body":{"visitors":{"ref":"$input.visitors"}}}],"output":{"ref":"$steps.call"},"conflictLock":{"scope":"bookings","partition":"museum","exactKey":{"ref":"$input.id"}}},
+    {"schemaVersion":1,"slug":"booking_save","kind":"write","allowedOrigins":["museum"],"inputs":[{"name":"id","type":"integer","required":true}],"steps":[{"id":"call","kind":"http","method":"POST","path":"/bookings/{id}/save","pathParams":{"id":{"ref":"$input.id"}},"successPath":"success","originId":"museum","extract":{"id":{"paths":["id"],"type":"integer"},"confirmed":{"paths":["confirmed"],"type":"boolean"}}}],"output":{"ref":"$steps.call"},"conflictLock":{"scope":"bookings","partition":"museum","exactKey":{"ref":"$input.id"}}},
+    {"schemaVersion":1,"slug":"booking_undo","kind":"write","allowedOrigins":["museum"],"inputs":[{"name":"id","type":"integer","required":true}],"steps":[{"id":"call","kind":"http","method":"POST","path":"/bookings/{id}/undo","pathParams":{"id":{"ref":"$input.id"}},"successPath":"success","originId":"museum","extract":{"id":{"paths":["id"],"type":"integer"},"confirmed":{"paths":["confirmed"],"type":"boolean"}}}],"output":{"ref":"$steps.call"},"conflictLock":{"scope":"bookings","partition":"museum","exactKey":{"ref":"$input.id"}}},
+    {"schemaVersion":1,"slug":"booking_delete","kind":"write","allowedOrigins":["museum"],"inputs":[{"name":"id","type":"integer","required":true}],"steps":[{"id":"call","kind":"http","method":"DELETE","path":"/bookings/{id}/delete","pathParams":{"id":{"ref":"$input.id"}},"successPath":"success","originId":"museum","extract":{"id":{"paths":["id"],"type":"integer"},"confirmed":{"paths":["confirmed"],"type":"boolean"}}}],"output":{"ref":"$steps.call"},"conflictLock":{"scope":"bookings","partition":"museum","exactKey":{"ref":"$input.id"}}}
+  ],
+  "recordEditSessions":[{"schemaVersion":1,"slug":"pending_booking","recordKeys":["id"],"watchFields":["visitors"],"compareFields":["visitors"],"read":{"operationSlug":"booking_read","inputs":{"id":{"ref":"$key.id"}}},"update":{"operationSlug":"booking_edit","inputs":{"id":{"ref":"$key.id"},"visitors":{"ref":"$draft.visitors"}}},"receipt":{"fields":{"visitors":{"ref":"$record.visitors"}}},"review":{"formSlug":"edit_booking","save":{"operationSlug":"booking_save","inputs":{"id":{"ref":"$key.id"}},"label":"Submit booking","confirmation":"Submit booking?"},"undo":{"operationSlug":"booking_undo","inputs":{"id":{"ref":"$key.id"}},"label":"Reopen booking","confirmation":"Reopen booking?"},"delete":{"operationSlug":"booking_delete","inputs":{"id":{"ref":"$key.id"}},"label":"Remove booking","confirmation":"Remove booking?"}}}],
+  "mutations":[
+    {"slug":"edit_booking","action":{"enabled":true,"inputs":[{"name":"visitors","type":"integer","label":"Visitors"}],
+      "form":{"title":"Booking details","style":"singleCard","presentation":"page","sectionStyle":"panels","stepButtonPlacement":"inline","minCardHeight":410,"revertOnCancel":true,"discardMessage":"Discard your booking changes?","submitWhenChanged":true,"sections":[{"items":["visitors"]}]}}},
+    {"slug":"enter","action":{"enabled":true,"after":{"countdown":3}}},
+    {"slug":"leave","confirmMessage":"Finish this visit?","invalidateQueries":["visit"]},
+    {"slug":"book","confirmMessage":"Reserve this visit?"}
+  ],
+  "pages":[
+    {"id":"shell","slug":"shell","bodyType":"blocks","title":"Museum","blocks":{"layout":"list","items":[
+      {"id":"tabs","type":"tabBar","props":{"hideOnPush":true,
+        "featureButton":{"label":"Gallery","icon":"star","open":{"page":"gallery"}},
+        "items":[
+        {"label":"Visit","icon":"home","targetPageSlug":"exhibit"},
+        {"label":"Collection","icon":"list","targetPageSlug":"collection"}
+      ]}},
+      {"id":"outlet","type":"pageOutlet","props":{}}
+    ]}},
+    {"id":"home","slug":"exhibit","bodyType":"blocks","title":"Visit","blocks":{"layout":"list","items":[
+      {"id":"links","type":"layout","props":{"root":{"kind":"stack","gap":"md","children":[
+        {"kind":"text","text":"Open gallery","height":52,"tap":{"open":{"page":"gallery"}}},
+        {"kind":"text","text":"Review booking","height":52,"tap":{"open":{"page":"booking"}}},
+        {"kind":"text","text":"Start countdown","height":52,"tap":{"run":"enter"}}
+      ]}}}
+    ]}},
+    {"id":"booking","slug":"booking","title":"Booking","bodyType":"blocks","blocks":{"layout":"list","items":[
+      {"id":"bookingStatus","type":"layout","props":{"query":"booking","root":{"kind":"text","text":"Status {state}"}}},
+      {"id":"openReview","type":"recordForm","props":{"sourceQuerySlug":"booking","pendingReview":{"mutationSlug":"edit_booking",
+         "editSessionSlug":"pending_booking","when":{"column":"state","equals":"Pending"},"keyFields":["id"],"label":"Edit booking"}}}
+    ]}},
+    {"id":"gallery","slug":"gallery","title":"Gallery","bodyType":"blocks","keepTabBarVisible":true,"blocks":{"layout":"list","items":[
+      {"id":"display","type":"layout","frame":{"background":"#67357F","overlap":125},"props":{"root":{"kind":"text","text":"Visit time","color":"onFill"}}},
+      {"id":"elapsed","type":"elapsedTimer","props":{"querySlug":"visit","start":"opened","format":"hms","foreground":"onFill","surface":"transparent","fontSize":96,"fontWeight":"book"}},
+      {"id":"controls","type":"layout","props":{"query":"visit","root":{"kind":"stack","gap":"md","children":[
+        {"kind":"text","text":"Departures {departures}","height":36},
+        {"kind":"text","text":"Finish visit","height":62,"width":144,"radius":"full","background":"surfaceMuted","hold":{"seconds":0.8,"hint":"Keep holding","action":{"run":"leave"}},"tap":{"run":"enter"}},
+        {"kind":"text","text":"Pick a time","height":48,"choice":{"title":"Visit time","selection":"slot","fromColumn":"times","detailColumn":"price","action":{"run":"book","inputs":{"time":"{slot}"}},"confirmLabel":"Book visit"}},
+        {"kind":"text","text":"Make a reservation","height":48,"tap":{"run":"book","confirmLabel":"Book visit"}},
+        {"kind":"text","text":"Details","height":48,"tap":{"open":{"page":"detail"}}}
+      ]}}}
+    ]}},
+    {"id":"detail","slug":"detail","title":"Detail","bodyType":"blocks","blocks":{"layout":"list","items":[
+      {"id":"plain","type":"text","props":{"text":"Visit details"}}
+    ]}},
+    {"id":"collection","slug":"collection","title":"Collection","bodyType":"blocks","blocks":{"layout":"list","items":[
+      {"id":"objects","type":"richList","props":{"querySlug":"collection","rowKey":"id","surface":"card","grouping":{"sectionColumn":"room"},"row":{"title":{"textColumn":"name"}},"interactions":{"tap":{"open":{"page":"detail"}}},"fallback":{"type":"agGrid","props":{"querySlug":"collection","nativePresentation":"list"}}}}
+    ]}}
+  ]
+}

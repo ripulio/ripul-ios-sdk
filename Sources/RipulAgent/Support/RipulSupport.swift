@@ -21,7 +21,7 @@ import UIKit
 
 /// What a support session needs to know about the app.
 public struct RipulSupportConfiguration: Sendable {
-    /// The app's publishable site key (`pk_live_…`).
+    /// The app's publishable site key (`pk_test_…`).
     public var siteKey: String
     /// Where Ripul is served from.
     public var baseURL: URL

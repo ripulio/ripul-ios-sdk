@@ -6,7 +6,7 @@ import Security
 
 // Signing a member in with a site's own identity provider (the site key's
 // `portalAuth` 'clerk', bring your own identity provider: WAC's business accounts
-// at clerk.wac.rocks), with no web view anywhere. The worker's twin is
+// at clerk.acme.example.com), with no web view anywhere. The worker's twin is
 // chrome-extension/packages/api/src/siteKeys/nativeHandoff.ts (an authorization
 // code with PKCE, RFC 7636):
 //
@@ -172,7 +172,7 @@ public final class CmsPortalSession: ObservableObject {
     private var stored: CmsPortalStoredSession?
 
     /// - Parameters:
-    ///   - siteURL: The site's own address, e.g. `https://business.wac.rocks`.
+    ///   - siteURL: The site's own address, e.g. `https://business.acme.example.com`.
     ///   - providerKey: The identity provider's publishable key (`portalAuth.clerkPublishableKey`).
     ///   - siteKey: The site key's publishable key.
     ///   - redirect: The app's address the page sends the code to; the site key

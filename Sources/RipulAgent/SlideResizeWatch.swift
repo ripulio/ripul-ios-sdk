@@ -55,6 +55,7 @@ public final class SlideResizeWatch {
     nonisolated static func moved(_ x: CGFloat) {
         guard !DebugProbes.off else { return }
         guard enabled else { return }
+        guard Thread.isMainThread else { return }
         MainActor.assumeIsolated { shared.move(x) }
     }
 
@@ -64,9 +65,18 @@ public final class SlideResizeWatch {
         guard !DebugProbes.off else { return }
         guard enabled else { return }
         let text = message()
-        MainActor.assumeIsolated {
-            let x = shared.active ? String(format: " (sliding, %.0fpt)", shared.furthest) : ""
-            NSLog("%@", "[SLIDERESIZE] \(text)\(x)")
+        if Thread.isMainThread {
+            MainActor.assumeIsolated {
+                let x = shared.active ? String(format: " (sliding, %.0fpt)", shared.furthest) : ""
+                NSLog("%@", "[SLIDERESIZE] \(text)\(x)")
+            }
+        } else {
+            DispatchQueue.main.async {
+                MainActor.assumeIsolated {
+                    let x = shared.active ? String(format: " (sliding, %.0fpt)", shared.furthest) : ""
+                    NSLog("%@", "[SLIDERESIZE] \(text)\(x)")
+                }
+            }
         }
     }
 

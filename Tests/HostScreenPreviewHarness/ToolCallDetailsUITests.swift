@@ -1167,10 +1167,126 @@ final class ToolCallDetailsUITests: XCTestCase {
         XCTAssertTrue(picture.waitForNonExistence(timeout: 5))
     }
 
+    func testNativeChatImageLayoutSwitcherAndAssessmentTools() {
+        continueAfterFailure = false
+        let app = XCUIApplication()
+        app.launchArguments = ["--native-chat-ui-tests", "--scene=5"]
+        app.launch()
+
+        // Inline multi-image switcher on the assistant's 2-image bubble toggles
+        // cleanly between Grid, List, and Carousel.
+        let gridBtn = app.buttons["NativeChat.images.layout.grid"]
+        let listBtn = app.buttons["NativeChat.images.layout.list"]
+        let carouselBtn = app.buttons["NativeChat.images.layout.carousel"]
+        XCTAssertTrue(gridBtn.waitForExistence(timeout: 5))
+        XCTAssertTrue(listBtn.exists)
+        XCTAssertTrue(carouselBtn.exists)
+
+        gridBtn.tap()
+        XCTAssertTrue(gridBtn.isSelected)
+        attachScreenshot(app, "Inline images: grid mode")
+
+        listBtn.tap()
+        XCTAssertTrue(listBtn.isSelected)
+        attachScreenshot(app, "Inline images: list mode")
+
+        carouselBtn.tap()
+        XCTAssertTrue(carouselBtn.isSelected)
+        attachScreenshot(app, "Inline images: carousel mode")
+
+        // Inline Compare pill launches the viewer straight into Compare (Wipe) mode.
+        let inlineCompare = app.buttons["NativeChat.images.compare"]
+        XCTAssertTrue(inlineCompare.waitForExistence(timeout: 5))
+        inlineCompare.tap()
+        XCTAssertTrue(app.otherElements["NativeChat.imageViewer.compare.wipeCanvas"].waitForExistence(timeout: 5))
+        attachScreenshot(app, "Image assessment: wipe compare")
+
+        // Switch across Flicker, Diff, and Sync side-by-side modes.
+        app.buttons["NativeChat.imageViewer.compare.flicker"].tap()
+        XCTAssertTrue(app.otherElements["NativeChat.imageViewer.compare.flickerCanvas"].waitForExistence(timeout: 5))
+        app.buttons["NativeChat.imageViewer.compare.flickerToggle"].tap()
+        attachScreenshot(app, "Image assessment: flicker compare")
+
+        app.buttons["NativeChat.imageViewer.compare.diff"].tap()
+        XCTAssertTrue(app.otherElements["NativeChat.imageViewer.compare.diffCanvas"].waitForExistence(timeout: 5))
+        XCTAssertTrue(app.staticTexts["NativeChat.imageViewer.compare.diffPercent"].waitForExistence(timeout: 5))
+        attachScreenshot(app, "Image assessment: pixel diff compare")
+
+        app.buttons["NativeChat.imageViewer.compare.sideBySide"].tap()
+        XCTAssertTrue(app.otherElements["NativeChat.imageViewer.compare.syncCanvas"].waitForExistence(timeout: 5))
+        attachScreenshot(app, "Image assessment: sync side-by-side")
+
+        // Return to View mode, open Markup, drop a numbered pin and undo it.
+        app.buttons["NativeChat.imageViewer.backToView"].tap()
+        let markupDockBtn = app.buttons["NativeChat.imageViewer.dock.markup"]
+        XCTAssertTrue(markupDockBtn.waitForExistence(timeout: 5))
+        markupDockBtn.tap()
+        XCTAssertTrue(app.otherElements["NativeChat.imageViewer.markup"].waitForExistence(timeout: 5))
+        app.buttons["NativeChat.imageViewer.markup.tool.pin"].tap()
+        app.otherElements["NativeChat.imageViewer.markup"].coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.4)).tap()
+        attachScreenshot(app, "Image assessment: markup with callout pin")
+        let undoBtn = app.buttons["NativeChat.imageViewer.markup.undo"]
+        XCTAssertTrue(undoBtn.isEnabled)
+        undoBtn.tap()
+
+        // Back to View mode, open QA Guides overlay, test offset reticle drag, then Info popover, and dismiss cleanly.
+        app.buttons["NativeChat.imageViewer.backToView"].tap()
+        let qaBtn = app.buttons["NativeChat.imageViewer.dock.qa"]
+        XCTAssertTrue(qaBtn.waitForExistence(timeout: 5))
+        qaBtn.tap()
+        let guidesItem = app.buttons["Guides"]
+        XCTAssertTrue(guidesItem.waitForExistence(timeout: 5))
+        guidesItem.tap()
+        let guidesOverlay = app.otherElements["NativeChat.imageViewer.qa.guides"]
+        XCTAssertTrue(guidesOverlay.waitForExistence(timeout: 5))
+        let readout = app.staticTexts["NativeChat.imageViewer.qa.guidesReadout"]
+        XCTAssertTrue(readout.waitForExistence(timeout: 5))
+        let initialReadout = readout.label
+        // First touch places the reticle under the finger (away from the initial 50% center).
+        guidesOverlay.coordinate(withNormalizedOffset: CGVector(dx: 0.25, dy: 0.35)).tap()
+        let placedReadout = readout.label
+        XCTAssertNotEqual(placedReadout, initialReadout, "Initial touch must place QA reticle under finger")
+        // Touching down elsewhere after lifting must NOT snap the reticle back under the finger.
+        guidesOverlay.coordinate(withNormalizedOffset: CGVector(dx: 0.78, dy: 0.72)).tap()
+        XCTAssertEqual(readout.label, placedReadout, "Subsequent touch must not snap QA reticle under finger")
+        // Dragging from the offset spot steers the reticle relatively from where it was left.
+        guidesOverlay.coordinate(withNormalizedOffset: CGVector(dx: 0.72, dy: 0.72))
+            .press(forDuration: 0.05, thenDragTo: guidesOverlay.coordinate(withNormalizedOffset: CGVector(dx: 0.84, dy: 0.62)))
+        XCTAssertNotEqual(readout.label, placedReadout, "Offset drag must steer QA reticle relatively")
+        attachScreenshot(app, "Image assessment: QA hairline guides")
+
+        // Switch 1-tap to Colour Eyedropper in the top glass segmented bar, verify copy pill, then return to View.
+        let eyedropperModeBtn = app.buttons["NativeChat.imageViewer.qa.mode.eyedropper"]
+        XCTAssertTrue(eyedropperModeBtn.waitForExistence(timeout: 5))
+        eyedropperModeBtn.tap()
+        XCTAssertTrue(app.otherElements["NativeChat.imageViewer.qa.eyedropper"].waitForExistence(timeout: 5))
+        XCTAssertTrue(app.buttons["NativeChat.imageViewer.qa.copyHex"].waitForExistence(timeout: 5))
+        attachScreenshot(app, "Image assessment: QA colour eyedropper")
+
+        app.buttons["NativeChat.imageViewer.backToView"].tap()
+        XCTAssertTrue(app.buttons["NativeChat.imageViewer.dock.markup"].waitForExistence(timeout: 5))
+        attachScreenshot(app, "Image assessment: view mode bottom glass rail")
+
+        let infoBtn = app.buttons["NativeChat.imageViewer.info"]
+        XCTAssertTrue(infoBtn.waitForExistence(timeout: 5))
+        infoBtn.tap()
+        XCTAssertTrue(app.otherElements["NativeChat.imageViewer.infoPopover"].waitForExistence(timeout: 5))
+        attachScreenshot(app, "Image assessment: info popover")
+
+        // Dismiss popover first, then tap Done.
+        app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.9)).tap()
+        XCTAssertTrue(app.otherElements["NativeChat.imageViewer.infoPopover"].waitForNonExistence(timeout: 5))
+        app.buttons["NativeChat.imageViewer.done"].tap()
+        XCTAssertTrue(app.buttons["NativeChat.imageViewer.done"].waitForNonExistence(timeout: 5))
+    }
+
     func testNativeChatFirstMessageStartsBelowTheBar() {
         continueAfterFailure = false
         let app = XCUIApplication()
-        app.launchArguments = ["--native-chat-inset-ui-tests"]
+        // This chat is two messages long. Resting above the composer (`shortChatsRestAtEnd`,
+        // 22 December 2026) it is nowhere near the bar, whatever the inset: filled from the
+        // top, it is where a longer chat's first message is once scrolled to.
+        app.launchArguments = ["--native-chat-inset-ui-tests", "-ripul.nativeChatPerf.shortChatsRestAtEnd", "NO"]
         app.launch()
 
         // The chat column runs under the status bar, as in the agent screen,
@@ -1328,9 +1444,6 @@ final class ToolCallDetailsUITests: XCTestCase {
     /// slide began, drifted about 70 pt down along the slide's own curve: the nod.
     func testNativeChatColdEntryHoldsStillWhileSliding() {
         continueAfterFailure = true
-        // The offset write before the fix, which took the slide's animation
-        // (`-perfOff unanimatedOffsets`): reported beside it in the same build.
-        print("[ENTRYDRIFT] control \(coldEntryDrifts(arguments: ["-perfOff", "unanimatedOffsets"]))")
         let drifts = coldEntryDrifts(arguments: [])
         print("[ENTRYDRIFT] fixed \(drifts)")
         for (index, drift) in drifts.enumerated() {
@@ -1371,9 +1484,7 @@ final class ToolCallDetailsUITests: XCTestCase {
     /// have landed: three folds undone after 15 ms, its last row tracked every frame.
     func testNativeChatHoldsStillThroughAFoldUndone() {
         continueAfterFailure = true
-        // Two controls, reported beside it in the same build: the SwiftUI scroller this
-        // replaces, and the list taking each drop at once (`-perfOff clearanceDropDelay`).
-        print("[FOLDDRIFT] old scroller \(foldUndoneReport(arguments: ["-ripul.nativeChatPerf.ownedList", "NO"]))")
+        // Control reported beside it in the same build: taking each drop at once (`-perfOff clearanceDropDelay`).
         print("[FOLDDRIFT] control \(foldUndoneReport(arguments: ["-perfOff", "clearanceDropDelay"]))")
         let state = foldUndoneReport(arguments: [])
         print("[FOLDDRIFT] fixed \(state)")
@@ -1384,30 +1495,10 @@ final class ToolCallDetailsUITests: XCTestCase {
         XCTAssertEqual(state["catchUpMoves"], "0", "frames where the last row moved: \(state)")
     }
 
-    /// Scrolling a long chat costs no more with the owned list than with the SwiftUI
-    /// scroller it replaces. Fast flings through chat-a (170 rows of text, older and
-    /// back), with every frame's gap recorded (`HitchRecorder`: frames later than one
-    /// and a half intervals, the time they lost, the worst gap), alternating the two
-    /// scrollers in the same build. XCTest's own hitch metric gives no numbers on a
-    /// simulator. Printed as `[SCROLLHITCH]`; the test asks only that frames were seen.
-    func testNativeChatScrollHitchesAgainstTheOldScroller() {
-        scrollHitchRounds([("old scroller", ["-ripul.nativeChatPerf.ownedList", "NO"]), ("owned list", [])])
-    }
-
     /// The same flings with the owned list's rows in `UIHostingConfiguration` content
     /// views (`-perfOff rowController`, Debug) and in the hosting controllers they are in.
     func testNativeChatScrollHitchesRowHosting() {
         scrollHitchRounds([("rows in content views", ["-perfOff", "rowController"]), ("rows in hosting controllers", [])])
-    }
-
-    /// The same flings with far rows taken out of the window, as before 12 November
-    /// 2026 (`hiddenFarRows` off), and hidden in it: what a far row's return costs, split
-    /// by `[LISTPERF]`'s attach counts (going into the window, then its layout). On the
-    /// first run, a simulator's iPhone 12: 1.5-2 ms a return out of the window (half of it
-    /// SwiftUI laying the row out again, forced or not), 0.1 ms hidden in it.
-    func testNativeChatScrollHitchesFarRowReturn() {
-        scrollHitchRounds([("far rows out of the window", ["-ripul.nativeChatPerf.hiddenFarRows", "NO"]),
-                           ("far rows hidden in the window", ["-ripul.nativeChatPerf.hiddenFarRows", "YES"])], rounds: 3)
     }
 
     private func scrollHitchRounds(_ variants: [(String, [String])], rounds: Int = 2) {
@@ -1507,29 +1598,6 @@ final class ToolCallDetailsUITests: XCTestCase {
         return (compared, off)
     }
 
-    /// Settings > Debug > Native Chat Performance > Owned chat list swaps the scroller in
-    /// the chat that is open, as the screen says, both ways. On Peter's Duo (9 November
-    /// 2026) the chat stayed on the old scroller with the switch showing on.
-    func testOwnedChatListSwitchActsInTheOpenChat() {
-        continueAfterFailure = true
-        let app = XCUIApplication()
-        // No launch argument: one would hide the switch's own value from the app.
-        app.launchArguments = ["--native-chat-entry-ui-tests"]
-        app.launch()
-        XCTAssertTrue(app.staticTexts["NativeChatEntryHarness.report"].waitForExistence(timeout: 10))
-        enterNativeChat("chat-c", in: app, settle: 5)
-        XCTAssertEqual(nativeChatEntryReport(app)["list"], "owned", "the chat did not open on the owned list")
-        app.buttons["NativeChatEntryHarness.switchScroller"].tap()
-        Thread.sleep(forTimeInterval: 2)
-        let off = nativeChatEntryReport(app)
-        XCTAssertEqual(off["list"], "old", "switched off, the open chat kept the owned list: \(off)")
-        app.buttons["NativeChatEntryHarness.switchScroller"].tap()
-        Thread.sleep(forTimeInterval: 2)
-        let on = nativeChatEntryReport(app)
-        XCTAssertEqual(on["list"], "owned", "switched back on, the open chat kept the old scroller: \(on)")
-        XCTAssertLessThanOrEqual(abs(Double(on["fromEnd"] ?? "") ?? .infinity), 2, "switched back, not at the end: \(on)")
-    }
-
     /// chat-c entered, its catch-ups landed, then three folds undone after 15 ms.
     private func foldUndoneReport(arguments: [String]) -> [String: String] {
         let app = XCUIApplication()
@@ -1624,6 +1692,169 @@ final class ToolCallDetailsUITests: XCTestCase {
             last = now
         }
         return last
+    }
+
+    func testStreamDesignCoalescingAndVisualAudit() {
+        continueAfterFailure = false
+        for (schemeArg, label) in [("--dark", "Dark"), ("--light", "Light")] {
+            let app = XCUIApplication()
+            app.launchArguments = ["--native-chat-ui-tests", "--scene=6", "--thinking=folded", schemeArg]
+            app.launch()
+
+            // Wait for the coalesced 14-call summary pill and the Read file single-tool pill.
+            let summary = app.buttons["NativeToolStrip.summary"].firstMatch
+            XCTAssertTrue(summary.waitForExistence(timeout: 6), "Expected coalesced summary pill in \(label)")
+            let singleRead = app.buttons["NativeToolStrip.tool.s6-c15"].firstMatch
+            XCTAssertTrue(singleRead.waitForExistence(timeout: 6), "Expected compact single-tool Read file pill in \(label)")
+
+            // Single-tool pill must hug its label tightly (never stretched to ~300pt!).
+            let readFrame = settledFrame(of: singleRead)
+            XCTAssertLessThan(readFrame.width, 180, "Read file [2] pill stretched unexpectedly in \(label): \(readFrame)")
+
+            // Folded thinking pills should collapse 6 thoughts across 2 bursts into 2 pills (not 6!).
+            let thinkingPills = app.buttons.matching(identifier: "NativeChat.thinking.toggle")
+            XCTAssertEqual(thinkingPills.count, 2, "Expected 2 coalesced thinking pills in \(label), got \(thinkingPills.count)")
+
+            // Leading edges of summary pill, Read file pill, and grouped comms card align cleanly.
+            let summaryFrame = settledFrame(of: summary)
+            let firstComms = app.descendants(matching: .any).matching(identifier: "NativeChat.agentComms.s6-m1").firstMatch
+            XCTAssertTrue(firstComms.waitForExistence(timeout: 3))
+            XCTAssertLessThanOrEqual(abs(summaryFrame.minX - readFrame.minX), 2.5, "Tool pills must share leading edge")
+
+            attachScreenshot(app, "Scene6_\(label)_Folded")
+
+            // Tap the coalesced 5-step thinking pill to inspect the expanded multi-step reasoning panel.
+            thinkingPills.element(boundBy: 0).tap()
+            let pin = app.buttons["NativeChat.thinking.pin"].firstMatch
+            XCTAssertTrue(pin.waitForExistence(timeout: 3), "Expanded folded thinking panel must offer Keep Thinking Open pin")
+            attachScreenshot(app, "Scene6_\(label)_ThinkingExpanded")
+
+            // Collapse thinking, then expand the 14 tool calls strip.
+            thinkingPills.element(boundBy: 0).tap()
+            summary.tap()
+            let expandedRead = app.buttons["NativeToolStrip.tool.s6-c3"].firstMatch
+            XCTAssertTrue(expandedRead.waitForExistence(timeout: 3), "Tapping summary must reveal deduped Read file chip")
+            let expandedList = app.buttons["NativeToolStrip.tool.s6-c1"].firstMatch
+            XCTAssertTrue(expandedList.waitForExistence(timeout: 3), "Expected unbadged List files chip beside badged Read file")
+            let listFrame = settledFrame(of: expandedList)
+            let badgedReadFrame = settledFrame(of: expandedRead)
+            let badgedThinkingFrame = settledFrame(of: thinkingPills.element(boundBy: 0))
+            XCTAssertEqual(listFrame.height, badgedReadFrame.height, accuracy: 1.0,
+                           "Unbadged and badged tool lozenges must share identical height in \(label) (\(listFrame.height) vs \(badgedReadFrame.height))")
+            XCTAssertEqual(listFrame.height, badgedThinkingFrame.height, accuracy: 1.0,
+                           "Badged Thinking lozenge must match tool lozenge height in \(label) (\(listFrame.height) vs \(badgedThinkingFrame.height))")
+            XCTAssertGreaterThan(badgedThinkingFrame.width, 100,
+                                 "Thinking lozenge must not truncate its label in \(label): \(badgedThinkingFrame)")
+            attachScreenshot(app, "Scene6_\(label)_ToolsExpanded")
+
+            // Expand the first agent-comms row inside the inset-grouped card.
+            firstComms.tap()
+            XCTAssertTrue(app.staticTexts["Sent message"].waitForExistence(timeout: 3))
+            attachScreenshot(app, "Scene6_\(label)_CommsExpanded")
+
+            app.terminate()
+        }
+    }
+
+    func testUnifiedSenderMetaphorVisualAudit() {
+        continueAfterFailure = false
+        for (schemeArg, label) in [("--dark", "Dark"), ("--light-appearance", "Light")] {
+            let app = XCUIApplication()
+            app.launchArguments = ["--native-chat-ui-tests", "--scene=7", schemeArg]
+            app.launch()
+
+            let geminiNotch = app.descendants(matching: .any).matching(identifier: "NativeChat.respondentNotch.s7-gemini").firstMatch
+            let jobTab = app.descendants(matching: .any).matching(identifier: "NativeChat.senderTab.s7-job").firstMatch
+            let geminiCard = app.descendants(matching: .any).matching(identifier: "NativeChat.assistantMessage.s7-gemini").firstMatch
+            let jobCard = app.descendants(matching: .any).matching(identifier: "NativeTrainyardJob.card.job_8058").firstMatch
+
+            XCTAssertTrue(geminiNotch.waitForExistence(timeout: 6), "Expected Gemini top-edge notch in \(label)")
+            XCTAssertTrue(jobTab.waitForExistence(timeout: 6), "Expected Trainyard job top-edge sender tab in \(label)")
+            XCTAssertTrue(geminiCard.waitForExistence(timeout: 3))
+            XCTAssertTrue(jobCard.waitForExistence(timeout: 3))
+
+            // Zero floating notice or agent avatars anywhere in the chat stream.
+            let noticeAvatars = app.descendants(matching: .any)
+                .matching(NSPredicate(format: "identifier BEGINSWITH %@", "NativeChat.noticeAvatar."))
+            let agentAvatars = app.descendants(matching: .any)
+                .matching(NSPredicate(format: "identifier BEGINSWITH %@", "NativeChat.agentAvatar."))
+            XCTAssertEqual(noticeAvatars.count, 0, "Notices must use top-edge cut-in tabs, never floating circular avatars in \(label)")
+            XCTAssertEqual(agentAvatars.count, 0, "Peer agents must use top-edge cut-in tabs, never floating circular avatars in \(label)")
+
+            // Assistant card and Trainyard job card share identical leading edge & top-border cut-in tab geometry.
+            let geminiCardFrame = settledFrame(of: geminiCard)
+            let jobCardFrame = settledFrame(of: jobCard)
+            let geminiNotchFrame = settledFrame(of: geminiNotch)
+            let jobTabFrame = settledFrame(of: jobTab)
+            XCTAssertEqual(geminiCardFrame.minX, jobCardFrame.minX, accuracy: 1.5,
+                           "Assistant card and Trainyard job card must share leading edge in \(label)")
+            XCTAssertEqual(jobTabFrame.minX, jobCardFrame.minX + 10, accuracy: 1.5,
+                           "Trainyard cut-in tab must sit at the standard 10pt leading inset in \(label)")
+            XCTAssertEqual(jobTabFrame.midY, jobCardFrame.minY, accuracy: 2.0,
+                           "Trainyard cut-in tab must straddle the card's top border in \(label)")
+            XCTAssertEqual(geminiNotchFrame.midY, geminiCardFrame.minY + 11, accuracy: 2.0,
+                           "Gemini respondent notch must straddle the card's top border in \(label)")
+            XCTAssertGreaterThanOrEqual(geminiNotchFrame.minX, geminiCardFrame.minX + 10,
+                                        "Gemini notch glyph must sit inside the 10pt cut-in tab in \(label)")
+            XCTAssertLessThanOrEqual(geminiNotchFrame.minX, geminiCardFrame.minX + 22,
+                                     "Gemini notch glyph must align with the leading cut-in tab in \(label)")
+
+            attachScreenshot(app, "Scene7_\(label)_GeminiAndTrainyardJob")
+
+            // Tap the Trainyard job card to verify cut-in tab fades cleanly into action pills + bottom time notch.
+            let jobTitle = app.staticTexts["chat-stream-design iOS UI + unit tests (pass 2)"].firstMatch
+            XCTAssertTrue(jobTitle.waitForExistence(timeout: 3))
+            jobTitle.tap()
+            let jobToolbar = app.descendants(matching: .any).matching(identifier: "NativeChat.userToolbar.s7-job").firstMatch
+            XCTAssertTrue(jobToolbar.waitForExistence(timeout: 3), "Tapping Trainyard job card must reveal top-edge action pills in \(label)")
+            XCTAssertTrue(app.descendants(matching: .any).matching(identifier: "NativeChat.time").firstMatch.waitForExistence(timeout: 3),
+                          "Tapping Trainyard job card must reveal bottom-edge time cut-in in \(label)")
+            if label == "Dark" {
+                attachScreenshot(app, "Scene7_Dark_JobCardTapped")
+            }
+            // Dismiss toolbar cleanly before scrolling up.
+            jobTitle.tap()
+
+            // Scroll up to audit plain Trainyard notice, Answer notice, Peer agent, Note, Own group voice, and Shared human.
+            let window = app.windows.firstMatch
+            for _ in 0..<2 { window.swipeDown() }
+            Thread.sleep(forTimeInterval: 0.4)
+
+            for senderId in ["s7-human-other", "s7-own-voice", "s7-note", "s7-peer-agent", "s7-answer"] {
+                let tab = app.descendants(matching: .any).matching(identifier: "NativeChat.senderTab.\(senderId)").firstMatch
+                XCTAssertTrue(tab.waitForExistence(timeout: 4), "Expected top-edge sender tab for \(senderId) in \(label)")
+            }
+            XCTAssertEqual(noticeAvatars.count, 0, "No floating notice avatars after scrolling in \(label)")
+            XCTAssertEqual(agentAvatars.count, 0, "No floating agent avatars after scrolling in \(label)")
+
+            attachScreenshot(app, "Scene7_\(label)_AllOtherSenders")
+
+            app.terminate()
+        }
+    }
+
+    func testWaitingOnYouFloatingButtonDragsFreelyAndStillTaps() {
+        continueAfterFailure = false
+        let app = XCUIApplication()
+        app.launchArguments = ["--waiting-button-ui-tests"]
+        app.launch()
+        defer { app.terminate() }
+
+        let button = app.buttons["WaitingOnYou.floatingButton"]
+        XCTAssertTrue(button.waitForExistence(timeout: 6), "Floating Waiting on You button must appear")
+        let before = settledFrame(of: button)
+
+        let start = button.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5))
+        let target = app.coordinate(withNormalizedOffset: CGVector(dx: 0.25, dy: 0.35))
+        start.press(forDuration: 0.05, thenDragTo: target)
+        let after = settledFrame(of: button)
+
+        XCTAssertLessThan(after.midX, before.midX - 60, "Floating button must move horizontally when dragged (before=\(before) after=\(after))")
+        XCTAssertLessThan(after.midY, before.midY - 120, "Floating button must move vertically when dragged (before=\(before) after=\(after))")
+        XCTAssertEqual(app.staticTexts["WaitingButtonHarness.opened"].label, "opened=0", "Dragging must not open Waiting on You")
+
+        button.tap()
+        XCTAssertTrue(app.staticTexts["opened=1"].waitForExistence(timeout: 3), "Tapping must still open Waiting on You")
     }
 
     private func attachScreenshot(_ app: XCUIApplication, _ name: String) {

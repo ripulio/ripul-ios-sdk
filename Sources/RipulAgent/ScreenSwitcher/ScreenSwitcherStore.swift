@@ -118,10 +118,16 @@ public final class ScreenSwitcherStore: ObservableObject {
     /// to interrupt.
     @Published public private(set) var isWarming = false
 
+    /// Called when the overview or sideways strip is about to open so the shell
+    /// can warm persisted thumbnails off-main on demand rather than keeping
+    /// decoded bitmaps in RAM across launch and backgrounding.
+    public var onPrepareToOpen: (() -> Void)?
+
     /// Mount the overview without opening it.
     public func prepareToOpen() {
         guard !isActive, !isSliding else { return }
         isWarming = true
+        onPrepareToOpen?()
     }
 
     /// The touch came to nothing, or turned out to be a sideways slide.
@@ -264,10 +270,9 @@ public final class ScreenSwitcherStore: ObservableObject {
     /// its screen sitting right there on the glass, which is the one outcome a
     /// close button must never produce.
     ///
-    /// Deliberately not enforced inside `close(id:)`. That call is also the
-    /// shell's mechanical cull for documents standing in for something it owns
-    /// (a browser tab closed elsewhere), and a card for a tab that no longer
-    /// exists has to go whether or not it happens to be the last one.
+    /// Deliberately not enforced inside `close(id:)`. Mechanical shell culling
+    /// for documents whose backing resource has already gone uses `cull(id:)`
+    /// so it never triggers an `onSelect` neighbour handoff during reconcile.
     public func canClose(_ id: String) -> Bool {
         documents.count > 1 && documents.contains { $0.id == id }
     }
@@ -292,6 +297,26 @@ public final class ScreenSwitcherStore: ObservableObject {
         onSelect?(neighbour.id)
         activeDestinationId = neighbour.id
         touch(neighbour.id)
+    }
+
+    /// Remove a card whose backing resource has already gone or been superseded
+    /// during shell reconciliation (for example a browser tab closed outside
+    /// the switcher, or the placeholder `"browser"` singleton card once the
+    /// first tab is created after `BrowserFirstVisit` mounts).
+    ///
+    /// Unlike `close(id:)`, culling is a reconcile step rather than a user
+    /// closing a card in the switcher: it never hands off to a neighbour via
+    /// `onSelect` (which would bounce the shell onto another tab) and does not
+    /// fire `onClose`. Fires `onEvict` so the shell can drop any thumbnail on
+    /// disk.
+    public func cull(id: String) {
+        guard let i = documents.firstIndex(where: { $0.id == id }) else { return }
+        documents.remove(at: i)
+        forget(id)
+        if activeDestinationId == id {
+            activeDestinationId = ""
+        }
+        onEvict?(id)
     }
 
     /// Everything that a close-all would actually take.
@@ -414,6 +439,14 @@ public final class ScreenSwitcherStore: ObservableObject {
                 MainActor.assumeIsolated { self?.settleAfterInterruption() }
             })
         }
+        lifecycleObservers.append(
+            center.addObserver(forName: UIApplication.didReceiveMemoryWarningNotification, object: nil, queue: .main) { [weak self] _ in
+                MainActor.assumeIsolated {
+                    self?.settleAfterInterruption()
+                    self?.purgeInMemorySnapshots()
+                }
+            }
+        )
     }
 
     /// Bring every gesture-driven transient back to its nearest resting stop.
@@ -475,7 +508,23 @@ public final class ScreenSwitcherStore: ObservableObject {
         #endif
         guard let snapshot, document(for: id) != nil else { return }
         snapshots[id] = snapshot
+        if isSliding {
+            if id == slidePreviousId, slidePrevious == nil { slidePrevious = snapshot }
+            if id == slideNextId, slideNext == nil { slideNext = snapshot }
+        }
         touch(id)
+    }
+
+    /// Drops full-resolution snapshot bitmaps from RAM while the switcher is at
+    /// rest. Persisted thumbnails stay on disk and reload off-main via
+    /// `snapshotReloader` / `onPrepareToOpen` the next time the switcher opens.
+    public func purgeInMemorySnapshots() {
+        guard !isActive, !isDragging, !isSliding, !isWarming else { return }
+        if !snapshots.isEmpty { snapshots.removeAll(keepingCapacity: false) }
+        activeSnapshot = nil
+        slideOutgoing = nil
+        slidePrevious = nil
+        slideNext = nil
     }
 
     public func snapshot(for id: String) -> UIImage? {
@@ -947,7 +996,7 @@ public final class ScreenSwitcherStore: ObservableObject {
         // card and the screen it stands for would be lost behind its own
         // reflection.
         if stop == .screen {
-            activeSnapshot = snapshot ?? ScreenSnapshotter.capture(window: owningWindow)
+            activeSnapshot = snapshot ?? ScreenSnapshotter.capture(window: owningWindow, maxPixelWidth: 640)
             if let activeSnapshot { snapshots[activeDestinationId] = activeSnapshot }
             deckPosition = CGFloat(order.firstIndex(of: activeDestinationId) ?? 0)
             progress = 0
@@ -1395,6 +1444,7 @@ public final class ScreenSwitcherStore: ObservableObject {
 
     private func present(_ target: SwitcherStop) {
         guard stop != target else { return }
+        onPrepareToOpen?()
         if stop == .screen {
             if activeSnapshot == nil { activeSnapshot = ScreenSnapshotter.capture(window: owningWindow) }
             if let activeSnapshot { snapshots[activeDestinationId] = activeSnapshot }
@@ -1481,8 +1531,9 @@ public final class ScreenSwitcherStore: ObservableObject {
 
         slidePreviousId = i > 0 ? order[i - 1] : nil
         slideNextId = order.indices.contains(i + 1) ? order[i + 1] : nil
-        slidePrevious = slidePreviousId.flatMap { snapshots[$0] }
-        slideNext = slideNextId.flatMap { snapshots[$0] }
+        slidePrevious = slidePreviousId.flatMap { self.snapshot(for: $0) }
+        slideNext = slideNextId.flatMap { self.snapshot(for: $0) }
+        onPrepareToOpen?()
 
         slideFraction = 0
         isSliding = true

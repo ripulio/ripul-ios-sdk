@@ -44,7 +44,7 @@ final class AgentPageIOS {
         self.bridge = bridge
         address = configuration.embeddedURL
         coordinator = AgentWebView.Coordinator(
-            bridge: bridge, baseHost: configuration.baseURL.host, standalone: configuration.standalone)
+            bridge: bridge, baseURL: configuration.baseURL, standalone: configuration.standalone)
         AgentPageLifecycle.expectNextPage(reason: "owned page (parkedAgentPage)")
         controller = AgentWebViewRepresentable.makeController(
             configuration: configuration, bridge: bridge, coordinator: coordinator,

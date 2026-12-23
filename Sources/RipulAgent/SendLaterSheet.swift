@@ -97,6 +97,7 @@ public struct SendLaterSheet: View {
                 }
             }
             .navigationTitle("Send Later")
+            .toolbar { ScreenHelpToolbar(key: "sendLater") }
             #if os(iOS)
             .navigationBarTitleDisplayMode(.inline)
             #endif

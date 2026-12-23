@@ -1,4 +1,5 @@
 import XCTest
+import RipulTestSupport
 import CoreText
 @testable import RipulThemeKit
 
@@ -131,12 +132,12 @@ final class RipulThemeLibraryTests: XCTestCase {
 
     func testAThemeLinkSwitchesInAnyScheme() throws {
         RipulTheme.install(theme: "brand", bundle: bundle)
-        XCTAssertTrue(RipulTheme.handleThemeLink(try XCTUnwrap(URL(string: "sandsend://theme?name=loud"))))
+        XCTAssertTrue(RipulTheme.handleThemeLink(try XCTUnwrap(URL(string: "alderbay://theme?name=loud"))))
         XCTAssertEqual(RipulTheme.selectedTheme, "loud")
         XCTAssertTrue(RipulTheme.handleThemeLink(try XCTUnwrap(URL(string: "ripul://theme?name=system"))))
         XCTAssertTrue(RipulTheme.isDefault(.accent))
-        XCTAssertFalse(RipulTheme.handleThemeLink(try XCTUnwrap(URL(string: "sandsend://agents"))))
-        XCTAssertFalse(RipulTheme.handleThemeLink(try XCTUnwrap(URL(string: "sandsend://theme"))))
+        XCTAssertFalse(RipulTheme.handleThemeLink(try XCTUnwrap(URL(string: "alderbay://agents"))))
+        XCTAssertFalse(RipulTheme.handleThemeLink(try XCTUnwrap(URL(string: "alderbay://theme"))))
     }
 
     func testTheBundledThemesAreListedByTheirOwnNames() {
@@ -147,10 +148,7 @@ final class RipulThemeLibraryTests: XCTestCase {
 
     func testAFontFileOfANamedFamilyIsRegistered() throws {
         // theme/fonts is outside the SDK: not present in a standalone package checkout.
-        let root = URL(fileURLWithPath: #filePath).deletingLastPathComponent()
-            .deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
-        let font = root.appendingPathComponent("theme/fonts/InstrumentSerif-Regular.ttf")
-        guard FileManager.default.fileExists(atPath: font.path) else {
+        guard let font = RepositoryFixtures.find(["theme/fonts/InstrumentSerif-Regular.ttf"], from: #filePath) else {
             throw XCTSkip("theme/fonts is outside the SDK; not present in a standalone package checkout")
         }
         try FileManager.default.createDirectory(at: folder.appendingPathComponent("Fonts"), withIntermediateDirectories: true)

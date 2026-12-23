@@ -265,7 +265,7 @@ final class ComposerRecentAtMentionsTests: XCTestCase {
         let store = RipulRecentAtMentionsStore(persistToDisk: false)
         let chatToken = makeChatToken(chatId: "c-architecture", title: "Architecture notes")
         store.record(.chat(name: "Architecture notes", token: chatToken), inSession: "chat-active")
-        store.record(.person(id: "human-sandsend", name: "Sandsend Retreats"), inSession: "chat-active")
+        store.record(.person(id: "human-alderbay", name: "AlderBay Retreats"), inSession: "chat-active")
 
         final class Box {
             var draft = ""
@@ -310,24 +310,24 @@ final class ComposerRecentAtMentionsTests: XCTestCase {
         try withHostedView(Harness(box: box, probe: probe, store: store), width: 680) { pumpLayout in
             XCTAssertEqual(probe.visibleIdentifiers, ["NativeChatInput.recentAt.0", "NativeChatInput.recentAt.1"])
 
-            // Tap shortcut 0 (@Sandsend Retreats) -> flattens spaces to _ and records participant ID.
+            // Tap shortcut 0 (@AlderBay Retreats) -> flattens spaces to _ and records participant ID.
             XCTAssertTrue(probe.tap("NativeChatInput.recentAt.0"))
             pumpLayout()
-            XCTAssertEqual(box.draft, "@Sandsend_Retreats ")
-            XCTAssertEqual(box.addressed, ["human-sandsend"])
+            XCTAssertEqual(box.draft, "@AlderBay_Retreats ")
+            XCTAssertEqual(box.addressed, ["human-alderbay"])
 
             // Tap shortcut 1 (@Architecture notes) -> appends readable alias without swapping mid-draft.
             XCTAssertTrue(probe.tap("NativeChatInput.recentAt.1"))
             pumpLayout()
-            XCTAssertEqual(box.draft, "@Sandsend_Retreats @Architecture notes ")
-            XCTAssertEqual(store.shortcuts(forSession: "chat-active").first?.name, "Sandsend Retreats")
+            XCTAssertEqual(box.draft, "@AlderBay_Retreats @Architecture notes ")
+            XCTAssertEqual(store.shortcuts(forSession: "chat-active").first?.name, "AlderBay Retreats")
 
             // Submit -> expands chat alias to [context: ripul.chats/... | Architecture notes] and promotes Architecture notes to #1!
             let submit = try XCTUnwrap(probe.submitAction)
             submit()
             pumpLayout()
-            XCTAssertEqual(box.submitted, ["@Sandsend_Retreats \(chatToken) "])
-            XCTAssertEqual(store.shortcuts(forSession: "chat-active").map(\.name), ["Architecture notes", "Sandsend Retreats"])
+            XCTAssertEqual(box.submitted, ["@AlderBay_Retreats \(chatToken) "])
+            XCTAssertEqual(store.shortcuts(forSession: "chat-active").map(\.name), ["Architecture notes", "AlderBay Retreats"])
             XCTAssertTrue(store.shortcuts(forSession: "chat-other").isEmpty)
         }
     }

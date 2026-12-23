@@ -47,7 +47,7 @@ struct CmsSiteMarkdown {
     }
 
     @MainActor
-    func theme(colour: (String?) -> Color?, fallback: Color) -> Theme {
+    func theme(colour: (String?) -> Color?, fallback: Color, link siteLink: Color? = nil) -> Theme {
         let bodyColour = body.color.flatMap { colour($0) } ?? fallback
         let bodySize = Self.scaled(body.size ?? 16)
         let bodyFamily = CmsSiteText.installedFamily(stack: body.family)
@@ -72,8 +72,9 @@ struct CmsSiteMarkdown {
             .list { configuration in
                 configuration.label.markdownMargin(top: 0, bottom: spacing ?? 12)
             }
-        // Links underlined, as the web's (MUI's) are, in the block's linkColor when it sets one.
-        if let link = linkColour.flatMap({ colour($0) }) {
+        // Links underlined, as the web's (MUI's) are, in the block's linkColor when it sets one,
+        // else the site's own colour for them (`components.link`).
+        if let link = linkColour.flatMap({ colour($0) }) ?? siteLink {
             theme = theme.link {
                 ForegroundColor(link)
                 UnderlineStyle(.single)

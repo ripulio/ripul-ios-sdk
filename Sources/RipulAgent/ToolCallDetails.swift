@@ -1,5 +1,10 @@
 import SwiftUI
 import Combine
+#if os(iOS)
+import UIKit
+#else
+import AppKit
+#endif
 
 /// Read-only call data projected by the same web pipeline that owns the lozenge.
 struct ToolCallDetail: Decodable, Identifiable, Equatable {
@@ -102,7 +107,7 @@ struct AgentCommsPresentation: Codable, Equatable {
     var kind: String? = nil
     var title: String? = nil
     let verb: String
-    let target: Target
+    var target: Target
     var sent: String? = nil
     let status: Status
     var reply: String? = nil
@@ -111,6 +116,37 @@ struct AgentCommsPresentation: Codable, Equatable {
     var sessions: [SessionItem]? = nil
     /// The output could not be read as this tool's result; show it as it is.
     var unreadResult: Bool? = nil
+
+    var targetAgentId: String? {
+        details?.first(where: { $0.label == "Agent ID" })?.value
+    }
+
+    enum RowVisualState: Equatable {
+        /// Tool call failed (`tone == "error"`).
+        case error
+        /// Active work in progress (call still executing, or awaiting an expected reply).
+        case spinning
+        /// Warning/pending notice where no reply will ever arrive to clear it (e.g. `notSteered`).
+        case waitingNotice
+        /// Finished/settled (`tone == "ok"`, or a one-way delivered note).
+        case settled
+    }
+
+    /// Resolves how an inline agent-comms row renders its leading badge and status colour.
+    /// Guards against infinite spinners on one-way messages ("Delivered. No reply needed.")
+    /// and settled no-reply notices (such as `notSteered`) even when reading cached snapshots.
+    func rowVisualState(callStatus: String?) -> RowVisualState {
+        if status.tone == "error" { return .error }
+        if status.tone != "pending" { return .settled }
+        if status.text == "Delivered. No reply needed." { return .settled }
+        let normalizedStatus = callStatus?.lowercased()
+        let callIsLive = normalizedStatus == nil || normalizedStatus == "pending" || normalizedStatus == "running" || normalizedStatus == "streaming"
+        let replyNotExpected = details?.contains(where: { $0.label == "Reply" && $0.value == "Not expected" }) == true
+        if !callIsLive && replyNotExpected {
+            return .waitingNotice
+        }
+        return .spinning
+    }
 }
 
 struct ToolCallDetailsRequest: Decodable, Equatable {
@@ -190,51 +226,93 @@ struct ToolCallDetailsPresenter: ViewModifier {
 
 struct ToolCallDetailsSheet: View {
     @ObservedObject var store: ToolCallDetailsStore
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @ObservedObject private var cmsConfig = RipulFirstPartyCms.shared
+    @Environment(\.ripulSessionListModel) private var listModel
+    @Environment(\.openURL) private var openURL
     let onClose: () -> Void
     var onViewSimulator: ((SimulatorTarget, String, String) -> Void)? = nil
 
+    @State private var cmsState = ToolCallDetailsCmsState()
+    @State private var hostDataRevision: Int = 0
+    @State private var zoomedImage: ZoomedToolImage? = nil
+    @State private var copyClearTasks: [String: Task<Void, Never>] = [:]
+
+    private struct ZoomedToolImage: Identifiable {
+        let id = UUID()
+        let src: String
+        let title: String
+    }
+
+    private var hasSimulatorAction: Bool {
+        guard let request = store.request,
+              let machineId = request.machineId, !machineId.isEmpty,
+              request.chatId != nil,
+              onViewSimulator != nil else { return false }
+        return true
+    }
+
+    private var effectiveState: ToolCallDetailsCmsState {
+        var copy = cmsState
+        copy.expandedCallIds = store.expandedCallIds
+        copy.savedSecureConnectionIds.formUnion(NativeChatRowStateRegistry.savedSecureConnectionIds)
+        return copy
+    }
+
+    private func resolveAgentComms(_ call: ToolCallDetail) -> ToolCallDetail {
+        guard let comms = call.agentComms else { return call }
+        let resolved = NativeChatSessionListResolver.resolvedPresentation(
+            for: comms,
+            fallbackAgentId: call.renderArguments?.objectValue?.string("agentId"),
+            listModel: listModel,
+            bridge: nil
+        )
+        guard resolved != comms else { return call }
+        var copy = call
+        copy.agentComms = resolved
+        return copy
+    }
+
+    private var currentHostData: [String: [[String: CmsJSON]]] {
+        guard let request = store.request else { return [ToolCallDetailsCmsHostDataBuilder.rowsQuerySlug: []] }
+        return ToolCallDetailsCmsHostDataBuilder.build(
+            request: request,
+            state: effectiveState,
+            hasSimulatorAction: hasSimulatorAction,
+            resolveAgentComms: resolveAgentComms
+        )
+    }
+
+    private var initialScrollTarget: CmsRuntime.ScrollToRowRequest? {
+        guard let request = store.request,
+              let callId = request.initialExpandedCallId,
+              callId != request.calls.last?.id else { return nil }
+        return CmsRuntime.ScrollToRowRequest(
+            rowId: "\(callId):header",
+            token: "\(request.requestId):\(callId)"
+        )
+    }
+
     var body: some View {
         NavigationStack {
-            ScrollViewReader { proxy in
-              ScrollView {
-                if let request = store.request {
-                    VStack(alignment: .leading, spacing: 12) {
-                        ForEach(Array(request.calls.enumerated().reversed()), id: \.element.id) { index, call in
-                            ToolCallDisclosure(call: call, number: index + 1, count: request.calls.count,
-                                isExpanded: Binding(
-                                    get: { store.expandedCallIds.contains(call.id) },
-                                    set: { store.setExpanded($0, callId: call.id) }
-                                ), onViewSimulator: request.machineId.flatMap { machineId in
-                                    guard let chatId = request.chatId, !machineId.isEmpty, let onViewSimulator else { return nil }
-                                    return { target in
-                                        onClose()
-                                        onViewSimulator(target, machineId, chatId)
-                                    }
-                                })
-                                .id(call.id)
-                                .transition(reduceMotion ? .identity : .asymmetric(
-                                    insertion: .move(edge: .top).combined(with: .opacity),
-                                    removal: .opacity
-                                ))
-                        }
-                    }
-                    // Animate membership, not streaming output. A fresh request
-                    // starts a new stack so opening a sheet never replays arrivals.
-                    .animation(reduceMotion ? nil : .smooth(duration: 0.35), value: request.calls.map(\.id))
-                    .padding()
-                    .frame(maxWidth: .infinity, alignment: .leading)
-                    .id(request.requestId)
-                }
-              }
-              .task(id: store.request.map { "\($0.requestId):\($0.initialExpandedCallId ?? "")" }) {
-                  if let callId = store.request?.initialExpandedCallId {
-                      proxy.scrollTo(callId, anchor: .top)
-                      await Task.yield()
-                      proxy.scrollTo(callId, anchor: .top)
-                  }
-              }
-            }
+            CmsPageView(
+                cmsId: RipulFirstPartyCms.ripulAppCmsId,
+                pageSlug: ToolCallDetailsCmsPage.pageSlug,
+                clientConfig: cmsConfig.clientConfig(),
+                visitorSiteKey: cmsConfig.siteKey,
+                edgeSwipeEnabled: false,
+                themeSource: .host,
+                authReady: true,
+                hostData: currentHostData,
+                hostDataRevision: hostDataRevision,
+                hostActionHandler: handleHostAction,
+                showsDesignTools: false,
+                managesNavigationTitle: false,
+                hidesTopEdgeEffect: false,
+                ignoresTopSafeArea: false,
+                bundledSnapshot: cmsConfig.bundledSnapshotData,
+                fallbackPage: ToolCallDetailsCmsPage.fallbackPage,
+                scrollToRow: initialScrollTarget
+            )
             #if os(iOS)
             .background(Color.ripul(.surfaceSunken))
             #else
@@ -249,8 +327,44 @@ struct ToolCallDetailsSheet: View {
                     Button("Done", action: onClose).accessibilityIdentifier("ToolCallDetails.done")
                 }
             }
+            .onChange(of: store.request) { _, _ in
+                hostDataRevision &+= 1
+            }
+            .onChange(of: store.expandedCallIds) { _, _ in
+                hostDataRevision &+= 1
+            }
+            .onChange(of: cmsState) { _, _ in
+                hostDataRevision &+= 1
+            }
             .onReceive(NotificationCenter.default.publisher(for: RipulOpenSessionRequest.notification)) { _ in
                 onClose()
+            }
+            .onReceive(NotificationCenter.default.publisher(for: RipulSecureConnection.didSave)) { note in // perf-ok: discrete NotificationCenter event when user saves a credential
+                if let connId = note.object as? String, !connId.isEmpty {
+                    cmsState.savedSecureConnectionIds.insert(connId)
+                    hostDataRevision &+= 1
+                }
+            }
+            .onDisappear {
+                for task in copyClearTasks.values { task.cancel() }
+                copyClearTasks.removeAll()
+            }
+            .ripulSheet(item: $zoomedImage) { item in
+                NavigationStack {
+                    ScrollView([.horizontal, .vertical]) {
+                        ToolCallZoomedImageView(source: item.src)
+                            .padding()
+                    }
+                    .navigationTitle(item.title)
+                    #if os(iOS)
+                    .navigationBarTitleDisplayMode(.inline)
+                    #endif
+                    .toolbar {
+                        ToolbarItem(placement: .confirmationAction) {
+                            Button("Done") { zoomedImage = nil }
+                        }
+                    }
+                }
             }
         }
         .accessibilityIdentifier("ToolCallDetails.sheet")
@@ -261,172 +375,137 @@ struct ToolCallDetailsSheet: View {
         .frame(minWidth: 520, idealWidth: 720, minHeight: 420, idealHeight: 650)
         #endif
     }
+
+    @MainActor
+    private func handleHostAction(_ name: String, _ params: [String: CmsJSON]) {
+        if name == "toolCalls.action" {
+            guard let inner = params.string("action"), !inner.isEmpty, inner != "toolCalls.action" else { return }
+            handleHostAction(inner, params)
+            return
+        }
+        let callId = params.string("callId") ?? ""
+        switch name {
+        case "toolCalls.toggle":
+            guard !callId.isEmpty else { return }
+            store.setExpanded(!store.expandedCallIds.contains(callId), callId: callId)
+            hostDataRevision &+= 1
+
+        case "toolCalls.toggleSub":
+            guard let key = params.string("key"), !key.isEmpty else { return }
+            if cmsState.expandedSubKeys.contains(key) {
+                cmsState.expandedSubKeys.remove(key)
+            } else {
+                cmsState.expandedSubKeys.insert(key)
+            }
+            hostDataRevision &+= 1
+
+        case "toolCalls.setSearch":
+            guard !callId.isEmpty else { return }
+            cmsState.searchQueries[callId] = params.string("query") ?? ""
+            hostDataRevision &+= 1
+
+        case "toolCalls.setFilter":
+            guard !callId.isEmpty else { return }
+            cmsState.activeFilters[callId] = params.string("filter") ?? ""
+            hostDataRevision &+= 1
+
+        case "toolCalls.setOrder":
+            guard !callId.isEmpty else { return }
+            let newest = params.string("newestFirst") != "false"
+            cmsState.newestFirst[callId] = newest
+            hostDataRevision &+= 1
+
+        case "toolCalls.resetFilter":
+            guard !callId.isEmpty else { return }
+            cmsState.searchQueries[callId] = ""
+            cmsState.activeFilters[callId] = ""
+            hostDataRevision &+= 1
+
+        case "toolCalls.showMore":
+            guard let key = params.string("key"), !key.isEmpty,
+                  let nextVal = Int(params.string("value") ?? ""), nextVal > 0 else { return }
+            cmsState.visibleLimits[key] = nextVal
+            hostDataRevision &+= 1
+
+        case "toolCalls.copy":
+            guard !callId.isEmpty,
+                  let call = store.request?.calls.first(where: { $0.id == callId }) else { return }
+            let key = params.string("key") ?? ""
+            guard let text = ToolCallDetailsCmsHostDataBuilder.copyText(for: call, key: key, state: effectiveState) else { return }
+            #if os(iOS)
+            UIPasteboard.general.string = text
+            #else
+            NSPasteboard.general.clearContents()
+            NSPasteboard.general.setString(text, forType: .string)
+            #endif
+            let copiedKey = "\(callId):\(key)"
+            cmsState.copiedKeys.insert(copiedKey)
+            hostDataRevision &+= 1
+            copyClearTasks[copiedKey]?.cancel()
+            copyClearTasks[copiedKey] = Task { @MainActor in
+                try? await Task.sleep(for: .seconds(1.5))
+                guard !Task.isCancelled else { return }
+                cmsState.copiedKeys.remove(copiedKey)
+                hostDataRevision &+= 1
+            }
+
+        case "toolCalls.viewSimulator":
+            guard let request = store.request,
+                  let machineId = request.machineId, !machineId.isEmpty,
+                  let chatId = request.chatId,
+                  let onViewSimulator,
+                  let call = request.calls.first(where: { $0.id == callId }),
+                  let targets = call.simulatorTargets else { return }
+            let idx = Int(params.string("target") ?? "0") ?? 0
+            guard targets.indices.contains(idx) else { return }
+            let target = targets[idx]
+            onClose()
+            onViewSimulator(target, machineId, chatId)
+
+        case "toolCalls.openSecureConnection":
+            guard let raw = params.string("url"), let url = URL(string: raw) else { return }
+            if !RipulSecureConnection.open(url) { openURL(url) }
+
+        case "toolCalls.zoomImage":
+            guard let src = params.string("src"), !src.isEmpty else { return }
+            zoomedImage = ZoomedToolImage(src: src, title: params.string("title") ?? "Image")
+
+        case "toolCalls.openUrl":
+            guard let raw = params.string("url"), let url = URL(string: raw),
+                  ["http", "https"].contains(url.scheme?.lowercased()) else { return }
+            openURL(url)
+
+        case "toolCalls.itemAction":
+            let act = params.string("action") ?? ""
+            if act == "openChat", let chatId = params.string("chatId"), !chatId.isEmpty {
+                RipulOpenSessionRequest.open(sessionId: chatId)
+            } else if act == "openUrl", let raw = params.string("url"), let url = URL(string: raw),
+                      ["http", "https"].contains(url.scheme?.lowercased()) {
+                openURL(url)
+            }
+
+        default:
+            break
+        }
+    }
 }
 
-private struct ToolCallDisclosure: View {
-    let call: ToolCallDetail
-    let number: Int
-    let count: Int
-    @Binding var isExpanded: Bool
-    var onViewSimulator: ((SimulatorTarget) -> Void)? = nil
+private struct ToolCallZoomedImageView: View {
+    let source: String
 
     var body: some View {
-        let summary = NativeToolSummary(call)
-        DisclosureGroup(isExpanded: $isExpanded) {
-            // Do not build renderers or highlight output for closed calls.
-            if isExpanded {
-                VStack(alignment: .leading, spacing: 16) {
-                    if let onViewSimulator, let targets = call.simulatorTargets {
-                        ForEach(Array(targets.enumerated()), id: \.offset) { index, target in
-                            Button {
-                                onViewSimulator(target)
-                            } label: {
-                                Label(targets.count == 1 ? "View Simulator" : "View Simulator \(index + 1)", systemImage: "iphone")
-                            }
-                            .ripulProminentButtonStyle()
-                            .accessibilityIdentifier("ToolCallDetails.viewSimulator.\(call.id).\(index)")
-                        }
-                    }
-                    if let task = call.task {
-                        ToolTaskActivityView(task: task)
-                        if !task.synthetic {
-                            DisclosureGroup("Launch details") {
-                                NativeToolCallRenderer(call: call, summaryTitle: summary.title)
-                                if let error = call.error { detailSection("Launch error", text: error) }
-                            }
-                            .accessibilityIdentifier("ToolTask.launchDetails")
-                        }
-                    } else {
-                        NativeToolCallRenderer(call: call, summaryTitle: call.commandPresentation == nil ? summary.title : summary.subtitle)
-                        if let error = call.error { detailSection("Error", text: error) }
-                    }
-                    DisclosureGroup("Call information") {
-                        VStack(alignment: .leading, spacing: 12) {
-                            Text(call.toolName).font(.ripul(.subheadline))
-                            Text(call.id).font(.ripul(.caption)).foregroundStyle(.ripul(.textSecondary))
-                            if let task = call.task { Text("Task \(task.id)").font(.ripul(.caption)).foregroundStyle(.ripul(.textSecondary)) }
-                            if call.commandPresentation != nil, let command = call.recordedCommand {
-                                NativeToolCodeBlock(text: command, syntax: .shell, identifier: "ToolCallDetails.invocation")
-                            }
-                            NativeToolCodeBlock(text: call.diagnostics, syntax: .json, identifier: "ToolCallDetails.diagnostics")
-                        }
-                        .textSelection(.enabled)
-                        .frame(maxWidth: .infinity, alignment: .leading)
-                    }
-                }
-            }
-        } label: {
-            VStack(alignment: .leading, spacing: 8) {
-                HStack(spacing: 6) {
-                    Text(call.task?.kindTitle ?? "Call \(number) of \(count)")
-                        .fontWeight(.semibold)
-                        .textCase(.uppercase)
-                    if call.timestamp > 0 {
-                        Text("·")
-                        Text(Date(timeIntervalSince1970: call.timestamp / 1000), format: .dateTime.hour().minute())
-                    }
-                    Spacer(minLength: 4)
-                    if let task = call.task { ToolTaskStatus(status: task.status) } else { statusBadge }
-                }
-                .font(.ripul(.caption2))
-                .foregroundStyle(.ripul(.textSecondary))
-                HStack(alignment: .top, spacing: 10) {
-                    Image(systemName: summary.symbol)
-                        .font(.ripulIcon(size: 14, weight: .medium))
-                        .foregroundStyle(call.commandPresentation?.color.map { Color(hex: $0) } ?? Color.ripul(.textSecondary))  // theme-exempt: a command's colour is data
-                        .frame(width: 30, height: 30)
-                        .background(.ripul(.textQuaternary), in: RoundedRectangle(cornerRadius: 8))
-                        .accessibilityHidden(true)
-                    VStack(alignment: .leading, spacing: 4) {
-                        Text(call.task?.title ?? summary.title)
-                            .font(.ripul(.subheadline, weight: .semibold))
-                            .foregroundStyle(.ripul(.text))
-                            .lineLimit(2)
-                            .accessibilityIdentifier("ToolCallDetails.summary.\(call.id)")
-                        if call.task == nil, let context = call.commandPresentation?.executionContext {
-                            Text(context)
-                                .font(.ripul(.caption2))
-                                .foregroundStyle(.ripul(.textSecondary))
-                                .lineLimit(2)
-                                .accessibilityIdentifier("ToolCallDetails.executionContext.\(call.id)")
-                        }
-                        if let subtitle = call.task == nil ? summary.subtitle : call.task?.variant {
-                            Text(subtitle)
-                                .font(.ripul(.caption, family: summary.isCode ? .code : nil))
-                                .foregroundStyle(.ripul(.textSecondary))
-                                .lineLimit(2)
-                                .accessibilityIdentifier("ToolCallDetails.subtitle.\(call.id)")
-                        }
-                    }
-                }
-            }
-            .multilineTextAlignment(.leading)
-            .frame(maxWidth: .infinity, alignment: .leading)
+        if source.hasPrefix("data:"), let encoded = source.components(separatedBy: ",").last, let data = Data(base64Encoded: encoded) {
+            #if os(iOS)
+            if let image = UIImage(data: data) { Image(uiImage: image).resizable().scaledToFit() }
+            else { Text("Image preview unavailable") }
+            #else
+            if let image = NSImage(data: data) { Image(nsImage: image).resizable().scaledToFit() }
+            else { Text("Image preview unavailable") }
+            #endif
+        } else if let url = URL(string: source), ["https", "http"].contains(url.scheme?.lowercased()) {
+            AsyncImage(url: url) { image in image.resizable().scaledToFit() } placeholder: { ProgressView() }
+        } else {
+            Text("Image preview unavailable")
         }
-        .disclosureGroupStyle(ToolCallPanelStyle(callId: call.id))
-        .accessibilityElement(children: .contain)
-        .accessibilityIdentifier("ToolCallDetails.call.\(call.id)")
-    }
-
-    private var statusBadge: some View {
-        let failed = call.statusTitle == "Failed"
-        let running = call.statusTitle == "Running"
-        let color: Color = failed ? .ripul(.danger) : running ? .ripul(.warning) : call.statusTitle == "Completed" ? .ripul(.success) : .ripul(.textSecondary)
-        return Label(call.statusTitle, systemImage: failed ? "exclamationmark.circle.fill" : running ? "clock" : "checkmark.circle")
-            .font(.ripul(.caption2, weight: .medium))
-            .foregroundStyle(color)
-            .padding(.horizontal, 7).padding(.vertical, 3)
-            .background(color.opacity(0.08), in: Capsule())
-            .fixedSize()
-            .accessibilityIdentifier("ToolCallDetails.status")
-    }
-
-    private func detailSection(_ title: String, text: String) -> some View {
-        VStack(alignment: .leading, spacing: 8) {
-            Text(title).ripulText().font(.ripul(.headline))
-            Text(text).ripulText()
-                .font(.ripul(.callout, family: .code))
-                .textSelection(.enabled)
-                .fixedSize(horizontal: false, vertical: true)
-                .frame(maxWidth: .infinity, alignment: .leading)
-                .accessibilityIdentifier("ToolCallDetails.\(title.lowercased())")
-        }
-    }
-}
-
-/// Matches the Files screen's GlassSectionPanel: shared glass surface, 16-point
-/// corners/insets and an animated leading chevron, with room for a call summary.
-private struct ToolCallPanelStyle: DisclosureGroupStyle {
-    let callId: String
-
-    func makeBody(configuration: Configuration) -> some View {
-        VStack(spacing: 0) {
-            Button {
-                withAnimation(.easeInOut(duration: 0.2)) { configuration.isExpanded.toggle() }
-            } label: {
-                HStack(alignment: .center, spacing: 10) {
-                    Image(systemName: "chevron.right")
-                        .font(.ripulIcon(.caption2, weight: .semibold))
-                        .foregroundStyle(.ripul(.textSecondary))
-                        .rotationEffect(.degrees(configuration.isExpanded ? 90 : 0))
-                        .accessibilityHidden(true)
-                    configuration.label
-                }
-                .padding(.horizontal, 16)
-                .padding(.vertical, 12)
-                .contentShape(Rectangle())
-            }
-            .buttonStyle(.plain)
-            .accessibilityValue(configuration.isExpanded ? "Expanded" : "Collapsed")
-            .accessibilityIdentifier("ToolCallDetails.toggle.\(callId)")
-
-            if configuration.isExpanded {
-                Divider().padding(.horizontal, 16)
-                configuration.content
-                    .disclosureGroupStyle(.automatic)
-                    .padding(16)
-            }
-        }
-        .modifier(GlassPanelBackground())
     }
 }

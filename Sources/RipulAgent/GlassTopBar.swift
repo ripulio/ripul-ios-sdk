@@ -1,5 +1,29 @@
 import SwiftUI
 
+/// SDK screens with their own navigation bars can use the host's help sheet.
+/// Leave the slot empty in apps that don't provide screen guides.
+private struct ScreenHelpKey: EnvironmentKey {
+    static let defaultValue: ((String) -> AnyView)? = nil
+}
+
+public extension EnvironmentValues {
+    var ripulScreenHelp: ((String) -> AnyView)? {
+        get { self[ScreenHelpKey.self] }
+        set { self[ScreenHelpKey.self] = newValue }
+    }
+}
+
+struct ScreenHelpToolbar: ToolbarContent {
+    @Environment(\.ripulScreenHelp) private var screenHelp
+    let key: String
+
+    var body: some ToolbarContent {
+        if let screenHelp {
+            ToolbarItem(placement: .primaryAction) { screenHelp(key) }
+        }
+    }
+}
+
 extension View {
     /// Inserts app-owned top chrome. In a Catalyst column beside the window
     /// controls, apply the top-edge policy inside NavigationStack as well:
@@ -65,6 +89,7 @@ private struct RipulTopBarInsetModifier<Bar: View>: ViewModifier {
                     .padding(.top, inBand ? topChrome.top : 0)
                     .padding(.bottom, inBand ? max(0, topChrome.safeTop - topChrome.top - barHeight) : 0)
             }
+            .modifier(TopBarHideScrollEdgeEffects())
             .ignoresSafeArea(.container, edges: inBand ? .top : [])
             .onGeometryChange(for: CGFloat.self) { $0.frame(in: .global).minY } action: {
                 frameTop = $0
@@ -100,6 +125,16 @@ private struct RipulTopBarInsetModifier<Bar: View>: ViewModifier {
         }
     }
     #endif
+}
+
+private struct TopBarHideScrollEdgeEffects: ViewModifier {
+    func body(content: Content) -> some View {
+        if #available(iOS 26.0, macOS 26.0, *) {
+            content.scrollEdgeEffectHidden(true, for: .top)
+        } else {
+            content
+        }
+    }
 }
 
 // MARK: - Scope
@@ -284,15 +319,16 @@ public struct GlassTopBarLozengeDisc: View {
 /// - a screen's extra top-bar button is a `trailingAccessory`.
 ///
 /// ## Glass morph
-/// The namespace is internal and per-instance. Slot content that wants to morph
-/// across a state change should carry `GlassEffectIDModifier`, which the default
-/// lozenge and buttons already do.
+/// The namespace is internal and per-instance, exposed to slot content via
+/// `\.ripulTopBarGlassNamespace` (`TopBarGlassEffectID`). Slot content that
+/// draws its own glass and wants to morph with the bar's controls should apply
+/// `TopBarGlassEffectID` directly on its glass-effected shape.
 ///
 /// ## Screen switcher
 /// Swiping DOWN on the lozenge summons the Safari-style overview. The gesture is
 /// here, once, so every screen inherits it — see `ScreenSwitcherStore`.
 @available(iOS 15.0, macOS 13.0, *)
-public struct GlassTopBar<MenuContent: View, CenterContent: View>: View {
+public struct GlassTopBar<MenuContent: View, CenterContent: View, LeadingContent: View>: View {
     let title: String
     var subtitle: String? = nil
     /// What the screen is scoped to. Takes the subtitle's place in the default
@@ -301,6 +337,11 @@ public struct GlassTopBar<MenuContent: View, CenterContent: View>: View {
     var scope: GlassTopBarScope? = nil
     var leadingIcon: String = "chevron.left"
     var showLeading: Bool = true
+    /// Optional UIKit/accessibility identifier override for the default leading
+    /// button (defaults to `"GlassTopBar.leadingButton"` or `"GlassTopBar.rootBack"`).
+    var leadingIdentifier: String? = nil
+    /// Optional VoiceOver label for the default leading button when `backsOut` is nil.
+    var leadingAccessibilityLabel: String? = nil
     var screenKey: String? = nil
     var screenTip: ((String) -> AnyView)? = nil
     var onLeading: (() -> Void)? = nil
@@ -341,10 +382,26 @@ public struct GlassTopBar<MenuContent: View, CenterContent: View>: View {
     /// underneath, so nothing ever morphs and the swap reads as a snap. The
     /// browser chrome's address pill is the reference implementation.
     var centerOwnsGlass: Bool = false
-    /// Full override of the leading button. Use when the default symbol-replace
-    /// morph is wrong — e.g. when the icon change must ride another animation's
-    /// timeline rather than its own.
-    var leading: (() -> AnyView)? = nil
+    /// Set true when the centre slot provides its own internal padding while
+    /// still letting `GlassTopBar` own the single persistent growable glass pill.
+    var centerOwnsPadding: Bool = false
+    /// True while the centre slot is expanded to full bar width (the chat title
+    /// panel). Cancels the bar's `outerBarPadding` on the centre slot, lifts it
+    /// above the edge buttons, and fades out the edge buttons and outer blur
+    /// capsule while keeping the pill inside this bar's `GlassEffectContainer`.
+    var centerExpanded: Bool = false
+    /// Optional UIKit/accessibility identifier placed directly on the centre pill
+    /// before horizontal inset padding (e.g. `"RipulAgentScreen.chatTitleMorphLozenge"`).
+    var centerIdentifier: String? = nil
+    /// Full override of the leading button. Generic (not `AnyView`) so SwiftUI
+    /// retains view identity and morphs icon transitions on the bar's timeline.
+    /// Apply `TopBarGlassEffectID("leading")` on the glass-effected label so it
+    /// shares this bar's `GlassEffectContainer`.
+    var leading: (() -> LeadingContent)? = nil
+    /// Non-nil wraps the bar in a `GlassEffectContainer(spacing:)` so glass
+    /// controls morph cleanly across state changes (e.g. Agents list <-> chat).
+    /// Nil falls back to `NativeChatPerformance.topBarGlassGroup` (spacing 0).
+    var glassSpacing: CGFloat? = nil
     /// Extra glass buttons between the centre and the overflow menu.
     var trailingAccessory: (() -> AnyView)? = nil
     /// Extra glass buttons OUTSIDE the overflow menu, at the bar's trailing
@@ -384,8 +441,30 @@ public struct GlassTopBar<MenuContent: View, CenterContent: View>: View {
 
     @Namespace private var topBarNS
     @State private var showingScope = false
+    private var titlePopover: GlassTopBarPopover?
+    private var actionPopover: GlassTopBarPopover?
+
+    /// Attach to the actual glass surfaces, including when the shell owns the bar.
+    func popovers(title: GlassTopBarPopover?, action: GlassTopBarPopover?) -> Self {
+        var bar = self
+        bar.titlePopover = title
+        bar.actionPopover = action
+        return bar
+    }
+
     @Environment(\.ripulRailGutters) private var railGutters
     @Environment(\.ripulRootBack) private var rootBack
+    #if os(iOS) && !targetEnvironment(macCatalyst)
+    private enum ShellEligibility { case pending, hosted, localModal }
+    @Environment(\.ripulShellTopBarRaw) private var rawShellTopBar
+    @Environment(\.ripulShellTopBarRoute) private var shellTopBarRoute
+    @Environment(\.ripulShellTopBarHidden) private var shellTopBarHidden
+    @Environment(\.ripulShellTopBarAnimation) private var shellTopBarAnimation
+    @Environment(\.ripulShellTopBarRevision) private var shellTopBarRevision
+    @State private var shellSourceId = UUID()
+    @State private var shellEligibility: ShellEligibility = .pending
+    @State private var shellPushedDetail = false
+    #endif
 
     public init(
         title: String,
@@ -393,6 +472,8 @@ public struct GlassTopBar<MenuContent: View, CenterContent: View>: View {
         scope: GlassTopBarScope? = nil,
         leadingIcon: String = "chevron.left",
         showLeading: Bool = true,
+        leadingIdentifier: String? = nil,
+        leadingAccessibilityLabel: String? = nil,
         screenKey: String? = nil,
         screenTip: ((String) -> AnyView)? = nil,
         onLeading: (() -> Void)? = nil,
@@ -402,7 +483,11 @@ public struct GlassTopBar<MenuContent: View, CenterContent: View>: View {
         center: (() -> CenterContent)? = nil,
         centerInPill: Bool = true,
         centerOwnsGlass: Bool = false,
-        leading: (() -> AnyView)? = nil,
+        centerOwnsPadding: Bool = false,
+        centerExpanded: Bool = false,
+        centerIdentifier: String? = nil,
+        leading: (() -> LeadingContent)? = nil,
+        glassSpacing: CGFloat? = nil,
         trailingAccessory: (() -> AnyView)? = nil,
         trailingOuter: (() -> AnyView)? = nil,
         onMenuOpen: (() -> Void)? = nil,
@@ -419,6 +504,8 @@ public struct GlassTopBar<MenuContent: View, CenterContent: View>: View {
         self.scope = scope
         self.leadingIcon = leadingIcon
         self.showLeading = showLeading
+        self.leadingIdentifier = leadingIdentifier
+        self.leadingAccessibilityLabel = leadingAccessibilityLabel
         self.screenKey = screenKey
         self.screenTip = screenTip
         self.onLeading = onLeading
@@ -428,7 +515,11 @@ public struct GlassTopBar<MenuContent: View, CenterContent: View>: View {
         self.center = center
         self.centerInPill = centerInPill
         self.centerOwnsGlass = centerOwnsGlass
+        self.centerOwnsPadding = centerOwnsPadding
+        self.centerExpanded = centerExpanded
+        self.centerIdentifier = centerIdentifier
         self.leading = leading
+        self.glassSpacing = glassSpacing
         self.trailingAccessory = trailingAccessory
         self.trailingOuter = trailingOuter
         self.onMenuOpen = onMenuOpen
@@ -444,7 +535,7 @@ public struct GlassTopBar<MenuContent: View, CenterContent: View>: View {
     /// A screen with no menu items would otherwise get an ellipsis that opens an
     /// empty sheet — worse than no affordance at all.
     private var hasMenu: Bool { showsMenu && MenuContent.self != EmptyView.self }
-    private var hasLeading: Bool { leading != nil || (showLeading && onLeading != nil) || backsOut != nil }
+    private var hasLeading: Bool { (showLeading && (leading != nil || onLeading != nil)) || backsOut != nil }
 
     /// Where the sidebar button goes back to instead: a root opened from
     /// another screen (`RipulRootBack`). Only a sidebar button is replaced; a
@@ -469,6 +560,139 @@ public struct GlassTopBar<MenuContent: View, CenterContent: View>: View {
     }
 
     public var body: some View {
+        #if os(iOS) && !targetEnvironment(macCatalyst)
+        if #available(iOS 17.0, *),
+           let host = rawShellTopBar as? RipulShellTopBarHost,
+           host.enabled,
+           let route = shellTopBarRoute,
+           shellEligibility != .localModal {
+            shellHostedPlaceholder(host: host, route: route)
+        } else {
+            localBarBody
+        }
+        #else
+        localBarBody
+        #endif
+    }
+
+    #if os(iOS) && !targetEnvironment(macCatalyst)
+    @available(iOS 17.0, *)
+    private func makeShellSpec() -> RipulShellTopBarSpec {
+        let back = backsOut
+        let resolvedLeadingIcon = back == nil ? leadingIcon : "chevron.left"
+        let resolvedShowLeading = (showLeading && (leading != nil || onLeading != nil)) || back != nil
+        let resolvedLeadingId = back == nil
+            ? (leadingIdentifier ?? "GlassTopBar.leadingButton")
+            : "GlassTopBar.rootBack"
+        let resolvedLeadingLabel = back.map { "Back to \($0.title)" } ?? leadingAccessibilityLabel
+        let resolvedLeadingAction: (() -> Void)? = back.map { b in { b.handler.goBack() } } ?? onLeading
+        let customCenterClosure: (() -> AnyView)? = center.map { build in { AnyView(build()) } }
+        let menuClosure: () -> AnyView = { AnyView(menu()) }
+        return RipulShellTopBarSpec(
+            title: title,
+            subtitle: subtitle,
+            scope: scope,
+            leadingIcon: resolvedLeadingIcon,
+            showLeading: resolvedShowLeading,
+            leadingIdentifier: resolvedLeadingId,
+            leadingAccessibilityLabel: resolvedLeadingLabel,
+            screenKey: screenKey,
+            actionIcon: actionIcon,
+            actionLabel: actionLabel,
+            centerInPill: centerInPill,
+            centerOwnsPadding: centerOwnsPadding,
+            centerExpanded: centerExpanded,
+            centerIdentifier: centerIdentifier,
+            centerInset: centerInset,
+            switcherEnabled: switcherEnabled,
+            showsMenu: hasMenu,
+            menuKey: menuKey,
+            hasCustomCenter: center != nil,
+            hasTrailingAccessory: trailingAccessory != nil,
+            hasTrailingOuter: trailingOuter != nil,
+            hasScreenTip: hasScreenTip,
+            usesRailGutters: railGutters,
+            hidden: shellTopBarHidden,
+            customRevision: shellTopBarRevision,
+            closures: RipulShellTopBarClosures(
+                titlePopover: titlePopover,
+                actionPopover: actionPopover,
+                onLeading: resolvedLeadingAction,
+                onAction: onAction,
+                onMenuOpen: onMenuOpen,
+                onTapTitle: onTapTitle,
+                onDoubleTapTitle: onDoubleTapTitle,
+                screenTip: screenTip,
+                customCenter: customCenterClosure,
+                trailingAccessory: trailingAccessory,
+                trailingOuter: trailingOuter,
+                menu: menuClosure
+            )
+        )
+    }
+
+    /// Reserves the exact top-bar height locally while delegating rendering to
+    /// the single persistent `RipulShellTopBarOverlay` above `TabView`.
+    @available(iOS 17.0, *)
+    private func shellHostedPlaceholder(host: RipulShellTopBarHost, route: String) -> some View {
+        let spec = makeShellSpec()
+        if shellEligibility == .hosted {
+            host.refreshClosures(spec.closures, sourceId: shellSourceId, for: route)
+        }
+        return Color.clear
+            .frame(height: GlassTopBarLayout.compactHeight)
+            .allowsHitTesting(false)
+            .accessibilityHidden(true)
+            .background {
+                ShellTopBarEligibilityProbe { isModal, pushed, becameActive in
+                    if isModal {
+                        if shellEligibility != .localModal {
+                            shellEligibility = .localModal
+                            host.withdraw(sourceId: shellSourceId, for: route)
+                        }
+                        return
+                    }
+                    let wasPending = shellEligibility != .hosted
+                    if wasPending { shellEligibility = .hosted }
+                    let wasPushed = shellPushedDetail
+                    if wasPushed != pushed { shellPushedDetail = pushed }
+
+                    if pushed {
+                        host.setPushedHidden(true, sourceId: shellSourceId, for: route)
+                    } else if wasPending || wasPushed || becameActive {
+                        let anim: Animation? = shellTopBarAnimation ?? .spring(response: 0.38, dampingFraction: 0.86)
+                        host.publish(
+                            spec,
+                            sourceId: shellSourceId,
+                            for: route,
+                            promoteToTop: becameActive || wasPushed,
+                            animation: anim
+                        )
+                    }
+                }
+            }
+            .onAppear {
+                if shellEligibility == .hosted && !shellPushedDetail {
+                    host.publish(spec, sourceId: shellSourceId, for: route, animation: shellTopBarAnimation)
+                }
+            }
+            .onChange(of: spec.fingerprint) { old, new in
+                guard shellEligibility == .hosted && !shellPushedDetail else { return }
+                let anim: Animation? = old.centerExpanded != new.centerExpanded
+                    ? .spring(response: 0.32, dampingFraction: 0.55)
+                    : (shellTopBarAnimation ?? .spring(response: 0.38, dampingFraction: 0.86))
+                host.publish(spec, sourceId: shellSourceId, for: route, animation: anim)
+            }
+            .onDisappear {
+                if shellEligibility == .hosted {
+                    host.scheduleDisappearCheck(sourceId: shellSourceId, for: route)
+                }
+            }
+    }
+    #endif
+
+    @ViewBuilder
+    private var localBarBody: some View {
         #if DEBUG && canImport(UIKit)
         let _ = ScrollChromeCounts.noteBody("GlassTopBar", why: { ChatSlideProbe.changes { Self._printChanges() } })
         #else
@@ -479,21 +703,28 @@ public struct GlassTopBar<MenuContent: View, CenterContent: View>: View {
         // screen's centre lozenge grows tall — the agent screen's expanded
         // title — the buttons stay on the top row instead of floating at the
         // pill's vertical centre.
-        TopBarGlassGroup {
+        TopBarGlassGroup(spacing: glassSpacing) {
             ZStack(alignment: .top) {
                 centerLayer
+                    .zIndex(centerExpanded ? 1 : 0)
                 edgeLayer
                     #if targetEnvironment(macCatalyst)
                     // Each control already has a glass label; Mac idiom's
                     // automatic bezel would add a second rectangular surface.
                     .buttonStyle(.plain)
                     #endif
+                    .opacity(centerExpanded ? 0 : 1)
+                    .allowsHitTesting(!centerExpanded)
+                    .accessibilityHidden(centerExpanded)
             }
+            .environment(\.ripulTopBarGlassNamespace, topBarNS)
         }
         .padding(.horizontal, GlassTopBarLayout.outerBarPadding)
-        .background {
+        .background(alignment: .top) {
             TopBarOuterBlur()
-                .padding(.vertical, -GlassTopBarLayout.outerBarPadding)
+                .frame(height: GlassTopBarLayout.outerBarHeight)
+                .offset(y: -GlassTopBarLayout.outerBarPadding)
+                .opacity(centerExpanded ? 0 : 1)
         }
         // A screen whose content gives its gutter way beside the system's tab
         // rail asks the bar to do the same (`ripulRailGutters`).
@@ -505,6 +736,9 @@ public struct GlassTopBar<MenuContent: View, CenterContent: View>: View {
         // plainly the same intent. `contentShape` is what makes the row's empty
         // space draggable at all — without it only the drawn pixels respond.
         .contentShape(Rectangle())
+        .onChange(of: scope == nil) { _, isNil in
+            if isNil, showingScope { showingScope = false }
+        }
         // iOS only — the gesture is built on UIKit recognisers, so the type
         // does not exist on macOS. The composer's mirrored mount point in
         // AgentView is gated the same way.
@@ -537,7 +771,11 @@ public struct GlassTopBar<MenuContent: View, CenterContent: View>: View {
 
     @ViewBuilder
     private var centerLayer: some View {
-        Group {
+        // Real `ZStack` (NOT transparent `Group`) so the pill's padding, glass,
+        // `glassEffectID`, and `uiKitIdentifier` live on ONE persistent container
+        // view rather than being distributed into the `if/else` branches — keeping
+        // the exact same glass pill `UIView` across Home <-> Agents <-> Files.
+        ZStack {
             if let center {
                 center()
                     .modifier(TitleTapGestures(onTap: lozengeTap, onDoubleTap: onDoubleTapTitle))
@@ -545,22 +783,29 @@ public struct GlassTopBar<MenuContent: View, CenterContent: View>: View {
                 defaultTitleContent
             }
         }
-        .padding(.leading, centerInPill && !centerOwnsGlass ? 12 : 0)
-        .padding(.trailing, centerInPill && !centerOwnsGlass ? (hasLozengeButtons ? 8 : 12) : 0)
+        .clipped()
+        .padding(.leading, centerInPill && !centerOwnsGlass && !centerOwnsPadding ? 12 : 0)
+        .padding(.trailing, centerInPill && !centerOwnsGlass && !centerOwnsPadding ? (hasLozengeButtons ? 8 : 12) : 0)
         .frame(minHeight: 44)
-        .modifier(ConditionalGlassPill(active: centerInPill && !centerOwnsGlass))
+        .frame(maxWidth: centerExpanded ? .infinity : nil, alignment: .leading)
+        .modifier(ConditionalGlassPill(active: centerInPill && !centerOwnsGlass, expanded: centerExpanded))
         .modifier(ConditionalGlassEffectID(
             active: !centerOwnsGlass,
             id: "title",
             namespace: topBarNS
         ))
+        // Always stamp one identifier (never branching via if/else) so SwiftUI
+        // keeps the exact same glass pill UIView across every tab switch.
+        .uiKitIdentifier(centerIdentifier ?? "GlassTopBar.titlePill")
         // Before the inset, so the popover points at the pill.
-        .popover(isPresented: $showingScope, arrowEdge: .top) {
-            if let scope {
+        .popover(isPresented: titlePopover?.isPresented ?? $showingScope, arrowEdge: .top) {
+            if let titlePopover {
+                titlePopover
+            } else if let scope {
                 GlassTopBarScopePicker(scope: scope) { showingScope = false }
             }
         }
-        .padding(.horizontal, resolvedInset)
+        .padding(.horizontal, centerExpanded ? -GlassTopBarLayout.outerBarPadding : resolvedInset)
         .simultaneousGesture(
             LongPressGesture(minimumDuration: 1.0).onEnded { _ in
                 NotificationCenter.default.post(name: .ripulShowDevTools, object: nil)
@@ -629,6 +874,7 @@ public struct GlassTopBar<MenuContent: View, CenterContent: View>: View {
                 }
             }
             .frame(minHeight: 44)
+            .clipped()
             .contentShape(Rectangle())
             .modifier(TitleTapGestures(onTap: lozengeTap, onDoubleTap: onDoubleTapTitle))
 
@@ -643,28 +889,42 @@ public struct GlassTopBar<MenuContent: View, CenterContent: View>: View {
     @ViewBuilder
     private var edgeLayer: some View {
         HStack(spacing: 8) {
-            if let leading {
-                // The morph id is applied HERE rather than by the call site,
-                // because the namespace is per-bar and internal — that is what
-                // lets a slot override the button's look without losing its
-                // place in the glass container.
+            if showLeading, let leading {
                 leading()
-                    .modifier(GlassEffectIDModifier(id: "leading", namespace: topBarNS))
             } else if let onLeading, showLeading || backsOut != nil {
                 // A root opened from another screen goes back to it, sidebar
                 // pinned or not (see `RipulRootBack`).
                 let back = backsOut
+                let resolvedIcon = back == nil ? leadingIcon : "chevron.left"
+                let isBurgerOrChevron = resolvedIcon == "line.3.horizontal" || resolvedIcon == "chevron.left"
+                let resolvedLabel = back.map { "Back to \($0.title)" }
+                    ?? leadingAccessibilityLabel
+                    ?? (resolvedIcon == "line.3.horizontal" ? "Show sidebar" : (resolvedIcon == "xmark" ? "Close" : "Back"))
+                let resolvedId = back == nil
+                    ? (leadingIdentifier ?? "GlassTopBar.leadingButton")
+                    : "GlassTopBar.rootBack"
                 Button { if let back { back.handler.goBack() } else { onLeading() } } label: {
-                    Image(systemName: back == nil ? leadingIcon : "chevron.left")
-                        .contentTransition(.symbolEffect(.replace))
-                        .font(.ripulIcon(size: 18, weight: .semibold))
-                        .foregroundStyle(.ripul(.text))
-                        .frame(width: 44, height: 44)
-                        .modifier(GlassCircleModifier(glassStyle: "clear"))
-                        .modifier(GlassEffectIDModifier(id: "leading", namespace: topBarNS))
+                    ZStack {
+                        if isBurgerOrChevron {
+                            Image(systemName: "line.3.horizontal")
+                                .opacity(resolvedIcon == "line.3.horizontal" ? 1 : 0)
+                                .scaleEffect(resolvedIcon == "line.3.horizontal" ? 1 : 0.72)
+                            Image(systemName: "chevron.left")
+                                .opacity(resolvedIcon == "chevron.left" ? 1 : 0)
+                                .scaleEffect(resolvedIcon == "chevron.left" ? 1 : 0.72)
+                        } else {
+                            Image(systemName: resolvedIcon)
+                                .contentTransition(.symbolEffect(.replace))
+                        }
+                    }
+                    .font(.ripulIcon(size: 18, weight: .semibold))
+                    .foregroundStyle(.ripul(.text))
+                    .frame(width: 44, height: 44)
+                    .modifier(GlassCircleModifier(glassStyle: "clear"))
+                    .modifier(GlassEffectIDModifier(id: "leading", namespace: topBarNS))
                 }
-                .modifier(BackLabel(title: back?.title))
-                .uiKitIdentifier(back == nil ? "GlassTopBar.leadingButton" : "GlassTopBar.rootBack")
+                .accessibilityLabel(resolvedLabel)
+                .uiKitIdentifier(resolvedId)
             }
 
             Spacer()
@@ -674,9 +934,20 @@ public struct GlassTopBar<MenuContent: View, CenterContent: View>: View {
             }
 
             if let actionIcon, let onAction {
-                GlassButton(icon: actionIcon, action: onAction)
-                    .modifier(OptionalAccessibilityLabel(label: actionLabel))
-                    .uiKitIdentifier("GlassTopBar.actionButton")
+                Button(action: onAction) {
+                    Image(systemName: actionIcon)
+                        .contentTransition(.symbolEffect(.replace))
+                        .font(.ripulIcon(size: 18, weight: .semibold))
+                        .foregroundStyle(.ripul(.text))
+                        .frame(width: 44, height: 44)
+                        .modifier(GlassCircleModifier(glassStyle: "clear"))
+                        .modifier(GlassEffectIDModifier(id: "action", namespace: topBarNS))
+                }
+                .modifier(OptionalAccessibilityLabel(label: actionLabel))
+                .uiKitIdentifier("GlassTopBar.actionButton")
+                .popover(isPresented: actionPopover?.isPresented ?? .constant(false), arrowEdge: .top) {
+                    actionPopover
+                }
             }
 
             if hasMenu {
@@ -694,6 +965,18 @@ public struct GlassTopBar<MenuContent: View, CenterContent: View>: View {
                     .modifier(GlassEffectIDModifier(id: "accessory", namespace: topBarNS))
             }
         }
+    }
+}
+
+/// Read dismiss inside the popover, so its controls close this presentation
+/// even when a persistent shell bar owns the source outside the chat screen.
+struct GlassTopBarPopover: View {
+    @Environment(\.dismiss) private var dismiss
+    let isPresented: Binding<Bool>
+    let content: (@escaping () -> Void) -> AnyView
+
+    var body: some View {
+        content { dismiss() }
     }
 }
 
@@ -749,16 +1032,14 @@ private struct TrailingMenuHost<MenuContent: View>: View, Equatable {
 
 /// A `simultaneousGesture` on the Menu label, so the call site can refresh what
 /// the menu is about to show without swallowing the tap that opens it.
+/// Always attaches one stable branch so toggling `onMenuOpen` between tabs
+/// never changes `TrailingMenuHost`'s structural view identity.
 @available(iOS 15.0, macOS 13.0, *)
 private struct MenuOpenModifier: ViewModifier {
     let action: (() -> Void)?
 
     func body(content: Content) -> some View {
-        if let action {
-            content.simultaneousGesture(TapGesture().onEnded { action() })
-        } else {
-            content
-        }
+        content.simultaneousGesture(TapGesture().onEnded { action?() })
     }
 }
 
@@ -784,10 +1065,27 @@ private struct ConditionalGlassEffectID: ViewModifier {
 @available(iOS 15.0, macOS 13.0, *)
 private struct ConditionalGlassPill: ViewModifier {
     let active: Bool
+    let expanded: Bool
 
     func body(content: Content) -> some View {
         if active {
-            content.modifier(GlassPillModifier(glassStyle: "clear"))
+            // 22pt corner radius at 44pt height is geometrically a capsule, and
+            // smoothly interpolates to the app-wide 16pt panel radius when expanded
+            // without swapping glass views (Glass Lab #4 single-shape morph).
+            let radius: CGFloat = expanded ? 16 : 22
+            #if os(iOS) || os(macOS)
+            if #available(iOS 26.0, macOS 26.0, *) {
+                content
+                    .contentShape(.rect(cornerRadius: radius))
+                    .ripulGlassEffect(expanded ? .regular : .clear, in: .rect(cornerRadius: radius), site: "lozenge")
+            } else {
+                content
+                    .contentShape(RoundedRectangle(cornerRadius: radius, style: .continuous))
+                    .background(.ultraThinMaterial, in: RoundedRectangle(cornerRadius: radius, style: .continuous))
+            }
+            #else
+            content
+            #endif
         } else {
             content
         }
@@ -809,16 +1107,21 @@ private struct TopBarOuterBlur: View {
     }
 }
 
-/// The bar's glass shapes as one group while `NativeChatPerformance.topBarGlassGroup` is on:
-/// spacing 0, so the pills keep their own shapes and never flow into each other. Off, they are
-/// drawn as before, each on its own.
+/// The bar's glass shapes as one group. When `spacing` is non-nil (e.g. the
+/// Agents top bar morphing between list and chat modes), always wraps in
+/// `GlassEffectContainer(spacing:)`. Otherwise follows
+/// `NativeChatPerformance.topBarGlassGroup` with spacing 0 so pills keep their
+/// own shapes without flowing into each other.
 private struct TopBarGlassGroup<Content: View>: View {
+    let spacing: CGFloat?
     @ViewBuilder let content: Content
     @State private var grouped = NativeChatPerformance.isEnabled(.topBarGlassGroup)
 
     var body: some View {
         Group {
-            if grouped, #available(iOS 26.0, macOS 26.0, *) {
+            if let spacing, #available(iOS 26.0, macOS 26.0, *) {
+                GlassEffectContainer(spacing: spacing) { content }
+            } else if grouped, #available(iOS 26.0, macOS 26.0, *) {
                 GlassEffectContainer(spacing: 0) { content }
             } else {
                 content
@@ -827,6 +1130,40 @@ private struct TopBarGlassGroup<Content: View>: View {
         .onReceive(NotificationCenter.default.publisher(for: NativeChatPerformance.changed)) { _ in
             let now = NativeChatPerformance.isEnabled(.topBarGlassGroup)
             if now != grouped { grouped = now }
+        }
+    }
+}
+
+private struct RipulTopBarGlassNamespaceKey: EnvironmentKey {
+    static let defaultValue: Namespace.ID? = nil
+}
+
+public extension EnvironmentValues {
+    /// The enclosing `GlassTopBar`'s morph namespace, for `center` and `leading`
+    /// slots that draw their own Liquid Glass shape.
+    var ripulTopBarGlassNamespace: Namespace.ID? {
+        get { self[RipulTopBarGlassNamespaceKey.self] }
+        set { self[RipulTopBarGlassNamespaceKey.self] = newValue }
+    }
+}
+
+/// Applies `.glassEffectID(id, in:)` using the enclosing `GlassTopBar`'s
+/// namespace so custom glass slot content participates in the bar's
+/// `GlassEffectContainer` morph.
+@available(iOS 15.0, macOS 13.0, *)
+public struct TopBarGlassEffectID: ViewModifier {
+    @Environment(\.ripulTopBarGlassNamespace) private var namespace
+    public let id: String
+
+    public init(_ id: String) {
+        self.id = id
+    }
+
+    public func body(content: Content) -> some View {
+        if let namespace {
+            content.modifier(GlassEffectIDModifier(id: id, namespace: namespace))
+        } else {
+            content
         }
     }
 }
@@ -1130,9 +1467,9 @@ private struct OptionalAccessibilityLabel: ViewModifier {
     }
 }
 
-/// Shared by the bar's centre slot and the chat title's sibling overlay.
-/// The double tap must fail before a single tap can mutate the pill's layout.
-/// Apply to the title header, keeping disclosed controls outside its hit area.
+/// Shared by the compact title and popover header. A double tap opens
+/// Inspector without triggering the single tap that presents or dismisses.
+/// Keep controls outside the header's hit area.
 ///
 /// On an iPhone these are UIKit taps (`TitleTapRecognizer`), because a SwiftUI
 /// tap in the window's top 64 points never fires: UIKit's scroll-to-top region
@@ -1184,26 +1521,30 @@ struct TitleTapGestures: ViewModifier {
 // MARK: - Convenience inits
 
 // Back-button convenience (preserves existing call sites using onBack:)
-/// Every screen that does not override the centre slot. `center` defaults to
-/// nil, which leaves `CenterContent` with nothing to infer from — so pinning it
-/// to `EmptyView` here is what keeps those call sites source-identical.
+/// Screens that supply a custom `center` slot but use the default leading button.
 @available(iOS 15.0, macOS 13.0, *)
-public extension GlassTopBar where CenterContent == EmptyView {
+public extension GlassTopBar where LeadingContent == EmptyView {
     init(
         title: String,
         subtitle: String? = nil,
         scope: GlassTopBarScope? = nil,
         leadingIcon: String = "chevron.left",
         showLeading: Bool = true,
+        leadingIdentifier: String? = nil,
+        leadingAccessibilityLabel: String? = nil,
         screenKey: String? = nil,
         screenTip: ((String) -> AnyView)? = nil,
         onLeading: (() -> Void)? = nil,
         actionIcon: String? = nil,
         onAction: (() -> Void)? = nil,
         actionLabel: String? = nil,
+        center: (() -> CenterContent)?,
         centerInPill: Bool = true,
         centerOwnsGlass: Bool = false,
-        leading: (() -> AnyView)? = nil,
+        centerOwnsPadding: Bool = false,
+        centerExpanded: Bool = false,
+        centerIdentifier: String? = nil,
+        glassSpacing: CGFloat? = nil,
         trailingAccessory: (() -> AnyView)? = nil,
         trailingOuter: (() -> AnyView)? = nil,
         onMenuOpen: (() -> Void)? = nil,
@@ -1221,6 +1562,75 @@ public extension GlassTopBar where CenterContent == EmptyView {
             scope: scope,
             leadingIcon: leadingIcon,
             showLeading: showLeading,
+            leadingIdentifier: leadingIdentifier,
+            leadingAccessibilityLabel: leadingAccessibilityLabel,
+            screenKey: screenKey,
+            screenTip: screenTip,
+            onLeading: onLeading,
+            actionIcon: actionIcon,
+            onAction: onAction,
+            actionLabel: actionLabel,
+            center: center,
+            centerInPill: centerInPill,
+            centerOwnsGlass: centerOwnsGlass,
+            centerOwnsPadding: centerOwnsPadding,
+            centerExpanded: centerExpanded,
+            centerIdentifier: centerIdentifier,
+            leading: nil,
+            glassSpacing: glassSpacing,
+            trailingAccessory: trailingAccessory,
+            trailingOuter: trailingOuter,
+            onMenuOpen: onMenuOpen,
+            centerInset: centerInset,
+            switcherEnabled: switcherEnabled,
+            showsMenu: showsMenu,
+            onDoubleTapTitle: onDoubleTapTitle,
+            onTapTitle: onTapTitle,
+            menuKey: menuKey,
+            menu: menu
+        )
+    }
+}
+
+/// Every screen that overrides neither the centre nor the leading slot.
+@available(iOS 15.0, macOS 13.0, *)
+public extension GlassTopBar where CenterContent == EmptyView, LeadingContent == EmptyView {
+    init(
+        title: String,
+        subtitle: String? = nil,
+        scope: GlassTopBarScope? = nil,
+        leadingIcon: String = "chevron.left",
+        showLeading: Bool = true,
+        leadingIdentifier: String? = nil,
+        leadingAccessibilityLabel: String? = nil,
+        screenKey: String? = nil,
+        screenTip: ((String) -> AnyView)? = nil,
+        onLeading: (() -> Void)? = nil,
+        actionIcon: String? = nil,
+        onAction: (() -> Void)? = nil,
+        actionLabel: String? = nil,
+        centerInPill: Bool = true,
+        centerOwnsGlass: Bool = false,
+        glassSpacing: CGFloat? = nil,
+        trailingAccessory: (() -> AnyView)? = nil,
+        trailingOuter: (() -> AnyView)? = nil,
+        onMenuOpen: (() -> Void)? = nil,
+        centerInset: CGFloat? = nil,
+        switcherEnabled: Bool = true,
+        showsMenu: Bool = true,
+        onDoubleTapTitle: (() -> Void)? = nil,
+        onTapTitle: (() -> Void)? = nil,
+        menuKey: String? = nil,
+        @ViewBuilder menu: @escaping () -> MenuContent
+    ) {
+        self.init(
+            title: title,
+            subtitle: subtitle,
+            scope: scope,
+            leadingIcon: leadingIcon,
+            showLeading: showLeading,
+            leadingIdentifier: leadingIdentifier,
+            leadingAccessibilityLabel: leadingAccessibilityLabel,
             screenKey: screenKey,
             screenTip: screenTip,
             onLeading: onLeading,
@@ -1230,7 +1640,11 @@ public extension GlassTopBar where CenterContent == EmptyView {
             center: nil,
             centerInPill: centerInPill,
             centerOwnsGlass: centerOwnsGlass,
-            leading: leading,
+            centerOwnsPadding: false,
+            centerExpanded: false,
+            centerIdentifier: nil,
+            leading: nil,
+            glassSpacing: glassSpacing,
             trailingAccessory: trailingAccessory,
             trailingOuter: trailingOuter,
             onMenuOpen: onMenuOpen,
@@ -1265,7 +1679,7 @@ public extension GlassTopBar where CenterContent == EmptyView {
 
 // Convenience: no menu (back + lozenge only)
 @available(iOS 15.0, macOS 13.0, *)
-public extension GlassTopBar where MenuContent == EmptyView, CenterContent == EmptyView {
+public extension GlassTopBar where MenuContent == EmptyView, CenterContent == EmptyView, LeadingContent == EmptyView {
     init(
         title: String,
         subtitle: String? = nil,

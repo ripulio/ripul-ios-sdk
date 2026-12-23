@@ -17,7 +17,7 @@ final class WaitingOnYouTests: XCTestCase {
       "options":[{"label":"Allow once"},{"label":"Don't allow"}]},
      {"chatId":"cli_release","questionId":"cli_ask_user_t_0","title":"Release","question":"Which checks?","blocking":1,"createdAt":2,
       "expiresAt":null,"kind":"question","threadId":"cli-question-t-0","actionId":"cli-action-t-0","machineId":"studio",
-      "multiSelect":true,"recipients":["Peter Maude","George Fairhall"],"options":[{"label":"Unit tests"},{"label":"Phone/install","value":"phone"}]},
+      "multiSelect":true,"recipients":["Peter Maude","Sam Rivers"],"options":[{"label":"Unit tests"},{"label":"Phone/install","value":"phone"}]},
      {"chatId":"cli_site","questionId":"ask_colour","title":"Site","question":"Which colour?","blocking":1,"createdAt":3,
       "expiresAt":null,"kind":"question","threadId":"t","actionId":"a","machineId":"studio","allowsText":true,
       "options":[{"label":"Navy","value":"navy-1"},{"label":"Teal"}]},
@@ -39,7 +39,7 @@ final class WaitingOnYouTests: XCTestCase {
         let byId = Dictionary(uniqueKeysWithValues: try items().map { ($0.questionId, $0) })
         XCTAssertTrue(byId["owner_browser_access_1"]!.isAnswerableHere)
         XCTAssertTrue(byId["cli_ask_user_t_0"]!.isAnswerableHere)
-        XCTAssertEqual(byId["cli_ask_user_t_0"]!.recipients, ["Peter Maude", "George Fairhall"])
+        XCTAssertEqual(byId["cli_ask_user_t_0"]!.recipients, ["Peter Maude", "Sam Rivers"])
         XCTAssertTrue(byId["ask_colour"]!.isAnswerableHere)
         XCTAssertTrue(byId["ask_date"]!.isAnswerableHere, "A date alone is enough")
         XCTAssertFalse(byId["ask_table"]!.isAnswerableHere, "Only its words came: it is answered in its chat")
@@ -318,5 +318,145 @@ final class WaitingOnYouTests: XCTestCase {
         let repushed = store.waiting.first { $0.questionId == "ask_colour" }!
         XCTAssertEqual(repushed.decision?.title, "Header colour")
         XCTAssertEqual(repushed.project, "Website")
+        // A late-arriving APNs push with a truncated alert body does not overwrite the full question text.
+        let fullNarrative = String(repeating: "Detailed explanation about old payslips. ", count: 20) + "Which do you want?"
+        var longItem = PendingAgentQuestion(chatId: "cli_long", questionId: "ask_long", title: "3.1 coordinator",
+                                            question: fullNarrative, blocking: 1, createdAt: 4.0, expiresAt: nil)
+        longItem.options = [PendingQuestionOption(label: "Keep as-is", description: nil)]
+        longItem.discussionThreadId = "thr_123"
+        longItem.discussionMessageCount = 3
+        store.replace([longItem])
+        XCTAssertTrue(store.receivePush([
+            "userId": "owner", "type": "agentQuestion", "chatId": "cli_long", "questionId": "ask_long",
+            "title": "3.1 coordinator", "createdAt": 4.0, "expiresAt": Date().timeIntervalSince1970 * 1000 + 60_000,
+            "aps": ["alert": ["title": "3.1 coordinator · Waiting for your answer", "body": String(fullNarrative.prefix(499)) + "…"]],
+        ]))
+        let afterPush = store.waiting.first { $0.questionId == "ask_long" }!
+        XCTAssertEqual(afterPush.question, fullNarrative)
+        XCTAssertEqual(afterPush.discussionThreadId, "thr_123")
+        XCTAssertEqual(afterPush.discussionMessageCount, 3)
+    }
+
+    func testReplyInChatCtaStaysQuietOnArrivalSurvivesPeekAndClearsOnReply() throws {
+        let store = PendingQuestionStore(defaults: UserDefaults(suiteName: "io.ripul.tests.waiting.replycta.\(UUID().uuidString)")!)
+        store.configure(accountId: "owner", tokenProvider: { nil })
+        let replyCta = try JSONDecoder().decode(PendingAgentQuestion.self, from: Data("""
+        {"chatId":"cli_arch","questionId":"reply_cta_1","title":"Architecture chat",
+         "question":"Where do you want to draw that line?","blocking":0,"createdAt":20,
+         "expiresAt":null,"kind":"reply","header":"Reply in chat","machineId":"studio",
+         "messageId":"req_42_completion","messageTs":19}
+        """.utf8))
+        XCTAssertTrue(replyCta.isReplyCta)
+        XCTAssertTrue(replyCta.canReplyInCard)
+        XCTAssertEqual(replyCta.anchorCorrelationId, "req_42_completion")
+        XCTAssertEqual(replyCta.anchorTimestamp, 19)
+        XCTAssertFalse(replyCta.isMention)
+        XCTAssertFalse(replyCta.isPermission)
+        XCTAssertFalse(replyCta.isAnswerableHere)
+        XCTAssertFalse(replyCta.canDiscuss)
+        XCTAssertFalse(replyCta.agentMovedOn())
+
+        // Legacy reply CTA without messageId omits synthetic reply_cta_* from anchorCorrelationId and falls back to createdAt.
+        let legacyReplyCta = try JSONDecoder().decode(PendingAgentQuestion.self, from: Data("""
+        {"chatId":"cli_arch","questionId":"reply_cta_legacy","title":"Architecture chat",
+         "question":"Thoughts?","blocking":0,"createdAt":500,"expiresAt":null,"kind":"reply"}
+        """.utf8))
+        XCTAssertNil(legacyReplyCta.anchorCorrelationId)
+        XCTAssertEqual(legacyReplyCta.anchorTimestamp, 500)
+        XCTAssertFalse(legacyReplyCta.canReplyInCard, "Needs owning Mac id to reply in-card")
+
+        var arrivals = QuestionArrivals()
+        _ = arrivals.take([], isViewing: { _ in false })
+        XCTAssertNil(arrivals.take([replyCta], isViewing: { _ in false }), "Reply CTAs do not hijack another chat on arrival")
+
+        store.replace([replyCta])
+        XCTAssertTrue(store.hasMentions)
+        XCTAssertEqual(store.waitingCount, 1)
+
+        // Opening the chat clears @mentions, but a Reply-in-Chat CTA survives a peek until the person replies.
+        store.clearMentions(anyOf: ["cli_arch"])
+        XCTAssertEqual(store.waitingCount, 1)
+
+        // Sending a reply in that chat clears the CTA immediately.
+        store.clearReplyCtas(anyOf: ["arch"])
+        XCTAssertEqual(store.waitingCount, 0)
+
+        // Incoming APNs push preserves kind == "reply" and message anchor metadata.
+        XCTAssertTrue(store.receivePush([
+            "userId": "owner", "type": "agentQuestion", "kind": "reply", "chatId": "cli_arch",
+            "questionId": "reply_cta_2", "title": "Architecture chat", "createdAt": 21.0,
+            "messageId": "req_43_completion", "messageTs": 20.5,
+            "expiresAt": Date().timeIntervalSince1970 * 1000 + 60_000,
+            "aps": ["alert": ["title": "Architecture chat · Reply in chat", "body": "How does that sit with you?"]],
+        ]))
+        let pushed = store.waiting.first { $0.questionId == "reply_cta_2" }!
+        XCTAssertTrue(pushed.isReplyCta)
+        XCTAssertFalse(pushed.isAnswerableHere)
+        XCTAssertEqual(pushed.anchorCorrelationId, "req_43_completion")
+        XCTAssertEqual(pushed.anchorTimestamp, 20.5)
+    }
+
+    func testDismissAllClearableClearsQuestionsRepliesMentionsAndWithdrawnWhileKeepingPermissionsAndUsingBatchEndpoint() async throws {
+        let suite = "io.ripul.tests.waiting.clearall.\(UUID().uuidString)"
+        let store = PendingQuestionStore(defaults: UserDefaults(suiteName: suite)!)
+        store.configure(accountId: "owner", tokenProvider: { "tok" })
+
+        var perm = PendingAgentQuestion(chatId: "cli_perm", questionId: "owner_browser_access_1", title: "Folder",
+                                        question: "Allow folder access?", blocking: 1, createdAt: 100, expiresAt: nil)
+        perm.answerPolicy = "owner"
+        perm.options = [PendingQuestionOption(label: "Allow once", description: nil)]
+        let q1 = PendingAgentQuestion(chatId: "cli_1", questionId: "q_1", title: "Chat 1",
+                                      question: "Option A or B?", blocking: 1, createdAt: 200, expiresAt: nil)
+        var reply = PendingAgentQuestion(chatId: "cli_2", questionId: "reply_cta_9", title: "Chat 2",
+                                         question: "Continue?", blocking: 0, createdAt: 300, expiresAt: nil)
+        reply.kind = "reply"
+        reply.machineId = "studio"
+        var mention = PendingAgentQuestion(chatId: "cli_3", questionId: "msg_1", title: "Chat 3",
+                                           question: "@owner look", blocking: 0, createdAt: 400, expiresAt: nil)
+        mention.kind = "mention"
+        let withdrawn = WithdrawnAgentQuestion(chatId: "cli_4", questionId: "q_old", title: "Chat 4",
+                                               question: "Old?", reason: "Settled", withdrawnAt: 500)
+
+        store.replace([perm, q1, reply, mention])
+        store.receiveWithdrawn([withdrawn])
+        XCTAssertEqual(store.clearableCount, 4, "3 non-permission waiting items + 1 withdrawn")
+
+        final class Recorder: @unchecked Sendable {
+            var posts: [[String: Any]] = []
+            var batchStatus = 200
+        }
+        let recorder = Recorder()
+        let prevTransport = PendingQuestionStore.standaloneApiTransport
+        defer { PendingQuestionStore.standaloneApiTransport = prevTransport }
+        PendingQuestionStore.standaloneApiTransport = { method, path, _, body in
+            if method == "POST", path == "/v1/notifications/questions", let body,
+               let json = try? JSONSerialization.jsonObject(with: body) as? [String: Any] {
+                recorder.posts.append(json)
+                if json["batchClose"] != nil || json["batchDismissWithdrawn"] != nil {
+                    return (recorder.batchStatus, Data("{\"success\":true}".utf8))
+                }
+                return (200, Data("{\"success\":true}".utf8))
+            }
+            if method == "GET", path == "/v1/notifications/questions" {
+                let remaining = try? JSONEncoder().encode(["questions": [perm]])
+                return (200, remaining ?? Data("{\"questions\":[]}".utf8))
+            }
+            return (404, Data())
+        }
+
+        store.dismissAllClearable()
+        XCTAssertEqual(store.waiting.map(\.questionId), ["owner_browser_access_1"], "Permission request remains")
+        XCTAssertEqual(store.withdrawn, [])
+        XCTAssertEqual(store.clearableCount, 0)
+
+        // Flush the batch dismissal through refresh().
+        let ok = await store.refresh()
+        XCTAssertTrue(ok)
+        XCTAssertEqual(recorder.posts.count, 1, "All dismissals sent in a single batch request")
+        let batchClose = recorder.posts[0]["batchClose"] as? [[String: String]] ?? []
+        let batchWithdrawn = recorder.posts[0]["batchDismissWithdrawn"] as? [[String: String]] ?? []
+        XCTAssertEqual(Set(batchClose.compactMap { $0["questionId"] }), Set(["q_1", "reply_cta_9", "msg_1"]))
+        XCTAssertEqual(batchWithdrawn.compactMap { $0["questionId"] }, ["q_old"])
+        XCTAssertEqual(store.waiting.map(\.questionId), ["owner_browser_access_1"])
     }
 }

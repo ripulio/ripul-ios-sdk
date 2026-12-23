@@ -2,21 +2,12 @@ import SwiftUI
 
 // MARK: - Claude Account Switcher Sheet
 
-/// Machine-global Claude account switcher for a paired host (or this Mac).
+/// Machine-global Claude account switcher and unified single-sheet sign-in wizard.
 ///
-/// Switch makes it the host's ACTIVE account: idle CLI sessions recycle onto
-/// it immediately (`--resume` keeps the conversation — every profile shares
-/// the one session store via the projects symlink), and busy sessions switch
-/// after their current reply. A profile with no login yet offers Sign in, into
-/// a profile-scoped HostSignInSheet instead — switching to a dead account
-/// would just 401 every session.
-///
-/// Each profile keeps its own OAuth credential (Keychain namespaced per
-/// CLAUDE_CONFIG_DIR), so adding an account never disturbs a signed-in one in
-/// use; on a Mac with none, the Mac makes the new one its account
-/// (`makeMacDefaultIfUnsigned` on its page). Claude Code's own folder is not
-/// listed until it holds a sign-in, and then under that account's email
-/// (`CodingAccountDefaultFolder`).
+/// Switching makes an account the host's ACTIVE account (or pins a single chat
+/// when `chatId` is supplied). Adding or signing in transitions smoothly within
+/// the same `.large` sheet so switching away to Safari/2FA apps never dismisses
+/// a nested popover.
 public struct ClaudeAccountSwitcherSheet: View {
     let machine: RemoteMachine
     let bridge: AgentBridge
@@ -28,27 +19,55 @@ public struct ClaudeAccountSwitcherSheet: View {
     /// Fires after a successful switch so the caller can refresh its label.
     var onSwitched: ((ClaudeAccountProfile?) -> Void)? = nil
 
-    private enum SheetRequest: Identifiable {
-        case signIn(ClaudeAccountSignInRequest)
-        case rateLimitFollowUp(ClaudeRateLimitFollowUpRequest)
-        var id: String {
-            switch self {
-            case .signIn(let req): return "signIn/\(req.id)"
-            case .rateLimitFollowUp(let req): return "rateLimit/\(req.id.uuidString)"
+    private enum Mode: Equatable {
+        case manage
+        case addName
+        case signIn(ClaudeAccountProfile, startImmediately: Bool)
+
+        static func == (lhs: Mode, rhs: Mode) -> Bool {
+            switch (lhs, rhs) {
+            case (.manage, .manage), (.addName, .addName):
+                return true
+            case (.signIn(let a, let aStart), .signIn(let b, let bStart)):
+                return a.slug == b.slug && aStart == bStart
+            default:
+                return false
             }
         }
     }
 
     @Environment(\.dismiss) private var dismiss
-    @State private var activeSheet: SheetRequest?
-    @State private var refreshToken = UUID()
-    /// The profile this sheet's Add Computer set up, signed in for the
-    /// suggested account rather than the one it last had.
-    @State private var addedSlug: String?
+    @Environment(\.scenePhase) private var scenePhase
+    @Environment(\.openURL) private var openURL
 
-    public init(machine: RemoteMachine, bridge: AgentBridge, chatId: String? = nil, onSwitched: ((ClaudeAccountProfile?) -> Void)? = nil, startsAddingAccount: Bool = false,
-                suggestedAccountName: String? = nil, suggestedAccountEmail: String? = nil,
-                onAccountAdded: ((ClaudeAccountProfile) -> Void)? = nil) {
+    @State private var mode: Mode
+    @State private var accounts: [ClaudeAccountProfile] = []
+    @State private var active: String = "default"
+    @State private var followsDefault = true
+    @State private var loaded = false
+    @State private var loading = false
+    @State private var cliAvailable = true
+    @State private var error: String?
+    @State private var switchingTo: String?
+    @State private var newName: String
+    @State private var deleteCandidate: ClaudeAccountProfile?
+    @State private var addedSlug: String?
+    @State private var rateLimitFollowUp: ClaudeRateLimitFollowUpRequest?
+    @State private var isSignInInFlight = false
+    @State private var didAutoBeginSuggested = false
+
+    private var isDirect: Bool { machine.meta?["connection"] == "direct" }
+
+    public init(
+        machine: RemoteMachine,
+        bridge: AgentBridge,
+        chatId: String? = nil,
+        onSwitched: ((ClaudeAccountProfile?) -> Void)? = nil,
+        startsAddingAccount: Bool = false,
+        suggestedAccountName: String? = nil,
+        suggestedAccountEmail: String? = nil,
+        onAccountAdded: ((ClaudeAccountProfile) -> Void)? = nil
+    ) {
         self.machine = machine
         self.bridge = bridge
         self.chatId = chatId
@@ -57,204 +76,89 @@ public struct ClaudeAccountSwitcherSheet: View {
         self.suggestedAccountName = suggestedAccountName
         self.suggestedAccountEmail = suggestedAccountEmail
         self.onAccountAdded = onAccountAdded
+        _mode = State(initialValue: startsAddingAccount ? .addName : .manage)
+        _newName = State(initialValue: suggestedAccountName ?? (startsAddingAccount ? "Personal" : ""))
+    }
+
+    private var navigationTitle: String {
+        switch mode {
+        case .manage:
+            return chatId == nil ? "Claude accounts" : "Chat account"
+        case .addName:
+            return suggestedAccountName != nil ? "Add Computer" : "Add Claude Account"
+        case .signIn(let profile, _):
+            return profile.isDefault ? "Claude on \(machine.displayName)" : "\(profile.displayName) on \(machine.displayName)"
+        }
     }
 
     public var body: some View {
         NavigationStack {
-            List {
-                if let suggestedAccountName {
-                    CodingAccountAddComputerHint(name: suggestedAccountName, email: suggestedAccountEmail, machineName: machine.displayName)
+            Group {
+                switch mode {
+                case .manage:
+                    manageContent
+                case .addName:
+                    addNameContent
+                case .signIn(let profile, let startImmediately):
+                    ClaudeSignInFlowView(
+                        machine: machine,
+                        bridge: bridge,
+                        profile: profile.slug,
+                        profileName: profile.displayName,
+                        startSignInImmediately: startImmediately,
+                        expectedEmail: profile.slug == addedSlug ? suggestedAccountEmail : profile.email,
+                        embedded: true,
+                        onBack: {
+                            mode = .manage
+                            Task { await refresh() }
+                        },
+                        onCompleted: {
+                            Task { await refresh() }
+                        },
+                        onDone: {
+                            dismiss()
+                        },
+                        onInFlightChanged: { isSignInInFlight = $0 }
+                    )
                 }
-                ClaudeAccountSection(machine: machine, bridge: bridge, chatId: chatId,
-                    onSignIn: { activeSheet = .signIn(ClaudeAccountSignInRequest(machine: machine, profile: $0)) },
-                    onSwitched: onSwitched,
-                    onRateLimitFollowUp: { activeSheet = .rateLimitFollowUp($0) },
-                    refreshToken: refreshToken, startsAddingAccount: startsAddingAccount,
-                    suggestedAccountName: suggestedAccountName, suggestedAccountEmail: suggestedAccountEmail,
-                    onAccountAdded: { profile in
-                        addedSlug = profile.slug
-                        onAccountAdded?(profile)
-                    })
-            }.ripulThemedList()
-                .navigationTitle(suggestedAccountName != nil ? "Add Computer" : chatId == nil ? "Claude accounts" : "Chat account")
-                #if os(iOS)
-                .navigationBarTitleDisplayMode(.inline)
-                #endif
-                .toolbar {
-                    ToolbarItem(placement: .cancellationAction) {
-                        Button("Done") { dismiss() }.uiKitIdentifier("ClaudeAccountSwitcherSheet.done")
+            }
+            .navigationTitle(navigationTitle)
+            .toolbar { ScreenHelpToolbar(key: "codingAccounts") }
+            #if os(iOS)
+            .navigationBarTitleDisplayMode(.inline)
+            #endif
+            .toolbar {
+                ToolbarItem(placement: .cancellationAction) {
+                    switch mode {
+                    case .addName where !startsAddingAccount:
+                        Button("Back") {
+                            error = nil
+                            mode = .manage
+                        }
+                        .uiKitIdentifier("ClaudeAccountSwitcherSheet.cancelCreateAccount")
+                    case .signIn where !startsAddingAccount:
+                        Button("Accounts") {
+                            isSignInInFlight = false
+                            mode = .manage
+                            Task { await refresh() }
+                        }
+                        .uiKitIdentifier("ClaudeAccountSwitcherSheet.backToAccounts")
+                    default:
+                        Button("Done") { dismiss() }
+                            .uiKitIdentifier("ClaudeAccountSwitcherSheet.done")
                     }
                 }
+            }
         }
         #if os(macOS)
-        .frame(minWidth: 480, minHeight: 420)
+        .frame(minWidth: 480, minHeight: 520)
         #endif
-        .ripulSheet(.page, detents: [.medium, .large])
+        .ripulSheet(.page, detents: [.large])
+        .interactiveDismissDisabled(isSignInInFlight)
         .dismissesKeyboardOnTapAway()
-        .ripulSheet(item: $activeSheet, onDismiss: { refreshToken = UUID() }) { sheet in
-            switch sheet {
-            case .signIn(let request):
-                // Adding a computer to an account expects that account; signing a
-                // profile in again expects the one it had.
-                HostSignInSheet(machine: request.machine, bridge: bridge,
-                    profile: request.profile.slug, profileName: request.profile.displayName,
-                    startSignInImmediately: suggestedAccountName != nil || request.profile.loggedIn || request.profile.signInEnded,
-                    expectedEmail: request.profile.slug == addedSlug ? suggestedAccountEmail : request.profile.email)
-            case .rateLimitFollowUp(let request):
-                ClaudeRateLimitFollowUpSheet(request: request, bridge: bridge)
-            }
+        .ripulSheet(item: $rateLimitFollowUp) { request in
+            ClaudeRateLimitFollowUpSheet(request: request, bridge: bridge)
         }
-    }
-}
-
-/// The screen owns presentation, outside the List's changing form/account rows.
-struct ClaudeAccountSignInRequest: Identifiable {
-    let machine: RemoteMachine
-    let profile: ClaudeAccountProfile
-    var id: String { "\(machine.machineId)/\(profile.slug)" }
-}
-
-/// Account rows shared by Settings and the per-machine shortcut, without another navigation layer.
-struct ClaudeAccountSection: View {
-    let machine: RemoteMachine
-    let bridge: AgentBridge
-    var chatId: String? = nil
-    let onSignIn: (ClaudeAccountProfile) -> Void
-    var onSwitched: ((ClaudeAccountProfile?) -> Void)? = nil
-    var onRateLimitFollowUp: ((ClaudeRateLimitFollowUpRequest) -> Void)? = nil
-    var refreshToken: UUID? = nil
-    var startsAddingAccount = false
-    var suggestedAccountName: String?
-    var suggestedAccountEmail: String?
-    var onAccountAdded: ((ClaudeAccountProfile) -> Void)?
-    @State private var openedAddAccount = false
-    @Environment(\.scenePhase) private var scenePhase
-    @Environment(\.openURL) private var openURL
-
-    @State private var accounts: [ClaudeAccountProfile] = []
-    @State private var active: String = "default"
-    @State private var followsDefault = true
-    /// A listing has come back, so an empty one means the Mac has no account.
-    @State private var loaded = false
-    @State private var loading = false
-    @State private var error: String?
-    @State private var switchingTo: String?
-    @State private var addingAccount = false
-    @State private var newName = ""
-    @State private var deleteCandidate: ClaudeAccountProfile?
-
-    var body: some View {
-        Section {
-            if !machine.isOnline {
-                Text("Connect to this Mac to manage accounts.").foregroundStyle(.ripul(.textSecondary))
-            } else {
-                if loading && accounts.isEmpty {
-                    ProgressView("Loading accounts…").uiKitIdentifier("ClaudeAccountSwitcherSheet.loading")
-                }
-                if chatId != nil && !accounts.isEmpty {
-                    Button { Task { await selectAccount("__machine_default__") } } label: {
-                        HStack {
-                            Label {
-                                VStack(alignment: .leading, spacing: 2) {
-                                    Text("Same as this Mac")
-                                    // While the chat follows the Mac, the listing's active account is the Mac's.
-                                    if followsDefault, let using = accounts.first(where: { $0.slug == active }), !using.isEmptyDefault {
-                                        Text(using.displayName).font(.ripul(.caption)).foregroundStyle(.ripul(.textSecondary))
-                                    }
-                                }
-                            } icon: { Image(systemName: "desktopcomputer") }
-                            Spacer()
-                            if followsDefault { Image(systemName: "checkmark.circle.fill") }
-                        }
-                    }
-                    .disabled(loading || switchingTo != nil)
-                    .uiKitIdentifier("ClaudeAccountSwitcherSheet.useDefault")
-                }
-                if chatId == nil, loaded, error == nil,
-                   let notice = CodingAccountDefaultFolder.macNotice(listed: listedAccounts.map { ($0.slug, $0.loggedIn) },
-                                                                     active: active, agent: "Claude") {
-                    Text(notice).font(.ripul(.caption)).foregroundStyle(.ripul(.warning))
-                        .fixedSize(horizontal: false, vertical: true)
-                        .uiKitIdentifier("ClaudeAccountSwitcherSheet.notice")
-                }
-                ForEach(listedAccounts) { account in accountRow(account) }
-                if let error, !error.isEmpty {
-                    Text(error).font(.ripul(.caption)).foregroundStyle(.ripul(.warning))
-                    Button("Retry") { Task { await refresh() } }
-                        .disabled(loading || switchingTo != nil)
-                        .uiKitIdentifier("ClaudeAccountSwitcherSheet.retry")
-                }
-                if addingAccount {
-                    HStack(spacing: 8) {
-                        TextField("Account name (e.g. Work)", text: $newName)
-                            #if os(iOS)
-                            .textInputAutocapitalization(.words)
-                            #endif
-                            .uiKitIdentifier("ClaudeAccountSwitcherSheet.nameField")
-                        Button("Create") {
-                            let name = newName.trimmingCharacters(in: .whitespacesAndNewlines)
-                            Task { await createAndSignIn(name: name) }
-                        }
-                            .disabled(loading || newName.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
-                            .uiKitIdentifier("ClaudeAccountSwitcherSheet.createAccount")
-                        Button("Cancel") { addingAccount = false; newName = "" }.disabled(loading)
-                            .uiKitIdentifier("ClaudeAccountSwitcherSheet.cancelCreateAccount")
-                    }
-                    // Automatic List buttons share the row's tap: Create also
-                    // fired Cancel, clearing the name before its Task ran.
-                    .buttonStyle(.borderless)
-                } else {
-                    Button { addingAccount = true } label: { Label("Add account", systemImage: "plus") }
-                        .disabled(loading || switchingTo != nil)
-                        .uiKitIdentifier("ClaudeAccountSwitcherSheet.addAccount")
-                }
-                Button {
-                    openURL(CodingAccountProvider.claude.billingAndAccountURL())
-                } label: {
-                    HStack {
-                        Label(CodingAccountProvider.claude.billingAndAccountTitle, systemImage: "creditcard")
-                        Spacer()
-                        Image(systemName: "arrow.up.right")
-                            .font(.ripul(.caption))
-                            .foregroundStyle(.ripul(.textSecondary))
-                    }
-                }
-                .buttonStyle(.borderless)
-                .uiKitIdentifier("ClaudeAccountSwitcherSheet.billing")
-            }
-        } header: { RipulSectionHeader {
-            HStack {
-                Label(machine.displayName, systemImage: "desktopcomputer")
-                Spacer()
-                if !machine.isOnline { Text("Offline") }
-            }
-        } } footer: { RipulSectionFooter {
-            if machine.isOnline {
-                Text(chatId == nil
-                    ? "Chats on this Mac use the Active account, and switch after their current reply. Chats given their own account keep it."
-                    : "Applies only to this chat, after the current reply finishes. Conversation history is kept.")
-                    .fixedSize(horizontal: false, vertical: true)
-            }
-        } }.ripulThemedListRows()
-        .task(id: refreshToken) {
-            if startsAddingAccount && !openedAddAccount {
-                openedAddAccount = true
-                newName = suggestedAccountName ?? ""
-                addingAccount = true
-                if suggestedAccountName != nil {
-                    await refresh()
-                    if error != nil { return }
-                    await createAndSignIn(name: newName)
-                    // Keep a failed creation visible with its prefilled retry form.
-                    if error != nil { return }
-                }
-            }
-            repeat {
-                await refresh()
-                do { try await Task.sleep(nanoseconds: 60_000_000_000) } catch { break }
-            } while !Task.isCancelled
-        }
-        .onChange(of: scenePhase) { phase in if phase == .active { Task { await refresh() } } }
         .ripulConfirmationDialog(
             "Remove \(deleteCandidate?.displayName ?? "account")?",
             isPresented: Binding(
@@ -272,68 +176,388 @@ struct ClaudeAccountSection: View {
         } message: {
             Text("This deletes the profile and its sign-in on \(machine.displayName). Conversations are shared across accounts and are kept.")
         }
+        .task {
+            if !loaded {
+                await refresh()
+            }
+            if startsAddingAccount && suggestedAccountName != nil && !didAutoBeginSuggested {
+                didAutoBeginSuggested = true
+                if error == nil && cliAvailable && !machine.isTailscaleOffOnClient && machine.isOnline {
+                    await createAndSignIn(name: newName.trimmingCharacters(in: .whitespacesAndNewlines))
+                }
+            }
+            // perf-ok: pauses cleanly while modal is open and stops on disappear
+            while !Task.isCancelled {
+                if case .manage = mode {
+                    await refresh()
+                }
+                do { try await Task.sleep(nanoseconds: 60_000_000_000) } catch { break }
+            }
+        }
+        .onChange(of: scenePhase) { _, phase in
+            if phase == .active, case .manage = mode {
+                Task { await refresh() }
+            }
+        }
+    }
+
+    // MARK: - Manage Accounts View
+
+    private var manageContent: some View {
+        ScrollView {
+            LazyVStack(alignment: .leading, spacing: 16) {
+                CodingAccountMachineHeader(
+                    machineName: machine.displayName,
+                    subtitle: chatId == nil
+                        ? "Manage Claude Code accounts on this Mac."
+                        : "Choose which Claude account this chat uses.",
+                    statusText: machine.isOnline ? "Online" : machine.offlineStatusLabel,
+                    statusColor: machine.isOnline ? .success : (machine.isTailscaleOffOnClient ? .warning : .textSecondary)
+                )
+
+                if let suggestedAccountName {
+                    CodingAccountAddComputerHint(
+                        name: suggestedAccountName,
+                        email: suggestedAccountEmail,
+                        machineName: machine.displayName
+                    )
+                }
+
+                if machine.isTailscaleOffOnClient {
+                    CodingAccountTailscaleBanner(machineName: machine.displayName)
+                } else if !machine.isOnline {
+                    CodingAccountBanner(
+                        kind: .warning,
+                        icon: "moon.zzz",
+                        title: "\(machine.displayName) is offline",
+                        message: "Bring this Mac online to add or switch Claude accounts."
+                    )
+                } else {
+                    if loading && accounts.isEmpty {
+                        CodingAccountCard {
+                            HStack(spacing: 12) {
+                                ProgressView()
+                                Text("Loading accounts…")
+                                    .font(.ripul(.subheadline))
+                                    .foregroundStyle(.ripul(.textSecondary))
+                            }
+                        }
+                        .uiKitIdentifier("ClaudeAccountSwitcherSheet.loading")
+                    }
+
+                    if chatId != nil && !accounts.isEmpty {
+                        CodingAccountCard {
+                            Button {
+                                Task { await selectAccount("__machine_default__") }
+                            } label: {
+                                HStack(spacing: 12) {
+                                    Image(systemName: "desktopcomputer")
+                                        .foregroundStyle(.ripul(.accent))
+                                    VStack(alignment: .leading, spacing: 2) {
+                                        Text("Same as this Mac")
+                                            .font(.ripul(.body, weight: .medium))
+                                            .foregroundStyle(.ripul(.text))
+                                        if followsDefault, let using = accounts.first(where: { $0.slug == active }), !using.isEmptyDefault {
+                                            Text(using.displayName)
+                                                .font(.ripul(.caption))
+                                                .foregroundStyle(.ripul(.textSecondary))
+                                        }
+                                    }
+                                    Spacer()
+                                    if followsDefault {
+                                        Image(systemName: "checkmark.circle.fill")
+                                            .foregroundStyle(.ripul(.accent))
+                                    }
+                                }
+                            }
+                            .buttonStyle(.borderless)
+                            .disabled(loading || switchingTo != nil)
+                            .uiKitIdentifier("ClaudeAccountSwitcherSheet.useDefault")
+                        }
+                    }
+
+                    if chatId == nil, loaded, error == nil,
+                       let notice = CodingAccountDefaultFolder.macNotice(
+                           listed: listedAccounts.map { ($0.slug, $0.loggedIn) },
+                           active: active,
+                           agent: "Claude"
+                       ) {
+                        CodingAccountBanner(kind: .warning, icon: "exclamationmark.triangle.fill", message: notice)
+                            .uiKitIdentifier("ClaudeAccountSwitcherSheet.notice")
+                    }
+
+                    if let error, !error.isEmpty {
+                        CodingAccountCard {
+                            CodingAccountBanner(kind: .warning, icon: "exclamationmark.triangle.fill", message: error)
+                            Button {
+                                Task { await refresh() }
+                            } label: {
+                                Label("Retry", systemImage: "arrow.clockwise")
+                                    .frame(maxWidth: .infinity)
+                            }
+                            .buttonStyle(.bordered)
+                            .disabled(loading || switchingTo != nil)
+                            .uiKitIdentifier("ClaudeAccountSwitcherSheet.retry")
+                        }
+                    }
+
+                    ForEach(listedAccounts) { account in
+                        accountCard(account)
+                    }
+
+                    if loaded && error == nil && !cliAvailable {
+                        CodingAccountBanner(
+                            kind: .warning,
+                            icon: "terminal",
+                            title: "Claude CLI not installed",
+                            message: "Install the `claude` CLI on \(machine.displayName) first to sign in."
+                        )
+                    } else {
+                        Button {
+                            if newName.isEmpty && listedAccounts.isEmpty {
+                                newName = "Personal"
+                            }
+                            error = nil
+                            mode = .addName
+                        } label: {
+                            Label("Add Claude Account", systemImage: "plus")
+                                .frame(maxWidth: .infinity)
+                        }
+                        .ripulProminentButtonStyle()
+                        .controlSize(.large)
+                        .disabled(loading || switchingTo != nil)
+                        .uiKitIdentifier("ClaudeAccountSwitcherSheet.addAccount")
+                    }
+
+                    Text(chatId == nil
+                        ? "Chats on this Mac use the Active account, and switch after their current reply. Chats given their own account keep it."
+                        : "Applies only to this chat after the current reply finishes. Conversation history is kept.")
+                        .font(.ripul(.footnote))
+                        .foregroundStyle(.ripul(.textSecondary))
+                        .padding(.horizontal, 4)
+                }
+
+                // Separate quiet billing card — never mixed inside the sign-in form
+                CodingAccountCard {
+                    Button {
+                        openURL(CodingAccountProvider.claude.billingAndAccountURL())
+                    } label: {
+                        HStack(spacing: 10) {
+                            Image(systemName: "creditcard")
+                                .foregroundStyle(.ripul(.textSecondary))
+                            Text(CodingAccountProvider.claude.billingAndAccountTitle)
+                                .font(.ripul(.body))
+                                .foregroundStyle(.ripul(.text))
+                            Spacer()
+                            Image(systemName: "arrow.up.right")
+                                .font(.ripul(.caption))
+                                .foregroundStyle(.ripul(.textSecondary))
+                        }
+                    }
+                    .buttonStyle(.borderless)
+                    .uiKitIdentifier("ClaudeAccountSwitcherSheet.billing")
+                }
+            }
+            .padding(20)
+        }
+        .background(Color.ripul(.surfaceSunken))
+        .ripulHideScrollEdgeEffects()
+    }
+
+    private var duplicateEmails: Set<String> {
+        let emails = listedAccounts.compactMap { CodingAccountEmail.normalized($0.email) }
+        let counts = Dictionary(grouping: emails, by: { $0 }).mapValues(\.count)
+        return Set(counts.filter { $0.value > 1 }.keys)
     }
 
     @ViewBuilder
-    private func accountRow(_ account: ClaudeAccountProfile) -> some View {
+    private func accountCard(_ account: ClaudeAccountProfile) -> some View {
         let isActive = account.slug == active && (chatId == nil || !followsDefault)
-        // A usage error is almost always an expired sign-in, so it is offered in place of Switch.
         let action: CodingAccountRowAction =
             switchingTo == account.slug ? .busy
-            : account.signInEnded || (account.loggedIn && account.usage?.error != nil) ? .signIn("Sign in again", { onSignIn(account) })
-            : !account.loggedIn ? .signIn("Sign in", { onSignIn(account) })
+            : account.signInEnded ? .signIn("Sign in again", { startSignIn(for: account) })
+            : !account.loggedIn ? .signIn("Sign in", { startSignIn(for: account) })
             : isActive ? .active
             : .switchTo({ Task { await selectAccount(account.slug) } })
         let ends = ClaudeSignInEnd.text(endsAt: account.signInEndsAt, ended: account.signInEnded)
-        let detail = [CodingAccountDefaultFolder.detail(title: account.displayName, email: account.email,
-                                                        loggedIn: account.loggedIn, saysSignInEnd: ends != nil),
-                      ends?.text].compactMap { $0 }.joined(separator: " · ")
-        CodingAccountRow(name: account.displayName, detail: detail, isActive: isActive,
-            usage: account.usage, plan: account.plan, showsUsage: account.loggedIn,
-            action: action, disabled: loading || switchingTo != nil,
-            identifier: "ClaudeAccountSwitcherSheet.accountRow.\(account.slug)")
-        .uiKitIdentifier("ClaudeAccountSwitcherSheet.accountRow.\(account.slug)")
-        .contextMenu { MenuIcons {
-            if account.loggedIn {
-                Button("Sign in again", systemImage: "arrow.clockwise") { onSignIn(account) }
-            }
-            Button(CodingAccountProvider.claude.billingAndAccountTitle, systemImage: "arrow.up.right.square") {
-                openURL(CodingAccountProvider.claude.billingAndAccountURL(email: account.email))
-            }
-            if !account.isDefault {
-                Button("Remove", systemImage: "trash", role: .destructive) { deleteCandidate = account }
-                    .disabled(loading || switchingTo != nil)
-            }
-        }}
-        // The default profile is the Mac's own login — removing it would sign the Mac
-        // out of Claude entirely, so only extra profiles offer removal.
-        .swipeActions(edge: .trailing, allowsFullSwipe: false) {
-            if !account.isDefault {
-                Button(role: .destructive) {
-                    deleteCandidate = account
-                } label: {
-                    Label("Remove", systemImage: "trash")
+        let isDuplicateEmail = CodingAccountEmail.normalized(account.email).map { duplicateEmails.contains($0) } ?? false
+        let detail = [
+            CodingAccountDefaultFolder.detail(
+                title: account.displayName,
+                email: account.email,
+                loggedIn: account.loggedIn,
+                saysSignInEnd: ends != nil
+            ),
+            CodingAccountDefaultFolder.duplicateProfileTag(slug: account.slug, isDuplicate: isDuplicateEmail),
+            ends?.text,
+        ].compactMap { $0 }.joined(separator: " · ")
+
+        CodingAccountCard {
+            CodingAccountRow(
+                name: account.displayName,
+                detail: detail,
+                isActive: isActive,
+                usage: account.usage,
+                plan: account.plan,
+                showsUsage: account.loggedIn,
+                action: action,
+                disabled: loading || switchingTo != nil,
+                identifier: "ClaudeAccountSwitcherSheet.accountRow.\(account.slug)"
+            )
+            .uiKitIdentifier("ClaudeAccountSwitcherSheet.accountRow.\(account.slug)")
+            .contextMenu {
+                MenuIcons {
+                    if account.loggedIn {
+                        Button("Sign in again", systemImage: "arrow.clockwise") { startSignIn(for: account) }
+                    }
+                    Button(CodingAccountProvider.claude.billingAndAccountTitle, systemImage: "arrow.up.right.square") {
+                        openURL(CodingAccountProvider.claude.billingAndAccountURL(email: account.email))
+                    }
+                    if !account.isDefault {
+                        Button("Remove", systemImage: "trash", role: .destructive) { deleteCandidate = account }
+                            .disabled(loading || switchingTo != nil)
+                    }
                 }
-                .uiKitIdentifier("ClaudeAccountSwitcherSheet.accountRow.\(account.slug).delete")
+            }
+
+            if !account.isDefault {
+                Divider()
+                HStack(spacing: 16) {
+                    if account.loggedIn {
+                        Button {
+                            startSignIn(for: account)
+                        } label: {
+                            Label("Re-authenticate", systemImage: "arrow.clockwise")
+                                .font(.ripul(.caption))
+                        }
+                        .buttonStyle(.borderless)
+                        .disabled(loading || switchingTo != nil)
+                    }
+                    Spacer()
+                    Button(role: .destructive) {
+                        deleteCandidate = account
+                    } label: {
+                        Label("Remove", systemImage: "trash")
+                            .font(.ripul(.caption))
+                    }
+                    .buttonStyle(.borderless)
+                    .disabled(loading || switchingTo != nil)
+                    .uiKitIdentifier("ClaudeAccountSwitcherSheet.accountRow.\(account.slug).delete")
+                }
             }
         }
+    }
+
+    // MARK: - Step 1: Add Name View (no billing link, no broken List dividers)
+
+    private var addNameContent: some View {
+        let trimmed = newName.trimmingCharacters(in: .whitespacesAndNewlines)
+        return ScrollView {
+            VStack(alignment: .leading, spacing: 16) {
+                CodingAccountStepBar(
+                    steps: ["Account", "Sign In", "Connected"],
+                    currentStep: 1
+                )
+
+                CodingAccountMachineHeader(
+                    machineName: machine.displayName,
+                    subtitle: "Connect a Claude subscription or profile.",
+                    statusText: machine.isOnline ? nil : machine.offlineStatusLabel,
+                    statusColor: machine.isTailscaleOffOnClient ? .warning : .textSecondary
+                )
+
+                if let suggestedAccountName {
+                    CodingAccountAddComputerHint(
+                        name: suggestedAccountName,
+                        email: suggestedAccountEmail,
+                        machineName: machine.displayName
+                    )
+                }
+
+                if machine.isTailscaleOffOnClient {
+                    CodingAccountTailscaleBanner(machineName: machine.displayName)
+                } else if !machine.isOnline {
+                    CodingAccountBanner(
+                        kind: .warning,
+                        icon: "moon.zzz",
+                        title: "\(machine.displayName) is offline",
+                        message: "Bring this Mac online before starting Claude sign-in."
+                    )
+                } else if loaded && error == nil && !cliAvailable {
+                    CodingAccountBanner(
+                        kind: .warning,
+                        icon: "terminal",
+                        title: "Claude CLI not installed",
+                        message: "Claude CLI isn't installed on \(machine.displayName) yet. Install it on that Mac first to sign in."
+                    )
+                } else {
+                    CodingAccountCard {
+                        Text("1. Name this account")
+                            .font(.ripul(.headline))
+                            .foregroundStyle(.ripul(.text))
+                        Text("Give this profile a short label so you can recognize it when switching accounts.")
+                            .font(.ripul(.subheadline))
+                            .foregroundStyle(.ripul(.textSecondary))
+
+                        CodingAccountTextField(
+                            title: "Account label",
+                            placeholder: "e.g. Personal or Work",
+                            text: $newName,
+                            identifier: "ClaudeAccountSwitcherSheet.nameField",
+                            monospace: false,
+                            submitLabel: .continue,
+                            onSubmit: {
+                                if !trimmed.isEmpty && !loading {
+                                    Task { await createAndSignIn(name: trimmed) }
+                                }
+                            }
+                        )
+
+                        if let error, !error.isEmpty {
+                            CodingAccountBanner(kind: .warning, icon: "exclamationmark.triangle.fill", message: error)
+                        }
+
+                        Button {
+                            Task { await createAndSignIn(name: trimmed) }
+                        } label: {
+                            Label(loading ? "Preparing…" : "Continue to Sign In", systemImage: "arrow.right.circle.fill")
+                                .frame(maxWidth: .infinity)
+                        }
+                        .ripulProminentButtonStyle()
+                        .controlSize(.large)
+                        .disabled(loading || trimmed.isEmpty)
+                        .uiKitIdentifier("ClaudeAccountSwitcherSheet.createAccount")
+                    }
+                }
+            }
+            .padding(20)
+        }
+        .background(Color.ripul(.surfaceSunken))
+        .ripulHideScrollEdgeEffects()
+    }
+
+    // MARK: - Actions
+
+    private func startSignIn(for account: ClaudeAccountProfile) {
+        let autoStart = suggestedAccountName != nil || account.loggedIn || account.signInEnded || !account.loggedIn
+        mode = .signIn(account, startImmediately: autoStart)
     }
 
     private func selectAccount(_ slug: String) async {
         switchingTo = slug
         error = nil
-        let result = await bridge.switchClaudeAccount(machineId: machine.machineId, slug: slug, chatId: chatId)
+        let result = await bridge.switchClaudeAccount(machineId: machine.machineId, slug: slug, chatId: chatId, direct: isDirect)
         switchingTo = nil
         if result.ok {
             active = result.active ?? slug
             followsDefault = slug == "__machine_default__"
             let switchedAccount = accounts.first { $0.slug == active }
             onSwitched?(switchedAccount)
-            if chatId == nil, let onRateLimitFollowUp {
-                let check = await bridge.fetchRateLimitedClaudeChats(machineId: machine.machineId, sinceHours: 24)
+            if chatId == nil {
+                let check = await bridge.fetchRateLimitedClaudeChats(machineId: machine.machineId, sinceHours: 24, direct: isDirect)
                 if check.ok, !check.chats.isEmpty {
                     let name = switchedAccount?.displayName ?? active
-                    onRateLimitFollowUp(ClaudeRateLimitFollowUpRequest(machine: machine, accountName: name, chats: check.chats))
+                    rateLimitFollowUp = ClaudeRateLimitFollowUpRequest(machine: machine, accountName: name, chats: check.chats)
                 }
             }
         } else {
@@ -343,33 +567,30 @@ struct ClaudeAccountSection: View {
 
     private func createAndSignIn(name: String) async {
         guard !name.isEmpty, !loading, switchingTo == nil else { return }
-        // A retry of Add Computer continues its earlier setup instead of
-        // creating another same-named profile on the destination Mac: one that
-        // never finished signing in, or one that signed in to another account
-        // than this one (the browser's, not the one chosen).
         if suggestedAccountName != nil,
            let existing = accounts.first(where: { profile in
                guard !profile.isDefault, profile.name == name else { return false }
                if profile.email == nil { return !profile.loggedIn }
                return CodingAccountEmail.isDifferentAccount(expected: suggestedAccountEmail, signedIn: profile.email)
            }) {
-            addingAccount = false
+            addedSlug = existing.slug
             onAccountAdded?(existing)
-            onSignIn(existing)
+            mode = .signIn(existing, startImmediately: true)
             return
         }
         loading = true
-        let result = await bridge.createClaudeAccount(machineId: machine.machineId, name: name)
+        error = nil
+        let result = await bridge.createClaudeAccount(machineId: machine.machineId, name: name, direct: isDirect)
         loading = false
         if result.ok, let slug = result.slug {
-            addingAccount = false
             newName = ""
             let profile = ClaudeAccountProfile(
                 slug: slug, name: result.name ?? name, email: nil, loggedIn: false, isDefault: false
             )
             accounts.append(profile)
+            addedSlug = profile.slug
             onAccountAdded?(profile)
-            onSignIn(profile)
+            mode = .signIn(profile, startImmediately: true)
         } else {
             error = result.error ?? "Could not create the account"
         }
@@ -378,7 +599,7 @@ struct ClaudeAccountSection: View {
     private func deleteAccount(_ account: ClaudeAccountProfile) async {
         deleteCandidate = nil
         loading = true
-        let result = await bridge.deleteClaudeAccount(machineId: machine.machineId, slug: account.slug)
+        let result = await bridge.deleteClaudeAccount(machineId: machine.machineId, slug: account.slug, direct: isDirect)
         loading = false
         if result.ok {
             await refresh()
@@ -388,14 +609,18 @@ struct ClaudeAccountSection: View {
     }
 
     private func refresh() async {
-        // Foreground, the periodic task and Retry can arrive together. Keep
-        // one request in flight and remove the previous failure while it runs.
         guard machine.isOnline, !loading, switchingTo == nil else { return }
         loading = true
         error = nil
         defer { loading = false }
-        let result = await bridge.fetchClaudeAccounts(machineId: machine.machineId, chatId: chatId)
-        if result.error == nil { accounts = result.accounts; active = result.active; followsDefault = result.followsDefault; loaded = true }
+        let result = await bridge.fetchClaudeAccounts(machineId: machine.machineId, chatId: chatId, direct: isDirect)
+        cliAvailable = result.cliAvailable
+        if result.error == nil {
+            accounts = result.accounts
+            active = result.active
+            followsDefault = result.followsDefault
+            loaded = true
+        }
         error = result.error
     }
 

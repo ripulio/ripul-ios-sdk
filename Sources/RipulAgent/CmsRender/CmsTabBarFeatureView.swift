@@ -9,7 +9,7 @@ import Combine
 // The slot is a real tab in the system `TabView` (CmsAppView), with the
 // button's label and icon, so VoiceOver, the iPad and Catalyst sidebar, More,
 // Full Keyboard Access and the large-text label all treat it as the system
-// does. Selecting it runs the action and leaves the selected tab as it was.
+// does. A resolved destination selects the slot. Other slots run an action.
 //
 // The outsized disc is drawn over that tab's own button: found once in the
 // window's `UITabBar` by its place among the bar's buttons (public UIKit, no
@@ -19,11 +19,9 @@ import Combine
 // size, trait and selection changes. Idle, nothing runs.
 
 /// Stands in front of the tab bar controller's own delegate (SwiftUI's), passing
-/// everything on, but never lets the reserved tab be selected: it runs the
-/// disc's action instead. Selecting it, even for the moment before SwiftUI's
-/// binding put the old tab back, took the selected tab's screens out of the
-/// window and back; a page pushed then (On shift after WAC in) never got its
-/// safe area and drew under the status and navigation bars.
+/// selection through for real destinations. An action-only slot must never
+/// select its empty view, even briefly. The bounce back used to lose the
+/// pushed page's safe area under the status and navigation bars.
 final class CmsFeatureTabGuard: NSObject, UITabBarControllerDelegate {
     weak var original: UITabBarControllerDelegate?
     weak var tracker: CmsTabBarFeatureSlotTracker?
@@ -41,13 +39,13 @@ final class CmsFeatureTabGuard: NSObject, UITabBarControllerDelegate {
         original?.responds(to: selector) == true ? original : nil
     }
 
-    private func isReserved(_ index: Int?) -> Bool {
+    private func interceptsAction(_ index: Int?) -> Bool {
         guard let index, let tracker, tracker.buttonCount > 0 else { return false }
-        return index == tracker.slotIndex
+        return !tracker.allowsSelection && index == tracker.slotIndex
     }
 
     func tabBarController(_ controller: UITabBarController, shouldSelect viewController: UIViewController) -> Bool {
-        if isReserved(controller.viewControllers?.firstIndex(of: viewController)) {
+        if interceptsAction(controller.viewControllers?.firstIndex(of: viewController)) {
             MainActor.assumeIsolated { tracker?.onSelect?() }
             return false
         }
@@ -56,7 +54,7 @@ final class CmsFeatureTabGuard: NSObject, UITabBarControllerDelegate {
 
     @available(iOS 18.0, *)
     func tabBarController(_ controller: UITabBarController, shouldSelectTab tab: UITab) -> Bool {
-        if isReserved(controller.tabs.firstIndex(of: tab)) {
+        if interceptsAction(controller.tabs.firstIndex(of: tab)) {
             MainActor.assumeIsolated { tracker?.onSelect?() }
             return false
         }
@@ -131,22 +129,64 @@ final class CmsTabBarFeatureSlotTracker: ObservableObject {
     var slotLabel = ""
     /// The disc's action, run when the reserved tab is pressed (the guard below).
     var onSelect: (() -> Void)?
-    /// Keeps the tab bar controller from ever selecting the reserved tab.
+    /// Both UIKit delegate paths must use the same decision as the overlay.
+    var allowsSelection = false {
+        didSet {
+            guard oldValue != allowsSelection else { return }
+            if allowsSelection { uninstallGuard() }
+            else { anchor = nil } // Rediscover the controller for an action-only slot.
+        }
+    }
+    private weak var guardedController: UITabBarController?
     private var tabGuard: CmsFeatureTabGuard?
+    private var tracking = false
     /// The buttons run down a strip (the iPhone Duo's outer screen), not across a bar.
     private var stripIsVertical = false
 
-    /// Puts the guard in front of the controller's delegate, again if SwiftUI replaced it.
-    private func guardSelection(of controller: UITabBarController) {
-        if let tabGuard, controller.delegate === tabGuard { return }
-        let made = CmsFeatureTabGuard(original: controller.delegate, tracker: self)
+    /// Only an action-only slot needs a veto. Real tabs use the system delegate directly.
+    func guardSelection(of controller: UITabBarController) {
+        guard !allowsSelection else { return }
+        if guardedController === controller, let tabGuard, controller.delegate === tabGuard { return }
+        uninstallGuard()
+        // Two overlays can overlap during a transition. Never chain two weak proxies.
+        var original = controller.delegate
+        if let previous = original as? CmsFeatureTabGuard { original = previous.original }
+        let made = CmsFeatureTabGuard(original: original, tracker: self)
+        guardedController = controller
         tabGuard = made
         controller.delegate = made
-        CmsFeatureLog.logger.notice("tab bar feature guards its tab from selection")
+        CmsFeatureLog.logger.notice("tab bar feature installed its selection guard")
+    }
+
+    private func uninstallGuard() {
+        // UIKit holds its delegate weakly. Give it back before releasing our proxy,
+        // unless a new owner has already taken over.
+        if let controller = guardedController, let tabGuard, controller.delegate === tabGuard {
+            controller.delegate = tabGuard.original
+        }
+        guardedController = nil
+        tabGuard = nil
+    }
+
+    func setBarHidden(_ hidden: Bool) {
+        tracking = !hidden
+        if hidden {
+            link?.invalidate()
+            link = nil
+            observers = []
+            signalView?.removeFromSuperview()
+            anchor = nil
+            button = nil
+            left = nil
+            right = nil
+        } else {
+            wake(for: 2)
+        }
     }
 
     /// Something may have moved: follow the anchor for a moment.
     func wake(for seconds: CFTimeInterval = 0.8, _ reason: String = "") {
+        guard tracking else { return }
         if !reason.isEmpty { lastReason = reason }
         follow(for: seconds)
         read()
@@ -163,13 +203,13 @@ final class CmsTabBarFeatureSlotTracker: ObservableObject {
     }
 
     func stop() {
-        link?.invalidate()
-        link = nil
-        observers = []
-        signalView?.removeFromSuperview()
+        setBarHidden(true)
+        uninstallGuard()
+        onSelect = nil
     }
 
     fileprivate func tick() {
+        guard tracking else { return }
         Self.ticks += 1
         let moved = read()
         let now = CACurrentMediaTime()
@@ -181,6 +221,14 @@ final class CmsTabBarFeatureSlotTracker: ObservableObject {
     }
 
     // MARK: Reading
+
+    /// What holds this app and its bar: the window, or on a page of phones the one phone this is.
+    private func screen(of host: UIView, in window: UIWindow) -> UIView {
+        guard host.traitCollection.isInRipulPhonePreview else { return window }
+        var screen = host
+        while let next = screen.superview, next.traitCollection.isInRipulPhonePreview { screen = next }
+        return screen
+    }
 
     /// A view's frame in the window, from its presentation layer (so it follows animations).
     private func presentedFrame(_ view: UIView, in window: UIWindow) -> CGRect {
@@ -221,9 +269,10 @@ final class CmsTabBarFeatureSlotTracker: ObservableObject {
             // UIKit rebuilds the bar's buttons now and then (the old ones go):
             // look again from the start.
             if anchor != nil { searches = 0; searchDelay = 0.25; lastReason = "anchor lost" }
-            find(in: window)
+            find(for: host, in: window)
         }
         if anchor != .button { scheduleSearch() } else { searchDelay = 0.25; searches = 0 }
+        let screen = screen(of: host, in: window)
         let frame: CGRect
         let alpha: CGFloat
         switch anchor {
@@ -246,12 +295,12 @@ final class CmsTabBarFeatureSlotTracker: ObservableObject {
             // inset 25 pt from each side, with its buttons' middle 18 pt above
             // the bottom safe area (measured on the iPhone 18 Pro Max, iOS 27.0),
             // shared equally among the tabs. A centre slot is the screen's middle.
-            let bottom = window.safeAreaInsets.bottom
+            let bottom = screen.safeAreaInsets.bottom
             let inset: CGFloat = 25
-            let span = CGRect(x: inset, y: window.bounds.height - max(bottom, 8) - 18 - 27,
-                              width: window.bounds.width - 2 * inset, height: 54)
+            let span = CGRect(x: inset, y: screen.bounds.height - max(bottom, 8) - 18 - 27,
+                              width: screen.bounds.width - 2 * inset, height: 54)
             let share = span.width / CGFloat(max(1, buttonCount))
-            frame = CGRect(x: span.minX + share * CGFloat(slotIndex), y: span.minY, width: share, height: span.height)
+            frame = screen.convert(CGRect(x: span.minX + share * CGFloat(slotIndex), y: span.minY, width: share, height: span.height), to: window)
             alpha = 1
         case nil:
             return publish(nil)
@@ -260,7 +309,8 @@ final class CmsTabBarFeatureSlotTracker: ObservableObject {
         let local = window.convert(frame, to: host)
         let vertical = stripIsVertical
         // A horizontal bar along the bottom, or the Duo's strip down the side.
-        let onBottomBar = vertical ? frame.minX > window.bounds.width * 0.6 : frame.midY > window.bounds.height * 0.72
+        let place = window.convert(frame, to: screen)
+        let onBottomBar = vertical ? place.minX > screen.bounds.width * 0.6 : place.midY > screen.bounds.height * 0.72
         return publish(steady(Slot(center: CGPoint(x: local.midX, y: local.midY), size: local.size, alpha: alpha,
                                    onBottomBar: onBottomBar, vertical: vertical)))
     }
@@ -290,8 +340,8 @@ final class CmsTabBarFeatureSlotTracker: ObservableObject {
         DispatchQueue.main.asyncAfter(deadline: .now() + delay) { [weak self] in
             guard let self else { return }
             self.searchScheduled = false
-            guard self.anchor != .button, let window = self.host?.window else { return }
-            self.find(in: window)
+            guard self.tracking, self.anchor != .button, let host = self.host, let window = host.window else { return }
+            self.find(for: host, in: window)
             self.wake(for: 0.3)
         }
     }
@@ -336,13 +386,13 @@ final class CmsTabBarFeatureSlotTracker: ObservableObject {
     ///    accessibility label confirms it when there is one.
     /// 3. With one fewer (the reserved tab drawn at no width), its neighbours.
     /// 4. Else the bar's own geometry.
-    private func find(in window: UIWindow) {
+    private func find(for host: UIView, in window: UIWindow) {
         var bars: [UITabBar] = []
         func findBars(_ v: UIView) {
             if let bar = v as? UITabBar, !bar.isHidden, bar.bounds.width > 1 { bars.append(bar) }
             v.subviews.forEach(findBars)
         }
-        findBars(window)
+        findBars(screen(of: host, in: window))
         guard let bar = bars.first else { return }
         var responder: UIResponder? = bar
         while let r = responder, !(r is UITabBarController) { responder = r.next }
@@ -370,25 +420,12 @@ final class CmsTabBarFeatureSlotTracker: ObservableObject {
             if let i = rows.firstIndex(where: { abs($0.cross - cross) < 6 }) { rows[i].members.append(f) }
             else { rows.append((cross, [f])) }
         }
-        var row = rows.max { $0.members.count < $1.members.count }?.members ?? []
-        // The bar's buttons share a size; drop the odd ones out (iOS 27.0 keeps
-        // a 48 pt compact copy of the first tab on the same row, for the
-        // minimized bar, beside the 85 pt buttons).
-        let sizes = row.map { vertical ? $0.frame.height : $0.frame.width }.sorted()
-        if !sizes.isEmpty {
-            let median = sizes[sizes.count / 2]
-            row = row.filter { abs((vertical ? $0.frame.height : $0.frame.width) - median) <= median * 0.15 }
+        let row = rows.max { $0.members.count < $1.members.count }?.members ?? []
+        let positions: [CmsFeatureTabRow.Button] = row.map {
+            (vertical ? $0.frame.midY : $0.frame.midX,
+             vertical ? $0.frame.height : $0.frame.width, $0.view.alpha)
         }
-        var groups: [(key: CGFloat, view: UIView)] = []
-        for f in row {
-            let key = vertical ? f.frame.midY : f.frame.midX
-            if let i = groups.firstIndex(where: { abs($0.key - key) < 8 }) {
-                if f.view.alpha > groups[i].view.alpha { groups[i].view = f.view }
-            } else {
-                groups.append((key, f.view))
-            }
-        }
-        groups.sort { $0.key < $1.key }
+        let groups = CmsFeatureTabRow.indices(positions, tabCount: buttonCount).map { row[$0] }
         // A search never trades a working anchor for a worse one: a bar caught
         // mid-layout (one button drawn) must not move a placed disc.
         let current = anchorLost ? nil : anchor
@@ -533,6 +570,7 @@ private struct CmsFeatureHostProbe: UIViewRepresentable {
 /// action's confirmation, input sheet, record form and failure alert.
 struct CmsTabBarFeatureOverlay: View {
     let feature: CmsTabBarFeature
+    let barHidden: Bool
     let hasAccessory: Bool
     /// Bumped by CmsAppView when the reserved tab is selected (VoiceOver, the
     /// sidebar, More, the keyboard): runs the action.
@@ -547,6 +585,8 @@ struct CmsTabBarFeatureOverlay: View {
     /// The reserved tab's place among the bar's buttons, and their number.
     let slotIndex: Int
     let buttonCount: Int
+    /// Present only when the slot has a destination this visitor may open.
+    let selectRoot: (() -> Void)?
     @Environment(\.horizontalSizeClass) private var sizeClass
     @Environment(\.dynamicTypeSize) private var typeSize
     @Environment(\.openURL) private var openURL
@@ -571,8 +611,8 @@ struct CmsTabBarFeatureOverlay: View {
     }
 
     private var resolved: CmsTabBarFeature.Resolved {
-        // Still loading: keep the state drawn (a retry, a reload), or, the first time, stay neutral
-        // (dimmed) rather than draw the own look as if it were known ("WAC in" while the shift is read).
+        // Keep a previously verified variant while refreshing. Until the first
+        // answer, data-dependent actions remain unavailable.
         let unsure = failed ?? (!loaded ? "loading" : nil)
         return feature.resolve(row: row, rowCount: { q in
             if case .ok(let result) = runtime.state(for: q) { return result.rows.count }
@@ -607,12 +647,13 @@ struct CmsTabBarFeatureOverlay: View {
                 CmsFeatureHostProbe(tracker: tracker)
                     .allowsHitTesting(false)
                     .accessibilityHidden(true)
-                if let slot = tracker.slot, slot.onBottomBar, slot.alpha > 0.02 {
+                if !barHidden, let slot = tracker.slot, slot.onBottomBar, slot.alpha > 0.02 {
                     let size = slot.vertical ? min(r.size, max(slot.size.width, 44)) : r.size
                     let lift = slot.vertical ? 0 : CmsTabBarFeature.lift(r.lift, hasAccessory: hasAccessory)
                     disc(r, size: size)
-                        // Not known (its check failed): dimmed, never drawn as "not in".
-                        .opacity(Double(slot.alpha) * (r.status == .unknown ? 0.45 : 1))
+                        // Navigation is available immediately for an independent root.
+                        // Leave failed checks and unresolved action buttons dimmed.
+                        .opacity(Double(slot.alpha) * (dimmed(r) ? 0.45 : 1))
                         .position(x: slot.center.x, y: slot.center.y - lift)
                 }
             }
@@ -623,13 +664,16 @@ struct CmsTabBarFeatureOverlay: View {
         // The images of every variant, fetched up front so a change of state swaps at once.
         .background(preloads)
         .onAppear {
+            configure(r)
             for q in feature.queries { runtime.ensureLoaded(q) }
-            tracker.wake(for: 2)
+            tracker.setBarHidden(barHidden)
         }
         .onDisappear { tracker.stop() }
+        .onChange(of: barHidden) { _, hidden in tracker.setBarHidden(hidden) }
+        .onChange(of: selectRoot != nil) { _, _ in tracker.wake() }
         .onReceive(tracker.$slot.map { $0 != nil }.removeDuplicates()) { placed in
             guard placed else { return }
-            let ready = r.image.map { CmsFeatureImageStore.shared.image($0) != nil } ?? true
+            let ready = r.image.map { CmsImageCache.shared.cached($0) != nil } ?? true
             CmsFeatureLog.logger.notice("tab bar feature disc shown, placed by \(tracker.anchor?.rawValue ?? "nothing", privacy: .public), image \(r.image == nil ? "none" : (ready ? "ready" : "loading"), privacy: .public)")
         }
         .onChange(of: selection) { _ in tracker.wake() }
@@ -647,22 +691,29 @@ struct CmsTabBarFeatureOverlay: View {
             CmsFeatureLog.logger.notice("tab bar feature checks again: the app became active")
             refetch()
         }
-        .onChange(of: selectSignal) { _ in run(r) }
-        .onChange(of: holdSignal) { _ in runHold(r) }
+        .onChange(of: selectSignal) { _ in if !barHidden { run(r) } }
+        .onChange(of: holdSignal) { _ in if !barHidden { runHold(r) } }
         .modifier(CmsTabBarFeatureRunnerPresenter(runner: runner, runtime: runtime, label: r.label))
+    }
+
+    private func dimmed(_ r: CmsTabBarFeature.Resolved) -> Bool {
+        r.status == .unknown && (selectRoot == nil || failed != nil || runtime.client.launchSession == nil)
     }
 
     private func configure(_ r: CmsTabBarFeature.Resolved) {
         tracker.slotIndex = slotIndex
         tracker.buttonCount = buttonCount
         tracker.slotLabel = r.label
-        tracker.onSelect = { run(r) }
+        tracker.allowsSelection = selectRoot != nil
+        tracker.onSelect = selectRoot == nil && !barHidden ? { run(r) } : nil
     }
 
     private var preloads: some View {
         let images = ([feature.look.image] + feature.variants.map(\.look.image)).compactMap { $0 }
         return ZStack {
-            ForEach(images, id: \.self) { CmsFeatureImage(address: $0).frame(width: 1, height: 1).opacity(0) }
+            ForEach(Array(Set(images)).sorted(), id: \.self) { address in
+                CmsRemoteImage(url: URL(string: address)) { _ in Color.clear }.frame(width: 1, height: 1)
+            }
         }
         .accessibilityHidden(true)
         .allowsHitTesting(false)
@@ -672,17 +723,18 @@ struct CmsTabBarFeatureOverlay: View {
     private func disc(_ r: CmsTabBarFeature.Resolved, size: CGFloat) -> some View {
         let face = CmsTabBarFeatureDisc(resolved: r, size: size, busy: runner.busy, theme: runtime.theme)
         Group {
-            if case .menu(let json)? = r.act, let menu = CmsButtonMenu(json) {
+            if selectRoot == nil, case .menu(let json)? = r.act, let menu = CmsButtonMenu(json, conditionHolds: { runtime.conditionHolds($0) }) {
                 // The system's menu, from the disc (native-first).
                 RipulMenu {
                     ForEach(menu.items) { item in
                         Button { runMenuItem(item) } label: {
-                            if let symbol = CmsButtonMenu.symbolName(item.symbol) {
+                            if let symbol = CmsButtonMenu.symbolName(item.badgeSymbol ?? item.symbol) {
                                 Label(item.subtitle.map { "\(item.label)\n\($0)" } ?? item.label, systemImage: symbol)
                             } else {
                                 Text(item.label)
                             }
                         }
+                        .accessibilityLabel(item.accessibilityName)
                     }
                 } label: { face }
                 .menuOrder(.fixed)
@@ -704,7 +756,12 @@ struct CmsTabBarFeatureOverlay: View {
     }
 
     private func run(_ r: CmsTabBarFeature.Resolved) {
-        // The state isn't known (its check failed): a tap checks again.
+        // The destination is independent of the query driving the disc.
+        if let selectRoot {
+            selectRoot()
+            if r.status == .unknown { refetch() }
+            return
+        }
         if r.status == .unknown { refetch(); return }
         switch r.act {
         case .card(let action)?: runner.perform(action, row: row, runtime: runtime, openURL: { openURL($0) })
@@ -720,8 +777,17 @@ struct CmsTabBarFeatureOverlay: View {
     }
 
     private func runMenuItem(_ item: CmsButtonMenu.Item) {
+        guard runtime.conditionHolds(item.accessRule) else {
+            runner.note = "Options changed. Please choose again."
+            return
+        }
         if item.placeholder {
             runner.note = item.comingSoon
+            return
+        }
+        if let action = item.action, action.string("actionType") == "hostAction",
+           let name = action.string("hostAction"), !name.isEmpty {
+            runtime.invokeHostAction(name, params: action.object("hostParams") ?? [:])
             return
         }
         if let action = CmsTabBarFeatureRunner.cardAction(menuRow: item.action ?? [:]) {
@@ -738,23 +804,21 @@ struct CmsTabBarFeatureDisc: View {
     let busy: Bool
     let theme: CmsPortalTheme
     @ScaledMetric(relativeTo: .caption2) private var labelSize: CGFloat = 10
-    @ObservedObject private var store = CmsFeatureImageStore.shared
 
     var body: some View {
         VStack(spacing: 2) {
             ZStack {
-                if let address = resolved.image, store.image(address) != nil {
-                    CmsFeatureImage(address: address)
-                } else {
-                    fill.clipShape(Circle())
-                        .overlay(Circle().strokeBorder(theme.color(role: .paper), lineWidth: 2))
-                        .shadow(color: .black.opacity(0.18), radius: 6, y: 3)  // theme-exempt: a drop shadow
-                    // While a picture loads, its disc shows the fill alone.
-                    if resolved.image == nil {
-                        Image(systemName: CmsButtonMenu.symbolName(resolved.icon) ?? "plus")
-                            .font(.system(size: size * 0.42, weight: .semibold))
-                            .foregroundStyle(ink)
+                if let address = resolved.image {
+                    CmsRemoteImage(url: URL(string: address)) { phase in
+                        if let image = phase.image {
+                            image.resizable().interpolation(.high).scaledToFit()
+                        } else { discFill }
                     }
+                } else {
+                    discFill
+                    Image(systemName: CmsButtonMenu.symbolName(resolved.icon) ?? "plus")
+                        .font(.system(size: size * 0.42, weight: .semibold))
+                        .foregroundStyle(ink)
                 }
                 if busy {
                     ProgressView().tint(resolved.image == nil ? ink : theme.color(role: .primary))
@@ -771,6 +835,12 @@ struct CmsTabBarFeatureDisc: View {
         }
     }
 
+    private var discFill: some View {
+        fill.clipShape(Circle())
+            .overlay(Circle().strokeBorder(theme.color(role: .paper), lineWidth: 2))
+            .shadow(color: .black.opacity(0.18), radius: 6, y: 3)  // theme-exempt: a drop shadow
+    }
+
     @ViewBuilder private var fill: some View {
         if let role = resolved.fill { theme.color(role: role) } else { theme.gradient }
     }
@@ -778,73 +848,6 @@ struct CmsTabBarFeatureDisc: View {
     private var ink: Color {
         guard let role = resolved.fill else { return theme.color(role: .paper) }
         return CmsCss.contrastText(on: theme.color(role: role))
-    }
-}
-
-/// The disc's pictures, kept in memory and on disk (Caches), so the disc
-/// draws at once on every launch after the first and never waits on the
-/// network to show (before 30 October 2026 it waited on `AsyncImage`).
-@MainActor
-final class CmsFeatureImageStore: ObservableObject {
-    static let shared = CmsFeatureImageStore()
-    @Published private(set) var images: [String: UIImage] = [:]
-    private var loading: Set<String> = []
-
-    private static var folder: URL? {
-        FileManager.default.urls(for: .cachesDirectory, in: .userDomainMask).first?
-            .appendingPathComponent("io.ripul.cms.featureButton", isDirectory: true)
-    }
-
-    private static func file(for address: String) -> URL? {
-        let name = address.unicodeScalars.reduce(into: UInt64(14695981039346656037)) { h, c in
-            h = (h ^ UInt64(c.value)) &* 1099511628211
-        }
-        return folder?.appendingPathComponent(String(name, radix: 16))
-    }
-
-    func image(_ address: String) -> UIImage? {
-        if let image = images[address] { return image }
-        if let file = Self.file(for: address), let data = try? Data(contentsOf: file), let image = UIImage(data: data, scale: 3) {
-            images[address] = image
-            return image
-        }
-        return nil
-    }
-
-    func load(_ address: String) {
-        guard image(address) == nil, !loading.contains(address), let url = URL(string: address) else { return }
-        loading.insert(address)
-        Task {
-            defer { loading.remove(address) }
-            guard let (data, response) = try? await URLSession.shared.data(from: url),
-                  (response as? HTTPURLResponse)?.statusCode ?? 200 < 300,
-                  let image = UIImage(data: data, scale: 3) else {
-                CmsFeatureLog.logger.error("tab bar feature image failed to load: \(address, privacy: .public)")
-                return
-            }
-            if let folder = Self.folder, let file = Self.file(for: address) {
-                try? FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
-                try? data.write(to: file, options: .atomic)
-            }
-            images[address] = image
-        }
-    }
-}
-
-/// A picture from the store; nil while it loads (the disc draws its fill meanwhile).
-private struct CmsFeatureImage: View {
-    let address: String
-    @ObservedObject private var store = CmsFeatureImageStore.shared
-
-    var body: some View {
-        Group {
-            if let image = store.image(address) {
-                Image(uiImage: image).resizable().interpolation(.high).scaledToFit()
-            } else {
-                Color.clear
-            }
-        }
-        .onAppear { store.load(address) }
     }
 }
 
@@ -862,6 +865,7 @@ private struct CmsFeatureHoldDisc<Face: View>: View {
     @ViewBuilder let face: () -> Face
     @State private var progress: CGFloat = 0
     @State private var pressed = false
+    @State private var held = false
 
     var body: some View {
         let ring = theme.color(role: hold.ring)
@@ -878,15 +882,17 @@ private struct CmsFeatureHoldDisc<Face: View>: View {
                     .allowsHitTesting(false)
             }
             .contentShape(Circle())
-            .onTapGesture { if !busy { onTap() } }
+            .onTapGesture { if !busy && !held { onTap() } }
             .onLongPressGesture(minimumDuration: hold.seconds, maximumDistance: 40) {
-                guard !busy else { return }
+                guard !busy, !held else { return }
+                held = true
                 UINotificationFeedbackGenerator().notificationOccurred(.success)
                 withAnimation(.easeOut(duration: 0.2)) { progress = 0 }
                 onHold()
             } onPressingChanged: { down in
                 withAnimation(.spring(duration: 0.2)) { pressed = down }
                 if down {
+                    held = false
                     UIImpactFeedbackGenerator(style: .medium).impactOccurred()
                     withAnimation(.linear(duration: hold.seconds)) { progress = 1 }
                 } else {
@@ -931,20 +937,41 @@ final class CmsTabBarFeatureRunner: ObservableObject {
 
     func perform(_ action: CmsCardAction, row: [String: CmsJSON]?, runtime: CmsRuntime, openURL: (URL) -> Void, skipConfirm: Bool = false) {
         switch action {
-        case .openPage(let page, _), .openTab(let page):
+        case .openPage(let page, _, _), .openTab(let page):
             runtime.navigate(toPage: page)
-        case .openURL(let address):
-            let filled = row.flatMap { CmsListRowLayout.fill(address, row: $0) { CmsColumnPresentation(key: $0, json: [:]) } } ?? address
+        case .openURL(let address, _, let copy, _):
+            let fill: (String) -> String = { template in
+                guard let row else { return template.contains("{") ? "" : template }
+                return CmsListRowLayout.fill(template, row: row) { CmsColumnPresentation(key: $0, json: [:]) } ?? ""
+            }
+            if let copy {
+                let val = fill(copy).trimmingCharacters(in: .whitespacesAndNewlines)
+                if !val.isEmpty { CmsClipboardHelper.copy(val) }
+            }
+            let filled = fill(address).trimmingCharacters(in: .whitespacesAndNewlines)
             if let url = URL(string: filled) { openURL(url) }
+        case .openCopy(let template, _):
+            let val: String = {
+                guard let row else { return template.contains("{") ? "" : template }
+                return CmsListRowLayout.fill(template, row: row) { CmsColumnPresentation(key: $0, json: [:]) } ?? ""
+            }().trimmingCharacters(in: .whitespacesAndNewlines)
+            if !val.isEmpty { CmsClipboardHelper.copy(val) }
+        case .openModal(let slug):
+            let key = CmsCardAction.modalOpenKey(slug)
+            if !key.isEmpty {
+                let hasRow = row.map { !$0.isEmpty } ?? false
+                runtime.setSelectedRows(key, rows: [hasRow ? (row ?? [:]) : ["open": .bool(true)]])
+            }
         case .openSidebar(let edge):
             runtime.openSidebar(edge: edge)
         case .openForm(let spec):
             recordForm = CmsRecordFormRequest(spec: spec, row: row ?? [:])
-        case .openHost(let name):
-            runtime.hostActions[name]?()
+        case .openHost(let name, let params):
+            runtime.invokeCardHostAction(name, params: params, row: row)
         case .openWeb(let address, let title):
             CmsWebPage.open(address, title: title, row: row, runtime: runtime)
         case .run(let slug, let inputs, _):
+            if let reason = runtime.client.readOnlyReason { failure = reason; return }
             let params = CmsCards.inputs(inputs, row: row)
             let def = runtime.mutationDefs[slug]
             let asked = CmsActionForm.askedInputs(def, paramMap: inputs)
@@ -1028,7 +1055,7 @@ private struct CmsTabBarFeatureRunnerPresenter: ViewModifier {
             .overlay(alignment: .top) {
                 if let note = runner.note {
                     Text(note)
-                        .font(.ripul(.subheadline))
+                        .font(runtime.theme.words(.subheadline))
                         .padding(.horizontal, 16).padding(.vertical, 10)
                         .background(.regularMaterial, in: Capsule())
                         .padding(.top, 8)

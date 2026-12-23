@@ -20,16 +20,24 @@ struct CmsButtonMenu: Equatable {
         var image: String?
         var fill: CmsPaletteRole?
         var placeholder: Bool
+        var destructive: Bool
+        var dividerBefore: Bool
+        var visibleWhen: [String: CmsJSON]?
         /// The row's own action, in the button's fields (`actionType`,
         /// `mutationSlug`, `targetPageSlug`, `url` …); nil for a placeholder.
         var action: [String: CmsJSON]?
+        /// An alternate action can annotate the original title without replacing its icon.
+        var badgeLabel: String?
+        var badgeSymbol: String?
+        /// Recheck access before running the original action after a menu dismissal.
+        var accessRule: [String: CmsJSON]?
 
         /// "<label> is coming soon", for a placeholder.
         var comingSoon: String { "\(label) is coming soon" }
 
-        /// The name VoiceOver reads: the label and the subtitle.
+        /// Include any visible access requirement for VoiceOver.
         var accessibilityName: String {
-            [label, subtitle].compactMap { $0 }.filter { !$0.isEmpty }.joined(separator: ", ")
+            [label, badgeLabel, subtitle].compactMap { $0 }.filter { !$0.isEmpty }.joined(separator: ", ")
         }
     }
 
@@ -51,7 +59,7 @@ struct CmsButtonMenu: Equatable {
     var items: [Item]
     var primary: Primary?
 
-    init?(_ json: CmsJSON?) {
+    init?(_ json: CmsJSON?, conditionHolds: ([String: CmsJSON]) -> Bool = { _ in false }) {
         guard case .object(let menu)? = json else { return nil }
         var items: [Item] = []
         if case .array(let raw)? = menu["items"] {
@@ -59,7 +67,16 @@ struct CmsButtonMenu: Equatable {
                 guard case .object(let row) = entry,
                       let label = row.string("label")?.trimmingCharacters(in: .whitespaces), !label.isEmpty else { continue }
                 let media = row.object("media")
-                let placeholder = row.bool("placeholder") ?? false
+                // This is presentation only. A mutation still enforces its own access rules.
+                // While the flag is unavailable, keep the row and take its alternate action.
+                let unavailable = row["availableWhen"].map { condition -> Bool in
+                    guard let rule = condition.objectValue, rule.string("querySlug")?.isEmpty == false,
+                          rule.string("column")?.isEmpty == false else { return true }
+                    return !conditionHolds(rule)
+                } ?? false
+                let alternate = unavailable ? row.object("unavailable") : nil
+                let target = unavailable ? (alternate?.object("action") ?? [:]) : row
+                let placeholder = target.bool("placeholder") == true || (unavailable && target.string("actionType") == nil)
                 items.append(Item(
                     id: items.count,
                     label: label,
@@ -68,7 +85,13 @@ struct CmsButtonMenu: Equatable {
                     image: media?.string("image").flatMap { $0.isEmpty ? nil : $0 },
                     fill: row.string("fill").flatMap(CmsPaletteRole.init(rawValue:)),
                     placeholder: placeholder,
-                    action: placeholder ? nil : Self.action(row)))
+                    destructive: target.bool("destructive") == true,
+                    dividerBefore: row.bool("dividerBefore") == true,
+                    visibleWhen: row.object("visibleWhen"),
+                    action: placeholder ? nil : Self.action(target),
+                    badgeLabel: alternate?.string("label"),
+                    badgeSymbol: alternate?.string("symbol"),
+                    accessRule: unavailable ? nil : row.object("availableWhen")))
             }
         }
         self.items = items
@@ -89,7 +112,8 @@ struct CmsButtonMenu: Equatable {
     /// as the button's `targetPageSlug` (the addendum's shorthand).
     static func action(_ row: [String: CmsJSON]) -> [String: CmsJSON] {
         var out = row
-        for key in ["label", "subtitle", "media", "fill", "placeholder"] { out[key] = nil }
+        for key in ["label", "subtitle", "media", "fill", "placeholder", "destructive", "dividerBefore",
+                    "visibleWhen", "availableWhen", "unavailable"] { out[key] = nil }
         if out["targetPageSlug"] == nil, let page = row["pageSlug"] { out["targetPageSlug"] = page }
         return out
     }
@@ -159,6 +183,7 @@ struct CmsButtonMenuOverlay: View {
     let run: (CmsButtonMenu.Item?) -> Void
     let close: () -> Void
     @EnvironmentObject private var runtime: CmsRuntime
+    @Environment(\.ripulPhone) private var phone
     @State private var expanded = false
     @Namespace private var glass
 
@@ -204,7 +229,7 @@ struct CmsButtonMenuOverlay: View {
 
     private var topInset: CGFloat {
         #if os(iOS)
-        UIApplication.shared.connectedScenes.compactMap { ($0 as? UIWindowScene)?.keyWindow }.first?.safeAreaInsets.top ?? 0
+        phone?.insets.top ?? UIApplication.shared.connectedScenes.compactMap { ($0 as? UIWindowScene)?.keyWindow }.first?.safeAreaInsets.top ?? 0
         #else
         0
         #endif
@@ -260,9 +285,12 @@ struct CmsButtonMenuOverlay: View {
         return Button { dismiss(then: item) } label: {
             HStack(spacing: 10) {
                 VStack(alignment: .leading, spacing: 1) {
-                    Text(item.label)
-                        .font(runtime.theme.font(size: 16, weight: .semibold))
-                        .foregroundStyle(runtime.theme.textPrimary)
+                    HStack(spacing: 6) {
+                        Text(item.label)
+                            .font(runtime.theme.font(size: 16, weight: .semibold))
+                            .foregroundStyle(runtime.theme.textPrimary)
+                        badge(item)
+                    }
                     if let subtitle = item.subtitle {
                         Text(subtitle)
                             .font(runtime.theme.font(size: 13, weight: .regular))
@@ -503,10 +531,25 @@ struct CmsButtonMenuOverlay: View {
 
     // MARK: A row
 
+    @ViewBuilder
+    private func badge(_ item: CmsButtonMenu.Item) -> some View {
+        if let symbol = CmsButtonMenu.symbolName(item.badgeSymbol) {
+            Image(systemName: symbol)
+                .font(.system(size: 11, weight: .semibold))
+                .foregroundStyle(.white)
+                .frame(width: 20, height: 20)
+                .background(runtime.theme.warning, in: Circle())
+                .accessibilityHidden(true)
+        } else if let label = item.badgeLabel {
+            Text(label).font(runtime.theme.font(.caption, weight: .medium)).foregroundStyle(runtime.theme.textSecondary)
+        }
+    }
+
     private func rowButton(_ item: CmsButtonMenu.Item) -> some View {
         Button { dismiss(then: item) } label: {
             HStack(spacing: 12) {
                 texts(item.label, item.subtitle)
+                badge(item)
                 Spacer(minLength: 12)
                 mediaCircle(item)
             }

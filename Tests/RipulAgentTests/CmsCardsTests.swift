@@ -1,4 +1,5 @@
 import XCTest
+import RipulTestSupport
 import SwiftUI
 @testable import RipulAgent
 
@@ -14,9 +15,7 @@ final class CmsCardsTests: XCTestCase {
     // MARK: Card styles
 
     private func sharedTable() throws -> [String: Any] {
-        let url = URL(fileURLWithPath: #filePath)
-            .deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
-            .appendingPathComponent("chrome-extension/packages/shared-types/src/cmsCardStyles.builtin.json")
+        let url = try RepositoryFixtures.sharedTypes("cmsCardStyles.builtin.json", from: #filePath)
         return try XCTUnwrap(JSONSerialization.jsonObject(with: Data(contentsOf: url)) as? [String: Any])
     }
 
@@ -399,5 +398,105 @@ final class CmsCardsTests: XCTestCase {
         CmsCardsClosedStore.close("home:3", cmsId: "cms_1", blockId: "home", defaults: defaults)
         XCTAssertEqual(CmsCardsClosedStore.closed(cmsId: "cms_1", blockId: "home", defaults: defaults), ["tip", "home:3"])
         XCTAssertEqual(CmsCardsClosedStore.closed(cmsId: "cms_1", blockId: "other", defaults: defaults), [])
+    }
+
+    func testGranularPrimitivePlaceholdersAndLoadingRowsTemplate() {
+        let layout = json("""
+        {
+          "kind": "row",
+          "gap": "lg",
+          "children": [
+            { "kind": "image", "src": "https://example.test/icon.png", "width": 40, "height": 40 },
+            {
+              "kind": "stack",
+              "children": [
+                {
+                  "kind": "row",
+                  "children": [
+                    { "kind": "text", "text": "Records", "weight": "bold" },
+                    { "kind": "badge", "text": "{jobs_label}", "when": { "column": "jobs_label", "empty": false } },
+                    { "kind": "text", "text": "Empty fallback", "when": { "column": "jobs_label", "empty": true } }
+                  ]
+                },
+                { "kind": "text", "text": "Next payday: {pay_date}" },
+                { "kind": "text", "text": "{worked_hm}", "monospacedDigits": true, "tap": { "open": { "page": "shifts" } } }
+              ]
+            }
+          ]
+        }
+        """)
+        let resolved = CmsPrimitives.resolve(layout, row: nil, queryWaiting: true).root
+        XCTAssertNotNil(resolved)
+        let img = resolved?.children?.first
+        XCTAssertEqual(img?.src, "https://example.test/icon.png")
+        XCTAssertEqual(img?.waiting, false, "static image renders crisply")
+
+        let stack = resolved?.children?.last
+        let headerChildren = stack?.children?.first?.children ?? []
+        XCTAssertEqual(headerChildren.count, 2, "empty:true fallback hidden, positive badge kept")
+        XCTAssertEqual(headerChildren[0].text, "Records")
+        XCTAssertEqual(headerChildren[0].waiting, false)
+        XCTAssertEqual(headerChildren[1].kind, "badge")
+        XCTAssertEqual(headerChildren[1].waiting, true)
+
+        let mixed = stack?.children?[1]
+        XCTAssertEqual(mixed?.text, "Next payday: \(CmsPrimitives.waitingMark)")
+        XCTAssertEqual(mixed?.waiting, true)
+
+        let metric = stack?.children?[2]
+        XCTAssertEqual(metric?.text, CmsPrimitives.waitingMark)
+        XCTAssertEqual(metric?.waiting, true)
+        XCTAssertNil(metric?.tap, "tap suppressed while waiting")
+
+        let props = CmsCardsProps(obj("""
+        { "items": [
+          { "rows": { "query": "my_paydays", "key": "id", "card": { "title": "Live Payslip Estimate", "lines": ["{job}"] } } },
+          { "rows": { "query": "feed", "key": "id", "cardsBy": { "column": "kind", "cards": { "a": { "title": "A" } } } } }
+        ] }
+        """))
+        let places = CmsCards.places(items: props.items, rows: { _ in nil }, loading: { _ in true },
+                                     visible: { _ in true }, header: { _, _, _ in nil })
+        XCTAssertEqual(places.count, 2)
+        if case .loading(_, let tpl) = places[0] {
+            XCTAssertEqual(tpl?.queryWaiting, true)
+            XCTAssertEqual(tpl?.card.parts.title?.text, "Live Payslip Estimate")
+        } else {
+            XCTFail("expected loading with template")
+        }
+        if case .loading(_, let tpl) = places[1] {
+            XCTAssertNil(tpl)
+        } else {
+            XCTFail("expected bare loading place without default card")
+        }
+    }
+
+    func testCardActionParsesCopyModalAndInAppUrlWithCopy() {
+        let copyAction = CmsCardAction(.object(obj("""
+        { "open": { "copy": "{code}", "message": "Code copied" } }
+        """)))
+        XCTAssertEqual(copyAction, .openCopy("{code}", message: "Code copied"))
+
+        let modalAction = CmsCardAction(.object(obj("""
+        { "open": { "modal": "offer_detail_modal" } }
+        """)))
+        XCTAssertEqual(modalAction, .openModal("offer_detail_modal"))
+        XCTAssertEqual(CmsCardAction.modalOpenKey("offer_detail_modal"), "modal:offer_detail_modal")
+
+        let urlAction = CmsCardAction(.object(obj("""
+        { "open": { "url": "{link_url}", "inApp": true, "copy": "{code}", "copyMessage": "Voucher copied" } }
+        """)))
+        XCTAssertEqual(urlAction, .openURL("{link_url}", inApp: true, copy: "{code}", copyMessage: "Voucher copied"))
+    }
+
+    /// A builder picks the card touched, so a drawn one says which of the block's items it is, and as what.
+    func testADrawnCardSaysWhichItemItIs() {
+        let raw = [#"{"card":{"title":"One without an id is not drawn"}}"#, #"{"card":{"id":"a:b","title":"One"}}"#,
+                   #"{"rows":{"query":"q","key":"id","cardsBy":{"column":"kind","cards":{"sick":{"title":"Off sick"}}}}}"#].map(json)
+        let places = CmsCards.places(items: raw.compactMap(CmsCardsItem.init), rows: { _ in [["id": .string("7:8"), "kind": .string("sick")]] },
+                                     visible: { _ in true }, header: { _, _, _ in nil })
+        let drawn = places.compactMap { place -> CmsBlockItem? in
+            if case .card(let card) = place { CmsCards.item(of: card, look: card.row == nil ? "late" : nil, in: raw) } else { nil }
+        }
+        XCTAssertEqual(drawn, [CmsBlockItem(index: 1, look: "late"), CmsBlockItem(index: 2, kind: "sick")])
     }
 }

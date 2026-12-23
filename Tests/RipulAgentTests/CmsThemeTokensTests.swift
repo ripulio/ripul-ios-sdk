@@ -1,0 +1,232 @@
+import XCTest
+import RipulTestSupport
+import SwiftUI
+@testable import RipulAgent
+
+/// A site's own colours (docs/cms-theme-tokens.md) against what the web gives, from
+/// `chrome-extension/packages/shared-types/src/cmsThemeTokens.cases.json`: how a colour's
+/// name reads, where a theme's links lead in light and dark, and what a style or a layout
+/// node that names one resolves to.
+final class CmsThemeTokensTests: XCTestCase {
+    private func table() throws -> [String: Any] {
+        try RepositoryFixtures.sharedTable("cmsThemeTokens.cases.json", from: #filePath)
+    }
+
+    private func config(_ json: Any) throws -> CmsPortalThemeConfig {
+        try JSONDecoder().decode(CmsPortalThemeConfig.self, from: JSONSerialization.data(withJSONObject: json))
+    }
+
+    private func config(_ json: String) throws -> CmsPortalThemeConfig {
+        try JSONDecoder().decode(CmsPortalThemeConfig.self, from: Data(json.utf8))
+    }
+
+    /// The table's channels are 0–255 with a 0–1 alpha.
+    private func assertColour(_ c: CmsRGBA?, _ expected: Any?, _ what: String, file: StaticString = #filePath, line: UInt = #line) {
+        guard let e = expected as? [String: Double] else { return XCTAssertNil(c, what, file: file, line: line) }
+        guard let c else { return XCTFail("\(what): no colour", file: file, line: line) }
+        for (name, mine, theirs) in [("r", c.r, e["r"]! / 255), ("g", c.g, e["g"]! / 255), ("b", c.b, e["b"]! / 255), ("a", c.a, e["a"]!)] {
+            XCTAssertEqual(mine, theirs, accuracy: 0.004, "\(what).\(name)", file: file, line: line)
+        }
+    }
+
+    // MARK: Against the web
+
+    func testNamesReadAsOnTheWeb() throws {
+        for case let entry as [String: Any] in try XCTUnwrap(try table()["names"] as? [Any]) {
+            let value = try XCTUnwrap(entry["value"] as? String)
+            XCTAssertEqual(CmsPaletteRole(rawValue: value)?.rawValue, entry["colour"] as? String, "'\(value)' as a style reads it")
+            let name = CmsColourName(value)
+            let parsed = entry["parsed"] as? [String: String]
+            XCTAssertEqual(name?.name, parsed?["name"], "'\(value)'.name")
+            XCTAssertEqual(name?.role?.rawValue, parsed?["role"], "'\(value)'.role")
+            XCTAssertEqual(name?.variant?.rawValue, parsed?["variant"], "'\(value)'.variant")
+        }
+    }
+
+    func testLinksLeadWhereTheyDoOnTheWeb() throws {
+        for case let entry as [String: Any] in try XCTUnwrap(try table()["themes"] as? [Any]) {
+            let mode = try XCTUnwrap(entry["mode"] as? String)
+            let what = "\(entry["name"] ?? ""), \(mode)"
+            let theme = CmsPortalTheme(config: try config(try XCTUnwrap(entry["theme"])), effectiveDark: mode == "dark")
+            for (role, colour) in try XCTUnwrap(entry["roles"] as? [String: Any]) {
+                assertColour(theme.rgba(role: try XCTUnwrap(CmsPaletteRole(rawValue: role))), colour, "\(what), \(role)")
+            }
+            let own = try XCTUnwrap(entry["semantic"] as? [String: Any])
+            XCTAssertEqual(Set(theme.ownRGBA.keys), Set(own.keys.map { "color.\($0)" }), "\(what): the site's own names")
+            for (name, colour) in own {
+                assertColour(theme.lookup("color.\(name)"), colour, "\(what), \(name)")
+                // A page's colour setting, and a style that names one, give the same.
+                XCTAssertEqual(theme.resolve("color.\(name)"), theme.color(role: try XCTUnwrap(CmsPaletteRole(rawValue: "color.\(name)"))), "\(what), \(name)")
+            }
+            for variant in ["soft", "contrast"] {
+                for (name, colour) in try XCTUnwrap(entry[variant] as? [String: Any]) {
+                    assertColour(theme.lookup("color.\(name).\(variant)"), colour, "\(what), \(name).\(variant)")
+                }
+            }
+            let parts = try XCTUnwrap(entry["parts"] as? [String: Any])
+            XCTAssertEqual(Set(theme.partRGBA.keys.map(\.rawValue)), Set(parts.keys), "\(what): the parts it sets")
+            for (part, colour) in parts {
+                assertColour(theme.partRGBA[try XCTUnwrap(CmsThemePart(rawValue: part))], colour, "\(what), \(part)")
+            }
+            // A name the site doesn't have draws in the muted text colour.
+            XCTAssertNil(theme.lookup("color.nothing"), what)
+            XCTAssertEqual(theme.resolve("color.nothing"), theme.textSecondary, what)
+            assertColour(theme.rgba(role: try XCTUnwrap(CmsPaletteRole(rawValue: "color.nothing"))), entry["unknown"], "\(what), a name it doesn't have")
+        }
+    }
+
+    func testAGradientsStopsFollowLinks() throws {
+        for case let entry as [String: Any] in try XCTUnwrap(try table()["themes"] as? [Any]) {
+            let theme = CmsPortalTheme(config: try config(try XCTUnwrap(entry["theme"])), effectiveDark: entry["mode"] as? String == "dark")
+            // `linear-gradient(45deg, #82318F, #683392)`, or `rgb(…)` stops.
+            let css = try XCTUnwrap(entry["gradient"] as? String)
+            let body = css.dropFirst("linear-gradient(".count).dropLast()
+            let parts = CmsCss.topLevelParts(body.replacingOccurrences(of: ", ", with: ",")
+                .replacingOccurrences(of: ",#", with: " #").replacingOccurrences(of: ",rgb", with: " rgb"))
+            let stops = parts.dropFirst().compactMap { CmsRGBA(css: $0.replacingOccurrences(of: ",", with: ", ")) }
+            XCTAssertEqual(stops.count, theme.gradientStops.count, css)
+            for (mine, theirs) in zip(theme.gradientStops, stops) {
+                XCTAssertEqual(mine.r, theirs.r, accuracy: 0.004, css)
+                XCTAssertEqual(mine.g, theirs.g, accuracy: 0.004, css)
+                XCTAssertEqual(mine.b, theirs.b, accuracy: 0.004, css)
+            }
+        }
+    }
+
+    func testStylesThatNameOneResolveAsOnTheWeb() throws {
+        let styles = try XCTUnwrap(try table()["styles"] as? [String: Any])
+        let config = try config(try XCTUnwrap(styles["theme"]))
+
+        var expected = try XCTUnwrap((styles["list"] as? [String: Any])?["rows"] as? [String: Any])
+        expected["basedOn"] = expected.removeValue(forKey: "layout")
+        expected["name"] = nil
+        let want = try JSONDecoder().decode(CmsListStyle.self, from: JSONSerialization.data(withJSONObject: expected))
+        XCTAssertEqual(config.listStyle(block: "rows").style, want)
+
+        let card = CmsCardStyles.resolve(config: config, name: "entry").json
+        let wantCard = try XCTUnwrap((styles["card"] as? [String: Any])?["entry"] as? [String: Any])
+        func string(_ json: [String: Any], _ path: [String]) -> String? {
+            var current: Any? = json
+            for key in path { current = (current as? [String: Any])?[key] }
+            return current as? String
+        }
+        let tones = ["highlight", "accent", "tint", "success", "warning", "error", "pending"].flatMap { tone in
+            ["fill", "text", "muted", "accent"].map { ["tones", tone, $0] }
+        }
+        for path in CmsCardStyles.colourPaths + tones {
+            XCTAssertEqual(CmsCardStyles.get(card, path)?.stringValue, string(wantCard, path), path.joined(separator: "."))
+        }
+
+        for (name, raw) in try XCTUnwrap(styles["masthead"] as? [String: Any]) {
+            let wantBand = try XCTUnwrap(raw as? [String: Any])
+            let band = CmsMasthead.style(config, named: name)
+            XCTAssertEqual(band.fill?.rawValue, wantBand["fill"] as? String, "\(name).fill")
+            XCTAssertEqual(band.text.rawValue, wantBand["text"] as? String, "\(name).text")
+        }
+    }
+
+    func testLayoutNodesThatNameOneResolveAsOnTheWeb() throws {
+        for case let entry as [String: Any] in try XCTUnwrap(try table()["primitives"] as? [Any]) {
+            func json(_ v: Any) throws -> CmsJSON {
+                try JSONDecoder().decode(CmsJSON.self, from: JSONSerialization.data(withJSONObject: v))
+            }
+            let node = try json(try XCTUnwrap(entry["node"]))
+            let row = try (entry["row"].map(json))?.objectValue ?? [:]
+            let resolved = try XCTUnwrap(CmsPrimitives.resolve(node, row: row).root)
+            let what = "\(entry["node"] ?? "")"
+            XCTAssertEqual(resolved.color?.rawValue ?? "text", entry["color"] as? String ?? "text", what)
+            XCTAssertEqual(resolved.background?.rawValue, entry["background"] as? String, what)
+        }
+    }
+
+    // MARK: This side's own
+
+    func testASiteWithoutTiersDrawsAsBefore() throws {
+        let theme = CmsPortalTheme(config: try config(##"{"palette":{"primary":"#6F2D80","accent":"#12CEA8"},"darkPalette":{"primary":"#A17AB1"}}"##))
+        XCTAssertEqual(theme.primaryRGBA, CmsRGBA(css: "#6F2D80"))
+        XCTAssertTrue(theme.ownRGBA.isEmpty)
+        for part in CmsThemePart.allCases { XCTAssertNil(theme.part(part), part.rawValue) }
+        XCTAssertEqual(theme.resolve("color.accent"), theme.accent)
+        XCTAssertEqual(theme.resolve("color.accent.soft"), CmsRGBA(css: "#12CEA8")!.withAlpha(0.14).color, "a wash of any role")
+        XCTAssertNil(theme.resolve("tomato"), "a CSS colour's name is still nothing here")
+    }
+
+    func testAHostsColoursReachWhatGoesThroughARole() throws {
+        let site = try config(##"""
+        {"primitives":{"orange":"#E67B19","plum":"#4C2258"},"palette":{"warning":"orange","primary":"plum"},
+         "semantic":{"recordPending":"warning","recordWorked":"plum"},"components":{"tabBar.selected":"warning"}}
+        """##)
+        let host = CmsPortalTheme(config: site, source: .host)
+        XCTAssertEqual(host.lookup("color.recordPending"), host.rgba(role: .warning), "the app's warning, not the site's orange")
+        XCTAssertEqual(host.partRGBA[.tabBarSelected], host.rgba(role: .warning))
+        XCTAssertEqual(host.lookup("color.recordWorked"), CmsRGBA(css: "#4C2258"), "a colour that is the site's alone stays")
+    }
+
+    func testChartsAndListsTakeANameWithOrWithoutItsPrefix() throws {
+        let theme = CmsPortalTheme(config: try config(##"{"primitives":{"plum":"#4C2258"},"semantic":{"recordWorked":"plum"}}"##))
+        let plum = CmsRGBA(css: "#4C2258")!.color
+        #if os(iOS)
+        XCTAssertEqual(CmsRichListRow.resolveColor("recordWorked", theme: theme, fallback: .black), plum)
+        XCTAssertEqual(CmsRichListRow.resolveColor("color.recordWorked", theme: theme, fallback: .black), plum)
+        XCTAssertEqual(CmsRichListRow.resolveColor("nonsense", theme: theme, fallback: .black), .black, "an unknown word keeps the fallback, not the muted colour")
+        #endif
+        XCTAssertTrue(CmsCalendarDecorations.isColor("color.recordWorked"))
+        XCTAssertFalse(CmsCalendarDecorations.isColor("color.gradient"), "a fill, not a colour")
+        XCTAssertFalse(CmsCalendarDecorations.isColor("recordWorked"))
+        XCTAssertEqual(theme.lookup("color.recordWorked")?.color, plum)
+    }
+
+    /// A widget's extension has only the look the app leaves it: the site's own colours go too.
+    func testWidgetsCarryTheSitesOwnColours() throws {
+        let look = CmsWidgetLook(theme: try config(##"""
+        {"primitives":{"plum":"#4C2258","lilac":"#A17AB1"},"palette":{"primary":"plum"},"semantic":{"recordWorked":{"light":"plum","dark":"lilac"}}}
+        """##))
+        XCTAssertEqual(look.light["primary"], "#4C2258FF")
+        XCTAssertEqual(look.light["color.recordWorked"], "#4C2258FF")
+        XCTAssertEqual(look.dark["color.recordWorked"], "#A17AB1FF")
+        XCTAssertEqual(look.light.count, CmsPaletteRole.allCases.count + 1)
+    }
+
+    /// Words in a text role are in the font a site names, at the role's size, each weight in the family's
+    /// own face. A site that names none keeps the app's lettering, and so does one in the app's theme.
+    func testWordsTakeTheFontASiteNames() throws {
+        let named = try config(##"{"typography":{"fontFamily":"Avenir Next"}}"##)
+        let site = CmsPortalTheme(config: named)
+        XCTAssertEqual(site.words(.footnote), .custom("AvenirNext-Regular", size: 13, relativeTo: .footnote))
+        XCTAssertEqual(site.words(.headline), .custom("AvenirNext-DemiBold", size: 17, relativeTo: .headline))
+        XCTAssertEqual(site.words(.title2, weight: .bold), .custom("AvenirNext-Bold", size: 22, relativeTo: .title2))
+        let plain = CmsPortalTheme(config: try config("{}"))
+        for role in RipulTextRole.allCases {
+            XCTAssertEqual(plain.words(role, weight: .semibold), .ripul(role, weight: .semibold), role.rawValue)
+        }
+        XCTAssertEqual(CmsPortalTheme(config: named, source: .host).words(.footnote), .ripul(.footnote))
+    }
+
+    func testTheAppSaysItReadsAThemesOwnColours() {
+        XCTAssertTrue(CmsBlockRegistry.capabilities.contains("theme.tokens@1"), "without it the server writes every colour out")
+    }
+
+    /// The check of a site's key answers with its design, so it says so as well.
+    func testASiteKeysCheckSaysItToo() async {
+        URLProtocol.registerClass(SiteKeyRequest.self)
+        defer { URLProtocol.unregisterClass(SiteKeyRequest.self) }
+        _ = await SiteKeyValidator.validate(siteKey: "pk_test_theme_tokens", baseURL: URL(string: "https://\(SiteKeyRequest.host)")!)
+        let said = SiteKeyRequest.capabilities.map { $0.split(separator: ",").map(String.init) }
+        XCTAssertEqual(said, CmsBlockRegistry.capabilities)
+    }
+
+    /// Answers the site-key check of one made-up host, keeping what the request said it can draw.
+    private final class SiteKeyRequest: URLProtocol {
+        static let host = "theme-tokens.invalid"
+        nonisolated(unsafe) static var capabilities: String?
+
+        override class func canInit(with request: URLRequest) -> Bool { request.url?.host == host }
+        override class func canonicalRequest(for request: URLRequest) -> URLRequest { request }
+        override func stopLoading() {}
+        override func startLoading() {
+            Self.capabilities = request.value(forHTTPHeaderField: CmsPrimitives.capabilitiesHeader)
+            client?.urlProtocol(self, didReceive: HTTPURLResponse(url: request.url!, statusCode: 403, httpVersion: nil, headerFields: nil)!, cacheStoragePolicy: .notAllowed)
+            client?.urlProtocolDidFinishLoading(self)
+        }
+    }
+}

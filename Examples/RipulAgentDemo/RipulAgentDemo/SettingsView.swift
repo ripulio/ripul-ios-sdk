@@ -3,7 +3,7 @@ import RipulAgent
 
 struct SettingsView: View {
     @AppStorage("agentBaseURL") private var baseURLString = AgentConfiguration.defaultBaseURL.absoluteString
-    @AppStorage("agentSiteKey") private var siteKey = "pk_live_2pakky4z3s9674wu9zvvgzze"
+    @AppStorage("agentSiteKey") private var siteKey = ""
     @State private var showDeleteConfirmation = false
     @State private var deleteResultMessage: String?
 

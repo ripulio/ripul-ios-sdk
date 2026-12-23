@@ -1,5 +1,55 @@
 import SwiftUI
 
+/// An optional dropdown for CMS host slots with rich rows. The field anchors
+/// the list inside the scrolling form, so opening it doesn't move later fields.
+private struct CmsDropdownBounds: PreferenceKey {
+    static var defaultValue: Anchor<CGRect>? { nil }
+
+    static func reduce(value: inout Anchor<CGRect>?, nextValue: () -> Anchor<CGRect>?) {
+        value = nextValue() ?? value
+    }
+}
+
+public extension View {
+    /// Apply to the active field inside a form with a cmsDropdownPanel.
+    func cmsDropdownAnchor() -> some View {
+        anchorPreference(key: CmsDropdownBounds.self, value: .bounds) { $0 }
+    }
+
+    /// Keep taps outside the list from activating actions underneath it.
+    /// The host commits a row and closes the panel. VoiceOver can also escape.
+    func cmsDropdownPanel<Rows: View>(isPresented: Binding<Bool>, @ViewBuilder rows: @escaping () -> Rows) -> some View {
+        accessibilityHidden(isPresented.wrappedValue)
+            .overlayPreferenceValue(CmsDropdownBounds.self) { anchor in
+                if isPresented.wrappedValue, let anchor {
+                    // scroll-ok: laid over the form only while its list is open
+                    GeometryReader { geometry in
+                        let field = geometry[anchor]
+                        let room = max(0, geometry.size.height - field.maxY)
+                        let height = min(320, max(room, field.minY))
+                        let below = room >= height
+                        Color.clear.contentShape(Rectangle()).onTapGesture { }
+                            .accessibilityHidden(true)
+                        ViewThatFits(in: .vertical) {
+                            rows().fixedSize(horizontal: false, vertical: true)
+                            ScrollView { rows() }
+                        }
+                        .background {
+                            Rectangle().fill(.background)
+                                .shadow(color: .black.opacity(0.14), radius: 5, y: 3)
+                        }
+                        // Group the visible content before expanding the alignment frame.
+                        // A single button must not inherit the overlay's escape action or bounds.
+                        .accessibilityElement(children: .contain)
+                        .accessibilityAction(.escape) { isPresented.wrappedValue = false }
+                        .frame(width: field.width, height: height, alignment: below ? .top : .bottom)
+                        .offset(x: field.minX, y: below ? field.maxY : field.minY - height)
+                    }
+                }
+            }
+    }
+}
+
 /// Native twin of `dropdown` (DropdownBlock.tsx): a choice whose value is a
 /// parameter source for other blocks, drawn as the system's menu picker. Its
 /// options are a written list (one per line, or comma-separated) or a query's

@@ -3,7 +3,7 @@ import XCTest
 
 /// The rules behind the session list's batch Tag action: which tags the editor
 /// starts with, and how one session's tags change when the batch is saved.
-@available(macOS 26.0, *)
+@available(iOS 26.0, macOS 26.0, *)
 final class SessionBatchTagsTests: XCTestCase {
     private func session(_ id: String, tags: [String]) -> UnifiedSession {
         UnifiedSession(id: id, title: id, lastUsed: Date(), gitBranch: nil, messageCount: nil,

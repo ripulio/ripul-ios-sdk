@@ -53,6 +53,7 @@ public struct RipulProfileScreen<PlanContent: View>: View {
             signOutSection
         }.ripulThemedList()
         .navigationTitle("Profile")
+        .toolbar { ScreenHelpToolbar(key: "profile") }
         #if os(macOS)
         .formStyle(.grouped)
         #endif

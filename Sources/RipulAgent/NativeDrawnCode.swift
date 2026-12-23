@@ -81,6 +81,10 @@ enum NativeDrawnCode {
         return made
     }
 
+    static func purgeCache() {
+        layouts.removeAllObjects()
+    }
+
     private static func make(_ text: String, spans: [NativeCodeColourSpan], font: UIFont, wrapWidth: CGFloat?) -> Layout {
         let string = NSMutableAttributedString(string: text, attributes: [
             .font: font,

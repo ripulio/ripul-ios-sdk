@@ -1,0 +1,111 @@
+# CMS operations and record editing on iOS
+
+Create one `CmsApiOperationRunner.Host` when an authenticated service session
+starts and set it on `CmsClientConfig.operationHost`. Reuse that host for its
+pages. Create a fresh host on account or environment change. The host owns the
+trusted origin, authentication, expiry, transport and private receipt reader.
+Keep credentials out of `session`, which is visible to site operations. The
+transport receives a relative path with escaped segments, a query dictionary
+and an optional JSON body. Throw `Failure.refused` only for a definite refusal.
+
+The site supplies `functions`, `apiOperations` and `recordEditSessions`.
+Both the visitor and designer loaders bind these definitions. A row form with
+`action.form.editSessionSlug` gets its identity, lookup arguments and initial
+fields from `bindRow`. A lookup argument can change independently of an immutable
+key. Omit the legacy record source and form load. The normal form validates
+input, waits for the child editor to commit and debounces watched changes.
+Each receipt patches the draft and server totals. Save sends outstanding edits.
+Cancel checks the current server record, protects conflicting edits and restores
+the opening values only if necessary. A dismissed form or terminated process
+cannot automatically reverse a completed write.
+
+## Host responsibilities
+
+- Bind a logical origin to a specific service. Keep authentication and redirect
+  checks in the transport. Each request must match the host and the operation's
+  allowed origins.
+- Declare private inputs on both the edit session and the write operation.
+  Configure response redactions before extraction. Use `readPrivate` to locate
+  the exact record in raw receipts by its complete key. Return nil for a missing
+  receipt. A cached projection then needs a fresh read. Use an explicit JSON
+  null for an observed empty value. Only `localFields` can attach private values.
+- Use `confirm` for additional local checks on a matched row. A failed check
+  after dispatch keeps the write unresolved. A fresh read during Cancel can
+  reconcile that edit. Locks, partial-operation checkpoints and read caches
+  live in memory for the current definitions. There is no replay after restart.
+- Use `project` to run independent rows through a named QuickJS function in
+  bounded batches. Choose a size within the sandbox input and output limits.
+  Run reconciliation across the complete result.
+
+## Separate layout and data sites
+
+Create one `CmsApiOperationRunner(siteFunctions:apiOperations:recordEditSessions:host:)`
+from the pinned data site. Return it from `CmsClientConfig.operationLibrary`
+after checking the active session. Call `await library.close()` on sign-out or
+replacement. Even retained forms then lose access. A host can return additional
+device-only metadata alongside declared private fields in `readPrivate`.
+`encodePrivate` receives that metadata only for a changed field. Every confirmed
+response must preserve it. Never put it in the draft, projection or cache.
+
+For sites with separate publication cycles the pure `api_operations` function
+receives two strings, `origin` and `key`. The key `index` returns JSON containing
+`schemaVersion` 1, operation and session slug arrays, and optional `forms` and
+`projections`. Fetch each definition by its slug. Explicit operation or session
+arrays take precedence as a set. They can still use the index for bindings and
+projections. A binding maps a mutation to `{source, editSessionSlug}`. Its source
+and the session's `mutationSlug` must match the form. This lets old layouts use
+sessions without a custom Swift registration for each source.
+
+A projection maps a function slug to a JSON input name, a batch size and array
+output names. The SDK concatenates each output in input order. For nested lists,
+declare header columns and child collections. The first row for each parent
+contains `parent` even when no children exist. Optional `presence` paths return
+booleans in `present` on this row. A child row has `parent`, `collection` and
+`item`. Only selected paths appear, with dots preserved in the keys. An empty
+required collection is valid. Missing or malformed required collections fail.
+Optional `dates` converts selected ISO instants to the specified time zones
+using system daylight-saving rules. Run totals and duplicate checks after all
+pages have been joined.
+
+```json
+{
+  "schemaVersion": 1,
+  "apiOperations": ["read_orders", "update_line"],
+  "recordEditSessions": ["edit_line"],
+  "forms": {"edit": {"source": "line", "editSessionSlug": "edit_line"}},
+  "projections": {
+    "map_lines": {
+      "input": "groups", "outputs": ["headers", "lines"], "size": 8,
+      "header": ["id", "customer.id"], "presence": ["delivery"],
+      "children": [
+        {"path": "lines", "required": true, "columns": ["id", "count", "due"],
+         "dates": {"due": "America/New_York"}}
+      ]
+    }
+  }
+}
+```
+
+## Tests
+
+`swift test` runs them on the Mac: `CmsOperationTests` and `CmsRecordEditSessionTests`,
+with the real QuickJS engine and in-memory HTTP. They read two example sites from
+`chrome-extension/packages/shared-types/src/cmsRecordEditSession.example.json` and
+`cmsApiComposition.example.json`: a calendar of shifts, and an order with a quantity, a
+discount and a private note. In a checkout without that folder they are skipped.
+
+One test loads both sites in one process. It opens a tapped row through the shared form,
+validates drafts, applies the server's calculation, saves a private edit, reopens the row,
+changes it again, and checks the fresh read, the restoring write and the final read:
+
+| Example | On open | Saved | New edit | After Cancel | Requests during Cancel |
+| --- | ---: | ---: | ---: | ---: | --- |
+| Worked entry | £50 | £54 | £56 | £54 | GET, PUT, GET |
+| Order | £36 | £72 | £108 | £72 | GET, PATCH, GET |
+
+The first read checks for conflicts before the restore, and a second Cancel sends nothing.
+
+On an iPhone simulator, `bash scripts/test-cms-operation-sessions.sh "$SIMULATOR_UDID"`
+builds the same tests into one bundle that links the whole SDK, and fails on a skip, a
+missing test or a request out of order (`scripts/verify-cms-operation-tests.py`). It needs
+XcodeGen. The answers are made up: using the app itself is a check of its own.

@@ -26,7 +26,7 @@ struct CmsDrawerOverlay: View {
                                    // inside it (the copy would otherwise replace it).
                                    panel: AnyView(panel(request, width: width)
                                     .environmentObject(runtime)
-                                    .environment(\.self, environment)))
+                                    .cmsInheriting(environment)))
                 #else
                 ZStack(alignment: request.edge == .trailing ? .trailing : .leading) {
                     Color.black.opacity(0.2)

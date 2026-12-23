@@ -120,7 +120,7 @@ public struct QuestionArrivals {
     /// was already waiting, which comes forward on opening (Show When I Open Ripul), so it gives nothing. A
     /// question asked in the chat on screen was seen there and never comes forward later.
     public mutating func take(_ items: [PendingAgentQuestion], isViewing: (String) -> Bool) -> PendingAgentQuestion? {
-        let questions = items.filter { !$0.isMention && !$0.isPermission && !$0.isMacDialog && !$0.isMacSignIn }
+        let questions = items.filter { !$0.isMention && !$0.isReplyCta && !$0.isArtefactReview && !$0.isPermission && !$0.isMacDialog && !$0.isMacSignIn }
         guard let known = seen else {
             seen = Set(questions.map(\.id))
             return nil
@@ -141,7 +141,13 @@ public final class WaitingOnYouCentre {
     public private(set) var openings = 0
     /// An automatic prompt offered as a button. It stays available after the
     /// cards are put away, until nothing waits or the preference is turned off.
-    private(set) var offersButton = false
+    public private(set) var offersButton = false
+
+    /// True while the Waiting on You button should appear (either docked into a
+    /// native toolbar on the Duo rail or hosted by the floating button window).
+    public var showsButton: Bool {
+        offersButton && !isPresented && PendingQuestionStore.shared.waitingCount > 0
+    }
 
     func offer(focusing id: String? = nil, asButton: Bool) {
         if asButton {
@@ -185,10 +191,13 @@ public struct PendingAnswerResult: Decodable, Equatable {
 extension AgentBridge {
     /// Send an answer to the Mac that asked, whichever chat is open.
     public func answerPendingQuestion(_ question: PendingAgentQuestion, value: String) async -> PendingAnswerResult {
-        let request: [String: Any] = [
+        var request: [String: Any] = [
             "chatId": question.chatId, "questionId": question.questionId, "value": value,
             "threadId": question.threadId ?? "", "actionId": question.actionId ?? "", "machineId": question.machineId ?? "",
         ]
+        if let kind = question.kind, !kind.isEmpty {
+            request["kind"] = kind
+        }
         do {
             let data = try JSONSerialization.data(withJSONObject: request, options: [.sortedKeys])
             let literal = String(decoding: data, as: UTF8.self)
@@ -233,6 +242,7 @@ struct WaitingOnYouPresenter: ViewModifier {
 
 /// What `WaitingOnYouPresenter` does: brings the screen forward as the rules say.
 private struct WaitingOnYouPresence: View {
+    @Environment(\.ripulScreenHelp) private var screenHelp
     let bridge: AgentBridge
     var comesForwardOnOpen = true
     @Environment(\.scenePhase) private var scenePhase
@@ -297,11 +307,11 @@ private struct WaitingOnYouPresence: View {
             .onChange(of: store.broughtForward.map(\.id)) { _, _ in bringPermissionsForward() }
             .onChange(of: centre.isPresented) { _, shown in
                 updateFloatingButton()
-                if shown { WaitingOnYouWindow.show(bridge: bridge) } else { WaitingOnYouWindow.hide() }
+                if shown { WaitingOnYouWindow.show(bridge: bridge, screenHelp: screenHelp) } else { WaitingOnYouWindow.hide() }
             }
             // Opened again while it is meant to be up: show it, in case nothing could show it before.
             .onChange(of: centre.openings) { _, _ in
-                if centre.isPresented { WaitingOnYouWindow.show(bridge: bridge) }
+                if centre.isPresented { WaitingOnYouWindow.show(bridge: bridge, screenHelp: screenHelp) }
             }
             .onDisappear { WaitingOnYouFloatingButtonWindow.hide() }
     }
@@ -369,7 +379,7 @@ enum WaitingOnYouWindow {
     private static weak var shown: UIViewController?
     private static let watcher = DismissWatcher()
 
-    static func show(bridge: AgentBridge, attempt: Int = 0) {
+    static func show(bridge: AgentBridge, screenHelp: ((String) -> AnyView)?, attempt: Int = 0) {
         guard shown == nil, WaitingOnYouCentre.shared.isPresented, let top = topViewController() else { return }
         // An alert that must be answered (a team invitation, iOS asking for a permission) goes first:
         // the screen comes up once it has gone, rather than over it or not at all.
@@ -377,11 +387,13 @@ enum WaitingOnYouWindow {
             guard attempt < 300 else { return }
             Task { @MainActor in
                 try? await Task.sleep(for: .seconds(1))
-                show(bridge: bridge, attempt: attempt + 1)
+                show(bridge: bridge, screenHelp: screenHelp, attempt: attempt + 1)
             }
             return
         }
-        let host = UIHostingController(rootView: WaitingOnYouScreen(bridge: bridge).ripulThemeRoot())
+        let host = UIHostingController(rootView: WaitingOnYouScreen(bridge: bridge)
+            .environment(\.ripulScreenHelp, screenHelp)
+            .ripulThemeRoot())
         #if targetEnvironment(macCatalyst)
         host.modalPresentationStyle = .formSheet
         host.preferredContentSize = CGSize(width: 620, height: 760)
@@ -407,8 +419,10 @@ enum WaitingOnYouWindow {
 
     private static func topViewController() -> UIViewController? {
         let scenes = UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }
-        let window = scenes.filter { $0.activationState == .foregroundActive }.flatMap(\.windows).first(where: \.isKeyWindow)
+        var window = scenes.filter { $0.activationState == .foregroundActive }.flatMap(\.windows).first(where: \.isKeyWindow)
             ?? scenes.flatMap(\.windows).first(where: \.isKeyWindow)
+        // Not inside a phone in a preview, which holds the keyboard while someone types in it.
+        if window is RipulPreviewWindow { window = RipulChrome.appWindow() }
         var top = window?.rootViewController
         while let presented = top?.presentedViewController, !presented.isBeingDismissed { top = presented }
         return top
@@ -445,12 +459,17 @@ struct WaitingOnYouScreen: View {
     @State private var showingList = false
     /// Sidebar discussion thread pushed from a question card.
     @State private var discussingQuestion: QuestionThreadOpenRequest?
+    @State private var confirmingClearAll = false
+    @State private var listReloadToken = 0
     @StateObject private var dictation = AnswerCardDictationController()
     @FocusState private var focusedTextItemId: String?
 
     private var store: PendingQuestionStore { .shared }
     private var centre: WaitingOnYouCentre { .shared }
     private var items: [PendingAgentQuestion] { WaitingOnYouRules.ordered(store.waiting) }
+    private var clearableWaitingCount: Int { items.filter { !$0.isPermission }.count }
+    private var clearableTotalCount: Int { clearableWaitingCount + store.withdrawn.count }
+    private var remainingPermissionCount: Int { items.filter(\.isPermission).count }
 
     /// A card on the screen: a question waiting on the person, or one its agent withdrew, shown until it is dismissed.
     private enum Entry: Identifiable {
@@ -476,13 +495,14 @@ struct WaitingOnYouScreen: View {
     var body: some View {
         NavigationStack {
             Group {
-                if showingList { QuestionListView(select: selectListed) }
+                if showingList { QuestionListView(reloadToken: listReloadToken, select: selectListed) }
                 else if entries.isEmpty { allClear } else { pager }
             }
             .background(.ripul(.surfaceSunken))
             .navigationTitle(showingList ? "Questions" : "Waiting on You")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
+                ScreenHelpToolbar(key: "questions")
                 // Peter, 23 November 2026: a list beside the cards, to look back over answered and withdrawn questions.
                 ToolbarItem(placement: .topBarLeading) {
                     Button {
@@ -492,6 +512,15 @@ struct WaitingOnYouScreen: View {
                         Label(showingList ? "Cards" : "All Questions", systemImage: showingList ? "rectangle.stack" : "list.bullet")
                     }
                     .uiKitIdentifier("WaitingOnYou.listToggle")
+                }
+                if showingList && clearableTotalCount > 0 {
+                    ToolbarItem(placement: .topBarTrailing) {
+                        Button("Clear All") {
+                            dictation.cancel()
+                            confirmingClearAll = true
+                        }
+                        .uiKitIdentifier("WaitingOnYou.listClearAll")
+                    }
                 }
                 ToolbarItem(placement: .confirmationAction) {
                     Button("Done") {
@@ -509,7 +538,39 @@ struct WaitingOnYouScreen: View {
             }
         }
         .dismissesKeyboardOnTapAway()
+        .environment(\.openURL, OpenURLAction { url in
+            if let chatLink = RipulChatLink.parse(url) {
+                dictation.cancel()
+                centre.close()
+                WaitingOnYouWindow.hide {
+                    NotificationCenter.default.post(name: .ripulOpenAppURL, object: chatLink.openChatURL)
+                }
+                return .handled
+            }
+            if RipulSecureConnection.open(url) { return .handled }
+            if let scheme = url.scheme?.lowercased(), ["http", "https", "mailto", "tel"].contains(scheme) {
+                UIApplication.shared.open(url)
+                return .handled
+            }
+            return .discarded
+        })
         .modifier(SpeechInputWarningModifier(message: $dictation.microphoneWarning))
+        .ripulConfirmationDialog(
+            "Clear all \(clearableTotalCount) \(clearableTotalCount == 1 ? "item" : "items")?",
+            isPresented: $confirmingClearAll,
+            titleVisibility: .visible
+        ) {
+            Button("Clear All (\(clearableTotalCount))", role: .destructive) {
+                clearAll()
+            }
+            Button("Cancel", role: .cancel) {}
+        } message: {
+            if remainingPermissionCount > 0 {
+                Text("Clears \(clearableTotalCount) \(clearableTotalCount == 1 ? "item" : "items") from Waiting on You. \(remainingPermissionCount) permission \(remainingPermissionCount == 1 ? "request stays" : "requests stay") until answered.")
+            } else {
+                Text("Clears everything from Waiting on You. Agents will keep waiting if they still need an answer.")
+            }
+        }
         .onAppear { focus() }
         .onDisappear { dictation.cancel() }
         .onChange(of: centre.openings) { _, _ in focus() }
@@ -570,6 +631,19 @@ struct WaitingOnYouScreen: View {
             .scrollIndicators(.hidden)
             .scrollDismissesKeyboard(.interactively)
             pageControls
+            if clearableTotalCount > 1 {
+                Button {
+                    dictation.cancel()
+                    confirmingClearAll = true
+                } label: {
+                    Text("Clear All (\(clearableTotalCount))")
+                        .font(.ripul(.footnote, weight: .semibold))
+                        .foregroundStyle(.ripul(.textSecondary))
+                }
+                .buttonStyle(.borderless)
+                .padding(.top, 2)
+                .uiKitIdentifier("WaitingOnYou.clearAll")
+            }
         }
         .padding(.bottom, 8)
     }
@@ -644,6 +718,20 @@ struct WaitingOnYouScreen: View {
                         .foregroundStyle(.ripul(.textSecondary))
                         .lineLimit(1)
                         .uiKitIdentifier("WaitingOnYou.card.macSignInTitle")
+                } else if item.isArtefactReview {
+                    Button { openArtefact(item) } label: {
+                        HStack(spacing: 4) {
+                            Text(item.title.isEmpty ? "Artefact" : item.title)
+                                .font(.ripul(.subheadline, weight: .semibold))
+                                .lineLimit(1)
+                            Image(systemName: "chevron.right")
+                                .font(.ripulIcon(.caption2, weight: .semibold))
+                        }
+                        .foregroundStyle(.ripul(.textSecondary))
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityHint("Opens the artefact")
+                    .uiKitIdentifier("WaitingOnYou.card.artefactTitle")
                 } else {
                     Button { openInChat(item) } label: {
                         HStack(spacing: 4) {
@@ -668,10 +756,8 @@ struct WaitingOnYouScreen: View {
                         .uiKitIdentifier("WaitingOnYou.card.recipients")
                 }
 
-                Text(questionText(item))
-                    .font(.ripul(.body))
-                    .foregroundStyle(.ripul(.text))
-                    .textSelection(.enabled)
+                NativeChatMarkdownBody(content: item.question, selectable: true)
+                    .equatable()
                     .frame(maxWidth: .infinity, alignment: .leading)
                     .uiKitIdentifier("WaitingOnYou.card.question")
 
@@ -692,6 +778,8 @@ struct WaitingOnYouScreen: View {
                             .foregroundStyle(.ripul(.warning))
                         Text(item.isMacSignIn
                              ? "Tap Sign In to try again."
+                             : item.canReplyInCard
+                             ? "Tap Send to try once more, or open the chat."
                              : item.confirmsAnswer && item.options?.isEmpty == false
                              ? "Press OK to try once more, or answer it in its chat."
                              : "Choose again to try once more, or answer it in its chat.")
@@ -718,7 +806,9 @@ struct WaitingOnYouScreen: View {
         let (icon, words): (String, String) = item.isMacSignIn ? ("person.badge.key", "Signed out of Ripul")
             : item.isMacDialog ? ("macwindow", "macOS is asking")
             : item.isFleetAsk ? ("desktopcomputer", "Your Mac asks")
+            : item.isArtefactReview ? ("rectangle.grid.1x2", item.header ?? "Artefact review")
             : item.isMention ? ("at", "\(item.fromName ?? "Someone") mentioned you")
+            : item.isReplyCta ? ("bubble.left.and.text.bubble.right", item.header ?? "Reply in chat")
             : item.isPermission ? ("lock.shield", item.header ?? "Permission needed")
             // Marked as a decision by its agent (D10 in Projects): the answer is kept as one.
             : item.decision.map { ("arrow.triangle.branch", "Decision · \($0.levelName)") }
@@ -732,11 +822,6 @@ struct WaitingOnYouScreen: View {
             .background((isWarning ? Color.ripul(.warning) : Color.accentColor).opacity(0.14), in: Capsule())
             .lineLimit(1)
             .uiKitIdentifier("WaitingOnYou.card.kind")
-    }
-
-    private func questionText(_ item: PendingAgentQuestion) -> AttributedString {
-        (try? AttributedString(markdown: item.question, options: .init(interpretedSyntax: .inlineOnlyPreservingWhitespace)))
-            ?? AttributedString(item.question)
     }
 
     private func age(_ item: PendingAgentQuestion) -> String {
@@ -774,7 +859,21 @@ struct WaitingOnYouScreen: View {
             .disabled(signingIn)
             .modifier(WaitingProminentButton())
             .uiKitIdentifier("WaitingOnYou.card.signInMac")
-        } else if item.isMention || item.isMacDialog || item.isFleetAsk {
+        } else if item.isArtefactReview {
+            let openCount = item.artefactOpenCount ?? 0
+            let buttonTitle = openCount > 0 ? "Open Artefact (\(openCount))" : "Open Artefact"
+            Button { openArtefact(item) } label: {
+                Label(buttonTitle, systemImage: "rectangle.grid.1x2")
+                    .frame(maxWidth: .infinity)
+            }
+            .modifier(WaitingProminentButton())
+            .uiKitIdentifier("WaitingOnYou.card.openArtefact")
+        } else if item.canReplyInCard {
+            let sending: String? = { if case .sending(let value) = phase { return value } else { return nil } }()
+            VStack(alignment: .leading, spacing: 10) {
+                textAnswer(item, sending: sending)
+            }
+        } else if item.isMention || item.isReplyCta || item.isMacDialog || item.isFleetAsk {
             Button { openInChat(item) } label: {
                 Label(item.isMacDialog ? "Show the Question" : item.isFleetAsk ? "Answer" : "Open the Chat",
                       systemImage: item.isMacDialog ? "macwindow" : item.isFleetAsk ? "checkmark.circle" : "bubble.left.and.text.bubble.right")
@@ -834,7 +933,7 @@ struct WaitingOnYouScreen: View {
                                 .foregroundStyle(.ripul(.text))
                                 .multilineTextAlignment(.leading)
                             if let detail = option.description, !detail.isEmpty {
-                                Text(detail)
+                                Text(QuestionCardMarkdown.inlineAttributed(detail))
                                     .font(.ripul(.footnote))
                                     .foregroundStyle(.ripul(.textSecondary))
                                     .multilineTextAlignment(.leading)
@@ -975,6 +1074,9 @@ struct WaitingOnYouScreen: View {
         let isDictating = dictation.isListening(to: item.id)
         let finalizing = isDictating && dictation.isFinalizing
         let placeholder: String = {
+            if item.isReplyCta {
+                return canDictate ? "Type or speak a reply" : "Type a reply"
+            }
             if item.options?.isEmpty == false {
                 return canDictate ? "Or type or speak an answer" : "Or type an answer"
             }
@@ -1090,17 +1192,22 @@ struct WaitingOnYouScreen: View {
                 .uiKitIdentifier("WaitingOnYou.card.discuss")
             }
             // A card whose main button already opens the chat does not offer it twice.
-            if item.isAnswerableHere {
-                Button("Open Chat") { openInChat(item) }
-                    .foregroundStyle(.ripul(.textSecondary))
+            if item.isAnswerableHere || item.canReplyInCard {
+                Button(item.canReplyInCard ? "Open the Chat" : "Open Chat") { openInChat(item) }
+                    .foregroundStyle(item.canReplyInCard ? Color.accentColor : Color.ripul(.textSecondary))
                     .uiKitIdentifier("WaitingOnYou.card.openChat")
+            }
+            if !item.isArtefactReview, let aid = item.artefactId, !aid.isEmpty {
+                Button("Open Artefact") { openArtefact(item) }
+                    .foregroundStyle(Color.accentColor)
+                    .uiKitIdentifier("WaitingOnYou.card.openLinkedArtefact")
             }
             Spacer(minLength: 0)
             // Clearing never answers: a permission request stays until it is answered.
             // A macOS dialog can be dismissed permanently (for example if the Mac was
             // erased or the person already handled it at the Mac).
             if !item.isPermission {
-                Button(item.isMention ? "Mark as Read" : (item.isMacDialog || item.isMacSignIn) ? "Dismiss" : "Clear") { clear(item) }
+                Button((item.isMention || item.isReplyCta) ? "Mark as Read" : (item.isMacDialog || item.isMacSignIn) ? "Dismiss" : "Clear") { clear(item) }
                     .foregroundStyle(.ripul(.textSecondary))
                     .uiKitIdentifier("WaitingOnYou.card.clear")
             }
@@ -1214,19 +1321,22 @@ struct WaitingOnYouScreen: View {
                 .accessibilityHint("Opens the chat")
                 .uiKitIdentifier("WaitingOnYou.withdrawn.chat")
 
-                Text(withdrawnQuestionText(item))
-                    .font(.ripul(.body))
-                    .foregroundStyle(.ripul(.textSecondary))
-                    .textSelection(.enabled)
+                NativeChatMarkdownBody(content: item.question, selectable: true)
+                    .equatable()
+                    .opacity(0.75)
                     .frame(maxWidth: .infinity, alignment: .leading)
                     .uiKitIdentifier("WaitingOnYou.withdrawn.question")
 
                 if let reason = item.reason, !reason.isEmpty {
-                    Label(reason, systemImage: "text.bubble")
-                        .font(.ripul(.subheadline))
-                        .foregroundStyle(.ripul(.text))
-                        .frame(maxWidth: .infinity, alignment: .leading)
-                        .uiKitIdentifier("WaitingOnYou.withdrawn.reason")
+                    Label {
+                        Text(QuestionCardMarkdown.inlineAttributed(reason))
+                    } icon: {
+                        Image(systemName: "text.bubble")
+                    }
+                    .font(.ripul(.subheadline))
+                    .foregroundStyle(.ripul(.text))
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .uiKitIdentifier("WaitingOnYou.withdrawn.reason")
                 }
                 Text("Nothing is waiting for your answer.")
                     .font(.ripul(.footnote))
@@ -1252,11 +1362,6 @@ struct WaitingOnYouScreen: View {
         .ripulHideScrollEdgeEffects()
         .scrollBounceBehavior(.basedOnSize)
         .uiKitIdentifier("WaitingOnYou.withdrawnCard")
-    }
-
-    private func withdrawnQuestionText(_ item: WithdrawnAgentQuestion) -> AttributedString {
-        (try? AttributedString(markdown: item.question, options: .init(interpretedSyntax: .inlineOnlyPreservingWhitespace)))
-            ?? AttributedString(item.question)
     }
 
     private func withdrawnAge(_ item: WithdrawnAgentQuestion) -> String {
@@ -1291,11 +1396,38 @@ struct WaitingOnYouScreen: View {
         if item.isMention { store.clearMentions(anyOf: [item.chatId]) } else { store.dismiss(item) }
     }
 
+    private func clearAll() {
+        dictation.cancel()
+        store.dismissAllClearable()
+        listReloadToken &+= 1
+        let remainingIds = Set(entries.map(\.id))
+        phases = phases.filter { remainingIds.contains($0.key) }
+        drafts = drafts.filter { remainingIds.contains($0.key) }
+        selections = selections.filter { remainingIds.contains($0.key) }
+        if !showingList && entries.isEmpty {
+            centre.close()
+        }
+    }
+
     private func openInChat(_ item: PendingAgentQuestion) {
         dictation.cancel()
         let open = store.openQuestion
         centre.close()
         WaitingOnYouWindow.hide { open?(item) }
+    }
+
+    private func openArtefact(_ item: PendingAgentQuestion) {
+        guard let artefactId = item.artefactId, !artefactId.isEmpty else {
+            openInChat(item)
+            return
+        }
+        dictation.cancel()
+        let encoded = artefactId.addingPercentEncoding(withAllowedCharacters: .urlPathAllowed) ?? artefactId
+        guard let url = URL(string: "\(AgentConfiguration.defaultBaseURL.absoluteString)/popup#/artefacts/\(encoded)") else { return }
+        centre.close()
+        WaitingOnYouWindow.hide {
+            _ = RipulSecureConnection.open(url)
+        }
     }
 }
 

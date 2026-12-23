@@ -1,3 +1,4 @@
+import Combine
 import Foundation
 import Observation
 import SwiftUI
@@ -83,9 +84,9 @@ public struct QuestionThreadOpenRequest: Identifiable, Hashable, Sendable {
     public init(record: QuestionThreadRecord) {
         self.init(
             chatId: record.chatId,
-            questionId: record.anchorId ?? "",
-            title: record.title.isEmpty ? "Thread" : record.title,
-            question: record.lastMessagePreview ?? "",
+            questionId: record.anchorKind == "topic" ? "" : (record.anchorId ?? ""),
+            title: record.title.isEmpty ? "Topic" : record.title,
+            question: record.anchorKind == "topic" ? "" : (record.lastMessagePreview ?? ""),
             machineId: record.machineId,
             threadId: record.id
         )
@@ -99,6 +100,10 @@ public struct QuestionThreadRecord: Codable, Equatable, Identifiable, Sendable {
     public let anchorKind: String
     public let anchorId: String?
     public let title: String
+    public let summary: String?
+    public let defaultAgentKey: String?
+    public let defaultAgentTitle: String?
+    public let pinned: Bool?
     public let status: String
     public let contextMode: String?
     public let workerChatId: String?
@@ -110,16 +115,32 @@ public struct QuestionThreadRecord: Codable, Equatable, Identifiable, Sendable {
     public let closedAt: Double?
     public let lastMessagePreview: String?
     public let lastSenderKind: String?
+    public let lastSenderName: String?
     public let activeState: String?
     public let activeGoal: String?
 
     public var isForked: Bool { contextMode == "forked" }
+    public var isRoomTopic: Bool { anchorKind == "topic" && chatId.hasPrefix("room_") }
+    public var isPinned: Bool { pinned == true }
+
+    /// Extract the owning agent's chatId from `agent:<machineId>/<chatId>`.
+    public var defaultAgentChatId: String? {
+        guard let key = defaultAgentKey, key.hasPrefix("agent:") else { return nil }
+        let rest = key.dropFirst("agent:".count)
+        guard let slash = rest.firstIndex(of: "/") else { return nil }
+        let cid = String(rest[rest.index(after: slash)...])
+        return cid.isEmpty ? nil : cid
+    }
 
     /// Chat id whose live action stream belongs to this thread: the isolated
-    /// `workerChatId` once forked, otherwise the owning parent `chatId`.
+    /// `workerChatId` once forked, the default room agent's chatId for a room topic,
+    /// otherwise the owning parent `chatId`.
     public var streamChatId: String {
         if isForked, let workerChatId, !workerChatId.isEmpty {
             return workerChatId
+        }
+        if isRoomTopic, let agentChatId = defaultAgentChatId {
+            return agentChatId
         }
         return chatId
     }
@@ -139,6 +160,10 @@ public struct QuestionThreadRecord: Codable, Equatable, Identifiable, Sendable {
         anchorKind: String = "question",
         anchorId: String? = nil,
         title: String,
+        summary: String? = nil,
+        defaultAgentKey: String? = nil,
+        defaultAgentTitle: String? = nil,
+        pinned: Bool? = nil,
         status: String = "open",
         contextMode: String? = nil,
         workerChatId: String? = nil,
@@ -150,6 +175,7 @@ public struct QuestionThreadRecord: Codable, Equatable, Identifiable, Sendable {
         closedAt: Double? = nil,
         lastMessagePreview: String? = nil,
         lastSenderKind: String? = nil,
+        lastSenderName: String? = nil,
         activeState: String? = nil,
         activeGoal: String? = nil
     ) {
@@ -159,6 +185,10 @@ public struct QuestionThreadRecord: Codable, Equatable, Identifiable, Sendable {
         self.anchorKind = anchorKind
         self.anchorId = anchorId
         self.title = title
+        self.summary = summary
+        self.defaultAgentKey = defaultAgentKey
+        self.defaultAgentTitle = defaultAgentTitle
+        self.pinned = pinned
         self.status = status
         self.contextMode = contextMode
         self.workerChatId = workerChatId
@@ -170,6 +200,7 @@ public struct QuestionThreadRecord: Codable, Equatable, Identifiable, Sendable {
         self.closedAt = closedAt
         self.lastMessagePreview = lastMessagePreview
         self.lastSenderKind = lastSenderKind
+        self.lastSenderName = lastSenderName
         self.activeState = activeState
         self.activeGoal = activeGoal
     }
@@ -257,6 +288,22 @@ public struct QuestionThreadResponse: Codable, Equatable, Sendable {
     public let thread: QuestionThreadRecord
     public let messages: [QuestionThreadMessage]
     public let question: QuestionThreadCardSnapshot?
+    public let hasOlder: Bool?
+    public let olderCount: Int?
+
+    public init(
+        thread: QuestionThreadRecord,
+        messages: [QuestionThreadMessage],
+        question: QuestionThreadCardSnapshot?,
+        hasOlder: Bool? = nil,
+        olderCount: Int? = nil
+    ) {
+        self.thread = thread
+        self.messages = messages
+        self.question = question
+        self.hasOlder = hasOlder
+        self.olderCount = olderCount
+    }
 }
 
 public enum QuestionThreadRules {
@@ -338,6 +385,23 @@ public enum QuestionThreadRules {
             }
     }
 
+    /// Filter and order room topics for the Topics-first room view.
+    /// Open before closed, pinned first, live working turns next, then most recently updated.
+    public static func roomTopics(from threads: [QuestionThreadRecord], includeClosed: Bool = false) -> [QuestionThreadRecord] {
+        threads
+            .filter { $0.anchorKind == "topic" && (includeClosed || $0.status == "open") }
+            .sorted { a, b in
+                let aOpen = a.status == "open"
+                let bOpen = b.status == "open"
+                if aOpen != bOpen { return aOpen }
+                if a.isPinned != b.isPinned { return a.isPinned }
+                let aLive = a.activeState != nil
+                let bLive = b.activeState != nil
+                if aLive != bLive { return aLive }
+                return a.updatedAt > b.updatedAt
+            }
+    }
+
     public static func activeThreadStatusText(state: String?, goal: String?) -> String? {
         guard let state, !state.isEmpty else { return nil }
         switch state {
@@ -373,6 +437,54 @@ public enum QuestionThreadRules {
             return deliveryStatusText(for: inFlight) ?? "Working on it…"
         }
         return sending ? "Sending…" : nil
+    }
+
+    /// Merges a refreshed newest-tail page into already-loaded thread messages without
+    /// discarding earlier pages the user loaded via `beforeSeq`.
+    public static func mergeLatestWindow(
+        existing: [QuestionThreadMessage],
+        incoming: [QuestionThreadMessage],
+        existingOlderCount: Int,
+        incomingOlderCount: Int
+    ) -> (messages: [QuestionThreadMessage], olderCount: Int) {
+        guard !existing.isEmpty,
+              let firstExistingSeq = existing.first?.seq,
+              let lastExistingSeq = existing.last?.seq,
+              let firstIncomingSeq = incoming.first?.seq,
+              firstExistingSeq < firstIncomingSeq,
+              lastExistingSeq + 1 >= firstIncomingSeq else {
+            return (incoming, max(0, incomingOlderCount))
+        }
+        let incomingIds = Set(incoming.map(\.id))
+        let preservedPrefix = existing.filter { $0.seq < firstIncomingSeq && !incomingIds.contains($0.id) }
+        if preservedPrefix.isEmpty {
+            return (incoming, max(0, incomingOlderCount))
+        }
+        let combined = (preservedPrefix + incoming).sorted { a, b in
+            if a.seq != b.seq { return a.seq < b.seq }
+            return a.createdAt < b.createdAt
+        }
+        return (combined, max(0, existingOlderCount))
+    }
+
+    /// Prepends an older page fetched with `beforeSeq` ahead of the currently loaded messages.
+    public static func prependOlderPage(
+        existing: [QuestionThreadMessage],
+        olderPage: [QuestionThreadMessage]
+    ) -> [QuestionThreadMessage] {
+        guard !olderPage.isEmpty else { return existing }
+        var seen = Set<String>()
+        var combined: [QuestionThreadMessage] = []
+        combined.reserveCapacity(olderPage.count + existing.count)
+        for msg in olderPage + existing {
+            if seen.insert(msg.id).inserted {
+                combined.append(msg)
+            }
+        }
+        return combined.sorted { a, b in
+            if a.seq != b.seq { return a.seq < b.seq }
+            return a.createdAt < b.createdAt
+        }
     }
 
     /// Projects thread messages into `NativeChatMessage` values so `QuestionThreadView`
@@ -544,9 +656,17 @@ actor QuestionThreadAPI {
         return try await post(url: url, payload: payload, token: token)
     }
 
-    func fetch(threadId: String, token: String) async throws -> QuestionThreadResponse {
+    func fetch(threadId: String, beforeSeq: Int? = nil, token: String) async throws -> QuestionThreadResponse {
         let encoded = threadId.addingPercentEncoding(withAllowedCharacters: .urlPathAllowed) ?? threadId
-        let url = AgentConfiguration.defaultBaseURL.appendingPathComponent("api/v1/threads/\(encoded)")
+        let baseURL = AgentConfiguration.defaultBaseURL.appendingPathComponent("api/v1/threads/\(encoded)")
+        let url: URL
+        if let beforeSeq, beforeSeq > 0 {
+            var components = URLComponents(url: baseURL, resolvingAgainstBaseURL: false)
+            components?.queryItems = [URLQueryItem(name: "beforeSeq", value: String(beforeSeq))]
+            url = components?.url ?? baseURL
+        } else {
+            url = baseURL
+        }
         var req = URLRequest(url: url)
         req.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization")
         req.cachePolicy = .reloadIgnoringLocalCacheData
@@ -578,11 +698,53 @@ actor QuestionThreadAPI {
         return QuestionThreadRules.decodeListResponse(data) ?? []
     }
 
-    func sendMessage(threadId: String, text: String, clientMessageId: String, machineId: String?, token: String) async throws -> QuestionThreadResponse {
+    func listTopics(chatId: String, token: String) async throws -> [QuestionThreadRecord] {
+        var components = URLComponents(
+            url: AgentConfiguration.defaultBaseURL.appendingPathComponent("api/v1/threads"),
+            resolvingAgainstBaseURL: false
+        )
+        components?.queryItems = [
+            URLQueryItem(name: "chatId", value: chatId),
+            URLQueryItem(name: "anchorKind", value: "topic"),
+        ]
+        guard let url = components?.url else { return [] }
+        var req = URLRequest(url: url)
+        req.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization")
+        req.cachePolicy = .reloadIgnoringLocalCacheData
+        req.timeoutInterval = 15
+        let (data, response) = try await URLSession.shared.data(for: req)
+        try validate(response: response, data: data)
+        return QuestionThreadRules.decodeListResponse(data) ?? []
+    }
+
+    func createTopic(chatId: String, title: String, summary: String? = nil, token: String) async throws -> QuestionThreadResponse {
+        let url = AgentConfiguration.defaultBaseURL.appendingPathComponent("api/v1/threads")
+        var payload: [String: Any] = ["chatId": chatId, "title": title]
+        if let summary, !summary.isEmpty { payload["summary"] = summary }
+        return try await post(url: url, payload: payload, token: token)
+    }
+
+    func updateTopic(threadId: String, payload: [String: Any], token: String) async throws -> QuestionThreadResponse {
+        let encoded = threadId.addingPercentEncoding(withAllowedCharacters: .urlPathAllowed) ?? threadId
+        let url = AgentConfiguration.defaultBaseURL.appendingPathComponent("api/v1/threads/\(encoded)/update")
+        return try await post(url: url, payload: payload, token: token)
+    }
+
+    func sendMessage(
+        threadId: String,
+        text: String,
+        clientMessageId: String,
+        machineId: String?,
+        mode: String? = nil,
+        addressedTo: [String] = [],
+        token: String
+    ) async throws -> QuestionThreadResponse {
         let encoded = threadId.addingPercentEncoding(withAllowedCharacters: .urlPathAllowed) ?? threadId
         let url = AgentConfiguration.defaultBaseURL.appendingPathComponent("api/v1/threads/\(encoded)/messages")
         var payload: [String: Any] = ["text": text, "clientMessageId": clientMessageId]
         if let machineId, !machineId.isEmpty { payload["machineId"] = machineId }
+        if let mode, !mode.isEmpty { payload["mode"] = mode }
+        if !addressedTo.isEmpty { payload["addressedTo"] = addressedTo }
         return try await post(url: url, payload: payload, token: token)
     }
 
@@ -630,17 +792,45 @@ final class QuestionThreadModel {
     private(set) var messages: [QuestionThreadMessage] = []
     private(set) var question: QuestionThreadCardSnapshot?
     private(set) var loading = false
+    private(set) var loadingOlder = false
+    private(set) var olderCount = 0
     private(set) var sending = false
     private(set) var forking = false
+    private(set) var updatingStatus = false
+    var roomTopicMode: String = "agent"
     private(set) var error: String?
     private(set) var justUpdatedCard = false
 
     @ObservationIgnored private var pendingLocalMessages: [QuestionThreadMessage] = []
     @ObservationIgnored private var liveStreamMessages: [NativeChatMessage] = []
     @ObservationIgnored private var lastAmendedAt: Double?
+    @ObservationIgnored let hasSeededMessages: Bool
+    @ObservationIgnored let initialFetchedAt: TimeInterval?
+    @ObservationIgnored var onResponseApplied: ((QuestionThreadResponse) -> Void)?
 
-    init(request: QuestionThreadOpenRequest) {
+    init(
+        request: QuestionThreadOpenRequest,
+        initialRecord: QuestionThreadRecord? = nil,
+        initialMessages: [QuestionThreadMessage]? = nil,
+        initialOlderCount: Int? = nil,
+        initialFetchedAt: TimeInterval? = nil,
+        onResponseApplied: ((QuestionThreadResponse) -> Void)? = nil
+    ) {
         self.request = request
+        self.thread = initialRecord
+        self.olderCount = max(0, initialOlderCount ?? 0)
+        self.initialFetchedAt = initialFetchedAt
+        self.onResponseApplied = onResponseApplied
+        if let initialMessages {
+            self.messages = initialMessages
+            self.hasSeededMessages = true
+            self.syncChatStore(loadingState: .ready)
+        } else {
+            self.hasSeededMessages = false
+            if initialRecord?.isRoomTopic == true {
+                self.chatStore.applyLoadingState(.loading, chatId: request.chatId)
+            }
+        }
     }
 
     var nonSystemMessageCount: Int {
@@ -688,7 +878,8 @@ final class QuestionThreadModel {
         var projected = QuestionThreadRules.nativeChatMessages(
             from: combinedMessages,
             chatId: request.chatId,
-            agentName: question?.chatTitle
+            agentName: question?.chatTitle,
+            currentUserId: PendingQuestionStore.shared.accountId
         )
         if hasInFlight, !liveStreamMessages.isEmpty {
             let existingIds = Set(projected.map(\.id))
@@ -700,25 +891,31 @@ final class QuestionThreadModel {
             }
             projected.append(contentsOf: extras)
         }
-        chatStore.applyMessages(projected, chatId: request.chatId, loadingState: loadingState)
+        chatStore.applyMessages(projected, chatId: request.chatId, loadingState: loadingState, truncatedCount: olderCount)
     }
 
-    func open() async {
+    func open(waitBeforeApply: (@MainActor () async -> Void)? = nil) async {
         guard let token = PendingQuestionStore.shared.historyToken() else {
+            await waitBeforeApply?()
             error = "Sign in to Ripul to open discussion threads."
             syncChatStore(loadingState: .ready)
             return
         }
-        loading = true
-        error = nil
-        if messages.isEmpty {
+        let showSpinner = messages.isEmpty
+        if showSpinner {
+            loading = true
             chatStore.applyLoadingState(.loading, chatId: request.chatId)
         }
+        error = nil
         defer { loading = false }
         do {
             let res = try await QuestionThreadAPI.shared.open(request, token: token)
+            await waitBeforeApply?()
+            guard !Task.isCancelled else { return }
             apply(res)
         } catch {
+            await waitBeforeApply?()
+            guard !Task.isCancelled else { return }
             self.error = error.localizedDescription
             syncChatStore(loadingState: .ready)
         }
@@ -728,6 +925,32 @@ final class QuestionThreadModel {
         guard let threadId = thread?.id, let token = PendingQuestionStore.shared.historyToken() else { return }
         if let res = try? await QuestionThreadAPI.shared.fetch(threadId: threadId, token: token) {
             apply(res)
+        }
+    }
+
+    func loadOlder() async {
+        guard !loadingOlder,
+              olderCount > 0,
+              let threadId = thread?.id ?? request.threadId,
+              let earliestSeq = messages.first?.seq,
+              earliestSeq > 1,
+              let token = PendingQuestionStore.shared.historyToken() else {
+            return
+        }
+        loadingOlder = true
+        defer { loadingOlder = false }
+        if let res = try? await QuestionThreadAPI.shared.fetch(threadId: threadId, beforeSeq: earliestSeq, token: token) {
+            thread = res.thread
+            messages = QuestionThreadRules.prependOlderPage(existing: messages, olderPage: res.messages)
+            olderCount = max(0, res.olderCount ?? 0)
+            syncChatStore(loadingState: .ready)
+            onResponseApplied?(QuestionThreadResponse(
+                thread: res.thread,
+                messages: messages,
+                question: question ?? res.question,
+                hasOlder: olderCount > 0,
+                olderCount: olderCount
+            ))
         }
     }
 
@@ -754,7 +977,31 @@ final class QuestionThreadModel {
         }
     }
 
-    func send(_ rawText: String) async -> Bool {
+    func toggleStatus() async -> Bool {
+        guard !updatingStatus, let thread else { return false }
+        guard let token = PendingQuestionStore.shared.historyToken() else {
+            error = "Sign in to Ripul to update this topic."
+            return false
+        }
+        updatingStatus = true
+        error = nil
+        defer { updatingStatus = false }
+        let nextStatus = thread.status == "closed" ? "open" : "closed"
+        var payload: [String: Any] = ["status": nextStatus]
+        if nextStatus == "closed", thread.isRoomTopic, let summary = thread.summary, !summary.isEmpty {
+            payload["postOutcomeToFeed"] = true
+        }
+        do {
+            let res = try await QuestionThreadAPI.shared.updateTopic(threadId: thread.id, payload: payload, token: token)
+            apply(res)
+            return true
+        } catch {
+            self.error = error.localizedDescription
+            return false
+        }
+    }
+
+    func send(_ rawText: String, addressedTo: [String] = []) async -> Bool {
         let trimmed = rawText.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty, !sending else { return false }
         if thread == nil {
@@ -768,6 +1015,8 @@ final class QuestionThreadModel {
         sending = true
         error = nil
         justUpdatedCard = false
+        let isRoomTopic = thread?.isRoomTopic == true
+        let activeMode = isRoomTopic ? roomTopicMode : nil
         let clientMessageId = "tm_\(UUID().uuidString.replacingOccurrences(of: "-", with: "").prefix(16))"
         let nowMs = Date().timeIntervalSince1970 * 1000
         let optimistic = QuestionThreadMessage(
@@ -779,7 +1028,7 @@ final class QuestionThreadModel {
             senderName: "You",
             body: trimmed,
             inReplyTo: nil,
-            deliveryState: "sending",
+            deliveryState: (isRoomTopic && activeMode == "group") ? nil : "sending",
             deliveryDetail: nil,
             deliveryGoal: nil,
             createdAt: nowMs,
@@ -794,6 +1043,8 @@ final class QuestionThreadModel {
                 text: trimmed,
                 clientMessageId: clientMessageId,
                 machineId: question?.machineId ?? request.machineId,
+                mode: activeMode,
+                addressedTo: addressedTo,
                 token: token
             )
             pendingLocalMessages.removeAll { $0.id == clientMessageId }
@@ -809,8 +1060,15 @@ final class QuestionThreadModel {
 
     private func apply(_ res: QuestionThreadResponse) {
         thread = res.thread
-        messages = res.messages
-        if !res.messages.contains(where: \.isInFlight) && pendingLocalMessages.isEmpty {
+        let merged = QuestionThreadRules.mergeLatestWindow(
+            existing: messages,
+            incoming: res.messages,
+            existingOlderCount: olderCount,
+            incomingOlderCount: res.olderCount ?? 0
+        )
+        messages = merged.messages
+        olderCount = merged.olderCount
+        if !messages.contains(where: \.isInFlight) && pendingLocalMessages.isEmpty {
             liveStreamMessages = []
         }
         if let snapshot = res.question {
@@ -821,6 +1079,13 @@ final class QuestionThreadModel {
             question = snapshot
         }
         syncChatStore(loadingState: .ready)
+        onResponseApplied?(QuestionThreadResponse(
+            thread: res.thread,
+            messages: messages,
+            question: question ?? res.question,
+            hasOlder: olderCount > 0,
+            olderCount: olderCount
+        ))
     }
 }
 
@@ -882,12 +1147,32 @@ public enum QuestionThreadWindow {
     }
 }
 
-/// Focused sidebar discussion view anchored to a question card.
+/// How `QuestionThreadView` is presented: inside its own modal sheet
+/// (`QuestionThreadWindow`) or push-navigated inside `RipulAgentScreen`'s
+/// `SlidePanelOverlay` (where `GlassTopBar` owns the title, back button,
+/// Topics navigator, and overflow menu).
+public enum QuestionThreadPresentation: Equatable, Sendable {
+    case modal
+    case pushed(topInset: CGFloat = 0)
+
+    var isPushed: Bool {
+        if case .pushed = self { return true }
+        return false
+    }
+
+    var pushedTopInset: CGFloat {
+        if case .pushed(let topInset) = self { return topInset }
+        return 0
+    }
+}
+
+/// Focused sidebar discussion view anchored to a question card or room topic.
 /// Unified on `NativeChatView` + `NativeChatInput` so thread bubbles, Markdown,
 /// code blocks, links, dictation, and Liquid Glass composer match regular chats.
 public struct QuestionThreadView: View {
     let bridge: AgentBridge
     let request: QuestionThreadOpenRequest
+    let presentation: QuestionThreadPresentation
     var onAnswered: (() -> Void)? = nil
 
     @State private var model: QuestionThreadModel
@@ -896,7 +1181,12 @@ public struct QuestionThreadView: View {
     @State private var customAnswerText = ""
     @State private var emptyAttachments: [NativeImageAttachment] = []
     @State private var emptyPhotos: [PhotosPickerItem] = []
-    @State private var composerHeight: CGFloat = 88
+    @State private var addressedParticipants: [String] = []
+    @State private var composerHeight: CGFloat
+    @State private var navigationBottomInset: CGFloat = 0
+    @State private var composerCollapsed = false
+    @State private var composerRestingDrop: CGFloat = 0
+    @State private var composerRestingLift: CGFloat = 0
     @State private var speechProvider: Any? = nil
     @StoredDefault(SpeechPreferences.dictationProviderKey, store: SpeechPreferences.store) private var dictationProviderPreference = "apple"
     @State private var selectedIndices: Set<Int> = []
@@ -907,17 +1197,40 @@ public struct QuestionThreadView: View {
     @State private var liveStreamToken: UUID?
     @State private var subscribedThreadId: String?
 
-    public init(bridge: AgentBridge, request: QuestionThreadOpenRequest, onAnswered: (() -> Void)? = nil) {
+    public init(
+        bridge: AgentBridge,
+        request: QuestionThreadOpenRequest,
+        presentation: QuestionThreadPresentation = .modal,
+        initialRecord: QuestionThreadRecord? = nil,
+        initialMessages: [QuestionThreadMessage]? = nil,
+        initialOlderCount: Int? = nil,
+        initialFetchedAt: TimeInterval? = nil,
+        onResponseApplied: ((QuestionThreadResponse) -> Void)? = nil,
+        onAnswered: (() -> Void)? = nil
+    ) {
         self.bridge = bridge
         self.request = request
+        self.presentation = presentation
         self.onAnswered = onAnswered
-        self._model = State(initialValue: QuestionThreadModel(request: request))
+        self._model = State(initialValue: QuestionThreadModel(
+            request: request,
+            initialRecord: initialRecord,
+            initialMessages: initialMessages,
+            initialOlderCount: initialOlderCount,
+            initialFetchedAt: initialFetchedAt,
+            onResponseApplied: onResponseApplied
+        ))
         self._selectedTab = State(initialValue: request.initialTab)
+        let hasModeToggle = (initialRecord?.isRoomTopic == true) && !(initialRecord?.defaultAgentTitle?.isEmpty ?? true)
+        self._composerHeight = State(initialValue: hasModeToggle ? 116 : 88)
     }
 
     private var activeSnapshot: QuestionThreadCardSnapshot? { model.question }
+    private var isRoomTopic: Bool { model.thread?.isRoomTopic == true }
     private var hasQuestionTab: Bool {
-        activeSnapshot != nil || !request.questionId.isEmpty || !request.question.isEmpty
+        if model.thread?.anchorKind == "topic" { return false }
+        if model.thread?.anchorKind == "artefact_item" && request.questionId.isEmpty { return false }
+        return activeSnapshot != nil || !request.questionId.isEmpty || !request.question.isEmpty
     }
     private var displayQuestion: String { activeSnapshot?.question ?? request.question }
     private var displayOptions: [PendingQuestionOption] { activeSnapshot?.options ?? [] }
@@ -926,6 +1239,57 @@ public struct QuestionThreadView: View {
     private var streamChatId: String { model.thread?.streamChatId ?? request.chatId }
 
     public var body: some View {
+        Group {
+            if presentation == .modal {
+                coreBody
+                    .navigationTitle(hasQuestionTab ? "" : (model.thread?.title ?? request.title))
+                    .navigationBarTitleDisplayMode(.inline)
+                    .toolbar {
+                        if hasQuestionTab {
+                            ToolbarItem(placement: .principal) {
+                                tabSwitcher
+                            }
+                        } else if let thread = model.thread {
+                            ToolbarItem(placement: .topBarTrailing) {
+                                Menu {
+                                    Button {
+                                        Task { _ = await model.toggleStatus() }
+                                    } label: {
+                                        Label(
+                                            thread.status == "closed" ? "Reopen topic" : "Resolve topic",
+                                            systemImage: thread.status == "closed" ? "arrow.uturn.backward.circle" : "checkmark.circle"
+                                        )
+                                    }
+                                    .disabled(model.updatingStatus)
+
+                                    if thread.isForked {
+                                        Label("Forked · Isolated context", systemImage: "arrow.triangle.branch")
+                                    } else if thread.defaultAgentKey != nil {
+                                        Button {
+                                            showingForkConfirm = true
+                                        } label: {
+                                            Label(
+                                                model.forking ? "Forking…" : "Fork into own chat",
+                                                systemImage: "arrow.triangle.branch"
+                                            )
+                                        }
+                                        .disabled(model.forking || model.sending)
+                                    }
+                                } label: {
+                                    Image(systemName: "ellipsis.circle")
+                                        .accessibilityLabel("Topic actions")
+                                }
+                                .uiKitIdentifier("QuestionThread.topicActions")
+                            }
+                        }
+                    }
+            } else {
+                coreBody
+            }
+        }
+    }
+
+    private var coreBody: some View {
         VStack(spacing: 0) {
             if hasQuestionTab && selectedTab == .question {
                 questionTab
@@ -933,31 +1297,28 @@ public struct QuestionThreadView: View {
                 discussionTab
             }
         }
-        .background(Color.ripul(.canvas))
-        .navigationTitle(hasQuestionTab ? "" : (model.thread?.title ?? request.title))
-        .navigationBarTitleDisplayMode(.inline)
-        .toolbar {
-            if hasQuestionTab {
-                ToolbarItem(placement: .principal) {
-                    tabSwitcher
-                }
-            }
-        }
+        .background(Color.ripul(.canvas).ignoresSafeArea())
         .onChange(of: selectedTab) { _, nextTab in
             if nextTab == .question {
                 UIApplication.shared.sendAction(#selector(UIResponder.resignFirstResponder), to: nil, from: nil, for: nil)
             }
         }
         .onAppear {
-            if speechProvider == nil { speechProvider = makeSpeechProvider() }
             if let activeId = model.thread?.id ?? request.threadId {
                 QuestionThreadWindow.setActiveThreadId(activeId)
             }
-            if liveStreamToken == nil {
-                liveStreamToken = ThreadLiveStreamBus.shared.subscribe { threadId, rows in
-                    guard threadId == (model.thread?.id ?? request.threadId) else { return }
-                    model.updateLiveStream(rows)
+            if presentation.isPushed {
+                bridge.roomTopics.onToggleActiveTopicStatus = { [model] in
+                    Task { @MainActor in _ = await model.toggleStatus() }
                 }
+                bridge.roomTopics.onRequestForkActiveTopic = {
+                    showingForkConfirm = true
+                }
+                // Defer speech provider init, live-stream subscription, and bar sync
+                // until the GPU slide-in settles (handled in `.task(id: request.id)`).
+            } else {
+                if speechProvider == nil { speechProvider = makeSpeechProvider() }
+                attachLiveStreamListenerIfNeeded()
             }
         }
         .onDisappear {
@@ -974,7 +1335,17 @@ public struct QuestionThreadView: View {
                QuestionThreadWindow.activeThreadId == current {
                 QuestionThreadWindow.setActiveThreadId(nil)
             }
+            if presentation.isPushed,
+               bridge.roomTopics.activeTopic?.id == request.id {
+                bridge.roomTopics.onToggleActiveTopicStatus = nil
+                bridge.roomTopics.onRequestForkActiveTopic = nil
+            }
             NotificationCenter.default.post(name: .ripulThreadWindowDidClose, object: model.thread?.chatId ?? request.chatId)
+        }
+        .onChange(of: model.thread) { _, updated in
+            if presentation.isPushed, !bridge.roomTopics.isTopicSlidingIn {
+                bridge.roomTopics.syncActiveTopicRecord(updated)
+            }
         }
         .onReceive(NotificationCenter.default.publisher(for: DeviceSpeechCredentials.changed)) { _ in // perf-ok: reacts only when the user updates speech credentials
             speechProvider = makeSpeechProvider()
@@ -988,27 +1359,17 @@ public struct QuestionThreadView: View {
         .onChange(of: model.thread?.id) { _, newId in
             if let newId {
                 QuestionThreadWindow.setActiveThreadId(newId)
-                if let prev = subscribedThreadId, prev != newId {
-                    bridge.unsubscribeThreadStream(threadId: prev)
-                }
-                subscribedThreadId = newId
-                bridge.subscribeThreadStream(
-                    chatId: streamChatId,
-                    threadId: newId,
-                    inFlightMessageId: model.latestInFlightMessageId
-                )
-                model.updateLiveStream(ThreadLiveStreamBus.shared.messages(for: newId))
+                guard !presentation.isPushed || !bridge.roomTopics.isTopicSlidingIn else { return }
+                subscribeActiveThreadStream(threadId: newId)
             }
         }
         .onChange(of: model.thread?.workerChatId) { _, _ in
+            guard !presentation.isPushed || !bridge.roomTopics.isTopicSlidingIn else { return }
             guard let activeId = model.thread?.id ?? request.threadId else { return }
-            bridge.subscribeThreadStream(
-                chatId: streamChatId,
-                threadId: activeId,
-                inFlightMessageId: model.latestInFlightMessageId
-            )
+            subscribeActiveThreadStream(threadId: activeId)
         }
         .onChange(of: model.latestInFlightMessageId) { _, inFlightId in
+            guard !presentation.isPushed || !bridge.roomTopics.isTopicSlidingIn else { return }
             guard let activeId = model.thread?.id ?? request.threadId else { return }
             bridge.subscribeThreadStream(
                 chatId: streamChatId,
@@ -1023,15 +1384,33 @@ public struct QuestionThreadView: View {
             speechProvider = makeSpeechProvider()
         }
         .task(id: request.id) {
-            await model.open()
-            if let activeId = model.thread?.id {
-                QuestionThreadWindow.setActiveThreadId(activeId)
-                subscribedThreadId = activeId
-                bridge.subscribeThreadStream(
-                    chatId: streamChatId,
-                    threadId: activeId,
-                    inFlightMessageId: model.latestInFlightMessageId
-                )
+            if presentation.isPushed {
+                let isFreshlyPrefetched: Bool = {
+                    guard model.hasSeededMessages, let fetchedAt = model.initialFetchedAt else { return false }
+                    return ProcessInfo.processInfo.systemUptime - fetchedAt < 2.5
+                }()
+                if isFreshlyPrefetched {
+                    await bridge.roomTopics.waitForSlideSettle()
+                } else {
+                    await model.open(waitBeforeApply: {
+                        await bridge.roomTopics.waitForSlideSettle()
+                    })
+                }
+                guard !Task.isCancelled else { return }
+                bridge.roomTopics.syncActiveTopicRecord(model.thread)
+                if speechProvider == nil { speechProvider = makeSpeechProvider() }
+                attachLiveStreamListenerIfNeeded()
+                if let activeId = model.thread?.id ?? request.threadId {
+                    QuestionThreadWindow.setActiveThreadId(activeId)
+                    subscribeActiveThreadStream(threadId: activeId)
+                }
+            } else {
+                await model.open()
+                guard !Task.isCancelled else { return }
+                if let activeId = model.thread?.id {
+                    QuestionThreadWindow.setActiveThreadId(activeId)
+                    subscribeActiveThreadStream(threadId: activeId)
+                }
             }
             while !Task.isCancelled { // perf-ok: low-frequency safety-net poll behind instant session.threadEvent WebSocket pushes; cancelled on disappear
                 let waitSeconds: UInt64 = model.hasInFlight ? 15 : 30
@@ -1052,9 +1431,34 @@ public struct QuestionThreadView: View {
                 }
             }
         } message: {
-            Text("Future messages in this thread will run in a separate forked session — they won't block or crowd the main chat, and can still update the question card. Once forked, this thread stays isolated.")
+            Text(
+                isRoomTopic
+                    ? "Future messages in this topic will run in a separate forked session so long follow-ups don't block or crowd the main agent. Once forked, this topic stays isolated."
+                    : "Future messages in this thread will run in a separate forked session — they won't block or crowd the main chat, and can still update the question card. Once forked, this thread stays isolated."
+            )
         }
         .uiKitIdentifier("QuestionThread.view")
+    }
+
+    private func attachLiveStreamListenerIfNeeded() {
+        guard liveStreamToken == nil else { return }
+        liveStreamToken = ThreadLiveStreamBus.shared.subscribe { threadId, rows in
+            guard threadId == (model.thread?.id ?? request.threadId) else { return }
+            model.updateLiveStream(rows)
+        }
+    }
+
+    private func subscribeActiveThreadStream(threadId: String) {
+        if let prev = subscribedThreadId, prev != threadId {
+            bridge.unsubscribeThreadStream(threadId: prev)
+        }
+        subscribedThreadId = threadId
+        bridge.subscribeThreadStream(
+            chatId: streamChatId,
+            threadId: threadId,
+            inFlightMessageId: model.latestInFlightMessageId
+        )
+        model.updateLiveStream(ThreadLiveStreamBus.shared.messages(for: threadId))
     }
 
     private func makeSpeechProvider() -> Any? {
@@ -1086,11 +1490,20 @@ public struct QuestionThreadView: View {
 
     // MARK: - Discussion Tab (full-height NativeChatView + NativeChatInput)
 
+    private var discussionBottomInset: CGFloat {
+        guard presentation.isPushed else { return composerHeight + 12 }
+        let navInset = composerCollapsed ? 0 : max(0, navigationBottomInset)
+        return max(0, composerHeight + navInset - composerRestingDrop + composerRestingLift + 12)
+    }
+
     private var discussionTab: some View {
         VStack(spacing: 0) {
-            if let thread = model.thread {
+            if let thread = model.thread, thread.isRoomTopic {
+                if !presentation.isPushed, let summary = thread.summary, !summary.isEmpty {
+                    modalTopicSummaryStrip(summary, thread: thread)
+                }
+            } else if let thread = model.thread {
                 contextModeBanner(thread)
-                Divider()
             }
             if model.justUpdatedCard {
                 Button {
@@ -1125,18 +1538,92 @@ public struct QuestionThreadView: View {
             NativeChatView(
                 store: model.chatStore,
                 bridge: bridge,
-                topInset: 0,
-                bottomInset: composerHeight + 12,
+                topInset: presentation.pushedTopInset,
+                bottomInset: discussionBottomInset,
                 foldedBottomInset: nil,
                 fold: nil,
                 syncsMainChat: false,
-                emptyStateView: AnyView(emptyState)
+                emptyStateView: AnyView(emptyState),
+                onInsertPrompt: { prompt in
+                    if !draft.isEmpty, let last = draft.last, !last.isWhitespace {
+                        draft += " " + prompt
+                    } else {
+                        draft += prompt
+                    }
+                },
+                onLoadMore: {
+                    await model.loadOlder()
+                }
             )
             .overlay(alignment: .bottom) {
-                composerOverlay
+                if presentation.isPushed {
+                    composerOverlay
+                        .modifier(KeyboardAttachedOverlayModifier(
+                            onHeightChange: { height in
+                                if height > 0, abs(composerHeight - height) > 1 {
+                                    composerHeight = height
+                                }
+                            },
+                            onRestingDropChange: { drop in
+                                if composerRestingDrop != drop { composerRestingDrop = drop }
+                            },
+                            onRestingLiftChange: { lift in
+                                if composerRestingLift != lift { composerRestingLift = lift }
+                            },
+                            reachesBottomEdge: composerRestingDrop > 0,
+                            reservesTopScrollButtonStrip: false
+                        ))
+                } else {
+                    composerOverlay
+                }
             }
+            .modifier(TopicComposerClearanceObserver(
+                active: presentation.isPushed,
+                onClearance: { inset in
+                    if navigationBottomInset != inset { navigationBottomInset = inset }
+                },
+                onCollapsed: { collapsed in
+                    if composerCollapsed != collapsed { composerCollapsed = collapsed }
+                }
+            ))
         }
         .uiKitIdentifier("QuestionThread.discussionTab")
+    }
+
+    @ViewBuilder
+    private func modalTopicSummaryStrip(_ summary: String, thread: QuestionThreadRecord) -> some View {
+        HStack(spacing: 8) {
+            Text(summary)
+                .font(.ripul(.caption))
+                .foregroundStyle(.ripul(.textSecondary))
+                .lineLimit(2)
+                .fixedSize(horizontal: false, vertical: true)
+            Spacer(minLength: 0)
+            if thread.isForked {
+                Label("Forked", systemImage: "arrow.triangle.branch")
+                    .font(.ripul(.caption2, weight: .semibold))
+                    .foregroundStyle(.ripul(.warning))
+                    .padding(.horizontal, 7)
+                    .padding(.vertical, 3)
+                    .background(Color.ripul(.warning).opacity(0.16), in: Capsule())
+            }
+            if thread.status == "closed" {
+                Text("Resolved")
+                    .font(.ripul(.caption2, weight: .semibold))
+                    .foregroundStyle(.ripul(.success))
+                    .padding(.horizontal, 7)
+                    .padding(.vertical, 3)
+                    .background(Color.ripul(.success).opacity(0.14), in: Capsule())
+            }
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .railGutters(14)
+        .padding(.vertical, 7)
+        .background(Color.ripul(.surface).ignoresSafeArea(edges: .horizontal))
+        .overlay(alignment: .bottom) {
+            Divider().ignoresSafeArea(edges: .horizontal)
+        }
+        .uiKitIdentifier("QuestionThread.roomTopicStrip")
     }
 
     @ViewBuilder
@@ -1158,9 +1645,12 @@ public struct QuestionThreadView: View {
                     .padding(.vertical, 3)
                     .background(Color.ripul(.warning).opacity(0.18), in: Capsule())
             }
-            .padding(.horizontal, 14)
+            .railGutters(14)
             .padding(.vertical, 8)
-            .background(Color.ripul(.warning).opacity(0.13))
+            .background(Color.ripul(.warning).opacity(0.13).ignoresSafeArea(edges: .horizontal))
+            .overlay(alignment: .bottom) {
+                Divider().ignoresSafeArea(edges: .horizontal)
+            }
             .uiKitIdentifier("QuestionThread.contextBanner.forked")
         } else {
             HStack(spacing: 8) {
@@ -1196,9 +1686,12 @@ public struct QuestionThreadView: View {
                 .disabled(model.forking || model.sending)
                 .uiKitIdentifier("QuestionThread.forkButton")
             }
-            .padding(.horizontal, 14)
+            .railGutters(14)
             .padding(.vertical, 7)
-            .background(.ripul(.surface))
+            .background(Color.ripul(.surface).ignoresSafeArea(edges: .horizontal))
+            .overlay(alignment: .bottom) {
+                Divider().ignoresSafeArea(edges: .horizontal)
+            }
             .uiKitIdentifier("QuestionThread.contextBanner.shared")
         }
     }
@@ -1278,7 +1771,7 @@ public struct QuestionThreadView: View {
                                     .foregroundStyle(.ripul(.text))
                             }
                             if let context = decision.context, !context.isEmpty {
-                                Text(context)
+                                Text(QuestionCardMarkdown.inlineAttributed(context))
                                     .font(.ripul(.footnote))
                                     .foregroundStyle(.ripul(.textSecondary))
                                     .fixedSize(horizontal: false, vertical: true)
@@ -1353,6 +1846,18 @@ public struct QuestionThreadView: View {
                 model.clearCardUpdatedBadge()
             }
         }
+        .environment(\.openURL, OpenURLAction { url in
+            if let chatLink = RipulChatLink.parse(url) {
+                NotificationCenter.default.post(name: .ripulOpenAppURL, object: chatLink.openChatURL)
+                return .handled
+            }
+            if RipulSecureConnection.open(url) { return .handled }
+            if let scheme = url.scheme?.lowercased(), ["http", "https", "mailto", "tel"].contains(scheme) {
+                UIApplication.shared.open(url)
+                return .handled
+            }
+            return .discarded
+        })
         .uiKitIdentifier("QuestionThread.questionTab")
     }
 
@@ -1398,7 +1903,7 @@ public struct QuestionThreadView: View {
                     Text("Withdrawn")
                         .font(.ripul(.subheadline, weight: .semibold))
                         .foregroundStyle(.ripul(.text))
-                    Text(activeSnapshot?.outcomeNote ?? "Withdrawn by the agent.")
+                    Text(QuestionCardMarkdown.inlineAttributed(activeSnapshot?.outcomeNote ?? "Withdrawn by the agent."))
                         .font(.ripul(.footnote))
                         .foregroundStyle(.ripul(.textSecondary))
                 }
@@ -1462,7 +1967,7 @@ public struct QuestionThreadView: View {
                                         .foregroundStyle(.ripul(.text))
                                         .multilineTextAlignment(.leading)
                                     if let desc = option.description, !desc.isEmpty {
-                                        Text(desc)
+                                        Text(QuestionCardMarkdown.inlineAttributed(desc))
                                             .font(.ripul(.footnote))
                                             .foregroundStyle(.ripul(.textSecondary))
                                             .multilineTextAlignment(.leading)
@@ -1636,42 +2141,79 @@ public struct QuestionThreadView: View {
 
     private var emptyState: some View {
         VStack(alignment: .leading, spacing: 10) {
-            Text("Talk this through before you answer")
-                .font(.ripul(.headline))
-                .foregroundStyle(.ripul(.text))
-            Text("Your question stays open on the Question tab. The agent can check code or update the choices while you discuss.")
-                .font(.ripul(.footnote))
-                .foregroundStyle(.ripul(.textSecondary))
-            VStack(alignment: .leading, spacing: 8) {
-                ForEach(QuestionThreadRules.starterPrompts, id: \.self) { prompt in
-                    Button {
-                        sendText(prompt)
-                    } label: {
-                        HStack(spacing: 8) {
-                            Image(systemName: "sparkles")
-                                .font(.ripulIcon(.caption))
-                                .foregroundStyle(Color.accentColor)
-                            Text(prompt)
-                                .font(.ripul(.subheadline))
-                                .foregroundStyle(.ripul(.text))
-                                .multilineTextAlignment(.leading)
-                            Spacer(minLength: 0)
+            if hasQuestionTab {
+                Text("Talk this through before you answer")
+                    .font(.ripul(.headline))
+                    .foregroundStyle(.ripul(.text))
+                Text("Your question stays open on the Question tab. The agent can check code or update the choices while you discuss.")
+                    .font(.ripul(.footnote))
+                    .foregroundStyle(.ripul(.textSecondary))
+                VStack(alignment: .leading, spacing: 8) {
+                    ForEach(QuestionThreadRules.starterPrompts, id: \.self) { prompt in
+                        Button {
+                            sendText(prompt)
+                        } label: {
+                            HStack(spacing: 8) {
+                                Image(systemName: "sparkles")
+                                    .font(.ripulIcon(.caption))
+                                    .foregroundStyle(Color.accentColor)
+                                Text(prompt)
+                                    .font(.ripul(.subheadline))
+                                    .foregroundStyle(.ripul(.text))
+                                    .multilineTextAlignment(.leading)
+                                Spacer(minLength: 0)
+                            }
+                            .padding(.horizontal, 12)
+                            .padding(.vertical, 9)
+                            .background(.ripul(.surface), in: RoundedRectangle(cornerRadius: 14, style: .continuous))
                         }
-                        .padding(.horizontal, 12)
-                        .padding(.vertical, 9)
-                        .background(.ripul(.surface), in: RoundedRectangle(cornerRadius: 14, style: .continuous))
+                        .buttonStyle(.plain)
+                        .disabled(model.sending)
                     }
-                    .buttonStyle(.plain)
-                    .disabled(model.sending)
                 }
+                .padding(.top, 4)
+            } else {
+                Text(model.thread?.title ?? request.title)
+                    .font(.ripul(.headline))
+                    .foregroundStyle(.ripul(.text))
+                Text(
+                    model.thread?.defaultAgentTitle.map {
+                        "Messages here go to \($0) with only this topic's context. Switch to Group below to talk without waking the agent."
+                    } ?? "Mention an agent with @ to ask it, or talk with the room here."
+                )
+                    .font(.ripul(.footnote))
+                    .foregroundStyle(.ripul(.textSecondary))
             }
-            .padding(.top, 4)
         }
         .padding(.vertical, 12)
         .uiKitIdentifier("QuestionThread.emptyState")
     }
 
     // MARK: - Shared NativeChatInput Composer
+
+    private var topicConversationModeControl: RipulComposerConversationMode? {
+        guard isRoomTopic,
+              let agentTitle = model.thread?.defaultAgentTitle,
+              !agentTitle.isEmpty else {
+            return nil
+        }
+        return RipulComposerConversationMode(
+            mode: model.roomTopicMode,
+            pending: false,
+            agentLabel: agentTitle,
+            onChange: { nextMode in
+                model.roomTopicMode = nextMode
+            }
+        )
+    }
+
+    private var topicChatId: String {
+        model.thread?.chatId ?? request.chatId
+    }
+
+    private var topicRepoChatId: String {
+        model.thread?.defaultAgentChatId ?? topicChatId
+    }
 
     private var composerOverlay: some View {
         VStack(alignment: .leading, spacing: 6) {
@@ -1694,20 +2236,90 @@ public struct QuestionThreadView: View {
                 onSubmit: { submitted in
                     sendText(submitted)
                 },
+                conversationMode: isRoomTopic ? model.roomTopicMode : "agent",
+                conversationModeControl: topicConversationModeControl,
                 chatInputGlassStyle: bridge.chatInputGlassStyle,
                 chatInputLayout: bridge.chatInputLayout,
+                onQueryFiles: { query in
+                    let results = await bridge.queryAutocomplete(category: "files", query: query, chatId: topicRepoChatId)
+                    return results.compactMap { dict in
+                        guard let path = dict["path"] as? String else { return nil }
+                        let isDir = dict["isDirectory"] as? Bool ?? false
+                        return FileSuggestion(path: path, isDirectory: isDir)
+                    }
+                },
+                onQueryParticipants: {
+                    let dicts = await bridge.queryAutocomplete(category: "people", query: "", chatId: topicChatId)
+                    return dicts.compactMap { dict in
+                        guard let id = dict["id"] as? String,
+                              let name = dict["name"] as? String else { return nil }
+                        let group = dict["group"] as? String
+                        return ParticipantSuggestion(id: id, name: name, group: group)
+                    }
+                },
+                onQueryTeammates: {
+                    let dicts = await bridge.queryAutocomplete(category: "team", query: "", chatId: topicChatId)
+                    return dicts.compactMap { dict in
+                        guard let id = dict["id"] as? String,
+                              let name = dict["name"] as? String,
+                              let email = dict["email"] as? String else { return nil }
+                        return TeammateSuggestion(id: id, name: name, email: email, description: dict["description"] as? String)
+                    }
+                },
+                onInviteTeammate: { teammate in
+                    await bridge.inviteTeammate(email: teammate.email, chatId: topicChatId)
+                },
+                onQueryChats: { query in
+                    let dicts = await bridge.queryAutocomplete(category: "chats", query: query, chatId: topicChatId)
+                    return dicts.compactMap { dict in
+                        guard let name = dict["name"] as? String,
+                              let token = dict["token"] as? String else { return nil }
+                        return ChatSuggestion(
+                            id: token,
+                            name: name,
+                            description: dict["description"] as? String,
+                            token: token,
+                            icon: bridge.chatSuggestionIcon(dict),
+                            chatId: dict["chatId"] as? String,
+                            sessionId: dict["sessionId"] as? String,
+                            machineId: dict["machineId"] as? String,
+                            pinnable: false,
+                            pinned: false
+                        )
+                    }
+                },
+                onQueryBranches: { query in
+                    let dicts = await bridge.queryAutocomplete(category: "branches", query: query, chatId: topicRepoChatId)
+                    return dicts.compactMap { dict in
+                        guard let name = dict["name"] as? String,
+                              let token = dict["token"] as? String else { return nil }
+                        return BranchSuggestion(
+                            id: token,
+                            name: name,
+                            description: dict["description"] as? String,
+                            remote: dict["remote"] as? Bool ?? false,
+                            token: token
+                        )
+                    }
+                },
+                addressedParticipants: $addressedParticipants,
                 speechProvider: speechProvider,
                 idlePlaceholderText: isForked
                     ? "Ask in forked context…"
-                    : (isCardClosed ? "Continue the discussion…" : "Ask about this question…"),
+                    : isRoomTopic
+                        ? (model.roomTopicMode == "group"
+                            ? "Message people in this topic…"
+                            : (model.thread?.defaultAgentTitle.map { "Message \($0) in this topic…" } ?? "Message this topic…"))
+                        : (isCardClosed ? "Continue the discussion…" : "Ask about this question…"),
                 allowsAttachments: false,
                 showsContextPicker: false,
-                showsRecentAtShortcuts: false
+                showsRecentAtShortcuts: false,
+                contextSessionID: topicChatId
             )
             .uiKitIdentifier("QuestionThread.composer")
         }
-        .padding(.horizontal, 12)
-        .padding(.bottom, 8)
+        .railGutters(12)
+        .padding(.bottom, presentation.isPushed ? 0 : 8)
         .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { height in
             if height > 0, abs(composerHeight - height) > 1 {
                 composerHeight = height
@@ -1719,11 +2331,42 @@ public struct QuestionThreadView: View {
         let body = text.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !body.isEmpty else { return }
         let savedDraft = draft
+        let savedAddressed = addressedParticipants
         draft = ""
+        addressedParticipants = []
         Task { @MainActor in
-            let ok = await model.send(body)
-            if !ok && draft.isEmpty { draft = savedDraft }
+            let ok = await model.send(body, addressedTo: savedAddressed)
+            if !ok {
+                if draft.isEmpty { draft = savedDraft }
+                if addressedParticipants.isEmpty { addressedParticipants = savedAddressed }
+            }
         }
+    }
+}
+
+private struct TopicComposerClearanceObserver: ViewModifier {
+    let active: Bool
+    let onClearance: (CGFloat) -> Void
+    let onCollapsed: (Bool) -> Void
+    @Environment(\.ripulComposerChrome) private var composerChrome
+    @Environment(\.composerClearanceChrome) private var clearanceChrome
+
+    private var clearancePublisher: AnyPublisher<CGFloat, Never> {
+        guard active else { return Just(CGFloat.zero).eraseToAnyPublisher() }
+        return (clearanceChrome ?? composerChrome)?.$contentBottomInset.removeDuplicates().eraseToAnyPublisher()
+            ?? Just(CGFloat.zero).eraseToAnyPublisher()
+    }
+
+    private var collapsedPublisher: AnyPublisher<Bool, Never> {
+        guard active else { return Just(false).eraseToAnyPublisher() }
+        return (clearanceChrome ?? composerChrome)?.$isCollapsed.removeDuplicates().eraseToAnyPublisher()
+            ?? Just(false).eraseToAnyPublisher()
+    }
+
+    func body(content: Content) -> some View {
+        content
+            .onReceive(clearancePublisher, perform: onClearance)
+            .onReceive(collapsedPublisher, perform: onCollapsed)
     }
 }
 

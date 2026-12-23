@@ -200,6 +200,7 @@ public struct RipulTeamsScreen: View {
         }.ripulThemedList()
         .overlay { emptyState }
         .navigationTitle("Teams")
+        .toolbar { ScreenHelpToolbar(key: "teams") }
         .navigationBarTitleDisplayMode(.inline)
         .uiKitIdentifier("RipulTeamsScreen")
         .toolbar {
@@ -586,6 +587,7 @@ struct RipulTeamDetailScreen: View {
             }
         }.ripulThemedList()
         .navigationTitle(team?.name ?? initialName)
+        .toolbar { ScreenHelpToolbar(key: "teams") }
         .navigationBarTitleDisplayMode(.inline)
         .uiKitIdentifier("RipulTeamDetailScreen")
         .toolbar {
@@ -947,6 +949,7 @@ struct RipulTeamEditorSheet: View {
                 } }.ripulThemedListRows()
             }.ripulThemedList()
             .navigationTitle(title)
+            .toolbar { ScreenHelpToolbar(key: "teams") }
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) {
@@ -1043,6 +1046,7 @@ struct RipulTeamInviteSheet: View {
                 }.ripulThemedListRows()
             }.ripulThemedList()
             .navigationTitle(mode == .email ? "Invite" : "Add Member")
+            .toolbar { ScreenHelpToolbar(key: "teams") }
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) {
@@ -1139,6 +1143,7 @@ private struct RipulSharedMacScreen: View {
             }.ripulThemedListRows()
         }.ripulThemedList()
         .navigationTitle(host.displayName)
+        .toolbar { ScreenHelpToolbar(key: "teams") }
         .task {
             if sharing == nil { sharing = host.sharing ?? RipulSharedMacAccess(member: [:], admin: [:]) }
             await load()

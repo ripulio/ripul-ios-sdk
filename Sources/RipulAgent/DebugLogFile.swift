@@ -18,6 +18,9 @@ final class DebugLogFile: @unchecked Sendable {
     let path: String
     private let maxBytes: Int64
     private let queue = DispatchQueue(label: "ripul.debug-log", qos: .utility)
+    private let pendingLock = NSLock()
+    private var pendingLines: [Data] = []
+    private var drainScheduled = false
     // Only touched on `queue`.
     private var fd: Int32 = -1
     private var lastOpenFailure: Date?
@@ -30,20 +33,73 @@ final class DebugLogFile: @unchecked Sendable {
     /// Queues `line` (with its newline) for the file and returns at once.
     func append(_ line: String) {
         let data = Data(line.utf8)
-        queue.async { [self] in write(data) }
+        let shouldSchedule: Bool
+        pendingLock.lock()
+        pendingLines.append(data)
+        if drainScheduled {
+            shouldSchedule = false
+        } else {
+            drainScheduled = true
+            shouldSchedule = true
+        }
+        pendingLock.unlock()
+        if shouldSchedule {
+            queue.async { [self] in drain() }
+        }
     }
 
     /// Waits until every line appended so far has been written.
     func flush() {
-        queue.sync {}
+        queue.sync { drain() }
     }
 
-    private func write(_ data: Data) {
-        guard let size = openSize() else { return }
-        if size > 0, size + Int64(data.count) > maxBytes {
-            rollOver()
-            guard openSize() != nil else { return }
+    private func drain() {
+        while true {
+            pendingLock.lock()
+            let batch = pendingLines
+            pendingLines.removeAll(keepingCapacity: true)
+            if batch.isEmpty {
+                drainScheduled = false
+                pendingLock.unlock()
+                return
+            }
+            pendingLock.unlock()
+            writeBatch(batch)
         }
+    }
+
+    private func writeBatch(_ batch: [Data]) {
+        guard var currentSize = openSize() else { return }
+        var chunk = Data()
+        chunk.reserveCapacity(min(64 * 1024, batch.reduce(0) { $0 + $1.count }))
+
+        func flushChunk() {
+            guard !chunk.isEmpty else { return }
+            writeRaw(chunk)
+            currentSize += Int64(chunk.count)
+            chunk.removeAll(keepingCapacity: true)
+        }
+
+        for line in batch {
+            let lineLen = Int64(line.count)
+            if currentSize + Int64(chunk.count) > 0,
+               currentSize + Int64(chunk.count) + lineLen > maxBytes {
+                flushChunk()
+                if currentSize > 0, currentSize + lineLen > maxBytes {
+                    rollOver()
+                    guard let reopened = openSize() else { return }
+                    currentSize = reopened
+                }
+            }
+            chunk.append(line)
+            if chunk.count >= 64 * 1024 {
+                flushChunk()
+            }
+        }
+        flushChunk()
+    }
+
+    private func writeRaw(_ data: Data) {
         data.withUnsafeBytes { buffer in
             var offset = 0
             while offset < buffer.count {

@@ -1,5 +1,6 @@
 #if os(iOS)
 import SwiftUI
+import UIKit
 
 /// Draws `CmsRuntime.pendingAfter`: a full-screen countdown in the brand
 /// gradient (WAC's 3-2-1 after WAC in), then the summary as a sheet (WAC's
@@ -8,10 +9,12 @@ import SwiftUI
 struct CmsMutationAfterOverlay: ViewModifier {
     @ObservedObject var runtime: CmsRuntime
     @State private var counting: CmsRuntime.PendingAfter?
-    @State private var count = 0
+    @State private var presentation: UUID?
     @State private var summary: CmsRuntime.PendingAfter?
     @State private var rounding: RoundStage?
     @State private var applying = false
+    /// The page `after.round.off` opens, over the record, before the steps go on.
+    @State private var settings: SettingsStage?
 
     /// The round step's question: what it would change, from the shared rules.
     struct RoundStage: Identifiable {
@@ -23,86 +26,88 @@ struct CmsMutationAfterOverlay: ViewModifier {
         let q: CmsMutationAfter.Quantised
     }
 
+    struct SettingsStage: Identifiable {
+        let id = UUID()
+        let pending: CmsRuntime.PendingAfter
+        let page: String
+    }
+
     func body(content: Content) -> some View {
         content
             .onReceive(runtime.$pendingAfter) { pending in
                 guard let pending else { return }
                 runtime.pendingAfter = nil
-                // The form that ran the mutation is still closing: present
+                presentation = pending.id
+                runtime.showingAfter = pending.after.hasSteps
+                // A form that ran the mutation is still closing: present
                 // once it has gone (a cover over a closing sheet doesn't show).
-                DispatchQueue.main.asyncAfter(deadline: .now() + 0.6) {
-                    if let n = pending.after.countdown {
-                        count = n
+                // A step over a page with nothing on it has nothing to wait for;
+                // going on to another page still lets a pushed form close.
+                let wait = pending.after.hasSteps && !Self.somethingIsPresented ? 0 : 0.6
+                DispatchQueue.main.asyncAfter(deadline: .now() + wait) {
+                    guard presentation == pending.id else { return }
+                    if pending.after.countdown != nil {
                         counting = pending
                     } else {
                         afterCountdown(pending)
                     }
                 }
             }
+            .onDisappear {
+                guard counting == nil else { return }
+                presentation = nil
+                runtime.showingAfter = false
+            }
             .fullScreenCover(item: $counting) { pending in
-                countdown(pending)
+                CmsCountdownCover(runtime: runtime, pending: pending) { end(pending) }
+                    .id(pending.id)
                     .presentationBackground(.clear)
             }
             .ripulAlert(rounding?.round.title ?? "", isPresented: Binding(get: { rounding != nil }, set: { if !$0, !applying { skipRound() } }), presenting: rounding) { stage in
                 Button("Apply") { apply(stage) }
                     .cmsInspectorID("Cms.afterRound.apply")
-                // The cancel role, so the system adds no Cancel of its own.
-                Button("Keep exact", role: .cancel) { skipRound() }
+                // No cancel role: the system would put it last, under the way to the setting.
+                Button("Keep exact") { skipRound() }
                     .cmsInspectorID("Cms.afterRound.keep")
-                Button("Turn off", role: .destructive) {
-                    CmsMutationAfter.setRounding(stage.round.setting, on: false)
-                    skipRound()
+                if let page = stage.round.offPage, runtime.sitePage != nil {
+                    Button(stage.round.offLabel) { openSetting(page) }
+                        .cmsInspectorID("Cms.afterRound.off")
+                } else {
+                    Button(stage.round.offLabel, role: .destructive) {
+                        CmsMutationAfter.setRounding(stage.round.setting, on: false)
+                        skipRound()
+                    }
+                    .cmsInspectorID("Cms.afterRound.off")
                 }
-                .cmsInspectorID("Cms.afterRound.off")
             } message: { stage in
                 Text(roundLines(stage))
             }
+            .overlay { if applying { CmsWorkingPanel(theme: runtime.theme) } }
+            .ripulSheet(item: $settings) { stage in settingsPage(stage) }
             .ripulSheet(item: $summary, size: .form) { pending in
                 summarySheet(pending)
             }
     }
 
+    private static var somethingIsPresented: Bool {
+        UIApplication.shared.connectedScenes.contains { scene in
+            (scene as? UIWindowScene)?.windows.contains { $0.rootViewController?.presentedViewController != nil } == true
+        }
+    }
+
     private func finish(_ pending: CmsRuntime.PendingAfter) {
+        runtime.showingAfter = false
         if let page = pending.after.openPage { runtime.navigate(toPage: page) }
     }
 
-    @ViewBuilder
-    private func countdown(_ pending: CmsRuntime.PendingAfter) -> some View {
-        ZStack {
-            runtime.theme.gradient.ignoresSafeArea()
-            VStack(spacing: 16) {
-                Text("\(count)")
-                    .font(.system(size: 160, weight: .heavy).monospacedDigit())
-                    .foregroundStyle(runtime.theme.color(role: .paper))
-                    .contentTransition(.numericText(countsDown: true))
-                    .id(count)
-                    .transition(.asymmetric(insertion: .scale(scale: 1.4).combined(with: .opacity), removal: .opacity))
-                if let text = pending.after.countdownText {
-                    Text(text)
-                        .font(.ripul(.title3))
-                        .foregroundStyle(runtime.theme.color(role: .paper).opacity(0.9))
-                }
-            }
-        }
-        .contentShape(Rectangle())
-        .onTapGesture { end(pending) }
-        .accessibilityElement(children: .combine)
-        .accessibilityAddTraits(.updatesFrequently)
-        .task(id: pending.id) {
-            while count > 1 {
-                try? await Task.sleep(nanoseconds: 1_000_000_000)
-                guard counting?.id == pending.id else { return }
-                withAnimation(.easeOut(duration: 0.35)) { count -= 1 }
-            }
-            try? await Task.sleep(nanoseconds: 1_000_000_000)
-            if counting?.id == pending.id { end(pending) }
-        }
-    }
-
     private func end(_ pending: CmsRuntime.PendingAfter) {
+        guard counting?.id == pending.id, presentation == pending.id else { return }
         counting = nil
         // Let the cover go before the alert or sheet comes up.
-        DispatchQueue.main.asyncAfter(deadline: .now() + 0.4) { afterCountdown(pending) }
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.4) {
+            guard presentation == pending.id else { return }
+            afterCountdown(pending)
+        }
     }
 
     /// The round step (when it would change something), else the summary, else the page.
@@ -151,6 +156,27 @@ struct CmsMutationAfterOverlay: ViewModifier {
         DispatchQueue.main.asyncAfter(deadline: .now() + 0.3) { toSummary(stage.pending) }
     }
 
+    /// The times stay exact, and the page with the setting opens once the question has gone.
+    private func openSetting(_ page: String) {
+        guard let stage = rounding else { return }
+        rounding = nil
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.3) { settings = SettingsStage(pending: stage.pending, page: page) }
+    }
+
+    private func settingsPage(_ stage: SettingsStage) -> some View {
+        NavigationStack {
+            (runtime.sitePage?(stage.page) ?? AnyView(EmptyView()))
+                .toolbar {
+                    ToolbarItem(placement: .confirmationAction) {
+                        Button("Done") { settings = nil }.cmsInspectorID("Cms.afterRound.setting.done")
+                    }
+                }
+        }
+        .environmentObject(runtime)
+        // However it is closed, by Done or a swipe, the steps go on once it has gone.
+        .onDisappear { toSummary(stage.pending) }
+    }
+
     /// Runs `apply.run` with `{start}` and `{end}` as the rounded times; the
     /// summary then shows the record as saved after rounding when the call returns it.
     private func apply(_ stage: RoundStage) {
@@ -173,6 +199,9 @@ struct CmsMutationAfterOverlay: ViewModifier {
             var next = stage.pending
             if case .success(let saved?) = result, case .object = saved {
                 next = CmsRuntime.PendingAfter(after: stage.pending.after, result: saved)
+            } else if case .failure(let refusal) = result {
+                // The record is saved as it was: say so rather than show the exact times as if they were chosen.
+                runtime.showNotice(refusal.message)
             }
             toSummary(next)
         }
@@ -187,7 +216,7 @@ struct CmsMutationAfterOverlay: ViewModifier {
                 if let subtitle = s.subtitle {
                     let text = CmsMutationAfter.fill(subtitle, run: run).text
                     if !text.isEmpty {
-                        Text(text).font(.ripul(.headline)).foregroundStyle(.ripul(.textSecondary))
+                        Text(text).font(runtime.theme.words(.headline)).foregroundStyle(.ripul(.textSecondary))
                     }
                 }
                 Section {
@@ -195,11 +224,12 @@ struct CmsMutationAfterOverlay: ViewModifier {
                         let filled = CmsMutationAfter.fill(line.value, run: run)
                         if !filled.missing, !filled.text.trimmingCharacters(in: .whitespaces).isEmpty {
                             LabeledContent(line.label) {
-                                Text(filled.text).monospacedDigit().fontWeight(.semibold)
+                                Text(filled.text).font(runtime.theme.font(.body, weight: .semibold)).monospacedDigit()
                             }
                         }
                     }
                 }
+                .cmsSiteLettering(runtime.theme)
             }
             .navigationTitle(CmsMutationAfter.fill(s.title, run: run).text)
             .navigationBarTitleDisplayMode(.inline)
@@ -214,6 +244,88 @@ struct CmsMutationAfterOverlay: ViewModifier {
             }
         }
         .cmsInspectorID("Cms.afterSummary")
+    }
+}
+
+/// Created per presentation, including repeat presentations with the same duration.
+struct CmsCountdown {
+    private(set) var value: Int
+    private(set) var completed = false
+
+    init(_ seconds: Int) { value = max(1, seconds) }
+
+    mutating func tick() -> Bool {
+        guard !completed else { return false }
+        if value == 1 { return finish() }
+        value -= 1
+        return false
+    }
+
+    mutating func finish() -> Bool {
+        guard !completed else { return false }
+        completed = true
+        return true
+    }
+}
+
+private struct CmsCountdownCover: View {
+    let runtime: CmsRuntime
+    let pending: CmsRuntime.PendingAfter
+    let done: () -> Void
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.scenePhase) private var phase
+    @State private var clock: CmsCountdown
+    /// The cover has finished sliding up. Counted from when it began, the first
+    /// number was gone before anyone could read it: the slide takes half its
+    /// second, and the page underneath reads itself again at the same time.
+    @State private var up = false
+    private var counting: Bool { up && phase == .active }
+
+    init(runtime: CmsRuntime, pending: CmsRuntime.PendingAfter, done: @escaping () -> Void) {
+        self.runtime = runtime
+        self.pending = pending
+        self.done = done
+        _clock = State(initialValue: CmsCountdown(pending.after.countdown ?? 1))
+    }
+
+    private func finish() {
+        if clock.finish() { done() }
+    }
+
+    var body: some View {
+        ZStack {
+            runtime.theme.gradient.ignoresSafeArea()
+            VStack(spacing: 16) {
+                Text("\(clock.value)")
+                    .font(runtime.theme.font(exactly: 160, weight: .heavy).monospacedDigit())
+                    .foregroundStyle(runtime.theme.color(role: .paper))
+                    .contentTransition(reduceMotion ? .identity : .numericText(countsDown: true))
+                    .id(clock.value)
+                    .transition(reduceMotion ? .identity : .asymmetric(insertion: .scale(scale: 1.4).combined(with: .opacity), removal: .opacity))
+                if let text = pending.after.countdownText {
+                    Text(text)
+                        .font(runtime.theme.words(.title3))
+                        .foregroundStyle(runtime.theme.color(role: .paper).opacity(0.9))
+                }
+            }
+        }
+        .contentShape(Rectangle())
+        .onTapGesture { finish() }
+        .accessibilityElement(children: .combine)
+        .accessibilityAddTraits(.updatesFrequently)
+        .background { if !up { PresentationEndReader { up = true } } }
+        .task(id: counting) {
+            guard counting else { return }
+            while !clock.completed {
+                do { try await Task.sleep(nanoseconds: 1_000_000_000) }
+                catch { return }
+                guard counting, !Task.isCancelled else { return }
+                if withAnimation(reduceMotion ? nil : .easeOut(duration: 0.35), { clock.tick() }) {
+                    done()
+                    return
+                }
+            }
+        }
     }
 }
 #endif

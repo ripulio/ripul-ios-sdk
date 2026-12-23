@@ -699,18 +699,14 @@ struct DetachableHost<Content: View>: UIViewControllerRepresentable {
     }
 }
 
-/// `NativeChatPerformance.snapshotSlides`, read once at launch: the chat pane in a hosting
-/// controller of its own (`ChatPaneHost`) is a different view tree, and changing it in place
-/// would build the chat's web view again.
+/// `NativeChatPerformance.liveSlides`, read once at launch: the live chat pane moved by a
+/// transform in its own controller (`ChatPaneHost`).
 enum ChatPaneSlides {
-    static let snapshots = NativeChatPerformance.isEnabled(.snapshotSlides)
-    /// `NativeChatPerformance.liveSlides`, read once at launch: the live chat pane moved by a
-    /// transform in its own controller, as `snapshots` moves its picture. Not with `snapshots`.
-    static let live = !snapshots && NativeChatPerformance.isEnabled(.liveSlides)
-    /// The pane is moved in UIKit, by either.
-    static var moves: Bool { snapshots || live }
-    /// Where SwiftUI holds the chat while UIKit moves its picture: just away from rest, so the
-    /// list is brought into the window and the picture taken, and nothing else changes.
+    static let live = NativeChatPerformance.isEnabled(.liveSlides)
+    /// The pane is moved in UIKit.
+    static var moves: Bool { live }
+    /// Where SwiftUI holds the chat while UIKit moves it: just away from rest, so the
+    /// list is brought into the window and nothing else changes.
     static let heldOffset: CGFloat = 0.6
 }
 
@@ -765,25 +761,19 @@ struct ChatPaneHost<Content: View>: UIViewControllerRepresentable {
             host.timerName = "pane"
             return host
         }()
-        /// What moves: a picture of the pane, or with `ChatPaneSlides.live` the live pane
-        /// itself, so nothing in it is laid out again as it moves (SwiftUI's hosting views
-        /// lay out in every frame their window position changes: the composer 33 times per
-        /// open on the 15 Pro Max, 17 November 2026).
+        /// The live pane moved by a layer transform so nothing in it is laid out again as it moves.
         private var picture: UIView?
         /// The slide carrying the pane, told how far the transform has it (`carried`).
         weak var displacement: SlideDisplacement?
         private var thaw: DispatchWorkItem?
         private var wasAway = false
         private var slidesInNextRest = false
-        private var animator: UIViewPropertyAnimator?
 
         var hasPicture: Bool { picture != nil }
         var paneWidth: CGFloat { view.bounds.width }
 
         func movePicture(by x: CGFloat) {
             guard let picture else { return }
-            animator?.stopAnimation(true)
-            animator = nil
             place(picture, x)
             carry(x)
         }
@@ -792,14 +782,10 @@ struct ChatPaneHost<Content: View>: UIViewControllerRepresentable {
         /// SwiftUI the view's geometry changed, and the hosting views in it laid out again in
         /// every frame (49 passes per open on the 15 Pro Max, 17 November 2026).
         private func place(_ view: UIView, _ x: CGFloat) {
-            if ChatPaneSlides.live {
-                CATransaction.begin()
-                CATransaction.setDisableActions(true)
-                view.layer.setAffineTransform(CGAffineTransform(translationX: x, y: 0))
-                CATransaction.commit()
-            } else {
-                view.transform = CGAffineTransform(translationX: x, y: 0)
-            }
+            CATransaction.begin()
+            CATransaction.setDisableActions(true)
+            view.layer.setAffineTransform(CGAffineTransform(translationX: x, y: 0))
+            CATransaction.commit()
         }
 
         /// Animates the live pane's layer to `x` (`place`), then calls `completion`.
@@ -819,50 +805,25 @@ struct ChatPaneHost<Content: View>: UIViewControllerRepresentable {
 
         /// The live pane's readers of their window place take this off (`SlideDisplacement`).
         private func carry(_ x: CGFloat) {
-            guard ChatPaneSlides.live else { return }
             displacement?.carried = x
         }
 
         func springPicture(to x: CGFloat, velocity: CGFloat, completion: @escaping () -> Void) {
             guard let picture else { completion(); return }
-            if ChatPaneSlides.live {
-                animator?.stopAnimation(true)
-                animator = nil
-                let from = picture.layer.presentation()?.affineTransform().tx ?? picture.layer.affineTransform().tx
-                let distance = x - from
-                // chatSlideSpring: response 0.45, damping fraction 0.86.
-                let spring = CASpringAnimation()
-                spring.mass = 1
-                spring.stiffness = (2 * .pi / 0.45) * (2 * .pi / 0.45)
-                spring.damping = 0.86 * 2 * spring.stiffness.squareRoot()
-                spring.initialVelocity = abs(distance) > 1 ? velocity / distance : 0
-                spring.duration = spring.settlingDuration
-                carry(x)
-                animateLayer(picture, to: x, animation: spring, completion: completion)
-                return
-            }
-            animator?.stopAnimation(true)
-            let distance = x - picture.transform.tx
-            let initial = abs(distance) > 1 ? velocity / distance : 0
+            let from = picture.layer.presentation()?.affineTransform().tx ?? picture.layer.affineTransform().tx
+            let distance = x - from
             // chatSlideSpring: response 0.45, damping fraction 0.86.
-            let stiffness: CGFloat = (2 * .pi / 0.45) * (2 * .pi / 0.45)
-            let damping: CGFloat = 0.86 * 2 * stiffness.squareRoot()
-            let timing = UISpringTimingParameters(mass: 1, stiffness: stiffness, damping: damping,
-                                                  initialVelocity: CGVector(dx: initial, dy: 0))
-            let animator = UIViewPropertyAnimator(duration: 0.45, timingParameters: timing)
-            animator.addAnimations { picture.transform = CGAffineTransform(translationX: x, y: 0) }
+            let spring = CASpringAnimation()
+            spring.mass = 1
+            spring.stiffness = (2 * .pi / 0.45) * (2 * .pi / 0.45)
+            spring.damping = 0.86 * 2 * spring.stiffness.squareRoot()
+            spring.initialVelocity = abs(distance) > 1 ? velocity / distance : 0
+            spring.duration = spring.settlingDuration
             carry(x)
-            animator.addCompletion { [weak self] (_: UIViewAnimatingPosition) in
-                self?.animator = nil
-                completion()
-            }
-            self.animator = animator
-            animator.startAnimation()
+            animateLayer(picture, to: x, animation: spring, completion: completion)
         }
 
         func resetPicture() {
-            animator?.stopAnimation(true)
-            animator = nil
             if let picture {
                 picture.layer.removeAnimation(forKey: "liveSlide")
                 place(picture, 0)
@@ -873,8 +834,6 @@ struct ChatPaneHost<Content: View>: UIViewControllerRepresentable {
         func goLive() {
             thaw?.cancel()
             thaw = nil
-            animator?.stopAnimation(true)
-            animator = nil
             unfreeze()
         }
 
@@ -898,41 +857,19 @@ struct ChatPaneHost<Content: View>: UIViewControllerRepresentable {
             if away {
                 thaw?.cancel()
                 thaw = nil
-                freeze(afterScreenUpdates: false)
+                freeze()
             } else if slidesInNextRest {
-                // An open, with the screen's state changed at once (`slideInNextRest`): the
-                // chat as it is now, pictured, comes in from the side on the open's curve.
                 slidesInNextRest = false
                 replacePicture()
                 guard let picture else { return }
                 carry(0)
-                if ChatPaneSlides.live {
-                    // chatOpenAnimation: timingCurve(0.22, 1.0, 0.36, 1.0), 0.625 s.
-                    let open = CABasicAnimation()
-                    open.duration = 0.625
-                    open.timingFunction = CAMediaTimingFunction(controlPoints: 0.22, 1.0, 0.36, 1.0)
-                    place(picture, view.bounds.width)
-                    animateLayer(picture, to: 0, animation: open) { [weak self] in self?.unfreeze() }
-                    return
-                }
-                picture.transform = CGAffineTransform(translationX: view.bounds.width, y: 0)
-                animator?.stopAnimation(true)
                 // chatOpenAnimation: timingCurve(0.22, 1.0, 0.36, 1.0), 0.625 s.
-                let timing = UICubicTimingParameters(controlPoint1: CGPoint(x: 0.22, y: 1.0),
-                                                     controlPoint2: CGPoint(x: 0.36, y: 1.0))
-                let animator = UIViewPropertyAnimator(duration: 0.625, timingParameters: timing)
-                animator.addAnimations { picture.transform = .identity }
-                animator.addCompletion { [weak self] _ in
-                    self?.animator = nil
-                    self?.unfreeze()
-                }
-                self.animator = animator
-                animator.startAnimation()
+                let open = CABasicAnimation()
+                open.duration = 0.625
+                open.timingFunction = CAMediaTimingFunction(controlPoints: 0.22, 1.0, 0.36, 1.0)
+                place(picture, view.bounds.width)
+                animateLayer(picture, to: 0, animation: open) { [weak self] in self?.unfreeze() }
             } else if wasAway, picture != nil {
-                // Coming to rest under SwiftUI's own slide: an open, or a swipe given up. The
-                // picture taken when it left may be another chat or an older one: take it again
-                // now, as the chat is, and show the live chat once the slide has landed
-                // (`chatOpenAnimation`, 0.625 s; the spring home is shorter).
                 replacePicture()
                 let work = DispatchWorkItem { [weak self] in
                     self?.thaw = nil
@@ -940,49 +877,25 @@ struct ChatPaneHost<Content: View>: UIViewControllerRepresentable {
                 }
                 thaw = work
                 DispatchQueue.main.asyncAfter(deadline: .now() + 0.68, execute: work)
-            } else if thaw == nil, animator == nil {
+            } else if thaw == nil {
                 unfreeze()
             }
         }
 
-        private func freeze(afterScreenUpdates: Bool) {
-            if ChatPaneSlides.live {
-                // The live pane is what moves.
-                guard picture == nil, host.view.window != nil else { return }
-                picture = host.view
-                return
-            }
-            guard picture == nil, host.view.window != nil,
-                  let shot = host.view.snapshotView(afterScreenUpdates: afterScreenUpdates) else { return }
-            shot.frame = host.view.frame
-            shot.isUserInteractionEnabled = false
-            view.addSubview(shot)
-            picture = shot
-            host.view.alpha = 0
+        private func freeze() {
+            guard picture == nil, host.view.window != nil else { return }
+            picture = host.view
         }
 
         private func replacePicture() {
-            if ChatPaneSlides.live {
-                if picture == nil, host.view.window != nil { picture = host.view }
-                return
-            }
-            picture?.removeFromSuperview()
-            picture = nil
-            host.view.alpha = 1
-            freeze(afterScreenUpdates: true)
+            if picture == nil, host.view.window != nil { picture = host.view }
         }
 
         private func unfreeze() {
             guard let picture else { return }
-            if ChatPaneSlides.live {
-                picture.layer.removeAnimation(forKey: "liveSlide")
-                place(picture, 0)
-                carry(0)
-                self.picture = nil
-                return
-            }
-            host.view.alpha = 1
-            picture.removeFromSuperview()
+            picture.layer.removeAnimation(forKey: "liveSlide")
+            place(picture, 0)
+            carry(0)
             self.picture = nil
         }
     }
@@ -1055,9 +968,6 @@ struct SessionChatColumns<List: View, Chat: View>: View {
     @State private var settledCoveredListWidth: CGFloat = 0
     private static var coveredWidthSettle: Duration { .milliseconds(350) }
     @State private var heldChatWidth = HeldWidth()
-    /// `NativeChatPerformance.hideCoveredList`, taken again when a switch changes, so an
-    /// A/B flips it in place rather than reopening the chat.
-    @State private var hidesCoveredList = NativeChatPerformance.isEnabled(.hideCoveredList)
 
     private var listWidth: CGFloat { WorkspaceColumns.sessionListWidth(in: width, preferred: preferredListWidth) }
 
@@ -1113,9 +1023,6 @@ struct SessionChatColumns<List: View, Chat: View>: View {
         // lasted `coveredWidthSettle`.
         let listActive = screenIsShown
             && (showsBoth || showingList || chatOffset > 0.5 || settledCoveredListWidth == targetListWidth)
-        // A chat resting over the list covers all of it: the render server need not prepare
-        // the list's layers every frame (`NativeChatPerformance.hideCoveredList`).
-        let listCovered = hasActiveChat && !showsBoth && !showingList && chatOffset <= 0.5 && hidesCoveredList
         let chatActive = screenIsShown && (showsBoth || !showingList || chatOffset < width - 0.5)
         let (effectiveListWidth, snapListWidth) = heldListWidth.resolve(target: targetListWidth, active: listActive)
         let (effectiveChatWidth, snapChatWidth) = heldChatWidth.resolve(
@@ -1153,8 +1060,6 @@ struct SessionChatColumns<List: View, Chat: View>: View {
                 }
                 .allowsHitTesting(showsBoth || showingList)
                 .accessibilityHidden(!showsBoth && !showingList)
-                // At once, not faded in with the chat's slide.
-                .animation(nil) { $0.opacity(listCovered ? 0 : 1) }
             }
             chatPane
                 .frame(width: effectiveChatWidth)
@@ -1234,14 +1139,10 @@ struct SessionChatColumns<List: View, Chat: View>: View {
         // the clip itself to the window's vertical edges. Otherwise the chat's
         // full-height web view is cut off behind the top and composer glass.
         .ignoresSafeArea(edges: .vertical)
-        .onReceive(NotificationCenter.default.publisher(for: NativeChatPerformance.changed)) { _ in
-            let hides = NativeChatPerformance.isEnabled(.hideCoveredList)
-            if hides != hidesCoveredList { hidesCoveredList = hides }
-        }
     }
 
-    /// The chat, in a hosting controller of its own that slides a picture of it
-    /// (`ChatPaneHost`) when `NativeChatPerformance.snapshotSlides` was on at launch.
+    /// The chat, in a hosting controller of its own (`ChatPaneHost`) when
+    /// `NativeChatPerformance.liveSlides` was on at launch.
     @ViewBuilder
     private var chatPane: some View {
         if ChatPaneSlides.moves {

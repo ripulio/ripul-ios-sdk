@@ -1,4 +1,5 @@
 import XCTest
+import RipulTestSupport
 import MarkdownUI
 #if os(macOS)
 import AppKit
@@ -8,8 +9,8 @@ import SwiftUI
 
 final class NativeChatRenderingTests: XCTestCase {
     private func fixtures(_ key: String) throws -> [[String: Any]] {
-        let repo = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
-        let data = try Data(contentsOf: repo.appendingPathComponent("shared/native-chat-rendering.json"))
+        let fixture = try RepositoryFixtures.required(["shared/native-chat-rendering.json"], from: #filePath)
+        let data = try Data(contentsOf: fixture)
         return try XCTUnwrap((JSONSerialization.jsonObject(with: data) as? [String: Any])?[key] as? [[String: Any]])
     }
 

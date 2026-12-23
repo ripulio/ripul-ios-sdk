@@ -283,6 +283,8 @@ public final class AgentBridge: NSObject {
     public var pendingInputText: String?
     /// Text to append to the native chat input without replacing existing content.
     public var pendingInputAppend: String?
+    /// Image attachments queued from image viewer markup/quick-actions for the native chat input.
+    public var pendingImageAttachments: [NativeImageAttachment] = []
     public var availableModels: [ModelInfo] = []
     public var selectedModelId: String?
     public var selectedEffort: String?   // CLI reasoning effort override (nil = default)
@@ -627,6 +629,9 @@ public final class AgentBridge: NSObject {
     /// Kept off `AgentBridge`'s `@Published` properties so turn-end cost updates
     /// never re-render `AgentWebView` or the chat scroller.
     public let chatCost = NativeChatCostStore()
+    /// Leaf store for the active chat's pinned messages, notes, artefacts and links.
+    /// Shared by the title bar Pin button, Pins popover, native chat bubbles, and metadata panel.
+    public let chatPins = ChatPinsStore()
 
     /// Debug: render the chat natively (NativeChatView over the web view) instead of
     /// the web-rendered scroller. The existing ChatComposer + top bar are reused.
@@ -648,6 +653,11 @@ public final class AgentBridge: NSObject {
     /// bridge.objectWillChange and re-render the WKWebView host or list containers.
     public let navigationStore = NavigationStore()
 
+    /// Leaf store for a room's self-organising Topics, title-bar navigator, and
+    /// pushed topic navigation. Kept off AgentBridge's @Published properties so
+    /// topic refreshes and pushes never re-render AgentWebView or chat lists.
+    public let roomTopics = RoomTopicsController()
+
     /// True when the native chat input's text view is the first responder.
     /// Used to gate the keyboard-avoidance offset so that web inputs inside
     /// the WKWebView (e.g. metadata panel) don't shift the whole view up.
@@ -656,6 +666,12 @@ public final class AgentBridge: NSObject {
     /// Sequences are per-chat monotonic counters on the web side — they must
     /// never be compared across chats.
     @ObservationIgnored private var sessionLifecycleSequences: [String: Int] = [:]
+    /// Coalesces `agent:stateSnapshots` / `agent:stateSnapshot` payloads while scrolling so
+    /// batch phase updates (5–15 ms on Duo) apply once scroll rests without overwriting
+    /// newer live turn events.
+    @ObservationIgnored private var deferredStateSnapshots = DeferredStateSnapshotBuffer()
+    /// Injectable scroll queue for unit tests; production uses `ChatSlideProbe`.
+    @ObservationIgnored var stateSnapshotScrollQueueForTesting: ScrollDeferredWorkQueue?
     /// Bounded in-memory cache of loaded human chat anchors so reopening the
     /// metadata panel shows messages immediately.
     @ObservationIgnored var humanAnchorsCache: [String: (anchors: [HumanChatAnchor], nextCursor: String?, complete: Bool)] = [:]
@@ -777,6 +793,7 @@ public final class AgentBridge: NSObject {
         chatAwaitingInputReasons = [:]
         sessionList.sessionPhases = [:]
         sessionLifecycleSequences = [:]
+        deferredStateSnapshots.reset()
         refreshActiveAgentFlags()
     }
 
@@ -786,6 +803,17 @@ public final class AgentBridge: NSObject {
     /// never leak into the active chat's UI, and switching sessions immediately
     /// shows the target chat's true state (no reset-then-resync gap).
     private func refreshActiveAgentFlags() {
+        // Defer turn-flag @Published mutations while any scroll or slide is active
+        // (e.g. Home scrolling while a parked background chat starts/ends a turn):
+        // `chatTurnPhases` is already updated synchronously, and flipping `turnState`
+        // mid-scroll rebuilt hidden `ChatComposer` + `NativeChatInput` for 43.5 ms
+        // (5.2 frames on 17 Pro Max, 21 Dec 2026).
+        if ChatSlideProbe.isHolding {
+            ChatSlideProbe.afterSlide("agentBridge.activeTurnFlags") { [weak self] in
+                self?.refreshActiveAgentFlags()
+            }
+            return
+        }
         // Hand off the pending new-chat override once the sessions list has
         // caught up and resolves the active session to the same chat.
         if let pending = pendingActiveSourceChatId,
@@ -882,11 +910,19 @@ public final class AgentBridge: NSObject {
         chatId: String?,
         sequence: Int?,
         timestamp: Any? = nil,
-        reason: String? = nil
+        reason: String? = nil,
+        isSnapshot: Bool = false,
+        refreshActiveFlags: Bool = true
     ) -> Bool {
         guard let chatId, !chatId.isEmpty else { return false }
         if let sequence, let last = sessionLifecycleSequences[chatId], sequence < last {
             return false
+        }
+        if !isSnapshot {
+            let holding = isStateSnapshotScrollHolding
+            if deferredStateSnapshots.invalidate(chatId: chatId, whileScrollHolding: holding) {
+                scheduleDeferredStateSnapshotFlush()
+            }
         }
         if let sequence {
             sessionLifecycleSequences[chatId] = sequence
@@ -950,7 +986,9 @@ public final class AgentBridge: NSObject {
         if phase == .idle || phase == .completed || phase == .failed || (!wasRunning && phase == .running) {
             composerGoals.update(chatId: chatId, goal: nil)
         }
-        refreshActiveAgentFlags()
+        if refreshActiveFlags {
+            refreshActiveAgentFlags()
+        }
         return true
     }
 
@@ -1072,7 +1110,12 @@ public final class AgentBridge: NSObject {
         nativeChat.settleStreaming(chatId: shownChatId)
     }
 
-    private func handleLifecycleEvent(_ phase: AgentTurnPhase, dict: [String: Any], isSnapshot: Bool = false) {
+    func handleLifecycleEvent(
+        _ phase: AgentTurnPhase,
+        dict: [String: Any],
+        isSnapshot: Bool = false,
+        refreshActiveFlags: Bool = true
+    ) {
         guard let chatId = dict["chatId"] as? String, !chatId.isEmpty else {
             Self.debugLog("[AgentBridge] Dropping lifecycle event without chatId (phase=\(phase.rawValue))")
             return
@@ -1083,7 +1126,9 @@ public final class AgentBridge: NSObject {
             chatId: chatId,
             sequence: sequence,
             timestamp: dict["timestamp"],
-            reason: dict["reason"] as? String
+            reason: dict["reason"] as? String,
+            isSnapshot: isSnapshot,
+            refreshActiveFlags: refreshActiveFlags
         )
         if accepted && (phase == .completed || phase == .failed) {
             // Only explicit lifecycle state settles rows, not a legacy
@@ -1129,13 +1174,77 @@ public final class AgentBridge: NSObject {
         sessionList.setLastActive(timestamp, for: chatId)
     }
 
-    private func handleLifecycleSnapshot(_ dict: [String: Any]) {
-        guard let rawPhase = dict["phase"] as? String,
-              let phase = AgentTurnPhase(rawValue: rawPhase) else {
+    private var isStateSnapshotScrollHolding: Bool {
+        if let queue = stateSnapshotScrollQueueForTesting {
+            return queue.isHolding
+        }
+        return ChatSlideProbe.isHolding
+    }
+
+    private func scheduleDeferredStateSnapshotFlush() {
+        if let queue = stateSnapshotScrollQueueForTesting {
+            queue.enqueue("agentBridge.stateSnapshots") { [weak self] in
+                self?.flushDeferredStateSnapshots()
+            }
+        } else {
+            ChatSlideProbe.afterSlide("agentBridge.stateSnapshots") { [weak self] in
+                self?.flushDeferredStateSnapshots()
+            }
+        }
+    }
+
+    func handleLifecycleSnapshots(_ snapshots: [[String: Any]]) {
+        guard !snapshots.isEmpty else { return }
+        if isStateSnapshotScrollHolding {
+            for dict in snapshots {
+                guard let entry = DeferredStateSnapshotBuffer.Entry.parse(dict) else { continue }
+                deferredStateSnapshots.enqueue(entry, knownSequence: sessionLifecycleSequences[entry.chatId])
+            }
+            if deferredStateSnapshots.hasPendingWork {
+                scheduleDeferredStateSnapshotFlush()
+            }
             return
         }
-        handleLifecycleEvent(phase, dict: dict, isSnapshot: true)
+        var appliedAny = false
+        if deferredStateSnapshots.hasPendingWork {
+            for entry in deferredStateSnapshots.drain() {
+                applyLifecycleSnapshotEntry(entry)
+                appliedAny = true
+            }
+        }
+        for dict in snapshots {
+            guard let entry = DeferredStateSnapshotBuffer.Entry.parse(dict) else { continue }
+            applyLifecycleSnapshotEntry(entry)
+            appliedAny = true
+        }
+        if appliedAny {
+            refreshActiveAgentFlags()
+        }
+    }
 
+    private func flushDeferredStateSnapshots() {
+        guard deferredStateSnapshots.hasPendingWork else { return }
+        let entries = deferredStateSnapshots.drain()
+        guard !entries.isEmpty else { return }
+        for entry in entries {
+            applyLifecycleSnapshotEntry(entry)
+        }
+        refreshActiveAgentFlags()
+    }
+
+    private func applyLifecycleSnapshotEntry(_ entry: DeferredStateSnapshotBuffer.Entry) {
+        let accepted = applySessionPhase(
+            entry.phase,
+            chatId: entry.chatId,
+            sequence: entry.sequence,
+            timestamp: entry.timestampMs,
+            reason: entry.reason,
+            isSnapshot: true,
+            refreshActiveFlags: false
+        )
+        if accepted && (entry.phase == .completed || entry.phase == .failed) {
+            settleNativeChatStreaming(chatId: entry.chatId, sequence: entry.sequence)
+        }
         if !hasLoggedFirstSnapshotBatch {
             hasLoggedFirstSnapshotBatch = true
         }
@@ -1182,6 +1291,8 @@ public final class AgentBridge: NSObject {
     public var chatInputLayout: String? = "twoRow"
     /// Full resolved composer visibility, `+` menu allowlist, and colour config.
     public var chatInputConfig: NativeChatInputConfig = .default
+    /// True once the web app has pushed an authoritative `chatInput:config`.
+    public private(set) var hasReceivedChatInputConfig = false
     public private(set) var conversationModeSwitchers: [String: Bool] = [:]
     public private(set) var conversationModes: [String: String] = [:]
     /// A room's pinned chats, naming its Agent mode ("Release", "Release +1"); none in other chats.
@@ -1490,6 +1601,17 @@ public final class AgentBridge: NSObject {
         simulatorPreview.buttonDestination.places = simulatorPreviewButtonHosts
         let hosted = !simulatorPreviewButtonHosts.isEmpty
         if simulatorPreview.buttonHosted != hosted { simulatorPreview.buttonHosted = hosted }
+    }
+
+    /// Registers a UIKit-hosted simulator button and its `iphone` glyph image
+    /// view directly as the panel's minimise/restore destination (used by
+    /// `WorkspaceNativeTabBar`'s unified trailing glass pill).
+    @available(iOS 26.0, *)
+    public func registerSimulatorPreviewButton(_ buttonView: UIView, glyph: UIImageView?, at place: String) {
+        simulatorPreview.buttonDestination.register(buttonView, at: place)
+        if let glyph {
+            simulatorPreview.buttonDestination.registerGlyph(glyph, at: place)
+        }
     }
 
     /// The host's button for the panel: opens it when minimised, minimises it when open.
@@ -2250,7 +2372,13 @@ public final class AgentBridge: NSObject {
                 conversationTypingLabels[chatId] = label.isEmpty ? nil : label
             }
         case "composer:replyTarget":
-            handleReplyTarget(dict)
+            if ChatSlideProbe.isHolding {
+                ChatSlideProbe.afterSlide("agentBridge.replyTarget") { [weak self] in
+                    self?.handleReplyTarget(dict)
+                }
+            } else {
+                handleReplyTarget(dict)
+            }
         case "composer:actions":
             if let chatId = dict["chatId"] as? String,
                let data = try? JSONSerialization.data(withJSONObject: dict),
@@ -2267,8 +2395,9 @@ public final class AgentBridge: NSObject {
             }
         case "questionThread:open":
             #if os(iOS)
-            if let chatId = dict["chatId"] as? String, !chatId.isEmpty,
+            if let rawChatId = dict["chatId"] as? String, !rawChatId.isEmpty,
                let questionId = dict["questionId"] as? String, !questionId.isEmpty {
+                let chatId = canonicalHostChatId(for: rawChatId) ?? rawChatId
                 let request = QuestionThreadOpenRequest(
                     chatId: chatId,
                     questionId: questionId,
@@ -2319,10 +2448,19 @@ public final class AgentBridge: NSObject {
         case "chatInput:config":
             // Sent on every chat activation, i.e. mid-slide; almost always unchanged.
             let parsedInput = NativeChatInputConfig.parse(dict)
-            setIfChanged(\.chatInputConfig, parsedInput)
-            setIfChanged(\.chatInputGlassStyle, parsedInput.glassStyle)
-            setIfChanged(\.chatInputLayout, parsedInput.layout)
-            setIfChanged(\.chatInputShowQuickCommands, parsedInput.showQuickCommands)
+            let applyConfig: @MainActor () -> Void = { [weak self] in
+                guard let self else { return }
+                self.setIfChanged(\.chatInputConfig, parsedInput)
+                self.setIfChanged(\.hasReceivedChatInputConfig, true)
+                self.setIfChanged(\.chatInputGlassStyle, parsedInput.glassStyle)
+                self.setIfChanged(\.chatInputLayout, parsedInput.layout)
+                self.setIfChanged(\.chatInputShowQuickCommands, parsedInput.showQuickCommands)
+            }
+            if ChatSlideProbe.isHolding {
+                ChatSlideProbe.afterSlide("agentBridge.chatInputConfig", applyConfig)
+            } else {
+                applyConfig()
+            }
         case "sessions:list:response":
             handleSessionsListResponse(dict)
         case "chat:new:ack":
@@ -2346,11 +2484,11 @@ public final class AgentBridge: NSObject {
         case "agent:turnFailed":
             handleLifecycleEvent(.failed, dict: dict)
         case "agent:stateSnapshot":
-            handleLifecycleSnapshot(dict)
+            handleLifecycleSnapshots([dict])
         case "agent:stateSnapshots":
             // Many chats' snapshots in one message (`stateSnapshotBatch`): a page
             // load sends every open chat's at once.
-            for snapshot in dict["snapshots"] as? [[String: Any]] ?? [] { handleLifecycleSnapshot(snapshot) }
+            handleLifecycleSnapshots(dict["snapshots"] as? [[String: Any]] ?? [])
         case "agent:status":
             handleAgentStatusPush(dict)
         case "agent:activity":
@@ -2759,10 +2897,12 @@ public final class AgentBridge: NSObject {
         _ text: String,
         imageAttachments: [[String: String]]? = nil,
         addressedTo: [String]? = nil,
-        modality: String? = nil
+        modality: String? = nil,
+        expectedAgentTabId: String? = nil
     ) async -> Bool {
         setIfChanged(\.messageSubmissionError, nil)
         guard attachedWebView != nil else { return false }
+        if let expectedAgentTabId, activeSessionId != expectedAgentTabId { return false }
         let contextSession = currentSourceChatId
         if let contextSession {
             composerGoals.update(chatId: contextSession, goal: nil)
@@ -2776,13 +2916,19 @@ public final class AgentBridge: NSObject {
         // The id lets the page say afterwards what became of this send, and
         // makes a repeat of it safe: see AgentBridge+MessageSubmission.swift.
         let submissionId = Self.makeSubmissionId()
-        let arguments: [Any?] = [
+        var arguments: [Any?] = [
             RipulContextAttachment.message(text, attachments: contextAttachments),
             combinedImages.isEmpty ? absent : combinedImages,
             addressedTo?.isEmpty == false ? addressedTo : absent,
             modality.map { $0 as Any } ?? absent,
             submissionId,
         ]
+        // A Siri confirmation names one tab. Pass it on every attempt,
+        // including after a web view reload or a lost acknowledgement.
+        if let expectedAgentTabId {
+            guard let contextSession, !contextSession.isEmpty else { return false }
+            arguments.append(["tabId": expectedAgentTabId, "chatId": contextSession])
+        }
         var answer = await attemptSubmission(arguments)
         switch answer {
         case .accepted, .refused: break
@@ -2796,6 +2942,10 @@ public final class AgentBridge: NSObject {
             chatID: contextSession, chatTitle: historyTitle, attachments: combinedImages,
             modality: modality ?? "keyboard")
         composerContexts.didSend(contextAttachments, session: contextSession)
+        let chatKeys = [contextSession, canonicalHostChatId(for: contextSession)].compactMap { $0 }.filter { !$0.isEmpty }
+        if !chatKeys.isEmpty {
+            PendingQuestionStore.shared.clearReplyCtas(anyOf: chatKeys)
+        }
         return true
     }
 
@@ -3449,6 +3599,7 @@ public final class AgentBridge: NSObject {
         if let sourceChatId = closed?.sourceChatId {
             sessionList.sessionPhases.removeValue(forKey: sourceChatId)
             sessionLifecycleSequences.removeValue(forKey: sourceChatId)
+            deferredStateSnapshots.invalidate(chatId: sourceChatId, whileScrollHolding: isStateSnapshotScrollHolding)
         }
         if activeSessionId == id {
             activeSessionId = sessions.first?.id
@@ -3467,6 +3618,7 @@ public final class AgentBridge: NSObject {
         for tab in sessions where gone.contains(tab.id) {
             sessionList.sessionPhases.removeValue(forKey: tab.sourceChatId)
             sessionLifecycleSequences.removeValue(forKey: tab.sourceChatId)
+            deferredStateSnapshots.invalidate(chatId: tab.sourceChatId, whileScrollHolding: isStateSnapshotScrollHolding)
         }
         sessions.removeAll { gone.contains($0.id) }
         if let active = activeSessionId, gone.contains(active) { activeSessionId = sessions.first?.id }
@@ -3488,6 +3640,7 @@ public final class AgentBridge: NSObject {
         if let sourceChatId = closed?.sourceChatId {
             sessionList.sessionPhases.removeValue(forKey: sourceChatId)
             sessionLifecycleSequences.removeValue(forKey: sourceChatId)
+            deferredStateSnapshots.invalidate(chatId: sourceChatId, whileScrollHolding: isStateSnapshotScrollHolding)
         }
         if activeSessionId == id {
             activeSessionId = sessions.first?.id
@@ -3624,20 +3777,25 @@ public final class AgentBridge: NSObject {
     /// Connect to a remote machine: creates a new chat tab and pairs it.
     /// Returns the tab ID on success, or nil on failure.
     public func connectToMachine(machineId: String) async -> (tabId: String?, error: String?) {
-        guard let webView else {
+        guard webView != nil else {
             return (nil, "webView is nil")
         }
         do {
-            let result = try await withBridgeTimeout { [webView] in
-                try await webView.callAsyncJavaScript(
-                    """
-                    if (!window.__ripulConnectToMachine) return {success:false, error:'not ready'};
-                    var r = await window.__ripulConnectToMachine(machineId);
-                    return JSON.parse(JSON.stringify(r));
-                    """,
-                    arguments: ["machineId": machineId],
-                    contentWorld: .page
-                )
+            // The page is read at each call: a page that was starting may have
+            // been replaced by the time it is ready.
+            let result = try await callWhenPageStarted("__ripulConnectToMachine") {
+                guard let webView = self.webView else { return nil }
+                return try await withBridgeTimeout { [webView] in
+                    try await webView.callAsyncJavaScript(
+                        """
+                        if (!window.__ripulConnectToMachine) return \(Self.missingCallableAnswer);
+                        var r = await window.__ripulConnectToMachine(machineId);
+                        return JSON.parse(JSON.stringify(r));
+                        """,
+                        arguments: ["machineId": machineId],
+                        contentWorld: .page
+                    )
+                }
             }
             guard let dict = result as? [String: Any] else {
                 let classified = await classifyJsCallFailure("empty/unbridgeable result", callable: "__ripulConnectToMachine")
@@ -3686,23 +3844,26 @@ public final class AgentBridge: NSObject {
     ///   harness" and the provider's declared default is used.
     public func connectToMachineWithProvider(machineId: String, providerKey: String, modelId: String? = nil, workingDirectory: String? = nil) async -> (tabId: String?, error: String?) {
         logSessionStartMarker("ios.connect_with_provider_enter", extra: "machineId=\(machineId) provider=\(providerKey) model=\(modelId ?? "default")")
-        guard let webView else {
+        guard webView != nil else {
             return (nil, "webView is nil")
         }
         do {
             logSessionStartMarker("ios.connect_with_provider_js_start")
-            let result = try await withBridgeTimeout { [webView] in
-                try await webView.callAsyncJavaScript(
-                    """
-                    if (!window.__ripulConnectToMachineWithProvider) return {success:false, error:'not ready'};
-                    var r = await window.__ripulConnectToMachineWithProvider(machineId, providerKey, modelId || undefined, workingDirectory || undefined);
-                    return JSON.parse(JSON.stringify(r));
-                    """,
-                    // A nil argument bridges as NSNull, not `undefined` — hence
-                    // the `|| undefined` above.
-                    arguments: ["machineId": machineId, "providerKey": providerKey, "modelId": modelId.map { $0 as Any } ?? NSNull(), "workingDirectory": workingDirectory.map { $0 as Any } ?? NSNull()],
-                    contentWorld: .page
-                )
+            let result = try await callWhenPageStarted("__ripulConnectToMachineWithProvider") {
+                guard let webView = self.webView else { return nil }
+                return try await withBridgeTimeout { [webView] in
+                    try await webView.callAsyncJavaScript(
+                        """
+                        if (!window.__ripulConnectToMachineWithProvider) return \(Self.missingCallableAnswer);
+                        var r = await window.__ripulConnectToMachineWithProvider(machineId, providerKey, modelId || undefined, workingDirectory || undefined);
+                        return JSON.parse(JSON.stringify(r));
+                        """,
+                        // A nil argument bridges as NSNull, not `undefined` — hence
+                        // the `|| undefined` above.
+                        arguments: ["machineId": machineId, "providerKey": providerKey, "modelId": modelId.map { $0 as Any } ?? NSNull(), "workingDirectory": workingDirectory.map { $0 as Any } ?? NSNull()],
+                        contentWorld: .page
+                    )
+                }
             }
             logSessionStartMarker("ios.connect_with_provider_js_end")
             guard let dict = result as? [String: Any] else {
@@ -3834,8 +3995,16 @@ public final class AgentBridge: NSObject {
     /// Returns true on success.
     @discardableResult
     public func setSessionTags(sessionId: String, tags: [String]) async -> Bool {
-        let ok = await callPage("__ripulSetSessionTags", [sessionId, tags], .ifMissing("{ok:false}")).dictionary?["ok"] as? Bool ?? false
-        if ok { NotificationCenter.default.post(name: .ripulSessionListFactsChanged, object: self) }
+        let reply = await callPage("__ripulSetSessionTags", [sessionId, tags], .ifMissing("{ok:false}")).dictionary
+        let ok = reply?["ok"] as? Bool ?? false
+        if ok {
+            let savedTags = reply?["tags"] as? [String] ?? tags
+            NotificationCenter.default.post(
+                name: .ripulSessionListFactsChanged,
+                object: self,
+                userInfo: ["tagsSessionId": sessionId, "tags": savedTags]
+            )
+        }
         return ok
     }
 
@@ -3869,6 +4038,7 @@ public final class AgentBridge: NSObject {
         if let sourceChatId = deleted?.sourceChatId {
             sessionList.sessionPhases.removeValue(forKey: sourceChatId)
             sessionLifecycleSequences.removeValue(forKey: sourceChatId)
+            deferredStateSnapshots.invalidate(chatId: sourceChatId, whileScrollHolding: isStateSnapshotScrollHolding)
         }
         if activeSessionId == tabId {
             activeSessionId = sessions.first?.id
@@ -3887,6 +4057,7 @@ public final class AgentBridge: NSObject {
         ChatSession.saveToCache(sessions)
         sessionList.sessionPhases.removeAll()
         sessionLifecycleSequences.removeAll()
+        deferredStateSnapshots.reset()
         activeSessionId = nil
     }
 
@@ -3900,7 +4071,7 @@ public final class AgentBridge: NSObject {
     /// either path because they are mirrored natively (HostPreferences) and
     /// re-injected after the reload.
     public func repairConnection() async -> (success: Bool, message: String) {
-        guard let webView else {
+        guard webView != nil else {
             return (false, "webView is nil")
         }
 
@@ -3912,16 +4083,20 @@ public final class AgentBridge: NSObject {
         healVerifyTask = nil
         healLadder.reset()
 
-        // Attempt 1: graceful web-side reset.
+        // Attempt 1: graceful web-side reset. A page that is not starting is
+        // not classified here: the purge below is this call's own escalation.
         do {
-            let result = try await webView.callAsyncJavaScript(
-                """
-                if (!window.__ripulRepairConnection) return {success:false, error:'not ready'};
-                return await window.__ripulRepairConnection();
-                """,
-                arguments: [:],
-                contentWorld: .page
-            )
+            let result = try await callWhenPageStarted("__ripulRepairConnection", classify: false) {
+                guard let webView = self.webView else { return nil }
+                return try await webView.callAsyncJavaScript(
+                    """
+                    if (!window.__ripulRepairConnection) return \(Self.missingCallableAnswer);
+                    return await window.__ripulRepairConnection();
+                    """,
+                    arguments: [:],
+                    contentWorld: .page
+                )
+            }
             if let dict = result as? [String: Any],
                let success = dict["success"] as? Bool,
                success {
@@ -3944,7 +4119,7 @@ public final class AgentBridge: NSObject {
     /// Open/reconnect to an existing session on a remote machine.
     /// Returns the local tab ID and provider metadata on success, or nil + error on failure.
     public func openRemoteSession(machineId: String, sessionId: String, displayName: String? = nil, forceReimport: Bool = false, focus: Bool = true) async -> (tabId: String?, provider: String?, providerLabel: String?, error: String?) {
-        guard let webView else {
+        guard webView != nil else {
             return (nil, nil, nil, "webView is nil")
         }
         do {
@@ -3954,16 +4129,21 @@ public final class AgentBridge: NSObject {
                 "machineId": machineId, "sessionId": sessionId, "forceReimport": forceReimport, "focus": focus,
                 "displayName": displayName.map { $0 as Any } ?? NSNull(),
             ]
-            let result = try await webView.callAsyncJavaScript(
-                """
-                if (!window.__ripulOpenRemoteSession) return {success:false, error:'not ready'};
-                var opts = {forceReimport: forceReimport, focus: focus};
-                var r = await window.__ripulOpenRemoteSession(machineId, sessionId, displayName ?? undefined, opts);
-                return JSON.parse(JSON.stringify(r));
-                """,
-                arguments: args,
-                contentWorld: .page
-            )
+            // Opening a chat in the first seconds after launch, or just after the
+            // page reloaded, waits for the page rather than failing "not ready".
+            let result = try await callWhenPageStarted("__ripulOpenRemoteSession") {
+                guard let webView = self.webView else { return nil }
+                return try await webView.callAsyncJavaScript(
+                    """
+                    if (!window.__ripulOpenRemoteSession) return \(Self.missingCallableAnswer);
+                    var opts = {forceReimport: forceReimport, focus: focus};
+                    var r = await window.__ripulOpenRemoteSession(machineId, sessionId, displayName ?? undefined, opts);
+                    return JSON.parse(JSON.stringify(r));
+                    """,
+                    arguments: args,
+                    contentWorld: .page
+                )
+            }
             guard let dict = result as? [String: Any] else {
                 let classified = await classifyJsCallFailure("empty/unbridgeable result", callable: "__ripulOpenRemoteSession")
                 return (nil, nil, nil, classified)
@@ -4015,7 +4195,7 @@ public final class AgentBridge: NSObject {
     /// session.
     public func createNewChat(modelOverride: String? = nil, machineId: String? = nil, workingDirectory: String? = nil) async -> String? {
         logSessionStartMarker("ios.bridge_createNewChat_enter", extra: "isConnected=\(isConnected)")
-        guard let webView else {
+        guard webView != nil else {
             NSLog("[AgentBridge] createNewChat: webView is nil")
             logSessionStartMarker("ios.bridge_createNewChat_no_webview")
             return nil
@@ -4037,14 +4217,17 @@ public final class AgentBridge: NSObject {
         do {
             logSessionStartMarker("ios.bridge_js_call_start")
             let modelArgument: Any = effectiveModel ?? NSNull()
-            let result = try await webView.callAsyncJavaScript(
-                """
-                if (!window.__ripulCreateChat) return {success:false, error:'not ready'};
-                return await window.__ripulCreateChat(workingDirectory, { modelOverride: modelOverride || undefined, machineId: machineId || undefined });
-                """,
-                arguments: ["modelOverride": modelArgument, "machineId": machineId.map { $0 as Any } ?? NSNull(), "workingDirectory": workingDirectory.map { $0 as Any } ?? NSNull()],
-                contentWorld: .page
-            )
+            let result = try await callWhenPageStarted("__ripulCreateChat") {
+                guard let webView = self.webView else { return nil }
+                return try await webView.callAsyncJavaScript(
+                    """
+                    if (!window.__ripulCreateChat) return \(Self.missingCallableAnswer);
+                    return await window.__ripulCreateChat(workingDirectory, { modelOverride: modelOverride || undefined, machineId: machineId || undefined });
+                    """,
+                    arguments: ["modelOverride": modelArgument, "machineId": machineId.map { $0 as Any } ?? NSNull(), "workingDirectory": workingDirectory.map { $0 as Any } ?? NSNull()],
+                    contentWorld: .page
+                )
+            }
 
             guard let dict = result as? [String: Any],
                   let success = dict["success"] as? Bool, success,
@@ -4260,6 +4443,7 @@ public final class AgentBridge: NSObject {
         // the new page sends, freezing the pause button on pre-reload state.
         // Phases are deliberately kept so the UI doesn't blank while resyncing.
         sessionLifecycleSequences.removeAll()
+        deferredStateSnapshots.reset()
 
         // Sync agent button state then start accepting agent:status pushes.
         // The delay allows the web app to finish initializing before we query.
@@ -4501,6 +4685,9 @@ public final class AgentBridge: NSObject {
     /// at lifecycle boundaries; streaming chunks must not fill the console.
     /// Enable from the web side via `window.__ripulSetNativeChatForwarding(true)`.
     private func handleNativeChatMessage(_ message: [String: Any]) {
+        #if DEBUG
+        NativeChatScrollRigCapture.record(message)
+        #endif
         // A debug fixture holds the chat (`NativeChatFixture`): the page's rows wait.
         if NativeChatFixture.isActive { return }
         let kind = message["kind"] as? String ?? "?"
@@ -4511,6 +4698,9 @@ public final class AgentBridge: NSObject {
                 (message["messages"] as? [Any])?.count ?? 1, (CACurrentMediaTime() - markStarted) * 1000)
                 + (kind == "patch" ? String(format: " parse=%.1f merge=%.1f rows=%.1f", nativeChat.lastPatchTimings.parseMs,
                                             nativeChat.lastPatchTimings.mergeMs, nativeChat.lastPatchTimings.rowsMs) : ""))
+            #if DEBUG
+            if kind == "patch" { ChatSlideProbe.mark(nativeChat.lastPatchRoutingMark) }
+            #endif
         }
         if kind == "cost" {
             chatCost.apply(wire: message["chatCost"] as? [String: Any], chatId: message["chatId"] as? String)
@@ -4527,7 +4717,9 @@ public final class AgentBridge: NSObject {
             let scrollPosition = message["scrollPosition"] as? [String: Any]
             let loading = (message["loading"] as? [String: Any]).flatMap { NativeChatLoadingState(wire: $0) } ?? .ready
             chatCost.apply(wire: message["chatCost"] as? [String: Any], chatId: chatId)
-            nativeChat.applyBackfill(messages, truncatedCount: truncatedCount, chatId: chatId, scrollPosition: scrollPosition, loadingState: loading)
+            nativeChat.applyBackfill(messages, truncatedCount: truncatedCount, chatId: chatId,
+                                     scrollPosition: scrollPosition, loadingState: loading,
+                                     historyWindowStart: (message["historyWindowStart"] as? NSNumber)?.doubleValue)
             return
         }
         if kind == "patch", let messages = message["messages"] as? [[String: Any]] {
@@ -4537,7 +4729,8 @@ public final class AgentBridge: NSObject {
             if message["chatCost"] != nil {
                 chatCost.apply(wire: message["chatCost"] as? [String: Any], chatId: patchChatId)
             }
-            nativeChat.applyPatch(messages, removedIds: removedIds, truncatedCount: truncatedCount, chatId: patchChatId)
+            nativeChat.applyPatch(messages, removedIds: removedIds, truncatedCount: truncatedCount, chatId: patchChatId,
+                                 historyWindowStart: (message["historyWindowStart"] as? NSNumber)?.doubleValue)
             return
         }
         if kind == "reset" {
@@ -5110,6 +5303,7 @@ public final class AgentBridge: NSObject {
             // Fresh web page — drop stale per-chat sequences (see the matching
             // note in the handshake path above).
             sessionLifecycleSequences.removeAll()
+            deferredStateSnapshots.reset()
 
             // Broadcast MCP tools if any are registered
             if !allTools.isEmpty {

@@ -254,23 +254,62 @@ public final class VoiceModeController: ObservableObject {
     /// A spoken message sent while the agent was working: it steers the
     /// running task, and the agent's `answer: true` speech ends it.
     private(set) var steer = VoiceSteerExchange()
-    /// Agent speech that arrived while the user was mid-sentence after a
-    /// steer's answer reopened the mic; played once their message is sent.
-    private var heldAgentSpeech: [String] = []
-    /// Tests stand in for the bridge's running state.
-    var agentRunningProbe: (() -> Bool)?
-    private var agentRunning: Bool { agentRunningProbe?() ?? bridge?.isAgentRunning ?? false }
-    /// The user has started an utterance that is not sent yet.
-    private var userIsSpeaking: Bool {
-        isFinalizingTranscription
-            || !(committedText + partialText).trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+    /// One item in the FIFO queue of agent-authored `speak` utterances.
+    private struct QueuedAgentSpeech: Equatable {
+        let speech: VoiceAgentSpeech
+        let fromActiveChat: Bool
     }
+    /// Bounded FIFO queue for agent-authored speech so back-to-back or
+    /// multi-agent `speak` calls play in arrival order instead of cutting each
+    /// other off or playing into a live microphone.
+    private var agentSpeechQueue: [QueuedAgentSpeech] = []
+    private static let maxQueuedAgentSpeech = 12
+    /// The agent-authored utterance currently synthesizing or playing, if any.
+    /// Nil during canned client-side narration/round-ups, which real agent
+    /// speech may preempt.
+    private var activeAgentSpeech: QueuedAgentSpeech?
+    /// Reopen the microphone once `agentSpeechQueue` drains (set when closing
+    /// an idle listening mic for speech, or when an active-chat steer answer
+    /// finishes an exchange). Cleared when the user submits a new turn.
+    private var reopenMicAfterQueue = false
+    /// Speaker attribution key of the last spoken queued item so consecutive
+    /// utterances from the same background chat aren't prefixed repeatedly.
+    private var lastSpokenSpeakerKey: String?
+    /// Timestamp of the last microphone audio frame whose RMS exceeded the
+    /// adaptive speech threshold. Separate from `lastVoiceActivityAt` (which
+    /// also resets on `beginListening` before any audio arrives) so we protect
+    /// the ~0.5–1.5 s before the first transcript token lands without treating
+    /// a quiet newly-opened mic as speaking.
+    private var lastVoiceEnergyAt: TimeInterval = 0
+    private static let recentSpeechGrace: TimeInterval = 1.5
+    /// Tests stand in for the bridge's running state, chat identity, titles, and clock.
+    var agentRunningProbe: (() -> Bool)?
+    var activeChatIdProbe: (() -> Set<String>)?
+    var chatTitleLookup: ((String) -> String?)?
+    var clockProbe: (() -> TimeInterval)?
+    private var currentTime: TimeInterval { clockProbe?() ?? Self.now }
+    private var agentRunning: Bool { agentRunningProbe?() ?? bridge?.isAgentRunning ?? false }
+    /// The user has started an utterance that is not sent yet, or active voice
+    /// energy was just heard on the live microphone.
+    private var userIsSpeaking: Bool {
+        if isFinalizingTranscription { return true }
+        if !(committedText + partialText).trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+            return true
+        }
+        guard captureLive, lastVoiceEnergyAt > 0 else { return false }
+        return currentTime - lastVoiceEnergyAt < Self.recentSpeechGrace
+    }
+    /// Queued utterance count, for diagnostics and tests.
+    var queuedAgentSpeechCount: Int { agentSpeechQueue.count }
 
     /// Registered remote-command targets, removed precisely on deactivate.
     private var commandTargets: [(MPRemoteCommand, Any)] = []
     private var remoteCommandsActive = false
 
+    private let playsSystemCues: Bool
+
     public init() {
+        playsSystemCues = true
         #if DEBUG
         Self.debugLatest = self
         #endif
@@ -307,10 +346,15 @@ public final class VoiceModeController: ObservableObject {
 
     @available(iOS 26.0, macOS 26.0, *)
     init(transcriptionProvider: any NativeSpeechProviding, fallback: any NativeSpeechProviding,
+         ttsProvider: (any NativeSpeechProviding)? = nil,
          submit: ((String) async -> Bool)? = nil) {
+        // Stub transports own their audio I/O. Do not ask headless macOS
+        // test runners to resolve an AppKit sound or audio output device.
+        playsSystemCues = false
         sttProvider = transcriptionProvider
         sttFallback = fallback
         sttProviderID = transcriptionProvider.id
+        self.ttsProvider = ttsProvider
         submitVoiceMessage = submit
     }
 
@@ -404,8 +448,8 @@ public final class VoiceModeController: ObservableObject {
         }
 
         // Agent-authored speech: the `speak` tool publishes here.
-        VoiceModeCoordinator.shared.beginSession { [weak self] text, answer in
-            self?.handleAgentSpeech(text, answer: answer)
+        VoiceModeCoordinator.shared.beginSession { [weak self] speech in
+            self?.handleAgentSpeech(speech) ?? .notListening
         }
 
         activateRemoteCommands()
@@ -441,13 +485,18 @@ public final class VoiceModeController: ObservableObject {
         }
         deactivateRemoteCommands()
         VoiceModeCoordinator.shared.endSession()
+        VoiceModePresence.shared.ended(self)
         setCaptureLive(false, reason: "stop")
         if #available(iOS 26.0, macOS 26.0, *) {
             VoiceAudioSession.end()
         }
         pendingReply = nil
         steer.reset()
-        heldAgentSpeech = []
+        agentSpeechQueue = []
+        activeAgentSpeech = nil
+        reopenMicAfterQueue = false
+        lastSpokenSpeakerKey = nil
+        lastVoiceEnergyAt = 0
         narratedMessageIds = []
         narrationQueue = []
         if !partialText.isEmpty { partialText = "" }
@@ -548,12 +597,22 @@ public final class VoiceModeController: ObservableObject {
         switch phase {
         case .speaking:
             stopAllSpeech()
-            beginListening(keepText: false)
+            if !agentSpeechQueue.isEmpty {
+                phase = .thinking
+                reopenMicAfterQueue = true
+                drainAgentSpeechQueue()
+                listenAfterAgentSpeech()
+            } else {
+                beginListening(keepText: false)
+            }
         case .thinking where ambientBusy:
             // The agent is talking while its turn runs: skip what it is
-            // saying. If the turn has already ended, the wait for this
-            // playback then opens the mic, just as after a readout.
+            // saying and advance to the next queued utterance (or reopen the
+            // mic once the queue empties).
             stopAmbientSpeech()
+            if !agentSpeechQueue.isEmpty {
+                drainAgentSpeechQueue()
+            }
         case .listening:
             sendUtterance()
         case .paused:
@@ -626,7 +685,14 @@ public final class VoiceModeController: ObservableObject {
         guard phase == .paused else { return }
         switch pausedFrom {
         case .listening:
-            beginListening(keepText: true)
+            if !agentSpeechQueue.isEmpty, !userIsSpeaking {
+                phase = .thinking
+                reopenMicAfterQueue = true
+                drainAgentSpeechQueue()
+                listenAfterAgentSpeech()
+            } else {
+                beginListening(keepText: true)
+            }
         case .speaking:
             phase = .speaking
             resumeAllSpeech()
@@ -638,15 +704,25 @@ public final class VoiceModeController: ObservableObject {
                 // The reply outranks the rest of a frozen narration line.
                 if heldAmbient { stopAmbientSpeech() }
                 speak(reply)
-            } else if bridge?.isAgentRunning == true {
+            } else if agentRunning {
                 phase = .thinking
-                if heldAmbient { resumeAllSpeech() }
+                if heldAmbient {
+                    resumeAllSpeech()
+                } else if !agentSpeechQueue.isEmpty {
+                    drainAgentSpeechQueue()
+                }
                 startThinkingTicker()
-            } else if heldAmbient {
-                // The turn ended while the agent's words were frozen: finish
-                // them, then listen.
+                if reopenMicAfterQueue { listenAfterAgentSpeech() }
+            } else if heldAmbient || !agentSpeechQueue.isEmpty {
+                // The turn ended while paused, or utterances queued while paused:
+                // finish playing them in order, then reopen the mic.
                 phase = .thinking
-                resumeAllSpeech()
+                reopenMicAfterQueue = true
+                if heldAmbient {
+                    resumeAllSpeech()
+                } else {
+                    drainAgentSpeechQueue()
+                }
                 listenAfterAgentSpeech()
             } else {
                 // Turn finished while paused with nothing held back (the
@@ -724,6 +800,8 @@ public final class VoiceModeController: ObservableObject {
         unchangedRepeats = 0
         lastPartialWords = ""
         loudestSinceListening = 0
+        lastVoiceEnergyAt = 0
+        reopenMicAfterQueue = false
         phase = .listening
         let attemptID = UUID()
         listeningID = attemptID
@@ -815,7 +893,8 @@ public final class VoiceModeController: ObservableObject {
             noteTranscript()
         case .audioLevel(let rms):
             guard !isFinalizingTranscription else { return }
-            lastAudioFrameAt = Self.now
+            let stamp = currentTime
+            lastAudioFrameAt = stamp
             if rms > loudestSinceListening { loudestSinceListening = rms }
             // Audio is flowing, so the engine is genuinely up — this is the
             // most reliable proof of that we get.
@@ -825,7 +904,7 @@ public final class VoiceModeController: ObservableObject {
                 // Quiet frame — this is the room. Fall fast so a lull
                 // re-baselines quickly.
                 noiseFloor += (rms - noiseFloor) * 0.25
-            } else if Self.now - lastTranscriptAt >= Self.noiseAdaptDelay {
+            } else if stamp - lastTranscriptAt >= Self.noiseAdaptDelay {
                 // Loud, but the recognizer has produced nothing for a while:
                 // a fan, a road, a television. Absorb it slowly so a noisy room
                 // still reaches a send.
@@ -841,7 +920,8 @@ public final class VoiceModeController: ObservableObject {
             // utterances it was widened to protect.
             guard !ambientBusy else { return }
             if rms > threshold {
-                lastVoiceActivityAt = Self.now
+                lastVoiceActivityAt = stamp
+                lastVoiceEnergyAt = stamp
             }
         case .error(let message):
             handleTranscriptionFailure(message)
@@ -921,7 +1001,7 @@ public final class VoiceModeController: ObservableObject {
     }
 
     private func noteTranscript() {
-        let stamp = Self.now
+        let stamp = currentTime
         lastTranscriptAt = stamp
         lastVoiceActivityAt = stamp
     }
@@ -966,6 +1046,7 @@ public final class VoiceModeController: ObservableObject {
     /// trip on the tone regardless: `evaluateSilence` bails while the
     /// transcript is empty, which it always is the moment capture opens.
     private func announceMicLive() {
+        guard playsSystemCues else { return }
         #if os(iOS)
         UIImpactFeedbackGenerator(style: .medium).impactOccurred()
         // 1113 is the system "begin recording" tone — the one Voice Memos
@@ -992,12 +1073,21 @@ public final class VoiceModeController: ObservableObject {
 
     /// Auto-send once the user has actually stopped talking. Every guard here
     /// is a state that previously looked like silence and sent mid-sentence.
-    private func evaluateSilence() {
+    func evaluateSilence() {
         guard phase == .listening, captureLive, !ambientBusy,
               !isFinalizingTranscription, transcriptionRecovery == nil else { return }
+        // Queued agent speech held while the mic heard brief noise (with no
+        // transcript words) drains as soon as the mic returns to quiet.
+        if !agentSpeechQueue.isEmpty, !userIsSpeaking {
+            reopenMicAfterQueue = true
+            leaveListeningForAgent()
+            drainAgentSpeechQueue()
+            listenAfterAgentSpeech()
+            return
+        }
         let text = (committedText + " " + partialText).trimmingCharacters(in: .whitespacesAndNewlines)
         guard !text.isEmpty else { return }
-        let stamp = Self.now
+        let stamp = currentTime
         // A command session ends a sentence on a pause alone, whatever the
         // voice chat preference says: nobody should have to say a closing
         // phrase after "go back to my chats".
@@ -1101,6 +1191,19 @@ public final class VoiceModeController: ObservableObject {
         Task { @MainActor [weak self] in
             guard let self, self.phase == .sending else { return }
             var text = text
+            // A read-back is local playback even in ordinary hands-free mode.
+            // Resolve it before a command model or agent sees the words.
+            if let reader = RipulVoiceModeRequest.readBack {
+                let utterance = VoiceSendPolicy.messageBeforeCommand(text) ?? text
+                let response = await reader(utterance)
+                guard self.phase == .sending else { return }
+                if let response {
+                    self.committedText = ""
+                    self.partialText = ""
+                    self.speak(response, prepared: true)
+                    return
+                }
+            }
             if let router = self.commandRouter {
                 // The closing phrase, said out of habit, is not part of the
                 // command.
@@ -1145,6 +1248,10 @@ public final class VoiceModeController: ObservableObject {
     private func enterThinking() {
         replyWaitTask?.cancel(); replyWaitTask = nil
         phase = .thinking
+        // The user just submitted a new turn: keep the mic shut while waiting
+        // on the active agent, even if queued speech arrived while listening.
+        reopenMicAfterQueue = false
+        lastSpokenSpeakerKey = nil
         VoiceModeCoordinator.shared.markTurnStarted()
         thinkingSeconds = 0
         lastRoundupSecond = 0
@@ -1157,10 +1264,10 @@ public final class VoiceModeController: ObservableObject {
         // most disorienting moment of a voice session.
         playSendAccepted()
         startThinkingTicker()
-        // The agent spoke while the user was mid-sentence: play it now.
-        let held = heldAgentSpeech
-        heldAgentSpeech = []
-        for text in held { handleAgentSpeech(text, answer: false) }
+        // Any agent speech held while the user was speaking drains now in FIFO order.
+        if !agentSpeechQueue.isEmpty {
+            drainAgentSpeechQueue()
+        }
     }
 
     private func startThinkingTicker() {
@@ -1176,32 +1283,176 @@ public final class VoiceModeController: ObservableObject {
         }
     }
 
-    /// Speech the agent authored via the `speak` tool. It preempts our
-    /// canned acks and round-ups — agent-written narration is always better
-    /// than a client-side guess at what's happening.
-    func handleAgentSpeech(_ text: String, answer: Bool = false) {
-        guard isActive, phase != .speaking, phase != .paused else { return }
-        // The mic reopened after a steer's answer and the task is still
-        // running: the agent speaking again (a progress note, a closing
-        // answer) closes it for the length of the speech, then it reopens.
-        // Never over a sentence the user has started.
-        let interruptsListening = phase == .listening && steer.listeningMidTask
-        if interruptsListening {
+    /// Convenience wrapper for callers and tests without caller chat metadata.
+    @discardableResult
+    func handleAgentSpeech(_ text: String, answer: Bool = false) -> VoiceSpeechDelivery {
+        handleAgentSpeech(VoiceAgentSpeech(text: text, answer: answer))
+    }
+
+    /// Speech an agent authored via the `speak` tool.
+    ///
+    /// Invariants:
+    /// 1. Never plays TTS while `phase == .listening` (mic open) — either holds
+    ///    the utterance in the FIFO queue while the user is speaking, or closes
+    ///    the idle mic first and reopens it once the queue drains.
+    /// 2. Never cuts off another agent's `speak` call — concurrent or back-to-back
+    ///    calls serialize in FIFO order (canned client round-ups may still be
+    ///    preempted by real agent speech).
+    /// 3. Turn state (`spokeThisTurn`, `steer`, `narrationQueue`) is updated only
+    ///    for the chat owning this voice session; background chats queue with a
+    ///    spoken attribution prefix ("From <title>: …").
+    @discardableResult
+    func handleAgentSpeech(_ speech: VoiceAgentSpeech) -> VoiceSpeechDelivery {
+        guard isActive else { return .notListening }
+        let fromActiveChat = isFromActiveChat(speech.callerChatId)
+
+        if fromActiveChat {
+            // Only attribute turn-level narration when the active chat is
+            // mid-turn (not a stray pre-turn utterance held while the user is
+            // dictating a brand-new message).
+            if phase == .thinking || phase == .sending || steer.listeningMidTask
+                || (phase == .paused && pausedFrom == .thinking) {
+                VoiceModeCoordinator.shared.markSpokeThisTurn()
+            }
+            // The active agent has taken over narration for this turn; drop
+            // client-side prose guesses rather than reading them twice.
+            narrationQueue.removeAll()
+            lastNarrationSecond = thinkingSeconds
+            if steer.agentSpoke(answer: speech.answer, agentRunning: agentRunning) {
+                reopenMicAfterQueue = true
+            }
+        }
+
+        enqueueAgentSpeech(QueuedAgentSpeech(speech: speech, fromActiveChat: fromActiveChat))
+
+        switch phase {
+        case .listening:
+            reopenMicAfterQueue = true
             if userIsSpeaking {
-                heldAgentSpeech.append(text)
-                return
+                return .queued("Queued until the user finishes speaking.")
             }
             leaveListeningForAgent()
+            drainAgentSpeechQueue()
+            listenAfterAgentSpeech()
+            return .spoken
+
+        case .sending:
+            return .queued("Queued behind outgoing message.")
+
+        case .paused:
+            if pausedFrom == .listening { reopenMicAfterQueue = true }
+            return .queued("Queued while voice conversation is paused.")
+
+        case .speaking:
+            return .queued("Queued behind current speech.")
+
+        case .notice:
+            reopenMicAfterQueue = true
+            return .queued("Queued behind status notice.")
+
+        case .thinking:
+            if ambientBusy {
+                if activeAgentSpeech != nil {
+                    // Another agent-authored utterance is already playing or
+                    // synthesizing: keep strict FIFO order without cutting it off.
+                    if reopenMicAfterQueue, replyWaitTask == nil { listenAfterAgentSpeech() }
+                    return .queued("Queued behind current agent speech.")
+                }
+                // Preempt canned client-side round-up / prose filler with real
+                // agent speech.
+                stopAmbientSpeech()
+            }
+            drainAgentSpeechQueue()
+            if reopenMicAfterQueue { listenAfterAgentSpeech() }
+            return .spoken
+
+        case .inactive:
+            return .notListening
         }
-        // The agent has taken over narration for this turn; drop anything the
-        // prose pump had queued rather than reading it out behind the agent's
-        // own words (pumpNarration stops feeding the queue from here on).
-        narrationQueue.removeAll()
-        lastNarrationSecond = thinkingSeconds
-        stopAmbientSpeech()
-        speakAmbient(text, force: true)
-        let endsExchange = steer.agentSpoke(answer: answer, agentRunning: agentRunning)
-        if endsExchange || interruptsListening { listenAfterAgentSpeech() }
+    }
+
+    private func enqueueAgentSpeech(_ item: QueuedAgentSpeech) {
+        if agentSpeechQueue.count >= Self.maxQueuedAgentSpeech {
+            agentSpeechQueue.removeFirst()
+        }
+        agentSpeechQueue.append(item)
+    }
+
+    private func activeChatIdentifiers() -> Set<String> {
+        if let probed = activeChatIdProbe?() { return probed }
+        guard let bridge else { return [] }
+        var ids = Set<String>()
+        if let current = bridge.currentSourceChatId, !current.isEmpty {
+            ids.insert(current)
+            if let canonical = bridge.canonicalHostChatId(for: current), !canonical.isEmpty {
+                ids.insert(canonical)
+            }
+        }
+        if let active = bridge.activeSession {
+            if !active.id.isEmpty { ids.insert(active.id) }
+            if !active.sourceChatId.isEmpty { ids.insert(active.sourceChatId) }
+            if let host = active.hostChatId, !host.isEmpty { ids.insert(host) }
+        }
+        return ids
+    }
+
+    private func isFromActiveChat(_ callerChatId: String?) -> Bool {
+        guard let caller = callerChatId?.trimmingCharacters(in: .whitespacesAndNewlines),
+              !caller.isEmpty else {
+            return true
+        }
+        let activeIds = activeChatIdentifiers()
+        // When the controller has no chat identity (e.g. standalone/unbridged),
+        // treat the utterance as belonging to this session.
+        guard !activeIds.isEmpty else { return true }
+        return activeIds.contains(caller)
+    }
+
+    private func resolveCallerTitle(for speech: VoiceAgentSpeech) -> String? {
+        if let clean = VoiceSpeechAttribution.cleanTitle(speech.callerTitle) {
+            return clean
+        }
+        guard let callerId = speech.callerChatId, !callerId.isEmpty else { return nil }
+        if let lookedUp = chatTitleLookup?(callerId),
+           let clean = VoiceSpeechAttribution.cleanTitle(lookedUp) {
+            return clean
+        }
+        if let session = bridge?.sessions.first(where: {
+            $0.id == callerId || $0.sourceChatId == callerId || $0.hostChatId == callerId
+        }), let clean = VoiceSpeechAttribution.cleanTitle(session.displayName) {
+            return clean
+        }
+        return nil
+    }
+
+    private func drainAgentSpeechQueue() {
+        guard phase == .thinking, !ambientBusy, !agentSpeechQueue.isEmpty else { return }
+        let next = agentSpeechQueue.removeFirst()
+        activeAgentSpeech = next
+        let attributed = VoiceSpeechAttribution.spokenText(
+            for: next.speech,
+            fromActiveChat: next.fromActiveChat,
+            resolvedTitle: next.fromActiveChat ? nil : resolveCallerTitle(for: next.speech),
+            previousSpeakerKey: lastSpokenSpeakerKey
+        )
+        lastSpokenSpeakerKey = attributed.speakerKey
+        speakAmbient(attributed.text, force: true)
+    }
+
+    private func finishAmbientUtterance() {
+        ambientBusy = false
+        ambientPlaybackLive = false
+        activeAgentSpeech = nil
+        if phase == .thinking, !agentSpeechQueue.isEmpty {
+            drainAgentSpeechQueue()
+            return
+        }
+        if agentSpeechQueue.isEmpty {
+            lastSpokenSpeakerKey = nil
+        }
+        if phase == .thinking, reopenMicAfterQueue, replyWaitTask == nil {
+            listenAfterAgentSpeech()
+        }
     }
 
     /// Close the mic so the agent can be heard; `listenAfterAgentSpeech`
@@ -1209,6 +1460,7 @@ public final class VoiceModeController: ObservableObject {
     /// the provider, stopping, delivers its last events.
     private func leaveListeningForAgent() {
         setCaptureLive(false, reason: "agent-speech")
+        lastVoiceEnergyAt = 0
         phase = .thinking
         if #available(iOS 26.0, macOS 26.0, *) {
             (sttProvider as? any NativeSpeechProviding)?.stopTranscription()
@@ -1231,6 +1483,7 @@ public final class VoiceModeController: ObservableObject {
     /// falling = got it, working. Deliberately the record-stop tone, so the two
     /// are heard as a matched pair rather than two unrelated noises.
     private func playSendAccepted() {
+        guard playsSystemCues else { return }
         #if os(iOS)
         AudioServicesPlaySystemSound(1114)
         #elseif os(macOS)
@@ -1265,7 +1518,7 @@ public final class VoiceModeController: ObservableObject {
                 lastNarrationSecond = thinkingSeconds
             }
         }
-        guard !ambientBusy, !narrationQueue.isEmpty else { return }
+        guard !ambientBusy, activeAgentSpeech == nil, agentSpeechQueue.isEmpty, !narrationQueue.isEmpty else { return }
         speakAmbient(narrationQueue.removeFirst())
     }
 
@@ -1293,6 +1546,7 @@ public final class VoiceModeController: ObservableObject {
         // than progress. This phrase is the fallback for an agent that isn't
         // narrating; how far along it is, is the whole of what it can honestly
         // convey.
+        guard activeAgentSpeech == nil, agentSpeechQueue.isEmpty else { return }
         let noun = steps.count == 1 ? "step" : "steps"
         speakAmbient("Still working. \(steps.count) \(noun) so far.")
     }
@@ -1325,6 +1579,7 @@ public final class VoiceModeController: ObservableObject {
         ambientBusy = false
         ambientPlaybackLive = false
         ambientPaused = false
+        activeAgentSpeech = nil
     }
 
     /// Run the stop-word listener exactly while something is audibly playing
@@ -1348,11 +1603,10 @@ public final class VoiceModeController: ObservableObject {
     }
 
     private func speakAmbient(_ text: String, force: Bool = false) {
-        guard #available(iOS 26.0, macOS 26.0, *), force || !ambientBusy else { return }
-        // Only when the mic is down. `handleAgentSpeech` can land here while
-        // .listening, and swapping the category out from under a live capture
-        // is exactly the teardown VoiceAudioSession exists to prevent.
-        if phase != .listening { VoiceAudioSession.conversationPlayback() }
+        // Hard invariant: never play TTS while the microphone is capturing, or
+        // the phone will transcribe its own speaker audio.
+        guard #available(iOS 26.0, macOS 26.0, *), phase != .listening, force || !ambientBusy else { return }
+        VoiceAudioSession.conversationPlayback()
         spokenNow = text
         ambientGeneration += 1
         let generation = ambientGeneration
@@ -1361,8 +1615,7 @@ public final class VoiceModeController: ObservableObject {
             guard let self else { return }
             let done: @MainActor () -> Void = { [weak self] in
                 guard let self, self.ambientGeneration == generation else { return }
-                self.ambientBusy = false
-                self.ambientPlaybackLive = false
+                self.finishAmbientUtterance()
             }
             // `speak` returns once audio has started. A skip or pause that
             // landed during synthesis could not reach a player that did not
@@ -1386,25 +1639,34 @@ public final class VoiceModeController: ObservableObject {
             } catch {
                 guard self.ambientGeneration == generation else { return }
                 nerror("[VOICE] ambient TTS failed: \(error.localizedDescription)")
-                self.ambientBusy = false
+                self.finishAmbientUtterance()
             }
         }
     }
 
-    /// Open the mic once the agent's own closing words have finished playing,
-    /// or we'd transcribe our own speaker. A skip ends the wait early: it
-    /// clears `ambientBusy`, and the listener hears the mic-live tone.
+    /// Open the mic once all queued/playing agent utterances have finished,
+    /// or we'd transcribe our own speaker. A skip advances through the queue
+    /// and reopens the mic once the last item ends.
     private func listenAfterAgentSpeech() {
         replyWaitTask?.cancel()
         replyWaitTask = Task { @MainActor [weak self] in
             do {
                 let finished = try await VoiceReplyWait.untilPlaybackEnds { [weak self] in
                     guard let self, self.isActive, self.phase == .thinking else { return false }
-                    return self.ambientBusy
+                    if !self.ambientBusy, !self.agentSpeechQueue.isEmpty {
+                        self.drainAgentSpeechQueue()
+                    }
+                    return self.ambientBusy || !self.agentSpeechQueue.isEmpty
                 }
-                if !finished { self?.stopAmbientSpeech() }
+                if !finished {
+                    self?.agentSpeechQueue.removeAll()
+                    self?.stopAmbientSpeech()
+                }
             } catch { return }
-            guard !Task.isCancelled, let self, self.phase == .thinking else { return }
+            guard !Task.isCancelled, let self, self.phase == .thinking,
+                  !self.ambientBusy, self.agentSpeechQueue.isEmpty else { return }
+            self.reopenMicAfterQueue = false
+            self.replyWaitTask = nil
             // Reopening while the task runs: what the agent says or writes
             // from here belongs to the task, so its end is handled as a turn
             // ends today (spoken, or the written reply read). Done after the
@@ -1427,7 +1689,6 @@ public final class VoiceModeController: ObservableObject {
             guard !userIsSpeaking else { return }
             leaveListeningForAgent()
         }
-        heldAgentSpeech = []
         if phase == .paused, pausedFrom == .thinking {
             // The agent answered through `speak`: there is no written reply to
             // read, and resume finishes whatever the pause froze.
@@ -1463,29 +1724,55 @@ public final class VoiceModeController: ObservableObject {
             for _ in 0..<10 {
                 guard !Task.isCancelled, let self, self.phase == .thinking else { return }
                 if let reply = self.findNewReply() {
+                    // Do not cut off an in-flight or queued agent `speak` call
+                    // (for example, a background agent announcing a completion).
+                    if self.activeAgentSpeech != nil || !self.agentSpeechQueue.isEmpty {
+                        do {
+                            let finished = try await VoiceReplyWait.untilPlaybackEnds { [weak self] in
+                                guard let self, self.isActive, self.phase == .thinking else { return false }
+                                if !self.ambientBusy, !self.agentSpeechQueue.isEmpty {
+                                    self.drainAgentSpeechQueue()
+                                }
+                                return self.activeAgentSpeech != nil || !self.agentSpeechQueue.isEmpty
+                            }
+                            if !finished {
+                                self.agentSpeechQueue.removeAll()
+                                self.stopAmbientSpeech()
+                            }
+                        } catch { return }
+                        guard !Task.isCancelled, self.phase == .thinking else { return }
+                    }
                     self.speak(reply)
                     return
                 }
                 do { try await Task.sleep(nanoseconds: 300_000_000) } catch { return }
             }
             guard !Task.isCancelled, let self, self.phase == .thinking else { return }
-            guard self.narratedThisTurn else {
+            guard self.narratedThisTurn || self.activeAgentSpeech != nil || !self.agentSpeechQueue.isEmpty else {
                 self.showNotice("Turn finished (no reply text)")
                 return
             }
-            // Everything this turn was already read aloud as it arrived. Let
-            // the last utterance (and anything still queued behind it) finish
-            // before reopening the mic, or we'd transcribe our own speaker.
-            // Bounded: a lost TTS completion callback would otherwise leave
-            // `ambientBusy` stuck true and strand the loop with a dead mic.
+            // Everything this turn was already read aloud as it arrived (or a
+            // background agent is finishing its queued speech). Let all
+            // playback finish before reopening the mic, or we'd transcribe our
+            // own speaker.
             do {
                 let finished = try await VoiceReplyWait.untilPlaybackEnds { [weak self] in
                     guard let self, self.isActive, self.phase == .thinking else { return false }
-                    let pending = self.ambientBusy || !self.narrationQueue.isEmpty
-                    if pending { self.pumpNarration() }
+                    if !self.ambientBusy, !self.agentSpeechQueue.isEmpty {
+                        self.drainAgentSpeechQueue()
+                    }
+                    let pending = self.ambientBusy || !self.agentSpeechQueue.isEmpty || !self.narrationQueue.isEmpty
+                    if pending, self.activeAgentSpeech == nil, self.agentSpeechQueue.isEmpty {
+                        self.pumpNarration()
+                    }
                     return pending
                 }
-                if !finished { self.narrationQueue.removeAll(); self.stopAmbientSpeech() }
+                if !finished {
+                    self.agentSpeechQueue.removeAll()
+                    self.narrationQueue.removeAll()
+                    self.stopAmbientSpeech()
+                }
             } catch { return }
             guard !Task.isCancelled, self.phase == .thinking else { return }
             self.beginListening(keepText: false)
@@ -1515,7 +1802,7 @@ public final class VoiceModeController: ObservableObject {
 
     // MARK: - Speaking
 
-    private func speak(_ text: String) {
+    private func speak(_ text: String, prepared: Bool = false) {
         guard #available(iOS 26.0, macOS 26.0, *) else {
             beginListening(keepText: false)
             return
@@ -1530,7 +1817,7 @@ public final class VoiceModeController: ObservableObject {
         // Voice rider protocol: prefer the model's purpose-composed <spoken>
         // block; otherwise summarize complex panels through Haiku (falling back
         // to sanitizing the reply when offline).
-        let explicitSpoken = Self.extractSpokenBlock(text).map(Self.sanitizeForSpeech)
+        let explicitSpoken = prepared ? text : Self.extractSpokenBlock(text).map(Self.sanitizeForSpeech)
         if let explicitSpoken {
             guard !explicitSpoken.isEmpty else {
                 beginListening(keepText: false)
@@ -1559,7 +1846,14 @@ public final class VoiceModeController: ObservableObject {
             self.spokenNow = spoken
             let resume: @MainActor () -> Void = { [weak self] in
                 guard let self, self.phase == .speaking else { return }
-                self.beginListening(keepText: false)
+                if !self.agentSpeechQueue.isEmpty {
+                    self.phase = .thinking
+                    self.reopenMicAfterQueue = true
+                    self.drainAgentSpeechQueue()
+                    self.listenAfterAgentSpeech()
+                } else {
+                    self.beginListening(keepText: false)
+                }
             }
             // `speak` returns once playback has actually started (protocol
             // contract), so this is the honest moment to claim we're speaking.
@@ -1620,7 +1914,14 @@ public final class VoiceModeController: ObservableObject {
                 return
             }
             guard let self, case .notice = self.phase else { return }
-            self.beginListening(keepText: true)
+            if !self.agentSpeechQueue.isEmpty, !self.userIsSpeaking {
+                self.phase = .thinking
+                self.reopenMicAfterQueue = true
+                self.drainAgentSpeechQueue()
+                self.listenAfterAgentSpeech()
+            } else {
+                self.beginListening(keepText: true)
+            }
         }
     }
 
@@ -1657,6 +1958,17 @@ public final class VoiceModeController: ObservableObject {
             return String(clipped[...lastSentence])
         }
         return String(clipped)
+    }
+
+    /// Read the actual answer. Don't run it through the optional summary
+    /// service or repeat the voice-only preamble ahead of the same text.
+    static func replyForReadBack(_ raw: String) -> String? {
+        let body = raw.replacingOccurrences(of: #"(?s)<spoken>.*?</spoken>"#, with: " ", options: .regularExpression)
+        let prose = sanitizeForSpeech(body)
+        if !prose.isEmpty { return prose }
+        guard let spoken = extractSpokenBlock(raw) else { return nil }
+        let fallback = sanitizeForSpeech(spoken)
+        return fallback.isEmpty ? nil : fallback
     }
 
     /// Markdown reads badly aloud — strip structure, keep prose.

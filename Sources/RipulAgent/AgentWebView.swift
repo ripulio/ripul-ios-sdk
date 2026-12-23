@@ -45,7 +45,7 @@ public struct AgentWebView: NSViewRepresentable {
     }
 
     public func makeCoordinator() -> Coordinator {
-        Coordinator(bridge: bridge, baseHost: configuration.baseURL.host, standalone: configuration.standalone)
+        Coordinator(bridge: bridge, baseURL: configuration.baseURL, standalone: configuration.standalone)
     }
 
     public func makeNSView(context: Context) -> WKWebView {
@@ -163,13 +163,14 @@ public struct AgentWebView: NSViewRepresentable {
 
     public final class Coordinator: NSObject, WKScriptMessageHandler, WKNavigationDelegate, WKUIDelegate {
         let bridge: AgentBridge
-        let baseHost: String?
+        let baseURL: URL
+        var baseHost: String? { baseURL.host }
         let standalone: Bool
         private weak var observedWebView: WKWebView?
 
-        init(bridge: AgentBridge, baseHost: String?, standalone: Bool = false) {
+        init(bridge: AgentBridge, baseURL: URL, standalone: Bool = false) {
             self.bridge = bridge
-            self.baseHost = baseHost
+            self.baseURL = baseURL
             self.standalone = standalone
             super.init()
             NotificationCenter.default.addObserver(self, selector: #selector(motionRateChanged), name: PerfSwitch.loopRateChanged, object: nil)
@@ -203,28 +204,26 @@ public struct AgentWebView: NSViewRepresentable {
             _ userContentController: WKUserContentController,
             didReceive message: WKScriptMessage
         ) {
+            guard WebBridgeTrust.allowsAgentPage(message, in: observedWebView,
+                                                 baseURL: baseURL, standalone: standalone) else { return }
             #if DEBUG
             // [PERFMIN] web→native traffic by type: each body is decoded through
             // JavaScriptCore on the main thread.
             MainThreadSampler.count("fromWeb." + Self.shortType(message.body))
             #endif
-            // Direct Mac access is a privileged native capability. Third-party
-            // frames can address WebKit handlers even without our injected JS.
             if standalone {
-                guard BundledAgentRuntime.shared.trusts(message) else { return }
                 if let body = message.body as? [String: Any], body["capability"] as? String == "fetch" {
                     bridge.send(["type": "agent-framework:capability:response", "version": "1.0.0", "timestamp": Date().timeIntervalSince1970 * 1000, "id": body["id"] ?? "", "success": false, "error": "Network fetch is unavailable in standalone mode"])
                     return
                 }
             } else if let body = message.body as? [String: Any], body["capability"] as? String == "directMac" {
                 let origin = message.frameInfo.securityOrigin
-                guard message.frameInfo.isMainFrame, origin.protocol == "https", origin.host == baseHost,
-                      origin.port == 0 || origin.port == 443 else { return }
+                guard origin.protocol == "https", origin.port == 0 || origin.port == 443 else { return }
             }
             Task { @MainActor in
                 if message.name == "agentLog" {
                     bridge.handleConsoleLog(message.body as? String ?? "")
-                } else if message.name == "agentStartup", message.frameInfo.isMainFrame {
+                } else if message.name == "agentStartup" {
                     bridge.recordStartupProgress()
                 } else if message.name == "agentNetwork" {
                     bridge.handleNetworkLog(message.body)
@@ -553,7 +552,7 @@ struct AgentWebViewRepresentable: UIViewControllerRepresentable {
     var suppressScrollEdgeEffects: Bool = false
 
     func makeCoordinator() -> AgentWebView.Coordinator {
-        AgentWebView.Coordinator(bridge: bridge, baseHost: configuration.baseURL.host, standalone: configuration.standalone)
+        AgentWebView.Coordinator(bridge: bridge, baseURL: configuration.baseURL, standalone: configuration.standalone)
     }
 
     func makeUIViewController(context: Context) -> KeyboardAttachedWebViewController {
@@ -571,10 +570,10 @@ struct AgentWebViewRepresentable: UIViewControllerRepresentable {
                                restingDrop: CGFloat, keepsRunningOutsideWindow: Bool,
                                suppressScrollEdgeEffects: Bool = false) -> KeyboardAttachedWebViewController {
         let config = WKWebViewConfiguration()
-        // WebKit suspends a page that is in no window unless told otherwise (`AgentPage`).
-        if keepsRunningOutsideWindow {
-            config.preferences.inactiveSchedulingPolicy = .none
-        }
+        // Keep timers and relay/session WebSockets unthrottled while NativeChatHost
+        // covers the web view (`webView.isHidden = true`) or the page sits parked
+        // behind Home.
+        config.preferences.inactiveSchedulingPolicy = .none
         bridge.hostRendersMasthead = configuration.hostRendersMasthead
         if configuration.hostRendersMasthead {
             config.userContentController.addUserScript(WKUserScript(
@@ -799,13 +798,14 @@ struct AgentWebViewRepresentable: UIViewControllerRepresentable {
 extension AgentWebView {
     public final class Coordinator: NSObject, WKScriptMessageHandler, WKNavigationDelegate, WKUIDelegate {
         let bridge: AgentBridge
-        let baseHost: String?
+        let baseURL: URL
+        var baseHost: String? { baseURL.host }
         let standalone: Bool
         private weak var observedWebView: WKWebView?
 
-        init(bridge: AgentBridge, baseHost: String?, standalone: Bool = false) {
+        init(bridge: AgentBridge, baseURL: URL, standalone: Bool = false) {
             self.bridge = bridge
-            self.baseHost = baseHost
+            self.baseURL = baseURL
             self.standalone = standalone
             super.init()
             // iOS re-adds input assistant bar button groups each time the
@@ -917,27 +917,35 @@ extension AgentWebView {
             didReceive message: WKScriptMessage
         ) {
             #if DEBUG
+            // Checked and read here, then handled in a turn of its own (`handle.…`): for the
+            // main-thread time of an `agent:activity` frame that its handling does not explain
+            // (Peter's Duo, 22 December 2026: 0.5 ms of a 5-6 ms frame).
+            let received = CACurrentMediaTime()
+            defer {
+                ChatSlideProbe.mark(String(format: "receive.%@ %.1fms", Self.shortType(message.body),
+                                           (CACurrentMediaTime() - received) * 1000))
+            }
+            #endif
+            guard WebBridgeTrust.allowsAgentPage(message, in: observedWebView,
+                                                 baseURL: baseURL, standalone: standalone) else { return }
+            #if DEBUG
             // [PERFMIN] web→native traffic by type: each body is decoded through
             // JavaScriptCore on the main thread.
             MainThreadSampler.count("fromWeb." + Self.shortType(message.body))
             #endif
-            // Direct Mac access is a privileged native capability. Third-party
-            // frames can address WebKit handlers even without our injected JS.
             if standalone {
-                guard BundledAgentRuntime.shared.trusts(message) else { return }
                 if let body = message.body as? [String: Any], body["capability"] as? String == "fetch" {
                     bridge.send(["type": "agent-framework:capability:response", "version": "1.0.0", "timestamp": Date().timeIntervalSince1970 * 1000, "id": body["id"] ?? "", "success": false, "error": "Network fetch is unavailable in standalone mode"])
                     return
                 }
             } else if let body = message.body as? [String: Any], body["capability"] as? String == "directMac" {
                 let origin = message.frameInfo.securityOrigin
-                guard message.frameInfo.isMainFrame, origin.protocol == "https", origin.host == baseHost,
-                      origin.port == 0 || origin.port == 443 else { return }
+                guard origin.protocol == "https", origin.port == 0 || origin.port == 443 else { return }
             }
             Task { @MainActor in
                 if message.name == "agentLog" {
                     bridge.handleConsoleLog(message.body as? String ?? "")
-                } else if message.name == "agentStartup", message.frameInfo.isMainFrame {
+                } else if message.name == "agentStartup" {
                     bridge.recordStartupProgress()
                 } else if message.name == "agentNetwork" {
                     bridge.handleNetworkLog(message.body)

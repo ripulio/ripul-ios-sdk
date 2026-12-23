@@ -1,6 +1,9 @@
 import XCTest
 @testable import RipulAgent
 
+// The SwiftUI scroll coordinator is used only outside iOS. iOS exercises its
+// UIKit list and row-state sizing in NativeChatListOptimizationTests.
+#if !os(iOS)
 @MainActor
 final class NativeChatStateRevisionTests: XCTestCase {
     func testHeightRevisionSeparatesContentAndStateAndKeepsOtherRowsStable() {
@@ -38,3 +41,4 @@ final class NativeChatStateRevisionTests: XCTestCase {
         XCTAssertEqual(coordinator.windowRevision(for: "row", content: 7), expanded)
     }
 }
+#endif

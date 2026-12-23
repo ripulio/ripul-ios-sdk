@@ -108,6 +108,15 @@ struct CodingAccountEntry: Identifiable {
         provider != .codex && provider != .openrouter && normalizedEmail == nil && pendingLink == nil
     }
     var normalizedEmail: String? { CodingAccountEmail.normalized(email) }
+
+    /// Whether a Claude profile genuinely requires sign-in.
+    /// A failed or timed-out usage check (`usage.error`) does not mean the
+    /// account is signed out while `loggedIn` is true and `signInEnded` is false:
+    /// conflating usage errors with sign-out shows an exclamation mark and
+    /// blocks switching to an authenticated account.
+    static func claudeNeedsLogin(loggedIn: Bool, signInEnded: Bool) -> Bool {
+        !loggedIn || signInEnded
+    }
 }
 
 struct CodingAccountGroup: Identifiable {
@@ -147,12 +156,16 @@ struct CodingAccountGroup: Identifiable {
         let candidates = entries.compactMap { $0.usage?.plan } + entries.compactMap(\.plan)
         return candidates.first { $0.lowercased().contains("max_") } ?? usage?.plan ?? candidates.first
     }
-    /// The sign-in that ends first, across the machines holding the account.
+    /// The sign-in that ends first, across the machines holding the account
+    /// (using each machine's canonical profile so an expired unused duplicate
+    /// never masks a healthy login on the same Mac).
     var soonestSignInEnd: CodingAccountEntry? {
-        entries.filter { $0.signInEnded || $0.signInEndsAt != nil }.min {
-            ($0.signInEnded ? .distantPast : $0.signInEndsAt ?? .distantFuture)
-                < ($1.signInEnded ? .distantPast : $1.signInEndsAt ?? .distantFuture)
-        }
+        machineIds.compactMap { preferredAccount(on: $0) }
+            .filter { $0.signInEnded || $0.signInEndsAt != nil }
+            .min {
+                ($0.signInEnded ? .distantPast : $0.signInEndsAt ?? .distantFuture)
+                    < ($1.signInEnded ? .distantPast : $1.signInEndsAt ?? .distantFuture)
+            }
     }
 
     func accounts(on machineId: String) -> [CodingAccountEntry] {
@@ -161,6 +174,45 @@ struct CodingAccountGroup: Identifiable {
             if $0.needsLogin != $1.needsLogin { return !$0.needsLogin }
             return $0.localId < $1.localId
         }
+    }
+
+    /// The single profile to act on for this account on `machineId`.
+    /// A Mac can hold duplicate local folders for the same email (for example
+    /// `~/.claude` and a named profile). Prefer an active healthy profile, then
+    /// any healthy profile with the latest sign-in end date, falling back to an
+    /// active or first profile only when all local entries need sign-in.
+    func preferredAccount(on machineId: String) -> CodingAccountEntry? {
+        entries.filter { $0.machineId == machineId }.sorted { lhs, rhs in
+            let lhsActiveHealthy = lhs.isActive && !lhs.needsLogin
+            let rhsActiveHealthy = rhs.isActive && !rhs.needsLogin
+            if lhsActiveHealthy != rhsActiveHealthy { return lhsActiveHealthy }
+            if lhs.needsLogin != rhs.needsLogin { return !lhs.needsLogin }
+            if !lhs.needsLogin {
+                let lhsEnd = lhs.signInEndsAt ?? .distantPast
+                let rhsEnd = rhs.signInEndsAt ?? .distantPast
+                if lhsEnd != rhsEnd { return lhsEnd > rhsEnd }
+            }
+            if lhs.isActive != rhs.isActive { return lhs.isActive }
+            return lhs.localId < rhs.localId
+        }.first
+    }
+
+    /// Preferred healthy entries on online machines that are not yet active.
+    func switchableEntries(onlineMachineIds: Set<String>) -> [CodingAccountEntry] {
+        machineIds.filter { onlineMachineIds.contains($0) }.compactMap { id in
+            guard let entry = preferredAccount(on: id), !entry.needsLogin, !entry.isActive else { return nil }
+            return entry
+        }
+    }
+
+    /// True when at least two online machines hold a healthy sign-in for this
+    /// account and at least one of them is not using it yet.
+    func canSwitchAllMachines(onlineMachineIds: Set<String>) -> Bool {
+        let healthyOnline = machineIds.filter { id in
+            guard onlineMachineIds.contains(id), let entry = preferredAccount(on: id) else { return false }
+            return !entry.needsLogin
+        }
+        return healthyOnline.count >= 2 && healthyOnline.contains { preferredAccount(on: $0)?.isActive != true }
     }
 
     static func make(_ entries: [CodingAccountEntry]) -> [Self] {

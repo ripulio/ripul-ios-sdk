@@ -12,6 +12,8 @@ struct CodingAccountsSettingsList: View {
     @State private var renaming: CodingAccountGroup?
     @State private var newName = ""
     @State private var renameNotice: String?
+    @State private var switchingAllAccountId: String?
+    @State private var queuedRateLimitFollowUps: [ClaudeRateLimitFollowUpRequest] = []
     @ScaledMetric(relativeTo: .caption) private var machineColumnWidth: CGFloat = 88
 
     private struct Presentation: Identifiable {
@@ -44,39 +46,12 @@ struct CodingAccountsSettingsList: View {
                     }.ripulThemedListRows()
                 }
                 if !model.unfinishedAccounts.isEmpty {
-                    Section {
-                        ForEach(model.unfinishedAccounts) { account in
-                            if let machine = model.machines.first(where: { $0.id == account.machineId }) {
-                                Button {
-                                    presentation = Presentation(machine: machine, signIn: account)
-                                } label: {
-                                    HStack(spacing: 12) {
-                                        Image(systemName: icon(machine))
-                                        VStack(alignment: .leading, spacing: 3) {
-                                            Text(account.name).foregroundStyle(.ripul(.text))
-                                            Text(machine.displayName).font(.ripul(.caption)).foregroundStyle(.ripul(.textSecondary))
-                                        }
-                                        Spacer()
-                                        Text("Finish sign-in").font(.ripul(.subheadline))
-                                    }
-                                }
-                                .buttonStyle(.borderless)
-                                .disabled(!machine.isOnline || model.snapshots[machine.id]?.busy == true)
-                                .uiKitIdentifier("CodingAccounts.unfinished.\(account.id)")
-                            }
-                        }
-                    } header: { RipulSectionHeader { Text("Unfinished sign-ins") } }
-                    footer: { RipulSectionFooter {
-                        Text("Finish signing in to show each computer under its account.")
-                    } }
-                    .ripulThemedListRows()
+                    unfinishedSection
                 }
-                Section {
-                    ForEach(model.machines) { machine in machineStatus(machine) }
-                    billingShortcutRow
-                } footer: { RipulSectionFooter {
-                    Text("Tap a machine icon to switch or manage its account. A checkmark shows the account in use on that machine.")
-                } }.ripulThemedListRows()
+                if !machinesNeedingStatus.isEmpty {
+                    computersSection
+                }
+                billingSection
             }
         }
         .ripulThemedList()
@@ -86,6 +61,7 @@ struct CodingAccountsSettingsList: View {
         .ripulBottomBarScrollClearance(gap: 16)
         .modifier(CodingAccountsListWidth())
         .navigationTitle("\(model.provider.title) accounts")
+        .toolbar { ScreenHelpToolbar(key: "codingAccounts") }
         #if os(iOS)
         .navigationBarTitleDisplayMode(.inline)
         #endif
@@ -105,10 +81,21 @@ struct CodingAccountsSettingsList: View {
             }
         }
         .refreshable { await model.refresh(suppliedMachines: suppliedMachines) }
-        .onChange(of: suppliedMachines) { _, _ in refreshToken = UUID() }
-        .onChange(of: scenePhase) { _, phase in if phase == .active { refreshToken = UUID() } }
+        .onChange(of: suppliedMachines) { _, _ in
+            if presentation == nil { refreshToken = UUID() }
+        }
+        .onChange(of: scenePhase) { _, phase in
+            if phase == .active && presentation == nil { refreshToken = UUID() }
+        }
         .onReceive(NotificationCenter.default.publisher(for: RemoteMachine.iconsDidChangeNotification)) { _ in updateIcons() }
-        .ripulSheet(item: $presentation, onDismiss: { refreshToken = UUID() }) { request in
+        .ripulSheet(item: $presentation, onDismiss: {
+            if !queuedRateLimitFollowUps.isEmpty {
+                let next = queuedRateLimitFollowUps.removeFirst()
+                presentation = Presentation(machine: next.machine, rateLimitFollowUp: next)
+            } else {
+                refreshToken = UUID()
+            }
+        }) { request in
             managementSheet(request)
         }
         .ripulAlert("Rename Account", isPresented: Binding(get: { renaming != nil }, set: { if !$0 { renaming = nil } })) {
@@ -183,6 +170,7 @@ struct CodingAccountsSettingsList: View {
                 machineButtons(account)
                 addComputerButton(account)
             }
+            useOnAllButton(account)
             if account.entries.contains(where: { !$0.needsLogin }) || account.usage != nil {
                 CodingAccountUsageView(usage: account.usage, plan: account.plan, showsPlan: false)
             }
@@ -235,44 +223,93 @@ struct CodingAccountsSettingsList: View {
         .foregroundStyle(.ripul(.text))
     }
 
+    @ViewBuilder private func useOnAllButton(_ account: CodingAccountGroup) -> some View {
+        let onlineIds = Set(model.machines.filter(\.isOnline).map(\.id))
+        let targets = account.switchableEntries(onlineMachineIds: onlineIds)
+        let canSwitchAll = model.provider != .openrouter && account.canSwitchAllMachines(onlineMachineIds: onlineIds)
+        let isSwitchingThis = switchingAllAccountId == account.id
+        let anyTargetBusy = targets.contains { model.snapshots[$0.machineId]?.busy == true }
+        if canSwitchAll || isSwitchingThis {
+            Button {
+                Task {
+                    switchingAllAccountId = account.id
+                    let followUps = await model.switchAccountOnAllMachines(account)
+                    switchingAllAccountId = nil
+                    if let first = followUps.first, presentation == nil {
+                        queuedRateLimitFollowUps = Array(followUps.dropFirst())
+                        presentation = Presentation(machine: first.machine, rateLimitFollowUp: first)
+                    }
+                }
+            } label: {
+                HStack(spacing: 6) {
+                    if isSwitchingThis {
+                        ProgressView().controlSize(.mini)
+                        Text("Switching Macs…")
+                    } else {
+                        Image(systemName: "checkmark.circle")
+                        Text("Use on all Macs")
+                    }
+                }
+                .font(.ripul(.subheadline, weight: .medium))
+                .foregroundStyle(Color.accentColor)
+                .padding(.horizontal, 12)
+                .padding(.vertical, 6)
+                .background(Color.accentColor.opacity(0.12), in: Capsule())
+            }
+            .buttonStyle(.borderless)
+            .disabled(isSwitchingThis || anyTargetBusy)
+            .opacity(isSwitchingThis || anyTargetBusy ? 0.6 : 1)
+            .uiKitIdentifier("CodingAccounts.account.\(account.id).useOnAll")
+        }
+    }
+
     @ViewBuilder private func machineButtons(_ account: CodingAccountGroup) -> some View {
         ForEach(model.machines.filter { account.machineIds.contains($0.id) }) { machine in
-            let entries = account.accounts(on: machine.id)
-            let active = entries.contains { $0.isActive }
-            let needsLogin = entries.allSatisfy { $0.needsLogin }
+            let primary = account.preferredAccount(on: machine.id)
+            let active = primary?.isActive == true
+            let needsLogin = primary?.needsLogin ?? true
+            let primaryEnds = primary.flatMap { ClaudeSignInEnd.text(endsAt: $0.signInEndsAt, ended: $0.signInEnded) }
             let snapshot = model.snapshots[machine.id]
             let busy = snapshot?.requesting == true || snapshot?.operation?.isPending == true
-            let status = !machine.isOnline ? "Offline" : busy ? "Working" : needsLogin ? "Sign in needed" : active ? "Active" : "Available"
+            let status = !machine.isOnline ? machine.offlineStatusLabel : busy ? "Working" : needsLogin ? "Sign in needed" : active ? "Active" : "Available"
+            let sectionTitle = machine.isOnline ? primaryEnds.map { "\(machine.displayName) · \($0.text)" } ?? machine.displayName : machine.displayName
             RipulMenu {
-                Section(machine.displayName) {
+                Section(sectionTitle) {
                     if !machine.isOnline {
-                        Text("Offline")
-                    } else {
-                        ForEach(entries) { entry in
-                            if let ends = ClaudeSignInEnd.text(endsAt: entry.signInEndsAt, ended: entry.signInEnded) {
-                                Text(entries.count > 1 ? "\(entry.name): \(ends.text)" : ends.text)
+                        Text(machine.isTailscaleOffOnClient ? "Tailscale off on this iPhone" : "Offline")
+                        if machine.isTailscaleOffOnClient, let tsURL = URL(string: "tailscale://") {
+                            Button("Open Tailscale", systemImage: "arrow.up.forward.app") {
+                                openURL(tsURL)
                             }
-                            if entry.needsLogin {
-                                Button(entries.count > 1 ? "Sign in to \(entry.name)…" : entry.signInEnded ? "Sign in again…" : "Sign in…") {
+                        }
+                    } else if let entry = primary {
+                        if entry.needsLogin {
+                            Button(entry.signInEnded ? "Sign in again on \(machine.displayName)…" : "Sign in on \(machine.displayName)…",
+                                   systemImage: "person.badge.key") {
+                                presentation = Presentation(machine: machine, signIn: entry)
+                            }.disabled(snapshot?.busy == true)
+                        } else if entry.isActive {
+                            Label("Active on \(machine.displayName)", systemImage: "checkmark")
+                            if primaryEnds?.soon == true {
+                                Button("Sign in again…", systemImage: "arrow.clockwise") {
                                     presentation = Presentation(machine: machine, signIn: entry)
                                 }.disabled(snapshot?.busy == true)
-                            } else if entry.isActive {
-                                Label(entries.count > 1 ? "\(entry.name) is active" : "Active on this machine", systemImage: "checkmark")
-                            } else {
-                                Button(entries.count > 1 ? "Use \(entry.name)" : "Use this account") {
-                                    Task {
-                                        if let followUp = await model.switchAccount(entry, on: machine), presentation == nil {
-                                            presentation = Presentation(machine: machine, rateLimitFollowUp: followUp)
-                                        }
-                                    }
-                                }.disabled(snapshot?.busy == true)
                             }
+                        } else {
+                            Button("Use on \(machine.displayName)", systemImage: "checkmark.circle") {
+                                Task {
+                                    if let followUp = await model.switchAccount(entry, on: machine), presentation == nil {
+                                        presentation = Presentation(machine: machine, rateLimitFollowUp: followUp)
+                                    }
+                                }
+                            }.disabled(snapshot?.busy == true)
                         }
+                    }
+                }
+                if machine.isOnline {
+                    Section {
                         Button("Manage accounts…", systemImage: "person.crop.circle") {
                             presentation = Presentation(machine: machine)
-                        }
-                        Button(model.provider.billingAndAccountTitle, systemImage: "arrow.up.right.square") {
-                            openURL(model.provider.billingAndAccountURL(email: account.email))
                         }
                     }
                 }
@@ -289,8 +326,8 @@ struct CodingAccountsSettingsList: View {
                             } else if !machine.isOnline || needsLogin || active {
                                 Image(systemName: !machine.isOnline ? "minus.circle.fill" : needsLogin ? "exclamationmark.circle.fill" : "checkmark.circle.fill")
                                     .font(.ripul(.caption2))
-                                    .foregroundStyle(needsLogin && machine.isOnline ? Color.ripul(.warning) : Color.ripul(.textSecondary))
-                                    .background(.background, in: Circle())
+                                    .symbolRenderingMode(.palette)
+                                    .foregroundStyle(Color.ripul(.surface), needsLogin && machine.isOnline ? Color.ripul(.warning) : Color.ripul(.textSecondary))
                             }
                         }
                         .frame(width: 44, height: 44)
@@ -358,6 +395,64 @@ struct CodingAccountsSettingsList: View {
         return snapshot.loaded && snapshot.error == nil && !snapshot.busy
     }
 
+    @ViewBuilder private var unfinishedSection: some View {
+        Section {
+            ForEach(model.unfinishedAccounts) { account in
+                unfinishedRow(account)
+            }
+        } header: { RipulSectionHeader { Text("Unfinished sign-ins") } }
+        footer: { RipulSectionFooter {
+            Text("Finish signing in to show each computer under its account.")
+        } }
+        .ripulThemedListRows()
+    }
+
+    @ViewBuilder private func unfinishedRow(_ account: CodingAccountEntry) -> some View {
+        if let machine = model.machines.first(where: { $0.id == account.machineId }) {
+            Button {
+                presentation = Presentation(machine: machine, signIn: account)
+            } label: {
+                HStack(spacing: 12) {
+                    Image(systemName: icon(machine))
+                    VStack(alignment: .leading, spacing: 3) {
+                        Text(account.name).foregroundStyle(.ripul(.text))
+                        Text(machine.displayName).font(.ripul(.caption)).foregroundStyle(.ripul(.textSecondary))
+                    }
+                    Spacer()
+                    Text("Finish sign-in").font(.ripul(.subheadline))
+                }
+            }
+            .buttonStyle(.borderless)
+            .disabled(!machine.isOnline || model.snapshots[machine.id]?.busy == true)
+            .uiKitIdentifier("CodingAccounts.unfinished.\(account.id)")
+        }
+    }
+
+    @ViewBuilder private var computersSection: some View {
+        Section {
+            ForEach(machinesNeedingStatus) { machine in machineStatus(machine) }
+        } header: {
+            RipulSectionHeader { Text("Computers") }
+        } footer: {
+            RipulSectionFooter {
+                Text("Tap a machine icon to switch or manage its account. A checkmark shows the account in use on that machine.")
+            }
+        }
+        .ripulThemedListRows()
+    }
+
+    @ViewBuilder private var billingSection: some View {
+        Section {
+            billingShortcutRow
+        } footer: {
+            if machinesNeedingStatus.isEmpty {
+                RipulSectionFooter {
+                    Text("Tap a machine icon to switch or manage its account. A checkmark shows the account in use on that machine.")
+                }
+            }
+        }.ripulThemedListRows()
+    }
+
     private var billingShortcutRow: some View {
         let singleEmail = model.groups.count == 1 ? model.groups.first?.email : nil
         return Button {
@@ -375,43 +470,143 @@ struct CodingAccountsSettingsList: View {
         .uiKitIdentifier("CodingAccounts.billing")
     }
 
+    private var machinesNeedingStatus: [RemoteMachine] {
+        model.machines.filter { machine in
+            let snapshot = model.snapshots[machine.id]
+            if !machine.isOnline {
+                return machine.isTailscaleOffOnClient || snapshot?.entries.isEmpty != false
+            }
+            if snapshot?.loaded != true { return true }
+            if snapshot?.error != nil { return true }
+            if snapshot?.operation?.isPending == true { return true }
+            if snapshot?.cliAvailable == false { return true }
+            if snapshot?.entries.isEmpty == true { return true }
+            return false
+        }
+    }
+
     @ViewBuilder private func machineStatus(_ machine: RemoteMachine) -> some View {
         let snapshot = model.snapshots[machine.id]
-        if !machine.isOnline {
+        if machine.isTailscaleOffOnClient {
+            HStack(spacing: 12) {
+                Image(systemName: icon(machine))
+                    .foregroundStyle(.ripul(.warning))
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(machine.displayName)
+                        .font(.ripul(.body))
+                        .foregroundStyle(.ripul(.text))
+                    Text("Tailscale off on this iPhone")
+                        .font(.ripul(.subheadline))
+                        .foregroundStyle(.ripul(.warning))
+                }
+                Spacer(minLength: 8)
+                Button("Open Tailscale") {
+                    if let tsURL = URL(string: "tailscale://") { openURL(tsURL) }
+                }
+                .buttonStyle(.bordered)
+                .controlSize(.small)
+                .uiKitIdentifier("CodingAccounts.machine.\(machine.id).openTailscale")
+            }
+        } else if !machine.isOnline {
             // Known accounts retain this machine's dimmed icon. Unknown
             // offline machines get one compact status row instead.
             if snapshot?.entries.isEmpty != false {
-                Label("\(machine.displayName) · Offline", systemImage: icon(machine))
-                    .font(.ripul(.caption)).foregroundStyle(.ripul(.textSecondary))
+                HStack(spacing: 12) {
+                    Image(systemName: icon(machine))
+                        .foregroundStyle(.ripul(.textSecondary))
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text(machine.displayName)
+                            .font(.ripul(.body))
+                            .foregroundStyle(.ripul(.text))
+                        Text("Offline")
+                            .font(.ripul(.subheadline))
+                            .foregroundStyle(.ripul(.textSecondary))
+                    }
+                }
             }
         } else if snapshot?.loaded != true {
-            HStack { ProgressView(); Text("\(machine.displayName)…") }
-                .font(.ripul(.caption)).foregroundStyle(.ripul(.textSecondary))
+            HStack(spacing: 12) {
+                ProgressView()
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(machine.displayName)
+                        .font(.ripul(.body))
+                        .foregroundStyle(.ripul(.text))
+                    Text("Checking accounts…")
+                        .font(.ripul(.subheadline))
+                        .foregroundStyle(.ripul(.textSecondary))
+                }
+            }
         } else if let error = snapshot?.error {
-            VStack(alignment: .leading, spacing: 4) {
-                Text("\(machine.displayName): \(error)").font(.ripul(.caption)).foregroundStyle(.ripul(.warning))
+            HStack(alignment: .center, spacing: 12) {
+                Image(systemName: icon(machine))
+                    .foregroundStyle(.ripul(.warning))
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(machine.displayName)
+                        .font(.ripul(.body))
+                        .foregroundStyle(.ripul(.text))
+                    Text(error)
+                        .font(.ripul(.subheadline))
+                        .foregroundStyle(.ripul(.warning))
+                }
+                Spacer(minLength: 8)
                 Button("Retry") { Task { await model.refresh(suppliedMachines: suppliedMachines) } }
+                    .buttonStyle(.bordered)
+                    .controlSize(.small)
                     .disabled(snapshot?.busy == true)
             }
         } else if snapshot?.operation?.isPending == true {
             Button { presentation = Presentation(machine: machine) } label: {
-                HStack {
+                HStack(spacing: 12) {
                     ProgressView()
-                    Text("\(machine.displayName) · \(snapshot?.operation?.status == "waiting" ? "Waiting for replies…" : "Account change in progress…")")
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text(machine.displayName)
+                            .font(.ripul(.body))
+                            .foregroundStyle(.ripul(.text))
+                        Text(snapshot?.operation?.status == "waiting" ? "Waiting for replies…" : "Account change in progress…")
+                            .font(.ripul(.subheadline))
+                            .foregroundStyle(.ripul(.textSecondary))
+                    }
                     Spacer()
                     Image(systemName: "chevron.right")
+                        .font(.ripul(.caption))
+                        .foregroundStyle(.ripul(.textSecondary))
                 }
-            }.font(.ripul(.caption))
+            }
+            .buttonStyle(.borderless)
+        } else if snapshot?.cliAvailable == false {
+            HStack(spacing: 12) {
+                Image(systemName: icon(machine))
+                    .foregroundStyle(.ripul(.textSecondary))
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(machine.displayName)
+                        .font(.ripul(.body))
+                        .foregroundStyle(.ripul(.text))
+                    Text("\(model.provider.title) CLI not installed")
+                        .font(.ripul(.subheadline))
+                        .foregroundStyle(.ripul(.textSecondary))
+                }
+            }
+            .uiKitIdentifier("CodingAccounts.machine.\(machine.id).cliMissing")
         } else if snapshot?.entries.isEmpty == true {
             // A Mac with no account. Its empty default folder used to stand here as an unfinished sign-in.
             Button { presentation = Presentation(machine: machine, addAccount: true) } label: {
-                HStack {
-                    Label("\(machine.displayName) · No \(model.provider.title) account", systemImage: icon(machine))
+                HStack(spacing: 12) {
+                    Image(systemName: icon(machine))
+                        .foregroundStyle(.ripul(.textSecondary))
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text(machine.displayName)
+                            .font(.ripul(.body))
+                            .foregroundStyle(.ripul(.text))
+                        Text("No \(model.provider.title) account")
+                            .font(.ripul(.subheadline))
+                            .foregroundStyle(.ripul(.textSecondary))
+                    }
                     Spacer()
                     Text("Add")
+                        .font(.ripul(.subheadline, weight: .semibold))
+                        .foregroundStyle(.ripul(.accent))
                 }
             }
-            .font(.ripul(.caption))
             .buttonStyle(.borderless)
             .disabled(snapshot?.busy == true)
             .uiKitIdentifier("CodingAccounts.machine.\(machine.id).noAccount")
@@ -442,7 +637,8 @@ struct CodingAccountsSettingsList: View {
                 CodexAccountSwitcherSheet(machineId: request.machine.id, machineName: request.machine.displayName,
                                           direct: request.machine.meta?["connection"] == "direct", bridge: model.bridge,
                                           signInAccountId: request.signIn?.localId, startsAddingAccount: request.addAccount,
-                                          suggestedAccountName: request.accountToAdd?.name, suggestedAccountEmail: request.accountToAdd?.email)
+                                          suggestedAccountName: request.accountToAdd?.name, suggestedAccountEmail: request.accountToAdd?.email,
+                                          isTailscaleOff: request.machine.isTailscaleOffOnClient)
             case .antigravity:
                 if let account = request.signIn {
                     AntigravitySignInSheet(machine: request.machine, bridge: model.bridge,
@@ -476,15 +672,17 @@ struct CodingAccountAddComputerHint: View {
     let machineName: String
 
     var body: some View {
-        Section {
-            VStack(alignment: .leading, spacing: 4) {
-                Text(name).font(.ripul(.headline))
-                if let email, email != name {
-                    Text(email).font(.ripul(.subheadline)).foregroundStyle(.ripul(.textSecondary))
-                }
-                Text("Sign in to this account on \(machineName) to add this computer.")
-                    .font(.ripul(.subheadline)).foregroundStyle(.ripul(.textSecondary))
+        let subtitle: String = {
+            if let email, email != name {
+                return "\(email)\nSign in to this account on \(machineName) to add this computer."
             }
-        }.ripulThemedListRows()
+            return "Sign in to this account on \(machineName) to add this computer."
+        }()
+        CodingAccountBanner(
+            kind: .info,
+            icon: "desktopcomputer.and.arrow.down",
+            title: name,
+            message: subtitle
+        )
     }
 }

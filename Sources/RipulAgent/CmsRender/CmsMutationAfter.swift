@@ -23,6 +23,10 @@ public struct CmsMutationAfter: Equatable {
         public var title: String
         public var applyRun: String
         public var applyInputs: [String: String]
+        /// The third button's words. With no `offPage` it turns rounding off on this device; with one the times
+        /// stay exact and that page opens, where the setting is, before the steps that follow.
+        public var offLabel = "Turn off"
+        public var offPage: String?
     }
 
     public var countdown: Int?
@@ -30,6 +34,9 @@ public struct CmsMutationAfter: Equatable {
     public var openPage: String?
     public var summary: Summary?
     public var round: Round?
+
+    /// Something is shown before the page: whatever waits for the record (its review) waits for this too.
+    public var hasSteps: Bool { countdown != nil || summary != nil || round != nil }
 
     public init?(_ json: CmsJSON?) {
         guard let o = json?.objectValue else { return nil }
@@ -49,11 +56,14 @@ public struct CmsMutationAfter: Equatable {
             var inputs: [String: String] = [:]
             for (k, v) in apply.object("inputs") ?? [:] { if case .string(let t) = v { inputs[k] = t } }
             let g = r.double("granularityMinutes").map { Int($0) } ?? 5
+            let off = r.object("off")
             round = Round(start: start, end: end, plannedStart: r.string("plannedStart"), plannedEnd: r.string("plannedEnd"),
                           granularityMinutes: g >= 1 ? g : 5,
                           setting: r.string("setting").flatMap { $0.isEmpty ? nil : $0 } ?? "rounding",
                           title: r.string("title").flatMap { $0.isEmpty ? nil : $0 } ?? "Round the times?",
-                          applyRun: run, applyInputs: inputs)
+                          applyRun: run, applyInputs: inputs,
+                          offLabel: off?.string("label").flatMap { $0.isEmpty ? nil : $0 } ?? "Turn off",
+                          offPage: off?.object("open")?.string("page").flatMap { $0.isEmpty ? nil : $0 })
         }
         if countdown == nil && openPage == nil && summary == nil && round == nil { return nil }
     }
@@ -143,13 +153,14 @@ public struct CmsMutationAfter: Equatable {
         return Date(timeIntervalSince1970: (actual.timeIntervalSince1970 / step).rounded() * step)
     }
 
-    /// Both times: never an end at or before the start, and a change only when the whole minute moves.
+    /// Both times: never an end at or before the start, and a change only when the whole minute moves. The start
+    /// is a whole minute even where it stays (its seconds would be paid and not shown); an end that stays keeps its own.
     static func quantise(start: Date, end: Date, plannedStart: Date?, plannedEnd: Date?, windowMinutes: Int, granularityMinutes: Int = 5) -> Quantised {
         let s = snap(start, planned: plannedStart, windowMinutes: windowMinutes, granularityMinutes: granularityMinutes)
         let e = snap(end, planned: plannedEnd, windowMinutes: windowMinutes, granularityMinutes: granularityMinutes)
         let (safeStart, safeEnd) = [(s, e), (s, end), (start, e)].first { $0.1 > $0.0 } ?? (start, end)
         func minute(_ d: Date) -> Double { (d.timeIntervalSince1970 / 60).rounded(.down) }
-        return Quantised(start: safeStart, end: safeEnd, startChanged: minute(safeStart) != minute(start), endChanged: minute(safeEnd) != minute(end))
+        return Quantised(start: Date(timeIntervalSince1970: minute(safeStart) * 60), end: safeEnd, startChanged: minute(safeStart) != minute(start), endChanged: minute(safeEnd) != minute(end))
     }
 
     /// The device's rounding setting: on by default, window 5 minutes, as WAC's.
@@ -162,4 +173,20 @@ public struct CmsMutationAfter: Equatable {
     static func setRounding(_ key: String, on: Bool, defaults: UserDefaults = .standard) {
         defaults.set(on, forKey: "io.ripul.after.\(key).on")
     }
+
+    static func setRoundingWindow(_ key: String, minutes: Int, defaults: UserDefaults = .standard) {
+        defaults.set(max(1, min(60, minutes)), forKey: "io.ripul.after.\(key).window")
+    }
+
+    static func locationTrackingSetting(_ key: String = "location_tracking", defaults: UserDefaults = .standard) -> Bool {
+        defaults.object(forKey: "io.ripul.after.\(key).on") as? Bool ?? true
+    }
+
+    static func setLocationTracking(_ key: String = "location_tracking", on: Bool, defaults: UserDefaults = .standard) {
+        defaults.set(on, forKey: "io.ripul.after.\(key).on")
+        NotificationCenter.default.post(name: locationTrackingChanged, object: nil)
+    }
+
+    /// Posted when the person turns location tracking on or off, so a running record follows at once.
+    static let locationTrackingChanged = Notification.Name("io.ripul.cms.locationTrackingChanged")
 }

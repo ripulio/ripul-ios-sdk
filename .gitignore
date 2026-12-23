@@ -1,5 +1,6 @@
 # Xcode
 .host-preview-harness/
+.cms-operation-fixtures/
 build/
 DerivedData/
 *.xcuserdata
@@ -27,3 +28,6 @@ Pods/
 .DS_Store
 *.swp
 *~.nib
+
+# WAC Next moved to wac-app/wac_next_ios on 23 December 2026. What its builds left in older checkouts.
+Examples/WACNext/

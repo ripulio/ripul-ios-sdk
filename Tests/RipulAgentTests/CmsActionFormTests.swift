@@ -31,6 +31,56 @@ final class CmsActionFormTests: XCTestCase {
         return c.date(from: DateComponents(year: y, month: m, day: d, hour: h, minute: min))!
     }
 
+    func testArchiveDateRequiresConfirmationEvenWhenKeepingTheSuggestion() throws {
+        let input = try JSONDecoder().decode(CmsActionInputDef.self, from: Data("""
+        {"name":"archive","type":"date","required":true,"startEmpty":true,
+         "defaultOffset":{"unit":"year","value":-5},"maximumDateOffset":{"unit":"year","value":-2}}
+        """.utf8))
+        let calendar = Calendar.current
+        let now = Date()
+        var draft = CmsActionForm.initialDraft([input], now: now, calendar: calendar)
+        let dates = input.dayPickerDates(now: now, calendar: calendar)
+        XCTAssertTrue(input.confirmsDay)
+        let edit = try XCTUnwrap(CmsDayEdit(startingAt: dates.suggestion, lower: nil, upper: dates.latest))
+        XCTAssertEqual(edit.day, calendar.date(byAdding: .year, value: -5, to: calendar.startOfDay(for: now)))
+        XCTAssertEqual(edit.range.upperBound, calendar.date(byAdding: .year, value: -2, to: calendar.startOfDay(for: now)))
+        XCTAssertEqual(CmsActionForm.validate([input], draft: draft).missing, ["archive"])
+        XCTAssertNil(CmsActionForm.showValues([input], draft: draft)["archive"])
+        draft["archive"] = .date(try XCTUnwrap(edit.confirmed))
+        let saved = CmsActionForm.validate([input], draft: draft)
+        XCTAssertTrue(saved.ready)
+        XCTAssertEqual(saved.values["archive"], .string(CmsActionForm.dateString(dates.suggestion)))
+        draft["archive"] = .date(now)
+        XCTAssertFalse(CmsActionForm.validate([input], draft: draft).ready)
+        XCTAssertFalse(CmsActionForm.check([input], supplied: ["archive": .string(CmsActionForm.dateString(now))]).ready)
+    }
+
+    func testLatestDayUsesTheSameLocalDateAcrossClocksChangingAndLeapYears() throws {
+        var calendar = Calendar(identifier: .gregorian)
+        calendar.timeZone = london
+        var input = CmsActionInputDef(name: "dispatch", type: "date", required: true)
+        input.maximumDateOffset = .init(unit: "day", value: -1)
+        input.defaultOffset = .init(unit: "day", value: 1)
+        // Monday just after midnight in London is still Sunday in UTC.
+        let now = date(2026, 3, 30, 0, 15)
+        let dates = input.dayPickerDates(now: now, calendar: calendar)
+        XCTAssertEqual(dates.latest, date(2026, 3, 29))
+        XCTAssertEqual(dates.suggestion, dates.latest)
+        func accepts(_ text: String, at instant: Date) -> Bool {
+            let result = CmsActionForm.validateValues([input], ["dispatch": .string(text)],
+                                                      now: instant, timeZone: london)
+            return result.errors.isEmpty && result.values["dispatch"] == .string(text)
+        }
+        XCTAssertTrue(accepts("2026-03-29", at: now))
+        XCTAssertFalse(accepts("2026-03-30", at: now))
+        input.maximumDateOffset = .init(unit: "year", value: -1)
+        let leap = date(2024, 2, 29)
+        XCTAssertTrue(accepts("2023-02-28", at: leap))
+        XCTAssertFalse(accepts("2023-03-01", at: leap))
+        input.maximumDateOffset = .init(unit: "unknown", value: 2)
+        XCTAssertFalse(accepts("1990-01-01", at: leap))
+    }
+
     func testDecodesTheContractAndDropsABadInput() {
         let inputs = mutation.action?.inputs ?? []
         XCTAssertEqual(inputs.map(\.name), ["job", "day", "starts", "hours", "breaks", "paid", "kind", "workplace"])

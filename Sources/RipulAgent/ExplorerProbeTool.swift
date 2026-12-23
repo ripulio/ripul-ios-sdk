@@ -44,7 +44,7 @@ public struct ExplorerProbeTool: NativeTool {
     @MainActor
     public func execute(args: [String: Any]) async throws -> Any {
         let privacyEpoch = SecureInputProtection.epoch
-        try SecureInputProtection.check()
+        try SecureInputProtection.checkScreen()
         #if canImport(UIKit)
         let fire = args["fire"] as? Bool ?? false
         if args["x"] == nil && args["y"] == nil {
@@ -52,14 +52,14 @@ public struct ExplorerProbeTool: NativeTool {
                 return ["success": false, "error": "fire requires both x and y; reading the current selection never presses it"]
             }
             return try await Task { @MainActor () async throws -> Any in
-                try SecureInputProtection.check(since: privacyEpoch)
+                try SecureInputProtection.checkScreen(since: privacyEpoch)
                 guard let live = ViewInspectorController.live,
                       let window = live.window, !window.isHidden, window.alpha > 0.01,
                       !live.isHidden else {
                     return ["success": true, "isOpen": false, "hasSelection": false]
                 }
                 await live.session?.readWebSelection()
-                try SecureInputProtection.check(since: privacyEpoch)
+                try SecureInputProtection.checkScreen(since: privacyEpoch)
                 return live.selectionSnapshot()
             }.value
         }
@@ -84,14 +84,14 @@ public struct ExplorerProbeTool: NativeTool {
         }
 
         return try await Task { @MainActor () async throws -> Any in
-            try SecureInputProtection.check(since: privacyEpoch)
+            try SecureInputProtection.checkScreen(since: privacyEpoch)
             guard let live = ViewInspectorController.live, live.window != nil else {
                 return ["success": false,
                         "error": "The View Explorer could not be opened (needs iOS 16+ and a foreground scene)."]
             }
             _ = live.probe(atWindowPoint: CGPoint(x: x, y: y), fire: false)
             await live.session?.waitForPick()
-            try SecureInputProtection.check(since: privacyEpoch)
+            try SecureInputProtection.checkScreen(since: privacyEpoch)
             var result = live.selectionSnapshot()
             if fire {
                 if let session = live.session, session.web != nil {
@@ -101,7 +101,7 @@ public struct ExplorerProbeTool: NativeTool {
                 }
             }
             if opened { result["openedExplorer"] = true }
-            try SecureInputProtection.check(since: privacyEpoch)
+            try SecureInputProtection.checkScreen(since: privacyEpoch)
             return result
         }.value
         #else

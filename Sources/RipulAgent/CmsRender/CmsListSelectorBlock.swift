@@ -38,9 +38,11 @@ struct CmsChoiceList: Equatable {
     var defaultSelection: [String]?
     var defaultAll: Bool
     var defaultFirst: Bool
+    var selectNewOptions: Bool
 
     init(_ props: [String: CmsJSON]) {
         multi = props.string("selectionMode") == "multi"
+        selectNewOptions = multi && props.bool("selectNewOptions") == true
         let look = props.string("look")
         self.look = ["highlight", "check"].contains(look ?? "") ? look : nil
         showCheckboxes = props.bool("showCheckboxes") ?? true
@@ -87,7 +89,7 @@ struct CmsChoiceList: Equatable {
     }
 
     /// A query's rows as options: `valueColumn`, `labelColumn`,
-    /// `imageColumn`, `colorColumn`; a value seen before is left out.
+    /// `imageColumn`, `iconColumn` and `colorColumn`. A repeated value is left out.
     static func queryOptions(_ rows: [[String: CmsJSON]], props: [String: CmsJSON]) -> [CmsChoiceOption] {
         guard let valueColumn = props.string("valueColumn"), !valueColumn.isEmpty else { return [] }
         var seen = Set<String>()
@@ -95,7 +97,10 @@ struct CmsChoiceList: Equatable {
             let value = row[valueColumn].map { CmsCards.text($0) } ?? ""
             guard !value.isEmpty, seen.insert(value).inserted else { return nil }
             let label = props.string("labelColumn").flatMap { row[$0] }.map { CmsCards.text($0) } ?? value
+            let symbol = props.string("iconColumn").flatMap { row.string($0) }?
+                .trimmingCharacters(in: .whitespacesAndNewlines)
             return CmsChoiceOption(value: value, label: label.isEmpty ? value : label,
+                                   symbol: symbol?.isEmpty == false ? symbol : nil,
                                    color: props.string("colorColumn").flatMap { row[$0] }.map { CmsCards.text($0) },
                                    placeholder: false, row: row)
         }
@@ -131,6 +136,22 @@ struct CmsChoiceList: Equatable {
         return selection + [id]
     }
 
+    /// Keep deliberate exclusions. Include only options first seen in this result,
+    /// remove retired values, then satisfy the minimum from the remaining options.
+    func refreshed(_ selection: [String], previous: Set<String>, available: [String]) -> [String] {
+        guard selectNewOptions else { return selection }
+        let live = Set(available)
+        var next = selection.filter(live.contains)
+        var seen = Set(next)
+        for id in available where !previous.contains(id) && seen.insert(id).inserted {
+            next.append(id)
+        }
+        for id in available where next.count < minSelected && seen.insert(id).inserted {
+            next.append(id)
+        }
+        return next
+    }
+
     /// The block's output for a choice, the web's: `value` (comma-joined),
     /// `count`, of the real values only; nil when none is chosen. A period
     /// isn't a value: it writes the date parameter instead (`parameterValue`).
@@ -153,7 +174,9 @@ struct CmsChoiceList: Equatable {
 
     /// The period the date parameter holds, for the list's highlight.
     static func period(of parameter: CmsJSON?) -> String? {
-        parameter?.objectValue?.string("operator")
+        let raw = parameter?.objectValue
+        let op = raw?.string("operator")
+        return op == "between" ? raw?.string("period") ?? op : op
     }
 }
 
@@ -162,6 +185,7 @@ struct CmsListSelectorBlockView: View {
     @EnvironmentObject private var runtime: CmsRuntime
     @State private var note: String?
     @State private var askingRange = false
+    @State private var closeAfterRange = false
     @State private var rangeStart = Date()
     @State private var rangeEnd = Date()
 
@@ -170,7 +194,8 @@ struct CmsListSelectorBlockView: View {
     private var selection: [String] { runtime.listChoices[slug]?.selection ?? [] }
 
     private func setChoice(_ selection: [String]) {
-        runtime.listChoices[slug] = .init(selection: selection, range: nil)
+        let known = runtime.listChoices[slug]?.knownOptionIDs
+        runtime.listChoices[slug] = .init(selection: selection, range: nil, knownOptionIDs: known)
     }
 
     private var parameterId: String? { props.string("parameterId").flatMap { $0.isEmpty ? nil : $0 } }
@@ -240,19 +265,50 @@ struct CmsListSelectorBlockView: View {
             if let querySlug { runtime.ensureLoaded(querySlug) }
             seed(options)
         }
-        .onChange(of: options.map(\.id)) { _, ids in seed(self.options) }
-        .ripulSheet(isPresented: $askingRange, size: .form) { rangeSheet }
+        .onChange(of: optionIDs(options)) { _, _ in seed(self.options) }
+        .ripulSheet(isPresented: $askingRange, size: .form, onDismiss: {
+            if closeAfterRange {
+                closeAfterRange = false
+                runtime.closeDrawer()
+            }
+        }) {
+            if props.string("rangePicker") == "calendar", let parameterId {
+                CmsCalendarRangePicker(value: runtime.parameters[parameterId], tint: runtime.theme.primary,
+                                       accent: runtime.theme.color(role: .accent), theme: runtime.theme, save: saveRange)
+            } else {
+                rangeSheet
+            }
+        }
         .cmsInspectorID("Cms.listSelector")
     }
 
     // MARK: Choosing
 
-    /// The default choice, once per list on the runtime (a second copy, or
-    /// the drawer opened again, keeps the choice made).
+    /// A transient loading state isn't a successful empty query. The distinction
+    /// matters when the last option is archived and the filter must be cleared.
+    private func optionIDs(_ options: [CmsChoiceOption]) -> [String]? {
+        if let querySlug {
+            guard case .ok = runtime.state(for: querySlug) else { return nil }
+        }
+        return options.map(\.id)
+    }
+
     private func seed(_ options: [CmsChoiceOption]) {
-        guard runtime.listChoices[slug] == nil, !options.isEmpty else { return }
-        setChoice(list.initialSelection(options))
-        publish(options)
+        guard let ids = optionIDs(options) else { return }
+        let sync = querySlug != nil && list.selectNewOptions
+        if var current = runtime.listChoices[slug] {
+            guard sync, current.knownOptionIDs != Set(ids) else { return }
+            let next = list.refreshed(current.selection, previous: current.knownOptionIDs ?? Set(ids), available: ids)
+            let changed = next != current.selection
+            current.knownOptionIDs = Set(ids)
+            current.selection = next
+            runtime.listChoices[slug] = current
+            if changed { publish(options) }
+        } else if !ids.isEmpty {
+            runtime.listChoices[slug] = .init(selection: list.initialSelection(options), range: nil,
+                                               knownOptionIDs: sync ? Set(ids) : nil)
+            publish(options)
+        }
     }
 
     private func choose(_ option: CmsChoiceOption) {
@@ -266,6 +322,7 @@ struct CmsListSelectorBlockView: View {
                 askingRange = true
             } else if let parameterId {
                 runtime.setParameter(parameterId, value: CmsChoiceList.parameterValue(op))
+                if props.bool("closeOnChoice") == true { runtime.closeDrawer() }
             }
             return
         }
@@ -285,6 +342,13 @@ struct CmsListSelectorBlockView: View {
         withAnimation { if note == message { note = nil } }
     }
 
+    private func saveRange(_ first: Date, _ last: Date) {
+        guard let parameterId else { return }
+        let picked = (CmsDatePredicate.iso(first), CmsDatePredicate.iso(max(first, last)))
+        runtime.setParameter(parameterId, value: CmsChoiceList.parameterValue("between", range: picked))
+        closeAfterRange = props.bool("closeOnChoice") == true
+    }
+
     /// `between`: a date range, then the period is chosen.
     private var rangeSheet: some View {
         NavigationStack {
@@ -300,10 +364,7 @@ struct CmsListSelectorBlockView: View {
                 ToolbarItem(placement: .cancellationAction) { Button("Cancel") { askingRange = false } }
                 ToolbarItem(placement: .confirmationAction) {
                     Button("Done") {
-                        let picked = (CmsDatePredicate.iso(rangeStart), CmsDatePredicate.iso(max(rangeStart, rangeEnd)))
-                        if let parameterId {
-                            runtime.setParameter(parameterId, value: CmsChoiceList.parameterValue("between", range: picked))
-                        }
+                        saveRange(rangeStart, rangeEnd)
                         askingRange = false
                     }
                 }
@@ -344,7 +405,7 @@ struct CmsListSelectorBlockView: View {
                                                         props: filled(action, row: option.row)
                                                             .merging(["_formRow": .object(option.row)]) { a, _ in a }),
                                          chrome: .icon)
-                    .foregroundStyle(runtime.theme.color(role: .primary))
+                    .foregroundStyle(runtime.color(props.string("rowActionColor")) ?? runtime.theme.color(role: .primary))
             }
         }
         .padding(.horizontal, 14)
@@ -380,7 +441,25 @@ struct CmsListSelectorBlockView: View {
     /// image chain, as a list row's).
     @ViewBuilder
     private func media(_ option: CmsChoiceOption) -> some View {
-        if let imageColumn = props.string("imageColumn"), !imageColumn.isEmpty, querySlug != nil {
+        let chain = CmsCalendarDecorations.imageChain(props["image"])
+        if !chain.isEmpty {
+            ZStack {
+                if let symbol = option.symbol {
+                    CmsMarkerView.badge(symbol, color: optionColor(option), size: 24)
+                }
+                CmsBadgePicture(row: option.row, chain: chain, background: props.string("imageBackground"), size: 24, radius: 12)
+            }
+            .accessibilityHidden(true)
+        } else {
+            legacyMedia(option)
+        }
+    }
+
+    @ViewBuilder
+    private func legacyMedia(_ option: CmsChoiceOption) -> some View {
+        if let symbol = option.symbol, props.string("iconStyle") == "badge" {
+            CmsMarkerView.badge(symbol, color: optionColor(option), size: 24)
+        } else if let imageColumn = props.string("imageColumn"), !imageColumn.isEmpty, querySlug != nil {
             // `image: { chain }`, a list row picture's chain; else the column holds an address.
             let chain = props.object("image")?["chain"] ?? .array([])
             let picture = CmsColumnPresentation(key: imageColumn, json: ["image": .object(["chain": chain])])

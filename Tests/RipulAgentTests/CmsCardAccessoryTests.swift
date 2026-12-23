@@ -1,33 +1,30 @@
 import XCTest
+import RipulTestSupport
 @testable import RipulAgent
 
 /// A card's accessory and host actions, against the table the web runs too:
 /// `chrome-extension/packages/shared-types/src/cmsCardAccessory.cases.json`
 /// (cmsCardAccessory.test.ts).
 final class CmsCardAccessoryTests: XCTestCase {
-    private static let table: [String: Any] = {
-        let url = URL(fileURLWithPath: #filePath)
-            .deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
-            .appendingPathComponent("chrome-extension/packages/shared-types/src/cmsCardAccessory.cases.json")
-        let data = try! Data(contentsOf: url)
-        return try! JSONSerialization.jsonObject(with: data) as! [String: Any]
-    }()
+    private static let table = Result {
+        try RepositoryFixtures.sharedTable("cmsCardAccessory.cases.json", from: #filePath)
+    }
 
     private func json(_ any: Any) -> CmsJSON {
         let data = try! JSONSerialization.data(withJSONObject: any, options: [.fragmentsAllowed])
         return try! JSONDecoder().decode(CmsJSON.self, from: data)
     }
 
-    func testInitials() {
-        let cases = Self.table["initials"] as! [[String: Any]]
+    func testInitials() throws {
+        let cases = try Self.table.get()["initials"] as! [[String: Any]]
         XCTAssertFalse(cases.isEmpty)
         for c in cases {
             XCTAssertEqual(CmsCardAccessory.initials(c["text"] as? String), c["expect"] as? String, c["name"] as! String)
         }
     }
 
-    func testSizes() {
-        let cases = Self.table["sizes"] as! [[String: Any]]
+    func testSizes() throws {
+        let cases = try Self.table.get()["sizes"] as! [[String: Any]]
         XCTAssertFalse(cases.isEmpty)
         for c in cases {
             let raw = c["size"].flatMap { $0 is NSNull ? nil : json($0) }
@@ -52,7 +49,7 @@ final class CmsCardAccessoryTests: XCTestCase {
 
     func testHostActionsAreOnlyAvailableWhereTheAppHandlesThem() {
         let action = CmsCardAction(json(["open": ["host": "signOut"]]))
-        XCTAssertEqual(action, .openHost("signOut"))
+        XCTAssertEqual(action, .openHost("signOut", params: [:]))
         XCTAssertTrue(action!.available(hostActions: ["signOut"]))
         XCTAssertFalse(action!.available(hostActions: []))
         XCTAssertTrue(CmsCardAction.openPage("x", params: [:]).available(hostActions: []))

@@ -32,7 +32,7 @@ struct CmsFloatingDatePicker: View {
             VStack(spacing: 12) {
             if timeOnly {
                 #if os(iOS)
-                picker("Time", [.hourAndMinute]).datePickerStyle(.wheel).labelsHidden()
+                picker("Time", [.hourAndMinute]).datePickerStyle(.cmsWheel).labelsHidden()
                 #else
                 picker("Time", [.hourAndMinute]).labelsHidden()
                 #endif
@@ -43,7 +43,7 @@ struct CmsFloatingDatePicker: View {
                     picker("Date", [.date]).datePickerStyle(.compact).labelsHidden()
                 }
                 #if os(iOS)
-                picker("Time", [.hourAndMinute]).datePickerStyle(.wheel).labelsHidden()
+                picker("Time", [.hourAndMinute]).datePickerStyle(.cmsWheel).labelsHidden()
                 #else
                 picker("Time", [.hourAndMinute]).labelsHidden()
                 #endif
@@ -62,6 +62,9 @@ struct CmsFloatingDatePicker: View {
         }
         .frame(width: 320)
         .fixedSize(horizontal: false, vertical: true)
+        // The field describes the picker group. Its name must not replace
+        // the Done button's own accessibility label.
+        .accessibilityElement(children: .contain)
         .accessibilityLabel(label)
         .cmsInspectorID("Cms.datePicker.floating")
     }
@@ -76,47 +79,181 @@ struct CmsFloatingDatePicker: View {
     }
 }
 
-/// A form row for a `floating` or `inline` date: the label and the value
-/// (with the pop-up chevrons when floating). Floating opens the popover
-/// anchored to the row; inline opens the graphical picker as the next row.
-struct CmsDatePickerRow: View {
+/// Match the width used for measurement with the rendered grid. A sheet
+/// can be wider than its anchor, and wider UIKit day cells also grow taller.
+enum CmsCalendarGrid {
+    static let width: CGFloat = 320
+    static let panelWidth = width + 28
+
+    static func minimumHeight(at width: CGFloat) -> CGFloat {
+        // Allow for the header and weekdays even when this month has only
+        // five rows. Switching months shouldn't put week six below the footer.
+        88 + 6 * max(44, ceil(width / 7))
+    }
+}
+
+/// A day being edited. The draft is separate from the saved value so
+/// cancelling an empty field never inserts today's date. Bounds are inclusive.
+struct CmsDayEdit {
+    let range: ClosedRange<Date>
+    var day: Date
+
+    init?(startingAt date: Date, lower: Date?, upper: Date?) {
+        let calendar = Calendar(identifier: .gregorian)
+        let first = lower.map(calendar.startOfDay(for:)) ?? .distantPast
+        let last = upper.map(calendar.startOfDay(for:)) ?? .distantFuture
+        guard first <= last else { return nil }
+        range = first...last
+        day = min(last, max(first, calendar.startOfDay(for: date)))
+    }
+
+    var confirmed: Date? {
+        let value = Calendar(identifier: .gregorian).startOfDay(for: day)
+        return range.contains(value) ? value : nil
+    }
+}
+
+/// The same row can edit a live timestamp or ask for confirmation of a
+/// date. Both use the CMS field's picker preference and native calendar.
+public struct CmsDatePickerRow: View {
     let label: String
     @Binding var selection: Date
     let lower: Date?
     let dateOnly: Bool
     let style: CmsDatePickerStyle
     var tint: Color? = nil
-    /// A time of day: shown and picked as hours and minutes alone.
     var timeOnly: Bool = false
 
-    @State private var open = false
+    private var confirms = false
+    private var upper: Date?
+    private var placeholder: String?
+    @State private var presented: CmsDatePickerStyle?
+    @State private var edit: CmsDayEdit?
 
-    var body: some View {
-        Button { withAnimation(.snappy) { open.toggle() } } label: {
+    init(label: String, selection: Binding<Date>, lower: Date?, dateOnly: Bool,
+         style: CmsDatePickerStyle, tint: Color? = nil, timeOnly: Bool = false) {
+        self.label = label
+        self._selection = selection
+        self.lower = lower
+        self.dateOnly = dateOnly
+        self.style = style
+        self.tint = tint
+        self.timeOnly = timeOnly
+    }
+
+    /// Use the input's presentation first, then its form default. Tapping
+    /// outside, swiping down or cancelling leaves the bound value untouched.
+    public init(input: CmsActionInputDef, form: CmsFormDef?, selection: Binding<Date?>,
+                suggestion: Date = Date(), lower: Date? = nil, upper: Date? = nil, tint: Color? = nil) {
+        self.init(label: input.displayLabel,
+                  selection: Binding(get: { selection.wrappedValue ?? suggestion },
+                                     set: { selection.wrappedValue = $0 }),
+                  lower: lower, dateOnly: true, style: .resolve(input, form: form), tint: tint)
+        self.confirms = true
+        self.upper = upper
+        self.placeholder = selection.wrappedValue == nil ? input.placeholder ?? "Select date" : nil
+    }
+
+    private func showing(_ target: CmsDatePickerStyle) -> Binding<Bool> {
+        Binding(get: { presented == target }, set: { if !$0 && presented == target { close() } })
+    }
+
+    private func close() {
+        presented = nil
+        edit = nil
+    }
+
+    private func toggle() {
+        if presented != nil { close(); return }
+        if confirms {
+            guard let pending = CmsDayEdit(startingAt: selection, lower: lower, upper: upper) else { return }
+            edit = pending
+        }
+        presented = style
+    }
+
+    public var body: some View {
+        Button { withAnimation(.snappy) { toggle() } } label: {
             LabeledContent(label) {
                 HStack(spacing: 4) {
-                    Text(selection, format: timeOnly
-                         ? .dateTime.hour().minute()
-                         : dateOnly
-                         ? .dateTime.day().month(.abbreviated).year()
-                         : .dateTime.day().month(.abbreviated).hour().minute())
-                        .monospacedDigit()
-                        .foregroundStyle(open ? Color.accentColor : Color.ripul(.text))
+                    if let placeholder {
+                        Text(placeholder).foregroundStyle(.secondary)
+                    } else {
+                        Text(selection, format: timeOnly
+                             ? .dateTime.hour().minute()
+                             : dateOnly
+                             ? .dateTime.day().month(.abbreviated).year()
+                             : .dateTime.day().month(.abbreviated).hour().minute())
+                            .monospacedDigit()
+                            .foregroundStyle(presented != nil ? tint ?? Color.accentColor : Color.ripul(.text))
+                    }
                     if style == .floating {
                         Image(systemName: "chevron.up.chevron.down")
                             .font(.ripul(.caption)).foregroundStyle(.ripul(.textSecondary))
+                            .accessibilityHidden(true)
                     }
                 }
             }
+            .frame(minHeight: confirms ? 44 : nil)
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
-        .cmsAnchoredPopover(isPresented: Binding(get: { open && style == .floating }, set: { open = $0 }), tint: tint) {
-            CmsFloatingDatePicker(label: label, selection: $selection, lower: lower, dateOnly: dateOnly, timeOnly: timeOnly) { open = false }
+        .cmsAnchoredPopover(isPresented: showing(.floating), tint: tint,
+                            popoverSize: confirms ? CGSize(width: CmsCalendarGrid.panelWidth, height: 0) : nil) {
+            if confirms {
+                editor
+            } else {
+                CmsFloatingDatePicker(label: label, selection: $selection, lower: lower, dateOnly: dateOnly,
+                                      timeOnly: timeOnly, done: close)
+            }
         }
+        .ripulSheet(isPresented: showing(.sheet), size: .fitted) {
+            editor.padding(.horizontal, 12).tint(tint)
+        }
+        .onChange(of: lower) { _, _ in if confirms { close() } }
+        .onChange(of: upper) { _, _ in if confirms { close() } }
         .cmsInspectorID("Cms.datePicker.row")
-        if open && style == .inline {
-            CmsInlineDatePicker(label: label, selection: $selection, lower: lower, dateOnly: dateOnly, timeOnly: timeOnly)
+        if presented == .inline {
+            if confirms { editor }
+            else { CmsInlineDatePicker(label: label, selection: $selection, lower: lower, dateOnly: dateOnly, timeOnly: timeOnly) }
+        }
+    }
+
+    @ViewBuilder private var editor: some View {
+        if let pending = edit {
+            // UIKit may still read the binding while a popover is dismissing.
+            let day = Binding(get: { edit?.day ?? pending.day }, set: { edit?.day = $0 })
+            VStack(spacing: 0) {
+                let calendar = CmsInlineDatePicker(label: label, selection: day,
+                                                   lower: pending.range.lowerBound, dateOnly: true,
+                                                   upper: pending.range.upperBound)
+                    .confirmationGrid
+                ViewThatFits(in: .vertical) {
+                    calendar
+                    ScrollView { calendar }
+                }
+                Divider()
+                HStack {
+                    Button(role: .cancel, action: close) {
+                        Text("Cancel").frame(minWidth: 44, minHeight: 44)
+                    }
+                    Spacer()
+                    Button {
+                        if let day = edit?.confirmed { selection = day }
+                        close()
+                    } label: {
+                        Text("Done").frame(minWidth: 44, minHeight: 44)
+                    }
+                    .fontWeight(.semibold)
+                    .cmsInspectorID("Cms.datePicker.done")
+                }
+                .buttonStyle(.borderless)
+                .controlSize(.large)
+                .padding(.horizontal, 14)
+                .frame(minHeight: 50)
+            }
+            .frame(maxWidth: CmsCalendarGrid.panelWidth)
+            .frame(maxWidth: .infinity)
         }
     }
 }
@@ -129,11 +266,23 @@ struct CmsInlineDatePicker: View {
     let dateOnly: Bool
     /// A time of day: the time wheels alone.
     var timeOnly: Bool = false
+    var upper: Date? = nil
+
+    /// Give the native date picker the same bounds above Cancel and Done
+    /// whether the editor opens inline, in a popover or in a wider sheet.
+    var confirmationGrid: some View {
+        frame(maxWidth: CmsCalendarGrid.width,
+              minHeight: CmsCalendarGrid.minimumHeight(at: CmsCalendarGrid.width))
+            .fixedSize(horizontal: false, vertical: true)
+            .padding(.bottom, 4)
+    }
 
     var body: some View {
         let components: DatePickerComponents = timeOnly ? [.hourAndMinute] : dateOnly ? [.date] : [.date, .hourAndMinute]
         Group {
-            if let lower {
+            if let lower, let upper, lower <= upper {
+                DatePicker(label, selection: $selection, in: lower...upper, displayedComponents: components)
+            } else if let lower {
                 DatePicker(label, selection: $selection, in: lower..., displayedComponents: components)
             } else {
                 DatePicker(label, selection: $selection, displayedComponents: components)
@@ -150,7 +299,7 @@ private struct CmsInlinePickerStyle: ViewModifier {
     let timeOnly: Bool
     func body(content: Content) -> some View {
         #if os(iOS)
-        if timeOnly { content.datePickerStyle(.wheel) } else { content.datePickerStyle(.graphical) }
+        if timeOnly { content.datePickerStyle(.cmsWheel) } else { content.datePickerStyle(.graphical) }
         #else
         content.datePickerStyle(.graphical)
         #endif
@@ -158,16 +307,19 @@ private struct CmsInlinePickerStyle: ViewModifier {
 }
 
 extension View {
-    /// A popover anchored to this view's bounds, with its arrow pointing at it
-    /// from below or above and never covering it, kept a popover on iPhone.
+    /// A popover anchored to this view's bounds. When given a preferred size
+    /// check that both it and the actual content fit before choosing a side.
     /// SwiftUI's `.popover` inside a sheet on iPhone fell back to a side
     /// placement over the tile, so iOS presents it through UIKit.
     func cmsAnchoredPopover<Content: View>(isPresented: Binding<Bool>, tint: Color?,
+                                           popoverSize: CGSize? = nil,
+                                           onClose: (() -> Void)? = nil,
                                            @ViewBuilder content: @escaping () -> Content) -> some View {
         #if os(iOS)
-        background(CmsPopoverAnchor(isPresented: isPresented, tint: tint, content: content))
+        background(CmsPopoverAnchor(isPresented: isPresented, tint: tint, popoverSize: popoverSize, onClose: onClose, content: content))
         #else
         popover(isPresented: isPresented) { content().tint(tint) }
+            .onChange(of: isPresented.wrappedValue) { _, shown in if !shown { onClose?() } }
         #endif
     }
 }
@@ -175,14 +327,34 @@ extension View {
 #if os(iOS)
 import UIKit
 
+/// Work in the source window's usable bounds. On a folding phone a system
+/// strip can occupy a side of that window, even in portrait.
+enum CmsPickerPlacement: Equatable {
+    case below, above, sheet
+
+    static func width(preferred: CGFloat, safe: CGRect) -> CGFloat {
+        min(preferred, max(1, safe.width - 24))
+    }
+
+    static func choose(anchor: CGRect, safe: CGRect, contentHeight: CGFloat, preferredHeight: CGFloat) -> Self {
+        guard contentHeight.isFinite, contentHeight > 0, safe.intersects(anchor) else { return .sheet }
+        let needed = max(contentHeight, preferredHeight) + 16 // arrow and clearance from the safe edge
+        if safe.maxY - anchor.maxY >= needed { return .below }
+        if anchor.minY - safe.minY >= needed { return .above }
+        return .sheet
+    }
+}
+
 /// Presents `content` in a `UIPopoverPresentationController` whose source is
-/// this view (the tile or row): arrows up or down only, never adapted to a sheet.
+/// this view. Only controls that request fitting can fall back to a sheet.
 struct CmsPopoverAnchor<Content: View>: UIViewRepresentable {
     @Binding var isPresented: Bool
     let tint: Color?
+    let popoverSize: CGSize?
+    let onClose: (() -> Void)?
     let content: () -> Content
 
-    final class Coordinator: NSObject, UIPopoverPresentationControllerDelegate {
+    final class Coordinator: NSObject, UIPopoverPresentationControllerDelegate, UISheetPresentationControllerDelegate {
         var host: UIHostingController<AnyView>?
         var onDismiss: () -> Void = {}
 
@@ -208,7 +380,8 @@ struct CmsPopoverAnchor<Content: View>: UIViewRepresentable {
     func updateUIView(_ view: UIView, context: Context) {
         let coordinator = context.coordinator
         let binding = $isPresented
-        coordinator.onDismiss = { binding.wrappedValue = false }
+        let close = onClose
+        coordinator.onDismiss = { binding.wrappedValue = false; close?() }
         let root = AnyView(content().tint(tint))
         if isPresented {
             if let host = coordinator.host {
@@ -218,23 +391,61 @@ struct CmsPopoverAnchor<Content: View>: UIViewRepresentable {
             }
         } else if let host = coordinator.host {
             coordinator.host = nil
-            if host.presentingViewController != nil, !host.isBeingDismissed { host.dismiss(animated: true) }
+            if host.presentingViewController != nil, !host.isBeingDismissed {
+                host.dismiss(animated: true) {
+                    DispatchQueue.main.async { close?() }
+                }
+            } else if let close {
+                DispatchQueue.main.async { close() }
+            }
         }
     }
 
     private func present(_ root: AnyView, from view: UIView, coordinator: Coordinator) {
-        guard coordinator.host == nil, isPresented, view.window != nil,
+        guard coordinator.host == nil, isPresented, let window = view.window,
               var presenter = Self.viewController(of: view) else { return }
         while let next = presenter.presentedViewController, !next.isBeingDismissed { presenter = next }
         let host = UIHostingController(rootView: root)
-        host.sizingOptions = .preferredContentSize
         host.view.backgroundColor = .clear
-        host.modalPresentationStyle = .popover
-        if let popover = host.popoverPresentationController {
-            popover.sourceView = view
-            popover.sourceRect = view.bounds
-            popover.permittedArrowDirections = [.up, .down]
-            popover.delegate = coordinator
+        var arrows: UIPopoverArrowDirection = [.up, .down]
+        if let popoverSize {
+            let available = window.bounds.inset(by: window.safeAreaInsets)
+            let anchor = view.convert(view.bounds, to: window)
+            let width = CmsPickerPlacement.width(preferred: popoverSize.width, safe: available)
+            let measured = host.sizeThatFits(in: CGSize(width: width, height: available.height))
+            let height = min(ceil(measured.height), available.height)
+            host.preferredContentSize = CGSize(width: width, height: height)
+            switch CmsPickerPlacement.choose(anchor: anchor, safe: available, contentHeight: height,
+                                             preferredHeight: popoverSize.height) {
+            case .below: arrows = .up
+            case .above: arrows = .down
+            case .sheet: arrows = []
+            }
+        } else {
+            host.sizingOptions = .preferredContentSize
+        }
+        if arrows.isEmpty {
+            // A form sheet honours the preferred width on a wide display.
+            // The calendar already includes its header and the footer button
+            // has its own padding. Leave just enough room for the top corners.
+            host.modalPresentationStyle = .formSheet
+            host.additionalSafeAreaInsets.top = 8
+            if #unavailable(iOS 26.0) { host.view.backgroundColor = .systemBackground }
+            if let sheet = host.sheetPresentationController {
+                let height = host.preferredContentSize.height + host.additionalSafeAreaInsets.top
+                sheet.delegate = coordinator
+                sheet.prefersEdgeAttachedInCompactHeight = true
+                sheet.widthFollowsPreferredContentSizeWhenEdgeAttached = true
+                sheet.detents = [.custom { min(height, $0.maximumDetentValue) }]
+            }
+        } else {
+            host.modalPresentationStyle = .popover
+            if let popover = host.popoverPresentationController {
+                popover.sourceView = view
+                popover.sourceRect = view.bounds
+                popover.permittedArrowDirections = arrows
+                popover.delegate = coordinator
+            }
         }
         coordinator.host = host
         presenter.present(host, animated: true)
@@ -247,6 +458,19 @@ struct CmsPopoverAnchor<Content: View>: UIViewRepresentable {
             responder = next
         }
         return nil
+    }
+}
+#endif
+
+#if os(iOS)
+extension DatePickerStyle where Self == WheelDatePickerStyle {
+    /// iOS's wheels. A Mac app with the Mac's own look has to be told it may draw them, before the
+    /// first one is made: without that, opening a time field stopped the app.
+    @MainActor static var cmsWheel: WheelDatePickerStyle {
+        #if targetEnvironment(macCatalyst)
+        _ = CmsMacWheels.work
+        #endif
+        return .wheel
     }
 }
 #endif

@@ -12,9 +12,27 @@ import Foundation
 public struct CmsFormDef: Codable, Equatable {
     public struct Section: Equatable {
         public var heading: String?
+        /// Optional subtitle or helper line below the section heading (supports `{field}` templates).
+        public var description: String?
+        public var choicePage: CmsChoicePageSpec?
+        /// Show a computed summary only after its source is available.
+        public var summaryWhen: CmsShowWhen?
         public var collapsible: Bool
         public var collapsed: Bool
+        public var collapsedHint: String?
+        /// In a raised card, a line between one entry and the next.
+        public var dividers = false
         public var items: [Item]
+
+        public init(heading: String? = nil, description: String? = nil, collapsible: Bool = false, collapsed: Bool = false,
+                    collapsedHint: String? = nil, items: [Item]) {
+            self.heading = heading
+            self.description = description
+            self.collapsible = collapsible
+            self.collapsed = collapsed
+            self.collapsedHint = collapsedHint
+            self.items = items
+        }
     }
 
     /// A summary's line: a label, an optional detail, an amount (templates);
@@ -24,14 +42,62 @@ public struct CmsFormDef: Codable, Equatable {
         public var detail: String?
         public var amount: String
         public var input: String?
+        /// The line shows only while this holds, for an input or a computed value.
+        public var when: CmsShowWhen?
+        /// A list input whose editor may show what this line sums up itself, among its items (an editor library's
+        /// `linesFrom`): the line is left out then, and stays for an app that can't.
+        public var unlessListed: String?
     }
 
     public enum Item: Equatable {
         case input(String)
         case row([String])
         case summary(lines: [Line], total: Line?)
+        /// `{ message: true }`: what a local editor says about the values so far, here instead of above Save.
+        /// `"error"` keeps to its refusals and `"note"` to the rest, so each can have its own place.
+        case message(Message)
+        /// `{ link: {…} }`: a row that closes the form, unsaved, and opens a page.
+        case link(Link)
     }
 
+    public enum Message: String { case any, error, note }
+
+    public struct Link: Codable, Equatable {
+        public var icon: String?
+        public var title: String
+        public var detail: String?
+        public var open: Open
+
+        /// Pages take no parameters: `params` becomes the selected row of `query`, as when a card opens one.
+        public struct Open: Codable, Equatable {
+            public var page: String
+            public var query: String?
+            public var params: [String: CmsJSON]?
+        }
+    }
+
+    /// The words of the form's delete button and of the question it asks, with the form's values in their slots.
+    public struct Delete: Codable, Equatable {
+        public var label: String?
+        public var title: String?
+        /// The title by one of the record's own columns: `{ column, values: { <value>: title } }`.
+        public var titleBy: CmsJSON?
+        public var message: String?
+        public var confirmLabel: String?
+    }
+
+    /// System sections by default, separate cards or a single card for all visible sections.
+    public var style: String? = nil
+    /// Reserve room for conditional inputs without moving the submit button on each selection.
+    public var minCardHeight: Double?
+    /// "panels" groups collapsible sections under disclosure labels within a single card.
+    /// "raised" gives separate cards an outside heading and shadow, with paired inline actions.
+    public var sectionStyle: String?
+    /// `inside` puts a raised card's heading on the card.
+    public var headingPlacement: String?
+    /// A list input whose Add opens with the form: closing it without an item closes the form, and adding one saves.
+    public var start: String?
+    public var delete: Delete?
     public var title: String?
     /// The default picker for the form's date and timestamp inputs; an input's own wins.
     public var picker: String?
@@ -42,6 +108,38 @@ public struct CmsFormDef: Codable, Equatable {
     public var progress: String?
     /// The last step's button; "Save" when unset.
     public var submitLabel: String?
+    /// An optional final card heading for numbered forms.
+    public var submitHeading: String?
+    /// Starting badge number for `numberedCards` sections (default 1).
+    public var numberStart: Int?
+    /// Badge style for `numberedCards`: `"filled"` (default solid circle) or `"progress"` (ring transitioning to green checkmark when complete).
+    public var badgeStyle: String?
+    /// Inline scrolls with the content. inCard pairs Cancel and Save in one card.
+    /// Pinned keeps actions below the scroll view and above the keyboard.
+    public var stepButtonPlacement: String?
+
+    var usesSheetFooter: Bool {
+        presentation == "sheet" && style == "cards" && steps.isEmpty && !submitWhenChanged
+            && (stepButtonPlacement == "inline" || stepButtonPlacement == "pinned")
+    }
+
+    /// A single-screen edit with a load query can reload the saved record in place.
+    public var stayOpenOnSave = false
+    /// Hide the single-screen form's Save action until it has pending changes.
+    public var submitWhenChanged = false
+    /// Inline card editors can offer Cancel to restore the saved draft in place.
+    public var revertOnCancel = false
+    /// Open an existing record using the site's operation library.
+    public var editSessionSlug: String?
+    /// Copies of the form's values kept by name, to start the next one from.
+    public var presets: CmsFormPresets?
+    /// Opt into a Cancel / Discard alert when leaving a changed form.
+    public var discardMessage: String?
+    /// A temporary entry page can leave with native Back even after edits.
+    /// An explicit confirmation message still takes precedence.
+    public var discardOnBack = false
+    /// A pushed form can also close an immediately preceding chooser with this page slug.
+    public var dismissParentOnSave: String?
     /// `sheet` | `page`: how this form opens; unset follows the theme (CmsMasthead.swift).
     public var presentation: String?
     /// As a page: the masthead style it opens under (nil = the theme's default).
@@ -50,6 +148,8 @@ public struct CmsFormDef: Codable, Equatable {
     public var mastheadOff = false
     /// As a page: a template under the title in its masthead.
     public var subtitle: String?
+    /// On pushed iOS forms, `navigationBar` puts both lines alongside Back.
+    public var titlePlacement: String?
     /// As a page: `over` or `under` its masthead (nil = the style's).
     public var mastheadScroll: String?
     /// As a page going under: `rounded` or `straight` (nil = the style's).
@@ -57,7 +157,8 @@ public struct CmsFormDef: Codable, Equatable {
     /// `form.computed: { name: expression }`.
     public var computed: [CmsComputedDef]
 
-    public init(title: String? = nil, picker: String? = nil, sections: [Section], computed: [CmsComputedDef] = []) {
+    public init(title: String? = nil, picker: String? = nil, sections: [Section], computed: [CmsComputedDef] = [], style: String? = nil) {
+        self.style = style
         self.title = title
         self.picker = picker
         self.sections = sections
@@ -67,6 +168,12 @@ public struct CmsFormDef: Codable, Equatable {
     public init(from decoder: Decoder) throws {
         let raw = try CmsJSON(from: decoder)
         guard let o = raw.objectValue else { throw DecodingError.typeMismatch(CmsFormDef.self, .init(codingPath: decoder.codingPath, debugDescription: "a form is an object")) }
+        style = o.string("style")
+        minCardHeight = o.double("minCardHeight").flatMap { $0.isFinite && $0 > 0 ? $0 : nil }
+        sectionStyle = o.string("sectionStyle")
+        headingPlacement = o.string("headingPlacement")
+        start = o.string("start")
+        delete = Self.decoded(o["delete"])
         title = o.string("title")
         picker = o.string("picker")
         computed = (o.object("computed") ?? [:]).compactMap { name, expr in
@@ -76,17 +183,34 @@ public struct CmsFormDef: Codable, Equatable {
         if case .array(let list)? = o["steps"] {
             steps = list.compactMap { raw in
                 guard let st = raw.objectValue else { return nil }
-                let rule = st["showWhen"].flatMap { try? JSONDecoder().decode(CmsShowWhen.self, from: JSONEncoder().encode($0)) }
-                return CmsFormStep(title: st.string("title"), question: st.string("question"),
+                var step = CmsFormStep(title: st.string("title"), question: st.string("question"),
                                    description: st.string("description"), sections: Self.sections(st["sections"]),
-                                   nextLabel: st.string("nextLabel"), showWhen: rule)
+                                   nextLabel: st.string("nextLabel"), showWhen: Self.decoded(st["showWhen"]))
+                step.advanceOnChoice = st.bool("advanceOnChoice") == true
+                step.previousSummary = st.string("previousSummary")
+                step.previousLabel = st.string("previousLabel")
+                step.disableUntilValid = st.bool("disableUntilValid") == true
+                return step
             }
         }
         progress = o.string("progress")
         submitLabel = o.string("submitLabel")
+        submitHeading = o.string("submitHeading")
+        numberStart = o.double("numberStart").flatMap { $0.isFinite && $0 >= 1 ? Int($0) : nil }
+        badgeStyle = o.string("badgeStyle").flatMap { $0.isEmpty ? nil : $0 }
+        stepButtonPlacement = o.string("stepButtonPlacement")
+        stayOpenOnSave = o.bool("stayOpenOnSave") == true
+        submitWhenChanged = o.bool("submitWhenChanged") == true
+        revertOnCancel = o.bool("revertOnCancel") == true
+        editSessionSlug = o.string("editSessionSlug")
+        presets = Self.decoded(o["presets"])
+        discardMessage = o.string("discardMessage").flatMap { $0.isEmpty ? nil : $0 }
+        discardOnBack = o.bool("discardOnBack") == true
+        dismissParentOnSave = o.string("dismissParentOnSave").flatMap { $0.isEmpty ? nil : $0 }
         presentation = o.string("presentation")
         if case .bool(false)? = o["masthead"] { mastheadOff = true } else { masthead = o.string("masthead") }
         subtitle = o.string("subtitle")
+        titlePlacement = o.string("titlePlacement")
         mastheadScroll = o.string("mastheadScroll")
         mastheadCut = o.string("mastheadCut")
     }
@@ -107,6 +231,11 @@ public struct CmsFormDef: Codable, Equatable {
                             if !row.isEmpty { items.append(.row(row)) }
                         } else if case .array(let lines)? = io["summary"] {
                             items.append(.summary(lines: lines.compactMap(Self.line), total: Self.line(io["total"])))
+                        } else if let message = io["message"] {
+                            if message == .bool(true) { items.append(.message(.any)) }
+                            else if let kind = message.stringValue.flatMap(Message.init) { items.append(.message(kind)) }
+                        } else if let link: Link = Self.decoded(io["link"]) {
+                            items.append(.link(link))
                         }
                     }
                 }
@@ -116,24 +245,60 @@ public struct CmsFormDef: Codable, Equatable {
                 }
                 // `collapsible`: starts closed, opened from its heading.
                 let collapsible = s.bool("collapsible") ?? false
-                sections.append(Section(heading: s.string("heading").flatMap { $0.isEmpty ? nil : $0 },
+                let rawHeading = s.string("heading").flatMap { $0.isEmpty ? nil : $0 }
+                    ?? s.string("title").flatMap { $0.isEmpty ? nil : $0 }
+                let rawDesc = s.string("description").flatMap { $0.isEmpty ? nil : $0 }
+                var section = Section(heading: rawHeading,
+                                        description: rawDesc,
                                         collapsible: collapsible,
                                         collapsed: s.bool("collapsed") ?? collapsible,
-                                        items: items))
+                                        collapsedHint: s.string("collapsedHint").flatMap { $0.isEmpty ? nil : $0 },
+                                        items: items)
+                section.summaryWhen = Self.decoded(s["summaryWhen"])
+                section.choicePage = Self.decoded(s["choicePage"])
+                section.dividers = s.bool("dividers") == true
+                sections.append(section)
             }
         }
         return sections
     }
 
+    /// A small part of a form (a rule, a link, a page of choices) as its own type. Read with the
+    /// rest of the site.
+    private static func decoded<T: Decodable>(_ json: CmsJSON?) -> T? {
+        guard let json, json.objectValue != nil else { return nil }
+        // main-thread-ok: a site is read off the main thread, and each part is a few fields
+        return (try? JSONEncoder().encode(json)).flatMap { try? JSONDecoder().decode(T.self, from: $0) }
+    }
+
+    private static func encoded(_ value: some Encodable) -> CmsJSON? {
+        // main-thread-ok: as above, for a form being written out
+        (try? JSONEncoder().encode(value)).flatMap { try? JSONDecoder().decode(CmsJSON.self, from: $0) }
+    }
+
     private static func line(_ json: CmsJSON?) -> Line? {
         guard let o = json?.objectValue, let label = o.string("label"), let amount = o.string("amount") else { return nil }
-        return Line(label: label, detail: o.string("detail"), amount: amount, input: o.string("input"))
+        var line = Line(label: label, detail: o.string("detail"), amount: amount, input: o.string("input"))
+        line.when = decoded(o["when"])
+        line.unlessListed = o.string("unlessListed")
+        return line
     }
 
     public func encode(to encoder: Encoder) throws {
         var out: [String: CmsJSON] = [:]
+        if let style { out["style"] = .string(style) }
+        if let minCardHeight { out["minCardHeight"] = .number(minCardHeight) }
+        if let sectionStyle { out["sectionStyle"] = .string(sectionStyle) }
+        if let headingPlacement { out["headingPlacement"] = .string(headingPlacement) }
+        if let start { out["start"] = .string(start) }
+        if let delete { out["delete"] = Self.encoded(delete) }
         if let title { out["title"] = .string(title) }
         if let picker { out["picker"] = .string(picker) }
+        if !computed.isEmpty {
+            // Match the name-to-expression map read by init(from:).
+            out["computed"] = .object(Dictionary(computed.map { ($0.name, CmsJSON.string($0.expr)) },
+                                                 uniquingKeysWith: { first, _ in first }))
+        }
         out["sections"] = Self.sectionsJSON(sections)
         if !steps.isEmpty {
             out["steps"] = .array(steps.map { step in
@@ -142,16 +307,32 @@ public struct CmsFormDef: Codable, Equatable {
                 if let q = step.question { o["question"] = .string(q) }
                 if let d = step.description { o["description"] = .string(d) }
                 if let n = step.nextLabel { o["nextLabel"] = .string(n) }
-                if let rule = step.showWhen, let data = try? JSONEncoder().encode(rule),
-                   let json = try? JSONDecoder().decode(CmsJSON.self, from: data) { o["showWhen"] = json }
+                if step.advanceOnChoice { o["advanceOnChoice"] = .bool(true) }
+                if let text = step.previousSummary { o["previousSummary"] = .string(text) }
+                if let label = step.previousLabel { o["previousLabel"] = .string(label) }
+                if step.disableUntilValid { o["disableUntilValid"] = .bool(true) }
+                if let rule = step.showWhen, let json = Self.encoded(rule) { o["showWhen"] = json }
                 return .object(o)
             })
         }
         if let progress { out["progress"] = .string(progress) }
         if let submitLabel { out["submitLabel"] = .string(submitLabel) }
+        if let submitHeading { out["submitHeading"] = .string(submitHeading) }
+        if let numberStart { out["numberStart"] = .number(Double(numberStart)) }
+        if let badgeStyle { out["badgeStyle"] = .string(badgeStyle) }
+        if let stepButtonPlacement { out["stepButtonPlacement"] = .string(stepButtonPlacement) }
+        if stayOpenOnSave { out["stayOpenOnSave"] = .bool(true) }
+        if submitWhenChanged { out["submitWhenChanged"] = .bool(true) }
+        if revertOnCancel { out["revertOnCancel"] = .bool(true) }
+        if let editSessionSlug { out["editSessionSlug"] = .string(editSessionSlug) }
+        if let presets, let kept = Self.encoded(presets) { out["presets"] = kept }
+        if let discardMessage { out["discardMessage"] = .string(discardMessage) }
+        if discardOnBack { out["discardOnBack"] = .bool(true) }
+        if let dismissParentOnSave { out["dismissParentOnSave"] = .string(dismissParentOnSave) }
         if let presentation { out["presentation"] = .string(presentation) }
         if mastheadOff { out["masthead"] = .bool(false) } else if let masthead { out["masthead"] = .string(masthead) }
         if let subtitle { out["subtitle"] = .string(subtitle) }
+        if let titlePlacement { out["titlePlacement"] = .string(titlePlacement) }
         if let mastheadScroll { out["mastheadScroll"] = .string(mastheadScroll) }
         if let mastheadCut { out["mastheadCut"] = .string(mastheadCut) }
         try CmsJSON.object(out).encode(to: encoder)
@@ -161,6 +342,11 @@ public struct CmsFormDef: Codable, Equatable {
         .array(sections.map { section in
             var s: [String: CmsJSON] = ["collapsible": .bool(section.collapsible), "collapsed": .bool(section.collapsed)]
             if let heading = section.heading { s["heading"] = .string(heading) }
+            if let description = section.description { s["description"] = .string(description) }
+            if let rule = section.summaryWhen { s["summaryWhen"] = Self.encoded(rule) }
+            if let page = section.choicePage { s["choicePage"] = Self.encoded(page) }
+            if section.dividers { s["dividers"] = .bool(true) }
+            if let hint = section.collapsedHint { s["collapsedHint"] = .string(hint) }
             s["items"] = .array(section.items.map { item in
                 switch item {
                 case .input(let name): return .string(name)
@@ -169,6 +355,8 @@ public struct CmsFormDef: Codable, Equatable {
                     var o: [String: CmsJSON] = ["summary": .array(lines.map(Self.lineJSON))]
                     if let total { o["total"] = Self.lineJSON(total) }
                     return .object(o)
+                case .message(let kind): return .object(["message": kind == .any ? .bool(true) : .string(kind.rawValue)])
+                case .link(let link): return .object(["link": Self.encoded(link) ?? .null])
                 }
             })
             return .object(s)
@@ -179,6 +367,8 @@ public struct CmsFormDef: Codable, Equatable {
         var o: [String: CmsJSON] = ["label": .string(line.label), "amount": .string(line.amount)]
         if let detail = line.detail { o["detail"] = .string(detail) }
         if let input = line.input { o["input"] = .string(input) }
+        if let rule = line.when, let json = encoded(rule) { o["when"] = json }
+        if let list = line.unlessListed { o["unlessListed"] = .string(list) }
         return .object(o)
     }
 
@@ -190,6 +380,7 @@ public struct CmsFormDef: Codable, Equatable {
                 case .input(let name): return [name]
                 case .row(let names): return names
                 case .summary(let lines, let total): return (lines + [total].compactMap { $0 }).compactMap(\.input)
+                case .message, .link: return []
                 }
             }
         }
@@ -201,6 +392,12 @@ public struct CmsComputedDef: Codable, Equatable {
     public var name: String
     public var expr: String
     public var format: String?
+
+    public init(name: String, expr: String, format: String? = nil) {
+        self.name = name
+        self.expr = expr
+        self.format = format
+    }
 }
 
 /// `openRowForm` (a grid's phone list), a card's `open: { form }`: the
@@ -208,6 +405,39 @@ public struct CmsComputedDef: Codable, Equatable {
 /// templates over the row), the delete mutation, and an optional query that
 /// loads the whole record first.
 public struct CmsRowFormSpec: Equatable {
+    /// Limit a form to matching rows in a list that also contains read-only rows.
+    public var onlyWhen: CmsRowCondition?
+
+    /// A conditional permission on the same form. Older sites may also
+    /// specify a separate layout and bindings for display.
+    public struct ReadOnly: Equatable {
+        public let when: CmsRowCondition
+        public let mutationSlug: String
+        public let values: [String: String]
+        public let source: String?
+        /// Labels for missing control values. Never inserted into the underlying record.
+        public let placeholders: [String: String]
+    }
+    public private(set) var readOnly: ReadOnly?
+    public private(set) var isReadOnly = false
+    /// Resolve the same local record in both modes, independently of its actions.
+    public private(set) var source: String?
+    public private(set) var deleteWhen: CmsRowCondition?
+
+    public func applies(to row: [String: CmsJSON]) -> Bool {
+        readOnly?.when.holds(row) == true || (onlyWhen?.holds(row) ?? true)
+    }
+
+    /// A read-only row can explain why it has no form. This never makes
+    /// the row eligible for a mutation or pre-loads a record.
+    var unavailableMessageColumn: String?
+    func unavailableMessage(for row: [String: CmsJSON]) -> String? {
+        guard !applies(to: row), let column = unavailableMessageColumn,
+              let message = row.string(column)?.trimmingCharacters(in: .whitespacesAndNewlines),
+              !message.isEmpty else { return nil }
+        return message
+    }
+
     public struct Load: Equatable {
         public var querySlug: String
         public var params: [String: String]
@@ -216,12 +446,47 @@ public struct CmsRowFormSpec: Equatable {
     public var mutationSlug: String
     public var values: [String: String]
     public var deleteMutationSlug: String?
+    /// On a single card with actions inside, open in read-only mode and
+    /// use this button to edit in place. Cancel restores the saved card.
+    public var editLabel: String?
     /// The delete button's word, on the form and its confirm ("Archive"); nil reads "Delete".
     public var deleteLabel: String?
     public var load: Load?
     /// `actions`: more buttons, each running another mutation with the
     /// form's record (the web's `CmsRowFormAction`).
     public var actions: [Action] = []
+    /// A full-screen decision on one record, or on a snapshot of a queue.
+    /// The normal form submission is primary. The alternate action takes
+    /// only the original record keys and always requires confirmation.
+    public struct Review: Equatable {
+        public let heading: String
+        public let contextLabel: String?
+        public let contextColumn: String?
+        public let queueColumn: String?
+        public let instructions: String?
+        public let confirmation: String
+        public let confirmLabel: String
+
+        init?(_ json: CmsJSON) {
+            guard let o = json.objectValue,
+                  let heading = o.string("heading"), !heading.isEmpty,
+                  let confirmation = o.string("confirmation"), !confirmation.isEmpty,
+                  let confirmLabel = o.string("confirmLabel"), !confirmLabel.isEmpty else { return nil }
+            self.heading = heading
+            self.confirmation = confirmation
+            self.confirmLabel = confirmLabel
+            contextLabel = o.string("contextLabel")
+            contextColumn = o.string("contextColumn")
+            instructions = o.string("instructions")
+            queueColumn = o.string("queueColumn")
+        }
+
+        public func rows(from row: [String: CmsJSON]) -> [[String: CmsJSON]] {
+            guard let queueColumn else { return [row] }
+            return row[queueColumn]?.arrayValue?.compactMap(\.objectValue) ?? []
+        }
+    }
+    public var review: Review?
     public struct Action: Equatable {
         public var label: String
         public var mutationSlug: String
@@ -246,8 +511,46 @@ public struct CmsRowFormSpec: Equatable {
     public init?(_ json: CmsJSON?) {
         guard let o = json?.objectValue, let slug = o.string("mutationSlug"), !slug.isEmpty else { return nil }
         mutationSlug = slug
+        if let raw = o["source"] {
+            guard let key = raw.stringValue, key.range(of: #"^[a-z][A-Za-z0-9_]{0,63}\z"#, options: .regularExpression) != nil,
+                  o["load"] == nil else { return nil }
+            source = key
+        }
+        if let raw = o["deleteWhen"] {
+            guard let condition = CmsRowCondition(raw),
+                  condition.equals != nil || condition.in != nil || condition.empty != nil else { return nil }
+            deleteWhen = condition
+        }
+        if case .bool(let flag)? = o["readOnly"] {
+            isReadOnly = flag
+        } else if let raw = o["readOnly"] {
+            guard let view = raw.objectValue, let rule = CmsRowCondition(view["when"]),
+                  rule.equals != nil || rule.in != nil || rule.empty != nil,
+                  view["mutationSlug"] == nil || view.string("mutationSlug")?.isEmpty == false,
+                  view["values"] == nil || view.object("values")?.isEmpty == false else { return nil }
+            let name = view.string("mutationSlug") ?? slug
+            let map = view.object("values") ?? o.object("values") ?? [:]
+            guard map.values.allSatisfy({ $0.stringValue != nil }) else { return nil }
+            let source = view.string("source")
+            guard view["source"] == nil || source?.range(of: #"^[a-z][A-Za-z0-9_]{0,63}\z"#, options: .regularExpression) != nil else { return nil }
+            let placeholders = view.object("placeholders") ?? [:]
+            guard view["placeholders"] == nil || view.object("placeholders") != nil,
+                  placeholders.allSatisfy({ key, value in
+                      !key.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty &&
+                          value.stringValue?.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty == false
+                  }) else { return nil }
+            readOnly = ReadOnly(when: rule, mutationSlug: name, values: map.compactMapValues(\.stringValue),
+                                source: source, placeholders: placeholders.compactMapValues(\.stringValue))
+        }
+        unavailableMessageColumn = o.string("unavailableMessageColumn")
+        if let condition = o["onlyWhen"] {
+            guard let rule = CmsRowCondition(condition) else { return nil }
+            onlyWhen = rule
+        }
         values = (o.object("values") ?? [:]).compactMapValues(\.stringValue)
         deleteMutationSlug = o.string("deleteMutationSlug").flatMap { $0.isEmpty ? nil : $0 }
+        editLabel = o.string("editLabel")?.trimmingCharacters(in: .whitespacesAndNewlines)
+        if editLabel?.isEmpty == true { editLabel = nil }
         deleteLabel = o.string("deleteLabel").flatMap { $0.isEmpty ? nil : $0 }
         if case .array(let raw)? = o["actions"] {
             actions = raw.compactMap { entry in
@@ -255,6 +558,11 @@ public struct CmsRowFormSpec: Equatable {
                       let slug = a.string("mutationSlug"), !slug.isEmpty else { return nil }
                 return Action(label: label, mutationSlug: slug, values: (a.object("values") ?? [:]).compactMapValues(\.stringValue))
             }
+        }
+        if let raw = o["review"] {
+            guard let spec = Review(raw), actions.count == 1, deleteMutationSlug == nil,
+                  editLabel == nil, o["load"] == nil else { return nil }
+            review = spec
         }
         if let l = o.object("load"), let q = l.string("querySlug"), !q.isEmpty {
             load = Load(querySlug: q, params: (l.object("params") ?? [:]).compactMapValues(\.stringValue))
@@ -291,12 +599,30 @@ public struct CmsRowFormSpec: Equatable {
         return out
     }
 
-    /// The form a row opens: its first variant whose `when` holds, else this one.
+    /// Resolve the restricted route before considering any edit variants.
     public func form(for row: [String: CmsJSON]) -> CmsRowFormSpec {
-        if let v = variants.first(where: { $0.when.holds(row) }) { return v.form }
-        var plain = self
-        plain.variants = []
-        return plain
+        var selected = self
+        // Existing display bindings at the parent still take precedence.
+        if !isReadOnly, readOnly?.when.holds(row) != true,
+           let match = variants.first(where: { $0.when.holds(row) }) {
+            selected = match.form
+        }
+        selected.variants = []
+        if selected.isReadOnly || selected.readOnly?.when.holds(row) == true {
+            // Retain the form and its data source. Strip the entire write surface.
+            let view = selected.readOnly
+            var result = CmsRowFormSpec(mutationSlug: view?.mutationSlug ?? selected.mutationSlug)
+            result.values = view?.values ?? selected.values
+            result.source = view?.source ?? selected.source
+            result.readOnly = view
+            result.isReadOnly = true
+            return result
+        }
+        if selected.deleteWhen?.holds(row) == false {
+            selected.deleteMutationSlug = nil
+            selected.deleteLabel = nil
+        }
+        return selected
     }
 }
 
@@ -336,488 +662,200 @@ public struct CmsRowCondition: Equatable {
     }
 }
 
-// MARK: - Expressions
 
-/// The small expression language of computed values: numbers, names
-/// (`hours`, `job.rate`), `+ - * /`, parentheses, and `minutes(a, b)`,
-/// `sum(list.field)`, `sum(list, expr)` (per item, an item's field first),
-/// `count(list)`, `round(x[, d])`, `min`, `max`, `coalesce(a, b, …)`, text in
-/// quotes (`'fixed'`), comparisons (`== != < <= > >=`, 1 or 0) and
-/// `if(c, a, b)`, `uuid()` and `timezone()`: the web's `cmsFormExpr.ts`, to the same rules (both test
-/// against `cmsFormExpr.cases.json`). A blank name makes arithmetic over it
-/// blank (as on the web); a truth counts as 1 or 0; division by 0 is blank.
-/// A value is a number or text, so a form can send a choice it works out.
-public indirect enum CmsFormExpr: Equatable {
-    case number(Double)
-    case text(String)
-    case name(String)
-    case unary(Character, CmsFormExpr)
-    case binary(Character, CmsFormExpr, CmsFormExpr)
-    case compare(String, CmsFormExpr, CmsFormExpr)
-    case call(String, [CmsFormExpr])
-    case siteFunction(String, [CmsFormExpr])
-    case bool(Bool)
-
-    /// Parses an expression; nil when it doesn't read.
-    public static func parse(_ text: String) -> CmsFormExpr? {
-        var p = Parser(text)
-        guard let e = p.comparison(), p.atEnd, p.valid else { return nil }
-        return e
-    }
-
-    private static let arity: [String: ClosedRange<Int>] = [
-        "minutes": 2...2, "sum": 1...2, "count": 1...1, "round": 1...2, "min": 2...2, "max": 2...2,
-        "coalesce": 2...Int.max, "if": 3...3, "uuid": 0...0, "timezone": 0...0,
-    ]
-
-    private struct Parser {
-        let chars: [Character]
-        var i = 0
-        var valid = true
-        init(_ s: String) { chars = Array(s) }
-
-        var atEnd: Bool { peekChar() == nil }
-
-        func peekChar() -> Character? {
-            var j = i
-            while j < chars.count, chars[j].isWhitespace { j += 1 }
-            return j < chars.count ? chars[j] : nil
-        }
-
-        mutating func skip() { while i < chars.count, chars[i].isWhitespace { i += 1 } }
-
-        mutating func eat(_ c: Character) -> Bool {
-            skip()
-            guard i < chars.count, chars[i] == c else { return false }
-            i += 1
-            return true
-        }
-
-        /// A comparison operator here, consumed; nil when there is none.
-        mutating func compareOp() -> String? {
-            skip()
-            guard i < chars.count else { return nil }
-            let two = i + 1 < chars.count ? String(chars[i...(i + 1)]) : ""
-            if ["==", "!=", "<=", ">="].contains(two) { i += 2; return two }
-            if chars[i] == "<" || chars[i] == ">" { let op = String(chars[i]); i += 1; return op }
-            return nil
-        }
-
-        mutating func comparison() -> CmsFormExpr? {
-            guard let left = expression() else { return nil }
-            if let op = compareOp() {
-                guard let right = expression() else { return nil }
-                return .compare(op, left, right)
-            }
-            return left
-        }
-
-        mutating func expression() -> CmsFormExpr? {
-            guard var left = term() else { return nil }
-            while let c = peekChar(), c == "+" || c == "-" || c == "−" {
-                _ = eat(c)
-                guard let right = term() else { return nil }
-                left = .binary(c == "−" ? "-" : c, left, right)
-            }
-            return left
-        }
-
-        mutating func term() -> CmsFormExpr? {
-            guard var left = factor() else { return nil }
-            while let c = peekChar(), c == "*" || c == "/" || c == "×" || c == "÷" {
-                _ = eat(c)
-                guard let right = factor() else { return nil }
-                left = .binary(c == "×" ? "*" : c == "÷" ? "/" : c, left, right)
-            }
-            return left
-        }
-
-        mutating func factor() -> CmsFormExpr? {
-            skip()
-            guard i < chars.count else { return nil }
-            let c = chars[i]
-            if c == "-" || c == "−" { i += 1; return factor().map { .unary("-", $0) } }
-            if c == "'" || c == "\"" {
-                i += 1
-                var s = ""
-                while i < chars.count, chars[i] != c { s.append(chars[i]); i += 1 }
-                guard i < chars.count else { valid = false; return nil }
-                i += 1
-                return .text(s)
-            }
-            if c == "(" {
-                i += 1
-                let e = comparison()
-                return eat(")") ? e : nil
-            }
-            if c.isNumber || c == "." {
-                var s = ""
-                while i < chars.count, chars[i].isNumber || chars[i] == "." { s.append(chars[i]); i += 1 }
-                return Double(s).map(CmsFormExpr.number)
-            }
-            if c.isLetter || c == "_" {
-                var s = ""
-                while i < chars.count, chars[i].isLetter || chars[i].isNumber || chars[i] == "_" || chars[i] == "." {
-                    s.append(chars[i]); i += 1
-                }
-                if s == "true" { return .bool(true) }
-                if s == "false" { return .bool(false) }
-                if s == "fn" { valid = false; return nil }
-                if s.hasPrefix("fn.") {
-                    let slug = String(s.dropFirst(3))
-                    guard !slug.isEmpty, !slug.contains("."), eat("(") else { valid = false; return nil }
-                    var args: [CmsFormExpr] = []
-                    if !eat(")") {
-                        repeat {
-                            guard let a = comparison() else { return nil }
-                            args.append(a)
-                        } while eat(",")
-                        guard eat(")") else { return nil }
-                    }
-                    return .siteFunction(slug, args)
-                }
-                if eat("(") {
-                    var args: [CmsFormExpr] = []
-                    if !eat(")") {
-                        repeat {
-                            guard let a = comparison() else { return nil }
-                            args.append(a)
-                        } while eat(",")
-                        guard eat(")") else { return nil }
-                    }
-                    let fn = s.lowercased()
-                    guard let range = CmsFormExpr.arity[fn], range.contains(args.count) else { valid = false; return nil }
-                    if (fn == "sum" || fn == "count"), case .name = args.first {} else if fn == "sum" || fn == "count" { valid = false; return nil }
-                    return .call(fn, args)
-                }
-                return .name(s)
-            }
-            return nil
+/// A local read capability. Only the named columns of a tapped row enter the
+/// lookup. Its answer belongs to this form alone, outside the query cache.
+public struct CmsRecordSource {
+    public typealias Row = [String: CmsJSON]
+    let layout: String
+    let keys: Set<String>
+    /// A new handler belongs to one resolved record. It never travels through
+    /// the row, a template, a site function or a navigation parameter.
+    public struct Record {
+        public let fields: Row
+        public let updates: Updates?
+        public init(_ fields: Row, updates: Updates? = nil) {
+            self.fields = fields
+            self.updates = updates
         }
     }
 
-    /// Every name the expression reads (`job.rate`, `breaks.minutes`, …).
-    public var names: [String] {
-        switch self {
-        case .number, .bool, .text: return []
-        case .name(let n): return [n]
-        case .unary(_, let e): return e.names
-        case .binary(_, let a, let b), .compare(_, let a, let b): return a.names + b.names
-        case .call(_, let args), .siteFunction(_, let args): return args.flatMap(\.names)
+    public struct Receipt {
+        public let fields: Row
+        public let numbers: [String: Double]
+        public init(fields: Row = [:], numbers: [String: Double] = [:]) {
+            self.fields = fields
+            self.numbers = numbers
+        }
+
+        func merge(into draft: inout [String: CmsActionForm.Draft], inputs: [CmsActionInputDef]) {
+            let patch = CmsActionForm.draft(inputs.filter { fields[$0.name] != nil }, values: fields)
+            draft.merge(patch) { _, new in new }
         }
     }
 
-    /// Every `fn.<slug>(...)` call in the expression, in evaluation order.
-    public var functionCalls: [(slug: String, args: [CmsFormExpr])] {
-        switch self {
-        case .number, .bool, .text, .name: return []
-        case .unary(_, let e): return e.functionCalls
-        case .binary(_, let a, let b), .compare(_, let a, let b): return a.functionCalls + b.functionCalls
-        case .call(_, let args): return args.flatMap(\.functionCalls)
-        case .siteFunction(let slug, let args): return args.flatMap(\.functionCalls) + [(slug: slug, args: args)]
+    /// Opt-in write-through for selected inputs on an existing record.
+    /// A receipt may refresh revision tokens, nested IDs and computed numbers.
+    /// A bound session owns Save. Other sources keep their mutation path.
+    struct Review {
+        let definition: CmsPendingReview
+        let undo: () async throws -> Void
+        let delete: () async throws -> Void
+        /// If a follow-up command is refused, the preceding live update can
+        /// still have succeeded. Keep its new revision for the next attempt.
+        let lastUpdate: () async -> Receipt?
+    }
+
+    public struct Updates {
+        var review: Review?
+        public let watching: Set<String>
+        public let initial: Receipt
+        public let change: (Row) async throws -> Receipt
+        public let restore: () async throws -> Receipt
+        public let save: ((Row) async throws -> Receipt)?
+        public let privateFields: Set<String>
+        public init(watching: Set<String>, initial: Receipt, privateFields: Set<String> = [],
+                    change: @escaping (Row) async throws -> Receipt,
+                    restore: @escaping () async throws -> Receipt,
+                    save: ((Row) async throws -> Receipt)? = nil) {
+            self.watching = watching
+            self.privateFields = privateFields
+            self.initial = initial
+            self.change = change
+            self.restore = restore
+            self.save = save
         }
     }
 
-    public var usesFunctions: Bool {
-        !functionCalls.isEmpty
+    private let load: (Row) async throws -> Record
+    public init(layout: String, keys: Set<String>, read: @escaping (Row) async throws -> Row) {
+        self.init(layout: layout, keys: keys, load: { Record(try await read($0)) })
+    }
+
+    public init(layout: String, keys: Set<String>, load: @escaping (Row) async throws -> Record) {
+        self.layout = layout
+        self.keys = keys
+        self.load = load
+    }
+
+    func resolve(_ row: Row) async throws -> Row { try await record(row).fields }
+
+    func record(_ row: Row) async throws -> Record {
+        let key = row.filter { keys.contains($0.key) }
+        guard !keys.isEmpty, key.count == keys.count else { throw URLError(.badURL) }
+        try Task.checkCancellation()
+        let result = try await load(key)
+        try Task.checkCancellation()
+        return result
     }
 }
 
-/// Tri-state evaluation result so `pending` and `error` propagate distinctly from `.value(.blank)`.
-public enum CmsFormEvalState: Equatable, Error {
-    case value(CmsFormValue)
-    case pending
-    case error(String)
 
-    public var formValue: CmsFormValue {
-        if case .value(let v) = self { return v }
-        return .blank
-    }
-}
+/// The existing single-card form projected onto values already in a row.
+/// Reuse the inputs' appearance without editors. Never fill defaults, reprice a
+/// historical record with today's rules, load choices or attach any actions.
+struct CmsReadOnlyRecord {
+    let form: CmsFormDef
+    let values: CmsFormValues
+    let fields: [String: CmsActionInputDef]
+    /// Display-only receipt rows. Never initialize an editor from these strings.
+    let receipts: [String: [(name: String, amount: String)]]
+    let placeholders: [String: String]
 
-/// A computed value: a number, text, or blank.
-public enum CmsFormValue: Equatable {
-    case number(Double)
-    case text(String)
-    case blank
-
-    public var number: Double? {
-        switch self {
-        case .number(let n): return n
-        case .text(let t): return Double(t.trimmingCharacters(in: .whitespaces))
-        case .blank: return nil
+    init?(_ mutation: CmsMutationDef, bindings: [String: CmsJSON], placeholders: [String: String] = [:]) {
+        guard var layout = mutation.action?.form, layout.style == "singleCard",
+              layout.steps.isEmpty else { return nil }
+        let definitions = mutation.action?.inputs ?? []
+        let hidden = CmsFormSteps.hidden(definitions, values: bindings)
+        let visible = definitions.filter { $0.hidden != true && !hidden.contains($0.name) }
+        let fields = Dictionary(visible.map { ($0.name, $0) }, uniquingKeysWith: { a, _ in a })
+        var draft: [String: CmsActionForm.Draft] = [:]
+        var receipts: [String: [(name: String, amount: String)]] = [:]
+        for (key, value) in bindings {
+            switch value {
+            case .array(let rows) where fields[key]?.listEditor != nil && !rows.isEmpty && rows.count <= 100:
+                let lines = rows.compactMap { item -> (String, String)? in
+                    guard let label = item.objectValue?.string("name"), !label.isEmpty,
+                          let amount = item.objectValue?.string("amount"), !amount.isEmpty else { return nil }
+                    return (label, amount)
+                }
+                if lines.count == rows.count { receipts[key] = lines }
+            case .string(let s) where fields[key]?.type == "timestamp":
+                if let date = CmsActionForm.parseTimestamp(s) { draft[key] = .date(date) }
+            case .string(let s) where !s.isEmpty: draft[key] = .text(s)
+            case .number(let n): draft[key] = .text(CmsActionForm.numberString(n))
+            case .bool(let b): draft[key] = .bool(b)
+            default: break
+            }
         }
-    }
-
-    var isBlank: Bool {
-        switch self {
-        case .blank: return true
-        case .text(let t): return t.isEmpty
-        case .number: return false
+        let values = CmsFormValues(inputs: [], computed: [], draft: draft)
+        // Only explicitly named, visible controls may keep an unavailable slot.
+        // A placeholder alone cannot open a record or satisfy a conditional rule.
+        guard !draft.isEmpty else { return nil }
+        func bound(_ name: String) -> Bool {
+            fields[name] != nil && (draft[name] != nil || receipts[name] != nil || placeholders[name] != nil)
         }
-    }
-
-    /// A condition holds: not blank, not 0, not empty text.
-    var holds: Bool { !isBlank && self != .number(0) }
-
-    /// As text: a number as JavaScript's `String(n)` writes it.
-    public var text: String? {
-        switch self {
-        case .number(let n): return CmsActionForm.numberString(n)
-        case .text(let t): return t
-        case .blank: return nil
+        func line(_ line: CmsFormDef.Line) -> CmsFormDef.Line? {
+            guard !values.summary([line]).isEmpty, values.fillComplete(line.label) != nil, values.fillComplete(line.amount) != nil else { return nil }
+            var result = line
+            result.input = nil
+            return result
         }
-    }
-}
-
-/// What an expression reads: a name's number, a name's moment (for
-/// `minutes`), a list's items, and a name's text (when it isn't a number).
-public struct CmsFormScope {
-    public var number: (String) -> Double?
-    public var moment: (String) -> Date?
-    public var items: (String) -> [[String: CmsJSON]]
-    public var value: (String) -> CmsFormValue
-    public var state: ((String) -> CmsFormEvalState)?
-    public var rawJSON: ((String) -> CmsJSON?)?
-    public var siteFunction: ((String, [CmsJSON]) -> CmsFormEvalState)?
-
-    public init(number: @escaping (String) -> Double?, moment: @escaping (String) -> Date?,
-                items: @escaping (String) -> [[String: CmsJSON]],
-                value: ((String) -> CmsFormValue)? = nil,
-                state: ((String) -> CmsFormEvalState)? = nil,
-                rawJSON: ((String) -> CmsJSON?)? = nil,
-                siteFunction: ((String, [CmsJSON]) -> CmsFormEvalState)? = nil) {
-        self.number = number
-        self.moment = moment
-        self.items = items
-        self.value = value ?? { name in number(name).map(CmsFormValue.number) ?? .blank }
-        self.state = state
-        self.rawJSON = rawJSON
-        self.siteFunction = siteFunction
-    }
-
-    /// The expression's number, or nil when it's blank: a blank name (an
-    /// optional input left empty) makes the arithmetic over it blank, as on
-    /// the web; `coalesce` gives the first that isn't. A truth counts as 1
-    /// or 0. Division by 0 is blank. Text reads as its number, if any.
-    public func evaluate(_ e: CmsFormExpr) -> Double? {
-        value(e, item: nil).number
-    }
-
-    /// The expression's value: a number, text, or blank.
-    public func value(_ e: CmsFormExpr) -> CmsFormValue {
-        value(e, item: nil)
-    }
-
-    /// The expression's tri-state (`value` / `pending` / `error`).
-    public func evaluateState(_ e: CmsFormExpr) -> CmsFormEvalState {
-        evalState(e, item: nil)
-    }
-
-    private func value(_ e: CmsFormExpr, item: [String: CmsJSON]?) -> CmsFormValue {
-        evalState(e, item: item).formValue
-    }
-
-    private func evalNum(_ e: CmsFormExpr, item: [String: CmsJSON]?) -> Result<Double?, CmsFormEvalState> {
-        switch evalState(e, item: item) {
-        case .pending: return .failure(.pending)
-        case .error(let msg): return .failure(.error(msg))
-        case .value(let v): return .success(v.number)
+        layout.sections = layout.sections.compactMap { source in
+            if let rule = source.summaryWhen, !CmsFormSteps.holds(rule, bindings[rule.input]) { return nil }
+            var section = source
+            section.summaryWhen = nil
+            section.choicePage = nil
+            section.items = source.items.compactMap { item in
+                switch item {
+                case .input(let name): return bound(name) ? item : nil
+                case .row(let names):
+                    let names = names.filter(bound)
+                    return names.isEmpty ? nil : .row(names)
+                case .summary(let lines, let total):
+                    let lines = lines.compactMap(line)
+                    let total = total.flatMap(line)
+                    return lines.isEmpty && total == nil ? nil : .summary(lines: lines, total: total)
+                case .message, .link: return nil
+                }
+            }
+            return section.items.isEmpty ? nil : section
         }
+        guard !layout.sections.isEmpty else { return nil }
+        layout.computed = []
+        layout.presets = nil
+        layout.stepButtonPlacement = nil
+        self.form = layout
+        self.values = values
+        self.fields = fields
+        self.placeholders = placeholders
+        self.receipts = receipts
     }
 
-    private func evalState(_ e: CmsFormExpr, item: [String: CmsJSON]?) -> CmsFormEvalState {
-        switch e {
-        case .number(let n): return .value(.number(n))
-        case .text(let t): return .value(.text(t))
-        case .bool(let b): return .value(.number(b ? 1 : 0))
-        case .name(let n):
-            // Inside `sum(list, expr)`, an item's own field comes first.
-            if let item, let v = item[n] { return .value(Self.number(v).map(CmsFormValue.number) ?? .blank) }
-            if let state { return state(n) }
-            return .value(value(n))
-        case .unary(_, let a):
-            switch evalNum(a, item: item) {
-            case .failure(let st): return st
-            case .success(let n): return .value(n.map { .number(-$0) } ?? .blank)
-            }
-        case .binary(let op, let a, let b):
-            let xOpt: Double?
-            switch evalNum(a, item: item) {
-            case .failure(let st): return st
-            case .success(let n): xOpt = n
-            }
-            let yOpt: Double?
-            switch evalNum(b, item: item) {
-            case .failure(let st): return st
-            case .success(let n): yOpt = n
-            }
-            guard let x = xOpt, let y = yOpt else { return .value(.blank) }
-            switch op {
-            case "+": return .value(.number(x + y))
-            case "-": return .value(.number(x - y))
-            case "*": return .value(.number(x * y))
-            default: return .value(y == 0 ? .blank : .number(x / y))
-            }
-        case .compare(let op, let a, let b):
-            let xState = evalState(a, item: item)
-            guard case .value(let x) = xState else { return xState }
-            let yState = evalState(b, item: item)
-            guard case .value(let y) = yState else { return yState }
-            // A blank side: equal only to another blank.
-            if x.isBlank || y.isBlank {
-                switch op {
-                case "==": return .value(.number(x.isBlank && y.isBlank ? 1 : 0))
-                case "!=": return .value(.number(x.isBlank && y.isBlank ? 0 : 1))
-                default: return .value(.blank)
-                }
-            }
-            let order: Int
-            if case .number(let p) = x, case .number(let q) = y { order = p < q ? -1 : p > q ? 1 : 0 }
-            else { let p = x.text ?? "", q = y.text ?? ""; order = p < q ? -1 : p > q ? 1 : 0 }
-            let ok: Bool
-            switch op {
-            case "==": ok = order == 0
-            case "!=": ok = order != 0
-            case "<": ok = order < 0
-            case "<=": ok = order <= 0
-            case ">": ok = order > 0
-            default: ok = order >= 0
-            }
-            return .value(.number(ok ? 1 : 0))
-        case .call(let fn, let args):
-            switch fn {
-            case "minutes":
-                guard args.count == 2, case .name(let a) = args[0], case .name(let b) = args[1] else { return .value(.blank) }
-                if let state {
-                    let sa = state(a)
-                    if case .pending = sa { return .pending }
-                    if case .error = sa { return sa }
-                    let sb = state(b)
-                    if case .pending = sb { return .pending }
-                    if case .error = sb { return sb }
-                }
-                guard let from = moment(a), let to = moment(b) else { return .value(.blank) }
-                return .value(.number((to.timeIntervalSince(from) / 60).rounded()))
-            case "uuid":
-                // A new random id, for a backend where the client names the record.
-                return .value(.text(UUID().uuidString.lowercased()))
-            case "timezone":
-                // The viewer's IANA time zone.
-                return .value(.text(TimeZone.current.identifier))
-            case "if":
-                guard args.count == 3 else { return .value(.blank) }
-                let condState = evalState(args[0], item: item)
-                guard case .value(let condVal) = condState else { return condState }
-                return condVal.holds ? evalState(args[1], item: item) : evalState(args[2], item: item)
-            case "sum", "count":
-                guard let first = args.first, case .name(let path) = first else { return .value(.blank) }
-                // `sum(list, expr)`: the expression per item (an item's field
-                // first), totalled; one item's blank makes the total blank.
-                if fn == "sum", args.count == 2, !path.contains(".") {
-                    var total = 0.0
-                    for row in items(path) {
-                        switch evalNum(args[1], item: row) {
-                        case .failure(let st): return st
-                        case .success(let v):
-                            guard let v else { return .value(.blank) }
-                            total += v
-                        }
-                    }
-                    return .value(.number(total))
-                }
-                let dot = path.firstIndex(of: ".")
-                let list = dot.map { String(path[..<$0]) } ?? path
-                if fn == "count" { return .value(.number(Double(items(list).count))) }
-                guard let dot else { return .value(.blank) }
-                let field = String(path[path.index(after: dot)...])
-                return .value(.number(items(list).reduce(0) { $0 + (Self.number($1[field]) ?? 0) }))
-            case "round":
-                guard let first = args.first else { return .value(.blank) }
-                let xOpt: Double?
-                switch evalNum(first, item: item) {
-                case .failure(let st): return st
-                case .success(let n): xOpt = n
-                }
-                var digits = 0.0
-                if args.count > 1 {
-                    switch evalNum(args[1], item: item) {
-                    case .failure(let st): return st
-                    case .success(let dOpt):
-                        guard let d = dOpt else { return .value(.blank) }
-                        digits = max(0, min(10, d.rounded(.towardZero)))
-                    }
-                }
-                guard let x = xOpt else { return .value(.blank) }
-                let p = pow(10, digits)
-                return .value(.number((x * p).rounded() / p))
-            case "min", "max":
-                var numbers: [Double] = []
-                var hasBlank = false
-                for a in args {
-                    switch evalNum(a, item: item) {
-                    case .failure(let st): return st
-                    case .success(let n):
-                        if let n { numbers.append(n) } else { hasBlank = true }
-                    }
-                }
-                guard !args.isEmpty, !hasBlank else { return .value(.blank) }
-                return .value((fn == "min" ? numbers.min() : numbers.max()).map(CmsFormValue.number) ?? .blank)
-            case "coalesce":
-                for a in args {
-                    let st = evalState(a, item: item)
-                    switch st {
-                    case .pending, .error: return st
-                    case .value(let v):
-                        if !v.isBlank { return .value(v) }
-                    }
-                }
-                return .value(.blank)
-            default: return .value(.blank)
-            }
-        case .siteFunction(let slug, let args):
-            var argJSON: [CmsJSON] = []
-            for arg in args {
-                if case .name(let path) = arg, let rawJSON, let direct = rawJSON(path) {
-                    switch direct {
-                    case .array, .object, .bool:
-                        argJSON.append(direct)
-                        continue
-                    default:
-                        break
-                    }
-                }
-                let st = evalState(arg, item: item)
-                switch st {
-                case .pending, .error: return st
-                case .value(.number(let n)): argJSON.append(.number(n))
-                case .value(.text(let s)): argJSON.append(.string(s))
-                case .value(.blank): argJSON.append(.null)
-                }
-            }
-            guard let siteFunction else {
-                return .error("Function \"fn.\(slug)\" is not available.")
-            }
-            return siteFunction(slug, argJSON)
-        }
+    func displayText(_ field: CmsActionInputDef) -> String {
+        guard values.draft[field.name] != nil else { return placeholders[field.name] ?? "" }
+        return values.text(field.name, format: field.reviewFormat)
     }
 
-    static func number(_ v: CmsJSON?) -> Double? {
-        switch v {
-        case .number(let n)?: return n
-        case .string(let s)?: return Double(s.trimmingCharacters(in: .whitespaces))
-        case .bool(let b)?: return b ? 1 : 0
-        default: return nil
+    /// A dropdown can render the selected row from the bindings alone. The CMS
+    /// supplies e.g. customer.name and customer.color using the existing columns.
+    func choice(_ field: CmsActionInputDef) -> CmsFormChoice {
+        let query = field.optionsQuery
+        let value = displayText(field)
+        func column(_ name: String?) -> String? {
+            guard let name else { return nil }
+            let text = values.text(field.name + "." + name, format: nil)
+            return text.isEmpty ? nil : text
         }
-    }
-
-    static func truth(_ v: CmsJSON?) -> Bool {
-        switch v {
-        case .bool(let b)?: return b
-        case .number(let n)?: return n != 0
-        case .string(let s)?: return ["true", "1", "yes"].contains(s.lowercased())
-        default: return false
+        let description = column(query?.descriptionColumn)
+        let label = column(query?.labelColumn) ?? value
+        let icon = column(query?.iconColumn)
+        let color = column(query?.colorColumn)
+        var row: [String: CmsJSON] = [:]
+        for name in [query?.labelColumn, query?.descriptionColumn, query?.iconColumn, query?.colorColumn].compactMap({ $0 }) {
+            if let text = column(name) { row[name] = .string(text) }
         }
+        return CmsFormChoice(value: value, label: label, description: description, row: row, icon: icon, color: color)
     }
 }
 
@@ -826,17 +864,21 @@ public struct CmsFormScope {
 public enum CmsFormText {
     /// `duration`: minutes as "8h", "7h 30m", "45m", "0m".
     public static func duration(_ minutes: Double) -> String {
-        let total = Int(minutes.rounded())
+        duration(minutes, includeHours: false)
+    }
+
+    private static func duration(_ minutes: Double, includeHours: Bool, includeMinutes: Bool = false) -> String {
+        guard let total = Int(exactly: minutes.rounded()), total != .min else { return "" }
         let sign = total < 0 ? "-" : ""
         let h = abs(total) / 60, m = abs(total) % 60
-        if h == 0 { return "\(sign)\(m)m" }
-        return m == 0 ? "\(sign)\(h)h" : "\(sign)\(h)h \(m)m"
+        if h == 0 && !includeHours { return "\(sign)\(m)m" }
+        return m == 0 && !includeMinutes ? "\(sign)\(h)h" : "\(sign)\(h)h \(m)m"
     }
 
     /// A duration in words, as a tile or a list item reads it: "1 h 15 min",
     /// "30 min", "2 h".
     public static func durationWords(_ minutes: Double) -> String {
-        let total = Int(minutes.rounded())
+        guard let total = Int(exactly: minutes.rounded()), total != .min else { return "" }
         let h = abs(total) / 60, m = abs(total) % 60
         if h == 0 { return "\(m) min" }
         return m == 0 ? "\(h) h" : "\(h) h \(m) min"
@@ -859,6 +901,9 @@ public enum CmsFormText {
         }
         if let number {
             if format == "duration" { return duration(number) }
+            if format == "decimalHours" { return duration(number * 60, includeHours: true) }
+            if format == "durationHours" { return duration(number, includeHours: true) }
+            if format == "durationMinutes" { return duration(number, includeHours: false, includeMinutes: true) }
             if let format, !format.isEmpty { return CmsFormatValue.apply(CmsActionForm.numberString(number), pattern: format) }
             let rounded = (number * 100).rounded() / 100
             return CmsActionForm.numberString(rounded)
@@ -902,6 +947,14 @@ extension CmsActionForm {
             guard let raw = values[input.name], raw != .null else { continue }
             if input.type == "list" {
                 draft[input.name] = .list(listValue(raw), removed: [])
+                continue
+            }
+            if input.type == "tags" {
+                draft[input.name] = .tags(tagsValue(raw))
+                continue
+            }
+            if control(for: input) == .unsupported {
+                draft[input.name] = .preserved(raw)
                 continue
             }
             if input.type == "dates" {
@@ -981,6 +1034,9 @@ public struct CmsFormValues {
     public let siteRevision: String
     public let functionCache: CmsFunctionResultCache?
     public let onMissingFunctionCall: ((PendingFunctionCall) -> Void)?
+    /// What each computed value last came to. A slot shows it while a function is still
+    /// working out the next one, so a total never blinks away between two answers.
+    public let settled: [String: CmsFormEvalState]
 
     public init(inputs: [CmsActionInputDef], computed: [CmsComputedDef],
                 draft: [String: CmsActionForm.Draft],
@@ -988,7 +1044,8 @@ public struct CmsFormValues {
                 functions: [String: CmsFunctionDef] = [:],
                 siteRevision: String = "",
                 functionCache: CmsFunctionResultCache? = nil,
-                onMissingFunctionCall: ((PendingFunctionCall) -> Void)? = nil) {
+                onMissingFunctionCall: ((PendingFunctionCall) -> Void)? = nil,
+                settled: [String: CmsFormEvalState] = [:]) {
         self.inputs = inputs
         self.computed = computed
         self.draft = draft
@@ -997,6 +1054,7 @@ public struct CmsFormValues {
         self.siteRevision = siteRevision
         self.functionCache = functionCache
         self.onMissingFunctionCall = onMissingFunctionCall
+        self.settled = settled
     }
 
     private func input(_ name: String) -> CmsActionInputDef? { inputs.first { $0.name == name } }
@@ -1024,6 +1082,8 @@ public struct CmsFormValues {
         switch d {
         case .bool(let b): return .bool(b)
         case .list(let list, _): return .array(list.map(CmsJSON.object))
+        case .tags(let items): return .array(items.map(CmsJSON.string))
+        case .preserved(let raw): return raw
         case .text(let t) where input(name)?.type == "dates":
             return .array(CmsDateSets.value(itemField: nil, .string(t)).map(CmsJSON.string))
         default: return nil
@@ -1076,6 +1136,11 @@ public struct CmsFormValues {
             return .value(v.map { CmsCards.text($0) }.map { $0.isEmpty ? CmsFormValue.blank : .text($0) } ?? .blank)
         }
         if case .text(let t)? = draft[name], !t.isEmpty, input(name)?.type != "dates" { return .value(.text(t)) }
+        // A moment is the text the web's own field holds: the day and the time on the viewer's clock.
+        if case .date(let d?)? = draft[name] {
+            let control = input(name).map { CmsActionForm.control(for: $0) }
+            return .value(.text(CmsActionForm.formatter(control == .date ? "yyyy-MM-dd" : control == .time ? "HH:mm" : "yyyy-MM-dd'T'HH:mm", .current).string(from: d)))
+        }
         return .value(.blank)
     }
 
@@ -1152,6 +1217,7 @@ public struct CmsFormValues {
         case .text(let t)?: return Double(t.trimmingCharacters(in: .whitespaces).replacingOccurrences(of: ",", with: "."))
         case .bool(let b)?: return b ? 1 : 0
         case .list(let items, _)?: return Double(items.count)
+        case .tags(let items)?: return Double(items.count)
         default: return nil
         }
     }
@@ -1160,9 +1226,11 @@ public struct CmsFormValues {
     /// truth, a chosen option's column, or an input's own text.
     public func text(_ name: String, format: String?) -> String {
         if let def = computed.first(where: { $0.name == name }) {
+            var state = state(name)
+            if case .pending = state, let last = settled[name] { state = last }
             // A computed value that is text shows as it is.
-            if case .text(let t) = value(name), Double(t) == nil { return t }
-            return CmsFormText.show(number: number(name), format: format ?? def.format)
+            if case .text(let t) = state.formValue, Double(t) == nil { return t }
+            return CmsFormText.show(number: state.formValue.number, format: format ?? def.format)
         }
         if let dot = name.firstIndex(of: "."), input(String(name[..<dot])) != nil {
             let value = chosenRow(String(name[..<dot]))?[String(name[name.index(after: dot)...])]
@@ -1176,12 +1244,41 @@ public struct CmsFormValues {
             if let format, let n = Double(t) { return CmsFormText.show(number: n, format: format) }
             return t
         case .list(let items, _)?: return "\(items.count)"
+        case .tags(let items)?: return items.joined(separator: ", ")
         default: return ""
         }
     }
 
     public func fill(_ template: String) -> String {
         CmsFormText.fill(template) { text($0, format: $1) }
+    }
+
+    /// A summary's line in words, ready to draw.
+    public struct SummaryLine: Equatable {
+        public var label: String
+        public var detail: String?
+        public var amount: String
+        public var input: String?
+    }
+
+    /// A summary's lines as they stand: one whose `when` doesn't hold is left out.
+    public func summary(_ lines: [CmsFormDef.Line]) -> [SummaryLine] {
+        lines.filter { holds($0.when) }.map {
+            SummaryLine(label: fill($0.label), detail: $0.detail.flatMap(fillComplete), amount: fill($0.amount), input: $0.input)
+        }.filter { !$0.label.isEmpty || $0.detail != nil || !$0.amount.isEmpty }
+    }
+
+    /// Whether a condition holds, for an input or a computed value.
+    public func holds(_ rule: CmsShowWhen?) -> Bool {
+        rule.map { CmsFormSteps.holds($0, .string(shown($0.input))) } ?? true
+    }
+
+    /// A name's text as it was entered or worked out, a moment as it is sent.
+    private func shown(_ name: String) -> String {
+        if case .date(let d?)? = draft[name] { return CmsActionForm.timestampString(d) }
+        if case .list(let items, _)? = draft[name] { return items.isEmpty ? "" : String(items.count) }
+        if case .bool(let b)? = draft[name] { return b ? "true" : "false" }
+        return text(name, format: nil)
     }
 
     /// The template filled, or nil while any of its slots fills blank (a
@@ -1217,7 +1314,9 @@ public struct CmsFormValues {
             let perMinute: Double = fields.first { $0.name == name }?.unit == "seconds" ? 60 : 1
             switch v {
             case .bool(let b)?: return CmsFormText.show(number: nil, truth: b, text: b ? "Yes" : "No", format: format)
-            case .number(let n)?: return CmsFormText.show(number: format == "duration" ? n / perMinute : n, format: format)
+            case .number(let n)?:
+                let time = format == "duration" || format == "durationHours" || format == "durationMinutes"
+                return CmsFormText.show(number: time ? n / perMinute : n, format: format)
             default:
                 if let format, let n = CmsFormScope.number(v) { return CmsFormText.show(number: n, format: format) }
                 if let format, format.contains(";") { return CmsFormText.show(number: nil, truth: CmsFormScope.truth(v), format: format) }

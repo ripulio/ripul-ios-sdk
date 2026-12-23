@@ -428,10 +428,6 @@ public struct NativeChatInput: View {
     @State private var isDictating = false
     /// `NativeChatPerformance.composerOneGlass`, taken again when a switch changes.
     @State private var oneGlass = NativeChatPerformance.isEnabled(.composerOneGlass)
-    /// `NativeChatPerformance.composerPlain`, for measuring.
-    @State private var plainComposer = NativeChatPerformance.isEnabled(.composerPlain)
-    /// `NativeChatPerformance.composerPlainButtons`: the buttons' and pills' glass alone gone.
-    @State private var plainButtons = NativeChatPerformance.isEnabled(.composerPlainButtons)
     /// `NativeChatPerformance.composerFilledButtons`: the buttons' and pills' glass drawn as fills.
     @State private var filledButtons = NativeChatPerformance.isEnabled(.composerFilledButtons)
     @State private var dictationBase = ""
@@ -807,13 +803,11 @@ public struct NativeChatInput: View {
 
     /// The glass of every button and pill in the two-row composer, so they all match: a fill in
     /// the chosen look with `composerFilledButtons` ("filled", the default Peter chose on 16
-    /// November 2026, which wins over every older switch), none with `composerPlainButtons`,
-    /// `composerPlain` or `composerOneGlass` alone ("identity"), else clear glass (nil).
+    /// November 2026), none with `composerOneGlass` alone ("identity"), else clear glass (nil).
     private var innerButtonGlass: String? {
         guard isTwoRow else { return nil }
-        // The chosen look wins over the switches measured before it (`ComposerButtonLook.oldSwitches`).
         if filledButtons { return "filled" }
-        if plainButtons || plainComposer || oneGlass { return "identity" }
+        if oneGlass { return "identity" }
         return nil
     }
 
@@ -855,10 +849,6 @@ public struct NativeChatInput: View {
             .onReceive(NotificationCenter.default.publisher(for: NativeChatPerformance.changed)) { _ in
                 let now = NativeChatPerformance.isEnabled(.composerOneGlass)
                 if oneGlass != now { oneGlass = now }
-                let plain = NativeChatPerformance.isEnabled(.composerPlain)
-                if plainComposer != plain { plainComposer = plain }
-                let buttons = NativeChatPerformance.isEnabled(.composerPlainButtons)
-                if plainButtons != buttons { plainButtons = buttons }
                 let filled = NativeChatPerformance.isEnabled(.composerFilledButtons)
                 if filledButtons != filled { filledButtons = filled }
             }
@@ -1167,7 +1157,7 @@ public struct NativeChatInput: View {
     }
 
     /// A person's name as an @ token. A mention ends at the first space, so
-    /// "Sandsend Retreats" went out as "@Sandsend Retreats" and only "Sandsend"
+    /// "AlderBay Retreats" went out as "@AlderBay Retreats" and only "AlderBay"
     /// was drawn as the mention. The web composer flattens spaces to `_` and
     /// the message renderer turns them back (participantMentions.ts).
     static func mentionToken(_ name: String) -> String {
@@ -2088,7 +2078,14 @@ public struct NativeChatInput: View {
                         }
                         .composerToolbarRole(.shortcuts)
                         if !BundledAgentRuntime.isEnabled && showsEffectiveContextPicker {
-                            ComposerContextButton(store: contextStore, session: contextSessionID, options: contextOptions, size: 36)
+                            ComposerContextButton(
+                                store: contextStore,
+                                session: contextSessionID,
+                                options: contextOptions,
+                                size: 36,
+                                iconColor: customButtonIconColor,
+                                fillColor: customButtonFillColor
+                            )
                                 .modifier(ComposerFold(horizontal: true))
                                 .composerToolbarRole(.leading)
                         }
@@ -2125,7 +2122,6 @@ public struct NativeChatInput: View {
                 .modifier(GlassChatInputBackground(
                     glassStyle: resolvedChatInputGlassStyle,
                     oneGlass: oneGlass,
-                    plain: plainComposer,
                     backgroundColor: inputConfig.backgroundColor,
                     borderColor: inputConfig.borderColor
                 ))
@@ -2162,8 +2158,15 @@ public struct NativeChatInput: View {
                     historyMenuButton.composerToolbarRole(.leading)
 
                     if showsEffectiveContextPicker {
-                        ComposerContextButton(store: contextStore, session: contextSessionID, options: contextOptions, size: 40,
-                                              glassStyle: innerButtonGlass ?? "clear")
+                        ComposerContextButton(
+                            store: contextStore,
+                            session: contextSessionID,
+                            options: contextOptions,
+                            size: 40,
+                            glassStyle: innerButtonGlass ?? "clear",
+                            iconColor: customButtonIconColor,
+                            fillColor: customButtonFillColor
+                        )
                             .composerToolbarRole(.leading)
                     }
                     if dictationAvailable {
@@ -2204,7 +2207,7 @@ public struct NativeChatInput: View {
                 .modifier(ComposerFold())
             }
             .modifier(ComposerFoldPadding(edges: .vertical, length: 6))
-            .modifier(GlassChatInputBackground(glassStyle: resolvedChatInputGlassStyle, oneGlass: oneGlass, plain: plainComposer))
+            .modifier(GlassChatInputBackground(glassStyle: resolvedChatInputGlassStyle, oneGlass: oneGlass))
             .modifier(WaitingGlowModifier(isActive: agentWaiting))
         }
     }
@@ -3188,7 +3191,7 @@ public struct NativeChatInput: View {
     }
 
     /// A person's name as an @ token. A mention ends at the first space, so
-    /// "Sandsend Retreats" went out as "@Sandsend Retreats" and only "Sandsend"
+    /// "AlderBay Retreats" went out as "@AlderBay Retreats" and only "AlderBay"
     /// was drawn as the mention. The web composer flattens spaces to `_` and
     /// the message renderer turns them back (participantMentions.ts).
     static func mentionToken(_ name: String) -> String {
@@ -4635,6 +4638,7 @@ struct HistorySheet: View {
             }.ripulThemedList()
             .searchable(text: $search, prompt: "Search prompts, chats and files")
             .navigationTitle("Recent Prompts")
+            .toolbar { ScreenHelpToolbar(key: "chat") }
             #if os(iOS)
             .navigationBarTitleDisplayMode(.inline)
             #endif
@@ -4760,8 +4764,6 @@ public struct GlassChatInputBackground: ViewModifier {
     /// `NativeChatPerformance.composerOneGlass`: the frosting is the glass's own
     /// (`.regular`), not a material under clear glass, so one backdrop, not two.
     public var oneGlass: Bool
-    /// `NativeChatPerformance.composerPlain`: a solid card, no glass, for measuring.
-    public var plain: Bool
     /// Optional view-context / site-key background tint (CSS colour).
     public var backgroundColor: String?
     /// Optional view-context / site-key border colour (CSS colour).
@@ -4772,13 +4774,11 @@ public struct GlassChatInputBackground: ViewModifier {
     public init(
         glassStyle: String? = nil,
         oneGlass: Bool = false,
-        plain: Bool = false,
         backgroundColor: String? = nil,
         borderColor: String? = nil
     ) {
         self.glassStyle = glassStyle
         self.oneGlass = oneGlass
-        self.plain = plain
         self.backgroundColor = backgroundColor
         self.borderColor = borderColor
     }
@@ -4807,8 +4807,6 @@ public struct GlassChatInputBackground: ViewModifier {
                         RoundedRectangle(cornerRadius: 22, style: .continuous).fill(bg)
                     }
                 }
-            } else if plain {
-                content.background(RoundedRectangle(cornerRadius: 22).fill(resolvedBackground ?? Color.ripul(.surface)))
             } else {
                 // With one glass, a frosted composer is regular glass, which frosts by
                 // itself, rather than clear glass over a material of its own.

@@ -19,12 +19,12 @@ public enum PerfJournal {
     private static let compactAt = 6000
     /// Lines in the file, counted once and then kept on `queue`.
     nonisolated(unsafe) private static var lineCount: Int?
+    /// Persistent append-only descriptor kept open on `queue` (closed before compaction).
+    nonisolated(unsafe) private static var fd: Int32 = -1
     private static let queue = DispatchQueue(label: "ripul.perf-journal", qos: .utility)
 
-    private static var file: URL? {
-        FileManager.default.urls(for: .cachesDirectory, in: .userDomainMask).first?
-            .appendingPathComponent("ripul-perf-journal.log")
-    }
+    private static let file: URL? = FileManager.default.urls(for: .cachesDirectory, in: .userDomainMask).first?
+        .appendingPathComponent("ripul-perf-journal.log")
 
     private static let stamp: ISO8601DateFormatter = {
         let formatter = ISO8601DateFormatter()
@@ -40,30 +40,63 @@ public enum PerfJournal {
 
     /// Adds one line, stamped with the time. Safe from any thread.
     public static func append(_ line: String) {
-        let stamped = Data("\(stamp.string(from: Date())) \(line)\n".utf8)
+        let entry = Entry(time: Date(), line: line)
+        queue.async { write(entry) }
+    }
+
+    /// Buffered measurements keep their original event time when saved after a gesture.
+    struct Entry: Sendable {
+        let time: Date
+        let line: String
+    }
+
+    /// A single utility-queue submission; no formatting or file work on the caller.
+    static func append(_ entries: [Entry]) {
+        guard !entries.isEmpty else { return }
         queue.async {
-            guard let file else { return }
-            if lineCount == nil {
-                lineCount = (try? Data(contentsOf: file))?.reduce(0) { $1 == 0x0A ? $0 + 1 : $0 } ?? 0
-            }
-            if let handle = try? FileHandle(forWritingTo: file) {
-                _ = try? handle.seekToEnd()
-                try? handle.write(contentsOf: stamped)
-                try? handle.close()
-            } else {
-                try? stamped.write(to: file)
-            }
-            lineCount = (lineCount ?? 0) + 1
-            if let count = lineCount, count > compactAt,
-               let all = try? String(contentsOf: file, encoding: .utf8) { // main-thread-ok: on the journal's own queue
-                let kept = all.split(separator: "\n").suffix(keptLines)
-                try? (kept.joined(separator: "\n") + "\n").write(to: file, atomically: true, encoding: .utf8) // main-thread-ok: on the journal's own queue
-                lineCount = kept.count
-            }
+            for entry in entries { write(entry) }
         }
     }
 
-    /// The newest lines, oldest first.
+    private static func write(_ entry: Entry) {
+        guard let file else { return }
+        let stamped = Data("\(stamp.string(from: entry.time)) \(entry.line)\n".utf8)
+        if lineCount == nil {
+            lineCount = (try? Data(contentsOf: file))?.reduce(0) { $1 == 0x0A ? $0 + 1 : $0 } ?? 0
+        }
+        if fd < 0 {
+            try? FileManager.default.createDirectory(at: file.deletingLastPathComponent(), withIntermediateDirectories: true)
+            fd = open(file.path, O_WRONLY | O_APPEND | O_CREAT | O_CLOEXEC, 0o644)
+        }
+        if fd >= 0 {
+            stamped.withUnsafeBytes { buffer in
+                var offset = 0
+                while offset < buffer.count {
+                    let written = Darwin.write(fd, buffer.baseAddress! + offset, buffer.count - offset)
+                    if written <= 0 {
+                        if written < 0 && errno == EINTR { continue }
+                        close(fd)
+                        fd = -1
+                        return
+                    }
+                    offset += written
+                }
+            }
+        } else {
+            try? stamped.write(to: file) // main-thread-ok: on the journal's own queue
+        }
+        lineCount = (lineCount ?? 0) + 1
+        if let count = lineCount, count > compactAt,
+           let all = try? String(contentsOf: file, encoding: .utf8) { // main-thread-ok: on the journal's own queue
+            if fd >= 0 { close(fd); fd = -1 }
+            let kept = all.split(separator: "\n").suffix(keptLines)
+            try? (kept.joined(separator: "\n") + "\n").write(to: file, atomically: true, encoding: .utf8) // main-thread-ok: on the journal's own queue
+            lineCount = kept.count
+        }
+    }
+
+    /// The most recently appended lines in append order. A buffered measurement's
+    /// event time can precede a line that was appended before it.
     public static func lines(last count: Int, containing text: String? = nil) -> [String] {
         queue.sync { read(last: count, containing: text) }
     }
@@ -91,7 +124,10 @@ public struct PerfJournalTool: NativeTool {
     public let description = "Read the app's kept record of its once-a-minute [PERFMIN] lines (processor use, main-thread "
         + "wake time, thermal state, what was counted) and every change of the device's thermal state, each stamped "
         + "with the time. It survives a page restart and an app relaunch, unlike console_logs, so it answers what "
-        + "happened around a heat spike after the fact. Debug builds record; about four hours are kept."
+        + "happened around a heat spike after the fact. Late scroll callbacks also retain bounded [LISTHITCH] "
+        + "details after scrolling rests, with original eventUnix times and observed touch/coast phases. "
+        + "Lines are returned in append order, which may differ from event-time order. These callback records "
+        + "do not establish displayed-frame or GPU deadlines. Debug builds record; retention depends on activity."
     public let inputSchema: [String: Any] = ToolSchema.object(
         .number("limit", "How many of the newest lines to return (default 40, max 300)"),
         .string("query", "Only lines containing this text, e.g. THERMAL or serious"),

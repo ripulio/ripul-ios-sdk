@@ -23,6 +23,10 @@ actor NativeMermaidRenderer {
         return cache
     }()
 
+    func purgeCache() {
+        cache.removeAllObjects()
+    }
+
     func render(source: String, theme: DiagramTheme, textScale: Double) -> Result {
         let key = "\(theme.fingerprint)|\(textScale)|\(source)" as NSString
         if let value = cache.object(forKey: key) { return value.value }

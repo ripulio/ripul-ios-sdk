@@ -74,7 +74,7 @@ struct CmsQueryErrorView: View {
                 }
             } else {
                 Label(text.message, systemImage: icon)
-                    .font(.system(size: 13))
+                    .font(runtime.theme.font(exactly: 13, weight: .regular))
                     .foregroundColor(runtime.theme.textSecondary)
                 if text.retry { retryButton }
             }

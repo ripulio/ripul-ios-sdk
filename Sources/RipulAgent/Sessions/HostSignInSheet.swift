@@ -1,59 +1,36 @@
 import SwiftUI
 import AuthenticationServices
+#if canImport(SafariServices) && os(iOS) && !targetEnvironment(macCatalyst)
+import SafariServices
+#endif
 
 // MARK: - Host Claude Sign-In Sheet
 
 /// Phone-driven Claude sign-in for a paired host machine.
 ///
-/// The host's `claude auth login` emits an authorize URL whose callback is a HOSTED page (not
-/// localhost), so the browser half of the OAuth flow can run on this device while the
-/// credential lands in the host's Keychain. The flow:
-///
-/// 1. `beginHostAuth` — host spawns the login, we get the authorize URL
-/// 2. User signs in in Ripul's own browser (`ClaudeSignInBrowser`), which
-///    catches the callback page's address and reads the code from it
-/// 3. `submitHostAuthCode` — code goes back VERBATIM; host redeems it
-///
-/// A Mac from 4 November 2026 also gives `returnUrl`: the same sign-in returning
-/// to Claude Code's own listener on `http://localhost:<port>/callback`. Then
-/// this device listens on that port itself (`LoopbackSignInReturn`) and opens
-/// the address in the system's sign-in sheet, which is Safari: Google's sign-in
-/// refuses a web view inside an app, so Claude accounts signed in with Google
-/// could not finish in Ripul's own browser. The browser's return lands here,
-/// closes the sheet, and goes to the Mac as the code. Nothing to copy.
-///
-/// The code is `<code>#<state>` and must not be split on `#` — the
-/// CLI silently rejects the left half alone. It is also single-use: submission
-/// is never retried, and a failed attempt requires starting over.
-///
-/// Ripul's browser has the cookies of the Browser screen and passed claude.ai's
-/// checks on 23 October 2026 (SFSafariViewController did not: it shares no
-/// cookies and rendered the page blank on Catalyst). Safari and the paste field
-/// stay as the fallback.
-///
-/// Those cookies also decide the account: Claude's page signs in whichever
-/// account the Browser is signed in to, without asking, and offers no way to
-/// leave it. On 3 November 2026 two tries at adding a MacBook to one account
-/// both signed it in to another. So the page has a Sign Out (the browser
-/// forgets Claude's sign-in and Claude asks who), and a sign-in meant for a
-/// known account (`expectedEmail`) is checked when it finishes: a different
-/// account is said plainly, with a way to sign out and sign in again.
+/// Opens in real Safari by default so switching to an authenticator app,
+/// email client, 1Password, or Passkeys for 2FA never dismisses the sign-in
+/// flow or tears down a local listener. Optional `Quick In-App Sign-In` uses
+/// `LoopbackSignInReturn` when the user wants single-tap return without 2FA.
 public struct HostSignInSheet: View {
     let machine: RemoteMachine
     let bridge: AgentBridge
-    /// Account profile this sign-in writes to (account switcher). nil = the
-    /// host's ACTIVE profile — the pre-switcher behavior.
     let profile: String?
     let profileName: String?
     let startSignInImmediately: Bool
-    /// The account this sign-in is for, when that is known: the account a
-    /// computer is being added to, or the one the profile was signed in to.
     let expectedEmail: String?
-    @Environment(\.dismiss) private var dismiss
-    @Environment(\.webAuthenticationSession) private var webAuthenticationSession
 
-    public init(machine: RemoteMachine, bridge: AgentBridge, profile: String? = nil, profileName: String? = nil,
-                startSignInImmediately: Bool = false, expectedEmail: String? = nil) {
+    @Environment(\.dismiss) private var dismiss
+    @State private var isInFlight = false
+
+    public init(
+        machine: RemoteMachine,
+        bridge: AgentBridge,
+        profile: String? = nil,
+        profileName: String? = nil,
+        startSignInImmediately: Bool = false,
+        expectedEmail: String? = nil
+    ) {
         self.machine = machine
         self.bridge = bridge
         self.profile = profile
@@ -62,49 +39,28 @@ public struct HostSignInSheet: View {
         self.expectedEmail = expectedEmail
     }
 
-    private enum Phase {
-        case loading
-        /// Signed in — showing account details.
-        case signedIn(HostAuthStatusInfo)
-        /// Not signed in, no flow in flight.
-        case idle(error: String?)
-        /// A sign-in was started earlier (possibly from another device) and the
-        /// host is still holding it open for a code. No authUrl survives a
-        /// status probe, so offer "enter code" or "start over".
-        case pendingElsewhere(sessionId: String)
-        /// We started a sign-in and have the URL to open, and the one that
-        /// returns to this device when the Mac gave it.
-        case awaitingCode(sessionId: String, authUrl: String, returnUrl: String?)
-        case submitting
-        case success(HostAuthStatusInfo?)
-        /// Signed in, but to another account than `expectedEmail`.
-        case wrongAccount(HostAuthStatusInfo)
-        case failed(String)
+    private var title: String {
+        profile.flatMap { $0 == CodingAccountDefaultFolder.slug ? nil : $0 }
+            .map { "\(profileName ?? $0) on \(machine.displayName)" }
+            ?? "Claude on \(machine.displayName)"
     }
-
-    @State private var phase: Phase = .loading
-    @State private var code: String = ""
-    @State private var didCopyLink = false
-    @State private var signInPage: ClaudeSignInPage?
-    /// Set by "Sign in with a different account": another account is the point.
-    @State private var acceptsAnyAccount = false
-    /// The system's sheet opens without Safari's sign-ins, so Claude asks which
-    /// account: set when another account is wanted.
-    @State private var freshBrowser = false
 
     public var body: some View {
         NavigationStack {
-            ScrollView {
-                VStack(alignment: .leading, spacing: 16) {
-                    content
-                }
-                .padding()
-                .frame(maxWidth: .infinity, alignment: .leading)
-            }
-            .ripulHideScrollEdgeEffects()
-            // Claude Code's own folder ("default") is not an account with a name of its own.
-            .navigationTitle(profile.flatMap { $0 == CodingAccountDefaultFolder.slug ? nil : $0 }
-                .map { "\(profileName ?? $0) on \(machine.displayName)" } ?? "Claude on \(machine.displayName)")
+            ClaudeSignInFlowView(
+                machine: machine,
+                bridge: bridge,
+                profile: profile,
+                profileName: profileName,
+                startSignInImmediately: startSignInImmediately,
+                expectedEmail: expectedEmail,
+                embedded: false,
+                onBack: nil,
+                onCompleted: { dismiss() },
+                onDone: { dismiss() },
+                onInFlightChanged: { isInFlight = $0 }
+            )
+            .navigationTitle(title)
             #if os(iOS)
             .navigationBarTitleDisplayMode(.inline)
             #endif
@@ -115,15 +71,157 @@ public struct HostSignInSheet: View {
                 }
             }
         }
-        .ripulSheet(.page, detents: [.medium, .large])
-        .ripulSheet(item: $signInPage) { page in
-            ClaudeSignInBrowserSheet(authUrl: page.url, machineName: machine.displayName,
-                                     onOpenElsewhere: { signInPage = nil; openInSystemBrowser(page.url.absoluteString) },
-                                     onFinish: { finishInBrowser($0) })
+        #if os(macOS)
+        .frame(minWidth: 480, minHeight: 520)
+        #endif
+        .ripulSheet(.page, detents: [.large])
+        .interactiveDismissDisabled(isInFlight)
+        .dismissesKeyboardOnTapAway()
+    }
+}
+
+// MARK: - Reusable Single-Sheet Sign-In Flow (Standalone + Embedded)
+
+struct ClaudeSignInFlowView: View {
+    let machine: RemoteMachine
+    let bridge: AgentBridge
+    let profile: String?
+    let profileName: String?
+    let startSignInImmediately: Bool
+    let expectedEmail: String?
+    var embedded: Bool = false
+    var onBack: (() -> Void)? = nil
+    var onCompleted: (() -> Void)? = nil
+    var onDone: (() -> Void)? = nil
+    var onInFlightChanged: ((Bool) -> Void)? = nil
+
+    @Environment(\.webAuthenticationSession) private var webAuthenticationSession
+    @Environment(\.scenePhase) private var scenePhase
+
+    private enum Phase {
+        case loading
+        case signedIn(HostAuthStatusInfo)
+        case idle(error: String?)
+        case pendingElsewhere(sessionId: String)
+        case awaitingCode(sessionId: String, authUrl: String, returnUrl: String?)
+        case submitting
+        case success(HostAuthStatusInfo?)
+        case wrongAccount(HostAuthStatusInfo)
+        case failed(String)
+    }
+
+    private struct EmbeddedSafariSession: Identifiable {
+        let id = UUID()
+        let sessionId: String
+        let url: URL
+    }
+
+    @State private var phase: Phase = .loading
+    @State private var code: String = ""
+    @State private var didCopyLink = false
+    @State private var acceptsAnyAccount = false
+    @State private var freshBrowser = false
+    @State private var inAppClosedNotice = false
+    @State private var inAppRunning = false
+    @State private var embeddedSafari: EmbeddedSafariSession?
+    @State private var activeCatcher: LoopbackSignInReturn?
+    @State private var embeddedClosedNotice = false
+
+    private var supportsEmbeddedSafari: Bool {
+        #if canImport(SafariServices) && os(iOS) && !targetEnvironment(macCatalyst)
+        return true
+        #else
+        return false
+        #endif
+    }
+
+    private var isDirect: Bool { machine.meta?["connection"] == "direct" }
+
+    private var isInFlight: Bool {
+        switch phase {
+        case .awaitingCode, .pendingElsewhere, .submitting:
+            return true
+        default:
+            return false
         }
+    }
+
+    private var currentStep: Int {
+        switch phase {
+        case .success, .signedIn:
+            return 3
+        case .awaitingCode, .pendingElsewhere, .submitting, .wrongAccount, .failed:
+            return 2
+        case .loading, .idle:
+            return 2
+        }
+    }
+
+    private var accountLabel: String {
+        profileName ?? profile ?? "Claude"
+    }
+
+    var body: some View {
+        ScrollView {
+            VStack(alignment: .leading, spacing: 16) {
+                CodingAccountStepBar(
+                    steps: ["Account", "Sign In", "Connected"],
+                    currentStep: currentStep
+                )
+
+                CodingAccountMachineHeader(
+                    machineName: machine.displayName,
+                    subtitle: "Claude · \(accountLabel)",
+                    statusText: machine.isOnline ? nil : machine.offlineStatusLabel,
+                    statusColor: machine.isTailscaleOffOnClient ? .warning : .textSecondary
+                )
+
+                if machine.isTailscaleOffOnClient {
+                    CodingAccountTailscaleBanner(machineName: machine.displayName)
+                } else {
+                    content
+                }
+            }
+            .padding(20)
+            .frame(maxWidth: .infinity, alignment: .leading)
+        }
+        .background(Color.ripul(.surfaceSunken))
+        .ripulHideScrollEdgeEffects()
+        .onChange(of: isInFlight) { _, active in
+            onInFlightChanged?(active)
+        }
+        .onChange(of: scenePhase) { _, newPhase in
+            if newPhase == .active, let catcher = activeCatcher {
+                Task { _ = await catcher.ensureListening() }
+            }
+        }
+        .onDisappear {
+            activeCatcher?.stop()
+            activeCatcher = nil
+        }
+        #if canImport(SafariServices) && os(iOS) && !targetEnvironment(macCatalyst)
+        .fullScreenCover(item: $embeddedSafari, onDismiss: {
+            handleEmbeddedSafariDismissed()
+        }) { session in
+            EmbeddedClaudeSafariView(url: session.url) {
+                embeddedSafari = nil
+            }
+            .ignoresSafeArea()
+        }
+        #endif
         .task {
-            if startSignInImmediately { await begin() }
-            else { await refreshStatus() }
+            if startSignInImmediately {
+                let status = await bridge.fetchHostAuthStatus(machineId: machine.machineId, profile: profile, direct: isDirect)
+                if !status.loggedIn,
+                   let pending = status.pendingSessionId,
+                   let authUrl = status.pendingAuthUrl, !authUrl.isEmpty {
+                    phase = .awaitingCode(sessionId: pending, authUrl: authUrl, returnUrl: status.pendingReturnUrl)
+                } else {
+                    await begin()
+                }
+            } else {
+                await refreshStatus()
+            }
         }
     }
 
@@ -133,10 +231,18 @@ public struct HostSignInSheet: View {
     private var content: some View {
         switch phase {
         case .loading:
-            HStack(spacing: 10) {
-                ProgressView()
-                Text("Checking sign-in status…")
-                    .foregroundStyle(.ripul(.textSecondary))
+            CodingAccountCard {
+                HStack(spacing: 12) {
+                    ProgressView()
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text("Preparing Claude sign-in…")
+                            .font(.ripul(.headline))
+                            .foregroundStyle(.ripul(.text))
+                        Text("Checking \(machine.displayName) and generating a sign-in link.")
+                            .font(.ripul(.subheadline))
+                            .foregroundStyle(.ripul(.textSecondary))
+                    }
+                }
             }
             .uiKitIdentifier("HostSignInSheet.loading")
 
@@ -153,29 +259,32 @@ public struct HostSignInSheet: View {
             awaitingCodeView(sessionId: sessionId, authUrl: authUrl, returnUrl: returnUrl)
 
         case .submitting:
-            VStack(alignment: .leading, spacing: 10) {
-                HStack(spacing: 10) {
+            CodingAccountCard {
+                HStack(spacing: 12) {
                     ProgressView()
-                    Text("Verifying…").ripulText()
-                        .font(.ripul(.headline))
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text("Connecting to \(machine.displayName)…")
+                            .font(.ripul(.headline))
+                            .foregroundStyle(.ripul(.text))
+                        Text("The Mac is redeeming your authorization code. This can take up to 90 seconds.")
+                            .font(.ripul(.subheadline))
+                            .foregroundStyle(.ripul(.textSecondary))
+                    }
                 }
-                Text("The Mac is redeeming the code and confirming the sign-in. This can take up to 90 seconds.")
-                    .font(.ripul(.caption))
-                    .foregroundStyle(.ripul(.textSecondary))
             }
             .uiKitIdentifier("HostSignInSheet.submitting")
 
         case .success(let status):
-            VStack(alignment: .leading, spacing: 12) {
-                Label("Signed in", systemImage: "checkmark.circle.fill")
-                    .font(.ripul(.headline))
-                    .foregroundStyle(.ripul(.success))
-                if let status {
-                    accountRows(status)
-                }
-                Text("Claude Code sessions on \(machine.displayName) are now billed to this sign-in.")
-                    .font(.ripul(.caption))
-                    .foregroundStyle(.ripul(.textSecondary))
+            CodingAccountConnectedCard(
+                title: "\(accountLabel) connected",
+                email: status?.email,
+                plan: status?.subscriptionType?.capitalized ?? status?.orgName,
+                machineName: machine.displayName,
+                summary: "Claude Code sessions on \(machine.displayName) can now use this account.",
+                buttonTitle: "Done"
+            ) {
+                onCompleted?()
+                onDone?()
             }
             .uiKitIdentifier("HostSignInSheet.success")
 
@@ -183,65 +292,70 @@ public struct HostSignInSheet: View {
             wrongAccountView(status)
 
         case .failed(let message):
-            VStack(alignment: .leading, spacing: 12) {
-                Label("Sign-in failed", systemImage: "exclamationmark.triangle.fill")
+            CodingAccountCard {
+                Label("Sign-in didn't finish", systemImage: "exclamationmark.triangle.fill")
                     .font(.ripul(.headline))
                     .foregroundStyle(.ripul(.warning))
                 Text(message)
                     .font(.ripul(.subheadline))
-                    .foregroundStyle(.ripul(.textSecondary))
-                Text("The code is single-use, so a failed attempt can't be retried — start over to get a fresh sign-in page.")
+                    .foregroundStyle(.ripul(.text))
+                Text("Authorization codes are single-use — start over to get a fresh Safari link.")
                     .font(.ripul(.caption))
                     .foregroundStyle(.ripul(.textSecondary))
-                Button("Start Over") {
+                Button {
                     Task { await startOver() }
+                } label: {
+                    Label("Start Over", systemImage: "arrow.clockwise")
+                        .frame(maxWidth: .infinity)
                 }
                 .ripulProminentButtonStyle()
+                .controlSize(.large)
                 .uiKitIdentifier("HostSignInSheet.failed.startOver")
             }
             .uiKitIdentifier("HostSignInSheet.failed")
         }
     }
 
-    // MARK: - Signed in
+    // MARK: - Signed In
 
     @ViewBuilder
     private func signedInView(_ status: HostAuthStatusInfo) -> some View {
-        VStack(alignment: .leading, spacing: 12) {
+        CodingAccountCard {
             Label("Signed in", systemImage: "checkmark.circle.fill")
                 .font(.ripul(.headline))
                 .foregroundStyle(.ripul(.success))
-            accountRows(status)
-            Divider()
-            Button("Sign in with a different account") {
+            accountDetails(status)
+            Button {
                 acceptsAnyAccount = true
                 freshBrowser = true
                 Task { await begin() }
+            } label: {
+                Text("Sign in with a Different Account")
+                    .frame(maxWidth: .infinity)
             }
-            .font(.ripul(.subheadline))
+            .buttonStyle(.bordered)
+            .controlSize(.large)
             .uiKitIdentifier("HostSignInSheet.signedIn.switchAccount")
         }
         .uiKitIdentifier("HostSignInSheet.signedIn")
     }
 
-    // MARK: - Signed in to another account
+    // MARK: - Wrong Account
 
     @ViewBuilder
     private func wrongAccountView(_ status: HostAuthStatusInfo) -> some View {
         let expected = expectedEmail ?? ""
         let actual = status.email ?? "another account"
-        VStack(alignment: .leading, spacing: 12) {
+        CodingAccountCard {
             Label("Signed in to a different account", systemImage: "exclamationmark.triangle.fill")
-                .font(.ripul(.headline)) // theme-mapping: a new line of the sign-in sheet, nothing is replaced
-                .foregroundStyle(.ripul(.warning)) // theme-mapping: a new line of the sign-in sheet, nothing is replaced
-            Text("\(profileName ?? "Claude") on \(machine.displayName) is now signed in as \(actual), not \(expected).")
-                .font(.ripul(.subheadline)) // theme-mapping: a new line of the sign-in sheet, nothing is replaced
-                .foregroundStyle(.ripul(.text)) // theme-mapping: a new line of the sign-in sheet, nothing is replaced
-                .fixedSize(horizontal: false, vertical: true)
-            Text("Claude's page used the account the browser was signed in to. Signing in again opens it signed out of Claude, so Claude asks which account to use.")
-                .font(.ripul(.caption)) // theme-mapping: a new line of the sign-in sheet, nothing is replaced
-                .foregroundStyle(.ripul(.textSecondary)) // theme-mapping: a new line of the sign-in sheet, nothing is replaced
-                .fixedSize(horizontal: false, vertical: true)
+                .font(.ripul(.headline))
+                .foregroundStyle(.ripul(.warning))
+            Text("\(accountLabel) on \(machine.displayName) is now signed in as \(actual), not \(expected).")
+                .font(.ripul(.subheadline))
+                .foregroundStyle(.ripul(.text))
+            Text("Sign in again in a fresh session if you meant to connect \(expected).")
+                .font(.ripul(.caption))
+                .foregroundStyle(.ripul(.textSecondary))
             Button {
                 Task {
                     freshBrowser = true
@@ -255,16 +369,24 @@ public struct HostSignInSheet: View {
             .ripulProminentButtonStyle()
             .controlSize(.large)
             .uiKitIdentifier("HostSignInSheet.wrongAccount.signInAgain")
-            Button("Keep \(actual)") { dismiss() }
-                .font(.ripul(.subheadline)) // theme-mapping: a new line of the sign-in sheet, nothing is replaced
-                .uiKitIdentifier("HostSignInSheet.wrongAccount.keep")
+
+            Button {
+                onCompleted?()
+                onDone?()
+            } label: {
+                Text("Keep \(actual)")
+                    .frame(maxWidth: .infinity)
+            }
+            .buttonStyle(.bordered)
+            .controlSize(.large)
+            .uiKitIdentifier("HostSignInSheet.wrongAccount.keep")
         }
         .uiKitIdentifier("HostSignInSheet.wrongAccount")
     }
 
     @ViewBuilder
-    private func accountRows(_ status: HostAuthStatusInfo) -> some View {
-        VStack(alignment: .leading, spacing: 6) {
+    private func accountDetails(_ status: HostAuthStatusInfo) -> some View {
+        VStack(alignment: .leading, spacing: 8) {
             if let email = status.email {
                 detailRow("envelope", email)
             }
@@ -275,6 +397,12 @@ public struct HostSignInSheet: View {
                 detailRow("creditcard", plan.capitalized)
             }
         }
+        .padding(12)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(
+            RoundedRectangle(cornerRadius: 10, style: .continuous)
+                .fill(Color.ripul(.surfaceSunken))
+        )
     }
 
     private func detailRow(_ icon: String, _ value: String) -> some View {
@@ -283,31 +411,30 @@ public struct HostSignInSheet: View {
                 .font(.ripulIcon(.caption))
                 .foregroundStyle(.ripul(.textSecondary))
                 .frame(width: 18)
-            Text(value).ripulText()
+            Text(value)
                 .font(.ripul(.subheadline))
+                .foregroundStyle(.ripul(.text))
         }
     }
 
-    // MARK: - Idle (not signed in)
+    // MARK: - Idle
 
     @ViewBuilder
     private func idleView(error: String?) -> some View {
-        VStack(alignment: .leading, spacing: 12) {
+        CodingAccountCard {
             Label("Not signed in", systemImage: "person.crop.circle.badge.xmark")
                 .font(.ripul(.headline))
-                .foregroundStyle(.ripul(.textSecondary))
-            Text("Claude Code on \(machine.displayName) has no Claude account. Sign in from this device — the account stays on the Mac.")
+                .foregroundStyle(.ripul(.text))
+            Text("Connect a Claude account on \(machine.displayName). Credentials stay on that Mac — nothing sensitive passes through Ripul.")
                 .font(.ripul(.subheadline))
                 .foregroundStyle(.ripul(.textSecondary))
             if let error, !error.isEmpty {
-                Text(error)
-                    .font(.ripul(.caption))
-                    .foregroundStyle(.ripul(.warning))
+                CodingAccountBanner(kind: .warning, icon: "exclamationmark.triangle.fill", message: error)
             }
             Button {
                 Task { await begin() }
             } label: {
-                Label("Sign in with Claude", systemImage: "person.badge.key")
+                Label("Start Sign-In", systemImage: "safari")
                     .frame(maxWidth: .infinity)
             }
             .ripulProminentButtonStyle()
@@ -317,136 +444,209 @@ public struct HostSignInSheet: View {
         .uiKitIdentifier("HostSignInSheet.idle")
     }
 
-    // MARK: - Pending from elsewhere
+    // MARK: - Pending Elsewhere (fallback if older Mac didn't send pendingAuthUrl)
 
     @ViewBuilder
     private func pendingElsewhereView(sessionId: String) -> some View {
-        VStack(alignment: .leading, spacing: 12) {
-            Label("Sign-in already in progress", systemImage: "hourglass")
-                .font(.ripul(.headline))
-            Text("The Mac is waiting for a sign-in code. If you already have the code, paste it below; otherwise start over for a fresh sign-in page.")
-                .font(.ripul(.subheadline))
-                .foregroundStyle(.ripul(.textSecondary))
-            codeEntry(sessionId: sessionId)
-            Button("Start Over") {
+        VStack(alignment: .leading, spacing: 14) {
+            CodingAccountBanner(
+                kind: .info,
+                icon: "hourglass",
+                title: "Sign-in waiting on \(machine.displayName)",
+                message: "If you already copied your code from Safari, paste it below. Otherwise start a fresh sign-in."
+            )
+
+            CodingAccountPasteCodeCard(
+                providerName: "Claude",
+                machineName: machine.displayName,
+                code: $code,
+                codeFieldId: "HostSignInSheet.codeField",
+                submitButtonId: "HostSignInSheet.submitCode",
+                onSubmit: { Task { await submit(sessionId: sessionId, code: code) } }
+            )
+
+            Button {
                 Task { await startOver() }
+            } label: {
+                Text("Start Fresh Sign-In")
+                    .frame(maxWidth: .infinity)
             }
-            .font(.ripul(.subheadline))
+            .buttonStyle(.bordered)
+            .controlSize(.large)
             .uiKitIdentifier("HostSignInSheet.pending.startOver")
         }
         .uiKitIdentifier("HostSignInSheet.pending")
     }
 
-    // MARK: - Awaiting code
+    // MARK: - Awaiting Code (2FA-proof)
 
     @ViewBuilder
     private func awaitingCodeView(sessionId: String, authUrl: String, returnUrl: String?) -> some View {
+        let canUseEmbedded = supportsEmbeddedSafari && returnUrl != nil && URL(string: returnUrl ?? "") != nil
         VStack(alignment: .leading, spacing: 16) {
-            VStack(alignment: .leading, spacing: 8) {
-                Text("Step 1").font(.ripul(.caption, weight: .semibold)).foregroundStyle(.ripul(.textSecondary))
-                Button {
-                    openSignIn(sessionId: sessionId, authUrl: authUrl, returnUrl: returnUrl)
-                } label: {
-                    Label("Open the sign-in page", systemImage: "person.badge.key")
-                        .frame(maxWidth: .infinity)
-                }
-                .ripulProminentButtonStyle()
-                .controlSize(.large)
-                .uiKitIdentifier("HostSignInSheet.awaiting.openUrl")
-                Text(returnUrl == nil ? "Sign in and tap Authorize. The sign-in finishes by itself. Sign Out on the page changes the account."
-                     : "Sign in and tap Authorize. The page closes by itself and the sign-in finishes here.")
-                    .font(.ripul(.subheadline))
-                    .foregroundStyle(.ripul(.textSecondary))
+            if canUseEmbedded, let returnUrl {
+                CodingAccountCard {
+                    Text("1. Sign in to Claude")
+                        .font(.ripul(.headline))
+                        .foregroundStyle(.ripul(.text))
+                    Text("Opens right inside Ripul — stays open if you switch to an authenticator app or email for 2FA, and finishes automatically when you tap Authorize.")
+                        .font(.ripul(.subheadline))
+                        .foregroundStyle(.ripul(.textSecondary))
 
-                HStack(spacing: 16) {
                     Button {
+                        embeddedClosedNotice = false
+                        inAppClosedNotice = false
+                        openEmbeddedSafari(sessionId: sessionId, returnUrl: returnUrl)
+                    } label: {
+                        Label("Sign In with Claude", systemImage: "person.badge.key")
+                            .frame(maxWidth: .infinity)
+                    }
+                    .ripulProminentButtonStyle()
+                    .controlSize(.large)
+                    .uiKitIdentifier("HostSignInSheet.awaiting.openUrl")
+
+                    HStack(spacing: 10) {
+                        Button {
+                            embeddedClosedNotice = false
+                            openInSystemBrowser(authUrl)
+                        } label: {
+                            Label("Open in Safari", systemImage: "safari")
+                                .frame(maxWidth: .infinity)
+                        }
+                        .buttonStyle(.bordered)
+                        .controlSize(.regular)
+                        .uiKitIdentifier("HostSignInSheet.awaiting.openElsewhere")
+
+                        Button {
+                            copyLink(authUrl)
+                        } label: {
+                            Label(didCopyLink ? "Copied" : "Copy Link", systemImage: didCopyLink ? "checkmark" : "doc.on.doc")
+                                .frame(maxWidth: .infinity)
+                        }
+                        .buttonStyle(.bordered)
+                        .controlSize(.regular)
+                        .uiKitIdentifier("HostSignInSheet.awaiting.copyUrl")
+                    }
+
+                    if embeddedClosedNotice {
+                        Text("Sign-in sheet closed before finishing. Tap Sign In with Claude to try again, or use Open in Safari.")
+                            .font(.ripul(.caption))
+                            .foregroundStyle(.ripul(.textSecondary))
+                    }
+                }
+            } else {
+                CodingAccountCard {
+                    Text("1. Sign in with Safari")
+                        .font(.ripul(.headline))
+                        .foregroundStyle(.ripul(.text))
+                    Text("Safari stays open if you need to switch to an authenticator app, email, or 1Password for 2FA. Approve access, copy the code shown, and come back here.")
+                        .font(.ripul(.subheadline))
+                        .foregroundStyle(.ripul(.textSecondary))
+
+                    Button {
+                        inAppClosedNotice = false
                         openInSystemBrowser(authUrl)
                     } label: {
-                        Label("Open in Safari", systemImage: "safari")
-                            .font(.ripul(.caption))
+                        Label("Open Sign-In in Safari", systemImage: "safari")
+                            .frame(maxWidth: .infinity)
                     }
-                    .buttonStyle(.borderless)
-                    .uiKitIdentifier("HostSignInSheet.awaiting.openElsewhere")
-                    Button {
-                        copyLink(authUrl)
-                    } label: {
-                        Label(didCopyLink ? "Link copied" : "Copy link", systemImage: didCopyLink ? "checkmark" : "doc.on.doc")
-                            .font(.ripul(.caption))
+                    .ripulProminentButtonStyle()
+                    .controlSize(.large)
+                    .uiKitIdentifier("HostSignInSheet.awaiting.openUrl")
+
+                    HStack(spacing: 10) {
+                        Button {
+                            copyLink(authUrl)
+                        } label: {
+                            Label(didCopyLink ? "Copied" : "Copy Link", systemImage: didCopyLink ? "checkmark" : "doc.on.doc")
+                                .frame(maxWidth: .infinity)
+                        }
+                        .buttonStyle(.bordered)
+                        .controlSize(.regular)
+                        .uiKitIdentifier("HostSignInSheet.awaiting.copyUrl")
+
+                        if returnUrl != nil {
+                            Button {
+                                openInAppLoopback(sessionId: sessionId, returnUrl: returnUrl)
+                            } label: {
+                                Label(inAppRunning ? "Opening…" : "Quick In-App", systemImage: "person.badge.key")
+                                    .frame(maxWidth: .infinity)
+                            }
+                            .buttonStyle(.bordered)
+                            .controlSize(.regular)
+                            .disabled(inAppRunning)
+                            .uiKitIdentifier("HostSignInSheet.awaiting.openElsewhere")
+                        }
                     }
-                    .buttonStyle(.borderless)
-                    .uiKitIdentifier("HostSignInSheet.awaiting.copyUrl")
+
+                    if inAppClosedNotice {
+                        Text("In-app sign-in was closed. If your account uses 2FA, tap Open Sign-In in Safari above instead.")
+                            .font(.ripul(.caption))
+                            .foregroundStyle(.ripul(.textSecondary))
+                    }
                 }
             }
 
-            VStack(alignment: .leading, spacing: 8) {
-                Text("From Safari").font(.ripul(.caption, weight: .semibold)).foregroundStyle(.ripul(.textSecondary))
-                Text("A sign-in finished in Safari shows a code. Copy it and paste it here.")
-                    .font(.ripul(.subheadline))
-                    .foregroundStyle(.ripul(.textSecondary))
-                codeEntry(sessionId: sessionId)
-            }
+            CodingAccountPasteCodeCard(
+                providerName: "Claude",
+                machineName: machine.displayName,
+                code: $code,
+                codeFieldId: "HostSignInSheet.codeField",
+                submitButtonId: "HostSignInSheet.submitCode",
+                onSubmit: { Task { await submit(sessionId: sessionId, code: code) } }
+            )
 
-            Button("Cancel sign-in", role: .destructive) {
+            Button(role: .destructive) {
                 Task {
-                    _ = await bridge.cancelHostAuth(machineId: machine.machineId)
-                    await refreshStatus()
+                    _ = await bridge.cancelHostAuth(machineId: machine.machineId, direct: isDirect)
+                    if embedded, let onBack {
+                        onBack()
+                    } else {
+                        await refreshStatus()
+                    }
                 }
+            } label: {
+                Text("Cancel Sign-In")
+                    .font(.ripul(.subheadline))
+                    .frame(maxWidth: .infinity)
             }
-            .font(.ripul(.subheadline))
+            .buttonStyle(.borderless)
+            .padding(.top, 4)
             .uiKitIdentifier("HostSignInSheet.awaiting.cancel")
         }
         .uiKitIdentifier("HostSignInSheet.awaiting")
-    }
-
-    /// Shared code field + submit. The field deliberately does nothing to the
-    /// pasted text: the code is `<code>#<state>` and must reach the host
-    /// verbatim (the host strips whitespace itself).
-    @ViewBuilder
-    private func codeEntry(sessionId: String) -> some View {
-        TextField("Paste code here", text: $code)
-            .font(.ripul(.body, family: .code))
-            .autocorrectionDisabled()
-            #if os(iOS)
-            .textInputAutocapitalization(.never)
-            .keyboardType(.asciiCapable)
-            #endif
-            .textFieldStyle(.roundedBorder)
-            .uiKitIdentifier("HostSignInSheet.codeField")
-
-        Button {
-            Task { await submit(sessionId: sessionId, code: code) }
-        } label: {
-            Text("Submit Code")
-                .frame(maxWidth: .infinity)
-        }
-        .buttonStyle(.bordered)
-        .controlSize(.large)
-        .disabled(code.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
-        .uiKitIdentifier("HostSignInSheet.submitCode")
     }
 
     // MARK: - Actions
 
     private func refreshStatus() async {
         phase = .loading
-        let status = await bridge.fetchHostAuthStatus(machineId: machine.machineId, profile: profile)
+        let status = await bridge.fetchHostAuthStatus(machineId: machine.machineId, profile: profile, direct: isDirect)
         if status.loggedIn {
             phase = .signedIn(status)
         } else if let pending = status.pendingSessionId {
-            phase = .pendingElsewhere(sessionId: pending)
+            if let authUrl = status.pendingAuthUrl, !authUrl.isEmpty {
+                phase = .awaitingCode(sessionId: pending, authUrl: authUrl, returnUrl: status.pendingReturnUrl)
+            } else {
+                phase = .pendingElsewhere(sessionId: pending)
+            }
         } else {
             phase = .idle(error: status.error)
         }
     }
 
     private func begin() async {
+        activeCatcher?.stop()
+        activeCatcher = nil
+        embeddedSafari = nil
         phase = .loading
         code = ""
         didCopyLink = false
-        let result = await bridge.beginHostAuth(machineId: machine.machineId, profile: profile)
+        inAppClosedNotice = false
+        embeddedClosedNotice = false
+        let result = await bridge.beginHostAuth(machineId: machine.machineId, profile: profile, direct: isDirect)
         if let sessionId = result.sessionId, let authUrl = result.authUrl {
             phase = .awaitingCode(sessionId: sessionId, authUrl: authUrl, returnUrl: result.returnUrl)
-            openSignIn(sessionId: sessionId, authUrl: authUrl, returnUrl: result.returnUrl)
         } else {
             phase = .idle(error: result.error ?? "Could not start the sign-in")
         }
@@ -454,7 +654,7 @@ public struct HostSignInSheet: View {
 
     private func startOver() async {
         phase = .loading
-        _ = await bridge.cancelHostAuth(machineId: machine.machineId)
+        _ = await bridge.cancelHostAuth(machineId: machine.machineId, direct: isDirect)
         await begin()
     }
 
@@ -464,10 +664,11 @@ public struct HostSignInSheet: View {
             machineId: machine.machineId,
             sessionId: sessionId,
             code: code,
-            profile: profile
+            profile: profile,
+            direct: isDirect
         )
         if ok {
-            let status = await bridge.fetchHostAuthStatus(machineId: machine.machineId, profile: profile)
+            let status = await bridge.fetchHostAuthStatus(machineId: machine.machineId, profile: profile, direct: isDirect)
             if status.loggedIn, !acceptsAnyAccount,
                CodingAccountEmail.isDifferentAccount(expected: expectedEmail, signedIn: status.email) {
                 phase = .wrongAccount(status)
@@ -479,77 +680,120 @@ public struct HostSignInSheet: View {
         }
     }
 
-    /// The system's sheet when the sign-in can return to this device, and
-    /// otherwise Ripul's browser.
-    private func openSignIn(sessionId: String, authUrl: String, returnUrl: String?) {
+    private func openInAppLoopback(sessionId: String, returnUrl: String?) {
         guard let returnUrl, let address = URL(string: returnUrl),
-              let catcher = LoopbackSignInReturn(authorizeURL: address) else {
-            openAuthUrl(authUrl)
-            return
-        }
-        Task { await signInReturning(sessionId: sessionId, address: address, catcher: catcher) }
-    }
-
-    /// Listens for the browser's return on this device, opens the sign-in in the
-    /// system's sheet, and sends what came back to the Mac. The sheet closes
-    /// itself when the return arrives. Closed before that, the sheet leaves the
-    /// sign-in waiting, with Safari and the paste field still offered.
-    private func signInReturning(sessionId: String, address: URL, catcher: LoopbackSignInReturn) async {
-        _ = await catcher.start()
-        defer { catcher.stop() }
-        _ = try? await webAuthenticationSession.authenticate(
-            using: address, callbackURLScheme: LoopbackSignInReturn.scheme,
-            preferredBrowserSession: freshBrowser ? .ephemeral : .shared)
-        guard case .awaitingCode(let waiting, _, _) = phase, waiting == sessionId else { return }
-        switch catcher.outcome {
-        case .returned(let returned): await submit(sessionId: sessionId, code: returned)
-        case .denied(let message): phase = .failed(message)
-        case nil:
-            // On the Mac being signed in (Catalyst, or a simulator sharing its
-            // loopback) the browser can return to Claude Code's own listener,
-            // which finishes by itself. Otherwise the sheet was closed early,
-            // and the sign-in waits as it was.
-            let status = await bridge.fetchHostAuthStatus(machineId: machine.machineId, profile: profile)
-            guard case .awaitingCode(let still, _, _) = phase, still == sessionId else { return }
-            if status.loggedIn && status.pendingSessionId == nil { phase = .success(status) }
-        }
-    }
-
-    /// Ripul's browser, over this sheet. Its callback lands in `finishInBrowser`.
-    private func openAuthUrl(_ authUrl: String) {
-        guard let url = URL(string: authUrl) else { return }
-        signInPage = ClaudeSignInPage(url: url)
-    }
-
-    /// The page's callback, read from its address: the code goes the same way a
-    /// pasted one does, and is never put in the field.
-    private func finishInBrowser(_ outcome: ClaudeSignInBrowser.Outcome?) {
-        signInPage = nil
-        guard case .awaitingCode(let sessionId, _, _) = phase, let outcome else { return }
-        switch outcome {
-        case .code(let found): Task { await submit(sessionId: sessionId, code: found) }
-        case .refused(let message), .denied(let message): phase = .failed(message)
+              let catcher = LoopbackSignInReturn(authorizeURL: address) else { return }
+        inAppClosedNotice = false
+        inAppRunning = true
+        Task {
+            defer { inAppRunning = false }
+            _ = await catcher.start()
+            defer { catcher.stop() }
+            _ = try? await webAuthenticationSession.authenticate(
+                using: address,
+                callbackURLScheme: LoopbackSignInReturn.scheme,
+                preferredBrowserSession: freshBrowser ? .ephemeral : .shared
+            )
+            guard case .awaitingCode(let waiting, _, _) = phase, waiting == sessionId else { return }
+            switch catcher.outcome {
+            case .returned(let returned):
+                await submit(sessionId: sessionId, code: returned)
+            case .denied(let message):
+                phase = .failed(message)
+            case nil:
+                let status = await bridge.fetchHostAuthStatus(machineId: machine.machineId, profile: profile, direct: isDirect)
+                guard case .awaitingCode(let still, _, _) = phase, still == sessionId else { return }
+                if status.loggedIn && status.pendingSessionId == nil {
+                    phase = .success(status)
+                } else {
+                    inAppClosedNotice = true
+                }
+            }
         }
     }
 
     private func openInSystemBrowser(_ authUrl: String) {
         guard let url = URL(string: authUrl) else { return }
         #if os(iOS)
-        // UIApplication.open is the system handoff on iOS, and on Catalyst it
-        // reaches the Mac's default browser.
         UIApplication.shared.open(url)
         #elseif os(macOS)
         NSWorkspace.shared.open(url)
         #endif
     }
 
+    private func openEmbeddedSafari(sessionId: String, returnUrl: String) {
+        guard let address = URL(string: returnUrl),
+              let catcher = LoopbackSignInReturn(authorizeURL: address, responseMode: .htmlDone) else {
+            openInSystemBrowser(returnUrl)
+            return
+        }
+        activeCatcher?.stop()
+        catcher.onOutcome = { outcome in
+            activeCatcher?.stop()
+            activeCatcher = nil
+            embeddedSafari = nil
+            guard case .awaitingCode(let currentId, _, _) = phase, currentId == sessionId else { return }
+            switch outcome {
+            case .returned(let returned):
+                Task { await submit(sessionId: sessionId, code: returned) }
+            case .denied(let message):
+                phase = .failed(message)
+            }
+        }
+        activeCatcher = catcher
+        Task {
+            _ = await catcher.start()
+            embeddedSafari = EmbeddedSafariSession(sessionId: sessionId, url: address)
+        }
+    }
+
+    private func handleEmbeddedSafariDismissed() {
+        guard let catcher = activeCatcher else { return }
+        catcher.stop()
+        activeCatcher = nil
+        guard case .awaitingCode(let waiting, _, _) = phase else { return }
+        Task {
+            let status = await bridge.fetchHostAuthStatus(machineId: machine.machineId, profile: profile, direct: isDirect)
+            guard case .awaitingCode(let still, _, _) = phase, still == waiting else { return }
+            if status.loggedIn && status.pendingSessionId == nil {
+                phase = .success(status)
+            } else {
+                embeddedClosedNotice = true
+            }
+        }
+    }
+
     private func copyLink(_ authUrl: String) {
-        #if os(iOS)
-        UIPasteboard.general.string = authUrl
-        #elseif os(macOS)
-        NSPasteboard.general.clearContents()
-        NSPasteboard.general.setString(authUrl, forType: .string)
-        #endif
+        CodingAccountClipboard.copy(authUrl)
         didCopyLink = true
     }
 }
+
+#if canImport(SafariServices) && os(iOS) && !targetEnvironment(macCatalyst)
+private struct EmbeddedClaudeSafariView: UIViewControllerRepresentable {
+    let url: URL
+    let onFinish: () -> Void
+
+    func makeCoordinator() -> Coordinator {
+        Coordinator(onFinish: onFinish)
+    }
+
+    func makeUIViewController(context: Context) -> SFSafariViewController {
+        let controller = SFSafariViewController(url: url)
+        controller.dismissButtonStyle = .cancel
+        controller.delegate = context.coordinator
+        return controller
+    }
+
+    func updateUIViewController(_ controller: SFSafariViewController, context: Context) {}
+
+    final class Coordinator: NSObject, SFSafariViewControllerDelegate {
+        let onFinish: () -> Void
+        init(onFinish: @escaping () -> Void) { self.onFinish = onFinish }
+
+        func safariViewControllerDidFinish(_ controller: SFSafariViewController) {
+            onFinish()
+        }
+    }
+}
+#endif

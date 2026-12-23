@@ -23,6 +23,11 @@ import UIKit
 // The public contract for hosts is `RipulChrome.appWindow()`: resolve YOUR
 // window with that, never with `UIWindow.isKeyWindow`.
 
+/// A window that shows another app: a phone in the site builder's preview. What is in it is that
+/// app's, not this one's.
+@MainActor
+package protocol RipulPreviewWindow: UIWindow {}
+
 // MARK: - RipulChrome
 
 @MainActor
@@ -32,7 +37,7 @@ public enum RipulChrome {
     /// their own window lookups; the SDK uses it everywhere it needs "the app,
     /// not us".
     public static func isRipulWindow(_ window: UIWindow) -> Bool {
-        window is RipulChromeWindow
+        return window is RipulChromeWindow || window is RipulPreviewWindow
             || window.accessibilityIdentifier == RipulInspection.excludedOverlayWindowIdentifier
     }
 
@@ -141,6 +146,9 @@ open class RipulChromeWindow: UIWindow {
         // always see the HOST's screen, never the chrome driving it.
         accessibilityIdentifier = RipulInspection.excludedOverlayWindowIdentifier
         let center = NotificationCenter.default
+        for began in [UITextField.textDidBeginEditingNotification, UITextView.textDidBeginEditingNotification] {
+            center.addObserver(self, selector: #selector(textInputDidBegin(_:)), name: began, object: nil)
+        }
         center.addObserver(self, selector: #selector(textInputDidEnd),
                            name: UITextField.textDidEndEditingNotification, object: nil)
         center.addObserver(self, selector: #selector(textInputDidEnd),
@@ -188,6 +196,14 @@ open class RipulChromeWindow: UIWindow {
         guard isKeyWindow,
               let app = RipulChrome.appWindow(in: windowScene), app !== self else { return }
         app.makeKey()
+    }
+
+    /// A field can be given the cursor by code (`@FocusState`), with no touch on it for `hitTest` to
+    /// see. Editing in a window that isn't key shows a cursor and no keyboard.
+    @objc private func textInputDidBegin(_ note: Notification) {
+        guard let field = note.object as? UIView, field.window === self else { return }
+        isTakingTextInput = true
+        if !isKeyWindow { makeKey() }
     }
 
     @objc private func textInputDidEnd() {

@@ -238,7 +238,9 @@ public struct RipulFloatingPanel<Content: View>: View {
 /// A `button` of 0 is for a host that keeps the minimised button in its own
 /// chrome (the iPhone Duo's side strip): the picture goes into its corner as
 /// before, and the panel then takes no room, so nothing floats and nothing
-/// takes a touch where it was.
+/// takes a touch where it was. A change of `button` (such a host taking the
+/// button, or letting it go) goes straight to the new form, never drawing the
+/// panel on the way.
 @available(iOS 17.0, *)
 struct FloatingPanelCollapse<Panel: View, Minimised: View>: View {
     let collapsed: Bool
@@ -251,6 +253,17 @@ struct FloatingPanelCollapse<Panel: View, Minimised: View>: View {
     /// is, so the first change after it appears is sequenced like the rest.
     @State private var drawn: Bool
     @State private var held: Bool
+    /// The `button` that `drawn` and `held` are for. A host taking the
+    /// minimised button, or letting it go, changes `button` with `collapsed`
+    /// (`SimulatorPreviewPanel`). Collapsed as the person collapses it, the
+    /// whole panel showed on the way from the host's button to its own (Peter,
+    /// 15 December 2026: leaving a chat opened its minimised simulator).
+    @State private var settledButton: CGFloat
+
+    private struct Asked: Equatable {
+        let collapsed: Bool
+        let button: CGFloat
+    }
 
     init(collapsed: Bool, expanded: CGSize, button: CGFloat = 56, animation: Animation?,
          @ViewBuilder panel: @escaping () -> Panel, @ViewBuilder minimised: @escaping () -> Minimised) {
@@ -262,12 +275,18 @@ struct FloatingPanelCollapse<Panel: View, Minimised: View>: View {
         self.minimised = minimised
         _drawn = State(initialValue: collapsed)
         _held = State(initialValue: collapsed)
+        _settledButton = State(initialValue: button)
     }
 
     /// How long the picture takes to settle into the button.
     static var settle: Duration { .milliseconds(450) }
 
     var body: some View {
+        // Another button is drawn as asked from its first frame, not from the
+        // next one, after `onChange` has caught the state up.
+        let jumps = button != settledButton
+        let drawn = jumps ? collapsed : self.drawn
+        let held = jumps ? collapsed : self.held
         ZStack(alignment: .topTrailing) {
             if !held {
                 // Never quite 0, which is a singular transform.
@@ -283,10 +302,17 @@ struct FloatingPanelCollapse<Panel: View, Minimised: View>: View {
                 .allowsHitTesting(drawn)
                 .accessibilityHidden(!drawn)
         }
-        .animation(animation, value: drawn)
+        .animation(jumps ? nil : animation, value: drawn)
         .frame(width: held ? button : expanded.width, height: held ? button : expanded.height, alignment: .topTrailing)
-        .onChange(of: collapsed) { _, now in
-            guard animation != nil else { self.drawn = now; self.held = now; return }
+        .transaction { if jumps { $0.animation = nil; $0.disablesAnimations = true } }
+        .onChange(of: Asked(collapsed: collapsed, button: button)) { old, asked in
+            let now = asked.collapsed
+            guard animation != nil, asked.button == old.button else {
+                var jump = Transaction()
+                jump.disablesAnimations = true
+                withTransaction(jump) { self.drawn = now; self.held = now; self.settledButton = asked.button }
+                return
+            }
             if now {
                 self.drawn = true
                 Task { @MainActor in

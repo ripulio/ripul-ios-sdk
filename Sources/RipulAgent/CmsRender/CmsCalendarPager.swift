@@ -6,6 +6,21 @@ import UIKit
 /// The Calendar Strip's paging rules, kept apart from UIKit so they can be
 /// tested: which week or month a page shows, and what a settled scroll means.
 enum CmsCalendarPaging {
+    /// A fixed-height month uses the actual number of weeks. Each page owns
+    /// its spacing, so neither a sixth week nor a late icon moves the next block.
+    struct FixedGrid {
+        let height: CGFloat
+        let inset: CGFloat
+
+        init?(height: Double?, inset: CGFloat, minimumRow: CGFloat) {
+            guard let height, height.isFinite, height > 0 else { return nil }
+            self.inset = inset
+            self.height = max(CGFloat(height), 6 * minimumRow + 2 * inset)
+        }
+
+        func step(_ weeks: Int) -> CGFloat { (height - 2 * inset) / CGFloat(max(1, weeks)) }
+    }
+
     /// The page `offset` pages from `anchor`: a month or a week further on.
     static func pageDate(_ anchor: Date, offset: Int, months: Bool, calendar: Calendar) -> Date {
         guard offset != 0 else { return anchor }
@@ -214,6 +229,8 @@ struct CmsCalendarPager: UIViewRepresentable {
     var growth: CmsCalendarGrowth?
     /// Told while the height follows a scroll, when the calendar is pinned.
     var live: CmsPinnedLiveResize?
+    /// The visible grid in window coordinates, shared by all three hosted pages.
+    var frameReader: CmsWindowFrameReader?
     let onPage: (Int) -> Void
 
     func makeUIView(context: Context) -> CmsCalendarPagerView {
@@ -238,6 +255,7 @@ struct CmsCalendarPager: UIViewRepresentable {
     }
 
     private func update(_ view: CmsCalendarPagerView, context: Context) {
+        frameReader?.view = view
         view.onPage = onPage
         view.maxRows = maxRows
         view.padding = padding
@@ -311,7 +329,7 @@ final class CmsCalendarPagerView: UIView, UIScrollViewDelegate {
                 // is set inside it). Top-aligned: a host is as tall as the
                 // tallest page, a page as tall as its weeks.
                 hosts[index].rootView = AnyView(page.view
-                    .environment(\.self, environment)
+                    .cmsInheriting(environment)
                     .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top))
                 signatures[index] = page.signature
             }

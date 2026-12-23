@@ -288,7 +288,7 @@ state: _messageSubmissionError = "refused"
 ## submitMessage / answered
 result: true
 page saw: [["__ripulSubmitMessage",["it's \"quoted\" \\ and\nsplit","<undefined>","<undefined>","<undefined>","send-1"]]]
-state: composerContexts = RipulComposerContextStore(_selections: Published<Dictionary<String, Array<RipulContextAttachment>>>(storage: .value(["__new_conversation__": []])), elementLetters: [], availableOptions: [RipulComposerContext(id: "ripul.currentScreen", title: "Current screen", subtitle: "Choose a description, screenshot or recognized text", systemImage: "rectangle.inset.filled", kind: .screen, resolve: (Function), captureScreen: (Function))], storage: NSUserDefaults(), storagePrefix: "ripul.composer-context.v1.")
+state: composerContexts = RipulComposerContextStore(_selections: Published<Dictionary<String, Array<RipulContextAttachment>>>(storage: .value(["__new_conversation__": []])), restoredCache: [], elementLetters: [], availableOptions: [RipulComposerContext(id: "ripul.currentScreen", title: "Current screen", subtitle: "Choose a description, screenshot or recognized text", systemImage: "rectangle.inset.filled", kind: .screen, resolve: (Function), captureScreen: (Function))], storage: NSUserDefaults(), storagePrefix: "ripul.composer-context.v1.")
 
 ## submitMessage / throwing
 result: false
@@ -326,7 +326,7 @@ state: _messageSubmissionError = "refused"
 ## submitMessage.images / answered
 result: true
 page saw: [["__ripulSubmitMessage",["hi",[{"data":"AAAA","id":"i1","mediaType":"image/png"}],"<undefined>","<undefined>","send-1"]]]
-state: composerContexts = RipulComposerContextStore(_selections: Published<Dictionary<String, Array<RipulContextAttachment>>>(storage: .value(["__new_conversation__": []])), elementLetters: [], availableOptions: [RipulComposerContext(id: "ripul.currentScreen", title: "Current screen", subtitle: "Choose a description, screenshot or recognized text", systemImage: "rectangle.inset.filled", kind: .screen, resolve: (Function), captureScreen: (Function))], storage: NSUserDefaults(), storagePrefix: "ripul.composer-context.v1.")
+state: composerContexts = RipulComposerContextStore(_selections: Published<Dictionary<String, Array<RipulContextAttachment>>>(storage: .value(["__new_conversation__": []])), restoredCache: [], elementLetters: [], availableOptions: [RipulComposerContext(id: "ripul.currentScreen", title: "Current screen", subtitle: "Choose a description, screenshot or recognized text", systemImage: "rectangle.inset.filled", kind: .screen, resolve: (Function), captureScreen: (Function))], storage: NSUserDefaults(), storagePrefix: "ripul.composer-context.v1.")
 
 ## submitMessage.images / throwing
 result: false
@@ -364,7 +364,7 @@ state: _messageSubmissionError = "refused"
 ## submitMessage.addressed / answered
 result: true
 page saw: [["__ripulSubmitMessage",["hi","<undefined>",["@a"],"voice","send-1"]]]
-state: composerContexts = RipulComposerContextStore(_selections: Published<Dictionary<String, Array<RipulContextAttachment>>>(storage: .value(["__new_conversation__": []])), elementLetters: [], availableOptions: [RipulComposerContext(id: "ripul.currentScreen", title: "Current screen", subtitle: "Choose a description, screenshot or recognized text", systemImage: "rectangle.inset.filled", kind: .screen, resolve: (Function), captureScreen: (Function))], storage: NSUserDefaults(), storagePrefix: "ripul.composer-context.v1.")
+state: composerContexts = RipulComposerContextStore(_selections: Published<Dictionary<String, Array<RipulContextAttachment>>>(storage: .value(["__new_conversation__": []])), restoredCache: [], elementLetters: [], availableOptions: [RipulComposerContext(id: "ripul.currentScreen", title: "Current screen", subtitle: "Choose a description, screenshot or recognized text", systemImage: "rectangle.inset.filled", kind: .screen, resolve: (Function), captureScreen: (Function))], storage: NSUserDefaults(), storagePrefix: "ripul.composer-context.v1.")
 
 ## submitMessage.addressed / throwing
 result: false
@@ -402,7 +402,7 @@ state: _messageSubmissionError = "refused"
 ## submitMessage.all / answered
 result: true
 page saw: [["__ripulSubmitMessage",["hi",[{"data":"AAAA","id":"i1","mediaType":"image/png"}],["@a","@b"],"voice","send-1"]]]
-state: composerContexts = RipulComposerContextStore(_selections: Published<Dictionary<String, Array<RipulContextAttachment>>>(storage: .value(["__new_conversation__": []])), elementLetters: [], availableOptions: [RipulComposerContext(id: "ripul.currentScreen", title: "Current screen", subtitle: "Choose a description, screenshot or recognized text", systemImage: "rectangle.inset.filled", kind: .screen, resolve: (Function), captureScreen: (Function))], storage: NSUserDefaults(), storagePrefix: "ripul.composer-context.v1.")
+state: composerContexts = RipulComposerContextStore(_selections: Published<Dictionary<String, Array<RipulContextAttachment>>>(storage: .value(["__new_conversation__": []])), restoredCache: [], elementLetters: [], availableOptions: [RipulComposerContext(id: "ripul.currentScreen", title: "Current screen", subtitle: "Choose a description, screenshot or recognized text", systemImage: "rectangle.inset.filled", kind: .screen, resolve: (Function), captureScreen: (Function))], storage: NSUserDefaults(), storagePrefix: "ripul.composer-context.v1.")
 
 ## submitMessage.all / throwing
 result: false
@@ -421,12 +421,10 @@ result: ()
 ## refreshComposerActions / missing
 result: ()
 page saw: []
-state: composerActions = RipulComposerActionStore(_byChat: Published<Dictionary<String, RipulComposerState>>(storage: .value(["chat-1": RipulComposerState(actions: [], runningSendLabel: "Send")])))
 
 ## refreshComposerActions / null
 result: ()
 page saw: [["__ripulGetComposerState",["chat-1"]]]
-state: composerActions = RipulComposerActionStore(_byChat: Published<Dictionary<String, RipulComposerState>>(storage: .value(["chat-1": RipulComposerState(actions: [], runningSendLabel: "Send")])))
 
 ## refreshComposerActions / scalar
 result: ()
@@ -439,7 +437,7 @@ page saw: [["__ripulGetComposerState",["chat-1"]]]
 ## refreshComposerActions / answered
 result: ()
 page saw: [["__ripulGetComposerState",["chat-1"]]]
-state: composerActions = RipulComposerActionStore(_byChat: Published<Dictionary<String, RipulComposerState>>(storage: .value(["chat-1": RipulComposerState(actions: [RipulComposerAction(id: "queue", label: "Queue", description: "Send after this turn", sfSymbol: "clock")], runningSendLabel: "Queue")])))
+state: composerActions = [RipulComposerState(actions: [RipulComposerAction(id: "queue", label: "Queue", description: "Send after this turn", sfSymbol: "clock")], runningSendLabel: "Queue"), RipulComposerState(actions: [], runningSendLabel: "Send")]
 
 ## refreshComposerActions / throwing
 result: ()
@@ -452,27 +450,32 @@ result: "The active chat changed."
 ## submitComposerAction / missing
 result: "Composer actions are unavailable."
 page saw: []
+state: composerContexts = RipulComposerContextStore(_selections: Published<Dictionary<String, Array<RipulContextAttachment>>>(storage: .value([])), restoredCache: ["chat-1": []], elementLetters: [], availableOptions: [RipulComposerContext(id: "ripul.currentScreen", title: "Current screen", subtitle: "Choose a description, screenshot or recognized text", systemImage: "rectangle.inset.filled", kind: .screen, resolve: (Function), captureScreen: (Function))], storage: NSUserDefaults(), storagePrefix: "ripul.composer-context.v1.")
 
 ## submitComposerAction / null
 result: "Composer actions are unavailable."
 page saw: [["__ripulSubmitComposerAction",["chat-1","queue",{"imageAttachments":[],"text":"it's \"quoted\" \\ and\nsplit"}]]]
+state: composerContexts = RipulComposerContextStore(_selections: Published<Dictionary<String, Array<RipulContextAttachment>>>(storage: .value([])), restoredCache: ["chat-1": []], elementLetters: [], availableOptions: [RipulComposerContext(id: "ripul.currentScreen", title: "Current screen", subtitle: "Choose a description, screenshot or recognized text", systemImage: "rectangle.inset.filled", kind: .screen, resolve: (Function), captureScreen: (Function))], storage: NSUserDefaults(), storagePrefix: "ripul.composer-context.v1.")
 
 ## submitComposerAction / scalar
 result: "Message delivery was not confirmed."
 page saw: [["__ripulSubmitComposerAction",["chat-1","queue",{"imageAttachments":[],"text":"it's \"quoted\" \\ and\nsplit"}]]]
+state: composerContexts = RipulComposerContextStore(_selections: Published<Dictionary<String, Array<RipulContextAttachment>>>(storage: .value([])), restoredCache: ["chat-1": []], elementLetters: [], availableOptions: [RipulComposerContext(id: "ripul.currentScreen", title: "Current screen", subtitle: "Choose a description, screenshot or recognized text", systemImage: "rectangle.inset.filled", kind: .screen, resolve: (Function), captureScreen: (Function))], storage: NSUserDefaults(), storagePrefix: "ripul.composer-context.v1.")
 
 ## submitComposerAction / refused
 result: "refused"
 page saw: [["__ripulSubmitComposerAction",["chat-1","queue",{"imageAttachments":[],"text":"it's \"quoted\" \\ and\nsplit"}]]]
+state: composerContexts = RipulComposerContextStore(_selections: Published<Dictionary<String, Array<RipulContextAttachment>>>(storage: .value([])), restoredCache: ["chat-1": []], elementLetters: [], availableOptions: [RipulComposerContext(id: "ripul.currentScreen", title: "Current screen", subtitle: "Choose a description, screenshot or recognized text", systemImage: "rectangle.inset.filled", kind: .screen, resolve: (Function), captureScreen: (Function))], storage: NSUserDefaults(), storagePrefix: "ripul.composer-context.v1.")
 
 ## submitComposerAction / answered
 result: nil
 page saw: [["__ripulSubmitComposerAction",["chat-1","queue",{"imageAttachments":[],"text":"it's \"quoted\" \\ and\nsplit"}]]]
-state: composerContexts = RipulComposerContextStore(_selections: Published<Dictionary<String, Array<RipulContextAttachment>>>(storage: .value(["chat-1": []])), elementLetters: [], availableOptions: [RipulComposerContext(id: "ripul.currentScreen", title: "Current screen", subtitle: "Choose a description, screenshot or recognized text", systemImage: "rectangle.inset.filled", kind: .screen, resolve: (Function), captureScreen: (Function))], storage: NSUserDefaults(), storagePrefix: "ripul.composer-context.v1.")
+state: composerContexts = RipulComposerContextStore(_selections: Published<Dictionary<String, Array<RipulContextAttachment>>>(storage: .value(["chat-1": []])), restoredCache: [], elementLetters: [], availableOptions: [RipulComposerContext(id: "ripul.currentScreen", title: "Current screen", subtitle: "Choose a description, screenshot or recognized text", systemImage: "rectangle.inset.filled", kind: .screen, resolve: (Function), captureScreen: (Function))], storage: NSUserDefaults(), storagePrefix: "ripul.composer-context.v1.")
 
 ## submitComposerAction / throwing
 result: "A JavaScript exception occurred"
 page saw: [["__ripulSubmitComposerAction",["chat-1","queue",{"imageAttachments":[],"text":"it's \"quoted\" \\ and\nsplit"}]]]
+state: composerContexts = RipulComposerContextStore(_selections: Published<Dictionary<String, Array<RipulContextAttachment>>>(storage: .value([])), restoredCache: ["chat-1": []], elementLetters: [], availableOptions: [RipulComposerContext(id: "ripul.currentScreen", title: "Current screen", subtitle: "Choose a description, screenshot or recognized text", systemImage: "rectangle.inset.filled", kind: .screen, resolve: (Function), captureScreen: (Function))], storage: NSUserDefaults(), storagePrefix: "ripul.composer-context.v1.")
 
 ## submitComposerAction.otherChat / detached
 result: "The active chat changed."
@@ -579,9 +582,10 @@ page saw: [["__ripulInterruptAgent",["chat-1"]]]
 ## interruptAgent.active / answered
 result: true
 page saw: [["__ripulInterruptAgent",["chat-1"]]]
-state: sessionList = SessionListStore(updatesSuppressed: false, cells: [], _recencyRevision: 0, recencyRevisionUnobserved: 0, unreadChatIds: {}, _pinnedChatKeys: {}, customIconsByChatId: [], latestActivityByChatId: [], lastActiveTimeByChatId: [], lastActiveTimeSubject: PassthroughSubject<Dictionary<String, Date>, Never>(lock: 0x…, active: true, completion: nil, downstreams: .empty, upstreamSubscriptions: [], hasAnyDownstreamDemand: false), sessionActionsByChatId: [], todoStates: [], dismissedTodoVersions: [], listViewedTodoVersions: [], sessionPhases: ["chat-1": .awaitingInput], phasesRevision: 1, phaseTimestampBy…(677 characters)
-state: turnState = RipulAgentTurnState(_phase: Published<AgentTurnPhase>(storage: .value(.awaitingInput)), _isRunning: Published<Bool>(storage: .value(true)), _isPaused: Published<Bool>(storage: .value(true)))
+state: sessionList = SessionListStore(updatesSuppressed: false, cells: [], _recencyRevision: 0, recencyRevisionUnobserved: 0, unreadChatIds: {}, _pinnedChatKeys: {}, pinnedChatKeysUnobserved: {}, customIconsByChatId: [], latestActivityByChatId: [], lastActiveTimes: [], lastActiveTimeSubject: PassthroughSubject<Dictionary<String, Date>, Never>(lock: 0x…, active: true, completion: nil, downstreams: .empty, upstreamSubscriptions: [], hasAnyDownstreamDemand: false), sessionActionsByChatId: [], todoStates: [], dismissedTodoVersions: [], listViewedTodoVersions: [], sessionPhases: ["chat-1": .awaitingInput], phasesRevisi…(795 characters)
+state: turnState = RipulAgentTurnState(_phase: Published<AgentTurnPhase>(storage: .value(.awaitingInput)), _isRunning: Published<Bool>(storage: .value(true)), _isPaused: Published<Bool>(storage: .value(true)), _isAwaitingQuestion: Published<Bool>(storage: .value(false)), flags: RipulAgentTurnFlags(_isRunning: Published<Bool>(storage: .publisher(Publisher(subject: <PublishedSubject<Bool>>))), _isPaused: Published<Bool>(storage: .publisher(Publisher(subject: <PublishedSubject<Bool>>))), _isAwaitingQuestion: Published<Bool>(storage: .publisher(Publisher(subject: <PublishedSubject<Bool>>)))))
 state: chatTurnPhases = ["chat-1": .awaitingInput]
+state: chatAwaitingInputReasons = ["chat-1": "Paused"]
 
 ## interruptAgent.active / throwing
 result: false
@@ -610,7 +614,7 @@ page saw: [["__ripulGetShowThinking",[]]]
 ## syncShowThinking / answered
 result: ()
 page saw: [["__ripulGetShowThinking",[]]]
-state: navigationStore = NavigationStore(_navigatingToSessionId: Published<Optional<String>>(storage: .value(nil)), _showThinkingMode: Published<String>(storage: .value("full")))
+state: navigationStore = NavigationStore(_navigatingToSessionId: Published<Optional<String>>(storage: .value(nil)), navigationCells: [], _showThinkingMode: Published<String>(storage: .value("full")))
 
 ## syncShowThinking / throwing
 result: ()
@@ -639,7 +643,7 @@ page saw: [["__ripulSetShowThinking",["full"]]]
 ## setShowThinking / answered
 result: true
 page saw: [["__ripulSetShowThinking",["full"]]]
-state: navigationStore = NavigationStore(_navigatingToSessionId: Published<Optional<String>>(storage: .value(nil)), _showThinkingMode: Published<String>(storage: .value("full")))
+state: navigationStore = NavigationStore(_navigatingToSessionId: Published<Optional<String>>(storage: .value(nil)), navigationCells: [], _showThinkingMode: Published<String>(storage: .value("full")))
 
 ## setShowThinking / throwing
 result: false
@@ -761,7 +765,7 @@ page saw: [["__ripulGetAgentLifecycleSnapshot",[null]]]
 ## syncAgentStatus / answered
 result: "(isRunning: false, isPaused: false)"
 page saw: [["__ripulGetAgentLifecycleSnapshot",[null]]]
-state: sessionList = SessionListStore(updatesSuppressed: false, cells: [], _recencyRevision: 0, recencyRevisionUnobserved: 0, unreadChatIds: {}, _pinnedChatKeys: {}, customIconsByChatId: [], latestActivityByChatId: [], lastActiveTimeByChatId: [], lastActiveTimeSubject: PassthroughSubject<Dictionary<String, Date>, Never>(lock: 0x…, active: true, completion: nil, downstreams: .empty, upstreamSubscriptions: [], hasAnyDownstreamDemand: false), sessionActionsByChatId: [], todoStates: [], dismissedTodoVersions: [], listViewedTodoVersions: [], sessionPhases: ["chat-1": .running], phasesRevision: 1, phaseTimestampByChatId…(671 characters)
+state: sessionList = SessionListStore(updatesSuppressed: false, cells: [], _recencyRevision: 0, recencyRevisionUnobserved: 0, unreadChatIds: {}, _pinnedChatKeys: {}, pinnedChatKeysUnobserved: {}, customIconsByChatId: [], latestActivityByChatId: [], lastActiveTimes: [], lastActiveTimeSubject: PassthroughSubject<Dictionary<String, Date>, Never>(lock: 0x…, active: true, completion: nil, downstreams: .empty, upstreamSubscriptions: [], hasAnyDownstreamDemand: false), sessionActionsByChatId: [], todoStates: [], dismissedTodoVersions: [], listViewedTodoVersions: [], sessionPhases: ["chat-1": .running], phasesRevision: 1,…(789 characters)
 state: sessionLifecycleSequences = ["chat-1": 3]
 state: chatTurnPhases = ["chat-1": .running]
 
@@ -792,9 +796,9 @@ page saw: [["__ripulGetAgentLifecycleSnapshot",["chat-1"]]]
 ## syncAgentStatus.chat / answered
 result: "(isRunning: true, isPaused: false)"
 page saw: [["__ripulGetAgentLifecycleSnapshot",["chat-1"]]]
-state: sessionList = SessionListStore(updatesSuppressed: false, cells: [], _recencyRevision: 0, recencyRevisionUnobserved: 0, unreadChatIds: {}, _pinnedChatKeys: {}, customIconsByChatId: [], latestActivityByChatId: [], lastActiveTimeByChatId: [], lastActiveTimeSubject: PassthroughSubject<Dictionary<String, Date>, Never>(lock: 0x…, active: true, completion: nil, downstreams: .empty, upstreamSubscriptions: [], hasAnyDownstreamDemand: false), sessionActionsByChatId: [], todoStates: [], dismissedTodoVersions: [], listViewedTodoVersions: [], sessionPhases: ["chat-1": .running], phasesRevision: 1, phaseTimestampByChatId…(671 characters)
+state: sessionList = SessionListStore(updatesSuppressed: false, cells: [], _recencyRevision: 0, recencyRevisionUnobserved: 0, unreadChatIds: {}, _pinnedChatKeys: {}, pinnedChatKeysUnobserved: {}, customIconsByChatId: [], latestActivityByChatId: [], lastActiveTimes: [], lastActiveTimeSubject: PassthroughSubject<Dictionary<String, Date>, Never>(lock: 0x…, active: true, completion: nil, downstreams: .empty, upstreamSubscriptions: [], hasAnyDownstreamDemand: false), sessionActionsByChatId: [], todoStates: [], dismissedTodoVersions: [], listViewedTodoVersions: [], sessionPhases: ["chat-1": .running], phasesRevision: 1,…(789 characters)
 state: sessionLifecycleSequences = ["chat-1": 3]
-state: turnState = RipulAgentTurnState(_phase: Published<AgentTurnPhase>(storage: .value(.running)), _isRunning: Published<Bool>(storage: .value(true)), _isPaused: Published<Bool>(storage: .value(false)))
+state: turnState = RipulAgentTurnState(_phase: Published<AgentTurnPhase>(storage: .value(.running)), _isRunning: Published<Bool>(storage: .value(true)), _isPaused: Published<Bool>(storage: .value(false)), _isAwaitingQuestion: Published<Bool>(storage: .value(false)), flags: RipulAgentTurnFlags(_isRunning: Published<Bool>(storage: .publisher(Publisher(subject: <PublishedSubject<Bool>>))), _isPaused: Published<Bool>(storage: .publisher(Publisher(subject: <PublishedSubject<Bool>>))), _isAwaitingQuestion: Published<Bool>(storage: .publisher(Publisher(subject: <PublishedSubject<Bool>>)))))
 state: chatTurnPhases = ["chat-1": .running]
 state: statusPollingTask = Task<(), Never>(_task: (Opaque Value))
 
@@ -825,8 +829,8 @@ page saw: [["__ripulGetAgentStatus",["chat-1"]]]
 ## syncAgentStatus.legacy / answered
 result: "(isRunning: true, isPaused: false)"
 page saw: [["__ripulGetAgentStatus",["chat-1"]]]
-state: sessionList = SessionListStore(updatesSuppressed: false, cells: [], _recencyRevision: 0, recencyRevisionUnobserved: 0, unreadChatIds: {}, _pinnedChatKeys: {}, customIconsByChatId: [], latestActivityByChatId: [], lastActiveTimeByChatId: [], lastActiveTimeSubject: PassthroughSubject<Dictionary<String, Date>, Never>(lock: 0x…, active: true, completion: nil, downstreams: .empty, upstreamSubscriptions: [], hasAnyDownstreamDemand: false), sessionActionsByChatId: [], todoStates: [], dismissedTodoVersions: [], listViewedTodoVersions: [], sessionPhases: ["chat-1": .running], phasesRevision: 1, phaseTimestampByChatId…(671 characters)
-state: turnState = RipulAgentTurnState(_phase: Published<AgentTurnPhase>(storage: .value(.running)), _isRunning: Published<Bool>(storage: .value(true)), _isPaused: Published<Bool>(storage: .value(false)))
+state: sessionList = SessionListStore(updatesSuppressed: false, cells: [], _recencyRevision: 0, recencyRevisionUnobserved: 0, unreadChatIds: {}, _pinnedChatKeys: {}, pinnedChatKeysUnobserved: {}, customIconsByChatId: [], latestActivityByChatId: [], lastActiveTimes: [], lastActiveTimeSubject: PassthroughSubject<Dictionary<String, Date>, Never>(lock: 0x…, active: true, completion: nil, downstreams: .empty, upstreamSubscriptions: [], hasAnyDownstreamDemand: false), sessionActionsByChatId: [], todoStates: [], dismissedTodoVersions: [], listViewedTodoVersions: [], sessionPhases: ["chat-1": .running], phasesRevision: 1,…(789 characters)
+state: turnState = RipulAgentTurnState(_phase: Published<AgentTurnPhase>(storage: .value(.running)), _isRunning: Published<Bool>(storage: .value(true)), _isPaused: Published<Bool>(storage: .value(false)), _isAwaitingQuestion: Published<Bool>(storage: .value(false)), flags: RipulAgentTurnFlags(_isRunning: Published<Bool>(storage: .publisher(Publisher(subject: <PublishedSubject<Bool>>))), _isPaused: Published<Bool>(storage: .publisher(Publisher(subject: <PublishedSubject<Bool>>))), _isAwaitingQuestion: Published<Bool>(storage: .publisher(Publisher(subject: <PublishedSubject<Bool>>)))))
 state: chatTurnPhases = ["chat-1": .running]
 state: statusPollingTask = Task<(), Never>(_task: (Opaque Value))
 
@@ -1429,10 +1433,17 @@ console: LOG [SESSION-START] stage=ios.bridge_createNewChat_no_webview ts=N
 ## createNewChat / missing
 result: nil
 page saw: []
-nslog: [AgentBridge] createNewChat: unexpected result: Optional({
+nslog: [AgentBridge] createNewChat: unexpected result: Optional(["success": false, "error": "not-ready: the app\'s web layer is still starting up — try again in a moment. (path=/ ready=complete age=Ns globals=0 uaNative=false | was: __ripulCreateChat is not on the page)"])
 console: LOG [SESSION-START] stage=ios.bridge_createNewChat_enter ts=N isConnected=false
 console: LOG [SESSION-START] stage=ios.bridge_js_call_start ts=N
+console: WARN [CONN_DIAG] __ripulCreateChat is not on the page yet: waiting while the page starts
+console: WARN [CONN_DIAG] __ripulCreateChat is still not on the page (Nms): callablesMissing
+console: ERROR [CONN_DIAG] __ripulCreateChat failed: __ripulCreateChat is not on the page — probing web context
+console: WARN [CONN_DIAG] __ripulCreateChat probe=callablesMissing path=/ ready=complete age=Ns globals=0 uaNative=false
+console: WARN [CONN_DIAG] __ripulCreateChat probe raw: {"callables":false,"crashed":false,"globals":0,"globalNames":[],"readyState":"complete","docAgeMs":N,"path":"/","nav":null,"uaNative":false,"bootPhase":null,"bootError":null,"bootHistory":null,"build":null}
 console: LOG [SESSION-START] stage=ios.bridge_js_call_end ts=N result=unexpected
+state: jsErrorMessages = ["[CONN_DIAG] __ripulCreateChat failed: __ripulCreateChat is not on the page — probing web context"]
+state: jsErrorDebounce = DispatchWorkItem(_block: (Function))
 
 ## createNewChat / null
 result: nil
@@ -1484,10 +1495,17 @@ console: LOG [SESSION-START] stage=ios.bridge_createNewChat_no_webview ts=N
 ## createNewChat.explicit / missing
 result: nil
 page saw: []
-nslog: [AgentBridge] createNewChat: unexpected result: Optional({
+nslog: [AgentBridge] createNewChat: unexpected result: Optional(["success": false, "error": "not-ready: the app\'s web layer is still starting up — try again in a moment. (path=/ ready=complete age=Ns globals=0 uaNative=false | was: __ripulCreateChat is not on the page)"])
 console: LOG [SESSION-START] stage=ios.bridge_createNewChat_enter ts=N isConnected=false
 console: LOG [SESSION-START] stage=ios.bridge_js_call_start ts=N
+console: WARN [CONN_DIAG] __ripulCreateChat is not on the page yet: waiting while the page starts
+console: WARN [CONN_DIAG] __ripulCreateChat is still not on the page (Nms): callablesMissing
+console: ERROR [CONN_DIAG] __ripulCreateChat failed: __ripulCreateChat is not on the page — probing web context
+console: WARN [CONN_DIAG] __ripulCreateChat probe=callablesMissing path=/ ready=complete age=Ns globals=0 uaNative=false
+console: WARN [CONN_DIAG] __ripulCreateChat probe raw: {"callables":false,"crashed":false,"globals":0,"globalNames":[],"readyState":"complete","docAgeMs":N,"path":"/","nav":null,"uaNative":false,"bootPhase":null,"bootError":null,"bootHistory":null,"build":null}
 console: LOG [SESSION-START] stage=ios.bridge_js_call_end ts=N result=unexpected
+state: jsErrorMessages = ["[CONN_DIAG] __ripulCreateChat failed: __ripulCreateChat is not on the page — probing web context"]
+state: jsErrorDebounce = DispatchWorkItem(_block: (Function))
 
 ## createNewChat.explicit / null
 result: nil
@@ -2398,6 +2416,38 @@ result: ["error": "A JavaScript exception occurred", "status": "error"]
 page saw: [["__ripulExecuteRemoteAction",["mac-1","a1",{"k":"it's \"quoted\" \\ and\nsplit","n":2}]]]
 console: LOG [AgentBridge] executeRemoteAction error: A JavaScript exception occurred
 
+## executeRemoteActionQuietly / detached
+result: ["error": "webView is nil", "status": "error"]
+
+## executeRemoteActionQuietly / missing
+result: ["error": "not ready", "status": "error"]
+page saw: []
+
+## executeRemoteActionQuietly / null
+result: ["error": "not ready", "status": "error"]
+page saw: [["__ripulExecuteRemoteAction",["mac-1","a1",{"k":"it's \"quoted\" \\ and\nsplit","n":2}]]]
+
+## executeRemoteActionQuietly / scalar
+result: ["error": "Unexpected result type", "status": "error"]
+page saw: [["__ripulExecuteRemoteAction",["mac-1","a1",{"k":"it's \"quoted\" \\ and\nsplit","n":2}]]]
+
+## executeRemoteActionQuietly / refused
+result: ["error": "refused", "status": "error"]
+page saw: [["__ripulExecuteRemoteAction",["mac-1","a1",{"k":"it's \"quoted\" \\ and\nsplit","n":2}]]]
+
+## executeRemoteActionQuietly / answered
+result: ["fields": [1, 2], "status": "ok"]
+page saw: [["__ripulExecuteRemoteAction",["mac-1","a1",{"k":"it's \"quoted\" \\ and\nsplit","n":2}]]]
+
+## executeRemoteActionQuietly / throwing
+result: ["error": "A JavaScript exception occurred", "status": "error"]
+page saw: [["__ripulExecuteRemoteAction",["mac-1","a1",{"k":"it's \"quoted\" \\ and\nsplit","n":2}]]]
+console: LOG [AgentBridge] executeRemoteActionQuietly error: A JavaScript exception occurred
+
+## executeRemoteActionQuietly.missingKey / answered
+result: ["status": "ok"]
+page saw: [["__ripulExecuteRemoteAction",["mac-1","a1",{}]]]
+
 ## execRemoteCommand / detached
 result: ["error": "webView is nil"]
 
@@ -2514,11 +2564,16 @@ console: LOG [AgentBridge] controlRemoteJob error: A JavaScript exception occurr
 result: "(tabId: nil, error: "webView is nil")"
 
 ## connectToMachine / missing
-result: "(tabId: nil, error: "not ready")"
+result: "(tabId: nil, error: "not-ready: the app's web layer is still starting up — try again in a moment. (path=/ ready=complete age=Ns globals=0 uaNative=false | was: __ripulConnectToMachine is not on the page)")"
 page saw: []
-nslog: [AgentBridge] connectToMachine failed: not ready
-console: ERROR [CONN_DIAG] connectToMachine(mac-1) failed: not ready
-state: jsErrorMessages = ["[CONN_DIAG] connectToMachine(mac-1) failed: not ready"]
+nslog: [AgentBridge] connectToMachine failed: not-ready: the app's web layer is still starting up — try again in a moment. (path=/ ready=complete age=Ns globals=0 uaNative=false | was: __ripulConnectToMachine is not on the page)
+console: WARN [CONN_DIAG] __ripulConnectToMachine is not on the page yet: waiting while the page starts
+console: WARN [CONN_DIAG] __ripulConnectToMachine is still not on the page (Nms): callablesMissing
+console: ERROR [CONN_DIAG] __ripulConnectToMachine failed: __ripulConnectToMachine is not on the page — probing web context
+console: WARN [CONN_DIAG] __ripulConnectToMachine probe=callablesMissing path=/ ready=complete age=Ns globals=0 uaNative=false
+console: WARN [CONN_DIAG] __ripulConnectToMachine probe raw: {"callables":false,"crashed":false,"globals":0,"globalNames":[],"readyState":"complete","docAgeMs":N,"path":"/","nav":null,"uaNative":false,"bootPhase":null,"bootError":null,"bootHistory":null,"build":null}
+console: ERROR [CONN_DIAG] connectToMachine(mac-1) failed: not-ready: the app's web layer is still starting up — try again in a moment. (path=/ ready=complete age=Ns globals=0 uaNative=false | was: __ripulConnectToMachine is not on the page)
+state: jsErrorMessages = ["[CONN_DIAG] __ripulConnectToMachine failed: __ripulConnectToMachine is not on the page — probing web context", "[CONN_DIAG] connectToMachine(mac-1) failed: not-ready: the app's web layer is still starting up — try again in a moment. (path=/ ready=complete age=0s globals=0 uaNative=false | was: __ripulConnectToMachine is not on the page)"]
 state: jsErrorDebounce = DispatchWorkItem(_block: (Function))
 
 ## connectToMachine / refused
@@ -2548,13 +2603,18 @@ result: "(tabId: nil, error: "webView is nil")"
 console: LOG [SESSION-START] stage=ios.connect_with_provider_enter ts=N machineId=mac-1 provider=claude-cli model=default
 
 ## connectToMachineWithProvider / missing
-result: "(tabId: nil, error: "not ready")"
+result: "(tabId: nil, error: "not-ready: the app's web layer is still starting up — try again in a moment. (path=/ ready=complete age=Ns globals=0 uaNative=false | was: __ripulConnectToMachineWithProvider is not on the page)")"
 page saw: []
 console: LOG [SESSION-START] stage=ios.connect_with_provider_enter ts=N machineId=mac-1 provider=claude-cli model=default
 console: LOG [SESSION-START] stage=ios.connect_with_provider_js_start ts=N
+console: WARN [CONN_DIAG] __ripulConnectToMachineWithProvider is not on the page yet: waiting while the page starts
+console: WARN [CONN_DIAG] __ripulConnectToMachineWithProvider is still not on the page (Nms): callablesMissing
+console: ERROR [CONN_DIAG] __ripulConnectToMachineWithProvider failed: __ripulConnectToMachineWithProvider is not on the page — probing web context
+console: WARN [CONN_DIAG] __ripulConnectToMachineWithProvider probe=callablesMissing path=/ ready=complete age=Ns globals=0 uaNative=false
+console: WARN [CONN_DIAG] __ripulConnectToMachineWithProvider probe raw: {"callables":false,"crashed":false,"globals":0,"globalNames":[],"readyState":"complete","docAgeMs":N,"path":"/","nav":null,"uaNative":false,"bootPhase":null,"bootError":null,"bootHistory":null,"build":null}
 console: LOG [SESSION-START] stage=ios.connect_with_provider_js_end ts=N
-console: ERROR [CONN_DIAG] connectToMachineWithProvider(claude-cli) failed: not ready
-state: jsErrorMessages = ["[CONN_DIAG] connectToMachineWithProvider(claude-cli) failed: not ready"]
+console: ERROR [CONN_DIAG] connectToMachineWithProvider(claude-cli) failed: not-ready: the app's web layer is still starting up — try again in a moment. (path=/ ready=complete age=Ns globals=0 uaNative=false | was: __ripulConnectToMachineWithProvider is not on the page)
+state: jsErrorMessages = ["[CONN_DIAG] __ripulConnectToMachineWithProvider failed: __ripulConnectToMachineWithProvider is not on the page — probing web context", "[CONN_DIAG] connectToMachineWithProvider(claude-cli) failed: not-ready: the app's web layer is still starting up — try again in a moment. (path=/ ready=complete age=0s globals=0 uaNative=false | was: __ripulConnectToMachineWithProvider is not on the page)"]
 state: jsErrorDebounce = DispatchWorkItem(_block: (Function))
 
 ## connectToMachineWithProvider / refused
@@ -2591,13 +2651,18 @@ result: "(tabId: nil, error: "webView is nil")"
 console: LOG [SESSION-START] stage=ios.connect_with_provider_enter ts=N machineId=mac-1 provider=codex-cli model=gpt-x
 
 ## connectToMachineWithProvider.full / missing
-result: "(tabId: nil, error: "not ready")"
+result: "(tabId: nil, error: "not-ready: the app's web layer is still starting up — try again in a moment. (path=/ ready=complete age=Ns globals=0 uaNative=false | was: __ripulConnectToMachineWithProvider is not on the page)")"
 page saw: []
 console: LOG [SESSION-START] stage=ios.connect_with_provider_enter ts=N machineId=mac-1 provider=codex-cli model=gpt-x
 console: LOG [SESSION-START] stage=ios.connect_with_provider_js_start ts=N
+console: WARN [CONN_DIAG] __ripulConnectToMachineWithProvider is not on the page yet: waiting while the page starts
+console: WARN [CONN_DIAG] __ripulConnectToMachineWithProvider is still not on the page (Nms): callablesMissing
+console: ERROR [CONN_DIAG] __ripulConnectToMachineWithProvider failed: __ripulConnectToMachineWithProvider is not on the page — probing web context
+console: WARN [CONN_DIAG] __ripulConnectToMachineWithProvider probe=callablesMissing path=/ ready=complete age=Ns globals=0 uaNative=false
+console: WARN [CONN_DIAG] __ripulConnectToMachineWithProvider probe raw: {"callables":false,"crashed":false,"globals":0,"globalNames":[],"readyState":"complete","docAgeMs":N,"path":"/","nav":null,"uaNative":false,"bootPhase":null,"bootError":null,"bootHistory":null,"build":null}
 console: LOG [SESSION-START] stage=ios.connect_with_provider_js_end ts=N
-console: ERROR [CONN_DIAG] connectToMachineWithProvider(codex-cli) failed: not ready
-state: jsErrorMessages = ["[CONN_DIAG] connectToMachineWithProvider(codex-cli) failed: not ready"]
+console: ERROR [CONN_DIAG] connectToMachineWithProvider(codex-cli) failed: not-ready: the app's web layer is still starting up — try again in a moment. (path=/ ready=complete age=Ns globals=0 uaNative=false | was: __ripulConnectToMachineWithProvider is not on the page)
+state: jsErrorMessages = ["[CONN_DIAG] __ripulConnectToMachineWithProvider failed: __ripulConnectToMachineWithProvider is not on the page — probing web context", "[CONN_DIAG] connectToMachineWithProvider(codex-cli) failed: not-ready: the app's web layer is still starting up — try again in a moment. (path=/ ready=complete age=0s globals=0 uaNative=false | was: __ripulConnectToMachineWithProvider is not on the page)"]
 state: jsErrorDebounce = DispatchWorkItem(_block: (Function))
 
 ## connectToMachineWithProvider.full / refused
@@ -2737,11 +2802,16 @@ nslog: [AgentBridge] fetchCliAccount error: A JavaScript exception occurred
 result: "(tabId: nil, provider: nil, providerLabel: nil, error: "webView is nil")"
 
 ## openRemoteSession / missing
-result: "(tabId: nil, provider: nil, providerLabel: nil, error: "not ready")"
+result: "(tabId: nil, provider: nil, providerLabel: nil, error: "not-ready: the app's web layer is still starting up — try again in a moment. (path=/ ready=complete age=Ns globals=0 uaNative=false | was: __ripulOpenRemoteSession is not on the page)")"
 page saw: []
-nslog: [AgentBridge] openRemoteSession failed: not ready
-console: ERROR [CONN_DIAG] openRemoteSession(s1) failed: not ready
-state: jsErrorMessages = ["[CONN_DIAG] openRemoteSession(s1) failed: not ready"]
+nslog: [AgentBridge] openRemoteSession failed: not-ready: the app's web layer is still starting up — try again in a moment. (path=/ ready=complete age=Ns globals=0 uaNative=false | was: __ripulOpenRemoteSession is not on the page)
+console: WARN [CONN_DIAG] __ripulOpenRemoteSession is not on the page yet: waiting while the page starts
+console: WARN [CONN_DIAG] __ripulOpenRemoteSession is still not on the page (Nms): callablesMissing
+console: ERROR [CONN_DIAG] __ripulOpenRemoteSession failed: __ripulOpenRemoteSession is not on the page — probing web context
+console: WARN [CONN_DIAG] __ripulOpenRemoteSession probe=callablesMissing path=/ ready=complete age=Ns globals=0 uaNative=false
+console: WARN [CONN_DIAG] __ripulOpenRemoteSession probe raw: {"callables":false,"crashed":false,"globals":0,"globalNames":[],"readyState":"complete","docAgeMs":N,"path":"/","nav":null,"uaNative":false,"bootPhase":null,"bootError":null,"bootHistory":null,"build":null}
+console: ERROR [CONN_DIAG] openRemoteSession(s1) failed: not-ready: the app's web layer is still starting up — try again in a moment. (path=/ ready=complete age=Ns globals=0 uaNative=false | was: __ripulOpenRemoteSession is not on the page)
+state: jsErrorMessages = ["[CONN_DIAG] __ripulOpenRemoteSession failed: __ripulOpenRemoteSession is not on the page — probing web context", "[CONN_DIAG] openRemoteSession(s1) failed: not-ready: the app's web layer is still starting up — try again in a moment. (path=/ ready=complete age=0s globals=0 uaNative=false | was: __ripulOpenRemoteSession is not on the page)"]
 state: jsErrorDebounce = DispatchWorkItem(_block: (Function))
 
 ## openRemoteSession / refused
@@ -2770,11 +2840,16 @@ state: fetchSessionsCallCount = 1
 result: "(tabId: nil, provider: nil, providerLabel: nil, error: "webView is nil")"
 
 ## openRemoteSession.full / missing
-result: "(tabId: nil, provider: nil, providerLabel: nil, error: "not ready")"
+result: "(tabId: nil, provider: nil, providerLabel: nil, error: "not-ready: the app's web layer is still starting up — try again in a moment. (path=/ ready=complete age=Ns globals=0 uaNative=false | was: __ripulOpenRemoteSession is not on the page)")"
 page saw: []
-nslog: [AgentBridge] openRemoteSession failed: not ready
-console: ERROR [CONN_DIAG] openRemoteSession(s1) failed: not ready
-state: jsErrorMessages = ["[CONN_DIAG] openRemoteSession(s1) failed: not ready"]
+nslog: [AgentBridge] openRemoteSession failed: not-ready: the app's web layer is still starting up — try again in a moment. (path=/ ready=complete age=Ns globals=0 uaNative=false | was: __ripulOpenRemoteSession is not on the page)
+console: WARN [CONN_DIAG] __ripulOpenRemoteSession is not on the page yet: waiting while the page starts
+console: WARN [CONN_DIAG] __ripulOpenRemoteSession is still not on the page (Nms): callablesMissing
+console: ERROR [CONN_DIAG] __ripulOpenRemoteSession failed: __ripulOpenRemoteSession is not on the page — probing web context
+console: WARN [CONN_DIAG] __ripulOpenRemoteSession probe=callablesMissing path=/ ready=complete age=Ns globals=0 uaNative=false
+console: WARN [CONN_DIAG] __ripulOpenRemoteSession probe raw: {"callables":false,"crashed":false,"globals":0,"globalNames":[],"readyState":"complete","docAgeMs":N,"path":"/","nav":null,"uaNative":false,"bootPhase":null,"bootError":null,"bootHistory":null,"build":null}
+console: ERROR [CONN_DIAG] openRemoteSession(s1) failed: not-ready: the app's web layer is still starting up — try again in a moment. (path=/ ready=complete age=Ns globals=0 uaNative=false | was: __ripulOpenRemoteSession is not on the page)
+state: jsErrorMessages = ["[CONN_DIAG] __ripulOpenRemoteSession failed: __ripulOpenRemoteSession is not on the page — probing web context", "[CONN_DIAG] openRemoteSession(s1) failed: not-ready: the app's web layer is still starting up — try again in a moment. (path=/ ready=complete age=0s globals=0 uaNative=false | was: __ripulOpenRemoteSession is not on the page)"]
 state: jsErrorDebounce = DispatchWorkItem(_block: (Function))
 
 ## openRemoteSession.full / refused
@@ -3531,58 +3606,58 @@ page saw: [["__ripulQueryAutocomplete",["files","it's \"quoted\" \\ and\nsplit"]
 nslog: [AgentBridge] queryAutocomplete error: A JavaScript exception occurred
 
 ## fetchHostAuthStatus / detached
-result: HostAuthStatusInfo(loggedIn: false, authMethod: nil, apiProvider: nil, email: nil, orgName: nil, subscriptionType: nil, pendingSessionId: nil, error: "webView is nil", toolsNotice: nil)
+result: HostAuthStatusInfo(loggedIn: false, authMethod: nil, apiProvider: nil, email: nil, orgName: nil, subscriptionType: nil, pendingSessionId: nil, pendingAuthUrl: nil, pendingReturnUrl: nil, error: "webView is nil", toolsNotice: nil)
 
 ## fetchHostAuthStatus / missing
-result: HostAuthStatusInfo(loggedIn: false, authMethod: nil, apiProvider: nil, email: nil, orgName: nil, subscriptionType: nil, pendingSessionId: nil, error: "not ready", toolsNotice: nil)
+result: HostAuthStatusInfo(loggedIn: false, authMethod: nil, apiProvider: nil, email: nil, orgName: nil, subscriptionType: nil, pendingSessionId: nil, pendingAuthUrl: nil, pendingReturnUrl: nil, error: "not ready", toolsNotice: nil)
 page saw: []
 
 ## fetchHostAuthStatus / null
-result: HostAuthStatusInfo(loggedIn: false, authMethod: nil, apiProvider: nil, email: nil, orgName: nil, subscriptionType: nil, pendingSessionId: nil, error: "Unexpected result", toolsNotice: nil)
+result: HostAuthStatusInfo(loggedIn: false, authMethod: nil, apiProvider: nil, email: nil, orgName: nil, subscriptionType: nil, pendingSessionId: nil, pendingAuthUrl: nil, pendingReturnUrl: nil, error: "Unexpected result", toolsNotice: nil)
 page saw: [["__ripulRemoteHostAuthStatus",["mac-1",null]]]
 
 ## fetchHostAuthStatus / scalar
-result: HostAuthStatusInfo(loggedIn: false, authMethod: nil, apiProvider: nil, email: nil, orgName: nil, subscriptionType: nil, pendingSessionId: nil, error: "Unexpected result", toolsNotice: nil)
+result: HostAuthStatusInfo(loggedIn: false, authMethod: nil, apiProvider: nil, email: nil, orgName: nil, subscriptionType: nil, pendingSessionId: nil, pendingAuthUrl: nil, pendingReturnUrl: nil, error: "Unexpected result", toolsNotice: nil)
 page saw: [["__ripulRemoteHostAuthStatus",["mac-1",null]]]
 
 ## fetchHostAuthStatus / refused
-result: HostAuthStatusInfo(loggedIn: false, authMethod: nil, apiProvider: nil, email: nil, orgName: nil, subscriptionType: nil, pendingSessionId: nil, error: "refused", toolsNotice: nil)
+result: HostAuthStatusInfo(loggedIn: false, authMethod: nil, apiProvider: nil, email: nil, orgName: nil, subscriptionType: nil, pendingSessionId: nil, pendingAuthUrl: nil, pendingReturnUrl: nil, error: "refused", toolsNotice: nil)
 page saw: [["__ripulRemoteHostAuthStatus",["mac-1",null]]]
 
 ## fetchHostAuthStatus / answered
-result: HostAuthStatusInfo(loggedIn: true, authMethod: nil, apiProvider: nil, email: "a@b.c", orgName: nil, subscriptionType: nil, pendingSessionId: nil, error: nil, toolsNotice: nil)
+result: HostAuthStatusInfo(loggedIn: true, authMethod: nil, apiProvider: nil, email: "a@b.c", orgName: nil, subscriptionType: nil, pendingSessionId: nil, pendingAuthUrl: nil, pendingReturnUrl: nil, error: nil, toolsNotice: nil)
 page saw: [["__ripulRemoteHostAuthStatus",["mac-1",null]]]
 
 ## fetchHostAuthStatus / throwing
-result: HostAuthStatusInfo(loggedIn: false, authMethod: nil, apiProvider: nil, email: nil, orgName: nil, subscriptionType: nil, pendingSessionId: nil, error: "A JavaScript exception occurred", toolsNotice: nil)
+result: HostAuthStatusInfo(loggedIn: false, authMethod: nil, apiProvider: nil, email: nil, orgName: nil, subscriptionType: nil, pendingSessionId: nil, pendingAuthUrl: nil, pendingReturnUrl: nil, error: "A JavaScript exception occurred", toolsNotice: nil)
 page saw: [["__ripulRemoteHostAuthStatus",["mac-1",null]]]
 console: LOG [AgentBridge] fetchHostAuthStatus(mac-1) error: A JavaScript exception occurred
 
 ## fetchHostAuthStatus.profile / detached
-result: HostAuthStatusInfo(loggedIn: false, authMethod: nil, apiProvider: nil, email: nil, orgName: nil, subscriptionType: nil, pendingSessionId: nil, error: "webView is nil", toolsNotice: nil)
+result: HostAuthStatusInfo(loggedIn: false, authMethod: nil, apiProvider: nil, email: nil, orgName: nil, subscriptionType: nil, pendingSessionId: nil, pendingAuthUrl: nil, pendingReturnUrl: nil, error: "webView is nil", toolsNotice: nil)
 
 ## fetchHostAuthStatus.profile / missing
-result: HostAuthStatusInfo(loggedIn: false, authMethod: nil, apiProvider: nil, email: nil, orgName: nil, subscriptionType: nil, pendingSessionId: nil, error: "not ready", toolsNotice: nil)
+result: HostAuthStatusInfo(loggedIn: false, authMethod: nil, apiProvider: nil, email: nil, orgName: nil, subscriptionType: nil, pendingSessionId: nil, pendingAuthUrl: nil, pendingReturnUrl: nil, error: "not ready", toolsNotice: nil)
 page saw: []
 
 ## fetchHostAuthStatus.profile / null
-result: HostAuthStatusInfo(loggedIn: false, authMethod: nil, apiProvider: nil, email: nil, orgName: nil, subscriptionType: nil, pendingSessionId: nil, error: "Unexpected result", toolsNotice: nil)
+result: HostAuthStatusInfo(loggedIn: false, authMethod: nil, apiProvider: nil, email: nil, orgName: nil, subscriptionType: nil, pendingSessionId: nil, pendingAuthUrl: nil, pendingReturnUrl: nil, error: "Unexpected result", toolsNotice: nil)
 page saw: [["__ripulRemoteHostAuthStatus",["mac-1","work"]]]
 
 ## fetchHostAuthStatus.profile / scalar
-result: HostAuthStatusInfo(loggedIn: false, authMethod: nil, apiProvider: nil, email: nil, orgName: nil, subscriptionType: nil, pendingSessionId: nil, error: "Unexpected result", toolsNotice: nil)
+result: HostAuthStatusInfo(loggedIn: false, authMethod: nil, apiProvider: nil, email: nil, orgName: nil, subscriptionType: nil, pendingSessionId: nil, pendingAuthUrl: nil, pendingReturnUrl: nil, error: "Unexpected result", toolsNotice: nil)
 page saw: [["__ripulRemoteHostAuthStatus",["mac-1","work"]]]
 
 ## fetchHostAuthStatus.profile / refused
-result: HostAuthStatusInfo(loggedIn: false, authMethod: nil, apiProvider: nil, email: nil, orgName: nil, subscriptionType: nil, pendingSessionId: nil, error: "refused", toolsNotice: nil)
+result: HostAuthStatusInfo(loggedIn: false, authMethod: nil, apiProvider: nil, email: nil, orgName: nil, subscriptionType: nil, pendingSessionId: nil, pendingAuthUrl: nil, pendingReturnUrl: nil, error: "refused", toolsNotice: nil)
 page saw: [["__ripulRemoteHostAuthStatus",["mac-1","work"]]]
 
 ## fetchHostAuthStatus.profile / answered
-result: HostAuthStatusInfo(loggedIn: true, authMethod: nil, apiProvider: nil, email: "a@b.c", orgName: nil, subscriptionType: nil, pendingSessionId: nil, error: nil, toolsNotice: nil)
+result: HostAuthStatusInfo(loggedIn: true, authMethod: nil, apiProvider: nil, email: "a@b.c", orgName: nil, subscriptionType: nil, pendingSessionId: nil, pendingAuthUrl: nil, pendingReturnUrl: nil, error: nil, toolsNotice: nil)
 page saw: [["__ripulRemoteHostAuthStatus",["mac-1","work"]]]
 
 ## fetchHostAuthStatus.profile / throwing
-result: HostAuthStatusInfo(loggedIn: false, authMethod: nil, apiProvider: nil, email: nil, orgName: nil, subscriptionType: nil, pendingSessionId: nil, error: "A JavaScript exception occurred", toolsNotice: nil)
+result: HostAuthStatusInfo(loggedIn: false, authMethod: nil, apiProvider: nil, email: nil, orgName: nil, subscriptionType: nil, pendingSessionId: nil, pendingAuthUrl: nil, pendingReturnUrl: nil, error: "A JavaScript exception occurred", toolsNotice: nil)
 page saw: [["__ripulRemoteHostAuthStatus",["mac-1","work"]]]
 console: LOG [AgentBridge] fetchHostAuthStatus(mac-1) error: A JavaScript exception occurred
 
@@ -3727,30 +3802,30 @@ page saw: [["__ripulRemoteHostAuthCancel",["mac-1"]]]
 console: LOG [AgentBridge] cancelHostAuth(mac-1) error: A JavaScript exception occurred
 
 ## fetchClaudeAccounts / detached
-result: ClaudeAccountsListInfo(accounts: [], active: "default", error: "webView is nil", followsDefault: true)
+result: ClaudeAccountsListInfo(accounts: [], active: "default", error: "webView is nil", followsDefault: true, cliAvailable: true)
 
 ## fetchClaudeAccounts / missing
-result: ClaudeAccountsListInfo(accounts: [], active: "default", error: "not ready", followsDefault: true)
+result: ClaudeAccountsListInfo(accounts: [], active: "default", error: "not ready", followsDefault: true, cliAvailable: true)
 page saw: []
 
 ## fetchClaudeAccounts / null
-result: ClaudeAccountsListInfo(accounts: [], active: "default", error: "Unexpected result", followsDefault: true)
+result: ClaudeAccountsListInfo(accounts: [], active: "default", error: "Unexpected result", followsDefault: true, cliAvailable: true)
 page saw: [["__ripulRemoteClaudeAccountsList",["mac-1",null]]]
 
 ## fetchClaudeAccounts / scalar
-result: ClaudeAccountsListInfo(accounts: [], active: "default", error: "Unexpected result", followsDefault: true)
+result: ClaudeAccountsListInfo(accounts: [], active: "default", error: "Unexpected result", followsDefault: true, cliAvailable: true)
 page saw: [["__ripulRemoteClaudeAccountsList",["mac-1",null]]]
 
 ## fetchClaudeAccounts / refused
-result: ClaudeAccountsListInfo(accounts: [], active: "default", error: "refused", followsDefault: true)
+result: ClaudeAccountsListInfo(accounts: [], active: "default", error: "refused", followsDefault: true, cliAvailable: true)
 page saw: [["__ripulRemoteClaudeAccountsList",["mac-1",null]]]
 
 ## fetchClaudeAccounts / answered
-result: ClaudeAccountsListInfo(accounts: [ClaudeAccountProfile(slug: "default", name: "Default", email: nil, loggedIn: false, isDefault: false, plan: nil, usage: nil, signInEndsAt: nil, signInEnded: false), ClaudeAccountProfile(slug: "work", name: "Work", email: "w@b.c", loggedIn: false, isDefault: false, plan: nil, usage: nil, signInEndsAt: nil, signInEnded: false)], active: "work", error: nil, followsDefault: true)
+result: ClaudeAccountsListInfo(accounts: [ClaudeAccountProfile(slug: "default", name: "Default", email: nil, loggedIn: false, isDefault: false, plan: nil, usage: nil, signInEndsAt: nil, signInEnded: false), ClaudeAccountProfile(slug: "work", name: "Work", email: "w@b.c", loggedIn: false, isDefault: false, plan: nil, usage: nil, signInEndsAt: nil, signInEnded: false)], active: "work", error: nil, followsDefault: true, cliAvailable: true)
 page saw: [["__ripulRemoteClaudeAccountsList",["mac-1",null]]]
 
 ## fetchClaudeAccounts / throwing
-result: ClaudeAccountsListInfo(accounts: [], active: "default", error: "A JavaScript exception occurred", followsDefault: true)
+result: ClaudeAccountsListInfo(accounts: [], active: "default", error: "A JavaScript exception occurred", followsDefault: true, cliAvailable: true)
 page saw: [["__ripulRemoteClaudeAccountsList",["mac-1",null]]]
 console: LOG [AgentBridge] fetchClaudeAccounts(mac-1) error: A JavaScript exception occurred
 
@@ -4190,7 +4265,7 @@ result: nil
 page saw: [["__ripulGetSessionMetadata",["s1"]]]
 
 ## getSessionMetadata / answered
-result: SessionMetadata(id: "s1", description: "d", notes: [NoteEntry(id: "n1", text: "note", createdAt: nil, timestamp: nil)], filesEdited: [], deployments: [], contributors: [], participants: [], model: "m", modelHistory: ["m"], createdAt: "c", updatedAt: "u", story: nil, shortcuts: [ChatShortcut(id: "sc_l", title: "Site", url: url(https://example.com), kind: "url", key: true, persons: false, anchor: nil, sender: nil, pinnedBy: nil, pinnedById: nil), ChatShortcut(id: "sc_m", title: "Keys expire", url: url(ripul-message:m1?ts=1500), kind: "message", key: false, persons: true, anchor: MessageAnchor(correlationId: "m1", ts: 1500), sender: "Claude", pinnedBy: "Bob", pinnedById: "human-bob")], isChatMember: true, viewerId: "human-bob")
+result: SessionMetadata(id: "s1", description: "d", notes: [NoteEntry(id: "n1", text: "note", createdAt: nil, timestamp: nil)], filesEdited: [], deployments: [], contributors: [], participants: [], model: "m", modelHistory: ["m"], createdAt: "c", updatedAt: "u", story: nil, shortcuts: [ChatShortcut(id: "sc_m", title: "Keys expire", url: url(ripul-message:m1?ts=N), kind: "message", key: false, persons: true, anchor: MessageAnchor(correlationId: "m1", ts: 1500), excerpt: nil, sender: "Claude", pinnedBy: "Bob", pinnedById: "human-bob", createdAt: nil), ChatShortcut(id: "sc_l", title: "Site", url: url(https://example.com), kind: "url", key: true, persons: false, anchor: nil, excerpt: nil, sender: nil, pinnedBy: nil, pinnedById: nil, createdAt: nil)], isChatMember: true, viewerId: "human-bob")
 page saw: [["__ripulGetSessionMetadata",["s1"]]]
 
 ## getSessionMetadata / throwing

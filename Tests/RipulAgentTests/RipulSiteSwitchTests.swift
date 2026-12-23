@@ -6,9 +6,9 @@ import XCTest
 /// was made over, and Reset back. (Tests build as Debug, so the switch is in.)
 final class RipulSiteSwitchTests: XCTestCase {
     private let compiled = RipulSiteSwitch.CompiledSite(
-        publishableKey: "pk_live_compiled", cmsId: "cms_compiled", origin: "https://wac-ios.app", name: "WAC Business")
+        publishableKey: "pk_test_compiled", cmsId: "cms_compiled", origin: "https://wac-ios.app", name: "WAC Business")
     private let demo = RipulMemberSite(
-        siteKeyId: "sk_demo", publishableKey: "pk_live_demo", name: "wac Demo", slug: "wac-demo-wrap",
+        siteKeyId: "sk_demo", publishableKey: "pk_test_demo", name: "wac Demo", slug: "wac-demo-wrap",
         cmsDefinitionId: "cms_demo", role: "manager")
 
     override func setUp() {
@@ -24,34 +24,34 @@ final class RipulSiteSwitchTests: XCTestCase {
 
     func testCompiledSiteUntilOneIsPicked() {
         XCTAssertTrue(RipulSiteSwitch.isAvailable)
-        XCTAssertEqual(RipulSiteSwitch.siteKey(compiled: "pk_live_compiled"), "pk_live_compiled")
-        XCTAssertEqual(RipulSiteSwitch.cmsId(compiled: "cms_compiled", compiledKey: "pk_live_compiled"), "cms_compiled")
-        XCTAssertNil(RipulSiteSwitch.switchedSiteName(compiledKey: "pk_live_compiled"))
+        XCTAssertEqual(RipulSiteSwitch.siteKey(compiled: "pk_test_compiled"), "pk_test_compiled")
+        XCTAssertEqual(RipulSiteSwitch.cmsId(compiled: "cms_compiled", compiledKey: "pk_test_compiled"), "cms_compiled")
+        XCTAssertNil(RipulSiteSwitch.switchedSiteName(compiledKey: "pk_test_compiled"))
     }
 
     func testPickedSiteMovesKeyAndDefinition() {
         RipulSiteSwitchStore.set(demo)
-        XCTAssertEqual(RipulSiteSwitch.siteKey(compiled: "pk_live_compiled"), "pk_live_demo")
-        XCTAssertEqual(RipulSiteSwitch.cmsId(compiled: "cms_compiled", compiledKey: "pk_live_compiled"), "cms_demo")
-        XCTAssertEqual(RipulSiteSwitch.switchedSiteName(compiledKey: "pk_live_compiled"), "wac Demo")
+        XCTAssertEqual(RipulSiteSwitch.siteKey(compiled: "pk_test_compiled"), "pk_test_demo")
+        XCTAssertEqual(RipulSiteSwitch.cmsId(compiled: "cms_compiled", compiledKey: "pk_test_compiled"), "cms_demo")
+        XCTAssertEqual(RipulSiteSwitch.switchedSiteName(compiledKey: "pk_test_compiled"), "wac Demo")
     }
 
     func testChoiceIsIgnoredByABuildWithAnotherCompiledKey() {
         RipulSiteSwitchStore.set(demo)
-        XCTAssertEqual(RipulSiteSwitch.siteKey(compiled: "pk_live_other"), "pk_live_other")
+        XCTAssertEqual(RipulSiteSwitch.siteKey(compiled: "pk_test_other"), "pk_test_other")
     }
 
     func testResetGoesBackToTheCompiledSite() {
         RipulSiteSwitchStore.set(demo)
         RipulSiteSwitch.reset()
-        XCTAssertEqual(RipulSiteSwitch.siteKey(compiled: "pk_live_compiled"), "pk_live_compiled")
+        XCTAssertEqual(RipulSiteSwitch.siteKey(compiled: "pk_test_compiled"), "pk_test_compiled")
     }
 
     func testPickingTheCompiledSiteClearsTheChoice() {
         RipulSiteSwitchStore.set(demo)
-        RipulSiteSwitchStore.set(RipulMemberSite(siteKeyId: "sk_wac", publishableKey: "pk_live_compiled",
+        RipulSiteSwitchStore.set(RipulMemberSite(siteKeyId: "sk_wac", publishableKey: "pk_test_compiled",
                                                  name: "WAC Business", role: "admin"))
-        XCTAssertNil(RipulSiteSwitch.switchedSiteName(compiledKey: "pk_live_compiled"))
+        XCTAssertNil(RipulSiteSwitch.switchedSiteName(compiledKey: "pk_test_compiled"))
     }
 
     func testAChangeIsAnnounced() {

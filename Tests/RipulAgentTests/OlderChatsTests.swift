@@ -88,6 +88,9 @@ final class OlderChatsTests: XCTestCase {
         let match = RipulSessionListModel.searchMatcher("  TERRA ")!
         XCTAssertTrue(match(chat("Terraform ux", at: 1)))
         XCTAssertFalse(match(chat("Payslips", at: 1)))
+        let multi = RipulSessionListModel.searchMatcher("ux terra")!
+        XCTAssertTrue(multi(chat("Terraform ux", at: 1)))
+        XCTAssertFalse(multi(chat("Terraform only", at: 1)))
         XCTAssertNil(RipulSessionListModel.searchMatcher("   "))
     }
 

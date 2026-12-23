@@ -15,11 +15,20 @@ public struct NativeTrainyardJobNotice: Equatable {
         case failed
         case stopped
         case unknown
+        case waiting
+        case overdue
+        case silent
+        case heavy
+        case artifactReady = "artifact_ready"
     }
 
     public let jobId: String
     public let label: String
+    public let why: String?
     public let outcome: Outcome
+    public let summary: String?
+    public let advice: String?
+    public let artifactName: String?
     public let exitCode: Int?
     public let error: String?
     public let stoppedBy: String?
@@ -41,7 +50,11 @@ public struct NativeTrainyardJobNotice: Equatable {
     public init(
         jobId: String,
         label: String,
+        why: String? = nil,
         outcome: Outcome,
+        summary: String? = nil,
+        advice: String? = nil,
+        artifactName: String? = nil,
         exitCode: Int? = nil,
         error: String? = nil,
         stoppedBy: String? = nil,
@@ -59,7 +72,11 @@ public struct NativeTrainyardJobNotice: Equatable {
     ) {
         self.jobId = jobId
         self.label = label
+        self.why = why
         self.outcome = outcome
+        self.summary = summary
+        self.advice = advice
+        self.artifactName = artifactName
         self.exitCode = exitCode
         self.error = error
         self.stoppedBy = stoppedBy
@@ -86,7 +103,11 @@ public struct NativeTrainyardJobNotice: Equatable {
         }
         self.jobId = jobId
         self.label = label
+        self.why = Self.nonEmpty(dict["why"])
         self.outcome = outcome
+        self.summary = Self.nonEmpty(dict["summary"])
+        self.advice = Self.nonEmpty(dict["advice"])
+        self.artifactName = Self.nonEmpty(dict["artifactName"])
         self.exitCode = Self.intValue(dict["exitCode"])
         self.error = Self.nonEmpty(dict["error"])
         self.stoppedBy = Self.nonEmpty(dict["stoppedBy"])
@@ -139,6 +160,11 @@ public struct NativeTrainyardJobNotice: Equatable {
         case .succeeded: return "checkmark.circle.fill"
         case .failed: return "xmark.octagon.fill"
         case .stopped: return "stop.circle.fill"
+        case .waiting: return "hourglass"
+        case .overdue: return "clock.badge.exclamationmark"
+        case .silent: return "speaker.slash.fill"
+        case .heavy: return "exclamationmark.triangle.fill"
+        case .artifactReady: return "shippingbox.fill"
         case .unknown: return "questionmark.circle.fill"
         }
     }
@@ -148,7 +174,8 @@ public struct NativeTrainyardJobNotice: Equatable {
         case .succeeded: return .ripul(.success)
         case .failed: return .ripul(.danger)
         case .stopped: return .ripul(.textSecondary)
-        case .unknown: return .ripul(.warning)
+        case .artifactReady: return .ripul(.info)
+        case .waiting, .overdue, .silent, .heavy, .unknown: return .ripul(.warning)
         }
     }
 
@@ -159,6 +186,13 @@ public struct NativeTrainyardJobNotice: Equatable {
         case .failed:
             if let exitCode { return "Failed · exit \(exitCode)" }
             return "Failed"
+        case .waiting: return "Waiting"
+        case .overdue: return "Overdue"
+        case .silent: return "Silent"
+        case .heavy: return "High local load"
+        case .artifactReady:
+            if let artifactName { return "Ready · \(artifactName)" }
+            return "Artifact ready"
         case .unknown: return "Ended"
         }
     }
@@ -186,6 +220,7 @@ public struct NativeTrainyardJobNotice: Equatable {
     }
 
     public var calloutText: String? {
+        if let advice { return advice }
         if let whereNote { return whereNote }
         if outcome == .stopped, let stoppedBy { return "Stopped by \(stoppedBy)" }
         if outcome == .unknown, let error { return error }
@@ -240,7 +275,7 @@ public struct NativeTrainyardJobNotice: Equatable {
 
 /// Cached wrapping flow layout for compact job metadata items (`sizeThatFits` is not repeated in `placeSubviews`).
 @available(iOS 16.0, macOS 14.0, *)
-private struct NativeJobMetaFlowLayout: Layout {
+struct NativeJobMetaFlowLayout: Layout {
     var horizontalSpacing: CGFloat = 8
     var verticalSpacing: CGFloat = 5
 
@@ -305,6 +340,10 @@ private struct NativeJobMetaFlowLayout: Layout {
 struct NativeTrainyardJobNoticeCard: View {
     let job: NativeTrainyardJobNotice
     let isHighlighted: Bool
+    var cornerRadius: CGFloat = 10
+    /// Extra top padding inside `summarySection` when a top-edge cut-in sender tab
+    /// (`NativeEdgeCutIn`) straddles the card's top border.
+    var hasTopSenderTab: Bool = false
     let onToggleToolbar: (CGPoint) -> Void
 
     @NativeRowState("trainyardJob.logExpanded") private var storedLogExpanded: Bool? = nil
@@ -320,37 +359,29 @@ struct NativeTrainyardJobNoticeCard: View {
     }
 
     private var cardShape: RoundedRectangle {
-        RoundedRectangle(cornerRadius: 12, style: .continuous)
+        RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
     }
 
     var body: some View {
-        HStack(spacing: 0) {
-            RoundedRectangle(cornerRadius: 1.5, style: .continuous)
-                .fill(job.toneColor.opacity(0.85))
-                .frame(width: 3)
-                .padding(.vertical, 6)
-                .padding(.leading, 4)
+        VStack(alignment: .leading, spacing: 0) {
+            summarySection
+                .contentShape(Rectangle())
+                .nativeRowTap { onToggleToolbar($0) }
 
-            VStack(alignment: .leading, spacing: 0) {
-                summarySection
-                    .contentShape(Rectangle())
-                    .nativeRowTap { onToggleToolbar($0) }
+            if let logTail = job.logTail {
+                divider
+                logSection(logTail)
+            }
 
-                if let logTail = job.logTail {
-                    divider
-                    logSection(logTail)
-                }
-
-                if job.hasDetails || job.machineId != nil {
-                    divider
-                    footerBar
-                    if detailsExpanded && job.hasDetails {
-                        detailsSection
-                    }
+            if job.hasDetails || job.machineId != nil {
+                divider
+                footerBar
+                if detailsExpanded && job.hasDetails {
+                    detailsSection
                 }
             }
-            .frame(maxWidth: .infinity, alignment: .leading)
         }
+        .frame(maxWidth: .infinity, alignment: .leading)
         .background(Color.ripul(.surface), in: cardShape)
         .overlay(cardShape.strokeBorder(borderStroke, lineWidth: isHighlighted ? 2 : 1))
         .accessibilityElement(children: .contain)
@@ -371,13 +402,24 @@ struct NativeTrainyardJobNoticeCard: View {
                     .foregroundStyle(job.toneColor)
                     .padding(.top, 1)
 
-                Text(job.label)
-                    .font(.ripul(.subheadline, weight: .semibold))
-                    .foregroundStyle(.ripul(.text))
-                    .multilineTextAlignment(.leading)
-                    .fixedSize(horizontal: false, vertical: true)
-                    .frame(maxWidth: .infinity, alignment: .leading)
-                    .accessibilityIdentifier("NativeTrainyardJob.label")
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(job.label)
+                        .font(.ripul(.subheadline, weight: .semibold))
+                        .foregroundStyle(.ripul(.text))
+                        .multilineTextAlignment(.leading)
+                        .fixedSize(horizontal: false, vertical: true)
+                        .accessibilityIdentifier("NativeTrainyardJob.label")
+
+                    if let why = job.why {
+                        Text(why)
+                            .font(.ripul(.caption))
+                            .foregroundStyle(.ripul(.textSecondary))
+                            .multilineTextAlignment(.leading)
+                            .fixedSize(horizontal: false, vertical: true)
+                            .accessibilityIdentifier("NativeTrainyardJob.why")
+                    }
+                }
+                .frame(maxWidth: .infinity, alignment: .leading)
 
                 Text(job.badgeLabel)
                     .font(.ripul(.caption2, weight: .semibold))
@@ -433,6 +475,15 @@ struct NativeTrainyardJobNoticeCard: View {
             }
             .frame(maxWidth: .infinity, alignment: .leading)
 
+            if let summary = job.summary {
+                Text(summary)
+                    .font(.ripul(.caption, weight: .medium))
+                    .foregroundStyle(.ripul(.text))
+                    .multilineTextAlignment(.leading)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .accessibilityIdentifier("NativeTrainyardJob.summary")
+            }
+
             if let callout = job.calloutText {
                 HStack(alignment: .top, spacing: 6) {
                     Image(systemName: "info.circle")
@@ -452,7 +503,8 @@ struct NativeTrainyardJobNoticeCard: View {
             }
         }
         .padding(.horizontal, 12)
-        .padding(.vertical, 10)
+        .padding(.top, hasTopSenderTab ? 14 : 10)
+        .padding(.bottom, 10)
     }
 
     private func logSection(_ logTail: String) -> some View {

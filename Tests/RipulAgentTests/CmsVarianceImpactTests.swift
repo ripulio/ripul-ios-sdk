@@ -5,13 +5,23 @@ import XCTest
 final class CmsVarianceImpactTests: XCTestCase {
     private let now = Calendar.current.date(from: DateComponents(year: 2026, month: 10, day: 19, hour: 12))!
     private let rows: [[String: CmsJSON]] = [
-        ["id": .string("a"), "kind": .string("wac_out"), "person": .string("Grace"), "direction": .string("worker"),
+        ["id": .string("a"), "kind": .string("clock_out"), "person": .string("Grace"), "direction": .string("worker"),
          "hours": .number(5), "amount": .number(61.05), "found_at": .string("2026-10-19T08:46:51Z"),
          "fixed_at": .string("2026-10-19T11:15:23Z"), "found_by": .string("Flagged shifts review"), "fixed_how": .string("grid")],
         ["id": .string("b"), "kind": .string("hours"), "person": .string("Lillie"), "direction": .string("company"),
          "hours": .number(1.5), "amount": .number(18), "found_at": .string("2026-09-01T09:00:00Z"),
          "fixed_at": .string("2026-09-03T09:00:00Z"), "found_by": .string("location"), "fixed_how": .string("manager")],
     ]
+
+    func testReconciliationCopyReadsConfiguredAndLegacyTerms() {
+        let copy = CmsReconciliationCopy(CmsSiteWords(brandName: "Acme", clockInVerb: "Badge+ in"),
+                                         ["clockOutKind": .string("missing_badge_out")])
+        XCTAssertEqual(copy.kind("missing_badge_out"), "clock_out")
+        XCTAssertEqual(copy.kind("wac_out"), "clock_out")
+        let times = CmsActionListBlockView.reportedTimes("Badge+ in at 9:05 · no wac out", copy: copy)
+        XCTAssertEqual(times.in, "09:05")
+        XCTAssertTrue(times.noOut)
+    }
 
     func testSummarise() {
         let s = Impact.summarise(rows, shifts: nil, now: now)

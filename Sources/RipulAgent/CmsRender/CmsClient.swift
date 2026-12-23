@@ -9,6 +9,33 @@ import Foundation
 /// every request carries it as a Bearer header. The client holds no auth
 /// state of its own.
 public struct CmsClientConfig {
+    /// Opt in only for account-independent site definitions. Credentials and
+    /// membership continue to come from this client on every open.
+    public var launchSession: CmsLaunchSession?
+
+    /// Transport for this client's data requests, including streamed views. Hosts can
+    /// supply a session with a local URLProtocol without intercepting other clients.
+    public var urlSession: URLSession = .shared
+    /// A read-only session can use the very same CMS pages. Give a reason
+    /// before entering an edit form and reject direct runs before transport.
+    public var readOnlyReason: String? = nil
+    /// On-device reads for immutable forms. Scoped to this client and each form layout.
+    public var recordSources: [String: CmsRecordSource] = [:]
+    /// Offline stores can supply complete form values in the tapped row.
+    /// An explicit library or a registered source always takes precedence.
+    public var embeddedRecordLayouts: Set<String> = []
+    /// One authenticated device transport for the site's declarative operations.
+    public var resources = CmsSessionResources()
+    public var operationHost: CmsApiOperationRunner.Host?
+    /// A library from an independent service site, pinned by the current login.
+    /// Look it up on each open to respect expiry, sign-out and directory refresh.
+    public var operationLibrary: (() async throws -> CmsApiOperationRunner)?
+    /// Lets the site's Home Screen widgets read `operationLibrary` for themselves with the app
+    /// closed: where it reads, and the headers it sends with a read. nil once signed out. They are
+    /// kept in the Keychain, for this app and its widget extension alone, until
+    /// `CmsWidgets.signedOut`. Without it only the open app fills them.
+    public var widgetAccess: (() async -> CmsReadAccess?)?
+
     /// Fresh Clerk JWT, refreshed by the host app (AuthTokenStore in the
     /// reference implementation).
     public var getToken: () async -> String?
@@ -28,6 +55,9 @@ public struct CmsClientConfig {
     /// bell's read records are kept under when the member lookup has none.
     public var userName: String?
     public var userEmail: String?
+    /// Optional host-known portal role (e.g. `"admin"` or `"member"`) used when
+    /// `preferClerkToken` hydrates first-party Ripul app pages and tabs.
+    public var userRole: String?
     /// The address the host app's site key allows (one of its `allowedOrigins`),
     /// e.g. WAC Next's `https://wac-next.app`, presented as the `Origin` when the
     /// key is checked. A native app has no page of its own, so without it the
@@ -42,13 +72,18 @@ public struct CmsClientConfig {
     /// session token on those routes. Off by default.
     public var visitorSendsSiteKey: Bool
     /// A member signed in with the site's own identity provider (the site key's
-    /// `portalAuth` 'clerk', e.g. WAC's business accounts at clerk.wac.rocks): a
+    /// `portalAuth` 'clerk', e.g. WAC's business accounts at clerk.acme.example.com): a
     /// fresh JWT from that provider, sent as the Bearer. The worker checks it
     /// against the key's JWKS and runs every query as that member, as it does
     /// for the site's own web pages. With a `visitorSiteKey`, the loader loads as
     /// a member, as with `portalCredentialProvider`. nil (no token yet, or signed
     /// out) fails the request rather than falling back to another identity.
     public var portalTokenProvider: (() async -> String?)?
+    /// First-party Ripul app mode: with a `visitorSiteKey`, load the site
+    /// definition through the public site-key validate route (never `/admin`),
+    /// then run queries and mutations with `getToken` (the caller's Ripul Clerk
+    /// JWT) instead of the anonymous visitor token.
+    public var preferClerkToken: Bool
 
     public init(
         getToken: @escaping () async -> String?,
@@ -57,9 +92,11 @@ public struct CmsClientConfig {
         portalCredentialProvider: (() async -> [String: String]?)? = nil,
         userName: String? = nil,
         userEmail: String? = nil,
+        userRole: String? = nil,
         origin: String? = nil,
         visitorSendsSiteKey: Bool = false,
-        portalTokenProvider: (() async -> String?)? = nil
+        portalTokenProvider: (() async -> String?)? = nil,
+        preferClerkToken: Bool = false
     ) {
         self.getToken = getToken
         self.baseUrl = baseUrl
@@ -67,9 +104,11 @@ public struct CmsClientConfig {
         self.portalCredentialProvider = portalCredentialProvider
         self.userName = userName
         self.userEmail = userEmail
+        self.userRole = userRole
         self.origin = origin
         self.visitorSendsSiteKey = visitorSendsSiteKey
         self.portalTokenProvider = portalTokenProvider
+        self.preferClerkToken = preferClerkToken
     }
 }
 
@@ -78,6 +117,7 @@ public enum CmsClientError: Error, LocalizedError {
     case badURL(String)
     case http(Int, String)
     case queryFailed(String)
+    case mutationFailed(message: String, diagnostics: [String: CmsJSON]?)
 
     public var errorDescription: String? {
         switch self {
@@ -85,14 +125,42 @@ public enum CmsClientError: Error, LocalizedError {
         case .badURL(let u): return "Bad URL: \(u)"
         case .http(let code, let body): return "HTTP \(code): \(body)"
         case .queryFailed(let message): return message
+        case .mutationFailed(let message, _): return message
         }
     }
 }
 
 public final class CmsClient {
     private let config: CmsClientConfig
+    private var userRoleOverride: String?
+    var launchSession: CmsLaunchSession? { config.launchSession }
+    var resources: CmsSessionResources { config.operationHost?.resources ?? launchSession?.resources ?? config.resources }
+    var operationHost: CmsApiOperationRunner.Host? { config.operationHost }
+    var operationLibrary: (() async throws -> CmsApiOperationRunner)? { config.operationLibrary }
+    var widgetAccess: (() async -> CmsReadAccess?)? { config.widgetAccess }
+    public var readOnlyReason: String? {
+        if let launchSession { return launchSession.reason(fallback: config.readOnlyReason) }
+        return config.readOnlyReason
+    }
+    func embedsRecord(for layout: String) -> Bool { config.embeddedRecordLayouts.contains(layout) }
+
+    func recordSource(_ name: String, for layout: String) -> CmsRecordSource? {
+        guard let source = config.recordSources[name], source.layout == layout else { return nil }
+        return source
+    }
     public var userName: String? { config.userName.flatMap { $0.isEmpty ? nil : $0 } }
     public var userEmail: String? { config.userEmail.flatMap { $0.isEmpty ? nil : $0 } }
+    public var userRole: String? {
+        let raw = userRoleOverride ?? config.userRole
+        return raw.flatMap { $0.isEmpty ? nil : $0 }
+    }
+
+    /// Updates the host-known portal role (e.g. when `authToken.isAdmin` resolves
+    /// after frame-0 cold boot) so subsequent visitor refreshes keep the current role.
+    public func setUserRole(_ role: String?) {
+        let trimmed = role?.trimmingCharacters(in: .whitespacesAndNewlines)
+        userRoleOverride = (trimmed?.isEmpty == false) ? trimmed : nil
+    }
     /// The host app's own origin for site-key checks (`CmsClientConfig.origin`).
     public var origin: String? { config.origin.flatMap { $0.isEmpty ? nil : $0 } }
 
@@ -116,11 +184,15 @@ public final class CmsClient {
 
     /// Whether the loader should use `visitorSiteKeyHeader` for an anonymous visitor.
     public var visitorSendsSiteKey: Bool { config.visitorSendsSiteKey }
+    /// Whether the loader should keep the caller's Ripul Clerk JWT for queries/mutations.
+    public var preferClerkToken: Bool { config.preferClerkToken }
 
     /// Publishable key of the resolved site key — blocks that embed the web
     /// app in portal mode (agentChat) inherit it, matching the web block's
     /// "empty siteKey = inherit portal" rule.
     public var siteKeyPublishable: String?
+    @MainActor var imageSite: CmsPublicSite?
+    @MainActor lazy var imageMisses = CmsMarkerImageCache.Misses()
 
     /// A site that signs people in by an emailed code (`CmsSiteSignIn`): the
     /// session of a signed-in member of the site, sent as the Bearer in place of
@@ -190,11 +262,18 @@ public final class CmsClient {
     /// (scriptIds, exportMode, canvas designWidth, …) round-trip untouched
     /// through a save.
     public func fetchDefinitionRaw(cmsId: String) async throws -> (definition: CmsRenderDefinition, rawPages: [CmsJSON]) {
+        let fetched = try await fetchDefinitionRawData(cmsId: cmsId)
+        return (fetched.definition, fetched.rawPages)
+    }
+
+    /// Same as `fetchDefinitionRaw(cmsId:)` plus the raw response payload for
+    /// offline snapshot caching.
+    public func fetchDefinitionRawData(cmsId: String) async throws -> (definition: CmsRenderDefinition, rawPages: [CmsJSON], rawData: Data) {
         let data = try await request(path: "/admin/cms-definitions/\(encode(cmsId))", method: "GET", body: nil)
         let definition = try JSONDecoder().decode(CmsRenderDefinition.self, from: data)
         struct PagesOnly: Codable { var pages: [CmsJSON]? }
         let rawPages = (try? JSONDecoder().decode(PagesOnly.self, from: data).pages) ?? []
-        return (definition, rawPages)
+        return (definition, rawPages, data)
     }
 
     /// Owner save path — replaces the pages array wholesale (the web
@@ -290,6 +369,7 @@ public final class CmsClient {
         mutationSlug: String,
         params: [String: CmsJSON]? = nil
     ) async throws -> MutationRunResult {
+        if let reason = readOnlyReason { throw CmsClientError.queryFailed(reason) }
         var body: [String: CmsJSON] = [:]
         if let siteKeyId {
             body["siteKeyId"] = .string(siteKeyId)
@@ -308,10 +388,15 @@ public final class CmsClient {
             var error: String?
             var warning: String?
             var result: CmsJSON?
+            var diagnostics: [String: CmsJSON]?
         }
         let response = try JSONDecoder().decode(RunResponse.self, from: data)
         guard response.ok else {
-            throw CmsClientError.queryFailed(response.error ?? "Mutation failed")
+            let msg = response.error ?? "Mutation failed"
+            if let diag = response.diagnostics, !diag.isEmpty {
+                throw CmsClientError.mutationFailed(message: msg, diagnostics: diag)
+            }
+            throw CmsClientError.queryFailed(msg)
         }
         return MutationRunResult(affectedRows: response.affectedRows ?? 0,
                                  warning: response.warning.flatMap { $0.isEmpty ? nil : $0 },
@@ -356,7 +441,7 @@ public final class CmsClient {
                         path: "/v1/cms-definitions/\(encode(cmsId))/views/\(encode(viewSlug))/run",
                         method: "POST", body: body)
                     request.setValue("application/x-ndjson", forHTTPHeaderField: "Accept")
-                    let (bytes, response) = try await URLSession.shared.bytes(for: request)
+                    let (bytes, response) = try await self.config.urlSession.bytes(for: request)
                     let http = response as? HTTPURLResponse
                     if let http, !(200..<300).contains(http.statusCode) {
                         var data = Data()
@@ -456,7 +541,12 @@ public final class CmsClient {
     }
 
     private func send(_ request: URLRequest) async throws -> Data {
-        let (data, response) = try await URLSession.shared.data(for: request)
+        guard launchSession?.isActive != false else { throw CmsApiFailure.closed }
+        let (data, response) = try await config.urlSession.data(for: request)
+        if let launchSession {
+            if (response as? HTTPURLResponse)?.statusCode == 401 { try? await launchSession.close() }
+            else if !launchSession.isActive { throw CmsApiFailure.closed }
+        }
         if let http = response as? HTTPURLResponse, !(200..<300).contains(http.statusCode) {
             // A refusal is JSON with an `error`: keep that message whole, as
             // `{"error": …}`, so a long one is not cut into invalid JSON and
@@ -480,4 +570,11 @@ public struct CmsPortalMembership: Codable, Equatable {
     public var canDesign: Bool?
     /// The email the membership was matched on (SiteKeyMeResponse.email).
     public var email: String?
+
+    public init(isMember: Bool, role: String? = nil, canDesign: Bool? = nil, email: String? = nil) {
+        self.isMember = isMember
+        self.role = role
+        self.canDesign = canDesign
+        self.email = email
+    }
 }

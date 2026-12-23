@@ -25,9 +25,9 @@ final class NativeTrainyardJobNoticeTests: XCTestCase {
                 "startedAt": 1_764_835_512_000.0,
                 "endedAt": 1_764_835_989_000.0,
                 "durationMs": 477_000.0,
-                "cwd": "/Users/petermaude/Documents/wac",
+                "cwd": "/Users/dev/Documents/wac",
                 "command": "./scripts/sim-builds.sh",
-                "logFile": "/Users/petermaude/.ripul/trains/jobs/job_7410.log",
+                "logFile": "/Users/dev/.ripul/trains/jobs/job_7410.log",
                 "ranOn": "Mac mini",
                 "whereNote": "It ran on Mac mini, which had more room.",
                 "logTail": longLog,
@@ -98,6 +98,33 @@ final class NativeTrainyardJobNoticeTests: XCTestCase {
 
         XCTAssertNil(NativeTrainyardJobNotice(dict: ["kind": "train", "jobId": "job_1", "label": "x", "outcome": "succeeded"]))
         XCTAssertNil(NativeTrainyardJobNotice(dict: ["kind": "job", "jobId": "", "label": "x", "outcome": "succeeded"]))
+
+        let heavy = try XCTUnwrap(NativeTrainyardJobNotice(dict: [
+            "kind": "job",
+            "jobId": "job_12195",
+            "label": "conv31 shard poll",
+            "why": "Monitor cloud shards during migration",
+            "outcome": "heavy",
+            "summary": "68 local processes · 220% CPU · 2.1 GB RAM (Studio load 5.2/core)",
+            "advice": "Batch polling into one process or widen the poll interval.",
+        ]))
+        XCTAssertEqual(heavy.badgeLabel, "High local load")
+        XCTAssertEqual(heavy.why, "Monitor cloud shards during migration")
+        XCTAssertEqual(heavy.summary, "68 local processes · 220% CPU · 2.1 GB RAM (Studio load 5.2/core)")
+        XCTAssertEqual(heavy.calloutText, "Batch polling into one process or widen the poll interval.")
+        XCTAssertFalse(heavy.defaultLogExpanded)
+
+        let ready = try XCTUnwrap(NativeTrainyardJobNotice(dict: [
+            "kind": "job",
+            "jobId": "job_900",
+            "label": "conv31 prep",
+            "outcome": "artifact_ready",
+            "artifactName": "holdout",
+            "summary": "holdout (/tmp/holdout.json)",
+            "advice": "ready for shard 1",
+        ]))
+        XCTAssertEqual(ready.badgeLabel, "Ready · holdout")
+        XCTAssertFalse(ready.defaultLogExpanded)
     }
 
     #if os(macOS)
@@ -109,7 +136,7 @@ final class NativeTrainyardJobNoticeTests: XCTestCase {
             outcome: .succeeded,
             exitCode: 0,
             durationMs: 477_000,
-            logFile: "/Users/petermaude/.ripul/trains/jobs/job_7410.log",
+            logFile: "/Users/dev/.ripul/trains/jobs/job_7410.log",
             logTail: longLog,
             logTruncated: true,
             machineId: "machine-STUDIO"
@@ -120,14 +147,19 @@ final class NativeTrainyardJobNoticeTests: XCTestCase {
             outcome: .failed,
             exitCode: 1,
             durationMs: 12_000,
-            logFile: "/Users/petermaude/.ripul/trains/jobs/job_7411.log",
+            logFile: "/Users/dev/.ripul/trains/jobs/job_7411.log",
             logTail: longLog,
             logTruncated: false,
             machineId: "machine-STUDIO"
         )
 
-        func measure(_ job: NativeTrainyardJobNotice) -> CGSize {
-            let view = NativeTrainyardJobNoticeCard(job: job, isHighlighted: false, onToggleToolbar: { _ in })
+        func measure(_ job: NativeTrainyardJobNotice, hasTopSenderTab: Bool = false) -> CGSize {
+            let view = NativeTrainyardJobNoticeCard(
+                job: job,
+                isHighlighted: false,
+                hasTopSenderTab: hasTopSenderTab,
+                onToggleToolbar: { _ in }
+            )
                 .frame(width: 350)
                 .fixedSize(horizontal: false, vertical: true)
             let host = NSHostingView(rootView: view)
@@ -147,11 +179,13 @@ final class NativeTrainyardJobNoticeTests: XCTestCase {
         }
 
         let succeededSize = measure(succeeded)
-        let failedSize = measure(failed)
+        let tabbedSucceededSize = measure(succeeded, hasTopSenderTab: true)
+        let failedSize = measure(failed, hasTopSenderTab: true)
         XCTAssertLessThanOrEqual(succeededSize.width, 350.5)
         XCTAssertGreaterThan(succeededSize.height, 90)
         XCTAssertLessThan(succeededSize.height, 220, "Succeeded card with collapsed log must stay compact")
-        XCTAssertGreaterThan(failedSize.height, succeededSize.height + 60, "Failed card defaults its log output expanded")
+        XCTAssertEqual(tabbedSucceededSize.height, succeededSize.height + 4, accuracy: 2.0, "Top sender tab adds 4pt top clearance")
+        XCTAssertGreaterThan(failedSize.height, tabbedSucceededSize.height + 60, "Failed card defaults its log output expanded")
     }
     #endif
 }

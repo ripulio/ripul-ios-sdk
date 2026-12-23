@@ -1,4 +1,5 @@
 import XCTest
+import RipulTestSupport
 @testable import RipulAgent
 
 /// A Calendar Strip day's details against the table both renderers share:
@@ -7,13 +8,9 @@ import XCTest
 final class CmsCalendarDayDetailsTests: XCTestCase {
     typealias D = CmsCalendarDayDetails
 
-    private static let table: [String: Any] = {
-        let url = URL(fileURLWithPath: #filePath)
-            .deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
-            .appendingPathComponent("chrome-extension/packages/shared-types/src/cmsCalendarDayDetails.cases.json")
-        let data = try! Data(contentsOf: url)
-        return try! JSONSerialization.jsonObject(with: data) as! [String: Any]
-    }()
+    private static let table = Result {
+        try RepositoryFixtures.sharedTable("cmsCalendarDayDetails.cases.json", from: #filePath)
+    }
 
     private func json(_ any: Any?) -> CmsJSON? {
         guard let any else { return nil }
@@ -42,8 +39,8 @@ final class CmsCalendarDayDetailsTests: XCTestCase {
         ])
     }
 
-    func testResolveCases() {
-        let list = Self.table["resolve"] as? [[String: Any]] ?? []
+    func testResolveCases() throws {
+        let list = try Self.table.get()["resolve"] as? [[String: Any]] ?? []
         XCTAssertFalse(list.isEmpty)
         for c in list {
             let name = c["name"] as? String ?? "?"
@@ -59,8 +56,8 @@ final class CmsCalendarDayDetailsTests: XCTestCase {
         }
     }
 
-    func testOutcomeCases() {
-        let list = Self.table["outcomes"] as? [[String: Any]] ?? []
+    func testOutcomeCases() throws {
+        let list = try Self.table.get()["outcomes"] as? [[String: Any]] ?? []
         XCTAssertFalse(list.isEmpty)
         for c in list {
             let name = c["name"] as? String ?? "?"
@@ -76,8 +73,8 @@ final class CmsCalendarDayDetailsTests: XCTestCase {
         }
     }
 
-    func testTitleCases() {
-        let list = Self.table["titles"] as? [[String: Any]] ?? []
+    func testTitleCases() throws {
+        let list = try Self.table.get()["titles"] as? [[String: Any]] ?? []
         XCTAssertFalse(list.isEmpty)
         var cal = Calendar(identifier: .gregorian)
         cal.timeZone = TimeZone(identifier: "Europe/London")!
@@ -96,8 +93,8 @@ final class CmsCalendarDayDetailsTests: XCTestCase {
         }
     }
 
-    func testInitialCases() {
-        let list = Self.table["initials"] as? [[String: Any]] ?? []
+    func testInitialCases() throws {
+        let list = try Self.table.get()["initials"] as? [[String: Any]] ?? []
         XCTAssertFalse(list.isEmpty)
         for c in list {
             let name = c["name"] as? String ?? "?"
@@ -112,8 +109,8 @@ final class CmsCalendarDayDetailsTests: XCTestCase {
         }
     }
 
-    func testMoreCases() {
-        let list = Self.table["more"] as? [[Any]] ?? []
+    func testMoreCases() throws {
+        let list = try Self.table.get()["more"] as? [[Any]] ?? []
         XCTAssertFalse(list.isEmpty)
         for c in list where c.count == 3 {
             XCTAssertEqual(D.moreText(total: c[0] as? Int ?? 0, max: c[1] as? Int ?? 0), c[2] as? String)

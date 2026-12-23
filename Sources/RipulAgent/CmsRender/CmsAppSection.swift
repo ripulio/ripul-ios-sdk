@@ -1,6 +1,6 @@
 import SwiftUI
 
-// A section of a site with a shell of its own, in a CMS app: Sandsend's admin
+// A section of a site with a shell of its own, in a CMS app: AlderBay's admin
 // pages each name `admin-shell` as their shell, a sidebar of the admin pages.
 // On the website that sidebar sits beside each admin page. `CmsAppView` draws
 // no page's shell, so in the app the sidebar becomes what an iOS app has for

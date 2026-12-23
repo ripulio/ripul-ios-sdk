@@ -20,7 +20,6 @@ enum WaitingOnYouFloatingButtonWindow {
             controller.update(count: count)
             return
         }
-        hide()
         let next = ButtonWindow(windowScene: scene)
         // This is a product control, not the inspector's own chrome: allow
         // actuation by its identifier while retaining non-key window behaviour.
@@ -28,15 +27,24 @@ enum WaitingOnYouFloatingButtonWindow {
         next.windowLevel = UIWindow.Level(rawValue: UIWindow.Level.normal.rawValue + 1)
         next.backgroundColor = .clear
         next.installRoot(ButtonController(count: count, position: position))
-        next.isHidden = false
-        window = next
+        replaceWindow(with: next)
     }
 
     static func hide() {
-        (window?.rootViewController as? ButtonController)?.removeButton()
-        window?.relinquishKey()
-        window?.isHidden = true
-        window = nil
+        replaceWindow(with: nil)
+    }
+
+    private static func replaceWindow(with next: ButtonWindow?) {
+        // Visibility changes can synchronously trigger another show/hide or layout.
+        // Transfer ownership first, then remove the old button from either window.
+        let previous = window
+        window = next
+        (previous?.rootViewController as? ButtonController)?.removeButton()
+        previous?.relinquishKey()
+        previous?.isHidden = true
+        guard let next, window === next else { return }
+        next.rootViewController?.viewIfLoaded?.setNeedsLayout()
+        next.isHidden = false
     }
 
     static func toolbarChanged() {
@@ -79,18 +87,22 @@ enum WaitingOnYouFloatingButtonWindow {
         }
     }
 
-    private final class ButtonController: UIViewController {
+    private final class ButtonController: UIViewController, RipulPointerDraggable {
         private var count: Int
         private var position: CGPoint?
         private var dragStart: CGPoint?
+        private var pointerDragTravel: CGVector = .zero
         private var suppressTapUntil: TimeInterval = 0
         private var keyboardFrame = CGRect.null
         private var docked = false
+        private var buttonLayerHidden = false
         private let button = UIButton(type: .custom)
         private lazy var face = configuration().makeContentView()
         private lazy var pan = ThresholdPanGesture(target: self, action: #selector(dragged(_:)))
 
-        var buttonFrame: CGRect { docked || button.isHidden ? .null : button.convert(button.bounds, to: view.window) }
+        var buttonFrame: CGRect {
+            docked || buttonLayerHidden || button.isHidden ? .null : button.convert(button.bounds, to: view.window)
+        }
 
         init(count: Int, position: CGPoint?) {
             self.count = count
@@ -115,10 +127,11 @@ enum WaitingOnYouFloatingButtonWindow {
             updateAccessibility()
             pan.maximumNumberOfTouches = 1
             button.addGestureRecognizer(pan)
-            NotificationCenter.default.addObserver(self, selector: #selector(keyboardChanged),
-                name: UIResponder.keyboardWillChangeFrameNotification, object: nil)
-            NotificationCenter.default.addObserver(self, selector: #selector(keyboardChanged),
-                name: UIResponder.keyboardWillHideNotification, object: nil)
+            for name in [UIResponder.keyboardWillChangeFrameNotification,
+                         UIResponder.keyboardWillHideNotification,
+                         UIResponder.keyboardDidHideNotification] {
+                NotificationCenter.default.addObserver(self, selector: #selector(keyboardChanged), name: name, object: nil)
+            }
             NotificationCenter.default.addObserver(self, selector: #selector(composerChanged),
                 name: ComposerAvoidance.didChange, object: nil)
         }
@@ -157,9 +170,29 @@ enum WaitingOnYouFloatingButtonWindow {
 
         override func viewDidLayoutSubviews() {
             super.viewDidLayoutSubviews()
-            guard dragStart == nil else { return }
-            let composers = ComposerAvoidance.frames(in: view)
+            // A retired overlay can still receive layout callbacks. Its old toolbar
+            // lives in the app window, so reattaching there would leave a second badge.
+            guard WaitingOnYouFloatingButtonWindow.window?.rootViewController === self,
+                  dragStart == nil else { return }
             let keyboard = self.keyboard
+            let keyboardInApp: CGRect = {
+                guard !keyboard.isNull,
+                      let scene = view.window?.windowScene,
+                      let app = RipulChrome.appWindow(in: scene) else { return .null }
+                return app.convert(keyboard, from: view)
+            }()
+            if WaitingOnYouNativeToolbarHost.isClaimed(in: view.window, avoidingKeyboard: keyboardInApp) {
+                if button.superview !== view {
+                    docked = false
+                    pan.isEnabled = true
+                    view.addSubview(button)
+                    face.configuration = configuration()
+                    updateAccessibility()
+                }
+                setButtonVisible(false)
+                return
+            }
+            let composers = ComposerAvoidance.frames(in: view)
             let slot = WaitingOnYouToolbarHost.available(for: view, avoiding: composers + [keyboard])
             let parent: UIView = slot ?? view
             if button.superview !== parent {
@@ -173,8 +206,24 @@ enum WaitingOnYouFloatingButtonWindow {
                 in: view.bounds, defaultSafe: view.safeAreaLayoutGuide.layoutFrame))
         }
 
+        private func setButtonVisible(_ visible: Bool) {
+            let hidden = !visible
+            buttonLayerHidden = hidden
+            if button.isUserInteractionEnabled != visible { button.isUserInteractionEnabled = visible }
+            if button.accessibilityElementsHidden != hidden { button.accessibilityElementsHidden = hidden }
+            // Toggle `CALayer.isHidden` / `CALayer.opacity` directly rather than `UIView.isHidden`
+            // so handing off the Waiting on You pill mid-scroll never invokes iOS 27's synchronous
+            // `-[UIView _notifySubtreeVisibilityDidChange:isRoot:]` `UIGlassEffect` teardown/rebuild.
+            CATransaction.begin()
+            CATransaction.setDisableActions(true)
+            if button.layer.isHidden != hidden { button.layer.isHidden = hidden }
+            let opacity: Float = visible ? 1 : 0
+            if button.layer.opacity != opacity { button.layer.opacity = opacity }
+            CATransaction.commit()
+        }
+
         private func place(_ frame: CGRect) {
-            button.isHidden = frame.isNull
+            setButtonVisible(!frame.isNull)
             if !frame.isNull, button.frame != frame { button.frame = frame }
         }
 
@@ -192,10 +241,49 @@ enum WaitingOnYouFloatingButtonWindow {
             } else if let appView = RipulChrome.appWindow(in: view.window?.windowScene)?.rootViewController?.view {
                 // A question can arrive while the keyboard is already up,
                 // before this controller has received any keyboard notification.
-                return view.convert(appView.keyboardLayoutGuide.layoutFrame, from: appView)
+                // At rest UIKit pins `keyboardLayoutGuide` to the bottom safe area;
+                // only treat it as an active keyboard when it rises above that inset
+                // so bottom-bar toolbar slots (which sit inside the bottom safe area)
+                // still dock normally when the keyboard is hidden.
+                let guide = appView.keyboardLayoutGuide.layoutFrame
+                guard guide.height > appView.safeAreaInsets.bottom + 1 else { return .null }
+                return view.convert(guide, from: appView)
             } else {
                 return .null
             }
+        }
+
+        func pointerDragBegan(at point: CGPoint, in window: UIWindow) -> Bool {
+            guard !docked, !button.isHidden, dragStart == nil else { return false }
+            let local = view.convert(point, from: window)
+            guard button.frame.contains(local) else { return false }
+            dragStart = button.frame.origin
+            pointerDragTravel = .zero
+            return true
+        }
+
+        func pointerDragMoved(by delta: CGVector) {
+            guard let start = dragStart else { return }
+            pointerDragTravel.dx += delta.dx
+            pointerDragTravel.dy += delta.dy
+            let frame = WaitingOnYouButtonPlacement.frame(
+                origin: CGPoint(x: start.x + pointerDragTravel.dx, y: start.y + pointerDragTravel.dy),
+                in: view.bounds
+            )
+            place(frame)
+        }
+
+        func pointerDragEnded() {
+            guard dragStart != nil else { return }
+            let frame = button.frame
+            if !frame.isNull, !frame.isEmpty {
+                position = WaitingOnYouButtonPlacement.position(of: frame, in: view.bounds)
+                if let position { WaitingOnYouFloatingButtonWindow.remember(position: position) }
+            }
+            dragStart = nil
+            pointerDragTravel = .zero
+            suppressTapUntil = CACurrentMediaTime() + 0.15
+            view.setNeedsLayout()
         }
 
         @objc private func dragged(_ gesture: UIPanGestureRecognizer) {
@@ -220,7 +308,9 @@ enum WaitingOnYouFloatingButtonWindow {
         }
 
         @objc private func keyboardChanged(_ notification: Notification) {
-            keyboardFrame = notification.name == UIResponder.keyboardWillHideNotification ? .null
+            let hiding = notification.name == UIResponder.keyboardWillHideNotification
+                || notification.name == UIResponder.keyboardDidHideNotification
+            keyboardFrame = hiding ? .null
                 : (notification.userInfo?[UIResponder.keyboardFrameEndUserInfoKey] as? CGRect ?? .null)
             view.setNeedsLayout()
         }

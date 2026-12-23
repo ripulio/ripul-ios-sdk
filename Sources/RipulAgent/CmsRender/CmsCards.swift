@@ -63,31 +63,45 @@ enum CmsCardCondition: Equatable {
 
 /// What a card or button does.
 enum CmsCardAction: Equatable {
-    case openPage(String, params: [String: CmsJSON])
-    case openURL(String)
+    /// `open: { page, params?, query? }`. The row, with the params over it, becomes the selection of `query`
+    /// (a page opened from another list than its own), else of the query the row came from.
+    case openPage(String, params: [String: CmsJSON], query: String? = nil)
+    case openURL(String, inApp: Bool = false, copy: String? = nil, copyMessage: String? = nil)
+    case openCopy(String, message: String? = nil)
+    case openModal(String)
     case openTab(String)
     /// `open: { sidebar: 'left' | 'right' }`: the page's side drawer.
     case openSidebar(String)
     /// `open: { form: { mutationSlug, values, deleteMutationSlug, load } }`:
     /// the record form, filled from the card's row.
     case openForm(CmsRowFormSpec)
-    /// `open: { host: name }`: something only the app does (sign out), from `CmsRuntime.hostActions`.
-    case openHost(String)
+    /// `open: { host: name, params? }`: something only the app does (sign out, navigate host tab), from `CmsRuntime.hostActions` / `onHostAction`.
+    case openHost(String, params: [String: CmsJSON] = [:])
     /// `open: { web: address, title }`: a web page inside the app (CmsWebPage).
     case openWeb(String, title: String?)
     case run(String, inputs: [String: CmsJSON], pending: String?)
     case show(String)
     case close
 
+    /// The mutation it runs.
+    var mutation: String? {
+        if case .run(let slug, _, _) = self { return slug }
+        return nil
+    }
+
     init?(_ json: CmsJSON?) {
         guard let o = json?.objectValue else { return nil }
         if let open = o.object("open") {
-            if let page = open.string("page") { self = .openPage(page, params: open.object("params") ?? [:]) }
-            else if let url = open.string("url") { self = .openURL(url) }
+            if let page = open.string("page") { self = .openPage(page, params: open.object("params") ?? [:], query: open.string("query").flatMap { $0.isEmpty ? nil : $0 }) }
+            else if let url = open.string("url") {
+                self = .openURL(url, inApp: open.bool("inApp") == true, copy: open.string("copy"), copyMessage: open.string("copyMessage"))
+            }
+            else if let copy = open.string("copy"), !copy.isEmpty { self = .openCopy(copy, message: open.string("message")) }
+            else if let modal = open.string("modal"), !modal.isEmpty { self = .openModal(modal) }
             else if let tab = open.string("tab") { self = .openTab(tab) }
             else if let edge = open.string("sidebar") { self = .openSidebar(edge == "right" ? "right" : "left") }
             else if let form = CmsRowFormSpec(open["form"]) { self = .openForm(form) }
-            else if let host = open.string("host"), !host.isEmpty { self = .openHost(host) }
+            else if let host = open.string("host"), !host.isEmpty { self = .openHost(host, params: open.object("params") ?? [:]) }
             else if let web = open.string("web"), !web.isEmpty { self = .openWeb(web, title: open.string("title")) }
             else { return nil }
         } else if let run = o.string("run"), !run.isEmpty {
@@ -99,6 +113,10 @@ enum CmsCardAction: Equatable {
         } else {
             return nil
         }
+    }
+
+    static func modalOpenKey(_ blockSlug: String) -> String {
+        blockSlug.isEmpty ? "" : "modal:\(blockSlug)"
     }
 }
 
@@ -122,16 +140,15 @@ struct CmsCardButton: Equatable {
 }
 
 extension CmsCardAction {
-    /// Whether this can be done here: a host action only when the app handles its name.
-    func available(hostActions: Set<String>) -> Bool {
-        if case .openHost(let name) = self { return hostActions.contains(name) }
+    /// Whether this can be done here: a host action only when the app handles its name (or registers a catch-all handler).
+    func available(hostActions: Set<String>, hasCatchAll: Bool = false) -> Bool {
+        if case .openHost(let name, _) = self { return hasCatchAll || hostActions.contains(name) }
         return true
     }
 }
 
-/// A round button at the card's top trailing corner (`accessory`): a picture, the
-/// initials of a name, or a symbol, that acts (a profile button). The web's
-/// `CardAccessory` in cmsCards.ts; both test against cmsCardAccessory.cases.json.
+/// A trailing action (`accessory`). The round button shows a picture, initials
+/// or a symbol. Opt into a text button with the card's button style on iOS.
 struct CmsCardAccessory: Equatable {
     var action: CmsCardAction
     var label: String
@@ -139,6 +156,7 @@ struct CmsCardAccessory: Equatable {
     var image: String?
     var symbol: String?
     var size: CGFloat
+    var textLook: String?
 
     static let defaultSize: CGFloat = 40
 
@@ -150,6 +168,7 @@ struct CmsCardAccessory: Equatable {
         image = o.string("image")
         symbol = o.string("symbol")
         size = Self.size(o["size"])
+        textLook = o.string("look").flatMap { ["filled", "outlined", "tinted", "plain"].contains($0) ? $0 : nil }
     }
 
     /// The size, kept to 24–64 (default 40).
@@ -170,6 +189,7 @@ struct CmsCardAccessory: Equatable {
 }
 
 enum CmsCardMedia: Equatable {
+    case badge(iconColumn: String, colorColumn: String?)
     case symbol(String)
     /// A column's picture: its value as an address, or through an image chain.
     case image(String, chain: [CmsCalendarDecorations.ImageEntry])
@@ -180,6 +200,7 @@ enum CmsCardMedia: Equatable {
     init?(_ json: CmsJSON?) {
         guard let o = json?.objectValue else { return nil }
         if let s = o.string("symbol") { self = .symbol(s) }
+        else if let c = o.string("iconColumn"), !c.isEmpty { self = .badge(iconColumn: c, colorColumn: o.string("colorColumn")) }
         else if let c = o.string("image"), o.bool("template") == true { self = .glyph(c) }
         else if let c = o.string("image") { self = .image(c, chain: CmsCalendarDecorations.imageChain(o["chain"])) }
         else if let d = o.string("date") { self = .date(d) }
@@ -213,6 +234,9 @@ struct CmsCardParts: Equatable {
     var lines: [CmsCardLine]?
     var chip: String?
     var buttons: [CmsCardButton]?
+    /// Opt into full-width rows below a card. Unspecified variants inherit the base layout.
+    enum ButtonLayout: String { case inline, rows }
+    var buttonLayout: ButtonLayout?
     var tap: CmsCardAction?
     var close: CmsCardClose?
     /// Swipe actions (CmsSwipe): resolved against the card's row when drawn.
@@ -221,9 +245,18 @@ struct CmsCardParts: Equatable {
     /// A primitives tree (CmsPrimitives) drawn in place of the interior parts.
     var layout: CmsJSON?
 
+    /// The title and description can share one button only when the card
+    /// has no other controls, swipe actions or drillable figures.
+    var hasSingleTextAction: Bool {
+        tap != nil && title != nil && body != nil && layout == nil && close == nil
+            && swipe == nil && accessory == nil && figures == nil && (buttons ?? []).isEmpty
+    }
+
     struct Figure: Equatable {
         var label: String
         var value: CmsCardLine
+        var breakdownColumn: String?
+        var periodParameter: String?
     }
 
     static let maxFigures = 4, maxLines = 3, maxButtons = 3
@@ -252,12 +285,15 @@ struct CmsCardParts: Equatable {
         figures = o["figures"]?.arrayValue.map { list in
             Array(list.compactMap { f -> Figure? in
                 guard let fo = f.objectValue, let value = CmsListRowLayout.line(fo["value"]) else { return nil }
-                return Figure(label: fo.string("label") ?? "", value: value)
+                return Figure(label: fo.string("label") ?? "", value: value,
+                              breakdownColumn: fo.string("breakdownColumn"),
+                              periodParameter: fo.string("periodParameter"))
             }.prefix(Self.maxFigures))
         }
         lines = o["lines"]?.arrayValue.map { Array($0.compactMap(CmsListRowLayout.line).prefix(Self.maxLines)) }
         chip = o.string("chip").flatMap { $0.isEmpty ? nil : $0 }
         buttons = o["buttons"]?.arrayValue.map { Self.buttonsShown($0.compactMap(CmsCardButton.init)) }
+        buttonLayout = o.string("buttonLayout").flatMap(ButtonLayout.init(rawValue:))
         tap = CmsCardAction(o["tap"])
         close = CmsCardClose(o["close"])
         swipe = o["swipe"].flatMap { $0.objectValue == nil ? nil : $0 }
@@ -279,6 +315,7 @@ struct CmsCardParts: Equatable {
         out.lines = over.lines ?? lines
         out.chip = over.chip ?? chip
         out.buttons = over.buttons ?? buttons
+        out.buttonLayout = over.buttonLayout ?? buttonLayout
         out.tap = over.tap ?? tap
         out.close = over.close ?? close
         out.swipe = over.swipe ?? swipe
@@ -483,13 +520,13 @@ struct CmsCardInstance: Identifiable, Equatable {
 enum CmsCardsPlace: Identifiable, Equatable {
     case card(CmsCardInstance)
     case group(id: String, header: String?, display: String, cards: [CmsCardInstance])
-    case loading(id: String)
+    case loading(id: String, template: CmsCardInstance? = nil)
 
     var id: String {
         switch self {
         case .card(let c): return c.id
         case .group(let id, _, _, _): return id
-        case .loading(let id): return id
+        case .loading(let id, _): return id
         }
     }
 
@@ -503,6 +540,32 @@ enum CmsCardsPlace: Identifiable, Equatable {
 }
 
 enum CmsCards {
+    /// How a slot's column draws, by the card's own `columns` and the slot's own format.
+    static func presentation(_ slot: String, columns: [CmsJSON]?) -> CmsColumnPresentation {
+        let (column, format) = splitSlot(slot)
+        var json = (columns ?? []).compactMap(\.objectValue).first {
+            $0.string("key") == column || $0.string("valueFrom") == column
+        } ?? [:]
+        if json["valueFrom"] == nil { json["valueFrom"] = .string(column) }
+        if let format { json["format"] = .string(format) }
+        return CmsColumnPresentation(key: column, json: json)
+    }
+
+    /// Which of the block's `items`, as the site wrote them, a drawn card is from.
+    static func item(of card: CmsCardInstance, look: String?, in raw: [CmsJSON]) -> CmsBlockItem? {
+        let parts = card.id.split(separator: ":", maxSplits: 2, omittingEmptySubsequences: false).map(String.init)
+        guard parts.count > 1 else { return nil }
+        if parts[0] == "card" {
+            let own = parts.dropFirst().joined(separator: ":")
+            return raw.firstIndex { $0.objectValue?.object("card")?.string("id") == own }.map { CmsBlockItem(index: $0, look: look) }
+        }
+        // A row's card counts only the items that could be read (`CmsCardsProps`).
+        guard parts[0] == "row" || parts[0] == "loading", let place = Int(parts[1]),
+              let index = raw.indices.filter({ CmsCardsItem(raw[$0]) != nil }).dropFirst(place).first else { return nil }
+        let column = raw[index].objectValue?.object("rows")?.object("cardsBy")?.string("column")
+        return CmsBlockItem(index: index, kind: column.flatMap { by in card.row.map { text(CmsColumnPresentation.field($0, by)) } }, look: look)
+    }
+
     /// Stands in for a slot still waiting on its query while a line is filled.
     static let waitingMark = "\u{E000}"
 
@@ -532,9 +595,7 @@ enum CmsCards {
     /// While a written card's query loads: whether a slot reads the query's
     /// row (not a built-in like `{today}`, nor an `@query.column` token).
     static func slotWaitsOnQuery(_ slot: String) -> Bool {
-        let name = splitSlot(slot).column
-        if name.hasPrefix("@") { return false }
-        return CmsLevers.builtIn(name, format: nil) == nil
+        CmsSlots.waitsOnQuery(slot)
     }
 
     /// A value as text, for comparing: numbers without a trailing `.0`, empty for none.
@@ -580,7 +641,19 @@ enum CmsCards {
                 if visible(instance) { out.append(.card(instance)) }
             case .rows(let spec):
                 guard let all = rows(spec.query) else {
-                    if loading(spec.query) { out.append(.loading(id: "row:\(index)")) }
+                    if loading(spec.query) {
+                        let template: CmsCardInstance? = {
+                            guard let card = spec.card, card.when?.column == nil else { return nil }
+                            let hasChrome = card.parts.layout != nil || card.parts.title != nil || card.parts.body != nil
+                                || card.parts.eyebrow != nil || card.parts.media != nil || !(card.parts.lines ?? []).isEmpty
+                            guard hasChrome else { return nil }
+                            var inst = CmsCardInstance(id: "loading:\(index)", closeKey: "", card: card, row: nil,
+                                                       source: spec.query, columns: spec.columns)
+                            inst.queryWaiting = true
+                            return inst
+                        }()
+                        out.append(.loading(id: "row:\(index)", template: template))
+                    }
                     continue
                 }
                 let instances: [(row: [String: CmsJSON], card: CmsCardInstance)] = all.compactMap { row in
@@ -682,9 +755,7 @@ enum CmsCards {
 
     /// A slot's name and its own format (`{pay|£#,##0.00}`).
     static func splitSlot(_ slot: String) -> (column: String, format: String?) {
-        guard let bar = slot.firstIndex(of: "|") else { return (slot, nil) }
-        let format = String(slot[slot.index(after: bar)...])
-        return (String(slot[..<bar]).trimmingCharacters(in: .whitespaces), format.isEmpty ? nil : format)
+        CmsSlots.split(slot)
     }
 
     /// The source aliases a card's drawn parts read (`alias.column`), and
@@ -708,10 +779,14 @@ enum CmsCards {
         })
     }
 
-    /// A mutation's input values from a card's row. A value that is only
-    /// one slot keeps the column's type (`"{id}"` gives the id as a number);
-    /// other text is filled in as text.
+    /// Existing request paths send each value in the CMS wire format.
     static func inputs(_ inputs: [String: CmsJSON], row: [String: CmsJSON]?) -> [String: CmsJSON] {
+        resolvedInputs(inputs, row: row).mapValues(typed)
+    }
+
+    /// A whole column slot keeps the JSON value for a native consumer.
+    /// Interpolated text stays text. Only bind parameters the card declares.
+    static func resolvedInputs(_ inputs: [String: CmsJSON], row: [String: CmsJSON]?) -> [String: CmsJSON] {
         var out: [String: CmsJSON] = [:]
         for (name, raw) in inputs {
             let value: CmsJSON
@@ -732,7 +807,7 @@ enum CmsCards {
             } else {
                 value = raw
             }
-            out[name] = typed(value)
+            out[name] = value
         }
         return out
     }

@@ -146,6 +146,8 @@ final class SimulatorPreviewState: ObservableObject {
     /// iPhone Duo's side strip, `AgentBridge.simulatorPreviewButtonHosted`):
     /// minimised, the panel then floats no round button of its own.
     @Published var buttonHosted = false
+    /// Minimised into the host's button: the panel draws nothing of its own.
+    var inHostButton: Bool { collapsed && buttonHosted }
     /// Sends true while the panel is flying to or from its hosted toolbar
     /// button, and false once it has landed. A subject rather than
     /// `@Published`: the panel observes this state, and re-rendering the whole
@@ -1557,7 +1559,18 @@ struct SimulatorPreviewPresenter: ViewModifier {
 
     func body(content: Content) -> some View {
         if #available(iOS 26.0, *) {
-            content.overlay { if isShown(), !elsewhere { SimulatorPreviewOverlay(bridge: bridge).ignoresSafeArea() } }
+            // Minimised into the host's button, the panel draws nothing, so it
+            // goes with its chat at once. Faded out with the chat, it was still
+            // there as the button, going too, let go of it, and the simulator
+            // showed on its way out (Peter, 15 December 2026). Read as the chat
+            // goes, before the button's `onChange` lets go.
+            let drawsNothing = bridge.simulatorPreview.inHostButton
+            content.overlay {
+                Group {
+                    if isShown(), !elsewhere { SimulatorPreviewOverlay(bridge: bridge).ignoresSafeArea() }
+                }
+                .transaction { if drawsNothing { $0.animation = nil; $0.disablesAnimations = true } }
+            }
         } else { content }
     }
 }

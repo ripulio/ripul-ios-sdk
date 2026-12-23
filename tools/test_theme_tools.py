@@ -108,7 +108,7 @@ class Tools(unittest.TestCase):
             '}\n'
             'struct Sign: View {\n'
             '    var body: some View {\n'
-            '        Text("Sandsend").foregroundStyle(Color("BrandNavy")).identified("sign.name")\n'
+            '        Text("AlderBay").foregroundStyle(Color("BrandNavy")).identified("sign.name")\n'
             '        Text("Retreats").foregroundStyle(.ripul(.cream)).identified("sign.kind")\n'
             '    }\n'
             '}\n')
@@ -137,7 +137,7 @@ class Tools(unittest.TestCase):
     def test_under_the_plug_in_an_asset_colour_is_a_role_of_its_own_name(self):
         (self.folder / "App" / "Sign.swift").write_text(
             'import SwiftUI\nstruct Sign: View {\n    var body: some View {\n'
-            '        Text("Sandsend").foregroundStyle(Color("BrandNavy")).identified("sign.name")\n    }\n}\n')
+            '        Text("AlderBay").foregroundStyle(Color("BrandNavy")).identified("sign.name")\n    }\n}\n')
         result, _ = theme_usage_map.build(["App"], self.folder, redirect=True)
         tokens = [t for site in result["elements"]["sign.name"] for t in site["tokens"]]
         self.assertEqual([(t["k"], t["role"]) for t in tokens], [("colour", "BrandNavy")])

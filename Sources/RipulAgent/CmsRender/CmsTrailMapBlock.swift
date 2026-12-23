@@ -33,6 +33,8 @@ struct CmsTrailMapBlockView: View {
         return w > 0 ? w : 3
     }
     private var showMarkers: Bool { block.props.bool("showMarkers") ?? true }
+    private var hideWhenEmpty: Bool { block.props.bool("hideWhenEmpty") ?? false }
+    private var showSummary: Bool { block.props.bool("showSummary") ?? false }
     /// Authored path colour — resolved as a theme token or CSS literal, else
     /// the web default `#8B0000` (dark red).
     private var strokeColor: Color {
@@ -48,44 +50,93 @@ struct CmsTrailMapBlockView: View {
 
     var body: some View {
         content
-            .onAppear { if !querySlug.isEmpty { runtime.ensureLoaded(querySlug) } }
+            .onAppear {
+                if !querySlug.isEmpty, !CmsRuntime.isHostQuery(querySlug) {
+                    runtime.ensureLoaded(querySlug)
+                }
+            }
     }
 
     @ViewBuilder
     private var content: some View {
         if querySlug.isEmpty {
-            placeholder("Bind this block to a trail query in the settings.")
+            if !hideWhenEmpty {
+                placeholder("Bind this block to a trail query in the settings.")
+            }
         } else {
             switch runtime.state(for: querySlug) {
             case .error(let message):
-                placeholder(CmsQueryErrorText.describe(message).message, error: true)
+                if !hideWhenEmpty {
+                    placeholder(CmsQueryErrorText.describe(message).message, error: true)
+                }
             case .idle, .loading, .waiting:
                 // Web collapses idle/waiting/loading into one prompt.
-                placeholder("Select a shift to load its trail…")
+                if !hideWhenEmpty {
+                    placeholder("Select a shift to load its trail…")
+                }
             case .ok(let result):
-                let points = Self.extractPoints(result.rows.first?[pointsColumn])
+                let row = result.rows.first
+                let points = Self.extractPoints(row?[pointsColumn])
                 if points.isEmpty {
-                    placeholder("No location trail recorded for this shift.")
+                    if !hideWhenEmpty {
+                        placeholder("No location trail recorded for this shift.")
+                    }
                 } else {
-                    CmsTrailMapView(
-                        points: points,
-                        strokeColor: strokeColor,
-                        strokeWeight: strokeWeight,
-                        showMarkers: showMarkers
-                    )
-                    .frame(height: height)
-                    .frame(maxWidth: .infinity)
-                    // scroll-ok: single embedded trail map view
-                    .clipShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
-                    .cmsInspectorID("Cms.trailMap.map")
+                    VStack(alignment: .leading, spacing: 8) {
+                        if showSummary {
+                            trailSummaryStrip(row: row, count: points.count)
+                        }
+                        CmsTrailMapView(
+                            points: points,
+                            strokeColor: strokeColor,
+                            strokeWeight: strokeWeight,
+                            showMarkers: showMarkers
+                        )
+                        .frame(height: height)
+                        .frame(maxWidth: .infinity)
+                        // scroll-ok: single embedded trail map view
+                        .clipShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
+                        .cmsInspectorID("Cms.trailMap.map")
+                    }
                 }
             }
         }
     }
 
+    @ViewBuilder
+    private func trailSummaryStrip(row: [String: CmsJSON]?, count: Int) -> some View {
+        let duration = row?["duration_label"]?.stringValue
+        let distance = row?["distance_label"]?.stringValue
+        HStack(spacing: 8) {
+            Image(systemName: "location.fill")
+                .font(.caption.weight(.semibold))
+                .foregroundStyle(runtime.theme.primary)
+            Text("Location trail")
+                .font(runtime.theme.font(.footnote, weight: .semibold))
+                .foregroundStyle(runtime.theme.textPrimary)
+            Spacer()
+            if let duration, !duration.isEmpty {
+                Text(duration)
+                    .font(runtime.theme.font(.caption, weight: .medium))
+                    .foregroundStyle(runtime.theme.textSecondary)
+            }
+            if let distance, !distance.isEmpty, distance != "0 m" {
+                Text("· \(distance)")
+                    .font(runtime.theme.font(.caption, weight: .medium))
+                    .foregroundStyle(runtime.theme.textSecondary)
+            }
+            Text("· \(count) pts")
+                .font(runtime.theme.font(.caption))
+                .foregroundStyle(runtime.theme.textSecondary)
+        }
+        .padding(.horizontal, 12)
+        .padding(.vertical, 8)
+        .background(runtime.theme.surfaceMuted, in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+    }
+
     private func placeholder(_ text: String, error: Bool = false) -> some View {
         Text(text)
-            .font(.system(size: 14))
+            .font(runtime.theme.font(exactly: 14, weight: .regular))
             .foregroundColor(error ? .red : .secondary)
             .multilineTextAlignment(.center)
             .frame(maxWidth: .infinity, minHeight: 160)

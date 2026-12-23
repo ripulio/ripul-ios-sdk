@@ -475,6 +475,7 @@ private struct CmsInspectorFieldRow: View {
             CmsColorField(
                 label: field.label,
                 value: props.string(field.key),
+                ownNames: runtime.theme.ownColourNames,
                 resolve: { runtime.color($0) },
                 onChange: onSet
             )
@@ -564,6 +565,8 @@ private struct CmsInspectorFieldRow: View {
 private struct CmsColorField: View {
     let label: String
     let value: String?
+    /// The colours the site's own theme names (docs/cms-theme-tokens.md).
+    let ownNames: [String]
     let resolve: (String?) -> Color?
     let onChange: (CmsJSON?) -> Void
 
@@ -586,6 +589,7 @@ private struct CmsColorField: View {
                 Text(label)
                 Spacer(minLength: 0)
                 tokenSwatches
+                if !ownNames.isEmpty { ownColours }
                 customColorPicker
             }
 
@@ -625,6 +629,24 @@ private struct CmsColorField: View {
                 .accessibilityLabel(swatch.label)
             }
         }
+    }
+
+    private var ownColours: some View {
+        RipulMenu {
+            ForEach(ownNames, id: \.self) { name in
+                Button { onChange(.string(name)) } label: {
+                    Label {
+                        Text(name.replacingOccurrences(of: "color.", with: ""))
+                    } icon: {
+                        Image(systemName: value == name ? "checkmark.circle.fill" : "circle.fill")
+                            .foregroundStyle(resolve(name) ?? .clear)
+                    }
+                }
+            }
+        } label: {
+            Image(systemName: "swatchpalette").frame(width: 28, height: 28)
+        }
+        .accessibilityLabel("This site's own colours")
     }
 
     private var customColorPicker: some View {

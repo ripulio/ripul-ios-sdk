@@ -25,14 +25,14 @@ final class NativeInteractionSnapshotTests: XCTestCase {
     func testADecisionCardCarriesItsLevelAndTitle() throws {
         let marked = try snapshot(["confirmAnswer": true,
             "decision": ["level": "release", "title": "Pay-in-advance fix in 3.1", "levelName": "Release call"],
-            "recipients": ["Peter Maude", "George Fairhall"],
-            "answeredBy": "George Fairhall",
+            "recipients": ["Peter Maude", "Sam Rivers"],
+            "answeredBy": "Sam Rivers",
             "isPermission": false])
         XCTAssertEqual(marked.decision?.level, "release")
         XCTAssertEqual(marked.decision?.title, "Pay-in-advance fix in 3.1")
         XCTAssertEqual(marked.decision?.levelName, "Release call")
-        XCTAssertEqual(marked.recipients, ["Peter Maude", "George Fairhall"])
-        XCTAssertEqual(marked.answeredBy, "George Fairhall")
+        XCTAssertEqual(marked.recipients, ["Peter Maude", "Sam Rivers"])
+        XCTAssertEqual(marked.answeredBy, "Sam Rivers")
         XCTAssertEqual(marked.isPermission, false)
     }
 }

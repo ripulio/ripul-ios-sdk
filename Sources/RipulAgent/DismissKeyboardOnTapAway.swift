@@ -23,7 +23,18 @@ public extension View {
 /// Installs one tap recognizer on the hosting window while the view is on
 /// screen. Window-level so taps on rows, headers and empty space all count;
 /// it never cancels or delays the touch it observes.
-private struct TapAwayInstaller: UIViewRepresentable {
+struct TapAwayInstaller: UIViewRepresentable {
+    /// System alerts own their keyboard. Ending editing from the presenting
+    /// window can move an alert's button out from under the first tap.
+    static func shouldDismiss(from view: UIView?) -> Bool {
+        var responder: UIResponder? = view
+        while let current = responder {
+            if current is UITextField || current is UITextView || current is UIAlertController { return false }
+            responder = current.next
+        }
+        return true
+    }
+
     func makeCoordinator() -> Coordinator { Coordinator() }
     func makeUIView(context: Context) -> InstallerView {
         let view = InstallerView()
@@ -61,14 +72,8 @@ private struct TapAwayInstaller: UIViewRepresentable {
 
         @objc private func tapped() { window?.endEditing(true) }
 
-        /// Taps in a field (including a search field) are for editing it.
         func gestureRecognizer(_ gestureRecognizer: UIGestureRecognizer, shouldReceive touch: UITouch) -> Bool {
-            var view = touch.view
-            while let current = view {
-                if current is UITextField || current is UITextView { return false }
-                view = current.superview
-            }
-            return true
+            TapAwayInstaller.shouldDismiss(from: touch.view)
         }
 
         func gestureRecognizer(_ gestureRecognizer: UIGestureRecognizer,

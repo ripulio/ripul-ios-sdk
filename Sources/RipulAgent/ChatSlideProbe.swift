@@ -234,14 +234,19 @@ public final class ChatSlideProbe {
 
     private init() {}
 
-    private var slideHeld = false
+    private lazy var deferredWork = ScrollDeferredWorkQueue(restDelay: Self.restBeforeFlush, didFlush: { keys, at, ms in
+        #if DEBUG
+        guard !DebugProbes.off else { return }
+        Self.lastFlush = (keys, at, ms)
+        #endif
+    })
 
     /// Finger down (idempotent across `.changed` frames).
     public func begin() {
         stopWork?.cancel()
         stopWork = nil
-        guard !slideHeld else { return }
-        slideHeld = true
+        guard !deferredWork.slideHeld else { return }
+        deferredWork.beginSlide()
         guard !DebugProbes.off else { return }
         MainThreadSampler.arm()
         startedAt = CACurrentMediaTime()
@@ -261,11 +266,12 @@ public final class ChatSlideProbe {
 
     /// Finger up; keep measuring through the settle animation.
     public func release(settle: TimeInterval = 0.7, label: String) {
-        guard slideHeld else { return }
+        guard deferredWork.slideHeld else { return }
         if !DebugProbes.off {
             releasedAt = CACurrentMediaTime()
             mark("release \(label)")
         }
+        stopWork?.cancel()
         let work = DispatchWorkItem { [weak self] in MainActor.assumeIsolated { self?.finish() } }
         stopWork = work
         DispatchQueue.main.asyncAfter(deadline: .now() + settle, execute: work)
@@ -311,44 +317,19 @@ public final class ChatSlideProbe {
         shared.mark(label())
     }
 
-    private var deferred: [String: () -> Void] = [:]
-    /// Scrolls the person is driving, by key (`holdForScroll`).
-    private var scrolls: Set<String> = []
-
     /// A scroll the person is driving (Home's, the Agents list's): while any
     /// is moving, `afterSlide` work waits as it does for a slide, and runs when
     /// the last one comes to rest. Live agent activity saved the session list's
     /// recency and redrew both lists about every two seconds, a 90 ms stall
     /// mid-scroll on an iPhone Duo (5 November 2026). Measures nothing.
     public static func holdForScroll(_ key: String, _ scrolling: Bool) {
-        if scrolling {
-            shared.scrolls.insert(key)
-            shared.restFlush?.cancel()
-            shared.restFlush = nil
-        } else if shared.scrolls.remove(key) != nil, shared.scrolls.isEmpty, shared.link == nil {
-            // After a moment's rest, not at once: a reader working down a chat flicks
-            // again as one fling settles, and the work let go then landed on the next
-            // fling's first frames (Home redrawn under the finger, a 42 ms frame on
-            // Peter's Duo, 13 November 2026). A new scroll within it keeps holding.
-            shared.restFlush?.cancel()
-            let flush = DispatchWorkItem {
-                MainActor.assumeIsolated {
-                    let probe = ChatSlideProbe.shared
-                    probe.restFlush = nil
-                    guard probe.scrolls.isEmpty, probe.link == nil else { return }
-                    probe.flushDeferred()
-                }
-            }
-            shared.restFlush = flush
-            DispatchQueue.main.asyncAfter(deadline: .now() + restBeforeFlush, execute: flush)
-        }
+        shared.deferredWork.holdForScroll(key, scrolling)
     }
 
     /// How long a scroll must rest before the work it held is let go (`holdForScroll`).
-    static let restBeforeFlush: TimeInterval = 0.4
-    /// The flush waiting out that rest.
-    private var restFlush: DispatchWorkItem?
-
+    /// 0.65 s covers normal human inter-flick pauses so `remoteSessionsChanged`,
+    /// `ScrollDeferredDefaults`, and live metrics do not flush right as the next flick starts.
+    static let restBeforeFlush: TimeInterval = 0.65
     #if DEBUG
     /// `-ripul.debug.noScrollHolds YES`: nothing waits for a slide or scroll,
     /// to measure what the holds keep from under the finger and to see when
@@ -362,7 +343,16 @@ public final class ChatSlideProbe {
         #if DEBUG
         if holdsOff { return false }
         #endif
-        return shared.slideHeld || !shared.scrolls.isEmpty || shared.restFlush != nil
+        return shared.deferredWork.isHolding
+    }
+
+    /// True while a scroll view other than `key` is actively scrolling (e.g. Home
+    /// scrolling while an Agents/Chat host remains mounted in a split/Duo layout).
+    public static func isHoldingScroll(otherThan key: String) -> Bool {
+        #if DEBUG
+        if holdsOff { return false }
+        #endif
+        return shared.deferredWork.isHoldingScroll(otherThan: key)
     }
 
     /// Run `work` now, or — while a chat/list slide is in flight (finger down
@@ -370,31 +360,23 @@ public final class ChatSlideProbe {
     /// settled. Later requests under the same key replace earlier ones, so a
     /// burst collapses to one run. For state no one needs mid-swipe (the
     /// session list rebuilt by live agent activity), whose publish would
-    /// otherwise re-render the whole shell during the drag. A fallback flush
-    /// caps the wait if a gesture ends without a release.
+    /// otherwise re-render the whole shell during the drag. A fallback checks
+    /// for rest but never releases an active gesture merely because time passed.
     public static func afterSlide(_ key: String, _ work: @escaping () -> Void) {
         #if DEBUG
         if holdsOff { work(); return }
         #endif
-        guard Self.isHolding else { work(); return }
-        let first = shared.deferred.isEmpty
-        shared.deferred[key] = work
-        shared.mark("deferred \(key)")
-        if first { shared.flushLater(after: 3, waited: 0) }
+        if shared.deferredWork.isHolding { shared.mark("deferred \(key)") }
+        shared.deferredWork.enqueue(key, work)
     }
 
-    /// The fallback flush. While a scroll is still held it waits for the
-    /// scroll to rest, ten seconds at most in all, so the work does not land
-    /// under the finger after all.
-    private func flushLater(after delay: TimeInterval, waited: TimeInterval) {
-        DispatchQueue.main.asyncAfter(deadline: .now() + delay) {
-            MainActor.assumeIsolated {
-                let shared = ChatSlideProbe.shared
-                if !shared.scrolls.isEmpty, waited + delay < 10 {
-                    shared.flushLater(after: 0.5, waited: waited + delay)
-                } else {
-                    shared.flushDeferred()
-                }
+    /// Suspends until no scroll or slide is active, returning immediately when idle.
+    /// Used by periodic background polls so they never fire mid-fling.
+    public static func waitForScrollRest() async {
+        guard isHolding else { return }
+        await withCheckedContinuation { (continuation: CheckedContinuation<Void, Never>) in
+            shared.deferredWork.enqueueWaiter {
+                continuation.resume()
             }
         }
     }
@@ -404,20 +386,6 @@ public final class ChatSlideProbe {
     /// names the work its scroll's end let go.
     public private(set) static var lastFlush: (keys: [String], at: CFTimeInterval, ms: Double) = ([], 0, 0)
     #endif
-
-    private func flushDeferred() {
-        let pending = deferred
-        deferred = [:]
-        #if DEBUG
-        let started = DebugProbes.off ? nil : CACurrentMediaTime()
-        #endif
-        for work in pending.values { work() }
-        #if DEBUG
-        if let started {
-            Self.lastFlush = (pending.keys.sorted(), started, (CACurrentMediaTime() - started) * 1000)
-        }
-        #endif
-    }
 
     /// Mark a body evaluation and, in debug builds, WHY it ran: SwiftUI's own
     /// `_printChanges()` report ("ContentView: _selectedTab changed."). That
@@ -564,8 +532,7 @@ public final class ChatSlideProbe {
     }
 
     private func finish() {
-        slideHeld = false
-        defer { flushDeferred() }
+        defer { deferredWork.endSlide() }
         guard !DebugProbes.off else {
             stopWork = nil
             return
@@ -611,6 +578,8 @@ public enum ChatSlideProbe {
     public static func afterSlide(_ key: String, _ work: @escaping () -> Void) { work() }
     public static func holdForScroll(_ key: String, _ scrolling: Bool) {}
     public static var isHolding: Bool { false }
+    public static func isHoldingScroll(otherThan key: String) -> Bool { false }
+    public static func waitForScrollRest() async {}
 }
 #endif
 

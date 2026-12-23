@@ -7,7 +7,7 @@ The shape, the rules and the web's half are in `chrome-extension/docs/architectu
 | `Sessions/GlassSwipeList.swift` | The shared swipe vocabulary (`GlassSwipeAction`, `GlassSwipeSet`, `glassSwipeActions`) and `GlassSwipeList`, a `List` of rows of any height that sizes itself to its rows |
 | `Sessions/GlassComponents.swift` | `GlassListSection` takes `swipeActions:` through the same modifier |
 | `CmsRender/CmsSwipe.swift` | The rules (`CmsSwipe.resolve`), icons (a nav key, else an SF Symbol name) and the conversion to a `GlassSwipeSet` |
-| `CmsRender/CmsRowActionRunner.swift` | Runs an action for a grid list row or a link list row: the inputs from the row, the asked form, the confirm (the action's, else the mutation's), the success note and the failure |
+| `CmsRender/CmsItemActionRunner.swift` | Runs an action for a grid list row or a link list row: the inputs from the row, the asked form, the confirm (the action's, else the mutation's), the success note and the failure |
 | `CmsCardsBlock.swift`, `CmsListStyleViews.swift`, `CmsAgGridBlock.swift`, `CmsLinkListBlock.swift` | Where cards, list style rows, the grid's phone list and link list rows take them |
 
 ## Native-first: the system's swipe actions
@@ -34,6 +34,7 @@ The shape, the rules and the web's half are in `chrome-extension/docs/architectu
   - A group's cards don't swipe.
   - A card's action runs as its buttons do: the asked form, a confirm, the pending variant, the refetch.
 - **Confirm text:** a card button's confirm now names its button ("Archive", "Delete"), not "Run".
+- **A question of its own:** an action's `confirm` may be `{ title, message, label }`, with the row's values in its slots ("Delete {name}?"). The alert takes that title and button, and the button is red for a destructive action or one coloured `error`. Slots that are all empty leave a question in the action's own words, never none.
 
 ## Limits
 

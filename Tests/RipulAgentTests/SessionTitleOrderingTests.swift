@@ -48,7 +48,7 @@ import XCTest
             lastModified: Date(),
             isRunning: false,
             projectName: "ripul",
-            cwd: "/Users/petermaude/Documents/ripul",
+            cwd: "/Users/dev/Documents/ripul",
             gitBranch: "main",
             messageCount: 100,
             provider: "claude-cli",

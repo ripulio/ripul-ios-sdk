@@ -349,12 +349,59 @@ struct SessionFamilies: Equatable {
         return result
     }
 
+    /// Splits a search query into lowercase non-empty terms for multi-word AND matching.
+    static func searchQueryTerms(_ rawQuery: String) -> [String] {
+        rawQuery.split(whereSeparator: \.isWhitespace)
+            .map { String($0).lowercased() }
+            .filter { !$0.isEmpty }
+    }
+
+    /// Classifies how directly `session` matches whitespace-split lowercase `terms`:
+    /// - `3`: every term appears in `title`
+    /// - `2`: every term appears across `title`, `projectName`, `gitBranch`, with at least one in `title`
+    /// - `1`: every term appears across `projectName` / `gitBranch` (none in `title`)
+    /// - `0`: message-body match (`hasMessageHit == true`, only when "In messages" is enabled)
+    /// - `nil`: no direct match
+    static func searchMatchTier(
+        for session: UnifiedSession,
+        terms: [String],
+        hasMessageHit: Bool = false
+    ) -> Int? {
+        guard !terms.isEmpty else { return nil }
+        let titleLower = session.title.lowercased()
+        let projectLower = session.projectName?.lowercased() ?? ""
+        let branchLower = session.gitBranch?.lowercased() ?? ""
+        var allInTitle = true
+        var anyInTitle = false
+        var allInMetadata = true
+        for term in terms {
+            if titleLower.contains(term) {
+                anyInTitle = true
+            } else {
+                allInTitle = false
+                if !projectLower.contains(term) && !branchLower.contains(term) {
+                    allInMetadata = false
+                    break
+                }
+            }
+        }
+        if allInMetadata {
+            if allInTitle { return 3 }
+            return anyInTitle ? 2 : 1
+        }
+        return hasMessageHit ? 0 : nil
+    }
+
     /// - Parameters:
     ///   - open: Heads of families whose folds the person has opened.
     ///   - closed: Heads of families whose started chats the person has put away.
     ///   - folds: False ignores `closed` and `open` folding and shows every row flat.
+    ///   - priority: Optional relevance tier (larger comes first; lifted across family members).
+    ///     Used during search so title matches always rank above repo/branch and body hits.
     ///   - recency: A row's place in time; larger is more recent. Called once a row.
     ///   - mustShow: A started chat that may not be folded away. Called once a started chat.
+    ///   - mustReveal: A started chat that must also auto-open a closed parent branch (e.g., a
+    ///     child that directly matches a search query). Called once a started chat.
     ///   - placedUnder: Where the person has put a chat: the key of the chat it is under,
     ///     "" for by itself, nil when they have made no choice. Called once a row.
     ///   - maxConversations: When set, lifts and sorts all root conversations first, then
@@ -365,13 +412,16 @@ struct SessionFamilies: Equatable {
         closed: Set<String> = [],
         folds foldsFamilies: Bool = true,
         isPinned: (UnifiedSession) -> Bool = { _ in false },
+        priority: (UnifiedSession) -> Int = { _ in 0 },
         recency: (UnifiedSession) -> Int,
         mustShow: (UnifiedSession) -> Bool = { _ in false },
+        mustReveal: (UnifiedSession) -> Bool = { _ in false },
         heldOrder: [String]? = nil,
         placedUnder: (UnifiedSession) -> String? = { _ in nil },
         maxConversations: Int? = nil
     ) -> SessionFamilies {
         let pinned = sessions.map(isPinned)
+        let ownPriority = sessions.map(priority)
         let ownRecency = sessions.map(recency)
         let parent = resolveParents(in: sessions, placedUnder: placedUnder)
 
@@ -381,12 +431,14 @@ struct SessionFamilies: Equatable {
             if let above = parent[index] { children[above].append(index) } else { heads.append(index) }
         }
 
-        // A family sits where its most recently active member would.
+        // A family sits where its highest-priority / most recently active member would.
+        var priorityOfFamily = ownPriority
         var recencyOfFamily = ownRecency
         var lastUsedOfFamily = sessions.map(\.lastUsed)
         func lift(_ index: Int) {
             for child in children[index] {
                 lift(child)
+                priorityOfFamily[index] = max(priorityOfFamily[index], priorityOfFamily[child])
                 recencyOfFamily[index] = max(recencyOfFamily[index], recencyOfFamily[child])
                 lastUsedOfFamily[index] = max(lastUsedOfFamily[index], lastUsedOfFamily[child])
             }
@@ -402,6 +454,7 @@ struct SessionFamilies: Equatable {
         }
         heads.sort { a, b in
             if let held = heldComparison(a, b) { return held }
+            if priorityOfFamily[a] != priorityOfFamily[b] { return priorityOfFamily[a] > priorityOfFamily[b] }
             if pinned[a] != pinned[b] { return pinned[a] }
             if recencyOfFamily[a] != recencyOfFamily[b] { return recencyOfFamily[a] > recencyOfFamily[b] }
             return lastUsedOfFamily[a] > lastUsedOfFamily[b]
@@ -409,17 +462,35 @@ struct SessionFamilies: Equatable {
 
         let placedHeads = maxConversations.map { Array(heads.prefix(max(0, $0))) } ?? heads
 
-        // A started chat stays in sight while it must be shown, or a chat under
-        // it must: folding it away would take that one with it.
+        // A started chat stays in sight while it must be shown (or revealed), or a
+        // chat under it must: folding it away would take that one with it. Any
+        // descendant needing reveal also auto-opens a closed parent branch.
+        // A pinned child (or one holding a pinned descendant) also stays out of
+        // the "N more" fold without flagging a closed parent as needing attention.
         var staysShown = [Bool](repeating: false, count: sessions.count)
+        var staysUnfolded = [Bool](repeating: false, count: sessions.count)
+        var headRevealsChild = [Bool](repeating: false, count: sessions.count)
         @discardableResult
-        func mark(_ index: Int) -> Bool {
-            var stays = mustShow(sessions[index])
-            for child in children[index] where mark(child) { stays = true }
+        func mark(_ index: Int) -> (stays: Bool, unfolded: Bool, reveals: Bool) {
+            let revealHere = mustReveal(sessions[index])
+            var stays = revealHere || mustShow(sessions[index])
+            var unfolded = stays || pinned[index]
+            var reveals = revealHere
+            for child in children[index] {
+                let sub = mark(child)
+                if sub.stays { stays = true }
+                if sub.unfolded { unfolded = true }
+                if sub.reveals { reveals = true }
+            }
             staysShown[index] = stays
-            return stays
+            staysUnfolded[index] = unfolded
+            return (stays, unfolded, reveals)
         }
-        for head in placedHeads { for child in children[head] { mark(child) } }
+        for head in placedHeads {
+            for child in children[head] {
+                if mark(child).reveals { headRevealsChild[head] = true }
+            }
+        }
 
         var all: [UnifiedSession] = []
         var visible: [UnifiedSession] = []
@@ -447,18 +518,22 @@ struct SessionFamilies: Equatable {
 
             let started = children[index].sorted { a, b in
                 if let held = heldComparison(a, b) { return held }
+                if priorityOfFamily[a] != priorityOfFamily[b] { return priorityOfFamily[a] > priorityOfFamily[b] }
+                if pinned[a] != pinned[b] { return pinned[a] }
                 return recencyOfFamily[a] != recencyOfFamily[b] ? recencyOfFamily[a] > recencyOfFamily[b] : lastUsedOfFamily[a] > lastUsedOfFamily[b]
             }
             guard !started.isEmpty else { return 0 }
 
-            // Put away by the person. A search still shows every match.
-            let isClosed = level == 0 && foldsFamilies && (closed.contains(session.id) || closed.contains(session.metadataKey))
+            // Put away by the person, unless a directly matching child must be revealed.
+            let isClosed = level == 0 && foldsFamilies
+                && !headRevealsChild[index]
+                && (closed.contains(session.id) || closed.contains(session.metadataKey))
 
             // Only the head of a family folds: one control a family, after its last row.
             var folded: Set<Int> = []
             var fold: Fold?
             if level == 0 && foldsFamilies && !isClosed {
-                let quiet = started.filter { !staysShown[$0] }
+                let quiet = started.filter { !staysUnfolded[$0] }
                 let beyond = Array(quiet.dropFirst(quietShown))
                 // A control costs a row: it has to hide at least two to earn it.
                 if beyond.count >= 2 {
@@ -576,6 +651,95 @@ extension SessionFamilies {
         let machineId = id[..<cut], local = id[id.index(after: cut)...]
         guard machineId.count > prefix.count, !local.isEmpty else { return nil }
         return (String(machineId), String(local))
+    }
+
+    /// Resolve ancestor parent keys (up to 8 levels, cycle-safe) for `keys`,
+    /// preferring explicit `placements` and falling back to `startedByByKey`.
+    /// An explicit empty placement (`""`, placed by itself) stops the walk.
+    ///
+    /// Used when building host `?include=` lists and hydrating missing pinned
+    /// chats so a pinned child's older parent stays loaded alongside it instead
+    /// of leaving the child orphaned at the top level.
+    static func ancestorKeys(
+        for keys: [String],
+        placements: [String: String],
+        startedByByKey: [String: SessionStartedBy] = [:]
+    ) -> [String] {
+        guard !keys.isEmpty, !placements.isEmpty || !startedByByKey.isEmpty else { return [] }
+
+        func lookupAliases(_ raw: String) -> [String] {
+            let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+            guard !trimmed.isEmpty else { return [] }
+            let canon = UnifiedSession.canonicalKey(trimmed)
+            var out: [String] = [trimmed]
+            if canon != trimmed { out.append(canon) }
+            if let colon = canon.firstIndex(of: ":") {
+                let suffix = String(canon[canon.index(after: colon)...])
+                if !suffix.isEmpty, suffix != canon { out.append(suffix) }
+            }
+            let uuid = UnifiedSession.cliUuid(for: out.last ?? canon)
+            if !out.contains(uuid) { out.append(uuid) }
+            return out
+        }
+
+        var normalizedPlacements: [String: String] = [:]
+        if !placements.isEmpty {
+            normalizedPlacements.reserveCapacity(placements.count * 2)
+            for (k, v) in placements {
+                for alias in lookupAliases(k) where normalizedPlacements[alias] == nil {
+                    normalizedPlacements[alias] = v
+                }
+            }
+        }
+
+        var normalizedStartedBy: [String: SessionStartedBy] = [:]
+        if !startedByByKey.isEmpty {
+            normalizedStartedBy.reserveCapacity(startedByByKey.count * 2)
+            for (k, v) in startedByByKey {
+                for alias in lookupAliases(k) where normalizedStartedBy[alias] == nil {
+                    normalizedStartedBy[alias] = v
+                }
+            }
+        }
+
+        func nextParent(for key: String) -> String? {
+            let aliases = lookupAliases(key)
+            for alias in aliases {
+                if let placed = normalizedPlacements[alias] {
+                    // Explicit "" means "by itself": do not fall back to startedBy.
+                    return placed.isEmpty ? nil : placed
+                }
+            }
+            for alias in aliases {
+                if let starter = normalizedStartedBy[alias] {
+                    if let sessionId = starter.sessionId, !sessionId.isEmpty {
+                        return sessionId
+                    }
+                    let agentId = onAnotherMac(starter.agentId)?.id ?? starter.agentId
+                    if !agentId.isEmpty { return agentId }
+                }
+            }
+            return nil
+        }
+
+        var emitted = Set<String>()
+        var ancestors: [String] = []
+        for start in keys {
+            var visited = Set(lookupAliases(start))
+            var current = start
+            for _ in 0..<8 {
+                guard let parent = nextParent(for: current) else { break }
+                let parentAliases = lookupAliases(parent)
+                guard !parentAliases.isEmpty, visited.isDisjoint(with: parentAliases) else { break }
+                visited.formUnion(parentAliases)
+                if emitted.isDisjoint(with: parentAliases) {
+                    emitted.formUnion(parentAliases)
+                    ancestors.append(parent)
+                }
+                current = parent
+            }
+        }
+        return ancestors
     }
 
     /// The chats these ids name, and every chat the list puts under one of them,

@@ -4,6 +4,8 @@ The iPhone half of `docs/plans/cms-sidebar.md` (Peter, 28 October 2026: "extend 
 
 ## The pieces
 
+In the iOS simulator preview, a query-backed multi-select list can set `selectNewOptions: true`. Each successful option refresh retains earlier selections still available, checks newly introduced IDs, and removes retired IDs. Previously unchecked IDs stay off unless needed to meet `minSelected`. Loading and error states leave the prior selection intact. The list keeps the last successful ID set in the runtime so the hidden list and the open drawer agree. The default remains a one-time initial selection.
+
 | Piece | Where | What iPhone does |
 |---|---|---|
 | `listSelector`, natively | `CmsListSelectorBlock.swift` (`CmsChoiceList`, `CmsChoiceOption`) | A choice list drawn in the sidebar's idiom: clean rows, 40 tall. It is described in the next section. |

@@ -148,12 +148,6 @@ struct CmsReport: Equatable {
             .trimmingCharacters(in: CharacterSet(charactersIn: "-"))
         return "\(base.isEmpty ? "report" : String(base.prefix(60))).\(ext)"
     }
-
-    /// The CSV written to a temporary file, for the share sheet.
-    func csvFile() -> URL? {
-        let url = FileManager.default.temporaryDirectory.appendingPathComponent(fileName())
-        do { try csv.write(to: url, atomically: true, encoding: .utf8); return url } catch { return nil }
-    }
 }
 
 /// A report drawn natively: headline figures, each group's bars, the notes
@@ -171,12 +165,17 @@ struct CmsReportView: View {
         }
     }
 
+    /// The site's font.
+    private func lettering(_ size: CGFloat, _ weight: Font.Weight = .regular) -> Font {
+        runtime.theme.font(exactly: size, weight: weight)
+    }
+
     var body: some View {
         VStack(alignment: .leading, spacing: 18) {
             HStack(alignment: .firstTextBaseline) {
-                Text(report.title.isEmpty ? "Report" : report.title).font(.system(size: 20, weight: .bold))
+                Text(report.title.isEmpty ? "Report" : report.title).font(lettering(20, .bold))
                 if let badge = report.badge {
-                    Text(badge.text).font(.system(size: 12, weight: .bold)).foregroundColor(color(badge.tone))
+                    Text(badge.text).font(lettering(12, .bold)).foregroundColor(color(badge.tone))
                         .padding(.horizontal, 8).padding(.vertical, 3)
                         .background(Capsule().fill(color(badge.tone).opacity(0.14)))
                 }
@@ -185,8 +184,8 @@ struct CmsReportView: View {
                 LazyVGrid(columns: [GridItem(.flexible()), GridItem(.flexible())], spacing: 10) {
                     ForEach(Array(report.stats.enumerated()), id: \.offset) { _, s in
                         VStack(alignment: .leading, spacing: 2) {
-                            Text(s.value).font(.system(size: 20, weight: .bold)).foregroundColor(color(s.tone))
-                            Text(s.label).font(.system(size: 12)).foregroundColor(runtime.theme.textSecondary)
+                            Text(s.value).font(lettering(20, .bold)).foregroundColor(color(s.tone))
+                            Text(s.label).font(lettering(12)).foregroundColor(runtime.theme.textSecondary)
                         }
                         .padding(12)
                         .frame(maxWidth: .infinity, alignment: .leading)
@@ -197,31 +196,31 @@ struct CmsReportView: View {
             ForEach(Array(report.groups.enumerated()), id: \.offset) { _, g in
                 VStack(alignment: .leading, spacing: 8) {
                     VStack(alignment: .leading, spacing: 1) {
-                        Text(g.title).font(.system(size: 15, weight: .bold))
-                        if !g.detail.isEmpty { Text(g.detail).font(.system(size: 12)).foregroundColor(runtime.theme.textSecondary) }
+                        Text(g.title).font(lettering(15, .bold))
+                        if !g.detail.isEmpty { Text(g.detail).font(lettering(12)).foregroundColor(runtime.theme.textSecondary) }
                     }
                     ForEach(Array(g.bars.enumerated()), id: \.offset) { _, b in
                         VStack(alignment: .leading, spacing: 3) {
                             HStack {
-                                Text(b.label).font(.system(size: 13))
+                                Text(b.label).font(lettering(13))
                                 Spacer()
                                 if let worked = b.worked {
                                     Text(b.planned.map { "\(Self.h(worked)) of \(Self.h($0))" } ?? Self.h(worked))
-                                        .font(.system(size: 12)).foregroundColor(runtime.theme.textSecondary)
+                                        .font(lettering(12)).foregroundColor(runtime.theme.textSecondary)
                                 } else if let amount = b.amount {
-                                    Text(Self.h(amount)).font(.system(size: 12)).foregroundColor(runtime.theme.textSecondary)
+                                    Text(Self.h(amount)).font(lettering(12)).foregroundColor(runtime.theme.textSecondary)
                                 }
                             }
                             ProgressView(value: b.value).tint(color(b.tone))
-                            if !b.note.isEmpty { Text(b.note).font(.system(size: 12)).foregroundColor(color(b.tone)) }
+                            if !b.note.isEmpty { Text(b.note).font(lettering(12)).foregroundColor(color(b.tone)) }
                         }
                     }
                 }
             }
             ForEach(Array(report.notes.enumerated()), id: \.offset) { _, n in
                 VStack(alignment: .leading, spacing: 2) {
-                    if !n.title.isEmpty { Text(n.title).font(.system(size: 14, weight: .bold)) }
-                    Text(n.text).font(.system(size: 13.5))
+                    if !n.title.isEmpty { Text(n.title).font(lettering(14, .bold)) }
+                    Text(n.text).font(lettering(13.5))
                 }
                 .padding(12)
                 .frame(maxWidth: .infinity, alignment: .leading)
@@ -230,16 +229,16 @@ struct CmsReportView: View {
             if let table = report.table {
                 ScrollView(.horizontal) {
                     Grid(alignment: .leading, horizontalSpacing: 14, verticalSpacing: 6) {
-                        GridRow { ForEach(table.columns, id: \.self) { Text($0).font(.system(size: 12, weight: .bold)) } }
+                        GridRow { ForEach(table.columns, id: \.self) { Text($0).font(lettering(12, .bold)) } }
                         Divider()
                         ForEach(Array(table.rows.prefix(200).enumerated()), id: \.offset) { _, row in
-                            GridRow { ForEach(Array(row.enumerated()), id: \.offset) { Text($0.element).font(.system(size: 12)) } }
+                            GridRow { ForEach(Array(row.enumerated()), id: \.offset) { Text($0.element).font(lettering(12)) } }
                         }
                     }
                 }
                 if table.rows.count > 200 {
                     Text("Showing 200 of \(table.rows.count) rows; the spreadsheet has them all.")
-                        .font(.system(size: 12)).foregroundColor(runtime.theme.textSecondary)
+                        .font(lettering(12)).foregroundColor(runtime.theme.textSecondary)
                 }
             }
         }

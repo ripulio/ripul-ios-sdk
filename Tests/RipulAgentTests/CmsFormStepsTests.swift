@@ -1,4 +1,5 @@
 import XCTest
+import RipulTestSupport
 @testable import RipulAgent
 
 /// Form steps, `showWhen`, waiting and creatable choices against the table
@@ -8,13 +9,9 @@ import XCTest
 final class CmsFormStepsTests: XCTestCase {
     typealias S = CmsFormSteps
 
-    private static let table: [String: Any] = {
-        let url = URL(fileURLWithPath: #filePath)
-            .deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
-            .appendingPathComponent("chrome-extension/packages/shared-types/src/cmsFormSteps.cases.json")
-        let data = try! Data(contentsOf: url)
-        return try! JSONSerialization.jsonObject(with: data) as! [String: Any]
-    }()
+    private static let table = Result {
+        try RepositoryFixtures.sharedTable("cmsFormSteps.cases.json", from: #filePath)
+    }
 
     private func json(_ any: Any?) -> CmsJSON? {
         guard let any, !(any is NSNull) else { return any is NSNull ? .null : nil }
@@ -28,8 +25,8 @@ final class CmsFormStepsTests: XCTestCase {
         return try? JSONDecoder().decode(T.self, from: data)
     }
 
-    private func cases(_ key: String) -> [[String: Any]] {
-        let list = Self.table[key] as? [[String: Any]] ?? []
+    private func cases(_ key: String) throws -> [[String: Any]] {
+        let list = try Self.table.get()[key] as? [[String: Any]] ?? []
         XCTAssertFalse(list.isEmpty, "the table has \(key) cases")
         return list
     }
@@ -37,8 +34,8 @@ final class CmsFormStepsTests: XCTestCase {
     private func inputs(_ c: [String: Any]) -> [CmsActionInputDef] { decode([CmsActionInputDef].self, c["inputs"]) ?? [] }
     private func values(_ c: [String: Any], _ key: String = "values") -> [String: CmsJSON] { json(c[key])?.objectValue ?? [:] }
 
-    func testWhenOne() {
-        for c in cases("whenOne") {
+    func testWhenOne() throws {
+        for c in try cases("whenOne") {
             let name = c["name"] as! String
             let query = decode(CmsActionOptionsQuery.self, (c["options"] as! [String: Any]).merging(["querySlug": "q"]) { a, _ in a })
             let st = c["state"] as! [String: Any]
@@ -60,8 +57,8 @@ final class CmsFormStepsTests: XCTestCase {
         }
     }
 
-    func testChoiceStyle() {
-        for c in cases("choiceStyle") {
+    func testChoiceStyle() throws {
+        for c in try cases("choiceStyle") {
             let name = c["name"] as! String
             let input = decode(CmsActionInputDef.self, (c["input"] as? [String: Any]).map { $0.merging(["name": "x", "type": "string"]) { a, _ in a } })
             guard let input else { return XCTFail("\(name): input") }
@@ -69,8 +66,8 @@ final class CmsFormStepsTests: XCTestCase {
         }
     }
 
-    func testEmptyChoice() {
-        for c in cases("emptyChoice") {
+    func testEmptyChoice() throws {
+        for c in try cases("emptyChoice") {
             let name = c["name"] as! String
             let input = decode(CmsActionInputDef.self, (c["input"] as? [String: Any]).map { $0.merging(["name": "x", "type": "string"]) { a, _ in a } })
             guard let input else { return XCTFail("\(name): input") }
@@ -79,8 +76,8 @@ final class CmsFormStepsTests: XCTestCase {
         }
     }
 
-    func testChoiceTile() {
-        for c in cases("choiceTile") {
+    func testChoiceTile() throws {
+        for c in try cases("choiceTile") {
             let name = c["name"] as! String
             let expect = c["expect"] as! [String: String]
             let key = c["key"] as! String
@@ -89,22 +86,22 @@ final class CmsFormStepsTests: XCTestCase {
         }
     }
 
-    func testShowWhen() {
-        for c in cases("showWhen") {
+    func testShowWhen() throws {
+        for c in try cases("showWhen") {
             let name = c["name"] as! String
             XCTAssertEqual(S.holds(decode(CmsShowWhen.self, c["rule"]), json(c["value"])), c["holds"] as? Bool, name)
         }
     }
 
-    func testHiddenFollowsTheChain() {
-        for c in cases("hidden") {
+    func testHiddenFollowsTheChain() throws {
+        for c in try cases("hidden") {
             let name = c["name"] as! String
             XCTAssertEqual(S.hidden(inputs(c), values: values(c)), Set(c["hidden"] as! [String]), name)
         }
     }
 
-    func testVisibleSteps() {
-        for c in cases("steps") {
+    func testVisibleSteps() throws {
+        for c in try cases("steps") {
             let name = c["name"] as! String
             let form = decode(CmsFormDef.self, c["form"])
             let got = S.visible(inputs(c), form: form, values: values(c), fixed: Set(c["fixed"] as? [String] ?? []))
@@ -114,8 +111,8 @@ final class CmsFormStepsTests: XCTestCase {
         }
     }
 
-    func testValidateSkipsWhatShowWhenKeepsOut() {
-        for c in cases("validate") {
+    func testValidateSkipsWhatShowWhenKeepsOut() throws {
+        for c in try cases("validate") {
             let name = c["name"] as! String
             let check = CmsActionForm.check(inputs(c), supplied: values(c, "supplied"))
             XCTAssertEqual(check.missing, c["missing"] as! [String], name)
@@ -123,8 +120,8 @@ final class CmsFormStepsTests: XCTestCase {
         }
     }
 
-    func testOptionsParams() {
-        for c in cases("optionsParams") {
+    func testOptionsParams() throws {
+        for c in try cases("optionsParams") {
             let name = c["name"] as! String
             let params = c["params"] as? [String: String]
             let result = c["result"] as! [String: Any]
@@ -139,14 +136,14 @@ final class CmsFormStepsTests: XCTestCase {
         }
     }
 
-    func testDependsOn() {
-        for c in cases("dependsOn") {
+    func testDependsOn() throws {
+        for c in try cases("dependsOn") {
             XCTAssertEqual(S.dependsOn(c["params"] as? [String: String]), c["names"] as! [String], c["name"] as! String)
         }
     }
 
-    func testCreate() {
-        for c in cases("create") {
+    func testCreate() throws {
+        for c in try cases("create") {
             let name = c["name"] as! String
             let create = decode(CmsOptionsCreate.self, c["create"])!
             let text = c["text"] as! String
@@ -195,8 +192,8 @@ final class CmsFormStepsTests: XCTestCase {
         XCTAssertEqual(again.steps, form?.steps)
     }
 
-    func testChoiceRoles() {
-        let t = Self.table["choiceRoles"] as! [String: Any]
+    func testChoiceRoles() throws {
+        let t = try Self.table.get()["choiceRoles"] as! [String: Any]
         let rows = (json(t["rows"])?.arrayValue ?? []).compactMap(\.objectValue)
         let fills = (t["fills"] as! [[String: Any]])[0]["fills"] as! [String: String]
         var q = CmsActionOptionsQuery(querySlug: "q", valueColumn: "key")
@@ -216,14 +213,52 @@ final class CmsFormStepsTests: XCTestCase {
         }
     }
 
-    func testRowFormActions() {
-        for c in cases("rowFormActions") {
+    func testRowFormActions() throws {
+        for c in try cases("rowFormActions") {
             let name = c["name"] as! String
             let a = c["action"] as! [String: Any]
             let action = CmsRowFormSpec.Action(label: "x", mutationSlug: "m", values: (a["values"] as? [String: String]) ?? [:])
             let record = json(c["record"])?.objectValue ?? [:]
             let got = CmsRowFormSpec.actionParams(action, inputNames: c["inputs"] as! [String], record: record)
             XCTAssertEqual(got, json(c["expect"])?.objectValue ?? [:], name)
+        }
+    }
+
+    func testGroupedChoices() throws {
+        let g = try Self.table.get()["groupedChoices"] as! [String: Any]
+        for c in g["groups"] as! [[String: Any]] {
+            let name = c["name"] as! String
+            let query = decode(CmsActionOptionsQuery.self, (c["query"] as! [String: Any]).merging(["querySlug": "q", "valueColumn": "id"]) { a, _ in a })!
+            let choices = (c["choices"] as! [[String: Any]]).map { item in
+                CmsFormChoice(value: item["value"] as! String, label: item["label"] as! String,
+                              description: item["description"] as? String,
+                              row: json(item["row"])?.objectValue ?? [:])
+            }
+            let got: [[String: String]] = query.groupChoices(choices, label: \.label, row: \.row).map { entry in
+                switch entry {
+                case .single(let ch, _): return ["kind": "single", "value": ch.value]
+                case .header(let k, let l, let rep): return ["kind": "header", "groupKey": k, "label": l, "representative": rep.value]
+                case .child(let k, let l, let ch): return ["kind": "child", "groupKey": k, "label": l, "value": ch.value]
+                }
+            }
+            let want = c["expect"] as! [[String: String]]
+            XCTAssertEqual(got, want, name)
+        }
+        for c in g["trailing"] as! [[String: Any]] {
+            let name = c["name"] as! String
+            let query = decode(CmsActionOptionsQuery.self, (c["query"] as! [String: Any]).merging(["querySlug": "q", "valueColumn": "id"]) { a, _ in a })!
+            let row = json(c["row"])?.objectValue ?? [:]
+            XCTAssertEqual(query.trailing(row), c["expect"] as? String, name)
+        }
+        for c in g["triggerDisplay"] as! [[String: Any]] {
+            let name = c["name"] as! String
+            let query = decode(CmsActionOptionsQuery.self, (c["query"] as! [String: Any]).merging(["querySlug": "q", "valueColumn": "id"]) { a, _ in a })!
+            let ch = c["choice"] as! [String: Any]
+            let row = json(ch["row"])?.objectValue ?? [:]
+            let got = query.triggerDisplay(label: ch["label"] as! String, description: ch["description"] as? String, row: row)
+            let expect = c["expect"] as! [String: Any]
+            XCTAssertEqual(got.title, expect["title"] as? String, name)
+            XCTAssertEqual(got.subtitle, expect["subtitle"] as? String, name)
         }
     }
 }

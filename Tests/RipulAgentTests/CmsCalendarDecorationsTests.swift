@@ -13,6 +13,26 @@ final class CmsCalendarDecorationsTests: XCTestCase {
         list.map { $0.mapValues { $0 is NSNull ? CmsJSON.null : json($0) } }
     }
 
+    func testHeaderSelectionUsesQueryOrderAndBoundedImages() throws {
+        let data = rows([["id": 1, "name": "Atlas", "key": "ring"],
+                         ["id": 2, "name": "Poster", "symbol": "star.fill"],
+                         ["id": 3, "name": "Map"]])
+        let spec = try XCTUnwrap(json(["labelColumn": "name", "iconColumn": "symbol",
+                                        "image": [["source": "prints", "column": "key"]],
+                                        "maxIcons": 1, "allLabel": "All {count} prints",
+                                        "manyLabel": "{count} prints"]).objectValue)
+        let all = try XCTUnwrap(D.headerSelection(spec, rows: data, selection: nil))
+        XCTAssertEqual(all.label, "All 3 prints")
+        XCTAssertEqual(all.items.markers.count, 1)
+        XCTAssertEqual(all.items.markers.first?.images, [.source("prints", value: "ring")])
+        let some = try XCTUnwrap(D.headerSelection(spec, rows: data, selection: "3, 2"))
+        XCTAssertEqual(some.label, "2 prints")
+        XCTAssertEqual(some.items.markers.first?.icon, "star.fill")
+        XCTAssertEqual(D.headerSelection(spec, rows: data, selection: "2")?.label, "Poster")
+        XCTAssertEqual(D.headerSelection(spec, rows: data, selection: "99")?.label, all.label)
+        XCTAssertNil(D.headerSelection(spec, rows: [], selection: nil))
+    }
+
     private lazy var fill = D.dayFill(json([
         "column": "state",
         "values": [
@@ -21,6 +41,73 @@ final class CmsCalendarDecorationsTests: XCTestCase {
             ["value": "holiday", "color": "color.primary"],
         ],
     ]))!
+
+    func testInsideRingUsesDistinctKeysEvenWhenTwoRecordsShareAColour() throws {
+        let base: [String: Any] = ["column": "state", "values": [["value": "pay", "color": "#fff"]],
+                                  "colorColumn": "ink", "whenSeveral": "#FFFFFF"]
+        let old = try XCTUnwrap(D.dayRing(json(base)))
+        XCTAssertEqual(old.outset, 3)
+        XCTAssertEqual(old.inset(side: 32), -3)
+        let ring = try XCTUnwrap(D.dayRing(json(base.merging([
+            "keyColumn": "id", "labelColumn": "name", "placement": "inside", "gap": 2
+        ]) { _, v in v })))
+        XCTAssertEqual(ring.outset, 0)
+        XCTAssertEqual(ring.inset(side: 32), 2)
+        let data = rows([
+            ["d": "2026-12-01", "state": "pay", "id": 1, "name": "Cafe", "ink": "#ac0"],
+            ["d": "2026-12-01", "state": "pay", "id": "1", "name": "Cafe", "ink": "#ac0"],
+            ["d": "2026-12-01", "state": "pay", "id": 2, "name": "Deli", "ink": "#AC0"]
+        ])
+        func mark(_ config: D.DayRing, count: Int) -> D.RingMark? {
+            D.decorate(rows: Array(data.prefix(count)), dateColumn: "d", fill: nil, markers: nil,
+                       ring: config)["2026-12-01"]?.ring
+        }
+        XCTAssertEqual(mark(old, count: 3)?.several, false)
+        XCTAssertEqual(mark(ring, count: 2)?.color, "#ac0")
+        XCTAssertEqual(mark(ring, count: 3)?.color, "#FFFFFF")
+        XCTAssertEqual(mark(ring, count: 3)?.labels, ["Cafe", "Deli"])
+    }
+
+    func testTitleMarkersDeduplicateBeforeCountingOverflowAndSkipBlankKeys() throws {
+        let config = json(["column": "chosen", "keyColumn": "id", "iconColumn": "icon",
+                           "colorColumn": "ink", "labelColumn": "name", "look": "images",
+                           "max": 4, "overflow": "badge", "size": 21, "gap": -4,
+                           "border": ["color": "#FFFFFF", "width": 1.5]])
+        let selected: [[String: Any]] = [
+            [:], ["id": " "], ["id": 1, "icon": "cup.and.saucer.fill", "name": "Cafe", "ink": "#275849"],
+            ["id": "1", "name": "Duplicate"], ["id": 2], ["id": 3], ["id": 4],
+            ["id": 5], ["id": 6], ["id": 5]
+        ]
+        let (style, day) = try XCTUnwrap(D.titleMarkers(config, row: ["chosen": json(selected)]))
+        XCTAssertEqual(style.gap, -4)
+        XCTAssertEqual(day.markers.map(\.key), ["1", "2", "3", "4"])
+        XCTAssertEqual(day.markers.first?.icon, "cup.and.saucer.fill")
+        XCTAssertEqual(day.markers.first?.label, "Cafe")
+        XCTAssertEqual(day.markers.first?.color, "#275849")
+        XCTAssertEqual(day.overflow, 2)
+        XCTAssertNil(D.titleMarkers(nil, row: ["chosen": json(selected)]))
+        XCTAssertNil(D.titleMarkers(config, row: [:]))
+        XCTAssertNil(D.titleMarkers(config, row: ["chosen": .array([])]))
+    }
+
+    func testReportKeyUsesFillColoursAndRejectsEmptySections() throws {
+        let items: [[String: Any]] = [
+            ["id": "past", "title": "Past", "fill": "worked", "color": "#fff"],
+            ["id": "past", "title": "Duplicate"], ["id": "missingTitle"],
+            ["id": "other", "title": "Other", "fill": "missing", "color": "#555", "symbols": ["circle"]]
+        ]
+        let sections: [[String: Any]] = [
+            ["id": "empty", "title": "Empty", "items": []],
+            ["id": "entries", "title": "Entries", "items": items]
+        ]
+        let key = try XCTUnwrap(CmsCalendarReportKey(json(["title": "Legend", "groups": sections]), fill: fill))
+        XCTAssertEqual(key.groups.map(\.title), ["Entries"])
+        XCTAssertEqual(key.groups.first?.items.map(\.id), ["past", "other"])
+        XCTAssertEqual(key.groups.first?.items.compactMap(\.color), ["#00ff00", "#555"])
+        XCTAssertEqual(key.groups.first?.items.map(\.symbols), [["circle.fill"], ["circle"]])
+        XCTAssertNil(CmsCalendarReportKey(json(["title": "Legend", "groups": [sections[0]]]), fill: fill))
+        XCTAssertNil(CmsCalendarReportKey(nil, fill: fill))
+    }
 
     // MARK: dayFill
 
@@ -74,6 +161,46 @@ final class CmsCalendarDecorationsTests: XCTestCase {
         XCTAssertFalse(d.markers[0].fromPalette)
         XCTAssertEqual(d.markers[1].color, D.paletteColor("Shop"))
         XCTAssertTrue(d.markers[1].fromPalette)
+    }
+
+    func testBadgeReservesOneSlotOnlyWhenThereIsOverflow() throws {
+        let config = try XCTUnwrap(D.markers(json([
+            "keyColumn": "id", "max": 3, "look": "images", "overflow": "badge", "gap": -3,
+            "border": ["color": "#ffffff", "width": 1]
+        ])))
+        let metrics = D.markerRowMetrics(config, size: 17)
+        XCTAssertEqual(D.markerRowWidth(shown: 3, hidden: 0, metrics), 47)
+        XCTAssertEqual(D.markerRowWidth(shown: 2, hidden: 2, metrics), 47)
+        for width in [0.0, 38, 47, 100] {
+            let scale = D.markerScale(cellWidth: width, max: 3, metrics)
+            for count in [0, 1, 2, 3, 4, 5, 23] {
+                let shown = D.markersShown(count: count, max: 3, cellWidth: width, metrics, scale: scale)
+                XCTAssertEqual(shown, count <= 3 ? count : 2)
+                XCTAssertEqual(D.overflowText(count - shown, config.overflow), count <= 3 ? nil : "+\(count - 2)")
+            }
+        }
+        XCTAssertEqual(D.markersShown(count: 4, max: 3, cellWidth: 30, metrics, scale: 0.75), 1)
+        XCTAssertEqual(D.markersShown(count: 4, max: 3, cellWidth: 100,
+                                      D.markerRowMetrics(.init(keyColumn: "x", image: []), size: 17)), 3)
+    }
+
+    func testAccessoryLivesOutsideTheMarkerStackAndSurvivesAnEmptyDay() throws {
+        let config = D.markers(json(["keyColumn": "id", "iconColumn": "icon", "placement": "overlap",
+                                     "accessoryIconColumn": "extra", "onlyWithFill": true]))
+        let result = D.decorate(rows: rows([
+            ["day": "2026-12-08", "state": "worked", "id": "1", "icon": "cup.and.saucer.fill"],
+            ["day": "2026-12-08", "extra": "person.2"],
+            ["day": "2026-12-08", "extra": "calendar"],
+            ["day": "2026-12-09", "extra": "bell"],
+            ["day": "2026-12-10", "extra": " "]
+        ]), dateColumn: "day", fill: fill, markers: config)
+        XCTAssertEqual(result["2026-12-08"]?.markers.map(\.key), ["1"])
+        XCTAssertEqual(result["2026-12-08"]?.overflow, 0)
+        XCTAssertEqual(result["2026-12-08"]?.accessoryIcon, "person.2")
+        XCTAssertNil(result["2026-12-09"]?.fill)
+        XCTAssertEqual(result["2026-12-09"]?.hasMarkers, false)
+        XCTAssertEqual(result["2026-12-09"]?.accessoryIcon, "bell")
+        XCTAssertNil(result["2026-12-10"])
     }
 
     func testMaxIncludingZero() {
@@ -158,7 +285,7 @@ final class CmsCalendarDecorationsTests: XCTestCase {
 
     @MainActor
     func testCacheIsPerSizeAndNeverRefetchesA404() async {
-        CmsMarkerImageCache.missing = []
+        let misses = CmsMarkerImageCache.Misses()
         var calls = 0
         let pixel = CmsPlatformImage(data: Data(base64Encoded: "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNkYAAAAAYAAjCB0C8AAAAASUVORK5CYII=")!)!
         let fetch: CmsMarkerImageCache.Fetch = { c, _ in
@@ -166,7 +293,7 @@ final class CmsCalendarDecorationsTests: XCTestCase {
             if case .source(_, let v) = c, v == "none" { return (nil, true) }
             return (pixel, false)
         }
-        let a = CmsMarkerImageCache(fetch: fetch)
+        let a = CmsMarkerImageCache(missing: misses, fetch: fetch)
         let logo = D.ImageCandidate.source("s", value: "Café")
         let first = await a.resolve([logo], size: 42)
         let again = await a.resolve([logo], size: 42)
@@ -180,11 +307,12 @@ final class CmsCalendarDecorationsTests: XCTestCase {
         let missing = await a.resolve([none], size: 42)
         XCTAssertNil(missing)
         // A fresh page's cache shares the session's misses.
-        let b = CmsMarkerImageCache(fetch: fetch)
+        let b = CmsMarkerImageCache(missing: misses, fetch: fetch)
         let stillMissing = await b.resolve([none], size: 42)
         XCTAssertNil(stillMissing)
         XCTAssertEqual(calls, 3)
-        CmsMarkerImageCache.missing = []
+        _ = await CmsMarkerImageCache(fetch: fetch).resolve([none], size: 42)
+        XCTAssertEqual(calls, 4, "Separate clients never inherit missing values")
     }
 
     /// A marker's icon (`iconColumn`, docs/plans/cms-events-multi-add.md): the row's icon, sized as pictures are.

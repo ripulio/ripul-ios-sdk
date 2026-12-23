@@ -11,7 +11,13 @@ enum ComposerAvoidance {
 
     static func update(_ host: UIView) {
         guard let window = host.window else { remove(host); return }
-        let frame = host.convert(host.bounds, to: window)
+        let raw = host.convert(host.bounds, to: window)
+        let frame = CGRect(
+            x: (raw.origin.x * 2).rounded() / 2,
+            y: (raw.origin.y * 2).rounded() / 2,
+            width: (raw.size.width * 2).rounded() / 2,
+            height: (raw.size.height * 2).rounded() / 2
+        )
         guard hosts.object(forKey: host)?.cgRectValue != frame else { return }
         hosts.setObject(NSValue(cgRect: frame), forKey: host)
         NotificationCenter.default.post(name: didChange, object: nil)

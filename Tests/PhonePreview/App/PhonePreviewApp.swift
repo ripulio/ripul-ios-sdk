@@ -1,0 +1,87 @@
+import ObjectiveC
+import SwiftUI
+import UIKit
+@testable import RipulAgent
+@testable import RipulSites
+
+func setting(_ key: String, _ fallback: String = "") -> String { UserDefaults.standard.string(forKey: key) ?? fallback }
+func say(_ text: String) { print(text); fflush(stdout) }
+
+/// What the preview draws, held to what an iPhone draws (README.md).
+///
+///     -mode popovers          where every popover opens: on an iPhone the record, on the Mac the check
+///     -mode model             an iPhone's own size, safe area, corner and tab bar
+///     -mode app -cms … -key … a site as a whole app, on an iPhone or in the preview: what differs between them is the preview's fault
+///     -mode site -cms … -do … a site in the preview, driven by the steps in Driver.swift (Mac only)
+///     -mode sites -key …      the Sites section on that site, saved to memory only (SitesHarness.swift)
+///     -mode words -key …      a tap on every word on every page of that site, and what each led to (WordsCheck.swift)
+@main struct PhonePreviewApp: App {
+    init() {
+        // UIKit raises rather than fails; without this the reason is lost.
+        _ = objc_setExceptionPreprocessor { thrown in
+            if let thrown = thrown as? NSException {
+                say("EXCEPTION \(thrown.name.rawValue): \(thrown.reason ?? "-")\n" + Thread.callStackSymbols.dropFirst(3).prefix(14).joined(separator: "\n"))
+            }
+            return thrown
+        }
+    }
+
+    var body: some Scene {
+        WindowGroup {
+            screen.task {
+                #if targetEnvironment(simulator)
+                // An agent's tools may drive it (docs/simulator-tools.md).
+                RipulSimulatorTools.start(registry: RipulToolRegistry())
+                #endif
+            }
+        }
+        .windowResizability(.contentSize)
+    }
+
+    private var screen: some View {
+        Group {
+            switch setting("mode", "popovers") {
+            case "model": ModelView()
+            case "sitesflow": SitesFlow()
+            case "app": SiteAppView()
+            case "site": SiteView()
+            case "sites": SitesHarness()
+            case "words": WordsCheckView()
+            default: PopoversView()
+            }
+        }
+    }
+}
+
+private struct SiteAppView: View {
+    var body: some View {
+        OnAPhone {
+            CmsAppView(cmsId: setting("cms"), clientConfig: CmsClientConfig(getToken: { nil }, origin: setting("origin"), visitorSendsSiteKey: true),
+                       visitorSiteKey: setting("key"), initialPageSlug: setting("page").isEmpty ? nil : setting("page"))
+        }
+    }
+}
+
+/// The app's window when it is an iPhone, the preview's when it is a Mac.
+@MainActor var phone: UIWindow? {
+    #if targetEnvironment(macCatalyst)
+    UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.flatMap(\.windows).first { $0 is RipulPhoneWindow }
+    #else
+    UIApplication.shared.connectedScenes.compactMap { ($0 as? UIWindowScene)?.keyWindow }.first
+    #endif
+}
+
+/// `content` as the whole screen of an iPhone 17.
+struct OnAPhone<Content: View>: View {
+    @ViewBuilder let content: () -> Content
+    #if targetEnvironment(macCatalyst)
+    @State private var setup = RipulPhoneSetup()
+
+    var body: some View {
+        // Short enough for any Mac's screen: iOS keeps a pop-up out of a part of the phone that is off it.
+        RipulPhoneStage(setup: $setup, isDark: false, id: 0, content: content).frame(width: 560, height: 760)
+    }
+    #else
+    var body: some View { content() }
+    #endif
+}

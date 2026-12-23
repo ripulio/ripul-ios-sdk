@@ -9,7 +9,9 @@ import MarkdownUI
 
 struct CmsTextBlockView: View {
     let block: CmsBlock
+    var axis: Axis = .vertical
     @EnvironmentObject var runtime: CmsRuntime
+    @Environment(\.cmsViewportWidth) private var viewportWidth
 
     var body: some View {
         let raw = runtime.resolveString(block: block, propKey: "content") ?? ""
@@ -17,10 +19,11 @@ struct CmsTextBlockView: View {
         let element = block.props.string("element") ?? "p"
         let style = CmsSiteText.resolve(typography: block.props.object("typography"), element: element,
                                         styles: runtime.themeConfig?.typography?.styles,
-                                        viewport: CmsSiteText.viewportWidth)
+                                        viewport: viewportWidth)
         // Alignment from the block's typography, whichever way it draws.
         let align: Alignment = style?.align == "center" ? .center : style?.align == "right" || style?.align == "end" ? .trailing : .leading
         let textAlign: TextAlignment = align == .center ? .center : align == .trailing ? .trailing : .leading
+        let fillsWidth = axis == .vertical || block.frame?.size == "fill"
         if let style, style.setsLettering {
             // The site's own text style for this element or variant (the web's siteTextStyle).
             let heading = Self.headingMetrics[element]
@@ -28,7 +31,7 @@ struct CmsTextBlockView: View {
                 .modifier(CmsSiteTextModifier(style: style, fallbackSize: heading?.size ?? (element == "caption" ? 12 : 17),
                                               relativeTo: heading?.style ?? (element == "caption" ? .caption : .body),
                                               colour: runtime.textColor(style.color)))
-                .frame(maxWidth: .infinity, alignment: align)
+                .frame(maxWidth: fillsWidth ? .infinity : nil, alignment: align)
                 .accessibilityAddTraits(heading != nil ? .isHeader : [])
         } else if let heading = Self.headingMetrics[element] {
             // Portal heading typography (theme v2): family / weight / tracking
@@ -45,13 +48,13 @@ struct CmsTextBlockView: View {
                 .tracking(CGFloat(theme.headingLetterSpacing ?? 0) * heading.size)
                 .foregroundColor(typographyColor)
                 .multilineTextAlignment(textAlign)
-                .frame(maxWidth: .infinity, alignment: align)
+                .frame(maxWidth: fillsWidth ? .infinity : nil, alignment: align)
         } else {
             Text(content)
                 .font(element == "caption" ? .caption : .body)
                 .foregroundColor(typographyColor)
                 .multilineTextAlignment(textAlign)
-                .frame(maxWidth: .infinity, alignment: align)
+                .frame(maxWidth: fillsWidth ? .infinity : nil, alignment: align)
         }
     }
 
@@ -76,19 +79,69 @@ struct CmsTextBlockView: View {
 struct CmsMarkdownBlockView: View {
     let block: CmsBlock
     @EnvironmentObject var runtime: CmsRuntime
+    @Environment(\.cmsViewportWidth) private var viewportWidth
+
+    private var querySlug: String? {
+        block.props.string("querySlug").flatMap { $0.isEmpty ? nil : $0 }
+    }
+    private var fallbackQuery: String? {
+        block.props.string("fallbackQuery").flatMap { $0.isEmpty ? nil : $0 }
+    }
+    private var column: String? {
+        block.props.string("column").flatMap { $0.isEmpty ? nil : $0 }
+    }
+    private var emptyText: String? {
+        block.props.string("emptyText").flatMap { $0.isEmpty ? nil : $0 }
+    }
+
+    private var resolvedSource: String {
+        if let querySlug, let column {
+            let row = runtime.recordRow(for: querySlug, fallback: fallbackQuery)
+            if let val = row?[column], val != .null {
+                return val.displayString
+            }
+            return ""
+        }
+        return runtime.resolveString(block: block, propKey: "source") ?? ""
+    }
 
     var body: some View {
-        let source = runtime.resolveString(block: block, propKey: "source") ?? ""
-        if let site = CmsSiteMarkdown(typography: block.props.object("typography"), config: runtime.themeConfig?.typography,
-                                      linkColour: block.props.string("linkColor"), viewport: CmsSiteText.viewportWidth) {
-            // The site's text styles, as the web's MarkdownBlock lays them over its renderer.
-            Markdown(source)
-                .markdownTheme(site.theme(colour: { runtime.color($0) }, fallback: runtime.theme.textPrimary))
-                .multilineTextAlignment(site.alignment)
-                .frame(maxWidth: .infinity, alignment: site.frameAlignment)
-        } else {
-            Markdown(source)
-                .frame(maxWidth: .infinity, alignment: .leading)
+        let source = resolvedSource
+        Group {
+            if source.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty, let emptyText {
+                Text(emptyText)
+                    .font(runtime.theme.font(size: 15, weight: .regular))
+                    .foregroundStyle(runtime.theme.textSecondary)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+            } else if runtime.themeSource == .host, block.props.object("typography") == nil {
+                #if os(iOS)
+                if #available(iOS 26.0, *) {
+                    NativeChatMarkdownBody(content: source)
+                        .equatable()
+                        .fixedSize(horizontal: false, vertical: true)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                } else {
+                    Markdown(source)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                }
+                #else
+                Markdown(source)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                #endif
+            } else if let site = CmsSiteMarkdown(typography: block.props.object("typography"), config: runtime.themeConfig?.typography,
+                                                 linkColour: block.props.string("linkColor"), viewport: viewportWidth) {
+                // The site's text styles, as the web's MarkdownBlock lays them over its renderer.
+                Markdown(source)
+                    .markdownTheme(site.theme(colour: { runtime.color($0) }, fallback: runtime.theme.textPrimary, link: runtime.theme.part(.link)))
+                    .multilineTextAlignment(site.alignment)
+                    .frame(maxWidth: .infinity, alignment: site.frameAlignment)
+            } else {
+                Markdown(source)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+            }
+        }
+        .task(id: querySlug) {
+            if let querySlug { runtime.ensureLoaded(querySlug) }
         }
     }
 }
@@ -98,6 +151,7 @@ struct CmsMarkdownBlockView: View {
 struct CmsImageBlockView: View {
     let block: CmsBlock
     @EnvironmentObject var runtime: CmsRuntime
+    @Environment(\.cmsViewportWidth) private var viewportWidth
 
     var body: some View {
         let src = runtime.resolveString(block: block, propKey: "src") ?? ""
@@ -106,7 +160,7 @@ struct CmsImageBlockView: View {
 
         VStack(alignment: .leading, spacing: 6) {
             if let url = URL(string: src), !src.isEmpty {
-                AsyncImage(url: url) { phase in
+                CmsRemoteImage(url: url) { phase in
                     switch phase {
                     case .success(let image):
                         image
@@ -140,7 +194,7 @@ struct CmsImageBlockView: View {
         if typography["variant"] == nil { typography["variant"] = .string("caption") }
         return CmsSiteText.resolve(typography: typography, element: "caption",
                                    styles: runtime.themeConfig?.typography?.styles,
-                                   viewport: CmsSiteText.viewportWidth) ?? CmsSiteText()
+                                   viewport: viewportWidth) ?? CmsSiteText()
     }
 
     private func imageShape(_ shape: String) -> CmsAnyShape {
@@ -177,7 +231,7 @@ struct CmsDividerBlockView: View {
             HStack(spacing: 12) {
                 line
                 Text(label)
-                    .font(.caption)
+                    .font(runtime.theme.font(.caption))
                     .foregroundColor(.secondary)
                     .fixedSize()
                 line
@@ -200,6 +254,11 @@ struct CmsDividerBlockView: View {
 struct CmsSectionBlockView: View {
     let block: CmsBlock
     @EnvironmentObject var runtime: CmsRuntime
+    @Environment(\.cmsBlockHidden) private var blockHidden
+    @Environment(\.cmsPanelFollowsTopCorners) private var panelFollowsTopCorners
+    #if os(iOS)
+    @Environment(\.cmsInsideSectionScrollHost) private var insideSectionScrollHost
+    #endif
 
     /// `textAlign` (left, center, right), as the web's section sets it.
     private var align: (stack: HorizontalAlignment, frame: Alignment, text: TextAlignment) {
@@ -210,39 +269,226 @@ struct CmsSectionBlockView: View {
         }
     }
 
+    private func headerRow() -> [String: CmsJSON]? {
+        guard let slug = block.props.string("headerQuery"), !slug.isEmpty else { return nil }
+        if case .ok(let res) = runtime.state(for: slug), let first = res.rows.first { return first }
+        return runtime.selectedRow(slug)
+    }
+
+    private func interpolate(_ text: String?, row: [String: CmsJSON]?) -> String? {
+        guard let text, !text.isEmpty else { return nil }
+        guard let row, text.contains("{") else { return text }
+        let filled = CmsPrimitives.fill(text) { col, _ in
+            CmsPrimitives.text(CmsPrimitives.rowValue(row, col))
+        }
+        return (filled?.isEmpty == false) ? filled : nil
+    }
+
     var body: some View {
-        let heading = runtime.resolveString(block: block, propKey: "heading").flatMap { $0.isEmpty ? nil : $0 }
-        let action = block.props.object("headerAction")
+        let headerQuery = block.props.string("headerQuery")
+        let row = headerRow()
+        let rawHeading = runtime.resolveString(block: block, propKey: "heading")
+        let heading = interpolate(rawHeading, row: row)
+        let headerMeta = interpolate(block.props.string("headerMeta"), row: row)
+        let footer = interpolate(block.props.string("footer"), row: row)
+        let isGroupedHeading = block.props.string("headingStyle") == "grouped"
+        let rawAction = block.props.object("headerAction")
+        let resolvedAction: [String: CmsJSON]? = {
+            guard var act = rawAction else { return nil }
+            if let lbl = act.string("label"), let filled = interpolate(lbl, row: row) {
+                act["label"] = .string(filled)
+            }
+            return act
+        }()
+        let stepper = block.props.object("headerStepper")
+        let collapsible = block.props.bool("collapsible") == true
+        let sectionKey = block.props.string("sectionKey") ?? block.slug ?? block.id
+        let customTestId = block.props.string("testId").flatMap { $0.isEmpty ? nil : $0 }
+        let defaultCollapsed = block.props.bool("defaultCollapsed") == true
+        let folded = collapsible && !runtime.isDesignMode && runtime.isSectionFolded(sectionKey, defaultCollapsed: defaultCollapsed)
+        let isPanel = block.props.string("surface") == "panel"
+        let fillHeight = block.props.bool("fillHeight") == true
         let align = align
-        VStack(alignment: align.stack, spacing: 12) {
-            if heading != nil || action != nil {
+
+        let sectionStack = VStack(alignment: align.stack, spacing: isPanel ? 0 : (isGroupedHeading ? 6 : 12)) {
+            if heading != nil || resolvedAction != nil || headerMeta != nil || stepper != nil {
                 HStack(alignment: .center, spacing: 8) {
                     if let heading {
-                        Text(heading)
-                            .font(.title3.weight(.semibold))
+                        if collapsible {
+                            Button {
+                                #if os(iOS)
+                                if insideSectionScrollHost {
+                                    runtime.toggleSectionFold(sectionKey, defaultCollapsed: defaultCollapsed)
+                                } else {
+                                    withAnimation(.snappy(duration: 0.28)) {
+                                        runtime.toggleSectionFold(sectionKey, defaultCollapsed: defaultCollapsed)
+                                    }
+                                }
+                                #else
+                                withAnimation(.snappy(duration: 0.28)) {
+                                    runtime.toggleSectionFold(sectionKey, defaultCollapsed: defaultCollapsed)
+                                }
+                                #endif
+                            } label: {
+                                HStack(alignment: .firstTextBaseline, spacing: 6) {
+                                    Text(heading)
+                                        .font(runtime.theme.words(isGroupedHeading ? .subheadline : .title3, weight: .semibold))
+                                        .foregroundStyle(isGroupedHeading ? .ripul(.textSecondary) : .ripul(.text))
+                                    Image(systemName: "chevron.down")
+                                        .font(.ripulIcon(.footnote, weight: .semibold))
+                                        .foregroundStyle(.ripul(.textTertiary))
+                                        .rotationEffect(.degrees(folded ? -90 : 0))
+                                        .animation(.smooth(duration: 0.30), value: folded)
+                                }
+                                .frame(minHeight: 44)
+                                .contentShape(Rectangle())
+                            }
+                            .buttonStyle(.plain)
                             .accessibilityAddTraits(.isHeader)
+                            .accessibilityValue(folded ? "Folded" : "Open")
+                            .accessibilityHint(folded ? "Shows this section" : "Folds this section away")
+                            .uiKitIdentifier(customTestId.map { "\($0).fold" } ?? "CmsSection.\(sectionKey).fold")
+                        } else {
+                            Text(heading)
+                                .font(runtime.theme.words(isGroupedHeading ? .subheadline : .title3, weight: .semibold))
+                                .foregroundStyle(isGroupedHeading ? .ripul(.textSecondary) : .ripul(.text))
+                                .accessibilityAddTraits(.isHeader)
+                        }
                     }
                     Spacer(minLength: 8)
+                    if let headerMeta {
+                        Text(headerMeta)
+                            .font(runtime.theme.words(.subheadline))
+                            .foregroundStyle(.ripul(.textSecondary))
+                    }
+                    if let stepper {
+                        Group {
+                            if !folded {
+                                stepperView(stepper)
+                                    .transition(.opacity)
+                            }
+                        }
+                        .animation(.easeOut(duration: 0.18), value: folded)
+                    }
                     // `headerAction`: a button in the heading's row, in the
                     // action button's fields (`look`: pill, else plain words).
-                    if let action {
-                        CmsActionButtonBlockView(block: .action(id: block.id + ".headerAction", props: action),
-                                                 chrome: action.string("look") == "pill" ? .pill : .plain)
+                    if let resolvedAction {
+                        CmsActionButtonBlockView(block: .action(id: block.id + ".headerAction", props: resolvedAction),
+                                                 chrome: resolvedAction.string("look") == "pill" ? .pill : .plain)
                     }
                 }
+                .padding(.horizontal, isGroupedHeading ? 16 : (collapsible ? 4 : 0))
             }
-            if let children = block.children {
-                CmsBlockContainerView(container: children)
+            if !folded, !blockHidden, let children = block.children {
+                CmsBlockContainerView(container: children, defaultGap: isPanel ? 0 : 16)
+            }
+            if !folded, !blockHidden, let footer {
+                Text(footer)
+                    .font(.ripul(.footnote))
+                    .foregroundStyle(.ripul(.textSecondary))
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .padding(.horizontal, isGroupedHeading ? 16 : 4)
+                    .padding(.top, 2)
             }
         }
-        .frame(maxWidth: .infinity, alignment: align.frame)
+        .frame(maxWidth: .infinity, maxHeight: fillHeight ? .infinity : nil, alignment: fillHeight ? .top : align.frame)
         .multilineTextAlignment(align.text)
-        // The web's SectionBlock.content: `contentPadding` inside a box at most
-        // `contentMaxWidth` wide, centred. Without the padding a framed section's
-        // content sat on its border and was clipped by its corners (30 Oct 2026).
         .padding(CmsCss.insets(block.props.string("contentPadding")) ?? EdgeInsets())
         .frame(maxWidth: CmsCss.points(block.props.string("contentMaxWidth")) ?? .infinity)
-        .frame(maxWidth: .infinity)
+        .frame(maxWidth: .infinity, maxHeight: fillHeight ? .infinity : nil, alignment: fillHeight ? .top : .center)
+
+        Group {
+            if isPanel {
+                sectionStack
+                    .padding(.bottom, 8)
+                    .modifier(CmsSectionPanelBackground(
+                        followsTopCorners: panelFollowsTopCorners,
+                        followsBottomCorners: fillHeight,
+                        fallbackColor: runtime.theme.paper,
+                        isHostTheme: runtime.themeSource == .host
+                    ))
+                    .environment(\.glassPanelMayDrawBehind, true)
+            } else {
+                sectionStack
+            }
+        }
+        .task(id: headerQuery) {
+            if let q = headerQuery, !q.isEmpty { runtime.ensureLoaded(q) }
+        }
+        .task(id: stepper?.string("querySlug")) {
+            if let q = stepper?.string("querySlug"), !q.isEmpty { runtime.ensureLoaded(q) }
+        }
+        .accessibilityElement(children: .contain)
+        .uiKitIdentifier(customTestId ?? "CmsSection.\(sectionKey)")
+    }
+
+    @ViewBuilder
+    private func stepperView(_ spec: [String: CmsJSON]) -> some View {
+        let qSlug = spec.string("querySlug") ?? ""
+        let col = spec.string("column") ?? ""
+        let minVal = Int(spec.double("min") ?? 1)
+        let maxVal = Int(spec.double("max") ?? 10)
+        let hostAction = spec.string("hostAction") ?? ""
+        let accessibilityLabel = spec.string("label") ?? "Count"
+        let current: Int = {
+            if case .ok(let res) = runtime.state(for: qSlug),
+               let v = res.rows.first.flatMap({ CmsPrimitives.rowValue($0, col) })?.doubleValue {
+                return Int(v.rounded())
+            }
+            return minVal
+        }()
+        HStack(spacing: 0) {
+            Button {
+                let next = max(minVal, current - 1)
+                runtime.invokeHostAction(hostAction, params: ["delta": .number(-1), "value": .number(Double(next))])
+            } label: {
+                Image(systemName: "minus")
+                    .font(.ripulIcon(size: 13, weight: .semibold))
+                    .frame(width: 44, height: 32)
+                    .contentShape(Rectangle())
+            }
+            .disabled(current <= minVal)
+            .foregroundStyle(current <= minVal ? Color.ripul(.textTertiary) : Color.ripul(.text))
+            Rectangle()
+                .fill(Color.ripul(.separator))
+                .frame(width: 1, height: 16)
+            Button {
+                let next = min(maxVal, current + 1)
+                runtime.invokeHostAction(hostAction, params: ["delta": .number(1), "value": .number(Double(next))])
+            } label: {
+                Image(systemName: "plus")
+                    .font(.ripulIcon(size: 13, weight: .semibold))
+                    .frame(width: 44, height: 32)
+                    .contentShape(Rectangle())
+            }
+            .disabled(current >= maxVal)
+            .foregroundStyle(current >= maxVal ? Color.ripul(.textTertiary) : Color.ripul(.text))
+        }
+        .buttonStyle(.plain)
+        .background(CmsRoundedSurface(color: runtime.theme.paper, cornerRadius: 16))
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel(accessibilityLabel)
+        .accessibilityValue("\(current)")
+    }
+}
+
+// MARK: - section panel surface
+
+private struct CmsSectionPanelBackground: ViewModifier {
+    let followsTopCorners: Bool
+    let followsBottomCorners: Bool
+    let fallbackColor: Color
+    let isHostTheme: Bool
+
+    func body(content: Content) -> some View {
+        if isHostTheme {
+            content.modifier(GlassPanelBackground(
+                followsContainerTopCorners: followsTopCorners,
+                followsContainerBottomCorners: followsBottomCorners
+            ))
+        } else {
+            content.background(CmsRoundedSurface(color: fallbackColor, cornerRadius: 16))
+        }
     }
 }
 
@@ -251,9 +497,20 @@ struct CmsSectionBlockView: View {
 struct CmsContainerBlockView: View {
     let block: CmsBlock
 
+    private var defaultGap: CGFloat {
+        switch block.props.string("gap") {
+        case "none": return 0
+        case "xs": return 4
+        case "sm": return 8
+        case "md": return 16
+        case "lg": return 24
+        default: return 8
+        }
+    }
+
     var body: some View {
         if let children = block.children {
-            CmsBlockContainerView(container: children)
+            CmsBlockContainerView(container: children, defaultGap: defaultGap)
         }
     }
 }

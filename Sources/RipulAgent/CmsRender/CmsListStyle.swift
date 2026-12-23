@@ -2,15 +2,6 @@ import SwiftUI
 
 // MARK: - List styles in a site's theme (docs/cms-list-styles.md)
 
-/// A key of the site's palette. A list style names colours by role, never by
-/// value, so the dark palette and any palette change restyle every list.
-public enum CmsPaletteRole: String, CaseIterable, Codable, Equatable {
-    case primary, secondary, accent, tint
-    case background, paper, surfaceMuted, divider
-    case text, mutedText
-    case success, warning, error
-}
-
 /// How a list is laid out. The three built-in styles are one of each.
 public enum CmsListLayout: String, CaseIterable, Codable, Equatable {
     /// iOS's own inset grouped list: one rounded group of rows.

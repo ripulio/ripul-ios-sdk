@@ -39,25 +39,24 @@ public enum ComposerButtonLook: String, CaseIterable, Sendable {
         UserDefaults.standard.string(forKey: storageKey).flatMap(ComposerButtonLook.init(rawValue:)) ?? defaultLook
     }
 
-    /// The switches measured before the filled buttons were chosen. Stored on a phone, each
-    /// took the buttons' shapes away entirely: Peter's Duo showed no circles and no @ capsule
-    /// on 17 November 2026 while the 15 showed them. The filled look now wins over them in the
-    /// composer, and they are cleared once. `composerOneGlass` was cleared too on 17 November
-    /// 2026, which took Peter's one-glass frosting away and brought his scroll hitches back; it
-    /// is now on by default under a new key, and only reported here.
-    static let oldSwitches: [NativeChatPerformance.Option] = [.composerPlain, .composerPlainButtons]
+    /// Legacy defaults keys measured before the filled buttons were chosen, kept as raw keys
+    /// so `clearOldSwitchesOnce()` still clears stale values on phones upgrading from older builds.
+    static let oldSwitchKeys: [(name: String, key: String)] = [
+        ("composerPlain", "ripul.nativeChatPerf.composerPlain"),
+        ("composerPlainButtons", "ripul.nativeChatPerf.composerPlainButtons"),
+    ]
     static let oldSwitchesClearedKey = "ripul.composerButtonLook.oldSwitchesCleared"
 
     /// Clears the old switches once, and writes the composer's state to the perf journal as
     /// `[COMPOSER]` at each launch, so a phone's look can be read back without touching it.
     public static func clearOldSwitchesOnce() {
         let defaults = UserDefaults.standard
-        let found = oldSwitches.compactMap { option in
-            defaults.object(forKey: option.key).map { "\(option.rawValue)=\($0)" }
+        let found = oldSwitchKeys.compactMap { item in
+            defaults.object(forKey: item.key).map { "\(item.name)=\($0)" }
         }
         let clearing = !defaults.bool(forKey: oldSwitchesClearedKey)
         if clearing {
-            for option in oldSwitches { defaults.removeObject(forKey: option.key) }
+            for item in oldSwitchKeys { defaults.removeObject(forKey: item.key) }
             defaults.set(true, forKey: oldSwitchesClearedKey)
         }
         let all = defaults.object(forKey: NativeChatPerformance.allKey).map { "\($0)" } ?? "default"

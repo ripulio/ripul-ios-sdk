@@ -93,7 +93,7 @@ struct CmsRunningRecordSpec: Equatable {
     }
 }
 
-#if os(iOS) && !targetEnvironment(macCatalyst)
+#if os(iOS)
 /// The link a tap on the activity opens: `<the app's first URL scheme>://ripul-page/<slug>`,
 /// which `CmsAppController.handle(url:)` opens. Nil when the app declares no scheme.
 enum CmsRunningActivityLink {
@@ -104,7 +104,9 @@ enum CmsRunningActivityLink {
         return "\(scheme)://ripul-page/\(page)"
     }
 }
+#endif
 
+#if os(iOS) && !targetEnvironment(macCatalyst)
 /// Keeps each declared running record's Live Activity in step with its query.
 struct CmsRunningActivitySync: ViewModifier {
     @ObservedObject var runtime: CmsRuntime
@@ -154,7 +156,7 @@ struct CmsRunningActivitySync: ViewModifier {
             guard ActivityAuthorizationInfo().areActivitiesEnabled else { return }
             let attributes = CmsRunningActivityAttributes(
                 siteId: siteId, query: spec.query, recordKey: entry.key, title: entry.title,
-                accentHex: runtime.themeConfig?.palette?.primary,
+                accentHex: runtime.themeConfig?.tokens.colours(dark: false)[.primary],
                 url: CmsRunningActivityLink.url(page: spec.openPage))
             do {
                 _ = try Activity.request(attributes: attributes, content: ActivityContent(state: entry.state, staleDate: nil), pushType: nil)

@@ -1,0 +1,280 @@
+#if os(iOS)
+import SwiftUI
+import UIKit
+
+private struct CmsBackArrowKey: EnvironmentKey {
+    static let defaultValue: Image? = nil
+}
+
+private struct CmsLeadingBackKey: EnvironmentKey {
+    static let defaultValue: AnyView? = nil
+}
+
+extension EnvironmentValues {
+    var cmsLeadingBack: AnyView? {
+        get { self[CmsLeadingBackKey.self] }
+        set { self[CmsLeadingBackKey.self] = newValue }
+    }
+
+    var cmsBackArrow: Image? {
+        get { self[CmsBackArrowKey.self] }
+        set { self[CmsBackArrowKey.self] = newValue }
+    }
+}
+
+public extension View {
+    /// Provide an alternative to iOS Back for this host's CMS stacks.
+    /// The deviceSetting block offers it alongside the native button.
+    func cmsBackArrow(_ image: Image) -> some View {
+        environment(\.cmsBackArrow, image)
+    }
+}
+
+extension CmsMasthead {
+    enum BackStyle: String {
+        case native, arrow
+
+        init(stored: String?) {
+            self = stored.flatMap(BackStyle.init(rawValue:)) ?? .native
+        }
+
+        static func key(_ cmsId: String) -> String { "ripul.cms.\(cmsId).backButtonStyle" }
+    }
+}
+
+/// Stored separately from form presentation, sample contents and account data.
+struct CmsBackButtonSetting: View {
+    let props: [String: CmsJSON]
+    @Environment(\.cmsBackArrow) private var image
+    @StoredDefault private var stored: String
+
+    init(cmsId: String, props: [String: CmsJSON]) {
+        self.props = props
+        _stored = StoredDefault(wrappedValue: "native", CmsMasthead.BackStyle.key(cmsId))
+    }
+
+    var body: some View {
+        if image != nil {
+            let label = props.string("label") ?? "Back button"
+            VStack(alignment: .leading, spacing: 10) {
+                Text(label).font(.body.weight(.semibold))
+                Picker(label, selection: Binding(
+                    get: { CmsMasthead.BackStyle(stored: stored) },
+                    set: { stored = $0.rawValue }
+                )) {
+                    Text(props.string("nativeLabel") ?? "iOS native").tag(CmsMasthead.BackStyle.native)
+                    Text(props.string("arrowLabel") ?? "Arrow").tag(CmsMasthead.BackStyle.arrow)
+                }
+                .labelsHidden()
+                .pickerStyle(.segmented)
+                .cmsInspectorID("Cms.deviceSetting.backButtonStyle")
+            }
+            .padding(.vertical, 12)
+            .padding(.horizontal, 16)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .background(Color.ripul(system: .secondarySystemGroupedBackground), in: RoundedRectangle(cornerRadius: 12))
+        }
+    }
+}
+
+/// Keep the navigation safe area constant on compact displays during scroll.
+private struct CmsStableNavigationBar: ViewModifier {
+    func body(content: Content) -> some View {
+        if #available(iOS 27, *) {
+            content.toolbarMinimizationBehavior(.never, for: .navigationBar)
+        } else {
+            content
+        }
+    }
+}
+
+private extension View {
+    @ViewBuilder func cmsHideBarForInlineBack(_ joined: Bool) -> some View {
+        if joined { toolbar(.hidden, for: .navigationBar) } else { self }
+    }
+}
+
+/// Applies only to pushed destinations. A form's discard guard wins in both styles.
+struct CmsNavigationBack: ViewModifier {
+    @Environment(\.dynamicTypeSize) private var typeSize
+    let joinsTitle: Bool
+    let pushed: Bool
+    let busy: Bool
+    let confirm: (() -> Void)?
+    @Environment(\.dismiss) private var dismiss
+    @Environment(\.cmsBackArrow) private var image
+    @StoredDefault private var stored: String
+
+    init(cmsId: String, pushed: Bool = true, joinsTitle: Bool = false, busy: Bool = false, confirm: (() -> Void)? = nil) {
+        self.pushed = pushed
+        self.joinsTitle = joinsTitle
+        self.busy = busy
+        self.confirm = confirm
+        _stored = StoredDefault(wrappedValue: "native", CmsMasthead.BackStyle.key(cmsId))
+    }
+
+    private var arrow: Image? {
+        CmsMasthead.BackStyle(stored: stored) == .arrow ? image : nil
+    }
+
+    func body(content: Content) -> some View {
+        if pushed {
+            let joined = joinsTitle && arrow != nil && !typeSize.isAccessibilitySize
+            content
+                .environment(\.cmsLeadingBack, joined ? arrow.map { AnyView(button($0)) } : nil)
+                .modifier(CmsStableNavigationBar())
+                .navigationBarBackButtonHidden((arrow != nil && !joined) || busy || confirm != nil)
+                .cmsHideBarForInlineBack(joined)
+                .toolbar {
+                    if let arrow, !joined {
+                        if #available(iOS 26, *) {
+                            ToolbarItem(placement: .topBarLeading) { button(arrow) }
+                                .sharedBackgroundVisibility(.hidden)
+                        } else {
+                            ToolbarItem(placement: .topBarLeading) { button(arrow) }
+                        }
+                    } else if let confirm, arrow == nil {
+                        ToolbarItem(placement: .cancellationAction) {
+                            Button(action: confirm) { Label("Back", systemImage: "chevron.backward") }
+                                .disabled(busy)
+                                .cmsInspectorID("Cms.recordForm.back")
+                        }
+                    }
+                }
+                .background {
+                    if arrow != nil && !busy && confirm == nil {
+                        CmsBackSwipe().frame(width: 0, height: 0)
+                    }
+                }
+        } else {
+            content
+        }
+    }
+
+    private func button(_ arrow: Image) -> some View {
+        Button {
+            if let confirm { confirm() } else { dismiss() }
+        } label: {
+            arrow.renderingMode(.template).resizable().scaledToFit()
+                .flipsForRightToLeftLayoutDirection(true)
+                .frame(width: 16, height: 16)
+                .frame(width: 44, height: 44)
+                .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel("Back")
+        .disabled(busy)
+        .cmsInspectorID("Cms.masthead.backArrow")
+    }
+}
+
+/// Hiding the stock control also disables iOS's interactive edge pop.
+/// Borrow the stack's own recognizer only while an unguarded arrow page is on top.
+private struct CmsBackSwipe: UIViewControllerRepresentable {
+    func makeUIViewController(context: Context) -> Owner { Owner() }
+    func updateUIViewController(_ controller: Owner, context: Context) { controller.install() }
+    static func dismantleUIViewController(_ controller: Owner, coordinator: ()) { controller.restore() }
+
+    final class Owner: UIViewController, UIGestureRecognizerDelegate {
+        private weak var recognizer: UIGestureRecognizer?
+        private weak var contentPop: UIGestureRecognizer?
+        private weak var contentDelegate: UIGestureRecognizerDelegate?
+        private var contentEnabled = false
+        private weak var previous: UIGestureRecognizerDelegate?
+        private var wasEnabled = false
+
+        override func loadView() {
+            view = UIView()
+            view.isUserInteractionEnabled = false
+        }
+
+        override func viewDidAppear(_ animated: Bool) {
+            super.viewDidAppear(animated)
+            // SwiftUI applies the hidden-Back preference as the push completes.
+            DispatchQueue.main.async { [weak self] in self?.install() }
+        }
+
+        override func viewDidLayoutSubviews() {
+            super.viewDidLayoutSubviews()
+            install()
+        }
+
+        func install() {
+            guard let nav = navigationController, nav.viewControllers.count > 1,
+                  let top = nav.topViewController, view.window != nil,
+                  view.isDescendant(of: top.view),
+                  let pop = nav.interactivePopGestureRecognizer else { return }
+            guard pop.state == .possible else { return }
+            if #available(iOS 26, *), let pan = nav.interactiveContentPopGestureRecognizer, pan.state == .possible {
+                if pan.delegate !== self {
+                    contentPop = pan
+                    contentDelegate = pan.delegate
+                    contentEnabled = pan.isEnabled
+                    pan.delegate = self
+                }
+                if !pan.isEnabled { pan.isEnabled = true }
+            }
+            if pop.delegate === self {
+                if !pop.isEnabled { pop.isEnabled = true }
+                return
+            }
+            recognizer = pop
+            previous = pop.delegate
+            wasEnabled = pop.isEnabled
+            pop.delegate = self
+            pop.isEnabled = true
+        }
+
+        override func viewWillDisappear(_ animated: Bool) {
+            super.viewWillDisappear(animated)
+            // Disabling a recognizer mid-swipe would cancel its own transition.
+            if ![recognizer, contentPop].contains(where: { $0?.state == .began || $0?.state == .changed }) { restore() }
+        }
+
+        override func viewDidDisappear(_ animated: Bool) {
+            super.viewDidDisappear(animated)
+            restore()
+        }
+
+        func restore() {
+            if let recognizer, recognizer.delegate === self {
+                recognizer.delegate = previous
+                recognizer.isEnabled = wasEnabled
+            }
+            if let contentPop, contentPop.delegate === self {
+                contentPop.delegate = contentDelegate
+                contentPop.isEnabled = contentEnabled
+            }
+            contentPop = nil
+            contentDelegate = nil
+            recognizer = nil
+            previous = nil
+        }
+
+        func gestureRecognizer(_ gestureRecognizer: UIGestureRecognizer,
+                               shouldBeRequiredToFailBy other: UIGestureRecognizer) -> Bool {
+            gestureRecognizer === recognizer && other is UIPanGestureRecognizer && other.view is UIScrollView
+        }
+
+        // On compact displays an edge drag may reach the content recognizer.
+        // Leave pans inside lists, charts and selectors to those controls.
+        func gestureRecognizer(_ gestureRecognizer: UIGestureRecognizer, shouldReceive touch: UITouch) -> Bool {
+            guard gestureRecognizer === contentPop, let host = gestureRecognizer.view else { return true }
+            let x = touch.location(in: host).x
+            return (host.effectiveUserInterfaceLayoutDirection == .rightToLeft
+                    ? host.bounds.maxX - x : x - host.bounds.minX) <= 24
+        }
+
+        func gestureRecognizerShouldBegin(_ gestureRecognizer: UIGestureRecognizer) -> Bool {
+            if gestureRecognizer === contentPop, let pan = gestureRecognizer as? UIPanGestureRecognizer {
+                let velocity = pan.velocity(in: view)
+                let direction: CGFloat = view.effectiveUserInterfaceLayoutDirection == .rightToLeft ? -1 : 1
+                guard direction * velocity.x > abs(velocity.y) else { return false }
+            }
+            guard let nav = navigationController, nav.viewControllers.count > 1,
+                  nav.transitionCoordinator == nil, let top = nav.topViewController else { return false }
+            return viewIfLoaded?.isDescendant(of: top.view) == true
+        }
+    }
+}
+#endif

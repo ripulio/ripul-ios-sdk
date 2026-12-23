@@ -251,7 +251,7 @@ final class AnswerCardDictationTests: XCTestCase {
         XCTAssertEqual(drafts["card-1"], "Keep the setting and comment on the PR.")
     }
 
-    func testAutomaticModeWaitsForSpokenWordsAndSendsOnPause() async throws {
+    func testAutomaticModeWaitsForSpokenWordalderbaysOnPause() async throws {
         guard #available(iOS 26.0, macOS 26.0, *) else { throw XCTSkip() }
         let provider = StubUnbufferedSpeechProvider("apple")
         var now: TimeInterval = 10

@@ -9,7 +9,7 @@ targets:
   CmsAppViewHost:
     type: application
     platform: iOS
-    sources: [App.swift]
+    sources: [App.swift, DevToolsFixture.swift, ../PhonePreview/App/MemoryServer.swift, MuseumLaunchFixture.swift, PresentationFixture.swift, Presentation.json, FeatureTab.json, MuseumRooms.json, OrderGallery.json]
     settings:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: io.ripul.tests.cms-app-view-host
@@ -19,14 +19,22 @@ targets:
         CODE_SIGNING_ALLOWED: NO
     dependencies:
       - package: RipulAgent
+        product: RipulAgent
+      - package: RipulAgent
+        product: RipulSites
+      - package: RipulAgent
+        product: RipulDevTools
   CmsAppViewUITests:
     type: bundle.ui-testing
     platform: iOS
-    sources: [UITests.swift]
+    sources: [UITests.swift, DevToolsChecks.swift, MuseumLaunchChecks.swift, PresentationChecks.swift, FeatureTabChecks.swift]
+    info:
+      path: UITests-Info.plist  # written by xcodegen
+      properties:
+        PLAYGROUND_SITE_KEY: $(PLAYGROUND_SITE_KEY)
     settings:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: io.ripul.tests.cms-app-view-ui-tests
-        GENERATE_INFOPLIST_FILE: YES
         CODE_SIGNING_ALLOWED: NO
     dependencies:
       - target: CmsAppViewHost

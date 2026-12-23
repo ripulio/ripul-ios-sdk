@@ -12,6 +12,18 @@ extension AgentBridge {
     /// "became active" edge is `notifyWebViewBecameVisible()`.
     public func notifyAppBackgrounded() {
         appIsForeground = false
+        notifyWebBackgrounded(reason: "background")
+    }
+
+    /// Ask the web page to drop disposable non-active chat caches before iOS
+    /// suspends or jetsams the `WebKit.WebContent` process.
+    func notifyWebBackgrounded(reason: String) {
+        guard attachedWebView != nil else { return }
+        let escaped = reason == "memory-warning" ? "memory-warning" : "background"
+        evaluateJavaScript("""
+            if (window.__ripulBackgrounded) { window.__ripulBackgrounded('\(escaped)'); }
+            true;
+        """)
     }
 
     /// Notify the web app that the native app returned to the foreground so relay
@@ -97,8 +109,13 @@ extension AgentBridge {
         // which is one of the two reasons this monitor shipped twice without
         // emitting a single line. It logs via the NSLog tee itself.
         MainThreadStallMonitor.shared.start()
+        NativeChatMemoryTrim.installObserversIfNeeded()
         nc.addObserver(forName: UIApplication.didEnterBackgroundNotification, object: nil, queue: .main) { [weak self] _ in
-            Task { @MainActor in self?.handleConsoleLog("LOG: [LIFECYCLE] app → background") }
+            Task { @MainActor in
+                guard let self else { return }
+                self.handleConsoleLog("LOG: [LIFECYCLE] app → background")
+                self.notifyWebBackgrounded(reason: "background")
+            }
         }
         nc.addObserver(forName: UIApplication.willEnterForegroundNotification, object: nil, queue: .main) { [weak self] _ in
             Task { @MainActor in self?.handleConsoleLog("LOG: [LIFECYCLE] app → foreground (will enter)") }
@@ -108,6 +125,7 @@ extension AgentBridge {
                 guard let self else { return }
                 let avail = Double(os_proc_available_memory()) / 1_048_576
                 self.handleConsoleLog(String(format: "WARN: [MEMORY_WARNING] iOS memory warning — Avail=%.0fMB (jetsam risk for the web content process)", avail))
+                self.notifyWebBackgrounded(reason: "memory-warning")
             }
         }
         #endif

@@ -8,6 +8,8 @@ struct ComposerContextButton: View {
     let size: CGFloat
     /// "identity" inside the two-row composer's one glass (`composerOneGlass`).
     var glassStyle = "clear"
+    var iconColor: Color? = nil
+    var fillColor: Color? = nil
     @State private var preview: ComposerContextAttachmentDraft?
     @State private var error: String?
     @State private var loading = false
@@ -30,11 +32,17 @@ struct ComposerContextButton: View {
         }} label: {
             Image(systemName: loading ? "hourglass" : "text.badge.plus")
                 .font(.ripulIcon(size: 18, weight: .medium))
-                .foregroundStyle(.ripul(.text))
+                .foregroundStyle(iconColor ?? Color.ripul(.text))
                 .frame(width: size, height: size)
+                .background {
+                    if let fillColor {
+                        Circle().fill(fillColor)
+                    }
+                }
                 .contentShape(Circle())
                 .modifier(GlassCircleModifier(glassStyle: glassStyle))
         }
+        .tint(iconColor ?? Color.ripul(.text))
         .menuStyle(.borderlessButton)
         .disabled(loading || options.isEmpty || session == nil)
         .accessibilityLabel("Add context")

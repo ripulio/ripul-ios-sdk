@@ -28,16 +28,20 @@ public struct CmsBlockFrame: Codable, Equatable {
     /// follows starts that much higher, drawn over it.
     public var overlap: Double?
     /// `behind`, on a page's first block: fixed while the page scrolls up over it.
-    /// `bottom`, in a sidebar region: kept at the region's foot while the rest scrolls.
+    /// `bottom` in a sidebar region or on a page's final host slot keeps the
+    /// block at the foot of the viewport while its siblings scroll.
     public var pin: String?
     /// The pinned block: `sheet` makes what scrolls over it one sheet of the
-    /// page's background; unset (`clear`) leaves it clear.
+    /// page's background, and a colour token (`color.paper`) one of that
+    /// colour; unset (`clear`) leaves it clear.
     public var pinCover: String?
     /// The pinned block: points at the top of its content never covered.
     public var pinKeep: Double?
     /// The pinned block: what follows goes under it at the cover line (its
     /// surface's bottom less `overlap`), cut `rounded` or `straight`; nil rides over it.
     public var pinUnder: String?
+
+    public init() {}
 
     private enum CodingKeys: String, CodingKey {
         case size, fixedValue, width, minHeight, maxHeight, padding, margin, align
@@ -63,7 +67,7 @@ public struct CmsBlockFrame: Codable, Equatable {
         bleed = try? c.decodeIfPresent(Bool.self, forKey: .bleed)
         overlap = (try? c.decodeIfPresent(Double.self, forKey: .overlap)).flatMap { $0.flatMap { $0 > 0 ? $0 : nil } }
         pin = (try? c.decodeIfPresent(String.self, forKey: .pin)).flatMap { ["behind", "bottom"].contains($0) ? $0 : nil }
-        pinCover = (try? c.decodeIfPresent(String.self, forKey: .pinCover)).flatMap { $0 == "sheet" ? "sheet" : nil }
+        pinCover = (try? c.decodeIfPresent(String.self, forKey: .pinCover)).flatMap { $0 == "sheet" || $0.hasPrefix("color.") ? $0 : nil }
         // 0 is kept: it cuts what scrolls at the content's top (below the status bar).
         pinKeep = (try? c.decodeIfPresent(Double.self, forKey: .pinKeep)).flatMap { $0.flatMap { $0 >= 0 ? $0 : nil } }
         pinUnder = (try? c.decodeIfPresent(String.self, forKey: .pinUnder)).flatMap { $0.flatMap { $0 == "rounded" || $0 == "straight" ? $0 : nil } }
@@ -190,6 +194,26 @@ public struct CmsBlock: Codable, Identifiable, Equatable {
     public var children: CmsPageBlocks?
     public var bindings: [String: CmsBindingEntry]?
 
+    package init(id: String, slug: String? = nil, name: String? = nil, hidden: Bool? = nil, visibleOn: [String]? = nil, type: String,
+                 props: [String: CmsJSON], frame: CmsBlockFrame? = nil, position: CmsCanvasPosition? = nil, children: CmsPageBlocks? = nil,
+                 bindings: [String: CmsBindingEntry]? = nil) {
+        (self.id, self.slug, self.name, self.hidden, self.visibleOn, self.type) = (id, slug, name, hidden, visibleOn, type)
+        (self.props, self.frame, self.position, self.children, self.bindings) = (props, frame, position, children, bindings)
+    }
+
+    /// An elapsed display may sit directly over the parent surface. Keep
+    /// geometry (including overlap and bleed) while omitting card decoration.
+    var presentationFrame: CmsBlockFrame? {
+        guard type == "elapsedTimer", props.string("surface") == "transparent" else { return frame }
+        var result = frame
+        result?.background = nil
+        result?.borderColor = nil
+        result?.borderWidth = nil
+        result?.borderStyle = nil
+        result?.shadow = nil
+        return result
+    }
+
     /// Placed content cells use the same nested containers as page slots.
     /// Include them in traversal so their independent queries and inspector
     /// edits work even when the grid itself has no record source.
@@ -199,6 +223,32 @@ public struct CmsBlock: Codable, Identifiable, Equatable {
             guard let data = try? JSONEncoder().encode(json) else { return nil }
             return try? JSONDecoder().decode(CmsPageBlocks.self, from: data)
         }
+    }
+
+    /// Optional fallback block declared in `props.fallback`, rendered when an older
+    /// binary does not yet recognize `block.type`. Constructed directly from the
+    /// already-decoded `CmsJSON` object (no re-encoding on the main thread).
+    var fallbackBlock: CmsBlock? {
+        guard let obj = props.object("fallback"),
+              let type = obj.string("type"), !type.isEmpty else { return nil }
+        let fallbackId = obj.string("id").flatMap { $0.isEmpty ? nil : $0 } ?? "\(id)_fallback"
+        let visibleOn = obj["visibleOn"]?.arrayValue?.compactMap { item -> String? in
+            if case .string(let s) = item { return s }
+            return nil
+        }
+        return CmsBlock(
+            id: fallbackId,
+            slug: obj.string("slug"),
+            name: obj.string("name"),
+            hidden: obj.bool("hidden"),
+            visibleOn: visibleOn,
+            type: type,
+            props: obj.object("props") ?? [:],
+            frame: nil,
+            position: nil,
+            children: nil,
+            bindings: nil
+        )
     }
 }
 
@@ -331,6 +381,7 @@ public struct CmsPage: Codable, Identifiable, Equatable {
     public var id: String
     public var slug: String
     public var title: String
+    public var documentTitle: String? = nil
     public var bodyType: String       // 'markdown' | 'html' | 'blocks'
     public var body: String?
     public var blocks: CmsPageBlocks?
@@ -345,6 +396,8 @@ public struct CmsPage: Codable, Identifiable, Equatable {
     public var nativeSidebarEdgeSwipe: Bool?
     /// The page carries its own chrome (sign-in, onboarding): no shell.
     public var hideShell: Bool?
+    /// Opt a pushed destination into the tab shell. Does not propagate to its children.
+    public var keepTabBarVisible: Bool?
     /// `shown` (default) | `hidden`: no navigation title, and on iPhone the
     /// bar stays hidden at the top of the scroll; a pushed page keeps its back button.
     public var titleDisplay: String?
@@ -381,6 +434,7 @@ public enum CmsPageVisibility {
 /// Minimal slice of a CmsDefinition — the renderer needs pages plus query
 /// metadata (paramSources) for cascading-parameter resolution.
 public struct CmsRenderDefinition: Codable {
+    public var components: [CmsJSON]?
     public var id: String
     public var name: String?
     public var pages: [CmsPage]?
@@ -403,66 +457,10 @@ public struct CmsRenderDefinition: Codable {
     public var portalConfig: CmsPortalConfig?
     public var mutations: [CmsMutationDef]?
     public var functions: [CmsFunctionDef]?
-}
-
-/// Site-owned deterministic JavaScript calculation function (`CmsFunction` in
-/// `packages/shared-types/src/cmsFunctions.ts`), executed in an isolated
-/// QuickJS sandbox when a form expression calls `fn.<slug>(...)`.
-public struct CmsFunctionInputDef: Codable, Equatable {
-    public var name: String
-    /// `'number' | 'string' | 'boolean' | 'json'`
-    public var type: String
-    public var description: String?
-
-    public init(name: String, type: String, description: String? = nil) {
-        self.name = name
-        self.type = type
-        self.description = description
-    }
-}
-
-public struct CmsFunctionTestDef: Codable, Equatable {
-    public var name: String
-    public var input: [String: CmsJSON]
-    public var expect: CmsJSON
-
-    public init(name: String, input: [String: CmsJSON], expect: CmsJSON) {
-        self.name = name
-        self.input = input
-        self.expect = expect
-    }
-}
-
-public struct CmsFunctionDef: Codable, Equatable {
-    public var id: String
-    public var slug: String
-    public var name: String
-    public var description: String?
-    public var inputs: [CmsFunctionInputDef]
-    /// `'number' | 'string' | 'boolean'`
-    public var resultType: String
-    public var code: String
-    public var tests: [CmsFunctionTestDef]?
-
-    public init(
-        id: String,
-        slug: String,
-        name: String,
-        description: String? = nil,
-        inputs: [CmsFunctionInputDef],
-        resultType: String,
-        code: String,
-        tests: [CmsFunctionTestDef]? = nil
-    ) {
-        self.id = id
-        self.slug = slug
-        self.name = name
-        self.description = description
-        self.inputs = inputs
-        self.resultType = resultType
-        self.code = code
-        self.tests = tests
-    }
+    public var apiOperations: [CmsJSON]?
+    public var recordEditSessions: [CmsJSON]?
+    /// Home Screen widgets, as the site declares them (CmsWidgetSync).
+    public var widgets: [CmsJSON]?
 }
 
 /// Shared column view (`columnViewRef` target): a named, query-scoped set of
@@ -540,11 +538,71 @@ public struct CmsMutationDef: Codable, Equatable {
 }
 
 /// Slice of CmsQuery the runtime needs: slug, the SQL text (only to filter
-/// paramSources to params actually referenced), and the source map.
+/// paramSources to params actually referenced), the source map, and optional
+/// declarative session caching / read-ahead prefetch policies.
 public struct CmsQueryDef: Codable, Equatable {
     public var slug: String
     public var sql: String?
     public var paramSources: [String: CmsQueryParamSource]?
+    public var cache: CmsQueryCachePolicy?
+    public var prefetch: CmsQueryPrefetchPolicy?
+
+    public init(
+        slug: String,
+        sql: String? = nil,
+        paramSources: [String: CmsQueryParamSource]? = nil,
+        cache: CmsQueryCachePolicy? = nil,
+        prefetch: CmsQueryPrefetchPolicy? = nil
+    ) {
+        self.slug = slug
+        self.sql = sql
+        self.paramSources = paramSources
+        self.cache = cache
+        self.prefetch = prefetch
+    }
+}
+
+public struct CmsQueryCachePolicy: Codable, Equatable {
+    public var staleTimeMs: Double?
+    /// Optional across-reload device persistence: `"device"` opts in for infrequent structural data;
+    /// `"none"` explicitly opts out. Never set `"device"` on sensitive tax, payroll, or credential queries.
+    public var persist: String?
+    /// Optional maximum age in milliseconds for device-persisted snapshots (60s..7d; default 24h).
+    public var persistMaxAgeMs: Double?
+
+    public init(staleTimeMs: Double? = nil, persist: String? = nil, persistMaxAgeMs: Double? = nil) {
+        self.staleTimeMs = staleTimeMs
+        self.persist = persist
+        self.persistMaxAgeMs = persistMaxAgeMs
+    }
+}
+
+public struct CmsQueryPrefetchPolicy: Codable, Equatable {
+    public var mode: String            // "parent-rows" | "on-boot" | "adjacent-periods"
+    public var maxItems: Int?
+    public var concurrency: Int?
+    public var before: Int?
+    public var after: Int?
+    public var onBoot: Bool?
+    public var defaultPeriod: String?  // "today" | "thisWeek" | "thisMonth" | "thisQuarter" | "thisYear"
+
+    public init(
+        mode: String,
+        maxItems: Int? = nil,
+        concurrency: Int? = nil,
+        before: Int? = nil,
+        after: Int? = nil,
+        onBoot: Bool? = nil,
+        defaultPeriod: String? = nil
+    ) {
+        self.mode = mode
+        self.maxItems = maxItems
+        self.concurrency = concurrency
+        self.before = before
+        self.after = after
+        self.onBoot = onBoot
+        self.defaultPeriod = defaultPeriod
+    }
 }
 
 /// Mirror of QueryParamSource — three variants folded into one shape exactly
@@ -592,7 +650,12 @@ public struct CmsQueryResultColumn: Codable, Equatable {
     public var type: String?
 }
 
-public struct CmsQueryResult {
+public struct CmsQueryResult: Equatable {
     public var rows: [[String: CmsJSON]]
     public var schema: [CmsQueryResultColumn]
+
+    public init(rows: [[String: CmsJSON]], schema: [CmsQueryResultColumn]) {
+        self.rows = rows
+        self.schema = schema
+    }
 }

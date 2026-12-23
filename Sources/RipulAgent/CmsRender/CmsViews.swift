@@ -145,6 +145,20 @@ enum CmsViewEvent: Equatable {
         out.append(.end)
         return out
     }
+
+    /// True when a whole-JSON view answer (`type == nil`, `ok != false`) omits the
+    /// `"sources"` map — i.e. a host or operation-backed view returning rows that
+    /// already carry every joined column.
+    static func isPrejoinedWhole(_ json: CmsJSON) -> Bool {
+        guard let o = json.objectValue, o["type"] == nil, o.bool("ok") != false else { return false }
+        return o["sources"] == nil
+    }
+
+    /// True when a view response explicitly flags partial/degraded enrichment
+    /// (for example a soft-failed upstream probe while offline).
+    static func isPartial(_ json: CmsJSON) -> Bool {
+        json.objectValue?.bool("partial") == true
+    }
 }
 
 /// A view's rows and each row's source statuses, built up as its events arrive.
@@ -218,6 +232,14 @@ struct CmsViewResult: Equatable {
     mutating func failRemainingPending(_ message: String, keys: Set<String>? = nil) {
         for (rowKey, statuses) in status where keys?.contains(rowKey) ?? true {
             for (alias, s) in statuses where s == .pending { status[rowKey]?[alias] = .failed(message) }
+        }
+    }
+
+    /// Marks every `pending` source as `ready` for pre-joined whole-JSON view
+    /// responses (`{ ok: true, rows: [...] }` with no separate `"sources"` map).
+    mutating func markRemainingPendingReady() {
+        for (rowKey, statuses) in status {
+            for (alias, s) in statuses where s == .pending { status[rowKey]?[alias] = .ready }
         }
     }
 

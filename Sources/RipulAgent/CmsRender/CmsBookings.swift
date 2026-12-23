@@ -12,7 +12,7 @@ import Foundation
 //   POST staff/bookings/<Lodgify id>/cancel · staff/nights {orderIds, levers, preview}
 //
 // Paying (Stripe Checkout for add-ons, extra nights) is not here: it waits on
-// how a native app should pay (docs/plans/cms-app.md in sandsend-retreats).
+// how a native app should pay (docs/plans/cms-app.md in alderbay-retreats).
 
 // MARK: - Guest
 

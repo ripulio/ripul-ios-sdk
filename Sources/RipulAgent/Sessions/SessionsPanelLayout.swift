@@ -222,15 +222,17 @@ struct SessionsScrollBoundsReader: UIViewRepresentable {
 /// poses. Kept in a leaf `ViewModifier` so UIKit rail changes never invalidate
 /// `GlassSessionsList.body`.
 struct SessionsPanelBottomPadding: ViewModifier {
+    var enabled: Bool = true
     #if os(iOS) && !targetEnvironment(macCatalyst)
     @State private var besideRail = SystemTabRail.hasActiveRail()
     #endif
 
     private var bottomGap: CGFloat {
+        guard enabled else { return 0 }
         #if os(iOS) && !targetEnvironment(macCatalyst)
-        SessionsPanelLayout.panelBottomGap(besideRail: besideRail)
+        return SessionsPanelLayout.panelBottomGap(besideRail: besideRail)
         #else
-        SessionsPanelLayout.bottomGap
+        return SessionsPanelLayout.bottomGap
         #endif
     }
 

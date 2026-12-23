@@ -9,9 +9,8 @@ import SwiftUI
 /// Selection publishes the SAME output row the web block emits under the
 /// block's slug (date, date_start, date_end, half-open from/to, raw operator
 /// value), so `@slug.column` tokens and bound props resolve identically.
-/// Not yet mirrored: `parameterId` shared-Parameter binding (needs the
-/// native parameter store) and rota timeline dot colors (needs the paired
-/// TimelineColorContext).
+/// An optional iOS period report shares its date range with a sidebar
+/// selector and with the data queries bound to the calendar's parameter.
 struct CmsSimpleCalendarBlockView: View {
     let block: CmsBlock
     @EnvironmentObject var runtime: CmsRuntime
@@ -22,6 +21,11 @@ struct CmsSimpleCalendarBlockView: View {
     @State private var displayMode: String = "grid"
     @State private var operatorValue: CmsRangePredicateOperator = .between
     @State private var configured = false
+    @State private var reportPeriod: CmsReportPeriod?
+    @State private var choosingRange = false
+    @State private var showingKey = false
+    @Environment(\.cmsReportFoldSignal) private var foldSignal
+    @State private var revealSignal = 0
     #if os(iOS)
     /// The header arrows' last page, which the pager slides on and settles.
     @State private var pageRequest: CmsCalendarPager.Request?
@@ -39,6 +43,12 @@ struct CmsSimpleCalendarBlockView: View {
     /// The day whose details are open (`dayDetails`), what to run once their
     /// popover has closed, and the record form a row or the add button opened.
     @State private var detailsDay: DetailsDay?
+    #if os(iOS)
+    @Environment(\.cmsCalendarPanel) private var panelHost
+    @State private var panelOwner = UUID()
+    @State private var gridFrame = CmsWindowFrameReader()
+    @State private var gridOrigin = CGPoint.zero
+    #endif
     @State private var afterDetails: (() -> Void)?
     @State private var detailsForm: CmsRecordFormRequest?
     /// The day grid's width, for `dayFill.size: 'fit'`.
@@ -47,9 +57,19 @@ struct CmsSimpleCalendarBlockView: View {
     // MARK: - Props
 
     private var querySlug: String { block.props.string("querySlug") ?? "" }
+
+    // A date supplied by another selector or by a deep link. Other days
+    // provide context, without suggesting their data has also been loaded.
+    private var scoped: Bool { block.props["fixedDay"] != nil }
+    private var fixedDay: Date? {
+        guard scoped, let value = runtime.resolvedProps(for: block).string("fixedDay"),
+              let date = CmsDatePredicate.date(fromIso: value), CmsDatePredicate.iso(date) == value
+        else { return nil }
+        return date
+    }
     private var dateColumn: String { block.props.string("dateColumn") ?? "" }
     private var isRangeMode: Bool { (block.props.string("selectionMode") ?? "range") == "range" }
-    private var monthView: Bool { (block.props.string("view") ?? "week") == "month" }
+    private var monthView: Bool { scoped || (block.props.string("view") ?? "week") == "month" }
     private var showWeekends: Bool { block.props.bool("showWeekends") ?? true }
     /// Month view: other months' days shown or blank, the weeks spanned or six.
     private var gridOptions: CmsCalendarDecorations.MonthGrid {
@@ -108,8 +128,8 @@ struct CmsSimpleCalendarBlockView: View {
     /// size/weight override.
     private func typographyFont(_ key: String, base: CGFloat, weight: Font.Weight) -> Font {
         let obj = block.props.object(key)
-        return .system(size: CmsTypography.size(obj) ?? base,
-                       weight: CmsTypography.weight(obj) ?? weight)
+        return runtime.theme.font(exactly: CmsTypography.size(obj) ?? base,
+                                  weight: CmsTypography.weight(obj) ?? weight)
     }
 
     /// Date numerals: web is 13px, weight 400 with 700 reserved for TODAY
@@ -117,8 +137,8 @@ struct CmsSimpleCalendarBlockView: View {
     /// dateTypography size/weight win.
     private func dateFont(today: Bool) -> Font {
         let obj = block.props.object("dateTypography")
-        return .system(size: CmsTypography.size(obj) ?? 13,
-                       weight: CmsTypography.weight(obj) ?? (today ? .bold : .regular))
+        return runtime.theme.font(exactly: CmsTypography.size(obj) ?? 13,
+                                  weight: CmsTypography.weight(obj) ?? (today ? .bold : .regular))
     }
 
     private var calendar: Calendar {
@@ -131,7 +151,24 @@ struct CmsSimpleCalendarBlockView: View {
 
     var body: some View {
         VStack(spacing: 10) {
-            if displayMode == "slim" {
+            if headerQuery != nil && report == nil {
+                HStack(spacing: 8) {
+                    headerActionButtons("leading")
+                    selectionTitle
+                    Spacer()
+                    headerActionButtons("trailing")
+                }
+            }
+            if scoped {
+                if let date = fixedDay, calendar.isDate(date, inSameDayAs: anchor), selStart != nil {
+                    gridHeader
+                    monthGrid
+                } else if fixedDay == nil {
+                    Text("Choose a day").foregroundStyle(surfaceMuted ?? .secondary)
+                }
+            } else if let reportPeriod, let report {
+                reportBody(reportPeriod, config: report)
+            } else if displayMode == "slim" {
                 slimRow
             } else if monthView {
                 nativeMonthOrFallback
@@ -157,15 +194,19 @@ struct CmsSimpleCalendarBlockView: View {
         )
         .onAppear {
             runtime.ensureLoaded(querySlug)
+            if let query = headerQuery { runtime.ensureLoaded(query) }
             if let details = dayDetailsConfig?.querySlug { runtime.ensureLoaded(details) }
             configureOnce()
         }
         // Another block writing the shared date parameter (a sidebar's
         // period list): the calendar's state and its predicate line follow.
         .onChange(of: sharedParameter) { _, value in adopt(value) }
+        .onChange(of: fixedDay) { _, _ in
+            if scoped { setFixedDay() }
+        }
         // A details row's or the add button's form, once the popover has gone.
         .onChange(of: detailsDay) { _, now in
-            guard now == nil, let run = afterDetails else { return }
+            guard !usesDayPanel, now == nil, let run = afterDetails else { return }
             afterDetails = nil
             DispatchQueue.main.asyncAfter(deadline: .now() + 0.4) { run() }
         }
@@ -173,14 +214,182 @@ struct CmsSimpleCalendarBlockView: View {
     }
 
     private var parameterId: String? {
-        block.props.string("parameterId").flatMap { $0.isEmpty ? nil : $0 }
+        scoped ? nil : block.props.string("parameterId").flatMap { $0.isEmpty ? nil : $0 }
     }
 
     private var sharedParameter: CmsJSON? { parameterId.flatMap { runtime.parameters[$0] } }
 
+    /// Opt-in reporting mode. Browsing an ordinary calendar must never
+    /// change its selected dates. A report instead follows the page.
+    private var report: [String: CmsJSON]? {
+        guard monthView, parameterId != nil else { return nil }
+        return block.props.object("periodReport")
+    }
+
+    private func setPeriod(_ period: CmsReportPeriod) {
+        guard let parameterId else { return }
+        if period != reportPeriod {
+            reportPeriod = period
+            anchor = period.first
+            let start = CmsDatePredicate.iso(period.first)
+            let end = CmsDatePredicate.iso(period.last)
+            let bounds = CmsDatePredicate.boundsForRange(.between, start: start, end: end)
+            publishRow(slug: block.slug ?? block.id, date: period.mode == .today ? start : "",
+                       start: start, end: end, bounds: bounds, op: period.mode)
+        }
+        if sharedParameter != period.parameter { runtime.setParameter(parameterId, value: period.parameter) }
+    }
+
+    @ViewBuilder
+    private func reportBody(_ period: CmsReportPeriod, config: [String: CmsJSON]) -> some View {
+        let ink = surfaceText ?? runtime.theme.textPrimary
+        let accent = runtime.theme.color(role: .accent)
+        HStack(spacing: 8) {
+            headerActionButtons("leading")
+            if headerQuery != nil {
+                selectionTitle
+            } else if let query = config.string("titleQuery"), let key = config.string("titleColumn"),
+               case .ok(let result) = runtime.state(for: query), let row = result.rows.first, let label = row.string(key) {
+                reportTitle(label, row: row, config: config)
+            }
+            Spacer()
+            headerActionButtons("trailing")
+            if let key = CmsCalendarReportKey(config["key"], fill: dayFillConfig) {
+                Button { showingKey = true } label: {
+                    Image(systemName: "info.circle")
+                        .font(.system(size: 22))
+                        .frame(width: 32, height: 40)
+                        .contentShape(Rectangle())
+                }
+                .accessibilityLabel(key.title)
+                .cmsInspectorID("Cms.simpleCalendar.key")
+                .ripulSheet(isPresented: $showingKey) {
+                    CmsCalendarReportKeyView(key: key)
+                }
+            }
+            Button {
+                if foldSignal != nil { revealSignal &+= 1 }
+                setPeriod(period.today(in: config))
+            } label: {
+                Group {
+                    if config.string("todayIcon") == "date" {
+                        Text(Date.now, format: .dateTime.day())
+                            .font(runtime.theme.font(exactly: 11, weight: .semibold))
+                            .frame(width: 21, height: 21)
+                            .overlay { RoundedRectangle(cornerRadius: 3).strokeBorder(lineWidth: 1.7) }
+                    } else {
+                        Image(systemName: "calendar").font(.title3)
+                    }
+                }
+                .frame(width: 40, height: 40)
+                .contentShape(Rectangle())
+            }
+            .accessibilityLabel("Today")
+            .cmsInspectorID("Cms.simpleCalendar.today")
+        }
+        .padding(CmsCss.insets(config.string("headerPadding")) ?? EdgeInsets())
+        .foregroundStyle(ink)
+        .buttonStyle(.plain)
+        HStack {
+            if period.mode == .between {
+                Button(period.title) { choosingRange = true }
+                    .buttonStyle(.plain)
+                    .foregroundStyle(accent)
+                    .ripulSheet(isPresented: $choosingRange) {
+                        CmsCalendarRangePicker(value: period.pickerValue(in: config), tint: runtime.theme.primary, accent: accent,
+                                               theme: runtime.theme) { a, b in
+                            setPeriod(.init(.between, at: a, through: b, calendar: calendar))
+                        }
+                    }
+            } else {
+                pagerButton(systemName: "chevron.left", step: -1)
+                Text(period.title).frame(maxWidth: .infinity)
+                pagerButton(systemName: "chevron.right", step: 1)
+            }
+        }
+        .frame(minHeight: 36)
+        .font(runtime.theme.font(.body, weight: .medium))
+        .foregroundStyle(ink)
+        .lineLimit(1)
+        .minimumScaleFactor(0.72)
+        #if os(iOS)
+        if let foldSignal {
+            CmsReportFold(period: period, scrollSignal: foldSignal, revealSignal: revealSignal) {
+                reportChart(period, config: config, ink: ink, accent: accent)
+            }
+        } else {
+            reportChart(period, config: config, ink: ink, accent: accent)
+        }
+        #else
+        reportChart(period, config: config, ink: ink, accent: accent)
+        #endif
+    }
+
+    private func reportSeries(_ config: [String: CmsJSON]) -> CmsReportPeriod.DaySeries? {
+        guard let series = config.object("daySeries") else { return nil }
+        if series.string("filterParam") != nil, case .ready(let params) = runtime.resolveParams(for: querySlug) {
+            return CmsReportPeriod.DaySeries(series, params: params)
+        }
+        return CmsReportPeriod.DaySeries(series, params: [:])
+    }
+
+    @ViewBuilder
+    private func reportChart(_ period: CmsReportPeriod, config: [String: CmsJSON], ink: Color, accent: Color) -> some View {
+        switch period.display {
+        case .grid:
+            monthGrid
+        case .date:
+            EmptyView()
+        case .days, .months:
+            let horizontal = period.display == .months
+            if case .ok(let result) = runtime.state(for: querySlug) {
+                let series = horizontal ? nil : reportSeries(config)
+                let items = series?.items ?? []
+                let data = period.buckets(rows: result.rows, dateColumn: dateColumn,
+                                          valueColumn: config.string("valueColumn") ?? "value", daySeries: series)
+                CmsReportBars(buckets: data, horizontal: horizontal, unit: config.string("unit") ?? "",
+                              tint: accent, minimum: config.double(horizontal ? "monthScale" : "dayScale") ?? 0,
+                              series: items, colors: items.map { runtime.color($0.color) ?? accent }, theme: runtime.theme)
+                    .foregroundStyle(ink)
+                    .padding(.horizontal, 10)
+            } else if case .error(let message) = runtime.state(for: querySlug) {
+                Text(message).foregroundStyle(ink)
+            } else {
+                ProgressView().tint(ink).frame(height: horizontal ? 420 : 204)
+            }
+        }
+    }
+
+    @ViewBuilder
+    private func reportTitle(_ label: String, row: [String: CmsJSON], config: [String: CmsJSON]) -> some View {
+        let open = { runtime.openSidebar(edge: config.string("edge")) }
+        if let (style, items) = CmsCalendarDecorations.titleMarkers(config["titleMarkers"], row: row) {
+            Button(action: open) {
+                HStack(spacing: 8) {
+                    markerStack(items, config: style)
+                        .padding(CGFloat(style.border?.width ?? 0))
+                        .fixedSize()
+                    Text(label).font(runtime.theme.font(exactly: 16, weight: .medium))
+                        .lineLimit(1).minimumScaleFactor(0.8)
+                }
+                .frame(minHeight: 40)
+                .contentShape(Rectangle())
+            }
+            .accessibilityLabel(label)
+            .accessibilityValue(items.markers.count > 1 ? items.markerDescription : "")
+            .cmsInspectorID("Cms.simpleCalendar.reportTitle")
+        } else {
+            Button(label, action: open).lineLimit(1)
+        }
+    }
+
     /// Takes the shared parameter's predicate when it differs from the
     /// calendar's own (its own write comes back equal and changes nothing).
     private func adopt(_ value: CmsJSON?) {
+        if configured, report != nil {
+            setPeriod(.init(parameter: value, calendar: calendar))
+            return
+        }
         guard configured, let saved = value?.objectValue,
               let op = saved.string("operator").flatMap(CmsRangePredicateOperator.init(rawValue:)) else { return }
         let start = saved.string("start").flatMap(CmsDatePredicate.date(fromIso:))
@@ -196,9 +405,26 @@ struct CmsSimpleCalendarBlockView: View {
         publishSelection()
     }
 
+    private func setFixedDay() {
+        if detailsDay != nil { setDetails(nil) }
+        let day = fixedDay
+        if let day { anchor = day }
+        selStart = day
+        selEnd = nil
+        operatorValue = .eq
+        publishSelection()
+    }
+
     private func configureOnce() {
         guard !configured else { return }
         configured = true
+        if scoped { setFixedDay(); return }
+        if let report {
+            let fresh = runtime.selectedRow(block.slug ?? block.id) == nil
+            setPeriod(.init(parameter: sharedParameter, calendar: calendar, resetRelative: fresh))
+            if let query = report.string("titleQuery") { runtime.ensureLoaded(query) }
+            return
+        }
         // Start from the user's last-chosen mode, persisted per block
         // instance (cmsId + slug) — twin of the web's localStorage mode
         // memory — falling back to the author default.
@@ -255,23 +481,61 @@ struct CmsSimpleCalendarBlockView: View {
         }
     }
 
+    private var headerQuery: String? {
+        guard let config = block.props.object("headerSelection"),
+              let query = config.string("querySlug"), !query.isEmpty,
+              let label = config.string("labelColumn"), !label.isEmpty else { return nil }
+        return query
+    }
+
+    @ViewBuilder
+    private var selectionTitle: some View {
+        if let query = headerQuery, let config = block.props.object("headerSelection"),
+           case .ok(let result) = runtime.state(for: query) {
+            let value = config.string("selectorSlug").flatMap { runtime.selectedRow($0)?.string("value") }
+            if let header = CmsCalendarDecorations.headerSelection(config, rows: result.rows, selection: value) {
+                let content = HStack(spacing: 8) {
+                    markerStack(header.items, config: header.style).fixedSize()
+                    Text(header.label).font(runtime.theme.font(.subheadline, weight: .medium)).lineLimit(1)
+                }
+                .frame(minHeight: 40)
+                .contentShape(Rectangle())
+                .accessibilityElement(children: .ignore)
+                .accessibilityLabel(header.label)
+                if let action = config.object("action"), action.string("actionType") == "openSidebar" {
+                    Button { runtime.openSidebar(edge: action.string("edge") == "right" ? "right" : "left") } label: {
+                        content
+                    }.buttonStyle(.plain)
+                } else {
+                    content
+                }
+            }
+        }
+    }
+
     private var gridHeader: some View {
         HStack(spacing: 4) {
-            headerActionButtons("leading")
+            if headerQuery == nil { headerActionButtons("leading") }
             Text(monthTitle)
                 .font(typographyFont("titleTypography", base: 14, weight: .semibold))
                 .foregroundColor(typographyColor("titleTypography") ?? surfaceText ?? runtime.theme.textPrimary)
             Spacer()
-            if toggleShown { modeToggle }
-            pagerButton(systemName: "chevron.left", step: -1)
-            pagerButton(systemName: "chevron.right", step: 1)
-            headerActionButtons("trailing")
+            if !scoped {
+                if toggleShown { modeToggle }
+                pagerButton(systemName: "chevron.left", step: -1)
+                pagerButton(systemName: "chevron.right", step: 1)
+            }
+            if headerQuery == nil { headerActionButtons("trailing") }
         }
     }
 
     private func pagerButton(systemName: String, step: Int) -> some View {
         Button {
-            page(step)
+            if let reportPeriod, reportPeriod.mode != .thisMonth {
+                setPeriod(reportPeriod.moved(step))
+            } else {
+                page(step)
+            }
         } label: {
             Image(systemName: systemName)
                 .font(.system(size: 14, weight: .semibold))
@@ -280,6 +544,7 @@ struct CmsSimpleCalendarBlockView: View {
         }
         .buttonStyle(.plain)
         .foregroundColor(surfaceText ?? accentColor)
+        .accessibilityLabel(step < 0 ? "Previous" : "Next")
     }
 
     private var modeToggle: some View {
@@ -379,7 +644,7 @@ struct CmsSimpleCalendarBlockView: View {
             if let firstWeek = weeks.first {
                 HStack(spacing: 6) {
                     ForEach(firstWeek, id: \.self) { day in
-                        Text(Self.weekdayLabel(day))
+                        Text(reportPeriod == nil ? Self.weekdayLabel(day) : day.formatted(.dateTime.weekday(.abbreviated)))
                             .font(typographyFont("dayLabelTypography", base: 12, weight: .medium))
                             .kerning(0.5)
                             .foregroundColor(typographyColor("dayLabelTypography") ?? surfaceMuted ?? .secondary)
@@ -389,6 +654,7 @@ struct CmsSimpleCalendarBlockView: View {
             }
             dayDetailsGrid
         }
+        .padding(CmsCss.insets(block.props.string("monthGridPadding")) ?? EdgeInsets())
     }
 
     // MARK: - Pages (the week or month shown and its neighbours)
@@ -401,8 +667,7 @@ struct CmsSimpleCalendarBlockView: View {
     @ViewBuilder
     private var pagedGrid: some View {
         let cal = calendar
-        let look = dayLook
-        let deco = decorations(look)
+        let (look, deco) = decoratedGrid
         let marked = look.markers == nil ? markedDays : []
         #if os(iOS)
         let common = pageSignatureBase
@@ -422,12 +687,19 @@ struct CmsSimpleCalendarBlockView: View {
         // hidden row of cells, as many times as the page has weeks), grown
         // or shrunk as a swipe moves towards a page of other rows; the pager
         // draws over it.
-        CmsCalendarGrowing(growth: growth) {
-            pageSizer(rows: pages[1].rows, look: look, cal: cal)
+        Group {
+            if let grid = look.fixedGrid {
+                Color.clear.frame(height: grid.height)
+            } else {
+                CmsCalendarGrowing(growth: growth) {
+                    pageSizer(rows: pages[1].rows, look: look, cal: cal)
+                }
+            }
         }
         .overlay(alignment: .top) {
             CmsCalendarPager(pages: pages, request: pageRequest, maxRows: monthView ? 6 : 1,
-                             padding: look.ringRoom, growth: growth, live: liveResize, onPage: settle)
+                             padding: look.ringRoom, growth: look.fixedGrid == nil ? growth : nil,
+                             live: liveResize, frameReader: usesDayPanel ? gridFrame : nil, onPage: settle)
         }
         .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { gridWidth = $0 }
         #else
@@ -500,12 +772,17 @@ struct CmsSimpleCalendarBlockView: View {
                       marked: Set<String>, cal: Calendar) -> some View {
         if monthView {
             let hideOutside = gridOptions.outsideDays == .hide
-            VStack(spacing: 6) {
+            let step = look.fixedGrid?.step(weeks.count)
+            let look = step == nil ? look : look.spaced(for: step)
+            VStack(spacing: step == nil && look.minimumDayHeight == nil ? 6 : 0) {
                 ForEach(Array(weeks.enumerated()), id: \.offset) { _, week in
                     HStack(spacing: 6) {
                         ForEach(week, id: \.self) { day in
                             let outside = !cal.isDate(day, equalTo: date, toGranularity: .month)
-                            if outside && hideOutside {
+                            let custom = reportPeriod?.mode == .between
+                            let hidden = custom ? !(reportPeriod.map { ($0.first...$0.last).contains(day) } ?? false)
+                                                : outside && hideOutside
+                            if hidden {
                                 // `hide`: a blank cell, a day's size so a row of
                                 // them (six rows) keeps a row's height; nothing
                                 // drawn, loaded or tapped.
@@ -513,11 +790,12 @@ struct CmsSimpleCalendarBlockView: View {
                                     .hidden()
                                     .accessibilityHidden(true)
                             } else {
-                                dayCell(day, dimmed: outside, compact: true, look: look,
+                                dayCell(day, dimmed: outside && !custom, compact: true, look: look,
                                         decoration: deco?[CmsCalendarDecorations.dayKey(day)], marked: marked, cal: cal)
                             }
                         }
                     }
+                    .frame(height: step)
                 }
             }
             .padding(.vertical, look.ringRoom)
@@ -542,11 +820,13 @@ struct CmsSimpleCalendarBlockView: View {
         #endif
     }
 
-    /// The scroll came to rest `step` pages on: the anchor follows. The
-    /// selection and the published window are untouched, as paging always
-    /// left them. On iOS the height has already followed the scroll, so the
-    /// new page is as tall as the calendar is; elsewhere it eases.
+    /// A selection calendar only moves the anchor. A report publishes its
+    /// new interval once the pager settles (both swipes and arrow taps).
     private func settle(_ step: Int) {
+        if let reportPeriod {
+            if reportPeriod.mode == .thisMonth { setPeriod(reportPeriod.moved(step)) }
+            return
+        }
         let next = CmsCalendarPaging.pageDate(anchor, offset: step, months: monthView, calendar: calendar)
         #if os(iOS)
         anchor = next
@@ -557,7 +837,10 @@ struct CmsSimpleCalendarBlockView: View {
 
     /// The month's weeks (`monthRows`, `outsideDays`), each the days shown.
     private func monthWeeks(for date: Date, cal: Calendar) -> [[Date]] {
-        CmsCalendarPaging.weekStarts(ofMonth: date, calendar: cal, grid: gridOptions, showWeekends: showWeekends).map { start in
+        if let reportPeriod, reportPeriod.mode == .between {
+            return reportPeriod.weeks.map { week in week.filter { showWeekends || !cal.isDateInWeekend($0) } }
+        }
+        return CmsCalendarPaging.weekStarts(ofMonth: date, calendar: cal, grid: gridOptions, showWeekends: showWeekends).map { start in
             let days = (0..<7).compactMap { cal.date(byAdding: .day, value: $0, to: start) }
             return showWeekends ? days : days.filter { !cal.isDateInWeekend($0) }
         }
@@ -586,7 +869,7 @@ struct CmsSimpleCalendarBlockView: View {
         let scale = CGFloat(metrics.map {
             CmsCalendarDecorations.markerScale(cellWidth: fitWidth, max: markers?.max ?? CmsCalendarDecorations.defaultMax, $0)
         } ?? 1)
-        return CmsDayLook(
+        var look = CmsDayLook(
             fill: fill, ring: CmsCalendarDecorations.dayRing(block.props["dayRing"]), markers: markers,
             today: CmsCalendarDecorations.todayStyle(block.props["todayStyle"]),
             selection: CmsCalendarDecorations.selectionStyle(block.props["selectionStyle"]),
@@ -596,6 +879,15 @@ struct CmsSimpleCalendarBlockView: View {
             request: CmsCalendarDecorations.imageRequestSize(Double(size)),
             markerMetrics: metrics?.scaled(Double(scale)),
             markerFitWidth: fitWidth)
+        if monthView, reportPeriod?.mode != .between {
+            look.fixedGrid = CmsCalendarPaging.FixedGrid(height: block.props.double("monthGridHeight"),
+                                                         inset: look.ringRoom, minimumRow: look.minimumStep)
+        } else if let height = customRange?.double("minimumDayHeight"), height.isFinite, height > 0 {
+            // Let content grow when needed. A short range only occupies
+            // its own weeks, and the entire row height is tappable.
+            look.minimumDayHeight = max(look.minimumStep, CGFloat(height))
+        }
+        return look
     }
 
     private func dayCell(_ day: Date, dimmed: Bool, compact: Bool = false, look: CmsDayLook,
@@ -628,7 +920,8 @@ struct CmsSimpleCalendarBlockView: View {
         if selectionFills {
             background = selectionColor
         } else if let dayColor, style == .filled || style == .soft {
-            background = style == .soft ? dayColor.opacity(0.2) : dayColor
+            let opacity = (style == .soft ? 0.2 : 1) * (decoration?.fill?.opacity ?? 1)
+            background = dayColor.opacity(opacity)
         } else if inRange {
             background = selectionColor.opacity(0.25)
         } else if today && look.today == .fill {
@@ -676,7 +969,7 @@ struct CmsSimpleCalendarBlockView: View {
             if let ringColor, let ring = look.ring {
                 look.shape(outset: look.ringOutset)
                     .strokeBorder(ringColor, lineWidth: CGFloat(ring.width))
-                    .padding(-look.ringOutset)
+                    .padding(CGFloat(ring.inset(side: Double(look.side))))
             }
         }
         .overlay {
@@ -689,6 +982,16 @@ struct CmsSimpleCalendarBlockView: View {
         .overlay(alignment: placement == .corner ? .topTrailing : .bottom) {
             if let markers, placement == .overlap {
                 markers.offset(y: look.markerSize / 2)
+                if let icon = decoration?.accessoryIcon {
+                    Image(systemName: CmsNavIcon.symbol(for: icon) ?? icon)
+                        .resizable().scaledToFit()
+                        .foregroundColor(surfaceText ?? runtime.theme.primary)
+                        .frame(width: look.markerSize,
+                               height: decoration?.hasMarkers == true ? look.accessorySize : look.markerSize)
+                        .offset(y: decoration?.hasMarkers == true
+                                ? look.markerSize / 2 + 1 + look.accessorySize : look.markerSize / 2)
+                        .accessibilityHidden(true)
+                }
             } else if let markers, placement == .corner {
                 markers.offset(x: look.markerSize / 2 - look.cornerInset, y: look.cornerInset - look.markerSize / 2)
             }
@@ -711,7 +1014,9 @@ struct CmsSimpleCalendarBlockView: View {
                     // Clear of a selection ring drawn outside a day ring.
                     if placement == .below { markers.padding(.top, look.ring == nil ? 0 : 2) }
                     // Room under a row whose markers hang below the shape.
-                    if placement == .overlap { Color.clear.frame(height: max(0, look.markerSize / 2 - look.ringOutset)) }
+                    if placement == .overlap {
+                        Color.clear.frame(height: max(0, look.markerSize / 2 + look.accessoryRoom - look.ringOutset))
+                    }
                 } else {
                     Circle()
                         .fill(marked.contains(CmsCalendarDecorations.dayKey(day)) ? selectionColor : Color.clear)
@@ -720,9 +1025,17 @@ struct CmsSimpleCalendarBlockView: View {
             }
             // Every day its column's share, whatever it draws: nothing in a
             // day widens it or the grid.
-            .frame(minWidth: 0, maxWidth: .infinity)
+            .frame(minWidth: 0, maxWidth: .infinity, minHeight: look.minimumDayHeight)
+            .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
+        .accessibilityValue(([look.markers?.labelColumn == nil ? "" : decoration?.markerDescription ?? ""]
+            + (decoration?.ring?.labels ?? [])).filter { !$0.isEmpty }.joined(separator: ", "))
+        .modifier(CmsCalendarHoldToAdd(enabled: !sizing && (!scoped || selected) && block.props.object("dayDetails")?.bool("holdToAdd") == true) {
+            guard let add = dayDetailsConfig?.add else { return }
+            openDayForm(add.form, day: CmsCalendarDecorations.dayKey(day))
+        })
+        .disabled(scoped && !selected)
         .cmsInspectorID("Cms.simpleCalendar.day")
     }
 
@@ -818,8 +1131,8 @@ struct CmsSimpleCalendarBlockView: View {
         let typo = block.props.object("dateDropdownTypography")
         let authored = runtime.color(typo?.string("color"))
         let textColor = authored ?? (value != nil ? runtime.theme.textPrimary : runtime.theme.textSecondary)
-        let font = Font.system(size: CmsTypography.size(typo) ?? 14,
-                               weight: CmsTypography.weight(typo) ?? .regular)
+        let font = runtime.theme.font(exactly: CmsTypography.size(typo) ?? 14,
+                                      weight: CmsTypography.weight(typo) ?? .regular)
         let formatter = DateFormatter()
         // Phones drop this year's year, as the web's short chips do.
         let thisYear = value.map { calendar.component(.year, from: $0) == calendar.component(.year, from: Date()) } ?? false
@@ -898,23 +1211,50 @@ struct CmsSimpleCalendarBlockView: View {
 
     // MARK: - Indicator dots
 
+    /// Days with rows (active period + any cached adjacent pager periods), by local day key.
+    private var calendarDisplayRows: [[String: CmsJSON]] {
+        let active: [[String: CmsJSON]]
+        if case .ok(let result) = runtime.state(for: querySlug) {
+            active = result.rows
+        } else {
+            active = []
+        }
+        let adjacent = runtime.adjacentCachedRows(for: querySlug)
+        return adjacent.isEmpty ? active : active + adjacent
+    }
+
     /// Days with rows, by local day key. A datetime counts on its local
     /// day, as on the web (CmsCalendarDecorations.localDayKey).
     private var markedDays: Set<String> {
-        guard !dateColumn.isEmpty, case .ok(let result) = runtime.state(for: querySlug) else { return [] }
-        return Set(result.rows.compactMap { CmsCalendarDecorations.localDayKey($0[dateColumn]) })
+        guard !dateColumn.isEmpty else { return [] }
+        let rows = calendarDisplayRows
+        guard !rows.isEmpty else { return [] }
+        return Set(rows.compactMap { CmsCalendarDecorations.localDayKey($0[dateColumn]) })
     }
 
     // MARK: - Day decorations (dayFill, dayRing, markers, legend)
 
     private var dayFillConfig: CmsCalendarDecorations.DayFill? { CmsCalendarDecorations.dayFill(block.props["dayFill"]) }
-    private var markerConfig: CmsCalendarDecorations.Markers? { CmsCalendarDecorations.markers(block.props["markers"]) }
+    private var customRange: [String: CmsJSON]? { reportPeriod?.customRange(in: report) }
+    private var markerConfig: CmsCalendarDecorations.Markers? {
+        CmsCalendarDecorations.markers(customRange?["markers"]) ?? CmsCalendarDecorations.markers(block.props["markers"])
+    }
+
+    private var decoratedGrid: (CmsDayLook, [String: CmsCalendarDecorations.Day]?) {
+        let look = dayLook
+        let days = decorations(look)
+        if look.fixedGrid == nil, days?.values.contains(where: { $0.accessoryIcon != nil && $0.hasMarkers }) == true {
+            return (look.spaced(for: nil), days)
+        }
+        return (look, days)
+    }
 
     /// Each day's shape, ring and markers, or nil when the block has none of them.
     private func decorations(_ look: CmsDayLook) -> [String: CmsCalendarDecorations.Day]? {
-        guard look.fill != nil || look.markers != nil || look.ring != nil, !dateColumn.isEmpty,
-              case .ok(let result) = runtime.state(for: querySlug) else { return nil }
-        return CmsCalendarDecorations.decorate(rows: result.rows, dateColumn: dateColumn, fill: look.fill,
+        guard look.fill != nil || look.markers != nil || look.ring != nil, !dateColumn.isEmpty else { return nil }
+        let rows = calendarDisplayRows
+        guard !rows.isEmpty else { return nil }
+        return CmsCalendarDecorations.decorate(rows: rows, dateColumn: dateColumn, fill: look.fill,
                                                markers: look.markers, ring: look.ring)
     }
 
@@ -934,43 +1274,56 @@ struct CmsSimpleCalendarBlockView: View {
     }
 
     private func markerStack(_ decoration: CmsCalendarDecorations.Day?, config: CmsCalendarDecorations.Markers,
-                             look: CmsDayLook) -> some View {
-        let size = look.markerSize
-        // The day's markers that fit its cell; the rest join the overflow.
+                             look: CmsDayLook? = nil) -> some View {
+        let size = look?.markerSize ?? CGFloat(CmsCalendarDecorations.markerSize(config, dotSize: Double(dotSize)))
+        let markerGap = look?.markerGap ?? CGFloat(CmsCalendarDecorations.markerGap(config, size: Double(size)))
+        let dot = look?.markerDot ?? CGFloat(CmsCalendarDecorations.markerDot(config, size: Double(size)))
+        // Dates fit the count inside a column. A title adds it after its visible icons.
         let all = decoration?.markers ?? []
         let total = all.count + (decoration?.overflow ?? 0)
-        let shown = look.markerMetrics.map {
-            CmsCalendarDecorations.markersShown(count: total, max: all.count, cellWidth: look.markerFitWidth, $0)
+        let shown = look?.markerMetrics.map {
+            CmsCalendarDecorations.markersShown(count: total, max: all.count, cellWidth: look?.markerFitWidth ?? 0, $0)
         } ?? all.count
         let markers = Array(all.prefix(shown))
         let overflow = total - markers.count
         let overflowColor = surfaceMuted ?? Color.secondary
         let border = config.usesImages ? config.border.map { (CGFloat($0.width), runtime.color($0.color) ?? .clear) } : nil
         let imageBackground = config.imageBackground.flatMap { runtime.color($0) }
-        // After coins (a negative gap) the overflow sits 2 pt from the last one, as on the web.
-        return HStack(spacing: look.markerGap < 0 ? 2 : look.markerGap) {
+        // A count badge is part of the stack. Text after a stack has a 2 pt gap.
+        let gap: CGFloat = config.overflow != .badge && markerGap < 0 ? 2 : markerGap
+        return HStack(spacing: gap) {
             if !markers.isEmpty {
-                HStack(spacing: look.markerGap) {
+                HStack(spacing: markerGap) {
                     ForEach(markers, id: \.key) { marker in
-                        CmsDayMarkerView(
+                        CmsMarkerView(
                             candidates: marker.images,
                             color: runtime.color(marker.color) ?? CmsCss.color(marker.color) ?? selectionColor,
-                            size: size, request: look.request,
+                            size: size, request: look?.request ?? CmsCalendarDecorations.imageRequestSize(Double(size)),
                             cache: marker.images.isEmpty ? nil : CmsMarkerImageCache.forPage(runtime),
-                            fallback: markerFallback(config, marker: marker, look: look),
+                            fallback: markerFallback(config, marker: marker, dot: dot),
                             background: imageBackground,
                             paper: runtime.theme.paper,
                             holdWhileLoading: config.look == .images,
                             rounded: config.imageShape == .rounded,
-                            border: border
+                            border: border,
+                            letterFamily: runtime.theme.fontFamily
                         )
                     }
                 }
             }
-            if let text = CmsCalendarDecorations.overflowText(overflow, config.overflow) {
+            if config.overflow == .badge, overflow > 0 {
+                Text("+\(overflow)")
+                    .font(.system(size: size * 0.58, weight: .bold))
+                    .lineLimit(1)
+                    .minimumScaleFactor(0.45)
+                    .foregroundColor(runtime.theme.primary)
+                    .frame(width: size, height: size)
+                    .background(Circle().fill(imageBackground ?? runtime.theme.paper)
+                        .padding(-(border?.0 ?? 0)))
+            } else if let text = CmsCalendarDecorations.overflowText(overflow, config.overflow) {
                 // The fit rule's fonts: "+" from the dot (the size of a dot, as
                 // the web and WAC draw it), "+n" from the marker's size.
-                let font = look.markerMetrics.map { CGFloat(CmsCalendarDecorations.overflowFont($0)) }
+                let font = look?.markerMetrics.map { CGFloat(CmsCalendarDecorations.overflowFont($0)) }
                     ?? max(9, (size * 0.8).rounded())
                 Text(text)
                     .font(.system(size: font, weight: config.overflow == .plus ? .heavy : .medium))
@@ -986,10 +1339,10 @@ struct CmsSimpleCalendarBlockView: View {
     /// What a marker draws without an image (the web's rule too). `auto` and
     /// `dots` keep the dot they always drew; `images` takes `imageFallback`.
     private func markerFallback(_ config: CmsCalendarDecorations.Markers, marker: CmsCalendarDecorations.DayMarker,
-                                look: CmsDayLook) -> CmsDayMarkerView.Fallback {
+                                dot: CGFloat) -> CmsMarkerView.Fallback {
         // The row's icon (`iconColumn`): a badge, whatever the look (dots carry none).
         if let icon = marker.icon { return .icon(icon) }
-        guard config.look == .images else { return .dot(look.markerDot) }
+        guard config.look == .images else { return .dot(dot) }
         switch config.imageFallback {
         case .dot: return .disc
         case .initial: return .initial(CmsCalendarDecorations.markerInitial(marker.label))
@@ -1023,7 +1376,7 @@ struct CmsSimpleCalendarBlockView: View {
         HStack(spacing: 4) {
             sample
             Text(v.label ?? "")
-                .font(.system(size: 12))
+                .font(runtime.theme.font(exactly: 12, weight: .regular))
                 .foregroundColor(surfaceMuted ?? .secondary)
         }
     }
@@ -1061,6 +1414,14 @@ struct CmsSimpleCalendarBlockView: View {
         let day: Date
     }
 
+    private var usesDayPanel: Bool {
+        #if os(iOS)
+        dayDetailsConfig?.tiles != nil
+        #else
+        false
+        #endif
+    }
+
     private var dayDetailsConfig: CmsCalendarDayDetails.Config? {
         CmsCalendarDayDetails.Config(block.props["dayDetails"])
     }
@@ -1078,37 +1439,108 @@ struct CmsSimpleCalendarBlockView: View {
     /// A day's tap: it selects the day, opens its details, or both (`onDayTap`).
     private func tapped(_ day: Date) {
         let config = dayDetailsConfig
+        if customRange?.string("onDayTap") == "add", let add = config?.add {
+            openDayForm(add.form, day: CmsCalendarDecorations.dayKey(day))
+            return
+        }
         let rows = config.map { detailsRows(for: day, config: $0).count } ?? 0
         let outcome = CmsCalendarDayDetails.outcome(CmsCalendarDayDetails.tapAction(block.props), details: config, rows: rows)
-        if outcome.select { select(day) }
-        if outcome.open { detailsDay = DetailsDay(id: CmsCalendarDecorations.dayKey(day), day: day) }
+        if !scoped && outcome.select { select(day) }
+        guard outcome.open else { return }
+        setDetails(DetailsDay(id: CmsCalendarDecorations.dayKey(day), day: day))
     }
 
-    /// The grid, with the open day's details in the system popover anchored
-    /// to that day (a popover on iPhone too, not a sheet).
-    private var dayDetailsGrid: some View {
-        pagedGrid
-            .popover(item: $detailsDay, attachmentAnchor: .rect(.rect(detailsAnchor))) { item in
-                detailsContent(item)
+    private func setDetails(_ item: DetailsDay?) {
+        guard usesDayPanel else { detailsDay = item; return }
+        #if os(iOS)
+        if let panelHost {
+            if let item {
+                panelHost.wrappedValue = CmsCalendarPanelRequest(owner: panelOwner, view: AnyView(dayPanel(item)))
+            } else if panelHost.wrappedValue?.owner == panelOwner {
+                panelHost.wrappedValue = nil
             }
+            return
+        }
+        #endif
+        // The panel animates from the date. Its transparent host never slides.
+        var transaction = Transaction()
+        transaction.disablesAnimations = true
+        withTransaction(transaction) { detailsDay = item }
+    }
+
+    #if os(iOS)
+    private func dayPanel(_ item: DetailsDay) -> some View {
+        // Measure the presenting grid, not a neighbouring page retained by the pager.
+        let cell = CmsCalendarDayDetails.panelAnchor(
+            cell: detailsAnchor(for: item.day),
+            pager: scoped || reportPeriod?.mode == .between ? nil : gridFrame.frame,
+            gridOrigin: gridOrigin)
+        return CmsCalendarDayPanel(cell: cell, options: dayDetailsConfig?.popover ?? .init(), dismiss: { setDetails(nil) }) {
+            detailsContent(item)
+        }
+    }
+    #endif
+
+    @ViewBuilder
+    private var dayDetailsGrid: some View {
+        let grid = Group {
+            if scoped || reportPeriod?.mode == .between {
+                let (look, deco) = decoratedGrid
+                page(anchor, weeks: monthWeeks(for: anchor, cal: calendar), look: look,
+                     deco: deco, marked: look.markers == nil ? markedDays : [], cal: calendar)
+                    .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { gridWidth = $0 }
+            } else {
+                pagedGrid
+            }
+        }
+        #if os(iOS)
+        if usesDayPanel {
+            grid
+                .onGeometryChange(for: CGPoint.self) { $0.frame(in: .global).origin } action: {
+                    gridOrigin = $0
+                }
+                .onDisappear {
+                    if panelHost?.wrappedValue?.owner == panelOwner { panelHost?.wrappedValue = nil }
+                }
+                .fullScreenCover(item: $detailsDay, onDismiss: {
+                    let action = afterDetails
+                    afterDetails = nil
+                    action?()
+                }) { item in
+                    dayPanel(item).presentationBackground(.clear)
+                }
+        } else {
+            detailsPopover(grid)
+        }
+        #else
+        detailsPopover(grid)
+        #endif
+    }
+
+    private func detailsPopover<V: View>(_ grid: V) -> some View {
+        let rect = detailsDay.map { detailsAnchor(for: $0.day) } ?? .zero
+        return grid.popover(item: $detailsDay, attachmentAnchor: .rect(.rect(rect))) { item in
+            detailsContent(item)
+        }
     }
 
     /// The open day's cell, in the grid's own points: its column and week.
-    private var detailsAnchor: CGRect {
-        guard let item = detailsDay else { return .zero }
+    private func detailsAnchor(for day: Date) -> CGRect {
         let cal = calendar
         let columns = CGFloat(showWeekends ? 7 : 5)
         let width = gridWidth > 0 ? (gridWidth - 6 * (columns - 1)) / columns : 38
         let weeks = monthView ? monthWeeks(for: anchor, cal: cal) : [weekDays(around: anchor, cal: cal)]
         #if os(iOS)
-        let step = growth.rowStep > 0 ? growth.rowStep : 50
+        let measured = growth.rowStep > 0 ? growth.rowStep : 50
         #else
-        let step: CGFloat = 50
+        let measured: CGFloat = 50
         #endif
+        let look = dayLook
+        let step = look.fixedGrid?.step(weeks.count) ?? measured
         for (r, week) in weeks.enumerated() {
-            if let c = week.firstIndex(where: { cal.isDate($0, inSameDayAs: item.day) }) {
-                return CGRect(x: CGFloat(c) * (width + 6), y: dayLook.ringRoom + CGFloat(r) * step,
-                              width: width, height: max(1, step - 6))
+            if let c = week.firstIndex(where: { cal.isDate($0, inSameDayAs: day) }) {
+                return CGRect(x: CGFloat(c) * (width + 6), y: look.ringRoom + CGFloat(r) * step,
+                              width: width, height: look.fixedGrid == nil ? max(1, step - 6) : step)
             }
         }
         return CGRect(x: 0, y: 0, width: max(1, gridWidth), height: step)
@@ -1130,7 +1562,7 @@ struct CmsSimpleCalendarBlockView: View {
                 tint: runtime.theme.primary,
                 onRow: config.rowTap.map { tap in { row in closeDetails { openDetailsRow(row, tap: tap, config: config) } } },
                 onAdd: config.add.map { add in {
-                    closeDetails { detailsForm = CmsRecordFormRequest(spec: add.form, row: ["day": .string(item.id)]) }
+                    closeDetails { openDayForm(add.form, day: item.id) }
                 } }
             )
             .environmentObject(runtime)
@@ -1138,10 +1570,30 @@ struct CmsSimpleCalendarBlockView: View {
         }
     }
 
-    /// Closes the popover, then runs `action` (a sheet can't open while it goes).
+    private func openDayForm(_ form: CmsRowFormSpec, day: String) {
+        var request = CmsRecordFormRequest(spec: form, row: ["day": .string(day)])
+        if let choice = customRange?.object("initialChoice") {
+            var summary: [String: CmsJSON]?
+            if let query = report?.string("titleQuery"), case .ok(let result) = runtime.state(for: query) {
+                summary = result.rows.first
+            }
+            request.initialChoice = .init(choice, summary: summary)
+        }
+        detailsForm = request
+    }
+
+    /// Close the panel before opening a form or a new page.
     private func closeDetails(then action: @escaping () -> Void) {
+        #if os(iOS)
+        if usesDayPanel, let panelHost {
+            guard panelHost.wrappedValue?.owner == panelOwner else { return }
+            panelHost.wrappedValue = nil
+            action()
+            return
+        }
+        #endif
         afterDetails = action
-        detailsDay = nil
+        setDetails(nil)
     }
 
     /// A details row's tap: its record's form, or a page with the row (and
@@ -1149,6 +1601,14 @@ struct CmsSimpleCalendarBlockView: View {
     private func openDetailsRow(_ row: [String: CmsJSON], tap: CmsCalendarDayDetails.RowTap, config: CmsCalendarDayDetails.Config) {
         switch tap {
         case .form(let spec):
+            if let offline = CmsRecordFormRequest.offlineQueuedItem(from: row, runtime: runtime) {
+                detailsForm = offline
+                return
+            }
+            guard spec.applies(to: row) else {
+                if let message = spec.unavailableMessage(for: row) { runtime.showNotice(message) }
+                return
+            }
             detailsForm = CmsRecordFormRequest(spec: spec, row: row)
         case .page(let page, let params):
             var selected = row
@@ -1230,7 +1690,7 @@ struct CmsSimpleCalendarBlockView: View {
     /// re-resolve through the kind's projections — twin of the web's
     /// useParameter write path. The private output row is published either way.
     private func writeParameterIfBound() {
-        guard let parameterId = block.props.string("parameterId"), !parameterId.isEmpty else { return }
+        guard let parameterId else { return }
         let value: CmsJSON = .object([
             "operator": .string(operatorValue.rawValue),
             "start": selStart.map { .string(CmsDatePredicate.iso($0)) } ?? .null,
@@ -1306,6 +1766,32 @@ struct CmsDayLook {
     /// The width a day's markers fit in: its column (below, overlapping),
     /// its shape (inside); 0 for a corner badge or before the grid is measured.
     var markerFitWidth: Double = 0
+    var fixedGrid: CmsCalendarPaging.FixedGrid?
+    var minimumDayHeight: CGFloat?
+    var accessoryRoom: CGFloat = 0
+    var accessorySize: CGFloat { min(markerSize, max(0, accessoryRoom - 1)) }
+
+    private var hasAccessory: Bool { markers?.placement == .overlap && markers?.accessoryIconColumn != nil }
+    private var cellHeight: CGFloat {
+        let extra: CGFloat
+        switch markers?.placement {
+        case .overlap: extra = max(0, markerSize / 2 - ringOutset) + 2
+        case .below: extra = markerSize + (ring == nil ? 2 : 4)
+        case .inside, .corner: extra = 0
+        case nil: extra = markerDot + 2
+        }
+        return side + ringOutset * 2 + extra
+    }
+    var minimumStep: CGFloat { cellHeight + (hasAccessory ? 8 : 2) }
+
+    /// Space below the icon stack belongs to the layout, independent of data
+    /// being loaded or filtered. Tight weeks use a smaller accessory.
+    func spaced(for step: CGFloat?) -> Self {
+        guard hasAccessory else { return self }
+        var copy = self
+        copy.accessoryRoom = min(markerSize + 1, step.map { max(0, $0 - cellHeight) } ?? (markerSize + 1))
+        return copy
+    }
 
     var corner: CGFloat { CGFloat(CmsCalendarDecorations.shapeRadius(fill?.shape ?? .circle, side: Double(side))) }
 
@@ -1333,7 +1819,7 @@ struct CmsDayLook {
     }
 
     /// How far the day ring reaches outside the shape.
-    var ringOutset: CGFloat { ring.map { CGFloat($0.gap + $0.width) } ?? 0 }
+    var ringOutset: CGFloat { CGFloat(ring?.outset ?? 0) }
 
     /// From the shape's bounding corner in to its edge on the diagonal, where a corner badge centres.
     var cornerInset: CGFloat { corner * (1 - 0.7071) }
@@ -1351,10 +1837,16 @@ struct CmsDayLook {
     }
 }
 
-/// One day marker: the first image of its chain that loads, else its
+/// A marker in a calendar or selector: the first image that loads, else its
 /// fallback. An `images` marker shows only its background (and ring) while
 /// its image loads, so a fallback never flashes before a logo arrives.
-private struct CmsDayMarkerView: View {
+struct CmsMarkerView: View {
+    @Environment(\.cmsBadgeImages) private var badgeImages
+    /// A local symbol needs neither a remote image source nor an image cache.
+    static func badge(_ name: String, color: Color, size: CGFloat) -> Self {
+        Self(candidates: [], color: color, size: size, request: 0, cache: nil, fallback: .icon(name))
+    }
+
     enum Fallback {
         /// The earlier look: a dot of this diameter, centred in the marker's slot.
         case dot(CGFloat)
@@ -1381,11 +1873,18 @@ private struct CmsDayMarkerView: View {
     var holdWhileLoading = false
     var rounded = false
     var border: (CGFloat, Color)?
+    /// The family a letter on the marker is drawn in: the site's, or the system's without one.
+    var letterFamily: String?
     @State private var image: CmsPlatformImage?
     @State private var loading = true
 
     private var shape: RoundedRectangle {
         RoundedRectangle(cornerRadius: rounded ? (size * 0.25).rounded() : size / 2, style: rounded ? .continuous : .circular)
+    }
+
+    private func letterFont(_ points: CGFloat) -> Font {
+        letterFamily.map { .custom(CmsPortalTheme.faceName(family: $0, weight: .semibold), fixedSize: points) }
+            ?? .system(size: points, weight: .semibold)
     }
 
     /// The border, outside the marker's size (the web's box-shadow), so it
@@ -1430,23 +1929,25 @@ private struct CmsDayMarkerView: View {
                         .frame(width: size, height: size)
                         .overlay {
                             Text(letter)
-                                .font(.system(size: max(7, (size * 0.55).rounded()), weight: .semibold))
+                                .font(letterFont(max(7, (size * 0.55).rounded())))
                                 .foregroundColor(CmsDayLook.autoText(on: color))
                                 .lineLimit(1)
                                 .minimumScaleFactor(0.5)
                         }
                         .overlay { ring }
                 case .icon(let name):
-                    shape.fill(color)
+                    let local = badgeImages[name]
+                    shape.fill(local == nil ? color : Color.white)
                         .frame(width: size, height: size)
                         .overlay {
-                            // A nav icon key (the web's too), else an SF Symbol name.
-                            Image(systemName: CmsNavIcon.symbol(for: name) ?? name)
-                                .resizable()
-                                .scaledToFit()
-                                .fontWeight(.semibold)
-                                .frame(width: (size * 0.6).rounded(), height: (size * 0.6).rounded())
-                                .foregroundColor(CmsDayLook.autoText(on: color))
+                            if let local {
+                                local.resizable().scaledToFit().padding(size * 0.12).clipShape(shape)
+                            } else {
+                                Image(systemName: CmsNavIcon.symbol(for: name) ?? name)
+                                    .resizable().scaledToFit().fontWeight(.semibold)
+                                    .frame(width: (size * 0.6).rounded(), height: (size * 0.6).rounded())
+                                    .foregroundColor(CmsDayLook.autoText(on: color))
+                            }
                         }
                         .overlay { ring }
                 case .placeholder(let neutral):

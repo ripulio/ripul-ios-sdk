@@ -929,6 +929,7 @@ public struct ModelPickerSheetContent: View {
                 prompt: "Search models"
             )
             .navigationTitle(title)
+            .toolbar { ScreenHelpToolbar(key: "models") }
             #if os(iOS)
             .navigationBarTitleDisplayMode(.inline)
             #endif
@@ -1031,6 +1032,7 @@ public struct ModelPickerPushList: View {
         )
         .searchable(text: $searchText, prompt: "Search models")
         .navigationTitle(title)
+        .toolbar { ScreenHelpToolbar(key: "models") }
         #if os(iOS)
         .navigationBarTitleDisplayMode(.inline)
         .toolbar { EditButton() }

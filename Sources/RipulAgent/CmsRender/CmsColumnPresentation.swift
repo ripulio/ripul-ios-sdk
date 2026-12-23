@@ -101,13 +101,17 @@ struct CmsStyleRule: Equatable {
     var bg: String?
     var fg: String?
     var bold: Bool
+    var strikethrough: Bool
+    var hide: Bool
+    var opacity: Double?
     var rowWide: Bool
     var text: String?
     var icon: String?
 
     static func == (a: CmsStyleRule, b: CmsStyleRule) -> Bool {
         a.when == b.when && a.column == b.column && a.bg == b.bg && a.fg == b.fg && a.text == b.text
-            && a.icon == b.icon && a.bold == b.bold && a.rowWide == b.rowWide && a.also.count == b.also.count
+            && a.icon == b.icon && a.bold == b.bold && a.strikethrough == b.strikethrough
+            && a.hide == b.hide && a.opacity == b.opacity && a.rowWide == b.rowWide && a.also.count == b.also.count
     }
 
     init?(_ json: CmsJSON) {
@@ -122,6 +126,9 @@ struct CmsStyleRule: Equatable {
         bg = style.string("bg")
         fg = style.string("fg")
         bold = style.bool("bold") ?? false
+        strikethrough = style.bool("strikethrough") ?? false
+        hide = style.bool("hide") ?? false
+        opacity = style.double("opacity")
         rowWide = style.bool("rowWide") ?? false
         text = style.string("text").flatMap { $0.isEmpty ? nil : $0 }
         icon = style.string("icon").flatMap { $0.isEmpty ? nil : $0 }
@@ -205,10 +212,14 @@ struct CmsColumnPresentation {
         return nil
     }
 
-    /// The value as words: a matching rule's `text` ({column} filled), else
-    /// the value through the column's transform and format. Empty for none.
+    /// The value as words: a matching rule's `hide` suppresses it (`""`), else
+    /// its `text` ({column} filled), else the value through transform & format.
     func text(_ row: [String: CmsJSON]) -> String {
-        if let words = rule(row, \.text) { return Self.fillRuleText(words, row: row) }
+        let v = value(row)
+        for r in styleRules where !r.rowWide {
+            if r.hide && r.holds(v, row: row) { return "" }
+            if let words = r.text, r.holds(v, row: row) { return Self.fillRuleText(words, row: row) }
+        }
         return plainText(row)
     }
 
@@ -257,6 +268,7 @@ struct CmsColumnPresentation {
     /// either (an unset one stays unset), else the lozenge's pair.
     func chip(_ row: [String: CmsJSON]) -> Chip? {
         let matched = matchingRule(row)
+        if matched?.hide == true { return nil }
         let words = matched?.text.map { Self.fillRuleText($0, row: row) } ?? plainText(row)
         guard !words.isEmpty else { return nil }
         let ruleColours = matched.map { $0.fg != nil || $0.bg != nil } ?? false
@@ -265,6 +277,36 @@ struct CmsColumnPresentation {
                     fg: ruleColours ? matched?.fg : lozenge?.fg,
                     bg: ruleColours ? matched?.bg : lozenge?.bg,
                     variant: lozenge?.variant)
+    }
+
+    /// Leading indicator dot colour for this row: the matching rule's `fg`/`bg`,
+    /// else the lozenge's `fg`/`bg`, else `theme.primary`.
+    func dotColor(_ row: [String: CmsJSON], theme: CmsPortalTheme) -> Color {
+        let matched = matchingRule(row)
+        let raw = matched?.fg ?? matched?.bg ?? lozenge?.fg ?? lozenge?.bg
+        return theme.resolve(raw) ?? theme.primary
+    }
+
+    /// Row-wide styling derived from `rowWide: true` style rules across columns.
+    struct RowStyle: Equatable {
+        var strikethrough: Bool = false
+        var opacity: Double? = nil
+
+        static let none = RowStyle()
+    }
+
+    static func rowStyle(row: [String: CmsJSON], columns: [CmsColumnPresentation]) -> RowStyle {
+        for col in columns {
+            guard !col.styleRules.isEmpty else { continue }
+            let cellVal = col.value(row)
+            for rule in col.styleRules where rule.rowWide {
+                if rule.holds(cellVal, row: row) {
+                    let clamped = rule.opacity.map { min(1.0, max(0.0, $0)) }
+                    return RowStyle(strikethrough: rule.strikethrough, opacity: clamped)
+                }
+            }
+        }
+        return .none
     }
 
     /// What a row's picture loads, in order: the chain, else the value as an address.

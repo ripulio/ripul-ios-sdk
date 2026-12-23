@@ -43,11 +43,16 @@ public struct ConnectionDiagnosisSubject: Equatable {
     /// error string, and other paths set the string alone; matching it keeps a
     /// stale subject from relabelling a later, different failure.
     public let rawError: String
+    /// When the action failed. The sheet collects its diagnostics only when
+    /// Details is tapped, which can be long after: on 2026-12-14 a report taken
+    /// 19 minutes later read as the state at the failure.
+    public let failedAt: Date
 
-    public init(action: Action, chatId: String?, rawError: String) {
+    public init(action: Action, chatId: String?, rawError: String, failedAt: Date = Date()) {
         self.action = action
         self.chatId = chatId
         self.rawError = rawError
+        self.failedAt = failedAt
     }
 
     /// The subject when it belongs to `error`, else nil.
@@ -62,6 +67,25 @@ public struct ConnectionDiagnosis {
     public let summary: String
     public let hint: String?
     public let details: String
+
+    /// The report's line for when the action failed, in this device's time like
+    /// its log lines, and how long before the report's diagnostics that was.
+    public static func failureTimeLine(failedAt: Date, reportedAt: Date?, timeZone: TimeZone = .current) -> String {
+        let formatter = DateFormatter()
+        formatter.locale = Locale(identifier: "en_US_POSIX")
+        formatter.timeZone = timeZone
+        formatter.dateFormat = "HH:mm:ss"
+        let line = "Failed at: \(formatter.string(from: failedAt))"
+        guard let reportedAt else { return line }
+        let seconds = max(0, Int(reportedAt.timeIntervalSince(failedAt)))
+        let gap: String
+        switch seconds {
+        case ..<60: gap = "\(seconds) s"
+        case ..<3600: gap = "\(seconds / 60) min"
+        default: gap = "\(seconds / 3600) h \(seconds % 3600 / 60) min"
+        }
+        return "\(line) (\(gap) before this report)"
+    }
 
     /// Map a raw error (+ optional live connect-phase trace) into a friendly
     /// summary/hint while preserving the raw text in `details`.
@@ -184,6 +208,8 @@ public struct ConnectionDiagnosisSheet: View {
     @State private var showDetails = false
     @State private var livePhase: String?
     @State private var webDiagnostics: String?
+    /// When the diagnostics below were collected: when Details was tapped.
+    @State private var reportedAt: Date?
     @State private var chatLogLines: [String] = []
     @State private var report: ConnectionDiagnosticsReport?
     @State private var diagnosticsLoaded = false
@@ -210,6 +236,9 @@ public struct ConnectionDiagnosisSheet: View {
     /// contains the actual client state, not just the error string.
     private var fullDetails: String {
         var text = diagnosis.details
+        if let failedAt = subject?.failedAt {
+            text += "\n" + ConnectionDiagnosis.failureTimeLine(failedAt: failedAt, reportedAt: reportedAt)
+        }
         if let chatId = subject?.chatId { text += "\nChat: \(chatId)" }
         if !chatLogLines.isEmpty {
             text += "\n\nRecent log lines for this chat:\n" + chatLogLines.joined(separator: "\n")
@@ -312,6 +341,7 @@ public struct ConnectionDiagnosisSheet: View {
         .task {
             if let p = await bridge?.getConnectPhase() { livePhase = p }
             if let chatId = subject?.chatId, let bridge { chatLogLines = Self.recentLogLines(mentioning: chatId, bridge: bridge) }
+            reportedAt = Date()
             webDiagnostics = await bridge?.fetchWebDiagnostics(focusChatId: subject?.chatId, action: subject?.action.rawValue)
             // Parsed once here rather than computed from `body`: re-running
             // JSONSerialization over a multi-KB payload on every disclosure

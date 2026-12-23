@@ -4,12 +4,12 @@ import UIKit
 #endif
 
 private enum RelativeTimeTicker {
-    /// The run loop's default mode, not common: no tick while a scroll is
-    /// tracked or coasting, and the labels catch up when it rests. On common
-    /// modes every row under a minute old drew its label again each second
-    /// under a scrolling finger, a dropped frame a second on Peter's Duo
-    /// (5 November 2026).
-    static let shared = Timer.publish(every: 1, on: .main, in: .default).autoconnect()
+    /// The run loop's default mode, not common, on a 15-second cadence: 1-second
+    /// ticks re-drew every sub-minute row on Home ("12s" → "13s" → "14s"), causing
+    /// a 10–11 ms GPU Rendering hitch every second in Instruments Frame Lifetimes
+    /// on Test iphone 15 (10 December 2026). Sub-minute ages bucket to "now", "15s",
+    /// "30s", "45s", eliminating 1 Hz GPU redraws while keeping recency clear.
+    static let shared = Timer.publish(every: 15, on: .main, in: .default).autoconnect()
 }
 
 /// When any list last moved: a scroll's drag and coast run in the run loop's tracking mode,
@@ -60,8 +60,11 @@ enum ListMotion {
         #endif
     }
 
-    /// The switch is on and something scrolled within the last second.
-    static var holdsTicks: Bool { pauses && CACurrentMediaTime() - lastMovedAt < 1 }
+    /// The switch is on and something scrolled within the last second, or any
+    /// scroll/slide is actively holding updates (`ChatSlideProbe.isHolding`).
+    static var holdsTicks: Bool {
+        pauses && (ChatSlideProbe.isHolding || CACurrentMediaTime() - lastMovedAt < 1)
+    }
 }
 
 /// Shows seconds for the first minute, then rounds to minutes.
@@ -92,10 +95,12 @@ struct RelativeTimeText: View {
     /// 2026, `NativeChatPerformance.agesPauseWhileScrolling`, followed live).
     private static let followsMotion: Void = ListMotion.follow()
 
-    /// Single source of truth for terse relative-time strings ("5s", "1m", "2h", "3d").
+    /// Single source of truth for terse relative-time strings ("now", "15s", "30s", "45s", "1m", "2h", "3d").
+    /// Sub-minute ages step in 15-second buckets so recently active rows do not trigger 1 Hz GPU redraws.
     static func string(for date: Date, relativeTo now: Date) -> String {
         let secs = Int(max(0, now.timeIntervalSince(date)))
-        if secs < 60 { return "\(secs)s" }
+        if secs < 15 { return "now" }
+        if secs < 60 { return "\((secs / 15) * 15)s" }
         let mins = secs / 60
         if mins < 60 { return "\(mins)m" }
         let hrs = mins / 60

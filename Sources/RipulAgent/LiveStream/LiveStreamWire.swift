@@ -116,6 +116,8 @@ public enum LiveStreamProtocol {
         /// A simulator on the Mac, its whole screen, read from the simulator itself
         /// and taking fingers. A viewer that doesn't know it reads it as an app.
         case simulator
+        /// A remote VNC/RFB screen bridged through a Mac host (e.g. a Tart VM or rented Mac).
+        case vnc
     }
 
     /// The kind of input the source takes.

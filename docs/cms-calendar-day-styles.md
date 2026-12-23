@@ -18,11 +18,15 @@ A site that sets none of these options looks as it did before.
 | `dayFill.size` | `fit` · points | `fit`: the cell's shorter side less 6. A native day cell is the column's width by a 38 pt row, so on a phone `fit` is 32, the size before the option existed. Narrow columns shrink it, to 16 at least. |
 | `dayFill.textColor` | `auto` · a colour or token | On a `filled` day. `auto` is black or white by WCAG relative luminance, cut at 0.179 (the web's `dayTextOn`). On a `soft` day an authored colour is used, `auto` keeps the plain number colour. |
 | `dayRing` | `column`, `values`, `colorColumn`, `whenSeveral` (`first` · `neutral` · a colour), `width` (2), `gap` (1) | A ring `gap` points outside the shape, `width` thick, concentric with it. `neutral` is the calendar's `surface.text`, else the primary label colour. |
+| `dayRing.placement` on iOS | `outside` (default) · `inside` | An inside ring begins `gap` points in from the date edge. It adds no height and leaves marker positions unchanged. |
+| `dayRing.keyColumn` on iOS | optional column | Counts distinct keys for `whenSeveral` among the matching rows, even if two records share one colour. Defaults to counting distinct colours. |
+| `dayRing.labelColumn` on iOS | optional column | VoiceOver reads the distinct ring descriptions after the marker names. |
 | `markers.look` | `auto` · `dots` · `images` | `dots` never asks for an image. `auto` draws its earlier dot until or unless an image loads. `images` shows only its background and border while the image loads, then the image or its `imageFallback`. |
 | `markers.size` | 14 with images, else the block's `dotSize` (8) | The diameter. A dot in an image's slot (`auto` with a chain) is 60% of it, as before. |
 | `markers.placement` | `below` · `overlap` · `inside` · `corner` | Under the shape; centred on its bottom edge, with room left under the row; in the shape under the number; a badge centred where the shape's edge meets the diagonal at the top right. |
 | `markers.gap` | 2 · points | Points between markers. Negative overlaps them like stacked coins, each drawn over the one before it (left to right), stopped at half a marker (`markerGap`): WAC's logos are 19 with −5. After overlapping markers, the overflow sits 2 points after the last one. |
-| `markers.overflow` | `count` · `plus` · `none` | "+n"; an SF Symbols `plus`, heavy, the size of a dot; nothing. |
+| `markers.overflow` | `count` · `plus` · `none` · `badge` | Use a count, a plus or no text. In the iOS preview, `badge` shares the last slot with the count when the distinct keys exceed the available slots. With `max: 3`, three keys show three markers and four show two markers and a circular +2. It uses the marker background and the theme’s primary text tint. |
+| `markers.accessoryIconColumn` | Column name | In the iOS preview, an overlapping row can also show a separate symbol. The first nonempty symbol per day appears under the date, below any markers. Leave the key column empty on an accessory-only row to keep it out of the count. This symbol is independent of `onlyWithFill`. |
 | `markers.border` | `none` · `{ width, color }` | A ring outside the marker's size (the web's box-shadow), so it takes no room and a later coin's ring lies over the one before. On an image, placeholder, disc or initial; the earlier `auto` dot doesn't take it. |
 | `markers.imageShape` | `circle` · `rounded` | Rounded: a quarter of the size, continuous. |
 | `markers.onlyWithFill` | `false` · `true` | Markers only on a day that has a `dayFill` value. A day with only a ring keeps the ring and no markers. |
@@ -118,6 +122,7 @@ Peter, 30 October 2026: "WAC does not show the days of the month before. In its 
 |---|---|---|
 | `outsideDays` | `show` · `hide` | `show`: the first and last weeks carry the other months' days, dimmed, as before. `hide`: blank cells there. Each is a day cell in its measuring form, hidden: a day's size, so a row of them keeps a row's height, with nothing drawn, loaded or tapped. |
 | `monthRows` | `fit` · `six` | `fit`: the weeks the month spans, 4 to 6. `six`: always six; the extra weeks are next month's (dimmed, or blank with `hide`). |
+| `monthGridHeight` | Positive points | Optional native height for the weeks below the weekday labels. Each month distributes its weeks across this height, reserving room for markers and a minimum size for six weeks. Week strips and custom ranges retain their natural size. |
 
 Both apply to the month view; the week view ignores them. wac-app's `shifts_calendar` is `outsideDays: 'hide'` (WAC's months).
 
@@ -177,7 +182,30 @@ What differs from WAC:
 - **The columns are narrower:** about 49 points against WAC's 57 (the calendar's 12-point padding and 6-point gaps). So three coins, 47 points across, nearly meet the next day's.
 - **Logos are filled into the circle;** WAC fits them inside it. They look the same for square logos.
 
+## Weekly and short-range bar charts
+
+On iOS, `simpleCalendar.props.periodReport.daySeries` can split each day's `valueColumn` total into adjacent bars. Set `column` to the category field in the calendar query. Give each entry in `items` a unique string `value`, an optional label for VoiceOver and an optional theme or CSS colour. The order of the items determines the order of the bars.
+
+```json
+{
+  "valueColumn": "hours",
+  "daySeries": {
+    "column": "report_status",
+    "filterParam": "statuses",
+    "items": [
+      { "value": "scheduled", "label": "Scheduled", "color": "#A17AB1" },
+      { "value": "worked", "label": "Worked", "color": "#4C2258" },
+      { "value": "pending", "label": "Pending approval", "color": "#E67B19" }
+    ]
+  }
+}
+```
+
+The optional `filterParam` names a query parameter containing the selected category values. It accepts the comma-separated text from a list selector or a multi-value parameter. An empty selection keeps every configured series. Each selected category retains its slot across the week, including days when it has no entries. Only rows matching a configured category contribute to this plot. The chart scales to the largest single bar. Omitting `daySeries` keeps the original daily total. Month and year buckets always use the ordinary aggregate.
+
 ## Tapping a day: its details
+
+The iOS preview also supports `dayDetails.tiles`. Set `iconColumn` and `titleColumn`, with an optional `subtitleColumn`, to show a compact row of tiles under the tapped date. `dayDetails.colorColumn` colours each symbol. Each query row keeps its own action, including rows with the same marker key. The row scrolls horizontally to expose every item and Add. Tapping outside closes the panel. Set `dayDetails.holdToAdd` with an add form to open that form directly on a half-second hold, with the same day binding. Omitting these options keeps the usual list popover.
 
 A tap on a day can open the day's rows in a popover (`onDayTap`, `dayDetails`; the shape, the defaults and both renderers: `chrome-extension/docs/architecture/cmsCalendarMarkers.md`, "Tapping a day"). Natively:
 

@@ -1,0 +1,413 @@
+import Foundation
+import RipulCmsCore
+
+/// One pinned library and transport per authenticated client. The caller owns
+/// credentials, session expiry and the trusted origin. Plans only see JSON.
+public struct CmsApiOperationRunner {
+    public typealias Row = [String: CmsJSON]
+    public struct Request {
+        public let method: String
+        public let path: String
+        public let query: [String: String]
+        public let body: Row?
+
+        package init(method: String, path: String, query: [String: String], body: Row?) {
+            self.method = method
+            self.path = path
+            self.query = query
+            self.body = body
+        }
+    }
+    public typealias Send = (Request) async throws -> Row
+    public typealias PrivateReader = (_ sessionSlug: String, _ record: Row, _ raw: [String: Row]) throws -> Row?
+    /// Re-encode a changed local value using the device-only receipt from its read.
+    public typealias PrivateEncoder = (_ field: String, _ value: CmsJSON, _ receipt: Row) throws -> CmsJSON
+    public typealias Confirmation = (_ operationSlug: String, _ matched: Row, _ raw: [String: Row]) throws -> Bool
+    public enum Failure: Error, Equatable, LocalizedError {
+        case invalidOperation, invalidInput, refused, invalidReply, blocked, uncertain, unconfirmed, checkpoint
+        case busy, closed, conflict, staleRevision, restoreMismatch
+        public var errorDescription: String? {
+            switch self {
+            case .invalidOperation: return "This operation is unavailable."
+            case .invalidInput: return "Check the entered values."
+            case .invalidReply: return "The service returned an unexpected record."
+            case .refused: return "The service declined this change."
+            case .checkpoint: return "Part of the save succeeded. Retry with the same values."
+            case .busy: return "A change is still in progress."
+            case .closed: return "Reopen the record to edit it."
+            case .conflict, .staleRevision: return "The record has changed. Reopen it to check the latest values."
+            case .restoreMismatch: return "The service returned different values after restoring the record."
+            case .blocked, .uncertain, .unconfirmed: return "The last change could not be confirmed. Check the record before trying again."
+            }
+        }
+    }
+
+    /// A definite rejection with the host's own words for the person, handled
+    /// everywhere as `Failure.refused` is: nothing was written, and it may be tried again.
+    public struct Refusal: Error, Equatable, LocalizedError {
+        public let message: String
+        public init(_ message: String) { self.message = message }
+        public var errorDescription: String? { message }
+    }
+
+    /// Whether the service definitely turned the request away, with words or without.
+    public static func refused(_ error: Error) -> Bool {
+        error is Refusal || error as? Failure == .refused
+    }
+
+    public struct FailureTrace: Equatable, Sendable {
+        public let operationSlug: String
+        public let stepId: String?
+        public let stepKind: String?
+        public let target: String?
+        public let failureCode: String
+        public let safeDetail: String?
+
+        public init(operationSlug: String, stepId: String?, stepKind: String?, target: String?,
+                    failureCode: String, safeDetail: String?) {
+            self.operationSlug = operationSlug
+            self.stepId = stepId
+            self.stepKind = stepKind
+            self.target = target
+            self.failureCode = failureCode
+            self.safeDetail = safeDetail
+        }
+    }
+
+    package final class TraceStore: @unchecked Sendable {
+        private let lock = NSLock()
+        private var traces: [String: FailureTrace] = [:]
+        private var lastFunctionError: (slug: String, message: String)?
+
+        package func clear(_ slug: String) {
+            lock.lock()
+            traces.removeValue(forKey: slug)
+            lastFunctionError = nil
+            lock.unlock()
+        }
+
+        package func record(_ trace: FailureTrace, overwrite: Bool = false) {
+            lock.lock()
+            if overwrite || traces[trace.operationSlug] == nil {
+                traces[trace.operationSlug] = trace
+            }
+            lock.unlock()
+        }
+
+        package func recordFunctionError(slug: String, message: String) {
+            lock.lock()
+            lastFunctionError = (slug, String(message.prefix(240)))
+            lock.unlock()
+        }
+
+        package func consumeFunctionError(for slug: String) -> String? {
+            lock.lock()
+            defer { lock.unlock() }
+            guard let err = lastFunctionError, err.slug == slug else { return nil }
+            lastFunctionError = nil
+            return err.message
+        }
+
+        package func get(_ slug: String) -> FailureTrace? {
+            lock.lock()
+            defer { lock.unlock() }
+            return traces[slug]
+        }
+    }
+
+    /// Throw Failure.refused, or a Refusal with words, only for a definite rejection. A
+    /// transport error after dispatch is an unknown result and never triggers an automatic retry.
+    public struct Host {
+        // The same authenticated host may be copied into several page loaders.
+        package let libraries = CmsOperationLibraries()
+        package let traces = TraceStore()
+        package let resources: CmsSessionResources
+        package let origin: String
+        package var session: Row
+        package let clock: () -> Date
+        package let readPrivate: PrivateReader?
+        package let encodePrivate: PrivateEncoder?
+        package let confirm: Confirmation?
+        package let send: Send
+
+        public init(origin: String, session: Row = [:], clock: @escaping () -> Date = Date.init,
+                    readPrivate: PrivateReader? = nil, encodePrivate: PrivateEncoder? = nil,
+                    confirm: Confirmation? = nil, resources: CmsSessionResources = CmsSessionResources(),
+                    send: @escaping Send) {
+            self.resources = resources
+            self.origin = origin
+            self.session = session
+            self.clock = clock
+            self.readPrivate = readPrivate
+            self.encodePrivate = encodePrivate
+            self.confirm = confirm
+            self.send = send
+        }
+    }
+
+    package typealias V = CmsOperationValues
+    package var host: Host
+    package var entryOperation: String?
+    public internal(set) var environment = Row()
+    package let functions: [String: CmsFunctionDef]
+    package let operations: [String: CmsOperationPlan]
+    package let sessions: [String: CmsEditDefinition]
+    package let privateReceipts: [String: CmsPrivateReceipt]
+    package var projections = [String: CmsOperationProjection]()
+    package var formBindings = [String: (source: String, slug: String)]()
+    package var state = CmsOperationState()
+    package let invalidate: ([String]) async -> Void
+
+    public init(functions: [CmsFunctionDef], origin: String, send: @escaping Send) throws {
+        try self.init(functions: functions, apiOperations: [], host: Host(origin: origin, send: send))
+    }
+
+    public init(functions: [CmsFunctionDef], apiOperations: [CmsJSON], recordEditSessions: [CmsJSON] = [],
+                host: Host, invalidate: @escaping ([String]) async -> Void = { _ in }) throws {
+        try self.init(functions: functions, apiOperations: apiOperations, recordEditSessions: recordEditSessions,
+                      catalog: .legacy, host: host, invalidate: invalidate)
+    }
+
+    package enum Catalog: Int {
+        case legacy = 1, expanded = 2
+        package var root: String { self == .expanded ? "api_operations_v2" : "api_operations" }
+        package var operationLimit: Int { self == .expanded ? 128 : 64 }
+        package var importLimit: Int { self == .expanded ? 16 : 8 }
+        package var sessionLimit: Int { 64 }
+    }
+
+    package init(functions: [CmsFunctionDef], apiOperations: [CmsJSON], recordEditSessions: [CmsJSON],
+         catalog: Catalog, host: Host, invalidate: @escaping ([String]) async -> Void = { _ in }) throws {
+        try V.check(!host.origin.isEmpty && apiOperations.count <= catalog.operationLimit &&
+                    recordEditSessions.count <= catalog.sessionLimit)
+        var registry = [String: CmsFunctionDef]()
+        for function in functions {
+            try V.check(registry[function.slug] == nil)
+            registry[function.slug] = function
+        }
+        var plans = [String: CmsOperationPlan]()
+        for json in apiOperations {
+            let plan = try CmsOperationPlan(json, functions: registry)
+            try V.check(plans[plan.slug] == nil)
+            plans[plan.slug] = plan
+        }
+        for plan in plans.values { try Self.validateCalls(plan, plans, stack: []) }
+        var edits = [String: CmsEditDefinition]()
+        var bound = Set<String>()
+        var receipts = [String: CmsPrivateReceipt]()
+        for json in recordEditSessions {
+            if let row = json.objectValue, row["privateReceipt"] != nil {
+                let spec = try CmsPrivateReceipt(row)
+                try V.check(receipts[spec.slug] == nil && edits[spec.slug] == nil &&
+                            plans[spec.slug] == nil && plans[spec.mutation] == nil &&
+                            spec.origin == host.origin && bound.insert(spec.mutation).inserted)
+                receipts[spec.slug] = spec
+                continue
+            }
+            let spec = try CmsEditDefinition(json, plans: plans, functions: registry)
+            try V.check(edits[spec.slug] == nil && receipts[spec.slug] == nil)
+            if let mutation = spec.mutation { try V.check(bound.insert(mutation).inserted) }
+            edits[spec.slug] = spec
+        }
+        self.host = host
+        self.functions = registry
+        self.operations = plans
+        self.sessions = edits
+        self.privateReceipts = receipts
+        self.invalidate = invalidate
+    }
+
+    private static func validateCalls(_ plan: CmsOperationPlan, _ plans: [String: CmsOperationPlan], stack: [String]) throws {
+        try V.check(stack.count <= 3 && !stack.contains(plan.slug))
+        for step in plan.steps where step.string("kind") == "operation" {
+            guard let name = step.string("operationSlug"), let child = plans[name], plan.writing || !child.writing,
+                  let args = step.object("inputs"), Set(args.keys).isSubset(of: child.inputs.keys) else {
+                throw Failure.invalidOperation
+            }
+            for (key, spec) in child.inputs where spec.bool("required") == true {
+                try V.check(args[key] != nil || spec["defaultValue"] != nil)
+            }
+            try validateCalls(child, plans, stack: stack + [plan.slug])
+        }
+    }
+
+    /// Only text from the pinned definition may override the localized fallback.
+    /// This is presentation only. Retry eligibility remains in the operation state.
+    public func feedback(for slug: String, failure: Failure) -> String {
+        let key: String
+        switch failure {
+        case .refused: key = "refused"
+        case .checkpoint: key = "checkpoint"
+        case .uncertain: key = "uncertain"
+        case .unconfirmed: key = "unconfirmed"
+        case .blocked: key = "blocked"
+        default: return failure.localizedDescription
+        }
+        return operations[slug]?.feedback[key] ?? failure.localizedDescription
+    }
+
+    public func evaluate(_ slug: String, inputs: Row) throws -> CmsJSON {
+        try function(slug, inputs, parse: true)
+    }
+
+    public func lastFailureTrace(for slug: String) -> FailureTrace? {
+        host.traces.get(slug)
+    }
+
+    private func function(_ slug: String, _ inputs: Row, parse: Bool) throws -> CmsJSON {
+        guard let fn = functions[slug] else {
+            host.traces.recordFunctionError(slug: slug, message: "Function '\(slug)' not found in site library")
+            throw Failure.invalidOperation
+        }
+        let result: CmsJSON
+        switch CmsFunctionRunner.evaluateRawSync(fn, namedInputs: inputs) {
+        case .success(let value):
+            result = value
+        case .failure(let err):
+            host.traces.recordFunctionError(slug: slug, message: err.message)
+            throw Failure.invalidOperation
+        }
+        if !parse || fn.resultType != "string" { return .object(["value": result]) }
+        guard let text = result.stringValue,
+              let value = try? JSONDecoder().decode(CmsJSON.self, from: Data(text.utf8)) // main-thread-ok: an operation runs off the main actor
+        else {
+            host.traces.recordFunctionError(slug: slug, message: "Function '\(slug)' returned non-JSON string")
+            throw Failure.invalidReply
+        }
+        return value
+    }
+
+    /// Only row-independent projections may be split. Never slice an aggregate,
+    /// reconciliation or assertion implicitly. Retain order across sandbox calls.
+    public func project(_ slug: String, items: [CmsJSON], input: String, output: String,
+                        constants: Row = [:], batchSize: Int = 16) async throws -> [CmsJSON] {
+        guard batchSize > 0, batchSize <= 256, let fn = functions[slug],
+              Set(fn.inputs.map(\.name)) == Set(constants.keys).union([input]), constants[input] == nil else {
+            throw Failure.invalidInput
+        }
+        var rows = [CmsJSON]()
+        for start in stride(from: 0, to: items.count, by: batchSize) {
+            try Task.checkCancellation()
+            var fields = constants
+            fields[input] = .array(Array(items[start..<min(start + batchSize, items.count)]))
+            let projected = try evaluate(slug, inputs: fields)
+            guard case .array(let batch) = V.lookup(projected, output) else { throw Failure.invalidReply }
+            rows.append(contentsOf: batch)
+        }
+        return rows
+    }
+
+    /// Compatibility entry point for an inline plan emitted by a site function.
+    public func run(_ operation: CmsJSON, inputs: Row, session: Row, writing: Bool) async throws -> CmsJSON {
+        let plan = try CmsOperationPlan(operation, functions: functions, inline: true)
+        try Self.validateCalls(plan, operations, stack: [])
+        return try await execute(plan, inputs: inputs, session: session, writing: writing).data
+    }
+
+    public func run(_ slug: String, inputs: Row, writing: Bool, bypassCache: Bool = false) async throws -> CmsJSON {
+        guard let plan = operations[slug] else { throw Failure.invalidOperation }
+        return try await execute(plan, inputs: inputs, writing: writing, bypass: bypassCache).data
+    }
+
+    /// Revoke the library, including copies retained by a dismissed page.
+    /// Closing never issues a remote write or replays a checkpoint.
+    public func close() async {
+        await state.close()
+        host.resources.invalidateChoices()
+    }
+
+    package func checkBinding(_ slug: String, mutation: String) throws {
+        if let receipt = privateReceipts[slug] {
+            try V.check(receipt.mutation == mutation)
+            return
+        }
+        guard !privateReceipts.values.contains(where: { $0.mutation == mutation }),
+              let definition = sessions[slug], definition.review == nil, definition.mutation == nil || definition.mutation == mutation,
+              !sessions.values.contains(where: { $0.mutation == mutation && $0.slug != slug }) else {
+            throw Failure.invalidOperation
+        }
+    }
+
+    package func context() -> Row {
+        var session = host.session
+        session["nowIso"] = .string(ISO8601DateFormatter().string(from: host.clock()))
+        return session
+    }
+
+    package typealias Verify = (CmsOperationResult) throws -> Void
+
+    package func execute(_ plan: CmsOperationPlan, inputs: Row, session: Row = [:], writing: Bool, bypass: Bool = false,
+                 owner: UUID = UUID(), verify: Verify? = nil) async throws -> CmsOperationResult {
+        host.traces.clear(plan.slug)
+        try Task.checkCancellation()
+        try await state.checkOpen()
+        guard plan.writing == writing && plan.origins.contains(host.origin) else {
+            host.traces.record(.init(
+                operationSlug: plan.slug,
+                stepId: "precheck",
+                stepKind: "plan",
+                target: plan.slug,
+                failureCode: "invalidOperation",
+                safeDetail: "Operation mode or origin mismatch (writing=\(writing), origin=\(host.origin))"
+            ))
+            throw Failure.invalidOperation
+        }
+        let bound: (values: Row, local: Row)
+        do {
+            bound = try plan.bind(inputs)
+        } catch {
+            host.traces.record(.init(
+                operationSlug: plan.slug,
+                stepId: "inputs",
+                stepKind: "bind",
+                target: plan.slug,
+                failureCode: String(describing: error),
+                safeDetail: "Input binding failed for '\(plan.slug)' (supplied keys: \(inputs.keys.sorted().joined(separator: ", ")))"
+            ))
+            throw error
+        }
+        let base: Row = ["input": .object(bound.values), "session": .object(context().merging(session) { _, v in v })]
+        var prefix = Row()
+        if let cache = plan.cache, let scope = cache.string("scope"), let key = cache["key"] {
+            for step in plan.steps.prefix(plan.prefix) {
+                let ctx = withSteps(base, prefix)
+                prefix[step.string("id")!] = try V.applies(step.object("when"), ctx) ? call(step, ctx) : Self.skipped
+            }
+            let tag = try CmsOperationKey(scope, V.resolve(key, withSteps(base, prefix)))
+            let precomputed = prefix
+            let result = try await state.read(tag, bypass: bypass, now: host.clock(), ttl: cache.double("ttlSeconds") ?? 300) {
+                try await perform(plan, base, local: bound.local, initial: precomputed, offset: plan.prefix,
+                                  owner: owner, draft: inputs, verify: nil, joinReads: !writing && !bypass)
+            }
+            try Task.checkCancellation()
+            return result
+        }
+        var offset = 0
+        if writing {
+            let range = try CmsWriteScope(plan, scope: base)
+            if let point = try await state.begin(range, owner: owner, plan: plan, draft: inputs) {
+                prefix = point.steps
+                offset = point.index
+            }
+        }
+        return try await perform(plan, base, local: bound.local, initial: prefix, offset: offset,
+                                 owner: owner, draft: inputs, verify: verify, joinReads: !writing && !bypass)
+    }
+
+    package static let skipped = CmsJSON.object(["skipped": .bool(true)])
+    package func withSteps(_ scope: Row, _ results: Row) -> Row {
+        var values = scope
+        values["steps"] = .object(results)
+        return values
+    }
+
+    package func call(_ step: Row, _ scope: Row) throws -> CmsJSON {
+        guard let slug = step.string("functionSlug"), let fields = step.object("inputs") else { throw Failure.invalidOperation }
+        let arguments = try fields.mapValues { try V.resolve($0, scope) }
+        if let projection = projections[slug] {
+            try V.check(step.bool("parseJsonResult") != false)
+            return try projection.run(arguments) { try function(slug, $0, parse: true) }
+        }
+        return try function(slug, arguments, parse: step.bool("parseJsonResult") != false)
+    }
+}

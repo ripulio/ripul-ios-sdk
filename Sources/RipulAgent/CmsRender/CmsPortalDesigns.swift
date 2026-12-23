@@ -25,12 +25,15 @@ public struct CmsPortalDesign: Codable, Equatable {
 /// The slice of `portalConfig` the renderer reads.
 public struct CmsPortalConfig: Codable, Equatable {
     public var designs: [CmsPortalDesign]?
+    /// What the site calls its product, its assistant, clocking in and clocking out.
+    public var words: CmsSiteWords?
 
-    private enum CodingKeys: String, CodingKey { case designs }
+    private enum CodingKeys: String, CodingKey { case designs, words }
 
     public init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
         designs = try? c.decodeIfPresent([CmsPortalDesign].self, forKey: .designs)
+        words = try? c.decodeIfPresent(CmsSiteWords.self, forKey: .words)
     }
 }
 

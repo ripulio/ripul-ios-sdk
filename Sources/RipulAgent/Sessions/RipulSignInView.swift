@@ -84,6 +84,34 @@ public struct RipulSignInView: UIViewRepresentable {
 }
 #endif
 
+/// Ripul's sign-in page as a web view an app shows, in a web store the app gives it. The page posts
+/// `signInComplete` as soon as somebody is signed in, and at once when they already are.
+package enum RipulSignInPage {
+    package static func configuration(_ dataStore: WKWebsiteDataStore) -> WKWebViewConfiguration {
+        let config = WKWebViewConfiguration()
+        config.websiteDataStore = dataStore
+
+        // Match the chat web view's user agent so OAuth providers (Google,
+        // GitHub) don't reject the embedded flow with "disallowed_useragent",
+        // and so the web app detects native mode (which preserves the OAuth
+        // redirect hash params). The bridge gracefully no-ops here because we
+        // don't register the `agentBridge` handler — NativeBridge.connect()
+        // bails when the handler is absent.
+        #if os(macOS)
+        config.applicationNameForUserAgent = "Version/17.0 RipulNative/1.0 Safari/604.1"
+        #else
+        config.applicationNameForUserAgent = "Version/17.0 RipulNative/1.0 Mobile/15E148 Safari/604.1"
+        #endif
+        return config
+    }
+
+    package static func url(_ baseURL: URL) -> URL? {
+        var components = URLComponents(url: baseURL.appendingPathComponent("popup"), resolvingAgainstBaseURL: false)
+        components?.fragment = "/sign-in"
+        return components?.url
+    }
+}
+
 private let signInLog = Logger(subsystem: "io.ripul.mac", category: "SignInWebView")
 
 public class RipulSignInViewCoordinator: NSObject, WKNavigationDelegate, WKScriptMessageHandler {
@@ -105,22 +133,9 @@ public class RipulSignInViewCoordinator: NSObject, WKNavigationDelegate, WKScrip
     }
 
     func createWebView() -> WKWebView {
-        let config = WKWebViewConfiguration()
         // Share the injected data store so Clerk's session cookies + token
         // cache propagate to the main chat web view once sign-in completes.
-        config.websiteDataStore = dataStore
-
-        // Match the chat web view's user agent so OAuth providers (Google,
-        // GitHub) don't reject the embedded flow with "disallowed_useragent",
-        // and so the web app detects native mode (which preserves the OAuth
-        // redirect hash params). The bridge gracefully no-ops here because we
-        // don't register the `agentBridge` handler — NativeBridge.connect()
-        // bails when the handler is absent.
-        #if os(macOS)
-        config.applicationNameForUserAgent = "Version/17.0 RipulNative/1.0 Safari/604.1"
-        #else
-        config.applicationNameForUserAgent = "Version/17.0 RipulNative/1.0 Mobile/15E148 Safari/604.1"
-        #endif
+        let config = RipulSignInPage.configuration(dataStore)
 
         // The web sign-in page posts `signInComplete` via webkit.messageHandlers
         // the moment Clerk auth succeeds — an instant signal. We keep the
@@ -136,9 +151,7 @@ public class RipulSignInViewCoordinator: NSObject, WKNavigationDelegate, WKScrip
         #endif
 
         // Load the dedicated sign-in page
-        var components = URLComponents(url: baseURL.appendingPathComponent("popup"), resolvingAgainstBaseURL: false)!
-        components.fragment = "/sign-in"
-        if let url = components.url {
+        if let url = RipulSignInPage.url(baseURL) {
             signInLog.warning("Loading sign-in page: \(url.absoluteString)")
             wv.load(URLRequest(url: url))
         }

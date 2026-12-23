@@ -9,6 +9,12 @@ struct CmsNavItem: Identifiable {
     /// A line under the label (the link list's subtitle).
     var description: String? = nil
     var targetPageSlug: String?
+    /// Native host screen route id (interleaved with CMS pages in `CmsAppView` v2).
+    var hostRoute: String? = nil
+    /// Optional logical group name for overflow sheets and sidebars (e.g. `"machine"`).
+    var group: String? = nil
+    /// Optional hint that the native host should hide this item when no account is signed in.
+    var requiresAccount: Bool = false
     /// `<gridSlug>:<viewId>` — carried with the navigation; the target
     /// page's gridViewSwitcher pre-selects that view on arrival.
     var targetViewRef: String?
@@ -59,6 +65,9 @@ struct CmsNavItem: Identifiable {
             icon: obj.string("icon"),
             description: obj.string("description").flatMap { $0.isEmpty ? nil : $0 },
             targetPageSlug: obj.string("targetPageSlug").flatMap { $0.isEmpty ? nil : $0 },
+            hostRoute: obj.string("hostRoute").flatMap { let t = $0.trimmingCharacters(in: .whitespacesAndNewlines); return t.isEmpty ? nil : t },
+            group: obj.string("group").flatMap { let t = $0.trimmingCharacters(in: .whitespacesAndNewlines); return t.isEmpty ? nil : t },
+            requiresAccount: obj.bool("requiresAccount") ?? false,
             targetViewRef: obj.string("targetViewRef").flatMap { $0.isEmpty ? nil : $0 },
             url: obj.string("url").flatMap { $0.isEmpty ? nil : $0 },
             actionType: obj.string("actionType") ?? "link",
@@ -179,7 +188,7 @@ struct CmsNavItem: Identifiable {
     /// Can the native renderer act on this item today?
     var isActionable: Bool {
         switch actionType {
-        case "link": return targetPageSlug != nil || url != nil || !children.isEmpty
+        case "link": return targetPageSlug != nil || hostRoute != nil || url != nil || !children.isEmpty
         case "switchGridView": return targetGridId != nil && targetViewId != nil
         default: return false // mutation / exports await the mutations client
         }
@@ -197,6 +206,10 @@ struct CmsNavItem: Identifiable {
         case "link":
             if let slug = targetPageSlug {
                 runtime.navigate(toPage: slug, viewRef: targetViewRef)
+                return true
+            }
+            if let hostRoute {
+                runtime.navigate(toHost: hostRoute)
                 return true
             }
             if let url = url.flatMap(URL.init(string:)) {
@@ -257,82 +270,13 @@ struct CmsNavBadge: View {
 /// The nav icon registry (`iconRegistry.tsx` NAV_ICONS keys) mapped to SF
 /// Symbols — semantic equivalents, not glyph clones. Unknown keys render
 /// no icon, like an unset one.
-enum CmsNavIcon {
-    static let symbols: [String: String] = [
-        "home": "house",
-        "dashboard": "square.grid.2x2",
-        "settings": "gearshape",
-        "person": "person",
-        "group": "person.2",
-        "search": "magnifyingglass",
-        "star": "star",
-        "favorite": "heart",
-        "notifications": "bell",
-        "mail": "envelope",
-        "folder": "folder",
-        "document": "doc.text",
-        "chart": "chart.bar",
-        "table": "tablecells",
-        "cart": "cart",
-        "store": "bag",
-        "payment": "creditcard",
-        "receipt": "list.bullet.rectangle",
-        "calendar": "calendar",
-        "event": "calendar.badge.clock",
-        "chat": "message",
-        "help": "questionmark.circle",
-        "info": "info.circle",
-        "build": "wrench.and.screwdriver",
-        "code": "chevron.left.forwardslash.chevron.right",
-        "cloud": "cloud",
-        "lock": "lock",
-        "key": "key",
-        "map": "map",
-        "place": "mappin.and.ellipse",
-        "phone": "phone",
-        "link": "link",
-        "add": "plus",
-        "edit": "pencil",
-        "delete": "trash",
-        "download": "arrow.down.circle",
-        "upload": "arrow.up.circle",
-        "visibility": "eye",
-        "menu": "line.3.horizontal",
-        "account": "person.crop.circle",
-        "logout": "rectangle.portrait.and.arrow.right",
-        "login": "arrow.right.square",
-        "apps": "square.grid.3x3",
-        "category": "rectangle.3.group",
-        "layers": "square.3.stack.3d",
-        "bookmark": "bookmark",
-        "flag": "flag",
-        "checklist": "checklist",
-        "task": "checkmark.circle",
-        "language": "globe",
-        "business": "building.2",
-        "work": "briefcase",
-        "school": "graduationcap",
-        "security": "shield",
-        "swap": "arrow.left.arrow.right",
-        "check": "checkmark.circle.fill",
-        "sick": "cross.case",
-        "holiday": "beach.umbrella",
-        "sparkles": "sparkles",
-        "institution": "building.columns",
-        "archive": "archivebox",
-        // Material Symbols names sites use beyond the registry (the web draws
-        // them from the Material Symbols font): Sandsend's admin sidebar.
-        "calendar_month": "calendar",
-        "contacts": "person.crop.rectangle.stack",
-        "forum": "bubble.left.and.bubble.right",
-        "hotel": "bed.double",
-        "loyalty": "tag",
-    ]
+package enum CmsNavIcon {
+    static var symbols: [String: String] { CmsIconSymbols.table }
 
     /// The SF Symbol for a nav icon key; a key the table lacks that is itself an
     /// SF Symbol's name (`hammer`) is used as it is, so a site's icon never draws blank
     /// when iOS has one by that name.
-    static func symbol(for key: String?) -> String? {
+    package static func symbol(for key: String?) -> String? {
         guard let key, !key.isEmpty else { return nil }
         if let mapped = symbols[key] { return mapped }
         #if canImport(UIKit)

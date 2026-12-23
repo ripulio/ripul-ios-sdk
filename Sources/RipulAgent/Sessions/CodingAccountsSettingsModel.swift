@@ -8,6 +8,7 @@ import SwiftUI
         var loading = false
         var requesting = false
         var loaded = false
+        var cliAvailable = true
         var error: String?
         var operation: CodexAccountOperation?
         var busy: Bool { loading || requesting || operation?.isPending == true }
@@ -124,13 +125,14 @@ import SwiftUI
         snapshots[machine.id] = snapshot
         switch provider {
         case .claude:
-            let result = await bridge.fetchClaudeAccounts(machineId: machine.id)
+            let result = await bridge.fetchClaudeAccounts(machineId: machine.id, direct: isDirect(machine))
+            snapshot.cliAvailable = result.cliAvailable
             if result.error == nil {
                 // Claude Code's own folder with nothing signed in is no account, and no unfinished sign-in.
                 snapshot.entries = result.accounts.filter { !$0.isEmptyDefault }.map {
                     var entry = entry(machine, id: $0.slug, name: $0.displayName, email: $0.email, plan: $0.plan,
                                       usage: $0.usage, active: $0.slug == result.active,
-                                      needsLogin: !$0.loggedIn || $0.signInEnded || $0.usage?.error != nil)
+                                      needsLogin: CodingAccountEntry.claudeNeedsLogin(loggedIn: $0.loggedIn, signInEnded: $0.signInEnded))
                     entry.signInEndsAt = $0.signInEndsAt
                     entry.signInEnded = $0.signInEnded
                     return entry
@@ -144,6 +146,7 @@ import SwiftUI
             } catch { snapshot.error = error.localizedDescription }
         case .antigravity:
             let result = await bridge.fetchAntigravityAccounts(machineId: machine.id, direct: isDirect(machine))
+            snapshot.cliAvailable = result.cliAvailable
             if result.error == nil {
                 snapshot.entries = result.accounts.filter { !$0.isEmptyDefault }.map {
                     entry(machine, id: $0.slug, name: $0.displayName, email: $0.email, plan: $0.plan,
@@ -202,7 +205,7 @@ import SwiftUI
             var renamed: Set<String> = []
             var needsUpdate = false
             for entry in account.accounts(on: machine.id) {
-                let result = await bridge.renameClaudeAccount(machineId: machine.id, slug: entry.localId, name: name)
+                let result = await bridge.renameClaudeAccount(machineId: machine.id, slug: entry.localId, name: name, direct: isDirect(machine))
                 if result.ok { renamed.insert(entry.localId) } else { needsUpdate = needsUpdate || result.needsUpdate }
             }
             // Show the new name now; the next listing confirms it.
@@ -230,7 +233,7 @@ import SwiftUI
         var active: String?
         switch provider {
         case .claude:
-            let result = await bridge.switchClaudeAccount(machineId: machine.id, slug: account.localId)
+            let result = await bridge.switchClaudeAccount(machineId: machine.id, slug: account.localId, direct: isDirect(machine))
             if result.ok { active = result.active ?? account.localId }
             else { snapshot.error = result.error ?? "Could not switch accounts." }
         case .codex:
@@ -259,9 +262,38 @@ import SwiftUI
         snapshots[machine.id] = snapshot
 
         guard provider == .claude, active != nil else { return nil }
-        let check = await bridge.fetchRateLimitedClaudeChats(machineId: machine.id, sinceHours: 24)
+        let check = await bridge.fetchRateLimitedClaudeChats(machineId: machine.id, sinceHours: 24, direct: isDirect(machine))
         guard check.ok, !check.chats.isEmpty else { return nil }
         return ClaudeRateLimitFollowUpRequest(machine: machine, accountName: account.name, chats: check.chats)
+    }
+
+    /// Switches every online, signed-in Mac holding `account` that is not already
+    /// using it, running machine requests in parallel and returning any Claude
+    /// rate-limit follow-up prompts in machine order.
+    func switchAccountOnAllMachines(_ account: CodingAccountGroup) async -> [ClaudeRateLimitFollowUpRequest] {
+        guard provider != .openrouter else { return [] }
+        let onlineIds = Set(machines.filter(\.isOnline).map(\.id))
+        let targets: [(machine: RemoteMachine, entry: CodingAccountEntry)] = machines.compactMap { machine in
+            guard onlineIds.contains(machine.id),
+                  let entry = account.preferredAccount(on: machine.id),
+                  !entry.needsLogin, !entry.isActive,
+                  snapshots[machine.id]?.busy != true else { return nil }
+            return (machine, entry)
+        }
+        guard !targets.isEmpty else { return [] }
+        var followUpsByMachine: [String: ClaudeRateLimitFollowUpRequest] = [:]
+        await withTaskGroup(of: (String, ClaudeRateLimitFollowUpRequest?).self) { group in
+            for target in targets {
+                group.addTask {
+                    let followUp = await self.switchAccount(target.entry, on: target.machine)
+                    return (target.machine.id, followUp)
+                }
+            }
+            for await (machineId, followUp) in group {
+                if let followUp { followUpsByMachine[machineId] = followUp }
+            }
+        }
+        return targets.compactMap { followUpsByMachine[$0.machine.id] }
     }
 
     private func apply(_ result: CodexAccountsState, machine: RemoteMachine, to snapshot: inout Snapshot) {

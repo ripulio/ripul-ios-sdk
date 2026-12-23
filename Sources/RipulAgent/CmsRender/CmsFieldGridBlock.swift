@@ -27,6 +27,8 @@ struct CmsFieldGridBlockView: View {
     @State private var configured = false
 
     private var querySlug: String { block.props.string("bindQuerySlug") ?? "" }
+    private var fallbackQuery: String? { block.props.string("fallbackQuery").flatMap { $0.isEmpty ? nil : $0 } }
+    private var isLabeledMode: Bool { block.props.string("layoutMode") == "labeled" }
 
     private struct Field {
         var key: String
@@ -36,6 +38,10 @@ struct CmsFieldGridBlockView: View {
         /// ImageCellConfig — PRESENCE is the render-as-image switch (the
         /// value is a URL shown as a card); `fit`/`shape` configure it.
         var image: [String: CmsJSON]?
+        var fallbackText: String?
+        var valueLook: String?
+        var valueMap: [String: String]?
+        var hideEmpty: Bool?
     }
 
     var body: some View {
@@ -77,7 +83,11 @@ struct CmsFieldGridBlockView: View {
 
     @ViewBuilder
     private var content: some View {
-        if querySlug.isEmpty || !block.gridContentSlots.isEmpty {
+        if isLabeledMode {
+            let row = runtime.recordRow(for: querySlug, fallback: fallbackQuery)
+            let data = recordData
+            panel(rows: data.rows, row: row, fields: fields(schema: data.schema))
+        } else if querySlug.isEmpty || !block.gridContentSlots.isEmpty {
             // Independent content stays mounted while the optional source is
             // loading, waiting, empty or failed. Only its record fields wait.
             let data = recordData
@@ -122,7 +132,9 @@ struct CmsFieldGridBlockView: View {
             if block.props.bool("titleDivider") ?? false { Divider() }
             if expanded {
                 Group {
-                    if querySlug.isEmpty || block.props.string("layoutMode") == "grid" {
+                    if isLabeledMode {
+                        labeledRows(row: row, fields: fields)
+                    } else if querySlug.isEmpty || block.props.string("layoutMode") == "grid" {
                         placedContent(row: row, fields: fields)
                     } else if let styled {
                         styledRows(row: row, fields: fields, style: styled)
@@ -257,12 +269,22 @@ struct CmsFieldGridBlockView: View {
             return source.compactMap { entry in
                 guard let obj = entry.objectValue, let key = obj.string("key") else { return nil }
                 guard obj.bool("visible") != false else { return nil }
+                var map: [String: String]? = nil
+                if let rawMap = obj.object("valueMap") {
+                    var parsed: [String: String] = [:]
+                    for (k, v) in rawMap { parsed[k] = v.displayString }
+                    map = parsed
+                }
                 return Field(
                     key: key,
                     valueFrom: obj.string("valueFrom") ?? key,
                     label: obj.string("label") ?? CmsRecordCardsBlockView.humanize(key),
                     format: obj.string("format"),
-                    image: obj.object("image")
+                    image: obj.object("image"),
+                    fallbackText: obj.string("fallbackText"),
+                    valueLook: obj.string("valueLook"),
+                    valueMap: map,
+                    hideEmpty: obj.bool("hideEmpty")
                 )
             }
         }
@@ -298,6 +320,90 @@ struct CmsFieldGridBlockView: View {
             }
         }
         .cmsInspectorID("Cms.fieldGrid.rows")
+    }
+
+    /// Compact native `LabeledContent` key/value rows (`layoutMode: "labeled"`),
+    /// matching native detail metadata cards (supports `hideEmpty`, `fallbackText`,
+    /// `valueMap`, `format: "relative"`, `valueLook: "code" | "tags" | "codeList"`).
+    @ViewBuilder
+    private func labeledRows(row: [String: CmsJSON]?, fields: [Field]) -> some View {
+        let defaultHideEmpty = block.props.bool("hideEmpty") ?? false
+        VStack(alignment: .leading, spacing: 10) {
+            ForEach(fields, id: \.key) { field in
+                let rawValue = row?[field.valueFrom]
+                let arrayValues: [String] = rawValue?.arrayValue?
+                    .compactMap { $0 == .null ? nil : $0.displayString.trimmingCharacters(in: .whitespacesAndNewlines) }
+                    .filter { !$0.isEmpty } ?? []
+                let scalarText: String = {
+                    if !arrayValues.isEmpty { return arrayValues.joined(separator: ", ") }
+                    guard let rawValue, rawValue != .null else { return "" }
+                    let raw = rawValue.displayString.trimmingCharacters(in: .whitespacesAndNewlines)
+                    guard !raw.isEmpty else { return "" }
+                    let mapped = field.valueMap?[raw] ?? raw
+                    if let format = field.format, !format.isEmpty {
+                        return CmsFormatValue.apply(mapped, pattern: format)
+                    }
+                    return mapped
+                }()
+                let display = scalarText.isEmpty ? (field.fallbackText ?? "") : scalarText
+                let hide = (field.hideEmpty ?? defaultHideEmpty) && display.isEmpty && arrayValues.isEmpty
+
+                if !hide {
+                    if field.valueLook == "tags" {
+                        if !arrayValues.isEmpty {
+                            Divider()
+                            ScrollView(.horizontal, showsIndicators: false) {
+                                HStack(spacing: 6) {
+                                    ForEach(arrayValues, id: \.self) { tag in
+                                        Text(tag)
+                                            .font(runtime.theme.font(size: 12, weight: .regular))
+                                            .padding(.horizontal, 8)
+                                            .padding(.vertical, 3)
+                                            .background(runtime.theme.surfaceMuted, in: Capsule())
+                                            .foregroundStyle(runtime.theme.textSecondary)
+                                    }
+                                }
+                            }
+                        }
+                    } else if field.valueLook == "codeList" {
+                        if !arrayValues.isEmpty {
+                            Divider()
+                            VStack(alignment: .leading, spacing: 3) {
+                                Text(field.label)
+                                    .font(runtime.theme.font(size: 12, weight: .semibold))
+                                    .foregroundStyle(runtime.theme.textSecondary)
+                                ForEach(arrayValues, id: \.self) { item in
+                                    Text(item)
+                                        .font(.system(size: 12, design: .monospaced))
+                                        .foregroundStyle(runtime.theme.textSecondary)
+                                }
+                            }
+                            .textSelection(.enabled)
+                        }
+                    } else {
+                        LabeledContent {
+                            if field.valueLook == "code" {
+                                Text(display.isEmpty ? "—" : display)
+                                    .font(.system(size: 12, design: .monospaced))
+                                    .foregroundStyle(runtime.theme.textSecondary)
+                                    .multilineTextAlignment(.trailing)
+                                    .textSelection(.enabled)
+                            } else {
+                                Text(display.isEmpty ? "—" : display)
+                                    .font(runtime.theme.font(size: 15, weight: .regular))
+                                    .foregroundStyle(runtime.theme.textSecondary)
+                                    .multilineTextAlignment(.trailing)
+                            }
+                        } label: {
+                            Text(field.label)
+                                .font(runtime.theme.font(size: 15, weight: .regular))
+                                .foregroundStyle(runtime.theme.textPrimary)
+                        }
+                    }
+                }
+            }
+        }
+        .cmsInspectorID("Cms.fieldGrid.labeled")
     }
 
     private func fieldFlow(row: [String: CmsJSON]?, fields: [Field]) -> some View {

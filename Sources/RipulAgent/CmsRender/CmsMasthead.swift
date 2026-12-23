@@ -13,6 +13,14 @@ public enum CmsMasthead {
     public static let builtin = "standard"
     public static let pageBlockId = "page_masthead"
 
+    /// Distance from the top of a standard control to the bottom of the inline bar.
+    static var backRowInset: CGFloat {
+        #if os(iOS)
+        if #available(iOS 26, *) { return 54 }
+        #endif
+        return 44
+    }
+
     /// One style with every value filled.
     public struct Style: Equatable {
         public var name = CmsMasthead.builtin
@@ -33,6 +41,27 @@ public enum CmsMasthead {
         public var cut = "rounded"
 
         public var isGradient: Bool { fill == nil }
+
+        /// Only pushed screens can share the native bar with Back. A choice
+        /// page inherits its parent's placement along with the colour and type.
+        public var titlePlacement = "band"
+        var titleInBar = false
+        /// A title next to Back, or a centred metric sharing the row with Back.
+        var barTitleLeading = false
+        var navigationOverlap: Double = 0
+        var lightStatusBar = false
+
+        var leadingTitle: Bool { titleInBar && barTitleLeading }
+
+        var sharesNavigationRow: Bool {
+            titleInBar ? barTitleLeading : centred && navigationOverlap > 0
+        }
+
+        func placingTitle(_ placement: String?) -> Self {
+            var copy = self
+            copy.titleInBar = placement == "navigationBar"
+            return copy
+        }
     }
 
     /// How what follows scrolls: a page's or form's own setting, else the style's.
@@ -68,9 +97,22 @@ public enum CmsMasthead {
         if let v = num("height", 0, 600) { s.height = v }
         if let v = num("padding", 0, 100) { s.padding = v }
         if let v = num("overlap", 0, 300) { s.overlap = v }
+        if o.string("titlePlacement") == "navigationBar" { s.titlePlacement = "navigationBar" }
+        s.barTitleLeading = o.bool("barTitleLeading") == true
+        s.lightStatusBar = o.bool("lightStatusBar") == true
+        if let v = num("navigationOverlap", 0, 44) { s.navigationOverlap = v }
         if let v = o.string("scroll"), v == "over" || v == "under" { s.scroll = v }
         if let v = o.string("cut"), v == "rounded" || v == "straight" { s.cut = v }
         return s
+    }
+
+    /// A list may know a count or summary absent from the detail query.
+    /// Never use another record's summary while a different row loads.
+    static func headerRow(detail: [String: CmsJSON]?, selection: [String: CmsJSON]?) -> [String: CmsJSON] {
+        guard let detail else { return selection ?? [:] }
+        guard let selection, let id = detail["id"]?.displayString, !id.isEmpty,
+              id == selection["id"]?.displayString else { return detail }
+        return selection.merging(detail) { _, current in current }
     }
 
     /// A page's masthead setting as the block's props, or nil for none.
@@ -84,6 +126,12 @@ public enum CmsMasthead {
             var props: [String: CmsJSON] = ["title": .string(o.string("title") ?? title ?? "")]
             if let s = o.string("style"), !s.isEmpty { props["style"] = .string(s) }
             if let s = o.string("subtitle"), !s.isEmpty { props["subtitle"] = .string(s) }
+            if let value = o.string("titlePlacement"), ["band", "navigationBar"].contains(value) {
+                props["titlePlacement"] = .string(value)
+            }
+            for key in ["trailing", "body"] where o.object(key) != nil { props[key] = o[key] }
+            if let record = o.object("record"), !(record.string("querySlug") ?? "").isEmpty,
+               !(record.string("titleColumn") ?? "").isEmpty { props["record"] = .object(record) }
             if case .array(let a)? = o["actions"], !a.isEmpty { props["actions"] = .array(a) }
             if let v = o.string("scroll"), v == "over" || v == "under" { props["scroll"] = .string(v) }
             if let v = o.string("cut"), v == "rounded" || v == "straight" { props["cut"] = .string(v) }
@@ -95,9 +143,16 @@ public enum CmsMasthead {
 
     /// The page's blocks with its masthead put first, where `CmsLevers.firstBlock`
     /// looks: a list's items, or a template's or sidebar's `main` slot (else its first).
-    static func withMasthead(_ blocks: CmsPageBlocks?, masthead: CmsJSON?, title: String?, theme: CmsPortalThemeConfig?) -> CmsPageBlocks? {
-        guard let blocks, let props = pageProps(masthead, title: title) else { return blocks }
+    static func withMasthead(_ blocks: CmsPageBlocks?, masthead: CmsJSON?, title: String?, theme: CmsPortalThemeConfig?,
+                             pushed: Bool = false) -> CmsPageBlocks? {
+        guard let blocks, var props = pageProps(masthead, title: title) else { return blocks }
+        // Root pages can hide their navigation bar. Keep their title in the band.
         let style = style(theme, named: props["style"]?.stringValue)
+        if !pushed {
+            props.removeValue(forKey: "titlePlacement")
+        } else if props["titlePlacement"] == nil && style.titlePlacement == "navigationBar" {
+            props["titlePlacement"] = .string(style.titlePlacement)
+        }
         // over: what scrolls rides over the band, cut at its content's top (pinKeep 0), below
         // the status bar. under: it goes under the band at the cut-in line (pinUnder), as WAC does.
         let how = scrolling(style, scroll: props["scroll"]?.stringValue, cut: props["cut"]?.stringValue)
@@ -127,11 +182,28 @@ public enum CmsMasthead {
         return place(blocks) ?? blocks
     }
 
+    static func isUnset(_ setting: CmsJSON?) -> Bool {
+        setting == nil || setting == .null || setting == .string("")
+    }
+
+    static func effectivePageMasthead(_ page: CmsPage, theme: CmsPortalThemeConfig?, isShell: Bool = false) -> CmsJSON? {
+        if !isUnset(page.masthead) { return page.masthead }
+        guard !isShell, page.hideShell != true else { return nil }
+        switch theme?.defaultPageMasthead {
+        case .bool(true)?: return .bool(true)
+        case .string(let name)?:
+            let trimmed = name.trimmingCharacters(in: .whitespacesAndNewlines)
+            return trimmed.isEmpty ? nil : .string(trimmed)
+        default: return nil
+        }
+    }
+
     /// The page as it is viewed: its masthead put first and its title hidden (the band shows it).
-    public static func applied(_ page: CmsPage, theme: CmsPortalThemeConfig?) -> CmsPage {
-        guard pageProps(page.masthead, title: page.title) != nil, page.bodyType == "blocks" else { return page }
+    public static func applied(_ page: CmsPage, theme: CmsPortalThemeConfig?, pushed: Bool = false) -> CmsPage {
+        let setting = effectivePageMasthead(page, theme: theme)
+        guard pageProps(setting, title: page.title) != nil, page.bodyType == "blocks" else { return page }
         var out = page
-        out.blocks = withMasthead(page.blocks, masthead: page.masthead, title: page.title, theme: theme)
+        out.blocks = withMasthead(page.blocks, masthead: setting, title: page.title, theme: theme, pushed: pushed)
         out.titleDisplay = "hidden"
         return out
     }
@@ -154,6 +226,11 @@ public enum CmsMasthead {
 
     static func viewerChoiceAllowed(_ theme: CmsPortalThemeConfig?) -> Bool {
         theme?.formPresentation?.objectValue?.bool("viewerChoice") == true
+    }
+
+    /// The device setting can remain available without adding a switch to every toolbar.
+    static func quickFlipAllowed(_ theme: CmsPortalThemeConfig?) -> Bool {
+        viewerChoiceAllowed(theme) && theme?.formPresentation?.objectValue?.bool("quickFlip") != false
     }
 
     /// The viewer's choice when the theme allows one and it isn't `site`; else

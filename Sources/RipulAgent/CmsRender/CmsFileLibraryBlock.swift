@@ -15,7 +15,7 @@ import QuickLook
 /// with `dropAskPrompt`; week status, pay periods and their figures; the ask
 /// buttons fill their prompts (week, period) and send them to the page's chat.
 ///
-/// Presentation: the brand pay-period band with the week dots and an Ask wac
+/// Presentation: the brand pay-period band with the week dots and an Ask
 /// menu; week cards; file rows with an Ask menu, Quick Look to open, and a
 /// confirmation before delete; uploads through the system file picker (no
 /// drop target on a phone). An account picker for members who span accounts
@@ -388,7 +388,7 @@ struct CmsFileLibraryBlockView: View {
                             RipulMenu {
                                 ForEach(periodAsks, id: \.self) { a in Button(a.label) { ask(a, period: p) } }
                             } label: {
-                                Label("Ask wac", systemImage: "sparkles")
+                                Label(runtime.words.ask, systemImage: "sparkles")
                                     .font(.system(size: 13, weight: .bold))
                                     .foregroundColor(runtime.theme.primary)
                                     .padding(.horizontal, 12).padding(.vertical, 6)
@@ -507,7 +507,7 @@ struct CmsFileLibraryBlockView: View {
                     RipulMenu {
                         ForEach(fileAsks, id: \.self) { a in Button(a.label) { ask(a, file: f, week: week) } }
                     } label: {
-                        Label("Ask wac", systemImage: "sparkles").font(.system(size: 13, weight: .semibold))
+                        Label(runtime.words.ask, systemImage: "sparkles").font(.system(size: 13, weight: .semibold))
                     }
                     .buttonStyle(.bordered)
                     .controlSize(.small)

@@ -73,6 +73,56 @@ final class SessionOpenFailureTests: XCTestCase {
         withExtendedLifetime(web) {}
     }
 
+    // MARK: - A page that is still starting (obs_mwubr6m5)
+
+    /// The page is up but has not installed its callables yet: a chat opened in
+    /// the first seconds after launch or after a reload. That failed at once
+    /// with "not ready" (24 November and 14 December 2026); now it waits.
+    func testAnOpenWhileThePageIsStartingWaitsForItsCallable() async {
+        let bridge = AgentBridge()
+        let web = await webFixture(bridge, script: """
+            setTimeout(() => {
+              window.__ripulOpenRemoteSession = async () => ({success:true, tabId:'tab-late'});
+            }, 600);
+            """)
+        let opened = await bridge.openRemoteSession(machineId: "test-mac", sessionId: "s1", focus: false)
+        XCTAssertEqual(opened.tabId, "tab-late")
+        XCTAssertNil(opened.error)
+        withExtendedLifetime(web) {}
+    }
+
+    /// A page that never finishes starting is given up on, with a coded reason
+    /// the failure sheet can name, not a bare "not ready".
+    func testAnOpenGivesUpOnAPageThatNeverStartsWithACodedReason() async {
+        let patience = AgentBridge.startingPagePatience
+        AgentBridge.startingPagePatience = 0.5
+        defer { AgentBridge.startingPagePatience = patience }
+        let bridge = AgentBridge()
+        let web = await webFixture(bridge, script: "window.__starting = true;")
+        let opened = await bridge.openRemoteSession(machineId: "test-mac", sessionId: "s1", focus: false)
+        XCTAssertNil(opened.tabId)
+        XCTAssertTrue(opened.error?.hasPrefix("not-ready:") == true, opened.error ?? "no error")
+        withExtendedLifetime(web) {}
+    }
+
+    /// `ripul://perf?default=ripul.bridge.waitForStartingPageOff&value=on`
+    /// puts back the old behaviour: no wait, "not ready" at once.
+    func testWithTheSwitchOffAnOpenFailsAtOnceAsBefore() async {
+        let key = "ripul.bridge.waitForStartingPageOff"
+        UserDefaults.standard.set(true, forKey: key)
+        defer { UserDefaults.standard.removeObject(forKey: key) }
+        let bridge = AgentBridge()
+        let web = await webFixture(bridge, script: """
+            setTimeout(() => {
+              window.__ripulOpenRemoteSession = async () => ({success:true, tabId:'tab-late'});
+            }, 600);
+            """)
+        let opened = await bridge.openRemoteSession(machineId: "test-mac", sessionId: "s1", focus: false)
+        XCTAssertNil(opened.tabId)
+        XCTAssertEqual(opened.error, "not ready")
+        withExtendedLifetime(web) {}
+    }
+
     func testRestoreTimeoutKeepsTheListVisibleAndPublishesAnError() async {
         let model = model(AgentBridge())
         model.openSession(row(remote: false, cached: true), onSelect: { _ in XCTFail("Nothing restored") },

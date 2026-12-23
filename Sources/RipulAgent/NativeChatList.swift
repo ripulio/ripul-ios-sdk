@@ -1,17 +1,50 @@
 import CoreGraphics
+import Foundation
+import QuartzCore
 
 enum NativeChatListRowSizing {
     static let standaloneToolStripHeight: CGFloat = 44
 
     /// Returns a fixed height for rows whose vertical geometry is constant without
     /// querying SwiftUI `sizeThatFits` (standalone tool-call strips with no nested
-    /// task-run or comms rows and default `rowState == 0`).
+    /// task-run, comms, or expandable folded-thinking rows and default `rowState == 0`).
     static func fixedRowHeight(for row: NativeChatRow, rowState: Int) -> CGFloat? {
         guard rowState == 0, case .toolGroup(let group) = row,
-              !group.tools.isEmpty, group.taskRuns.isEmpty, group.agentComms.isEmpty else {
+              !group.tools.isEmpty, group.taskRuns.isEmpty, group.agentComms.isEmpty,
+              group.foldedThinking.isEmpty else {
             return nil
         }
         return standaloneToolStripHeight
+    }
+}
+
+/// Tells the first messages of a chat just started from the history of one being opened.
+/// Both land in a list that was empty; the first come up from under the composer, a history
+/// is placed at its end.
+enum NativeChatNewChat {
+    /// How old a chat's first message may be for the chat to count as just started.
+    static let freshSeconds: TimeInterval = 30
+    /// How long a chat just started is held at its end when it opens with messages in it: its
+    /// first layouts, after which what arrives glides in.
+    static let entryHold: TimeInterval = 0.25
+
+    /// Whether `rows` are a chat's first messages, just made. `hasOlder`: the chat has older
+    /// ones, not loaded, so these are not its first.
+    static func isStarting(_ rows: [NativeChatRow], hasOlder: Bool, now: Date = Date()) -> Bool {
+        guard !hasOlder, let made = rows.lazy.compactMap(madeAt).first else { return false }
+        return abs(now.timeIntervalSince1970 - made / 1000) < freshSeconds
+    }
+
+    /// When a row that is somebody's message was made, in the page's milliseconds. Nil for the
+    /// others: notices and seams can carry another time than the chat's (a `start` record kept
+    /// yesterday's, 15 December 2026), and a tool group only knows its last change.
+    private static func madeAt(_ row: NativeChatRow) -> Double? {
+        switch row {
+        case .user(let message), .assistant(let message), .thinking(let message):
+            return message.timestamp > 0 ? message.timestamp : nil
+        case .gap, .toolGroup, .note, .taskNotification, .systemStatus, .error, .cliEvent:
+            return nil
+        }
     }
 }
 
@@ -32,7 +65,15 @@ import WebKit
 /// and bounce move it, and the owner hears of them.
 @MainActor
 final class NativeChatListHandle: ObservableObject {
-    fileprivate(set) weak var scroller: NativeChatListScroller?
+    fileprivate(set) weak var scroller: NativeChatListScroller? {
+        didSet {
+            if let scroller, let pending = pendingShow {
+                pendingShow = nil
+                scroller.place(.show(pending.rowID), chatId: pending.chatId)
+            }
+        }
+    }
+    private var pendingShow: (rowID: String, chatId: String?)?
     /// The chat follows its end: the scroll-to-bottom button hides.
     @Published private(set) var isFollowing = true
     /// The reader came near the first loaded row (a screen, or three while the chat
@@ -141,23 +182,33 @@ final class NativeChatListHandle: ObservableObject {
     /// SwiftUI body: a streamed update redraws no view on its way to the list. Before
     /// the list exists they arrive with its first content.
     /// `changedRowIDs`: the rows that changed since the rows of `generation - 1`, when
-    /// the store knows (nil: compare them all).
-    func setRows(_ rows: [NativeChatRow], chatId: String?, generation: UInt64, changedRowIDs: Set<String>? = nil) {
+    /// the store knows (nil: compare them all). `hasOlder`: the chat has older messages, not
+    /// loaded.
+    func setRows(_ rows: [NativeChatRow], chatId: String?, generation: UInt64, hasOlder: Bool = false,
+                 changedRowIDs: Set<String>? = nil) {
         #if DEBUG
         if DebugFreeze.rows, scroller?.holdsRows(of: chatId) == true { return }
         #endif
-        scroller?.updateRows(rows, chatId: chatId, generation: generation, changedRowIDs: changedRowIDs)
+        scroller?.updateRows(rows, chatId: chatId, generation: generation, hasOlder: hasOlder, changedRowIDs: changedRowIDs)
     }
 
     /// A chat was entered: its end, held there while it settles.
     func enter(reason: String = "enter") { scroller?.enter(reason: reason) }
     /// The end, at once or gliding.
     func scrollToBottom(animated: Bool, reason: String = "scrollToBottom") {
+        pendingShow = nil
         scroller?.scrollToBottom(animated: animated, reason: reason)
     }
     /// `rowID` in the middle of the space between the bar and the composer. Asked for
     /// `chatId`'s rows, it waits a moment for them to arrive.
-    func show(rowID: String, chatId: String?) { scroller?.place(.show(rowID), chatId: chatId) }
+    func show(rowID: String, chatId: String?) {
+        if let scroller {
+            pendingShow = nil
+            scroller.place(.show(rowID), chatId: chatId)
+        } else {
+            pendingShow = (rowID, chatId)
+        }
+    }
     /// `rowID` with its top `screenOffset` below the scroll view's top, as the page keeps a place.
     func hold(rowID: String, screenOffset: CGFloat, chatId: String?) {
         scroller?.place(.hold(rowID, screenOffset), chatId: chatId)
@@ -374,11 +425,11 @@ final class NativeChatListRowMarkerView: UIView {
             hostView.frame = bounds
         }
         #if DEBUG
-        // `[MDLAYOUT]`: a row's first layout after it joins the window, laid out here so it can
-        // be timed (the same work, in the same commit, that Core Animation's pass would do just
-        // after). Opening a chat on Peter's Duo stalled 372-1,605 ms with every mounted row laying
-        // out its markdown as the cover appeared (18 November 2026); this names the rows.
-        if !DebugProbes.off, firstLayoutPending, window != nil, let hostView = host?.view {
+        // `[MDLAYOUT]`: opt-in timing of the first hosted layout after a row joins
+        // the window. Forcing that layout changes UIKit's scheduling, so normal
+        // probes leave it to the natural pass. Use Instruments to judge scrolling.
+        if !DebugProbes.off, NativeChatPerformance.debugForceLayoutMeasurements,
+           firstLayoutPending, window != nil, let hostView = host?.view {
             firstLayoutPending = false
             let started = CACurrentMediaTime()
             hostView.layoutIfNeeded()
@@ -439,16 +490,14 @@ final class NativeChatListRowMarkerView: UIView {
         }
     }
 
-    /// A far row hidden where it is (`NativeChatPerformance.hiddenFarRows`), out of its
+    /// A far row hidden where it is (`NativeChatPerformance.holdPassedRows`), out of its
     /// parent controller as a row out of the window is, so a fold's transition skips it.
     /// It keeps its drawing: shown again, it costs about 0.1 ms, where one put back in the
     /// window is laid out again by SwiftUI, 1.8 ms (simulator, 12 November 2026).
     func hideFar() {
         isHidden = true
+        isUserInteractionEnabled = false
         if presence.isShown { presence.isShown = false }
-        #if DEBUG
-        if DebugFreeze.heldRowsParented { return }
-        #endif
         if let host, host.parent != nil, host.presentedViewController == nil {
             host.willMove(toParent: nil)
             host.removeFromParent()
@@ -459,6 +508,7 @@ final class NativeChatListRowMarkerView: UIView {
     /// The row near the screen again: shown, and back in its parent controller.
     func showNear() {
         isHidden = false
+        isUserInteractionEnabled = true
         if !presence.isShown { presence.isShown = true }
         attachedAt = CACurrentMediaTime()
         if let host, host.parent == nil, let parent = superview.flatMap(Self.controller(of:)) {
@@ -530,6 +580,9 @@ final class NativeChatListScroller: UIScrollView, UIScrollViewDelegate {
         /// and a leaf can hand the list content from an older body (the composer's fold,
         /// mid-scroll): the list keeps the newest rows it was given.
         var rowsGeneration: UInt64 = 0
+        /// The chat has older messages than `rows`, not loaded. It comes with the rows: the
+        /// banner that says so (`header`) is the last chat's until the chat view runs again.
+        var hasOlder = false
         /// Each row's state beyond the row itself (its toolbar open, a highlight); a
         /// row whose state changes is measured again.
         var rowStates: [String: Int] = [:]
@@ -568,7 +621,7 @@ final class NativeChatListScroller: UIScrollView, UIScrollViewDelegate {
     static let composerGapTrim: CGFloat = 25
     static let headerID = "__header"
     /// How long a placement waits for its row to arrive.
-    static let placementPatience: CFTimeInterval = 2
+    static let placementPatience: CFTimeInterval = 10
     /// How long after an entry the list traces what it does with the offset.
     static let traceSeconds: CFTimeInterval = 4
     /// How long a drop in the bottom clearance waits before the chat moves for it. A
@@ -624,8 +677,6 @@ final class NativeChatListScroller: UIScrollView, UIScrollViewDelegate {
     /// A row to show or hold that has not arrived yet, for the chat it was asked for.
     private var pendingPlacement: (placement: Placement, chatId: String?, asked: CFTimeInterval)?
     private var nearTopRequested = false
-    /// The first row when the last page was asked for: a different one means it has landed.
-    private var nearTopAskedAtFirstRow: String?
     /// A release of held older rows is on its way (`checkNearTop`).
     private var olderRowsReleaseAsked = false
     private var cachedGeometry: (key: GeometryKey, value: NativeChatViewport.Geometry)?
@@ -654,7 +705,6 @@ final class NativeChatListScroller: UIScrollView, UIScrollViewDelegate {
     private var hiddenInTreeIDs: Set<String> = []
     private var cleanVisibleRange: Range<Int>?
     private var cachedLayoutKey: (width: CGFloat, scale: CGFloat, textMetrics: String, leadingGutter: CGFloat, trailingGutter: CGFloat, key: NativeChatWindowModel.LayoutKey)?
-    private var lastAppliedEdgeEffectsHidden: Bool?
 
     static func fixedRowHeight(for row: NativeChatRow, rowState: Int) -> CGFloat? {
         NativeChatListRowSizing.fixedRowHeight(for: row, rowState: rowState)
@@ -824,6 +874,7 @@ final class NativeChatListScroller: UIScrollView, UIScrollViewDelegate {
         var headerTop: CGFloat?
         var bottom: CGFloat
         var viewport: CGFloat
+        var restsAtEnd: Bool
     }
 
     init() {
@@ -844,23 +895,36 @@ final class NativeChatListScroller: UIScrollView, UIScrollViewDelegate {
         tap.delegate = tapFilter
         addGestureRecognizer(tap)
         applyEdgeEffects()
-        NotificationCenter.default.addObserver(self, selector: #selector(performanceSwitchesChanged),
-                                               name: NativeChatPerformance.changed, object: nil)
         // perf-ok: event-driven visibility change when ChatOwnLayer parks or uncovers the chat host
         NotificationCenter.default.addObserver(self, selector: #selector(chatHostVisibilityChanged),
                                                name: RipulChatLayerState.chatHostHiddenChanged, object: nil)
+        NotificationCenter.default.addObserver(self, selector: #selector(appDidBecomeActive),
+                                               name: UIApplication.didBecomeActiveNotification, object: nil)
     }
 
     private var isHiddenInHost: Bool {
         RipulChatLayerState.isChatHostHidden || isHidden || window == nil
     }
     private var pendingHiddenSync = false
+    /// Set while the chat host/cover is parked off-screen or hidden behind another tab.
+    /// Every row leaves the view tree so Core Animation frees its `CGDrawingLayer` bitmaps.
+    private var isParkedHidden = false
+
+    @objc private func appDidBecomeActive() {
+        MainActor.assumeIsolated {
+            guard !isParkedHidden, !isHiddenInHost, moveHoldMargin != nil else { return }
+            restoreAfterMove()
+        }
+    }
 
     @objc private func chatHostVisibilityChanged() {
         MainActor.assumeIsolated {
             if isHiddenInHost {
                 stopGlide(reason: "hidden")
                 return
+            }
+            if isParkedHidden {
+                unparkFromHidden(restoreSoon: false)
             }
             guard pendingHiddenSync else { return }
             pendingHiddenSync = false
@@ -882,58 +946,14 @@ final class NativeChatListScroller: UIScrollView, UIScrollViewDelegate {
 
     @objc private func tapped() { window?.endEditing(true) }
 
-    @objc private func performanceSwitchesChanged() {
-        MainActor.assumeIsolated {
-            lastAppliedEdgeEffectsHidden = nil
-            applyEdgeEffects()
-            updateMotionLink()
-        }
-    }
-
-    // MARK: 120 Hz while moving (NativeChatPerformance.motion120)
-
-    /// Asks the display for 120 Hz from a finger's start to the end of its coast, so a
-    /// coast's tail does not step down to 80 and 60 Hz, and is gone at rest. For an A/B:
-    /// less work behind the glass made the room's frames later, the app's and the render
-    /// server's alike, as if the clocks dropped with the load (15 November 2026); a steady
-    /// rate may keep them up.
-    private var motionLink: CADisplayLink?
-
-    private func updateMotionLink() {
-        let wants = isMoving && window != nil && NativeChatPerformance.isEnabled(.motion120)
-        if wants, motionLink == nil {
-            let link = CADisplayLink(target: self, selector: #selector(motionTick(_:)))
-            #if DEBUG
-            let minimum = NativeChatPerformance.debugMotionMinimumRate
-            #else
-            let minimum: Float = 120
-            #endif
-            link.preferredFrameRateRange = CAFrameRateRange(minimum: minimum, maximum: 120, preferred: 120)
-            link.add(to: .main, forMode: .common)
-            motionLink = link
-        } else if !wants, let link = motionLink {
-            link.invalidate()
-            motionLink = nil
-        }
-    }
-
-    @objc private func motionTick(_ link: CADisplayLink) {
-        // A coast stopped by a touch ends with no callback: let go once nothing moves.
-        if !isMoving { updateMotionLink() }
-    }
-
-    /// UIKit's own scroll edge effects on the chat (the soft blur under the status bar), or
-    /// none (`NativeChatPerformance.scrollEdgeEffects`). Each is a backdrop capture and
-    /// blur the render server draws every frame of a scroll.
+    /// Hide UIKit's scroll edge effects on the chat list (each is a backdrop capture and
+    /// blur the render server redraws on every frame of a scroll).
     private func applyEdgeEffects() {
         guard #available(iOS 26.0, *) else { return }
-        let hidden = !NativeChatPerformance.isEnabled(.scrollEdgeEffects)
-        if lastAppliedEdgeEffectsHidden == hidden, window != nil { return }
-        if topEdgeEffect.isHidden != hidden { topEdgeEffect.isHidden = hidden }
-        if bottomEdgeEffect.isHidden != hidden { bottomEdgeEffect.isHidden = hidden }
-        if leftEdgeEffect.isHidden != hidden { leftEdgeEffect.isHidden = hidden }
-        if rightEdgeEffect.isHidden != hidden { rightEdgeEffect.isHidden = hidden }
-        if window != nil { lastAppliedEdgeEffectsHidden = hidden }
+        if !topEdgeEffect.isHidden { topEdgeEffect.isHidden = true }
+        if !bottomEdgeEffect.isHidden { bottomEdgeEffect.isHidden = true }
+        if !leftEdgeEffect.isHidden { leftEdgeEffect.isHidden = true }
+        if !rightEdgeEffect.isHidden { rightEdgeEffect.isHidden = true }
     }
 
     @available(*, unavailable)
@@ -950,12 +970,13 @@ final class NativeChatListScroller: UIScrollView, UIScrollViewDelegate {
     }
     #endif
 
-    func updateRows(_ rows: [NativeChatRow], chatId: String?, generation: UInt64,
+    func updateRows(_ rows: [NativeChatRow], chatId: String?, generation: UInt64, hasOlder: Bool = false,
                     changedRowIDs: Set<String>? = nil) {
         var new = content
         new.rows = rows
         new.chatId = chatId
         new.rowsGeneration = generation
+        new.hasOlder = hasOlder
         // Only a hint for the rows just before these: from any older rows, compare all.
         let follows = generation == content.rowsGeneration &+ 1 && chatId == content.chatId
         // `textDrawnOffMain`: lay the messages' text out in the background before rows join the
@@ -993,6 +1014,7 @@ final class NativeChatListScroller: UIScrollView, UIScrollViewDelegate {
             new.rows = content.rows
             new.chatId = content.chatId
             new.rowsGeneration = content.rowsGeneration
+            new.hasOlder = content.hasOlder
         }
         let old = content
         let chatChanged = new.chatId != old.chatId
@@ -1006,8 +1028,14 @@ final class NativeChatListScroller: UIScrollView, UIScrollViewDelegate {
         }
         content = new
         cleanVisibleRange = nil
+        if !old.environment.screenIsShown && new.environment.screenIsShown && isParkedHidden {
+            unparkFromHidden(restoreSoon: false)
+        } else if old.environment.screenIsShown && !new.environment.screenIsShown {
+            stopGrowth()
+        }
         if chatChanged { resetForChat() }
         if rowsChanged { updateLedger(changedRowIDs: chatChanged ? nil : changedRowIDs) }
+        if rowsChanged, !chatChanged { rowsLanded(after: old.rows) }
         let key = HostKey(content)
         let hostAll = key != hostKey
         #if DEBUG
@@ -1104,6 +1132,37 @@ final class NativeChatListScroller: UIScrollView, UIScrollViewDelegate {
         }
         applyPendingPlacement()
         setNeedsLayout()
+    }
+
+    /// A chat shorter than the screen rests just above the composer, and each message comes up
+    /// from there (`shortChatsRestAtEnd`). Off, it starts under the bar and fills downward.
+    private var restsAtEnd: Bool { NativeChatPerformance.isEnabled(.shortChatsRestAtEnd) }
+
+    /// The chat's rows changed: how the viewport takes them, in a chat that rests at its end.
+    private func rowsLanded(after old: [NativeChatRow]) {
+        guard restsAtEnd, let first = content.rows.first else { return }
+        if old.isEmpty {
+            guard viewport.isFollowing else { return }
+            if isStarting {
+                trace("first messages rise")
+                viewport.rise()
+            } else {
+                // A history that took longer to load than the entry was held for: at its end
+                // all the same, not gliding through all of it.
+                viewport.enter(now: CACurrentMediaTime())
+            }
+        } else if case .reading = viewport.intent, viewport.geometry?.fits == true,
+                  first.id == old[0].id, content.rows.count >= old.count,
+                  content.rows[old.count - 1].id == old[old.count - 1].id {
+            // All of the chat is on screen and only its end changed (a jump to a message left
+            // it reading): there is no place to keep, so what is new glides in.
+            viewport.follow()
+        }
+    }
+
+    /// The chat was started moments ago and these are its first messages.
+    private var isStarting: Bool {
+        NativeChatNewChat.isStarting(content.rows, hasOlder: content.hasOlder)
     }
 
     /// What a hosted row takes from the chat's SwiftUI environment: the chat's own values
@@ -1233,7 +1292,7 @@ final class NativeChatListScroller: UIScrollView, UIScrollViewDelegate {
         let tokens = revisions.revisions(for: rows.map { (id: $0.id, value: $0) }, dirtyIDs: changedRowIDs)
         rowIndex = Dictionary(uniqueKeysWithValues: rows.enumerated().map { ($1.id, $0) })
         revisionByID = Dictionary(uniqueKeysWithValues: zip(rows.map(\.id), tokens).map { ($0, $1) })
-        ledger.update(zip(rows, tokens).map { NativeChatScrollCoordinator.makeWindowDescriptor(for: $0, revision: $1) })
+        ledger.update(zip(rows, tokens).map { NativeChatScrollSupport.makeWindowDescriptor(for: $0, revision: $1) })
         for id in Array(mounted.keys) where rowIndex[id] == nil { unmount(id) }
         // Fewer rows: the range stays inside them until the next layout sets it again.
         visibleRange = visibleRange.clamped(to: 0..<rows.count)
@@ -1273,14 +1332,14 @@ final class NativeChatListScroller: UIScrollView, UIScrollViewDelegate {
             let revision = revisions.revision(for: row.id, value: row)
             guard revision != revisionByID[row.id] else { continue }
             revisionByID[row.id] = revision
-            changedDescriptors.append((index, NativeChatScrollCoordinator.makeWindowDescriptor(for: row, revision: revision)))
+            changedDescriptors.append((index, NativeChatScrollSupport.makeWindowDescriptor(for: row, revision: revision)))
         }
         var addedDescriptors: [NativeChatWindowModel.Descriptor] = []
         for (offset, row) in added.enumerated() {
             let revision = revisions.revision(for: row.id, value: row)
             revisionByID[row.id] = revision
             rowIndex[row.id] = oldCount + offset
-            addedDescriptors.append(NativeChatScrollCoordinator.makeWindowDescriptor(for: row, revision: revision))
+            addedDescriptors.append(NativeChatScrollSupport.makeWindowDescriptor(for: row, revision: revision))
         }
         ledger.updateRows(changed: changedDescriptors, appended: addedDescriptors)
         return true
@@ -1291,6 +1350,7 @@ final class NativeChatListScroller: UIScrollView, UIScrollViewDelegate {
         if !DebugProbes.off { openBandChat = content.chatId }
         #endif
         stopGrowth()
+        cancelDeferredParkedUnmount()
         clearScrollToTop(reason: "resetForChat")
         cancelPendingMotionChecks()
         for id in Array(mounted.keys) { unmount(id) }
@@ -1365,8 +1425,13 @@ final class NativeChatListScroller: UIScrollView, UIScrollViewDelegate {
         stopGlide(reason: reason)
         clearScrollToTop(reason: reason)
         cancelPendingMotionChecks()
-        viewport.enter(now: CACurrentMediaTime())
-        enteredAt = CACurrentMediaTime()
+        let now = CACurrentMediaTime()
+        if restsAtEnd, isStarting {
+            viewport.enter(now: now, seconds: NativeChatNewChat.entryHold)
+        } else {
+            viewport.enter(now: now)
+        }
+        enteredAt = now
         handle?.followingChanged(true, reason: reason)
         trace("enter chat=\(content.chatId ?? "-") rows=\(content.rows.count)")
         setNeedsLayout()
@@ -1400,6 +1465,11 @@ final class NativeChatListScroller: UIScrollView, UIScrollViewDelegate {
             pendingPlacement = nil
             return
         }
+        if isHiddenInHost {
+            pendingHiddenSync = true
+            return
+        }
+        guard bounds.height > 0 else { return }
         guard pending.chatId == nil || pending.chatId == content.chatId,
               let index = rowIndex[pending.placement.rowID] else { return }
         pendingPlacement = nil
@@ -1415,7 +1485,7 @@ final class NativeChatListScroller: UIScrollView, UIScrollViewDelegate {
         }
         handle?.followingChanged(false, reason: "place")
         trace("place \(pending.placement)")
-        setNeedsLayout()
+        if !isLayingOut { setNeedsLayout() }
     }
 
     func position() -> (rowID: String?, screenOffset: CGFloat, following: Bool)? {
@@ -1452,6 +1522,9 @@ final class NativeChatListScroller: UIScrollView, UIScrollViewDelegate {
         }
         isLayingOut = true
         defer { isLayingOut = false }
+        if pendingPlacement != nil, bounds.height > 0 {
+            applyPendingPlacement()
+        }
         // What brought the layout: the offset moved (a finger, a coast, the glide), the
         // size changed, or neither (rows changed, growth at rest).
         if !DebugProbes.off {
@@ -1582,7 +1655,7 @@ final class NativeChatListScroller: UIScrollView, UIScrollViewDelegate {
         let origin = rowsOrigin
         let key = GeometryKey(generation: ledger.generation, rows: content.rows.count, origin: origin,
                               headerTop: header != nil ? topClearance : nil,
-                              bottom: bottomClearance, viewport: bounds.height)
+                              bottom: bottomClearance, viewport: bounds.height, restsAtEnd: restsAtEnd)
         if let cachedGeometry, cachedGeometry.key == key { return cachedGeometry.value }
         let count = min(content.rows.count, ledger.prefix.count)
         let ids: (order: [String], index: [String: Int])
@@ -1608,6 +1681,7 @@ final class NativeChatListScroller: UIScrollView, UIScrollViewDelegate {
         g.viewportHeight = bounds.height
         g.topInset = 0
         g.bottomInset = bottomClearance
+        if key.restsAtEnd { g.restAtEnd() }
         cachedGeometry = (key, g)
         return g
     }
@@ -1671,6 +1745,8 @@ final class NativeChatListScroller: UIScrollView, UIScrollViewDelegate {
         // to a new size is not a finger.
         isWritingOffset = true
         if contentSize != size { contentSize = size }
+        // The room above a short chat's first row, so that UIKit rests it there after a pull.
+        if contentInset.top != g.topInset { contentInset.top = g.topInset }
         isWritingOffset = false
         writeOffset(target)
         changed = mountAndMeasure(width: width) || changed
@@ -1990,7 +2066,7 @@ final class NativeChatListScroller: UIScrollView, UIScrollViewDelegate {
     #endif
 
     private func growIfIdle() {
-        guard keepsRows, growthLink == nil, content.environment.screenIsShown,
+        guard !isParkedHidden, keepsRows, growthLink == nil, content.environment.screenIsShown,
               let window, bounds.width > 0, bounds.height > 0,
               convert(bounds, to: window).intersects(window.bounds),
               !isTracking, !isDecelerating, glideLink == nil, rowWidth > 0 else {
@@ -2030,7 +2106,7 @@ final class NativeChatListScroller: UIScrollView, UIScrollViewDelegate {
 
     @objc private func growStep(_ link: CADisplayLink) {
         let width = rowWidth
-        guard let window, content.environment.screenIsShown,
+        guard !isParkedHidden, let window, content.environment.screenIsShown,
               bounds.width > 0, bounds.height > 0,
               convert(bounds, to: window).intersects(window.bounds),
               !isTracking, !isDecelerating, glideLink == nil, width > 0,
@@ -2112,29 +2188,37 @@ final class NativeChatListScroller: UIScrollView, UIScrollViewDelegate {
     /// With `NativeChatPerformance.holdPassedRows`, up to this many hidden rows stay in the
     /// window, the nearest the screen; past it the farthest leave, a few a frame at rest and
     /// while the list moves (`evictHeldRowsWhileMoving`).
+    /// Tall/multi-table rows MUST NOT be detached mid-scroll while within this cap: re-attaching
+    /// a multi-table row on scroll-back spiked `chat.worstFrameMs` to 73.5 ms on iPhone 12 (B1).
+    /// Off-tab and background memory is reclaimed by `parkWhileHidden` and `trimForMemoryPressure`.
     static var heldRowsCap: Int {
         #if DEBUG
         if let cap = NativeChatPerformance.debugHeldRowsCap { return cap }
         #endif
-        return 60
+        return NativeChatHeldRowPolicy.heldRowsCap
     }
     /// While the list moves, hidden rows may run this far past the cap before the farthest
     /// leave, at most `evictedPerPass` a layout and for no more than `evictionBudget` of it:
     /// one long sweep then holds no more than the cap (Codex and Antigravity, 16 November
     /// 2026: the stall of 12 November came with 165-204 rows hidden in one sweep).
-    static let heldRowsSlack = 8
+    static let heldRowsSlack = NativeChatHeldRowPolicy.heldRowsSlack
     static let evictedPerPass = 2
     static let evictionBudget: CFTimeInterval = 0.001
 
     private func evictHeldRowsWhileMoving() {
         let cap = Self.heldRowsCap
-        guard holdsPassedRows, isMoving, hiddenInTreeIDs.count > cap + Self.heldRowsSlack else { return }
+        guard holdsPassedRows, isMoving,
+              NativeChatHeldRowPolicy.excessCount(
+                  hiddenCount: hiddenInTreeIDs.count, cap: cap, slack: Self.heldRowsSlack
+              ) > 0 else { return }
         let (low, high) = farBand
         var hidden = hiddenInTreeIDs.compactMap { id -> NativeChatListRowMarkerView? in
             guard let view = mounted[id], Self.isRetirable(view, in: self, low: low, high: high) else { return nil }
             return view
         }
-        guard hidden.count > cap + Self.heldRowsSlack else { return }
+        guard NativeChatHeldRowPolicy.excessCount(
+            hiddenCount: hidden.count, cap: cap, slack: Self.heldRowsSlack
+        ) > 0 else { return }
         let middle = contentOffset.y + bounds.height / 2
         hidden.sort { abs($0.frame.midY - middle) > abs($1.frame.midY - middle) }
         let started = CACurrentMediaTime()
@@ -2163,10 +2247,10 @@ final class NativeChatListScroller: UIScrollView, UIScrollViewDelegate {
             return view
         }
         guard holdsPassedRows else { return hidden }
-        guard hidden.count > Self.heldRowsCap else { return [] }
+        let excess = NativeChatHeldRowPolicy.excessCount(hiddenCount: hidden.count, cap: Self.heldRowsCap)
+        guard excess > 0 else { return [] }
         let middle = contentOffset.y + bounds.height / 2
-        return Array(hidden.sorted { abs($0.frame.midY - middle) > abs($1.frame.midY - middle) }
-            .prefix(hidden.count - Self.heldRowsCap))
+        return Array(hidden.sorted { abs($0.frame.midY - middle) > abs($1.frame.midY - middle) }.prefix(excess))
     }
 
     /// Hidden far rows at rest, which `retireHiddenRows` takes out of the window.
@@ -2179,7 +2263,9 @@ final class NativeChatListScroller: UIScrollView, UIScrollViewDelegate {
                 return Self.isRetirable(view, in: self, low: low, high: high)
             }
         }
-        guard hiddenInTreeIDs.count > Self.heldRowsCap else { return false }
+        guard NativeChatHeldRowPolicy.excessCount(hiddenCount: hiddenInTreeIDs.count, cap: Self.heldRowsCap) > 0 else {
+            return false
+        }
         return !retirableHiddenRows().isEmpty
     }
 
@@ -2235,6 +2321,27 @@ final class NativeChatListScroller: UIScrollView, UIScrollViewDelegate {
         return taken
     }
 
+    /// When switching away from the Agent tab (e.g. to Home): detach all off-screen/hidden
+    /// rows plus any mega-layer rows (> `NativeChatLayerBudget.heavyRowLimit`, e.g. a
+    /// 2,000-layer Markdown table HostingScrollView holding hundreds of MB of CGDrawingLayer
+    /// bitmaps, obs_mxep1o3r_f4fbd8a0) so parked chats never bloat UIWindow hit-testing on Home.
+    @discardableResult
+    func prepareForTabHide() -> Int {
+        moveRestoreLink?.invalidate()
+        moveRestoreLink = nil
+        let low = contentOffset.y, high = contentOffset.y + bounds.height
+        var taken = 0
+        for view in mounted.values where view.superview === self && !view.isPresentingModal {
+            let offscreen = view.isHidden || view.frame.maxY < low || view.frame.minY > high
+            if offscreen || NativeChatLayerBudget.exceedsLimit(view.layer) {
+                detachFromTree(view, id: view.rowId)
+                taken += 1
+            }
+        }
+        if taken > 0 { moveHoldMargin = 0 }
+        return taken
+    }
+
     /// The rows in this list's view tree, and how many of them are hidden: what joins the
     /// window with the list when its screen changes parent.
     var rowsInTree: (total: Int, hidden: Int) {
@@ -2246,10 +2353,199 @@ final class NativeChatListScroller: UIScrollView, UIScrollViewDelegate {
         return (total, hidden)
     }
 
+    /// Deferred off-screen host unmounting scheduled by `parkWhileHidden`.
+    private var parkedUnmountWork: DispatchWorkItem?
+    private var pendingParkedUnmountIDs: [String] = []
+    private var parkedUnmountMarginRows = NativeChatParkedUnmountPolicy.parkMarginRows
+
+    /// Number of off-screen mounted hosts currently queued for deferred unmounting while parked.
+    var pendingParkedUnmountCount: Int { pendingParkedUnmountIDs.count }
+
+    /// Total rows currently holding mounted hosting controllers.
+    var mountedRowCount: Int { mounted.count }
+
+    /// Detaches every non-modal row from the view tree while this chat list is
+    /// parked or hidden behind another tab so Core Animation immediately frees
+    /// `CGDrawingLayer` backing bitmaps (preventing multi-hundred-MB retention
+    /// behind Home, `obs_mxep1o3r_f4fbd8a0`). Off-screen hosting controllers
+    /// beyond a small viewport margin are unmounted in short, time-budgeted ticks
+    /// when `deferUnmount` is true (tab switches, `obs_mxewyth6_8bd9cad4`), or
+    /// synchronously when `deferUnmount` is false (background / memory warnings).
+    @discardableResult
+    func parkWhileHidden(
+        unmountOffScreen: Bool = true,
+        deferUnmount: Bool = NativeChatParkedUnmountPolicy.shouldDeferUnmount(for: .tabPark)
+    ) -> Int {
+        stopGrowth()
+        stopGlide(reason: "parked")
+        retirementKick?.cancel()
+        retirementKick = nil
+        moveRestoreLink?.invalidate()
+        moveRestoreLink = nil
+        cancelDeferredParkedUnmount()
+        isParkedHidden = true
+        moveHoldMargin = 0
+        var taken = 0
+        for view in mounted.values where view.superview === self && !view.isPresentingModal {
+            detachFromTree(view, id: view.rowId)
+            taken += 1
+        }
+        if unmountOffScreen {
+            let margin = NativeChatParkedUnmountPolicy.keepMarginRows(for: .tabPark)
+            if deferUnmount {
+                scheduleDeferredParkedUnmount(marginRows: margin)
+            } else {
+                unmountRowsOutsideVisible(marginRows: margin)
+            }
+        }
+        return taken
+    }
+
+    /// Re-enables row attachment when a parked/hidden chat becomes visible again.
+    /// Marks layout dirty so on-screen rows re-attach in the same CA commit
+    /// before presentation, then smoothly restores the overscan band.
+    func unparkFromHidden(restoreSoon: Bool = false) {
+        cancelDeferredParkedUnmount()
+        let wasParked = isParkedHidden
+        isParkedHidden = false
+        guard wasParked || moveHoldMargin != nil else { return }
+        if moveHoldMargin == nil { moveHoldMargin = 0 }
+        setNeedsLayout()
+        if restoreSoon {
+            // Caller schedules restoreSoon (e.g. during a controller move).
+        } else {
+            restoreAfterMove()
+        }
+    }
+
+    /// Releases off-screen view trees and hosting controllers when iOS backgrounds
+    /// the app or signals memory pressure. Keeps currently visible rows attached
+    /// when the chat itself is on screen so the app-switcher snapshot and resume
+    /// remain crisp.
+    func trimForMemoryPressure(reason: NativeChatMemoryTrim.Reason) {
+        stopGrowth()
+        retirementKick?.cancel()
+        retirementKick = nil
+        moveRestoreLink?.invalidate()
+        moveRestoreLink = nil
+        cancelDeferredParkedUnmount()
+        let trigger: NativeChatParkedUnmountPolicy.Trigger = reason == .memoryWarning ? .memoryWarning : .background
+        let keepMargin = NativeChatParkedUnmountPolicy.keepMarginRows(for: trigger)
+        if isParkedHidden || isHiddenInHost || !content.environment.screenIsShown {
+            _ = parkWhileHidden(unmountOffScreen: false, deferUnmount: false)
+            unmountRowsOutsideVisible(marginRows: keepMargin)
+            return
+        }
+        moveHoldMargin = 0
+        let low = contentOffset.y
+        let high = contentOffset.y + bounds.height
+        for view in mounted.values where view.superview === self && !view.isPresentingModal
+            && (view.frame.maxY < low || view.frame.minY > high) {
+            detachFromTree(view, id: view.rowId)
+        }
+        unmountRowsOutsideVisible(marginRows: keepMargin)
+    }
+
+    private func keepRowRange(marginRows: Int) -> Range<Int> {
+        guard !content.rows.isEmpty else { return 0..<0 }
+        let clamped = visibleRange.clamped(to: 0..<content.rows.count)
+        let keepLow = max(0, clamped.lowerBound - marginRows)
+        let keepHigh = min(content.rows.count, clamped.upperBound + marginRows)
+        return keepLow..<keepHigh
+    }
+
+    /// Off-screen row IDs eligible for unmounting, ordered farthest from the visible band first.
+    private func offScreenRowIDsToUnmount(marginRows: Int) -> [String] {
+        guard !content.rows.isEmpty, !mounted.isEmpty else { return [] }
+        let keepRange = keepRowRange(marginRows: marginRows)
+        let center = (keepRange.lowerBound + keepRange.upperBound) / 2
+        let candidates = mounted.keys.filter { id in
+            guard let view = mounted[id], !view.isPresentingModal else { return false }
+            guard let index = rowIndex[id] else { return true }
+            return !keepRange.contains(index)
+        }
+        return candidates.sorted { lhs, rhs in
+            let ld = rowIndex[lhs].map { abs($0 - center) } ?? Int.max
+            let rd = rowIndex[rhs].map { abs($0 - center) } ?? Int.max
+            return ld > rd
+        }
+    }
+
+    private func unmountRowsOutsideVisible(marginRows: Int) {
+        for id in offScreenRowIDsToUnmount(marginRows: marginRows) {
+            unmount(id)
+        }
+    }
+
+    private func cancelDeferredParkedUnmount() {
+        parkedUnmountWork?.cancel()
+        parkedUnmountWork = nil
+        pendingParkedUnmountIDs.removeAll(keepingCapacity: false)
+    }
+
+    private func scheduleDeferredParkedUnmount(marginRows: Int) {
+        parkedUnmountMarginRows = marginRows
+        // Store nearest-first so `popLast()` yields the farthest row in O(1).
+        pendingParkedUnmountIDs = offScreenRowIDsToUnmount(marginRows: marginRows).reversed()
+        guard !pendingParkedUnmountIDs.isEmpty else { return }
+        scheduleNextDeferredParkedUnmountTick(delay: NativeChatParkedUnmountPolicy.initialDelaySeconds)
+    }
+
+    private func scheduleNextDeferredParkedUnmountTick(delay: TimeInterval) {
+        parkedUnmountWork?.cancel()
+        let work = DispatchWorkItem { [weak self] in
+            guard let self else { return }
+            self.parkedUnmountWork = nil
+            _ = self.drainDeferredParkedUnmountTick()
+        }
+        parkedUnmountWork = work
+        DispatchQueue.main.asyncAfter(deadline: .now() + delay, execute: work)
+    }
+
+    @discardableResult
+    func drainDeferredParkedUnmountTick() -> Int {
+        guard isParkedHidden else {
+            cancelDeferredParkedUnmount()
+            return 0
+        }
+        if NativeChatParkedUnmountPolicy.shouldYieldForInteraction(isHoldingScrollOrSlide: ChatSlideProbe.isHolding) {
+            parkedUnmountWork?.cancel()
+            parkedUnmountWork = nil
+            let key = "parkedUnmount.\(ObjectIdentifier(self))"
+            ChatSlideProbe.afterSlide(key) { [weak self] in
+                guard let self, self.isParkedHidden, !self.pendingParkedUnmountIDs.isEmpty else { return }
+                self.scheduleNextDeferredParkedUnmountTick(delay: NativeChatParkedUnmountPolicy.tickIntervalSeconds)
+            }
+            return 0
+        }
+        let keepRange = keepRowRange(marginRows: parkedUnmountMarginRows)
+        let started = CACurrentMediaTime()
+        var unmounted = 0
+        while !pendingParkedUnmountIDs.isEmpty,
+              NativeChatParkedUnmountPolicy.shouldContinueTick(
+                  unmountedCount: unmounted,
+                  elapsedSeconds: CACurrentMediaTime() - started
+              ) {
+            guard let id = pendingParkedUnmountIDs.popLast() else { break }
+            guard let view = mounted[id], !view.isPresentingModal else { continue }
+            if let index = rowIndex[id], keepRange.contains(index) { continue }
+            unmount(id)
+            unmounted += 1
+        }
+        if !pendingParkedUnmountIDs.isEmpty, isParkedHidden {
+            scheduleNextDeferredParkedUnmountTick(delay: NativeChatParkedUnmountPolicy.tickIntervalSeconds)
+        } else {
+            parkedUnmountWork?.cancel()
+            parkedUnmountWork = nil
+        }
+        return unmounted
+    }
+
     /// After the move: the band grows back a third of a screen a frame, so the rows outside
     /// the screen rejoin the window a few at a time instead of all in one commit.
     func restoreAfterMove() {
-        guard moveHoldMargin != nil, moveRestoreLink == nil else { return }
+        guard !isParkedHidden, moveHoldMargin != nil, moveRestoreLink == nil else { return }
+        setNeedsLayout()
         let link = CADisplayLink(target: self, selector: #selector(stepMoveRestore))
         link.add(to: .main, forMode: .common)
         moveRestoreLink = link
@@ -2417,6 +2713,7 @@ final class NativeChatListScroller: UIScrollView, UIScrollViewDelegate {
     }
 
     private func updateFarRowVisibility(low: CGFloat, high: CGFloat, hideFar: Bool) {
+        guard !isParkedHidden else { return }
         let onScreenLow = contentOffset.y - 32
         let onScreenHigh = contentOffset.y + bounds.height + 32
         let now = CACurrentMediaTime()
@@ -2429,10 +2726,9 @@ final class NativeChatListScroller: UIScrollView, UIScrollViewDelegate {
         // With `holdsPassedRows` they are hidden at rest too, and most stay.
         if isMoving { lastMovedAt = now }
         #if DEBUG
-        let hidesInPlace = (NativeChatPerformance.isEnabled(.hiddenFarRows) && (isMoving || Self.debugHoldsHiddenRows))
-            || holdsPassedRows
+        let hidesInPlace = Self.debugHoldsHiddenRows || holdsPassedRows
         #else
-        let hidesInPlace = (NativeChatPerformance.isEnabled(.hiddenFarRows) && isMoving) || holdsPassedRows
+        let hidesInPlace = holdsPassedRows
         #endif
         if hideFar {
             var toHide: [NativeChatListRowMarkerView] = []
@@ -2450,8 +2746,12 @@ final class NativeChatListScroller: UIScrollView, UIScrollViewDelegate {
             for view in toHide {
                 #if DEBUG
                 let started = frames.isRecording ? CACurrentMediaTime() : 0
+                let forceKeep = Self.debugHoldsHiddenRows
+                #else
+                let forceKeep = false
                 #endif
-                if hidesInPlace { hideInPlace(view, id: view.rowId) } else { detachFromTree(view, id: view.rowId) }
+                let keepInPlace = forceKeep || NativeChatHeldRowPolicy.shouldHideInPlace(hidesInPlace: hidesInPlace)
+                if keepInPlace { hideInPlace(view, id: view.rowId) } else { detachFromTree(view, id: view.rowId) }
                 #if DEBUG
                 if frames.isRecording { noteDetach(ms: (CACurrentMediaTime() - started) * 1000) }
                 #endif
@@ -2483,15 +2783,16 @@ final class NativeChatListScroller: UIScrollView, UIScrollViewDelegate {
         // Below the scroll indicators.
         attachNear(view, id: id)
         #if DEBUG
-        // While a gesture is measured, the row lays out here, inside the timing,
-        // rather than later in this same pass: what a fling pays for a far row
-        // coming back.
+        // Counting an attach must not force SwiftUI layout before UIKit's normal
+        // pass: that changes the work the scrolling probe is meant to observe.
+        // The intrusive breakdown remains opt-in for targeted investigation.
         if frames.isRecording {
             let inserted = CACurrentMediaTime()
-            view.layoutIfNeeded()
+            let forceLayout = NativeChatPerformance.debugForceLayoutMeasurements
+            if forceLayout { view.layoutIfNeeded() }
             noteAttach(insertMs: (inserted - attachStarted) * 1000,
                        moveMs: NativeChatListRowMarkerView.debugMoveToWindowMs - moveBefore,
-                       layoutMs: (CACurrentMediaTime() - inserted) * 1000)
+                       layoutMs: forceLayout ? (CACurrentMediaTime() - inserted) * 1000 : 0)
         }
         #endif
     }
@@ -2589,15 +2890,9 @@ final class NativeChatListScroller: UIScrollView, UIScrollViewDelegate {
         // Moving, the next page is asked for three screens ahead, so that it arrives with
         // rows still above the reader and can wait for the rest (`holdsOlderRows`): asked a
         // screen ahead, pages landed mid-coast near the top, a late frame each on the Duo.
-        // With `olderPagesAskedEarly`, twice as far, and asked again once the page has landed.
-        let early = NativeChatPerformance.isEnabled(.olderPagesAskedEarly)
-        if early, nearTopRequested, let first = content.rows.first?.id, first != nearTopAskedAtFirstRow {
-            nearTopRequested = false
-        }
-        let reach = (isReaderScrolling ? bounds.height * 3 : bounds.height) * (early ? 2 : 1)
+        let reach = isReaderScrolling ? bounds.height * 3 : bounds.height
         guard !nearTopRequested, contentOffset.y < reach else { return }
         nearTopRequested = true
-        nearTopAskedAtFirstRow = content.rows.first?.id
         DispatchQueue.main.async { [weak self] in
             self?.handle?.onNearTop?()
             // Ask again once the next page has had time to land.
@@ -2822,8 +3117,10 @@ final class NativeChatListScroller: UIScrollView, UIScrollViewDelegate {
     override func didMoveToWindow() {
         super.didMoveToWindow()
         if window != nil {
-            lastAppliedEdgeEffectsHidden = nil
             applyEdgeEffects()
+            if isParkedHidden && !isHiddenInHost {
+                unparkFromHidden(restoreSoon: false)
+            }
         }
         if window == nil {
             if viewport.intent == .manual {
@@ -2841,11 +3138,8 @@ final class NativeChatListScroller: UIScrollView, UIScrollViewDelegate {
         } else if viewport.isGliding {
             startGlideIfNeeded()
         }
-        updateMotionLink()
         updateScrollActivity(reason: window == nil ? "detachWindow" : "attachWindow")
-        #if DEBUG
-        if window != nil { TouchDispatchProbe.coastScrollers.add(self) }
-        #endif
+        if window != nil { CoastScrollTouchFastPath.register(self) }
     }
 
     // MARK: UIScrollViewDelegate
@@ -2871,7 +3165,6 @@ final class NativeChatListScroller: UIScrollView, UIScrollViewDelegate {
         viewport.beginManual()
         viewport.noteManualOffset(contentOffset.y)
         handle?.onUserScroll?()
-        updateMotionLink()
     }
 
     func scrollViewDidScroll(_ scrollView: UIScrollView) {
@@ -3007,8 +3300,9 @@ final class NativeChatScrollEndProbe: NSObject {
 
 /// Frames while a finger or a coast moves the chat, for either list: one `[LISTPERF]`
 /// line per gesture with the frames, the ones that came more than one and a half
-/// intervals after the last (a dropped frame: Peter's "micro stutters"), the time they
-/// lost and the longest gap, plus what the list did meanwhile (`extra`). The `[STALL]`
+/// intervals after the last, their excess time and the longest gap, plus what the list
+/// did meanwhile (`extra`). These are callback gaps; presented-frame deadlines need
+/// a separate Instruments capture. The `[STALL]`
 /// monitor only sees 50 ms and more; a dropped frame at 120 Hz is 8 to 25 ms. The link
 /// runs only from a gesture's start to six still frames after it. Public for the app's
 /// own scroll views: Home's scroll logs as `home` (12 November 2026).
@@ -3021,12 +3315,38 @@ public final class NativeChatScrollFrames: NSObject {
     /// since the frame before (`[LISTHITCH]`).
     public var frameWork: ((Bool) -> String?)?
     private var hitchLines = 0
-    /// The main thread's busy time since the last frame, from the run loop: whether a
-    /// late frame was the main thread's (a few ms over the budget, under what `[STALL]`
-    /// sees) or the render server's.
+    private var keptHitches = ScrollHitchBuffer()
+    private var beganWallTime = Date.distantPast
+    private var previousPhase = ScrollHitchPhase.rest
+    private var previousOffset: CGFloat = 0
+    /// The main thread's busy time since the last frame, from the run loop. This helps
+    /// locate work below `[STALL]`'s threshold; low busy time alone does not establish
+    /// a render-server or GPU cause.
     private var busyObserver: CFRunLoopObserver?
     private var awakeSince: CFTimeInterval = 0
     private var busySinceFrame: Double = 0
+    /// Per-frame main-thread runloop busy samples (ms) recorded during moving
+    /// gesture frames (excluding gesture start) so `[LISTPERF]` reports
+    /// `busyMed`, `busyP90`, and `busyMax` — catching 120 Hz main-thread commit
+    /// regressions even when gated on a 60 Hz test phone where `hitches=0`.
+    private var busySamples: [Double] = []
+    private static let busySampleCapacity = 2048
+    /// Held frames in a coast, commits that ended late, and the fold's frames apart.
+    private var ledger = ScrollFrameLedger()
+    private var contextAtStart: ScrollPerfContext.Snapshot?
+    /// When the main thread first went to sleep after the last callback: that frame's own
+    /// commit is done by then (the observer runs after Core Animation's). `sleptAt` is the
+    /// last sleep, which a page message woken for later in the frame moves on.
+    private var firstSleptAt: CFTimeInterval = 0
+    private var lastTarget: CFTimeInterval = 0
+    /// Core Animation's layout and commit since the last frame, where every hosting view lays
+    /// out: `mainBusy` less this is our own code and the system's event handling.
+    private var commitMs: Double = 0
+    private var commitStartedAt: CFTimeInterval = 0
+    private var commitEndedAt: CFTimeInterval = 0
+    private var commitLink: AnyObject?
+    /// A fold drawn by the next commit (`ScrollFoldMarks`).
+    private var nextFolds: [ChatSlideProbeStacks.Mark] = []
     private weak var scrollView: UIScrollView?
     private var link: CADisplayLink?
     /// When the gesture began: a late frame's line says how far into it it came.
@@ -3036,6 +3356,7 @@ public final class NativeChatScrollFrames: NSObject {
     private var still = 0
     private var frames = 0
     private var hitches = 0
+    private var overBudget = 0
     private var lostMs: Double = 0
     private var worstMs: Double = 0
     /// Late frames once the chat had stopped, in the still frames before the link stops:
@@ -3084,11 +3405,24 @@ public final class NativeChatScrollFrames: NSObject {
         // marks, no change reports, no row laid out inside the timing, no touch timing.
         guard link == nil, !DebugProbes.off else { return }
         TouchDispatchProbe.install()
-        frames = 0; hitches = 0; lostMs = 0; worstMs = 0; last = 0; still = 0; hitchLines = 0; restLate = 0
+        frames = 0; hitches = 0; overBudget = 0; lostMs = 0; worstMs = 0; last = 0; still = 0; hitchLines = 0; restLate = 0
         startMs = 0
+        busySamples.removeAll(keepingCapacity: true)
+        if busySamples.capacity < Self.busySampleCapacity {
+            busySamples.reserveCapacity(Self.busySampleCapacity)
+        }
         beganAt = CACurrentMediaTime()
+        beganWallTime = Date()
+        keptHitches.reset()
+        previousPhase = Self.phase(of: scrollView)
+        previousOffset = scrollView.contentOffset.y
         ScrollChromeCounts.begin()
         ringCount = 0
+        ledger.reset()
+        contextAtStart = ScrollPerfContext.snapshot(now: beganAt)
+        firstSleptAt = 0
+        lastTarget = 0
+        watchCommits(true)
         marks = []
         ChatSlideProbe.shared.listMarkSink = { [weak self] mark in
             MainActor.assumeIsolated { self?.marks.append(mark) }
@@ -3107,6 +3441,7 @@ public final class NativeChatScrollFrames: NSObject {
                     self.busySinceFrame += (now - self.awakeSince) * 1000
                     self.awakeSince = 0
                     self.sleptAt = now
+                    if self.firstSleptAt == 0 { self.firstSleptAt = now }
                 }
             }
             CFRunLoopAddObserver(CFRunLoopGetMain(), observer, .commonModes)
@@ -3121,8 +3456,12 @@ public final class NativeChatScrollFrames: NSObject {
     @objc private func step(_ link: CADisplayLink) {
         let target = link.targetTimestamp - link.timestamp
         if target > 0 { interval = target }
-        let moving = scrollView.map { $0.isTracking || $0.isDragging || $0.isDecelerating } ?? false
-        let marked = marks
+        let phase = scrollView.map(Self.phase(of:)) ?? .rest
+        let moving = phase.isMoving
+        let offset = scrollView?.contentOffset.y ?? previousOffset
+        let split = ScrollFoldMarks.split(marks, commitEndedAt: commitLink == nil ? nil : commitEndedAt)
+        let marked = nextFolds + split.now
+        nextFolds = split.next
         marks.removeAll(keepingCapacity: true)
         if last > 0 {
             let gap = link.timestamp - last
@@ -3146,6 +3485,26 @@ public final class NativeChatScrollFrames: NSObject {
             let busy = busySinceFrame + (awakeSince > 0 ? (now - awakeSince) * 1000 : 0)
             busySinceFrame = 0
             if awakeSince > 0 { awakeSince = now }
+            let callbackLateMs = (now - link.timestamp) * 1000
+            let budgetMs = max(interval * 1000, 1.0)
+            let frameOverBudget = !beforeGesture && moving && (busy > budgetMs || callbackLateMs > budgetMs)
+            if frameOverBudget {
+                overBudget += 1
+            }
+            if !beforeGesture, moving, busySamples.count < Self.busySampleCapacity {
+                busySamples.append(busy)
+            }
+            // The frame before this one: its work ended as the thread first slept, or has not.
+            var committedLate = false
+            if !beforeGesture, moving {
+                let ended = firstSleptAt > 0 ? firstSleptAt : now
+                committedLate = ledger.add(step: offset - previousOffset,
+                                           coasting: phase.decelerating && !phase.tracking,
+                                           busyMs: busy,
+                                           folding: marked.contains { $0.label.hasPrefix("chrome.publish") },
+                                           commitMs: lastTarget > 0 ? (ended - lastTarget) * 1000 : nil)
+            }
+            let committing = commitMs
             if Self.recordsRing, ringCount < Self.ringCapacity, let scrollView {
                 let counts = tally?() ?? (0, 0)
                 ring[ringCount] = RingSample(callback: now, timestamp: link.timestamp, target: link.targetTimestamp,
@@ -3157,31 +3516,50 @@ public final class NativeChatScrollFrames: NSObject {
             }
             // One line a late frame, and one for a frame on time that was heavy (most of the
             // frame's time on the main thread) or brought rows into the window: what the list
-            // did in it, and the marked work that ran (a late frame with little of the list's
-            // own is someone's). A frame Instruments finds shown late can be one the probe's
+            // did in it, and the marked work that ran. Small measured list costs still leave
+            // deferred layout and unmarked work to investigate. A frame shown late can be one the probe's
             // own clock saw on time: a commit or render that ran late (15 November 2026).
-            let heavy = !late && busy > interval * 1000 * 0.6
+            let heavy = !late && (busy > budgetMs * 0.6 || frameOverBudget)
             // Every late frame is logged; the cap is for the heavy frames on time. A long
             // scroll of Peter's reached 120 lines in six seconds, and its 176 ms frame came
             // after them, unrecorded (17 Pro Max, 15 November 2026).
-            if let work = frameWork?(late || heavy), late || hitchLines < 120 {
+            let work = frameWork?(late || heavy)
+            if (work != nil || late || frameOverBudget || committedLate), (late || hitchLines < 120) {
                 if !late { hitchLines += 1 }
-                let named = marked.filter(\.isAppWork).prefix(5).map { String($0.label.prefix(100)) }
-                let kind = beforeGesture ? " start" : !moving ? " rest" : late ? "" : heavy ? " heavy" : " attach"
-                log?(String(format: "LOG: [LISTHITCH] %@%@ at=+%.0fms gap=%.1fms (%.1f frames) mainBusy=%.1fms callbackLate=%.1fms %@%@",
+                let named = marked.filter(\.isAppWork).prefix(8).map { String($0.label.prefix(100)) }
+                let kind = beforeGesture ? " start" : !moving ? " rest" : late ? "" : committedLate ? " commitLate" : heavy ? " heavy" : " attach"
+                var line = String(format: "[LISTHITCH] %@%@ at=+%.0fms gap=%.1fms (%.1f frames) mainBusy=%.1fms commit=%.1fms callbackLate=%.1fms %@%@",
                             path, kind, (last - beganAt) * 1000, gap * 1000,
-                            gap / max(interval, 0.001), busy,
-                            (now - link.timestamp) * 1000, work,
-                            named.isEmpty ? "" : " marks=[\(named.joined(separator: "; "))]"))
+                            gap / max(interval, 0.001), busy, committing,
+                            callbackLateMs, work ?? "",
+                            named.isEmpty ? "" : " marks=[\(named.joined(separator: "; "))]")
+                if late || frameOverBudget || committedLate {
+                    let eventTime = beganWallTime.addingTimeInterval(last - beganAt)
+                    line += String(format: " scroll=%.6f eventUnix=%.6f phase=%@->%@ offset=%.2f->%.2f tracking=%d->%d dragging=%d->%d decelerating=%d->%d",
+                                   beganAt, eventTime.timeIntervalSince1970, previousPhase.name, phase.name,
+                                   previousOffset, offset,
+                                   previousPhase.tracking ? 1 : 0, phase.tracking ? 1 : 0,
+                                   previousPhase.dragging ? 1 : 0, phase.dragging ? 1 : 0,
+                                   previousPhase.decelerating ? 1 : 0, phase.decelerating ? 1 : 0)
+                    keptHitches.record(at: eventTime, gapMs: max(gap * 1000, busy), line: line)
+                }
+                log?("LOG: " + line)
             }
         } else {
             _ = frameWork?(false)
         }
         last = link.timestamp
+        lastTarget = link.targetTimestamp
+        firstSleptAt = 0
+        commitMs = 0
+        commitEndedAt = 0
+        previousPhase = phase
+        previousOffset = offset
         still = moving ? 0 : still + 1
         guard still >= 6 else { return }
         link.invalidate()
         self.link = nil
+        watchCommits(false)
         ChatSlideProbe.shared.listMarkSink = nil
         marks = []
         if let busyObserver {
@@ -3189,13 +3567,62 @@ public final class NativeChatScrollFrames: NSObject {
             self.busyObserver = nil
         }
         let chrome = ScrollChromeCounts.finish()
-        guard frames > 10 else { return }
-        let line = String(format: "[LISTPERF] %@ frames=%d hitches=%d lostMs=%.0f worstMs=%.1f restLate=%d startMs=%.0f hz=%.0f %@ %@",
-                          path, frames, hitches, lostMs, worstMs, restLate, startMs, interval > 0 ? 1 / interval : 0, extra?() ?? "", chrome)
+        let report = keptHitches.finish()
+        guard frames > 10 || report.total > 0 else { return }
+        let contextAtEnd = ScrollPerfContext.snapshot(now: CACurrentMediaTime())
+        let context = ScrollPerfContext.describe(from: contextAtStart ?? contextAtEnd, to: contextAtEnd)
+        let busySummary: String = {
+            guard !busySamples.isEmpty else { return "" }
+            let sorted = busySamples.sorted()
+            let med = sorted[sorted.count / 2]
+            let p90 = sorted[min(sorted.count - 1, Int(Double(sorted.count) * 0.90))]
+            let mx = sorted[sorted.count - 1]
+            return String(format: " busyMed=%.1f busyP90=%.1f busyMax=%.1f", med, p90, mx)
+        }()
+        let line = String(format: "[LISTPERF] %@ frames=%d hitches=%d overBudget=%d lostMs=%.0f worstMs=%.1f restLate=%d startMs=%.0f hz=%.0f%@ %@ %@ %@ %@ scroll=%.6f lateKept=%d lateOmitted=%d",
+                          path, frames, hitches, overBudget, lostMs, worstMs, restLate, startMs, interval > 0 ? 1 / interval : 0, busySummary, ledger.summary(), context, extra?() ?? "", chrome,
+                          beganAt, report.entries.count, report.omitted)
         log?("LOG: " + line)
         // Also kept in the perf journal, which an agent can read from a phone (16 November 2026).
-        PerfJournal.append(line)
+        PerfJournal.append(report.entries + [PerfJournal.Entry(time: Date(), line: line)])
         writeRing()
+    }
+
+    /// Times each commit while a gesture is measured, as `HostLayoutTimer` does: enabled, the
+    /// link's actions run only in the updates that happen anyway.
+    private func watchCommits(_ on: Bool) {
+        // UIUpdateLink does not exist on Mac Catalyst: there the commit goes untimed.
+        #if !targetEnvironment(macCatalyst)
+        guard #available(iOS 18.0, *) else { return }
+        (commitLink as? UIUpdateLink)?.isEnabled = false
+        commitLink = nil
+        commitMs = 0
+        commitStartedAt = 0
+        commitEndedAt = 0
+        nextFolds = []
+        guard on, let scrollView else { return }
+        let made = UIUpdateLink(view: scrollView)
+        made.addAction(to: .beforeCATransactionCommit) { [weak self] _, _ in
+            MainActor.assumeIsolated { self?.commitStartedAt = CACurrentMediaTime() }
+        }
+        made.addAction(to: .afterCATransactionCommit) { [weak self] _, _ in
+            MainActor.assumeIsolated {
+                guard let self, self.commitStartedAt > 0 else { return }
+                let ended = CACurrentMediaTime()
+                self.commitMs += (ended - self.commitStartedAt) * 1000
+                self.commitStartedAt = 0
+                self.commitEndedAt = ended
+            }
+        }
+        made.isEnabled = true
+        commitLink = made
+        #endif
+    }
+
+    /// Record both endpoints and preserve all flags, including overlapping UIKit states.
+    private static func phase(of scrollView: UIScrollView) -> ScrollHitchPhase {
+        ScrollHitchPhase(tracking: scrollView.isTracking, dragging: scrollView.isDragging,
+                         decelerating: scrollView.isDecelerating)
     }
 
     /// The gesture's ring as CSV, formatted and written off the main thread. The first line
@@ -3273,27 +3700,16 @@ final class NativeChatListController: UIViewController {
 
     override func loadView() {
         view = scroller
-        updateContentScrollView()
-        // perf-ok: event-driven debug switch toggle for scrollEdgeEffects
-        NotificationCenter.default.addObserver(self, selector: #selector(performanceSwitchesChanged),
-                                               name: NativeChatPerformance.changed, object: nil)
+        setContentScrollView(nil, for: .all)
     }
 
     override func viewWillAppear(_ animated: Bool) {
         super.viewWillAppear(animated)
-        updateContentScrollView()
+        setContentScrollView(nil, for: .all)
     }
 
     override func contentScrollView(for edge: NSDirectionalRectEdge) -> UIScrollView? {
-        NativeChatPerformance.isEnabled(.scrollEdgeEffects) ? scroller : nil
-    }
-
-    private func updateContentScrollView() {
-        setContentScrollView(NativeChatPerformance.isEnabled(.scrollEdgeEffects) ? scroller : nil, for: .all)
-    }
-
-    @objc private func performanceSwitchesChanged() {
-        MainActor.assumeIsolated { updateContentScrollView() }
+        nil
     }
 }
 
@@ -3341,6 +3757,18 @@ public enum NativeChatListMoves {
         return taken
     }
 
+    /// The lists inside `view` detach off-screen, hidden, and mega-layer rows while their
+    /// tab is hidden so parked chats never retain thousands of layers behind Home.
+    @discardableResult
+    public static func prepareForTabHide(within view: UIView) -> Int {
+        restoreWork?.cancel()
+        var taken = 0
+        for list in NativeChatListScroller.live.allObjects where list.isDescendant(of: view) {
+            taken += list.prepareForTabHide()
+        }
+        return taken
+    }
+
     /// The rows the lists inside `view` hold in their view trees, and how many are hidden,
     /// for the `[MOVE]` line (debug builds).
     public static func census(within view: UIView) -> (lists: Int, rows: Int, hidden: Int) {
@@ -3353,10 +3781,43 @@ public enum NativeChatListMoves {
         return (lists, rows, hidden)
     }
 
+    /// Detaches all rows from every chat list inside a hidden or parked screen
+    /// so Core Animation releases `CGDrawingLayer` backing bitmaps immediately.
+    @discardableResult
+    public static func parkHidden(within view: UIView) -> Int {
+        restoreWork?.cancel()
+        var taken = 0
+        for list in NativeChatListScroller.live.allObjects where list.isDescendant(of: view) {
+            taken += list.parkWhileHidden(unmountOffScreen: true)
+        }
+        return taken
+    }
+
+    /// Re-enables row attachment on every chat list inside a screen that is
+    /// returning from parked/hidden state.
+    public static func unpark(within view: UIView, restoreSoon: Bool = false) {
+        restoreWork?.cancel()
+        for list in NativeChatListScroller.live.allObjects where list.isDescendant(of: view) {
+            list.unparkFromHidden(restoreSoon: restoreSoon)
+        }
+        if restoreSoon {
+            Self.restoreSoon(within: view)
+        }
+    }
+
+    /// Trims all live chat lists when iOS backgrounds the app or signals memory pressure.
+    static func trimAllForMemoryPressure(reason: NativeChatMemoryTrim.Reason) {
+        restoreWork?.cancel()
+        for list in NativeChatListScroller.live.allObjects {
+            list.trimForMemoryPressure(reason: reason)
+        }
+    }
+
     /// The lists inside `view` start bringing their other rows back now, a few a frame
     /// (`parkedCoverDropsFarRows`: the parked cover shown again or taken down).
     public static func restoreNow(within view: UIView) {
         for list in NativeChatListScroller.live.allObjects where list.isDescendant(of: view) {
+            list.unparkFromHidden(restoreSoon: false)
             list.restoreAfterMove()
         }
     }
@@ -3376,3 +3837,93 @@ public enum NativeChatListMoves {
     }
 }
 #endif
+
+/// Bounded Core Animation subtree layer-count guard (walks at most `limit + 1` nodes, O(1)).
+/// Used by off-tab / parking helpers (`prepareForTabHide`) to detect mega-layer rows without
+/// evicting active-chat rows mid-scroll.
+public enum NativeChatLayerBudget {
+    public static let heavyRowLimit = 80
+
+    public static func exceedsLimit(_ layer: CALayer, limit: Int = heavyRowLimit) -> Bool {
+        var count = 0
+        var stack: [CALayer] = [layer]
+        while let current = stack.popLast() {
+            count += 1
+            if count > limit { return true }
+            if let subs = current.sublayers, !subs.isEmpty {
+                stack.append(contentsOf: subs)
+            }
+        }
+        return false
+    }
+}
+
+/// Active-scroll held-row policy (`holdPassedRows`). Tall / multi-table rows stay hidden
+/// in-place while within `heldRowsCap` so scroll-back only flips `isHidden = false` (<1 ms)
+/// instead of re-attaching and re-uploading `CGDrawingLayer` bitmaps (73.5 ms hitch on iPhone 12, B1).
+/// Off-tab and background memory is reclaimed by `parkWhileHidden` and `trimForMemoryPressure`.
+public enum NativeChatHeldRowPolicy {
+    public static let heldRowsCap = 16
+    public static let heldRowsSlack = 8
+
+    public static func shouldHideInPlace(hidesInPlace: Bool) -> Bool {
+        hidesInPlace
+    }
+
+    public static func excessCount(hiddenCount: Int, cap: Int = heldRowsCap, slack: Int = 0) -> Int {
+        guard hiddenCount > cap + slack else { return 0 }
+        return hiddenCount - cap
+    }
+}
+
+/// Deferred off-screen row unmounting policy for parked chats (`obs_mxewyth6_8bd9cad4`).
+/// Detaching views (`detachFromTree`) stays synchronous on tab switch so Core Animation drops
+/// `CGDrawingLayer` bitmaps immediately; tearing down off-screen `UIHostingController`s runs
+/// in short, time-budgeted ticks while parked so switching away from a heavy chat never stalls
+/// `viewDidDisappear` (logged ~676 ms synchronously in `train_10315`).
+/// Background and memory-warning trims keep synchronous unmount so memory drops before suspension.
+public enum NativeChatParkedUnmountPolicy {
+    public enum Trigger: Equatable, Sendable {
+        case tabPark
+        case background
+        case memoryWarning
+    }
+
+    public static let parkMarginRows = 4
+    public static let backgroundMarginRows = 2
+    public static let memoryWarningMarginRows = 1
+    /// Wait briefly after tab switch so the destination tab's transition and first frames settle.
+    public static let initialDelaySeconds: TimeInterval = 0.25
+    /// Spacing between deferred unmount batches while parked (avoids fighting Home scroll frames).
+    public static let tickIntervalSeconds: TimeInterval = 0.05
+    /// Hard cap on hosting controllers destroyed in a single deferred tick.
+    public static let maxHostsPerTick = 2
+    /// Soft main-thread time budget per deferred tick (at least 1 host always drains per tick).
+    public static let tickBudgetSeconds: CFTimeInterval = 0.002
+
+    /// Yields deferred host teardown while the user is actively scrolling Home or sliding a panel
+    /// so parked chats never drop 120 Hz frames on another tab.
+    public static func shouldYieldForInteraction(isHoldingScrollOrSlide: Bool) -> Bool {
+        isHoldingScrollOrSlide
+    }
+
+    public static func shouldDeferUnmount(for trigger: Trigger) -> Bool {
+        trigger == .tabPark
+    }
+
+    public static func keepMarginRows(for trigger: Trigger) -> Int {
+        switch trigger {
+        case .tabPark: return parkMarginRows
+        case .background: return backgroundMarginRows
+        case .memoryWarning: return memoryWarningMarginRows
+        }
+    }
+
+    /// Returns whether a deferred unmount tick should continue draining after `unmountedCount`
+    /// hosts have already been torn down in `elapsedSeconds`. Always allows at least 1 host per
+    /// tick for guaranteed forward progress.
+    public static func shouldContinueTick(unmountedCount: Int, elapsedSeconds: CFTimeInterval) -> Bool {
+        if unmountedCount == 0 { return true }
+        return unmountedCount < maxHostsPerTick && elapsedSeconds < tickBudgetSeconds
+    }
+}

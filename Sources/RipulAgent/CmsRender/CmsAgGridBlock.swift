@@ -29,7 +29,7 @@ struct CmsAgGridBlockView: View {
     /// are sparse instead of sitting at the bottom of the block height.
     @State private var gridBodyHeight: CGFloat = 0
     /// Runs the phone list's swipe actions (`swipeActions`, CmsSwipe).
-    @StateObject private var swipeRunner = CmsRowActionRunner()
+    @StateObject private var swipeRunner = CmsItemActionRunner()
     @Environment(\.openURL) private var openURL
 
     private var outputSlug: String { block.slug ?? block.id }
@@ -258,7 +258,7 @@ struct CmsAgGridBlockView: View {
     var body: some View {
         content
             .modifier(CmsRecordFormPresenter(runtime: runtime, request: $rowForm))
-            .modifier(CmsRowActionRunnerPresenter(runner: swipeRunner, runtime: runtime))
+            .modifier(CmsItemActionRunnerPresenter(runner: swipeRunner, runtime: runtime))
             .onAppear {
                 runtime.ensureLoaded(querySlug)
                 userViewIntent = UserDefaults.standard.string(forKey: viewIntentPersistenceKey)
@@ -283,7 +283,7 @@ struct CmsAgGridBlockView: View {
                 .padding(.vertical, 24)
         case .waiting(let reason):
             Label(reason, systemImage: "hourglass")
-                .font(.footnote)
+                .font(runtime.theme.font(.footnote))
                 .foregroundColor(runtime.theme.textSecondary)
                 .padding(12)
         case .error(let message):
@@ -349,7 +349,7 @@ struct CmsAgGridBlockView: View {
                             .font(.caption)
                             .foregroundColor(runtime.theme.textSecondary)
                         TextField("Search", text: $searchText)
-                            .font(.subheadline)
+                            .font(runtime.theme.font(.subheadline))
                             .textFieldStyle(.plain)
                         if !searchText.isEmpty {
                             Button { searchText = "" } label: {
@@ -466,8 +466,7 @@ struct CmsAgGridBlockView: View {
     /// are read whatever `nativeColumns` keeps (the web's reading): a row
     /// layout names its own columns, hidden ones included, and a chip or
     /// picture must still find its rules and image chain.
-    private func presentation(_ name: String, in columns: [Column]) -> CmsColumnPresentation {
-        let all = configuredColumns + columns
+    private func presentation(_ name: String, in all: [Column]) -> CmsColumnPresentation {
         if let col = all.first(where: { $0.key == name }) ?? all.first(where: { $0.valueFrom == name }) {
             return col.presentation ?? CmsColumnPresentation(key: col.key, valueFrom: col.valueFrom,
                                                              json: ["format": col.format.map(CmsJSON.string) ?? .null,
@@ -511,18 +510,24 @@ struct CmsAgGridBlockView: View {
     private func styledListProjection(rows: [[String: CmsJSON]], columns: [Column], groupCol: Column?,
                                       title: Column?, trailing: Column?, subtitle: [Column],
                                       style: CmsResolvedListStyle) -> some View {
-        VStack(spacing: style.layout == .cards ? style.gap : 8) {
+        let header = rowLayout?.groupHeader
+        let all = configuredColumns + columns
+        return VStack(spacing: style.layout == .cards ? style.gap : 8) {
             if let groupCol {
                 ForEach(groupedKeys(rows, by: groupCol), id: \.self) { groupValue in
                     let groupRows = rows.filter { $0[groupCol.valueFrom]?.displayString == groupValue }
                     let expanded = expandedGroups.contains(groupValue)
-                    groupHeader(
-                        groupValue,
-                        rows: groupRows,
-                        columns: columns,
-                        expanded: expanded,
-                        cornerRadius: style.layout == .plain ? 0 : style.cornerRadius
-                    )
+                    if let header, let first = groupRows.first {
+                        listGroupHeader(header, key: groupValue, row: first, columns: all, expanded: expanded)
+                    } else {
+                        groupHeader(
+                            groupValue,
+                            rows: groupRows,
+                            columns: columns,
+                            expanded: expanded,
+                            cornerRadius: style.layout == .plain ? 0 : style.cornerRadius
+                        )
+                    }
                     if expanded {
                         styledRows(groupRows, columns: columns, title: title, trailing: trailing, subtitle: subtitle, style: style)
                     }
@@ -548,7 +553,11 @@ struct CmsAgGridBlockView: View {
     private func styledRows(_ rows: [[String: CmsJSON]], columns: [Column], title: Column?, trailing: Column?,
                             subtitle: [Column], style: CmsResolvedListStyle) -> some View {
         let layout = rowLayout
-        return CmsStyledRows(style: style, items: rows, swipe: swipeSet) { row in
+        let configured = configuredColumns
+        let all = configured + columns
+        let presentations = configured.compactMap(\.presentation)
+        let separatorLeading = layout?.separatorLeadingInset(style: style) ?? style.paddingHorizontal
+        return CmsStyledRows(style: style, items: rows, separatorInset: separatorLeading, swipe: swipeSet) { row in
             let selected = isSelected(row)
             Button {
                 rowTapped(row)
@@ -556,9 +565,10 @@ struct CmsAgGridBlockView: View {
                 if let layout {
                     CmsLayoutRowContent(
                         style: style, layout: layout, row: row,
-                        column: { presentation($0, in: columns) },
+                        column: { presentation($0, in: all) },
                         // The row's tap drills; its title keeps the style's colour.
-                        navigates: hasDrillLink
+                        navigates: hasDrillLink,
+                        rowStyle: CmsColumnPresentation.rowStyle(row: row, columns: presentations)
                     ) {
                         if !hasDrillLink && selectionMode != "none" {
                             Image(systemName: selected ? "checkmark.circle.fill" : "circle")
@@ -599,6 +609,52 @@ struct CmsAgGridBlockView: View {
         return keys
     }
 
+    private func toggleGroup(_ key: String) {
+        guard !groupsLocked else { return }
+        withAnimation(.snappy) {
+            if expandedGroups.contains(key) { expandedGroups.remove(key) } else { expandedGroups.insert(key) }
+        }
+    }
+
+    /// An optional compact heading for a list. Its templates read group-level
+    /// labels from the first row. Expansion always uses the real grouping key.
+    private func listGroupHeader(_ header: CmsListRowLayout.GroupHeader, key: String, row: [String: CmsJSON],
+                                 columns: [Column], expanded: Bool) -> some View {
+        func words(_ text: String) -> String? {
+            CmsListRowLayout.fill(text, row: row, column: { presentation($0, in: columns) })
+        }
+        let theme = runtime.theme
+        let label = HStack(alignment: .firstTextBaseline, spacing: 8) {
+            Text(words(header.title) ?? key)
+                .modifier(CmsScaledFont(theme: theme, size: 15, weight: .semibold, relativeTo: .subheadline))
+            if let detail = header.detail.flatMap(words) {
+                Text(detail)
+                    .modifier(CmsScaledFont(theme: theme, size: 12, weight: .regular, relativeTo: .caption))
+            }
+            Spacer(minLength: 0)
+            if !groupsLocked {
+                Image(systemName: expanded ? "chevron.down" : "chevron.right")
+                    .font(.caption.weight(.semibold))
+                    .accessibilityHidden(true)
+            }
+        }
+        .foregroundStyle(theme.textSecondary)
+        .padding(.horizontal, 4)
+        .frame(maxWidth: .infinity, minHeight: 44, alignment: .bottomLeading)
+        .modifier(CmsListActionClearance())
+        .contentShape(Rectangle())
+        .accessibilityElement(children: .combine)
+        return Group {
+            if groupsLocked {
+                label.accessibilityAddTraits(.isHeader)
+            } else {
+                Button { toggleGroup(key) } label: { label }
+                    .buttonStyle(.plain)
+                    .accessibilityValue(expanded ? Text("Expanded") : Text("Collapsed"))
+            }
+        }
+    }
+
     /// Collapsed-group summary row: chevron (unless locked), group value,
     /// count, and the group's aggregates — the web's group row reading.
     private func groupHeader(_ value: String, rows: [[String: CmsJSON]], columns: [Column], expanded: Bool, cornerRadius: CGFloat = 0) -> some View {
@@ -606,11 +662,12 @@ struct CmsAgGridBlockView: View {
         let totals = Self.computeTotals(rows: rows, columns: aggCols.map {
             AggColumn(key: $0.key, valueFrom: $0.valueFrom, fn: $0.aggFunc ?? "")
         })
+        let summary = aggCols.compactMap { column -> String? in
+            let value = aggregateText(column, totals: totals)
+            return value.isEmpty ? nil : "\(column.label) \(value)"
+        }
         return Button {
-            guard !groupsLocked else { return }
-            withAnimation(.snappy) {
-                if expanded { expandedGroups.remove(value) } else { expandedGroups.insert(value) }
-            }
+            toggleGroup(value)
         } label: {
             VStack(alignment: .leading, spacing: 3) {
                 HStack(spacing: 6) {
@@ -624,34 +681,29 @@ struct CmsAgGridBlockView: View {
                     // row identity — then the group-by value.
                     if let pinned = pinnedSummary(rows: rows, columns: columns) {
                         Text(pinned)
-                            .font(.subheadline.weight(.semibold))
+                            .font(runtime.theme.font(.subheadline, weight: .semibold))
                             .foregroundColor(runtime.theme.textPrimary)
                             .lineLimit(1)
                         Text(value.isEmpty ? "—" : value)
-                            .font(.subheadline)
+                            .font(runtime.theme.font(.subheadline))
                             .foregroundColor(runtime.theme.textSecondary)
                             .lineLimit(1)
                     } else {
                         Text(value.isEmpty ? "—" : value)
-                            .font(.subheadline.weight(.semibold))
+                            .font(runtime.theme.font(.subheadline, weight: .semibold))
                             .foregroundColor(runtime.theme.textPrimary)
                     }
                     Spacer(minLength: 8)
                     Text("\(rows.count)")
-                        .font(.caption2.weight(.medium))
+                        .font(runtime.theme.font(.caption2, weight: .medium))
                         .foregroundColor(runtime.theme.textSecondary)
                         .padding(.horizontal, 7)
                         .padding(.vertical, 2)
                         .background(Capsule().fill(runtime.theme.divider.opacity(0.5)))
                 }
-                if !aggCols.isEmpty {
-                    Text(aggCols.map { col -> String in
-                        let raw = totals["\(col.key)_\(col.aggFunc ?? "")"]?.displayString ?? ""
-                        let preFormatted = col.transform.map { CmsFormatValue.applyTransform(raw, transform: $0) } ?? raw
-                    let shown = col.format.map { CmsFormatValue.apply(preFormatted, pattern: $0) } ?? preFormatted
-                        return "\(col.label) \(shown)"
-                    }.joined(separator: "  ·  "))
-                        .font(.caption)
+                if !summary.isEmpty {
+                    Text(summary.joined(separator: "  ·  "))
+                        .font(runtime.theme.font(.caption))
                         .foregroundColor(runtime.theme.textSecondary)
                         .lineLimit(2)
                 }
@@ -714,12 +766,12 @@ struct CmsAgGridBlockView: View {
                 VStack(alignment: .leading, spacing: 2) {
                     if let title {
                         Text(cellText(row, title))
-                            .font(.subheadline.weight(.medium))
+                            .font(runtime.theme.font(.subheadline, weight: .medium))
                             .foregroundColor(hasDrillLink ? drillLinkColor : runtime.theme.textPrimary)
                     }
                     if !subtitle.isEmpty {
                         Text(subtitle.map { "\($0.label): \(cellText(row, $0))" }.joined(separator: " · "))
-                            .font(.caption)
+                            .font(runtime.theme.font(.caption))
                             .foregroundColor(runtime.theme.textSecondary)
                             .lineLimit(1)
                     }
@@ -727,7 +779,7 @@ struct CmsAgGridBlockView: View {
                 Spacer(minLength: 8)
                 if let trailing {
                     Text(cellText(row, trailing))
-                        .font(.subheadline.weight(.semibold))
+                        .font(runtime.theme.font(.subheadline, weight: .semibold))
                         .foregroundColor(runtime.theme.textPrimary)
                 }
                 // Drill takes the row's tap target — show a disclosure chevron.
@@ -1086,7 +1138,7 @@ struct CmsAgGridBlockView: View {
                         .foregroundColor(groupRowTextColor)
                         .lineLimit(1)
                     Text("\(rows.count)")
-                        .font(.caption2.weight(.medium))
+                        .font(runtime.theme.font(.caption2, weight: .medium))
                         .foregroundColor(runtime.theme.textSecondary)
                         .padding(.horizontal, 6)
                         .padding(.vertical, 1)
@@ -1187,12 +1239,12 @@ struct CmsAgGridBlockView: View {
         let value = totals["\(column.key)_\(column.aggFunc ?? "")"]?.displayString ?? ""
         return VStack(alignment: .leading, spacing: 1) {
             Text(column.label)
-                .font(.caption2)
+                .font(runtime.theme.font(.caption2))
                 .foregroundColor(runtime.theme.textSecondary)
                 .lineLimit(1)
             let preFormatted = column.transform.map { CmsFormatValue.applyTransform(value, transform: $0) } ?? value
             Text(column.format.map { CmsFormatValue.apply(preFormatted, pattern: $0) } ?? preFormatted)
-                .font(.subheadline.weight(.semibold))
+                .font(runtime.theme.font(.subheadline, weight: .semibold))
         }
     }
 
@@ -1226,9 +1278,14 @@ struct CmsAgGridBlockView: View {
         }
     }
 
-    /// Does any visible column drive a drill? Then a row/cell tap opens the
-    /// detail (a modal/drawer watching this query), not multi-select.
-    private var hasDrillLink: Bool { configuredColumns.contains { $0.drillLink } }
+    /// Optional target page to push/navigate to when a row is tapped.
+    private var drillPageSlug: String? {
+        props.string("drillPageSlug").flatMap { $0.isEmpty ? nil : $0 }
+    }
+
+    /// Does any visible column drive a drill, or does the grid navigate to a detail page?
+    /// Then a row/cell tap opens the detail, not multi-select.
+    private var hasDrillLink: Bool { configuredColumns.contains { $0.drillLink } || drillPageSlug != nil }
 
     /// Authored link tint (the web `accentColor` fed to DrillLinkCellRenderer),
     /// falling back to the native accent.
@@ -1242,12 +1299,23 @@ struct CmsAgGridBlockView: View {
     /// A row's tap: its record form (`openRowForm`), else a drill, else selection.
     private func rowTapped(_ row: [String: CmsJSON]) {
         if let spec = CmsRowFormSpec(block.props["openRowForm"]) {
+            if let offline = CmsRecordFormRequest.offlineQueuedItem(from: row, runtime: runtime) {
+                rowForm = offline
+                return
+            }
+            guard spec.applies(to: row) else {
+                if let message = spec.unavailableMessage(for: row) { runtime.showNotice(message) }
+                return
+            }
             rowForm = CmsRecordFormRequest(spec: spec, row: row)
         } else if hasDrillLink { drill(row) } else { toggle(row) }
     }
 
     private func drill(_ row: [String: CmsJSON]) {
         runtime.setSelectedRows(querySlug, rows: [row])
+        if let slug = drillPageSlug {
+            runtime.navigate(toPage: slug)
+        }
     }
 
     // MARK: - Aggregation output (unchanged data role)

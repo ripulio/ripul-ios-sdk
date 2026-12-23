@@ -45,6 +45,217 @@ enum NativeChatSessionListResolver {
         return result
     }
 
+    /// Returns true when `name` is empty or an unresolved fallback such as `"agent bc4a236a"` or `"an agent"`.
+    static func isFallbackAgentName(_ name: String, agentId: String? = nil) -> Bool {
+        let trimmed = name.trimmingCharacters(in: .whitespacesAndNewlines)
+        if trimmed.isEmpty || trimmed == "an agent" { return true }
+        let lower = trimmed.lowercased()
+        if let agentId {
+            let raw = agentId.trimmingCharacters(in: .whitespacesAndNewlines)
+            if trimmed == raw { return true }
+            let bare = bareSessionId(raw)
+            let short = String(bare.prefix(8)).lowercased()
+            if !short.isEmpty && (lower == "agent \(short)" || lower == "chat \(short)" || lower == bare.lowercased() || lower == "cli_\(bare.lowercased())") {
+                return true
+            }
+        }
+        return lower.range(of: #"^agent [0-9a-f]{6,8}$"#, options: .regularExpression) != nil
+    }
+
+    /// Returns a human display title from a session or tab, ignoring raw-id / placeholder names.
+    static func humanTitle(_ raw: String?, bareId: String, sessionId: String? = nil) -> String? {
+        guard let raw else { return nil }
+        let cleaned = raw
+            .replacingOccurrences(of: "<voice>", with: "")
+            .replacingOccurrences(of: "</voice>", with: "")
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !cleaned.isEmpty else { return nil }
+        let lower = cleaned.lowercased()
+        let bareLower = bareId.lowercased()
+        let short = String(bareLower.prefix(8))
+        if lower == "new chat"
+            || lower == bareLower
+            || lower == "cli_\(bareLower)"
+            || (!short.isEmpty && (lower == short || lower == "agent \(short)" || lower == "chat \(short)"))
+            || (sessionId != nil && lower == sessionId!.lowercased()) {
+            return nil
+        }
+        return cleaned
+    }
+
+    static func splitQualifiedAgentId(_ raw: String) -> (machineId: String?, localId: String) {
+        let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+        if trimmed.hasPrefix("machine-"), let slash = trimmed.firstIndex(of: "/") {
+            let machine = String(trimmed[..<slash])
+            let local = String(trimmed[trimmed.index(after: slash)...])
+            if machine.count > "machine-".count, !local.isEmpty {
+                return (machine, local)
+            }
+        }
+        return (nil, trimmed)
+    }
+
+    static func candidateKeys(forAgentId rawId: String) -> Set<String> {
+        let trimmed = rawId.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { return [] }
+        let (_, local) = splitQualifiedAgentId(trimmed)
+        let bare = bareSessionId(trimmed)
+        var keys: Set<String> = [trimmed, local]
+        if !bare.isEmpty {
+            keys.insert(bare)
+            keys.insert("cli_\(bare)")
+            keys.insert(UnifiedSession.cliUuid(for: bare))
+        }
+        return keys
+    }
+
+    struct ResolvedAgentIdentity: Equatable {
+        let title: String?
+        let model: String?
+        let machine: String?
+    }
+
+    @MainActor
+    static func resolveAgentIdentity(
+        agentId rawId: String,
+        preferredMachine: String? = nil,
+        sessions: [UnifiedSession],
+        tabs: [ChatSession]
+    ) -> ResolvedAgentIdentity? {
+        let trimmed = rawId.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { return nil }
+        let (wantedMachineId, _) = splitQualifiedAgentId(trimmed)
+        let bare = bareSessionId(trimmed)
+        let keys = candidateKeys(forAgentId: trimmed)
+
+        if !sessions.isEmpty {
+            let matching = sessions.filter { !keys.isDisjoint(with: $0.mergeKeys) }
+            let best = matching.first(where: { session in
+                if let wantedMachineId, !wantedMachineId.isEmpty, session.machineId == wantedMachineId { return true }
+                if let preferredMachine, !preferredMachine.isEmpty,
+                   session.machineName?.caseInsensitiveCompare(preferredMachine) == .orderedSame { return true }
+                return false
+            }) ?? matching.first
+
+            if let best {
+                let title = humanTitle(best.title, bareId: bare, sessionId: best.id)
+                let model = best.model
+                let machine = best.machineName
+                if title != nil || model != nil || machine != nil {
+                    return ResolvedAgentIdentity(title: title, model: model, machine: machine)
+                }
+            }
+        }
+
+        let matchingTabs = tabs.filter { tab in
+            keys.contains(tab.id)
+                || keys.contains(tab.sourceChatId)
+                || keys.contains(bareSessionId(tab.sourceChatId))
+                || (tab.hostChatId.map { keys.contains($0) || keys.contains(bareSessionId($0)) } ?? false)
+        }
+        let matchedTab = matchingTabs.first(where: { tab in
+            if let wantedMachineId, !wantedMachineId.isEmpty, tab.remoteMachineId == wantedMachineId { return true }
+            if let preferredMachine, !preferredMachine.isEmpty,
+               tab.remoteMachineName?.caseInsensitiveCompare(preferredMachine) == .orderedSame { return true }
+            return false
+        }) ?? matchingTabs.first
+        if let tab = matchedTab {
+            let title = humanTitle(tab.displayName, bareId: bare, sessionId: tab.id)
+            if title != nil || tab.model != nil || tab.remoteMachineName != nil {
+                return ResolvedAgentIdentity(title: title, model: tab.model, machine: tab.remoteMachineName)
+            }
+        }
+
+        return nil
+    }
+
+    @MainActor
+    static func resolvedPresentation(
+        for comms: AgentCommsPresentation,
+        fallbackAgentId: String? = nil,
+        listModel: RipulSessionListModel?,
+        bridge: AgentBridge?
+    ) -> AgentCommsPresentation {
+        // Subscribe only to coarse identity/title revisions (never high-frequency activity ticks).
+        _ = listModel?.sessionTitlesRevision
+        _ = bridge?.tabIdentityRevision
+        return resolvedPresentation(
+            for: comms,
+            fallbackAgentId: fallbackAgentId,
+            sessions: listModel?.unifiedSessionsUnobserved ?? [],
+            tabs: bridge?.tabsUnobserved ?? []
+        )
+    }
+
+    @MainActor
+    static func resolvedPresentation(
+        for comms: AgentCommsPresentation,
+        fallbackAgentId: String? = nil,
+        sessions: [UnifiedSession],
+        tabs: [ChatSession]
+    ) -> AgentCommsPresentation {
+        let agentId = comms.targetAgentId ?? fallbackAgentId
+        guard let agentId, !agentId.isEmpty else { return comms }
+        guard let resolved = resolveAgentIdentity(
+            agentId: agentId,
+            preferredMachine: comms.target.machine,
+            sessions: sessions,
+            tabs: tabs
+        ) else {
+            return comms
+        }
+        let currentIsFallback = isFallbackAgentName(comms.target.name, agentId: agentId)
+        let nextName: String
+        if let liveTitle = resolved.title, currentIsFallback || comms.verb != "Started" {
+            nextName = liveTitle
+        } else {
+            nextName = comms.target.name
+        }
+        let nextModel = comms.target.model ?? resolved.model
+        let nextMachine = comms.target.machine ?? resolved.machine
+        guard nextName != comms.target.name || nextModel != comms.target.model || nextMachine != comms.target.machine else {
+            return comms
+        }
+        var updated = comms
+        updated.target = AgentCommsPresentation.Target(
+            name: nextName,
+            model: nextModel,
+            harness: comms.target.harness,
+            machine: nextMachine
+        )
+        return updated
+    }
+
+    @MainActor
+    static func resolvedSenderLabel(
+        _ senderLabel: String,
+        sender: NativeChatAgentSender?,
+        listModel: RipulSessionListModel?,
+        bridge: AgentBridge?
+    ) -> String {
+        guard let sender else { return senderLabel }
+        let suffix: String
+        let base: String
+        if let paren = senderLabel.range(of: " (", options: .backwards), senderLabel.hasSuffix(")") {
+            base = String(senderLabel[..<paren.lowerBound])
+            suffix = String(senderLabel[paren.lowerBound...])
+        } else {
+            base = senderLabel
+            suffix = ""
+        }
+        guard isFallbackAgentName(base, agentId: sender.agentId) else { return senderLabel }
+        _ = listModel?.sessionTitlesRevision
+        _ = bridge?.tabIdentityRevision
+        guard let title = resolveAgentIdentity(
+            agentId: sender.agentId,
+            sessions: listModel?.unifiedSessionsUnobserved ?? [],
+            tabs: bridge?.tabsUnobserved ?? []
+        )?.title else {
+            return senderLabel
+        }
+        return title + suffix
+    }
+
     static func candidateKeys(for item: AgentCommsPresentation.SessionItem, ref: [String: String]? = nil) -> Set<String> {
         let resolvedRef = ref ?? decodeReference(item.reference)
         var keys: Set<String> = []

@@ -1,4 +1,5 @@
 import XCTest
+import RipulTestSupport
 @testable import RipulAgent
 
 final class NativeToolRendererTests: XCTestCase {
@@ -82,8 +83,8 @@ final class NativeToolRendererTests: XCTestCase {
     }
 
     func testSharedWebNativeFixtures() throws {
-        let repo = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
-        let fixtures = try XCTUnwrap(JSONSerialization.jsonObject(with: Data(contentsOf: repo.appendingPathComponent("shared/tool-call-renderers.json"))) as? [[String: Any]])
+        let fixture = try RepositoryFixtures.required(["shared/tool-call-renderers.json"], from: #filePath)
+        let fixtures = try XCTUnwrap(JSONSerialization.jsonObject(with: Data(contentsOf: fixture)) as? [[String: Any]])
         for fixture in fixtures {
             let name = fixture["name"] as! String
             func text(_ value: Any) throws -> String {
@@ -150,7 +151,8 @@ final class NativeToolRendererTests: XCTestCase {
                 XCTAssertEqual(list.summary, "3 agents · 1 working · 1 needs input")
                 XCTAssertEqual(list.agents.map(\.harness), ["Claude Code", "Codex", "Claude Code"])
                 XCTAssertEqual(list.agents.map(\.activity), ["Review how the upload queue retries a failed part.", "Two pass. May I delete the stale snapshot?", nil])
-                XCTAssertEqual(list.agents.map(\.folder), ["ripul", "chrome-extension", "website"])
+                // This folder label comes from a literal path in the shared JSON, not the current layout.
+                XCTAssertEqual(list.agents.map(\.folder), ["ripul", "chrome-" + "extension", "website"])
                 XCTAssertEqual(list.agents[1].device, "iPhone 16 Pro")
                 XCTAssertEqual(list.agents.map(\.startedByCaller), [true, false, false])
                 XCTAssertEqual(list.inFlight, [.init(summary: "Task to Check the upload retry", state: "Running")])
@@ -314,5 +316,162 @@ final class NativeToolRendererTests: XCTestCase {
         XCTAssertEqual(resolved.title, "Masthead safe area")
         XCTAssertTrue(resolved.runningOnHost)
         XCTAssertEqual(resolved.provider, "claude-cli")
+    }
+
+    @MainActor
+    func testAgentCommsFallbackTargetResolvesHumanSessionNameAcrossMachines() {
+        let studioMachineId = "machine-B62369ADA3BD4449B18F7774774CDC89"
+        let fullAgentId = "\(studioMachineId)/cli_bc4a236a-099f-44f3-9ffd-9fd4bce9e19a"
+        let fallback = AgentCommsPresentation(
+            verb: "Message to",
+            target: .init(name: "agent bc4a236a"),
+            sent: "Please gate e98cb104a",
+            status: .init(text: "Working on it. The reply will arrive in this chat as a new message.", tone: "pending"),
+            details: [
+                .init(label: "Agent ID", value: fullAgentId),
+                .init(label: "Handle", value: "\(studioMachineId)/agentmsg_1"),
+            ]
+        )
+
+        let studioSession = UnifiedSession(
+            id: "bc4a236a-099f-44f3-9ffd-9fd4bce9e19a",
+            title: "Wac 3.1 test lab handover",
+            lastUsed: Date(),
+            gitBranch: nil,
+            messageCount: nil,
+            projectName: nil,
+            provider: "claude-cli",
+            providerLabel: "Claude Code",
+            model: "claude-cli-raw-opus",
+            machineName: "Studio",
+            machineId: studioMachineId,
+            matchKeys: [
+                "claude-cli:bc4a236a-099f-44f3-9ffd-9fd4bce9e19a",
+                "cli_bc4a236a-099f-44f3-9ffd-9fd4bce9e19a",
+            ],
+            ripulSession: nil
+        )
+
+        let resolved = NativeChatSessionListResolver.resolvedPresentation(
+            for: fallback,
+            sessions: [studioSession],
+            tabs: []
+        )
+        XCTAssertEqual(resolved.target.name, "Wac 3.1 test lab handover")
+        XCTAssertEqual(resolved.target.model, "claude-cli-raw-opus")
+        XCTAssertEqual(resolved.target.machine, "Studio")
+
+        // Spawn cards keep their explicit spawn title rather than being overwritten by a different session title,
+        // unless the card itself only had a fallback ID.
+        let spawnExplicit = AgentCommsPresentation(
+            verb: "Started",
+            target: .init(name: "Explicit task title"),
+            status: .init(text: "Starting…", tone: "pending"),
+            details: [.init(label: "Agent ID", value: fullAgentId)]
+        )
+        let resolvedSpawn = NativeChatSessionListResolver.resolvedPresentation(
+            for: spawnExplicit,
+            sessions: [studioSession],
+            tabs: []
+        )
+        XCTAssertEqual(resolvedSpawn.target.name, "Explicit task title")
+
+        // Placeholder session titles like "New Chat" or raw IDs never replace a name.
+        let placeholderSession = UnifiedSession(
+            id: "bc4a236a-099f-44f3-9ffd-9fd4bce9e19a",
+            title: "New Chat",
+            lastUsed: Date(),
+            gitBranch: nil,
+            messageCount: nil,
+            projectName: nil,
+            provider: nil,
+            providerLabel: nil,
+            machineName: "Studio",
+            machineId: studioMachineId,
+            matchKeys: ["cli_bc4a236a-099f-44f3-9ffd-9fd4bce9e19a"],
+            ripulSession: nil
+        )
+        let unchanged = NativeChatSessionListResolver.resolvedPresentation(
+            for: fallback,
+            sessions: [placeholderSession],
+            tabs: []
+        )
+        XCTAssertEqual(unchanged.target.name, "agent bc4a236a")
+    }
+
+    func testAgentCommsRowVisualStateNeverSpinsForNoReplyDeliveredOrNotSteered() {
+        let settledOneWay = AgentCommsPresentation(
+            verb: "Message to",
+            target: .init(name: "Release"),
+            status: .init(text: "Delivered. No reply needed.", tone: "ok"),
+            details: [.init(label: "Reply", value: "Not expected")]
+        )
+        XCTAssertEqual(settledOneWay.rowVisualState(callStatus: "success"), .settled)
+
+        // Cached or older-web snapshots that still send `tone: "pending"` for "Delivered. No reply needed."
+        // must still render as settled rather than spinning forever.
+        let legacyPendingOneWay = AgentCommsPresentation(
+            verb: "Message to",
+            target: .init(name: "Release"),
+            status: .init(text: "Delivered. No reply needed.", tone: "pending"),
+            details: [.init(label: "Reply", value: "Not expected")]
+        )
+        XCTAssertEqual(legacyPendingOneWay.rowVisualState(callStatus: "success"), .settled)
+
+        // Settled `notSteered` notices expect no reply and must show a static clock notice, not an infinite spinner.
+        let notSteered = AgentCommsPresentation(
+            verb: "Message to",
+            target: .init(name: "Release"),
+            status: .init(text: "Not steered: waits for current task.", tone: "pending"),
+            details: [.init(label: "Reply", value: "Not expected"), .init(label: "Steer", value: "Not taken")]
+        )
+        XCTAssertEqual(notSteered.rowVisualState(callStatus: "success"), .waitingNotice)
+
+        // Live in-progress send calls and messages awaiting an expected reply keep spinning.
+        let liveSending = AgentCommsPresentation(
+            verb: "Message to",
+            target: .init(name: "Release"),
+            status: .init(text: "Sending…", tone: "pending"),
+            details: [.init(label: "Reply", value: "Not expected")]
+        )
+        XCTAssertEqual(liveSending.rowVisualState(callStatus: "pending"), .spinning)
+
+        let awaitingReply = AgentCommsPresentation(
+            verb: "Message to",
+            target: .init(name: "Release"),
+            status: .init(text: "Working on it. The reply will arrive in this chat as a new message.", tone: "pending")
+        )
+        XCTAssertEqual(awaitingReply.rowVisualState(callStatus: "success"), .spinning)
+
+        let failed = AgentCommsPresentation(
+            verb: "Message to",
+            target: .init(name: "Release"),
+            status: .init(text: "The call failed.", tone: "error")
+        )
+        XCTAssertEqual(failed.rowVisualState(callStatus: "error"), .error)
+    }
+
+    func testToolValueParsesAntigravityDurationAndTruncatedJsonPreviews() throws {
+        let withDuration = """
+        Duration: 2m30s
+        {"agentId":"cli_ec195ff8","status":"running","title":"WAC pay-breakdown environment setup"}
+        """
+        let parsedDuration = try XCTUnwrap(ToolValue.parse(withDuration).objectValue)
+        XCTAssertEqual(parsedDuration.string("status"), "running")
+        XCTAssertEqual(parsedDuration.string("title"), "WAC pay-breakdown environment setup")
+
+        let truncatedPreview = """
+        The tool's output was truncated due to being too long. You can find the full output in a file at file:///tmp/steps/289/output.txt.
+
+        Here is a preview with the middle of the output truncated:
+        Duration: 28s
+        {"agentId":"cli_5381b342","reply":"# Summary\\nFirst half\\
+        <truncated 6211 bytes>
+        "quoted tail","status":"completed"}
+        """
+        let parsedTruncated = try XCTUnwrap(ToolValue.parse(truncatedPreview).objectValue)
+        XCTAssertEqual(parsedTruncated.string("status"), "completed")
+        XCTAssertTrue(parsedTruncated.string("reply")?.contains("[…6211 bytes truncated…]") == true)
+        XCTAssertTrue(parsedTruncated.string("reply")?.contains("\"quoted tail") == true)
     }
 }

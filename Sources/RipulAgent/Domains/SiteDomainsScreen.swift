@@ -1,10 +1,15 @@
 import SwiftUI
 
 /// Site addresses and Cloudflare domain onboarding, shared by iPhone and Mac Catalyst.
+/// Powered by the `ripul-app` CMS `domains` page (`SiteDomainsCmsHostDataBuilder`),
+/// keeping the native `SiteAddressEditor` sheet and `DomainZonesView` push cleanly
+/// in the thin host adapter.
 public struct SiteDomainsScreen: View {
     @StateObject private var model: SiteDomainsModel
     @State private var editing: AddressEditorChoice?
     @State private var removing: SiteDomainAddress?
+    @State private var showingZones = false
+    @ObservedObject private var cmsConfig = RipulFirstPartyCms.shared
     @Environment(\.openURL) private var openURL
     private let cmsId: String?
 
@@ -17,31 +22,35 @@ public struct SiteDomainsScreen: View {
         var id: String { address?.hostname ?? "new" }
     }
     public var body: some View {
-        List {
-            if let error = model.error { Section { Text(error).foregroundStyle(.ripul(.danger)) } }
-            if let data = model.overview {
-                if !data.configured || data.connectionError != nil { connectionSection(data) }
-                Section {
-                    Button { editing = AddressEditorChoice(address: nil) } label: {
-                        Label("Connect address", systemImage: "plus")
-                    }
-                    .disabled(!data.configured || data.connectionError != nil)
-                    .accessibilityIdentifier("Domains.connectAddress")
-                    ForEach(data.addresses.filter { cmsId == nil || $0.cmsId == cmsId }) { address in
-                        addressRow(address, data: data)
-                    }
-                } header: { Text("Site addresses") }
-                Section {
-                    NavigationLink {
-                        DomainZonesView(model: model)
-                    } label: { Label("Manage domains", systemImage: "globe") }
-                    .disabled(!data.configured)
-                } footer: { Text("Connect addresses on ripul.io or add another domain you own.") }
-            } else if model.error == nil { ProgressView("Loading domains…") }
-        }
+        let hostData = SiteDomainsCmsHostDataBuilder.build(
+            overview: model.overview,
+            cmsId: cmsId,
+            error: model.error,
+            busy: model.busy
+        )
+        CmsPageView(
+            cmsId: RipulFirstPartyCms.ripulAppCmsId,
+            pageSlug: "domains",
+            clientConfig: cmsConfig.clientConfig(),
+            visitorSiteKey: cmsConfig.siteKey,
+            edgeSwipeEnabled: false,
+            themeSource: .host,
+            authReady: true,
+            hostData: hostData,
+            hostActionHandler: handleAction,
+            onHostRefresh: { await model.act { try await model.refresh() } },
+            scrollPerfPath: "domains",
+            managesNavigationTitle: false,
+            hidesTopEdgeEffect: true,
+            bundledSnapshot: cmsConfig.bundledSnapshotData,
+            enableOfflineSnapshotCache: true
+        )
+        .background(Color.ripul(.surfaceSunken))
         .navigationTitle("Domains")
+        .navigationDestination(isPresented: $showingZones) {
+            DomainZonesView(model: model)
+        }
         .disabled(model.busy)
-        .refreshable { await model.act { try await model.refresh() } }
         .toolbar { ToolbarItem(placement: .primaryAction) {
             Button { Task { await model.act { try await model.refresh() } } } label: { Image(systemName: "arrow.clockwise") }
                 .accessibilityLabel("Refresh domains")
@@ -65,43 +74,41 @@ public struct SiteDomainsScreen: View {
             }
         } message: { Text("This removes its site connection and Cloudflare hosting address. The site's other addresses remain available.") }
     }
-    private func connectionSection(_ data: SiteDomainsOverview) -> some View {
-        Section {
-            if let error = data.connectionError { Text(error).foregroundStyle(.ripul(.danger)) }
-            Text("Create a Cloudflare API token for the Ripul account with Zone Edit, DNS Edit and Cloudflare Pages Edit permissions. Include all zones to add new domains.")
-                .font(.ripul(.footnote))
-            Link("Create API token", destination: URL(string: "https://dash.cloudflare.com/profile/api-tokens")!)
-            Button("Enter token privately") {
-                Task { await model.act {
-                    struct Capture: Decodable { let captureUrl: URL }
-                    let result: Capture = try await model.client.request("/credential", method: "POST", body: [:])
-                    if !RipulSecureConnection.open(result.captureUrl) { openURL(result.captureUrl) }
-                } }
+
+    private func handleAction(_ name: String, _ params: [String: CmsJSON]) {
+        switch name {
+        case "domains.enterToken":
+            Task { await model.act {
+                struct Capture: Decodable { let captureUrl: URL }
+                let result: Capture = try await model.client.request("/credential", method: "POST", body: [:])
+                if !RipulSecureConnection.open(result.captureUrl) { openURL(result.captureUrl) }
+            } }
+
+        case "domains.rowAction":
+            switch params["action"]?.displayString ?? "" {
+            case "connectAddress":
+                editing = AddressEditorChoice(address: nil)
+            case "manageDomains":
+                showingZones = true
+            default:
+                break
             }
-        } header: { Text("Connect Cloudflare") } footer: { Text("The token is saved through Ripul's private entry form. It is never sent to the chat.") }
-    }
-    private func addressRow(_ address: SiteDomainAddress, data: SiteDomainsOverview) -> some View {
-        VStack(alignment: .leading, spacing: 6) {
-            HStack {
-                Text(address.hostname).font(.ripul(.headline)).textSelection(.enabled)
-                Spacer()
-                Text(!data.configured && address.status == "pending" ? "Not checked" : address.statusTitle).font(.ripul(.caption)).foregroundStyle(address.status == "live" ? Color.ripul(.success) : Color.ripul(.textSecondary))
+
+        case "domains.editAddress":
+            let hostname = params["hostname"]?.displayString ?? ""
+            if let addr = model.overview?.addresses.first(where: { $0.hostname == hostname }) {
+                editing = AddressEditorChoice(address: addr)
             }
-            Text(data.sites.first(where: { $0.id == address.cmsId })?.name ?? (address.protected ? "Ripul platform" : "No site connected"))
-                .font(.ripul(.subheadline)).foregroundStyle(.ripul(.textSecondary))
-            if let message = address.message { Text(message).font(.ripul(.footnote)).foregroundStyle(.ripul(.textSecondary)) }
-            HStack {
-                if address.status == "live", let url = URL(string: "https://\(address.hostname)") { Link("Open site", destination: url) }
-                if !address.protected {
-                    Button(address.status == "live" ? "Change site" : "Connect / retry") { editing = AddressEditorChoice(address: address) }
-                        .disabled(!data.configured || data.connectionError != nil)
-                    Spacer()
-                    if (address.siteKeyId != nil || address.managed) && address.status != "disconnected" {
-                        Button("Disconnect", role: .destructive) { removing = address }.disabled(!data.configured)
-                    }
-                }
-            }.font(.ripul(.subheadline)).buttonStyle(.borderless)
-        }.padding(.vertical, 4)
+
+        case "domains.disconnectAddress":
+            let hostname = params["hostname"]?.displayString ?? ""
+            if let addr = model.overview?.addresses.first(where: { $0.hostname == hostname }) {
+                removing = addr
+            }
+
+        default:
+            break
+        }
     }
 }
 

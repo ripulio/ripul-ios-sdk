@@ -144,6 +144,7 @@ public struct SessionTagsEditor: View {
                 }
             }.ripulThemedList()
             .navigationTitle("Tags")
+            .toolbar { ScreenHelpToolbar(key: "agent") }
             #if os(iOS)
             .navigationBarTitleDisplayMode(.inline)
             #endif
@@ -348,6 +349,7 @@ struct BatchSessionTagsEditor: View {
                 }
             }.ripulThemedList()
             .navigationTitle("Tags")
+            .toolbar { ScreenHelpToolbar(key: "agent") }
             #if os(iOS)
             .navigationBarTitleDisplayMode(.inline)
             #endif

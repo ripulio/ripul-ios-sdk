@@ -7,7 +7,7 @@ import AppKit
 #endif
 
 /// A single session invite from another user.
-public struct RipulShareInvite: Identifiable, Codable, Equatable {
+public struct RipulShareInvite: Identifiable, Codable, Equatable, Sendable {
     public let token: String
     public let roomId: String
     public let chatId: String?
@@ -187,7 +187,8 @@ public final class RipulInviteManager: ObservableObject {
         let interval = refreshInterval
         refreshTask = Task { [weak self] in
             while !Task.isCancelled {
-                guard let self else { return }
+                await ChatSlideProbe.waitForScrollRest()
+                guard !Task.isCancelled, let self else { return }
                 await self.fetchInvites()
                 do { try await Task.sleep(for: interval) } catch { break }
             }
@@ -269,7 +270,7 @@ public final class RipulInviteManager: ObservableObject {
         if invites != next { invites = next }
     }
 
-    private enum ReadOutcome { case listed, failed, abandoned }
+    private enum ReadOutcome { case listed(token: String), failed, abandoned }
 
     /// Fetch the user's invites from the server.
     public func fetchInvites() async {
@@ -284,7 +285,9 @@ public final class RipulInviteManager: ObservableObject {
         guard !isLoading else { refreshQueued = true; return }
         isLoading = true
         let outcome = await readInbox(for: currentAccount)
-        if outcome == .listed { await readTeamInvites(for: currentAccount) }
+        if case .listed(let authToken) = outcome {
+            await readTeamInvites(for: currentAccount, authToken: authToken)
+        }
         isLoading = false
         switch outcome {
         case .listed:
@@ -304,7 +307,7 @@ public final class RipulInviteManager: ObservableObject {
     }
 
     private func readInbox(for currentAccount: String?) async -> ReadOutcome {
-        guard let authToken = await requestToken() else {
+        guard var authToken = await requestToken() else {
             lastFetchStatus = "Waiting for sign-in"
             // Signed in but no token means the token source is not ready yet,
             // which passes in seconds. Signed out, the host's own sign-in
@@ -322,6 +325,7 @@ public final class RipulInviteManager: ObservableObject {
                let fresh = await requestToken(forceRefresh: true),
                fresh != authToken,
                accountProvider?() == currentAccount {
+                authToken = fresh
                 request.setValue("Bearer \(fresh)", forHTTPHeaderField: "Authorization")
                 (data, response) = try await session.data(for: request)
             }
@@ -337,38 +341,66 @@ public final class RipulInviteManager: ObservableObject {
                 return .failed
             }
 
-            struct InvitesResponse: Codable {
+            struct InvitesResponse: Codable, Sendable {
                 let invites: [RipulShareInvite]
             }
-            let decoded = try JSONDecoder().decode(InvitesResponse.self, from: data)
-            listed = decoded.invites
-            // The inbox now speaks for every pushed invitation it lists; one
-            // it still has not listed is kept only for `pushedGrace`.
-            let now = ContinuousClock.now
-            pushed = pushed.filter { token, entry in
-                !listed.contains { $0.token == token } && now - entry.at < pushedGrace
+            let rawData = data
+            let decoded = try await Task.detached(priority: .utility) {
+                try JSONDecoder().decode(InvitesResponse.self, from: rawData)
+            }.value
+            guard accountProvider?() == currentAccount, !Task.isCancelled else { return .abandoned }
+            let apply: @MainActor () -> Void = { [weak self] in
+                guard let self, self.accountProvider?() == currentAccount else { return }
+                self.listed = decoded.invites
+                // The inbox now speaks for every pushed invitation it lists; one
+                // it still has not listed is kept only for `pushedGrace`.
+                let now = ContinuousClock.now
+                self.pushed = self.pushed.filter { token, entry in
+                    !self.listed.contains { $0.token == token } && now - entry.at < self.pushedGrace
+                }
+                self.publish()
+                self.lastFetchStatus = "OK: \(decoded.invites.count) invite(s)"
             }
-            publish()
-            lastFetchStatus = "OK: \(decoded.invites.count) invite(s)"
-            return .listed
+            if ChatSlideProbe.isHolding {
+                ChatSlideProbe.afterSlide("invites.inbox", apply)
+            } else {
+                apply()
+            }
+            return .listed(token: authToken)
         } catch {
             lastFetchStatus = "Error: \(error.localizedDescription)"
             return Task.isCancelled ? .abandoned : .failed
         }
     }
 
-    private func teamsClient() async -> RipulTeamsClient? {
-        guard let token = await requestToken() else { return nil }
+    private func teamsClient(authToken: String? = nil) async -> RipulTeamsClient? {
+        let token: String?
+        if let authToken {
+            token = authToken
+        } else {
+            token = await requestToken()
+        }
+        guard let token else { return nil }
         return RipulTeamsClient(baseURL: baseURL, tokenProvider: { token })
     }
 
     /// A failed read keeps what was shown: an invitation does not vanish
     /// because one read did not answer.
-    private func readTeamInvites(for currentAccount: String?) async {
-        guard let client = await teamsClient(),
+    private func readTeamInvites(for currentAccount: String?, authToken: String? = nil) async {
+        guard let client = await teamsClient(authToken: authToken),
               let fetched = try? await client.myInvites(),
               accountProvider?() == currentAccount, !Task.isCancelled else { return }
-        if teamInvites != fetched { teamInvites = fetched }
+        if teamInvites != fetched {
+            let apply: @MainActor () -> Void = { [weak self] in
+                guard let self, self.accountProvider?() == currentAccount else { return }
+                if self.teamInvites != fetched { self.teamInvites = fetched }
+            }
+            if ChatSlideProbe.isHolding {
+                ChatSlideProbe.afterSlide("invites.team", apply)
+            } else {
+                apply()
+            }
+        }
     }
 
     /// Join the team. Its shared Macs appear in the machine list on its next read.

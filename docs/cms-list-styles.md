@@ -82,6 +82,8 @@ The padding and minimum height come from `row`.
 
 ## Richer rows: a grid's `listRow`
 
+On iOS a page's floating `actionButton` can set `avoidListRows: true`. When it overlaps a grid's `listRow` or its custom group heading, the content leaves space on the trailing side for the button. The card and its tap target stay full width. Other rows keep their normal layout. This is off by default.
+
 Plan: `docs/plans/cms-list-rows.md` (Peter, "Go", 27 October 2026). A grid says which of its columns go in which part of a list row. Each column draws with its own presentation, and the list style says how each part looks. Nothing in the code knows shifts or WAC. Files: `CmsListRowLayout.swift` (the shape, filling slots, the date), `CmsColumnPresentation.swift` (style rules, chips, pictures), `CmsListRowLayoutViews.swift` (drawing).
 
 ```json
@@ -93,6 +95,17 @@ Plan: `docs/plans/cms-list-rows.md` (Peter, "Go", 27 October 2026). A grid says 
   "chip": "kind"
 }
 ```
+
+The iOS renderer also accepts these optional fields in a staged layout.
+
+| Field | Effect |
+| --- | --- |
+| `groupHeader` | A grouped list fills a required `title` and optional `detail` template from the first row of each group. Supply labels shared by the group. The grouping column still controls expansion. Omit this object for the usual count and aggregate summary. |
+| `lines[].iconColumn` and `lines[].colorColumn` | Show a local icon on a coloured badge before the line when it has no picture candidates. The icon can be a system symbol or a registered badge image. Its size follows `inlineImage.size`. The label supplies its accessible text. |
+| `lines[].caption` | Set to `true` to draw secondary metadata using the style's subtitle typography, scaled as a caption. |
+| `lines[].spanTrailing` | On iOS, set to `true` on the last visible line to use the space below the trailing value and chip. The line starts beside the leading date or image. Accessibility sizes retain the stacked layout. |
+| `trailing.colorColumn` | An object such as `{"text":"{total}","colorColumn":"tint"}` reads the colour from each row, falling back to the trailing style. A text template alone still works. |
+| `accentColumn` | A nonempty colour adds a leading bar and light tint. Use a text label or chip to name the state too. |
 
 **How a row draws** (the grid's native list, whenever `listRow` is set, in any style, the bare `system` included):
 

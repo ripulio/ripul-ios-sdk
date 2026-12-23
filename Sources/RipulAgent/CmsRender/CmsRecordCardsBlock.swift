@@ -215,7 +215,7 @@ struct CmsRecordCardsBlockView: View {
     private func cardBody(row: [String: CmsJSON], fields: [Field]) -> some View {
         VStack(alignment: .leading, spacing: 0) {
             if showImageInCard, isBannerImage, let url = imageURL(row) {
-                AsyncImage(url: url) { phase in
+                CmsRemoteImage(url: url) { phase in
                     if case .success(let image) = phase {
                         image.resizable().aspectRatio(contentMode: .fill)
                     } else {
@@ -250,7 +250,7 @@ struct CmsRecordCardsBlockView: View {
         if title != nil || (showImageInCard && !isBannerImage && imageURL(row) != nil) || checkboxVisible {
             HStack(alignment: .center, spacing: 10) {
                 if showImageInCard, !isBannerImage, let url = imageURL(row) {
-                    AsyncImage(url: url) { phase in
+                    CmsRemoteImage(url: url) { phase in
                         if case .success(let image) = phase {
                             image.resizable().aspectRatio(contentMode: .fill)
                         } else {
@@ -377,7 +377,7 @@ struct CmsRecordCardsBlockView: View {
     @ViewBuilder
     private func imageFieldContent(urlString: String, fit: String) -> some View {
         if let url = URL(string: urlString), !urlString.isEmpty {
-            AsyncImage(url: url) { phase in
+            CmsRemoteImage(url: url) { phase in
                 if let image = phase.image {
                     if fit == "contain" { image.resizable().scaledToFit() }
                     else { image.resizable().scaledToFill() }
@@ -553,7 +553,7 @@ struct CmsRecordCardsBlockView: View {
         ZStack {
             Circle().fill(Color.secondary.opacity(0.25))
             if let url = imageURL(row) {
-                AsyncImage(url: url) { phase in
+                CmsRemoteImage(url: url) { phase in
                     if let image = phase.image {
                         image.resizable().scaledToFill()
                     } else {
@@ -618,7 +618,7 @@ struct CmsRecordCardsBlockView: View {
                     } label: {
                         HStack(spacing: 12) {
                             if let url = imageURL(row) {
-                                AsyncImage(url: url) { phase in
+                                CmsRemoteImage(url: url) { phase in
                                     if case .success(let image) = phase {
                                         image.resizable().aspectRatio(contentMode: .fill)
                                     } else {

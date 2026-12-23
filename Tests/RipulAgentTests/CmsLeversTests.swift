@@ -1,4 +1,5 @@
 import XCTest
+import RipulTestSupport
 import SwiftUI
 @testable import RipulAgent
 
@@ -123,9 +124,11 @@ final class CmsLeversTests: XCTestCase {
             { "id": "cal", "type": "simpleCalendar", "props": {},
               "frame": { "bleed": true, "pin": "behind", "overlap": 48, "pinCover": "sheet", "pinKeep": 42 } },
             { "id": "a", "type": "text", "props": {}, "frame": { "pinCover": "clear", "pinKeep": 0 } },
-            { "id": "b", "type": "text", "props": {}, "frame": { "pinCover": "glass", "pinKeep": "42" } } ] } }
+            { "id": "b", "type": "text", "props": {}, "frame": { "pinCover": "glass", "pinKeep": "42" } },
+            { "id": "c", "type": "text", "props": {}, "frame": { "pinCover": "color.paper" } } ] } }
         """)
         guard case .list(let items, _)? = page.blocks else { return XCTFail("a list") }
+        XCTAssertEqual(items[3].frame?.pinCover, "color.paper", "a ground of the page's own")
         XCTAssertEqual(items[0].frame?.pinCover, "sheet")
         XCTAssertEqual(items[0].frame?.pinKeep, 42)
         XCTAssertNil(items[1].frame?.pinCover, "clear is the default: unset")
@@ -135,6 +138,19 @@ final class CmsLeversTests: XCTestCase {
         XCTAssertNil(items[2].frame?.pinCover, "an unknown cover is unset")
         XCTAssertNil(items[2].frame?.pinKeep, "a wrong type is unset")
         XCTAssertEqual(CmsLevers.pinnedBlock(page.blocks)?.id, "cal")
+    }
+
+    func testAPinnedHeaderOfWordsAndTimersTakesItsHeightAtOnce() {
+        func eases(_ type: String, holding child: String? = nil) -> Bool {
+            let inside = child.map { #","children":{"layout":"list","items":[{"id":"s","type":"section","props":{},"children":{"layout":"list","items":[{"id":"c","type":"\#($0)","props":{}}]}}]}"# } ?? ""
+            let block = json(CmsBlock.self, #"{"id":"b","type":"\#(type)","props":{}\#(inside)}"#)
+            return CmsPinnedResize(block: block).animation(measured: true, live: false) != nil
+        }
+        XCTAssertFalse(eases("cards"))
+        XCTAssertFalse(eases("section"))
+        XCTAssertFalse(eases("section", holding: "elapsedTimer"), "its time came in with its query")
+        XCTAssertTrue(eases("section", holding: "simpleCalendar"), "a calendar folding to one row eases, in a section too")
+        XCTAssertTrue(eases("simpleCalendar"))
     }
 
     func testTheKeptLineCutsTheListAboveIt() {
@@ -226,9 +242,7 @@ final class CmsLeversTests: XCTestCase {
     /// The panel's measures equal the web's one table (`BUTTON_MENU_PANEL`
     /// in the shared types), read from its source.
     func testTheMenuPanelMatchesTheWebsTable() throws {
-        let url = URL(fileURLWithPath: #filePath)
-            .deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
-            .appendingPathComponent("chrome-extension/packages/shared-types/src/cmsLevers.ts")
+        let url = try RepositoryFixtures.sharedTypes("cmsLevers.ts", from: #filePath)
         let source = try String(contentsOf: url, encoding: .utf8)
         let start = try XCTUnwrap(source.range(of: "export const BUTTON_MENU_PANEL = {"))
         let table = String(source[start.upperBound...].prefix { $0 != ";" })

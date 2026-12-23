@@ -43,9 +43,9 @@ public struct NewChatSheet: View {
     /// chosen, so the transport and Mac pickers are hidden, not repeated.
     let lockedMachineID: String?
     let onLaunch: (NewChatLaunch) async throws -> Void
-    /// Starts a room with this name (docs/plans/rooms.md): a chat with no
-    /// model, where people talk and ask agents by name. `nil` offers none.
-    let onStartRoom: ((String) async throws -> Void)?
+    /// Starts a room with this name and optional initial tags (docs/plans/rooms.md):
+    /// a chat with no model, where people talk and ask agents by name. `nil` offers none.
+    let onStartRoom: ((String, [String]) async throws -> Void)?
     let requestedRelayID: String?
     /// The folder the sheet opens chosen, on the Mac it opens on (a memory's repository,
     /// for Ask an Agent to Revise); choosing another Mac clears it as any folder is cleared.
@@ -53,7 +53,13 @@ public struct NewChatSheet: View {
     /// One value per opening, for a host that keeps this sheet built between openings (the
     /// iPhone app's `NewChatSheetKeeper`): a new one starts the sheet afresh, as a new sheet would.
     let presentationID: UUID?
+    let specialists: [NewChatSpecialist]
+    let requestedSpecialistID: String?
+    /// Initial tags seeded from the caller (e.g. the active tag tab on the Agents screen).
+    let requestedTags: [String]
     @State private var draft: NewChatDraft
+    @State private var selectedSpecialistID: String?
+    @State private var tags: [String]
     @State private var search = ""
     @State private var loadingID: String?
     @State private var error: String?
@@ -79,9 +85,16 @@ public struct NewChatSheet: View {
                 modelsLoading: Bool = false, modelsError: String? = nil,
                 onRetryModels: (() -> Void)? = nil, onManageAccess: @escaping () -> Void,
                 onDismiss: @escaping () -> Void, onLaunch: @escaping (NewChatLaunch) async throws -> Void,
-                onStartRoom: ((String) async throws -> Void)? = nil,
+                onStartRoom: ((String, [String]) async throws -> Void)? = nil,
+                specialists: [NewChatSpecialist] = [],
+                requestedSpecialistID: String? = nil,
+                requestedTags: [String] = [],
                 presentationID: UUID? = nil) {
         self.onStartRoom = onStartRoom
+        self.specialists = specialists
+        self.requestedSpecialistID = requestedSpecialistID
+        let normalizedTags = NewChatLaunch.normalizedTags(requestedTags)
+        self.requestedTags = normalizedTags
         self.requestedRelayID = requestedRelayID; self.presentationID = presentationID
         let requestedFolder = requestedFolder.flatMap { $0.isEmpty ? nil : $0 }
         self.requestedFolder = requestedFolder
@@ -98,6 +111,8 @@ public struct NewChatSheet: View {
             allowsDirectSwitching: directSwitching, requestedRelayID: requestedRelayID, requestedFolder: requestedFolder,
             preferredRelayID: preferredRelayID, preferredDirectID: preferredDirectID)
         _draft = State(initialValue: seeded)
+        _selectedSpecialistID = State(initialValue: requestedSpecialistID)
+        _tags = State(initialValue: normalizedTags)
         _usingCustomFolder = State(initialValue: requestedFolder != nil && seeded.folder == requestedFolder)
         _recents = State(initialValue: NewChatRecentFolders(data: cache.object(forKey: NewChatRecentFolders.preferencesKey) as? Data))
     }
@@ -132,6 +147,8 @@ public struct NewChatSheet: View {
             preferredRelayID: preferredRelayID, preferredDirectID: preferredDirectID)
         recents = NewChatRecentFolders(data: cache.object(forKey: NewChatRecentFolders.preferencesKey) as? Data)
         title = ""; search = ""; error = nil; previousLaunch = nil
+        selectedSpecialistID = requestedSpecialistID
+        tags = NewChatLaunch.normalizedTags(requestedTags)
         usingCustomFolder = requestedFolder != nil && draft.folder == requestedFolder
         loadingID = nil; browsing = false
     }
@@ -191,10 +208,49 @@ public struct NewChatSheet: View {
                         .submitLabel(.done)
                         .accessibilityIdentifier("NewChat.title")
                         .id(Self.topRowID)
+                    if !tags.isEmpty {
+                        HStack(spacing: 8) {
+                            Label(tags.count == 1 ? "Tag" : "Tags", systemImage: "tag")
+                                .font(.ripul(.subheadline))
+                                .foregroundStyle(.ripul(.textSecondary))
+                            Spacer(minLength: 8)
+                            ForEach(tags, id: \.self) { tag in
+                                Button {
+                                    tags.removeAll { $0.caseInsensitiveCompare(tag) == .orderedSame }
+                                } label: {
+                                    HStack(spacing: 4) {
+                                        Text(tag)
+                                            .font(.ripul(.caption2, weight: .semibold))
+                                            .lineLimit(1)
+                                        Image(systemName: "xmark.circle.fill")
+                                            .font(.ripulIcon(size: 11, weight: .semibold))
+                                            .foregroundStyle(Color.accentColor.opacity(0.7))
+                                    }
+                                    .foregroundStyle(Color.accentColor)
+                                    .padding(.horizontal, 8)
+                                    .padding(.vertical, 3)
+                                    .background {
+                                        #if canImport(UIKit)
+                                        CapsulePillSurface(color: Color.accentColor.opacity(0.14))
+                                        #else
+                                        Capsule().fill(Color.accentColor.opacity(0.14))
+                                        #endif
+                                    }
+                                }
+                                .buttonStyle(.plain)
+                                .accessibilityLabel("Remove tag \(tag)")
+                                .accessibilityIdentifier("NewChat.tag.\(tag)")
+                            }
+                        }
+                        .accessibilityIdentifier("NewChat.tagsRow")
+                    }
                 } footer: { RipulSectionFooter {
                     Text("Leave it blank to name the chat from its first message.")
                 } }.ripulThemedListRows()
                 .disabled(loadingID != nil)
+                if !specialists.isEmpty {
+                    specialistSection
+                }
                 if onStartRoom != nil { roomSection }
                 if lockedMachine == nil {
                     Section {
@@ -289,6 +345,7 @@ public struct NewChatSheet: View {
                     Button("Cancel", action: onDismiss).disabled(loadingID != nil).accessibilityIdentifier("NewChat.cancel")
                 }
                 ToolbarItem(placement: .principal) { destinationTitle }
+                ScreenHelpToolbar(key: "newChat")
             }
             .ripulSheet(isPresented: $browsing) {
                 if let bridge, let machineID = draft.machineID {
@@ -364,13 +421,58 @@ public struct NewChatSheet: View {
         } }.ripulThemedListRows()
         .disabled(loadingID != nil)
     }
+    private var selectedSpecialist: NewChatSpecialist? {
+        guard let id = selectedSpecialistID else { return nil }
+        return specialists.first(where: { $0.id == id })
+    }
+    @ViewBuilder
+    private var specialistSection: some View {
+        Section {
+            RipulPicker("Specialist", selection: Binding(
+                get: { selectedSpecialistID ?? "" },
+                set: { selectedSpecialistID = $0.isEmpty ? nil : $0 }
+            )) {
+                Text("None").tag("")
+                ForEach(specialists) { spec in
+                    Text("\(spec.name) · \(spec.subtitle)").tag(spec.id)
+                }
+            }
+            .accessibilityIdentifier("NewChat.specialist")
+            if let spec = selectedSpecialist,
+               let defaultID = spec.defaultModelID,
+               let defaultModel = models.first(where: { $0.id == defaultID && $0.enabled }) {
+                Button {
+                    pick(defaultModel)
+                } label: {
+                    HStack {
+                        Label("Start as \(spec.name) (\(defaultModel.name))", systemImage: "person.text.rectangle")
+                            .font(.ripul(.headline))
+                        Spacer()
+                        if loadingID == defaultModel.id { ProgressView().controlSize(.small) }
+                    }
+                }
+                .disabled(validationError != nil || loadingID != nil)
+                .accessibilityIdentifier("NewChat.startSpecialistDefault")
+            }
+        } header: { RipulSectionHeader {
+            Text("Specialist")
+        } } footer: { RipulSectionFooter {
+            if let spec = selectedSpecialist {
+                Text("Starts a fresh chat as \(spec.name), carrying its role prompt and git-tracked memory.")
+            } else {
+                Text("Optional. Choose a Specialist to start this chat with its role and memory.")
+            }
+        } }.ripulThemedListRows()
+        .disabled(loadingID != nil)
+    }
     private func startRoom() {
         guard loadingID == nil, let onStartRoom else { return }
         let name = title.trimmingCharacters(in: .whitespacesAndNewlines)
+        let roomTags = NewChatLaunch.normalizedTags(tags)
         error = nil; loadingID = Self.roomLoadingID
         Task { @MainActor in
             defer { loadingID = nil }
-            do { try await onStartRoom(name.isEmpty ? "Room" : name); onDismiss() }
+            do { try await onStartRoom(name.isEmpty ? "Room" : name, roomTags); onDismiss() }
             catch { self.error = error.localizedDescription }
         }
     }
@@ -482,6 +584,8 @@ public struct NewChatSheet: View {
         error = nil; loadingID = model.id
         var request = NewChatLaunch(draft: launchDraft, modelID: model.id, previous: previousLaunch)
         request.title = title.trimmingCharacters(in: .whitespacesAndNewlines)
+        request.specialistID = selectedSpecialistID
+        request.tags = NewChatLaunch.normalizedTags(tags)
         previousLaunch = request; persist()
         Task { @MainActor in
             defer { loadingID = nil }
@@ -490,24 +594,3 @@ public struct NewChatSheet: View {
         }
     }
 }
-
-#if os(iOS)
-/// Calls back once the controller holding it has appeared, which in a sheet is when the slide
-/// up has finished (`viewDidAppear` runs after the transition completes).
-private struct PresentationEndReader: UIViewControllerRepresentable {
-    let ended: () -> Void
-    func makeUIViewController(context: Context) -> Controller { Controller(ended: ended) }
-    func updateUIViewController(_ controller: Controller, context: Context) {}
-    final class Controller: UIViewController {
-        let ended: () -> Void
-        init(ended: @escaping () -> Void) { self.ended = ended; super.init(nibName: nil, bundle: nil) }
-        required init?(coder: NSCoder) { fatalError() }
-        override func loadView() { view = UIView(); view.isUserInteractionEnabled = false }
-        override func viewDidAppear(_ animated: Bool) {
-            super.viewDidAppear(animated)
-            let ended = self.ended
-            DispatchQueue.main.async { ended() }
-        }
-    }
-}
-#endif

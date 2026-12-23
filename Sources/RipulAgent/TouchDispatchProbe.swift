@@ -1,7 +1,326 @@
-#if os(iOS) && DEBUG
+#if os(iOS)
 import UIKit
 import ObjectiveC
 
+/// Production fast-path for touches landing on registered UIKit scroll hosts
+/// (`CmsSectionScrollView` / `CmsSectionScrollContainerView`, `NativeChatListScroller`).
+///
+/// Without this, UIKit asks SwiftUI's root `_UIHostingView.hitTest` 2–3 times on
+/// every finger touch-down (both at rest and catching a coast), dirtying and
+/// searching the entire app's root AttributeGraph (`15–29 ms` on rest-to-scroll
+/// starts on 17 Pro Max and `9–11 ms` on coast catches on unfolded Duo, 21 Dec 2026).
+///
+/// A shortcut past SwiftUI's search also skips what that search does on the way: it makes SwiftUI's own
+/// record of what holds each view, which iOS climbs to collect a touch's recognizers. So every hit found
+/// here is joined up to its window first (`joinUp`); without that a touch now and then reached only the
+/// page's own scrolling, and a drawer, a swipe back or the site builder never heard it (B167).
+///
+/// Safety invariants:
+/// 1. Coasting registered scrollers return `scroller` directly when unobstructed, or
+///    return the frontmost obstructing UIKit sibling view directly without falling back
+///    into SwiftUI's root `_UIHostingView.hitTest`.
+/// 2. At-rest registered `CmsSectionScrollContainerView` hosts (only pages with no
+///    pure-SwiftUI floating overlay, and only when no shell overlay such as the sidebar,
+///    signed-out gate, screen switcher, or presented modal is active, away from the
+///    left-edge swipe zone `x >= 28` and single-touch) route directly to
+///    `container.hitTest` -> `CmsSectionContentViewportView` -> the single visible
+///    section under the finger (`~0.2 ms` instead of `21–29 ms`).
+/// 3. Both paths only match points inside `visibleRect(of: scroller)` (`adjustedContentInset`),
+///    so touches on `GlassTopBar` or the bottom tab bar stay untouched, and always walk
+///    the window-to-target ancestor chain front-to-back so any front sibling view wins.
+@MainActor
+public enum CoastScrollTouchFastPath {
+    /// Enabled in both Debug and Release; `TouchDispatchProbe.setCatchesCoasts(false)`
+    /// can still disable it in Debug for A/B comparison.
+    public static var isEnabled = true
+    static let scrollers = NSHashTable<UIScrollView>.weakObjects()
+    static weak var caughtList: UIScrollView?
+    private static var hookInstalled = false
+
+    private final class RestContainerEntry {
+        weak var container: UIView?
+        weak var scroller: UIScrollView?
+        init(container: UIView, scroller: UIScrollView) {
+            self.container = container
+            self.scroller = scroller
+        }
+    }
+    private static var restContainers: [ObjectIdentifier: RestContainerEntry] = [:]
+    private static var restBlockReasons: Set<String> = []
+
+    /// Edge margin (points from leading edge) reserved for the shell's left-edge
+    /// sidebar swipe gesture so edge drags always use full UIKit/SwiftUI hit testing.
+    private static let leadingEdgeSwipeMargin: CGFloat = 28
+
+    enum FrontCheck {
+        case notInWindow
+        case obstructed(UIView)
+        case unobstructed
+    }
+
+    enum FastHit {
+        case coast(UIScrollView)
+        case frontSibling(UIView)
+        case restContainer(UIView)
+
+        var view: UIView {
+            switch self {
+            case .coast(let list): list
+            case .frontSibling(let view), .restContainer(let view): view
+            }
+        }
+    }
+
+    public static func register(_ scroller: UIScrollView) {
+        installWindowHookIfNeeded()
+        if !scrollers.contains(scroller) {
+            scrollers.add(scroller)
+        }
+    }
+
+    /// Register a `CmsSectionScrollContainerView` whose touches at rest can safely
+    /// bypass SwiftUI's root `_UIHostingView<RootView>` hit-test when unobstructed.
+    public static func registerRestContainer(_ container: UIView, scroller: UIScrollView) {
+        installWindowHookIfNeeded()
+        pruneDeadRestContainers()
+        restContainers[ObjectIdentifier(container)] = RestContainerEntry(container: container, scroller: scroller)
+    }
+
+    public static func unregisterRestContainer(_ container: UIView) {
+        restContainers.removeValue(forKey: ObjectIdentifier(container))
+    }
+
+    /// Block the at-rest fast-path while a pure-SwiftUI shell overlay (sidebar dimmer,
+    /// signed-out screen, screen switcher, HUD) may cover the active scroll host.
+    public static func setRestFastPathBlocked(_ reason: String, _ blocked: Bool) {
+        if blocked {
+            restBlockReasons.insert(reason)
+        } else {
+            restBlockReasons.remove(reason)
+        }
+    }
+
+    private static func pruneDeadRestContainers() {
+        restContainers = restContainers.filter { $0.value.container != nil && $0.value.scroller != nil }
+    }
+
+    static func installWindowHookIfNeeded() {
+        guard !hookInstalled else { return }
+        hookInstalled = true
+        swizzle(#selector(UIWindow.hitTest(_:with:)), with: #selector(UIWindow.ripul_timedHitTest(_:with:)))
+        swizzle(#selector(UIWindow.sendEvent(_:)), with: #selector(UIWindow.ripul_timedSendEvent(_:)))
+    }
+
+    static func fastHitTest(in window: UIWindow, at point: CGPoint, event: UIEvent?) -> FastHit? {
+        let hit = findHit(in: window, at: point, event: event)
+        guard event?.type == .touches else { return hit }
+        tookShortcut = hit != nil
+        if let hit { joinUp(hit.view) }
+        return hit
+    }
+
+    private static func findHit(in window: UIWindow, at point: CGPoint, event: UIEvent?) -> FastHit? {
+        guard isEnabled else { return nil }
+        if let caught = caughtList, caught.window === window,
+           !caught.isHidden, caught.alpha > 0.01,
+           visibleRect(of: caught).contains(caught.convert(point, from: window)) {
+            return .coast(caught)
+        }
+        // Only start a new fast-path catch on a real touch event (follow-up `event == nil`
+        // queries for a caught coast are handled by `caughtList` above).
+        guard event?.type == .touches else { return nil }
+
+        // 1. Actively decelerating (coasting) registered scrollers.
+        for scroller in scrollers.allObjects where scroller.window === window && scroller.isDecelerating {
+            guard !scroller.isHidden, scroller.alpha > 0.01, scroller.isUserInteractionEnabled else { continue }
+            let local = scroller.convert(point, from: window)
+            guard visibleRect(of: scroller).contains(local) else { continue }
+            switch frontSiblingCheck(scroller, in: window, at: point, event: event) {
+            case .unobstructed:
+                return .coast(scroller)
+            case .obstructed(let frontHit):
+                return .frontSibling(frontHit)
+            case .notInWindow:
+                continue
+            }
+        }
+
+        // 2. At-rest registered `CmsSectionScrollContainerView` hosts (single-touch,
+        //    outside leading edge swipe zone, no pure-SwiftUI shell overlay or modal).
+        guard restBlockReasons.isEmpty,
+              !restContainers.isEmpty,
+              point.x >= leadingEdgeSwipeMargin,
+              (event?.allTouches?.count ?? 1) <= 1,
+              window.rootViewController?.presentedViewController == nil else {
+            return nil
+        }
+        var staleIDs: [ObjectIdentifier] = []
+        for (id, entry) in restContainers {
+            guard let container = entry.container, let scroller = entry.scroller else {
+                staleIDs.append(id)
+                continue
+            }
+            guard container.window === window, scroller.window === window,
+                  !container.isHidden, container.alpha > 0.01, container.isUserInteractionEnabled,
+                  !scroller.isHidden, scroller.alpha > 0.01, scroller.isUserInteractionEnabled else {
+                continue
+            }
+            let localScroller = scroller.convert(point, from: window)
+            guard visibleRect(of: scroller).contains(localScroller) else { continue }
+            switch frontSiblingCheck(container, in: window, at: point, event: event) {
+            case .notInWindow:
+                continue
+            case .obstructed(let frontHit):
+                if !staleIDs.isEmpty { for dead in staleIDs { restContainers.removeValue(forKey: dead) } }
+                return .frontSibling(frontHit)
+            case .unobstructed:
+                let localContainer = container.convert(point, from: window)
+                if let hit = container.hitTest(localContainer, with: event) {
+                    if !staleIDs.isEmpty { for dead in staleIDs { restContainers.removeValue(forKey: dead) } }
+                    return .restContainer(hit)
+                }
+            }
+        }
+        if !staleIDs.isEmpty {
+            for dead in staleIDs { restContainers.removeValue(forKey: dead) }
+        }
+        return nil
+    }
+
+    /// Join `view` to everything over it, so that a touch on it reaches what listens there.
+    ///
+    /// iOS climbs from the view that was touched to its window, collecting recognizers. At each view that
+    /// SwiftUI holds for UIKit, it asks SwiftUI what is above, and SwiftUI answers from a record it makes only
+    /// when it is asked what is under a point. With none made it answers "nothing", and the climb ends there.
+    /// So the layer over each such view is asked about a point with nothing at it, which makes the record.
+    ///
+    /// Only until a touch has been `heard` all the way up through it, because asking is most of what the
+    /// shortcut saves: on Ripul's Home a touch cost 21 to 29 ms, nearly all of it SwiftUI updating and little
+    /// of it searching (21 December 2026).
+    private static func joinUp(_ view: UIView) {
+        #if DEBUG
+        guard TouchDispatchProbe.joins != .never else { return }
+        if TouchDispatchProbe.joins == .always { joined.removeAllObjects() }
+        let started = CACurrentMediaTime()
+        #endif
+        var isUnjoined = false, asked = 0
+        var next: UIView? = view
+        while let here = next {
+            switch kind(of: here) {
+            case .held: isUnjoined = isUnjoined || !joined.contains(here)
+            case .layer where isUnjoined:
+                _ = here.hitTest(nowhere, with: nil)
+                isUnjoined = false
+                asked += 1
+            default: break
+            }
+            next = here.superview
+        }
+        #if DEBUG
+        guard asked > 0 else { return }
+        TouchDispatchProbe.note(String(format: "[TOUCHJOIN] %d layers asked, %.1fms", asked, (CACurrentMediaTime() - started) * 1000))
+        #endif
+    }
+
+    /// A finger has landed on a view found here, and iOS has collected its recognizers. The window has some of
+    /// its own on every touch: with them the climb went all the way up, and without them it stopped short.
+    static func heard(_ touch: UITouch, in window: UIWindow) {
+        tookShortcut = false
+        let isWhole = touch.gestureRecognizers?.contains { $0.view === window } ?? false
+        var next = touch.view
+        while let here = next {
+            if kind(of: here) == .held { if isWhole { joined.add(here) } else { joined.remove(here) } }
+            next = here.superview
+        }
+        #if DEBUG
+        guard !isWhole else { return }
+        TouchDispatchProbe.note("[TOUCHCUT] a touch on \(touch.view.map { String(describing: type(of: $0)).prefix(60) } ?? "nothing") was heard by \(touch.gestureRecognizers?.count ?? 0) recognizers, none of them the window's", always: true)
+        #endif
+    }
+
+    /// The views SwiftUI holds that a touch has been heard all the way up through.
+    private static let joined = NSHashTable<UIView>.weakObjects()
+    /// The view the next finger lands on was found here, and not by SwiftUI.
+    fileprivate(set) static var tookShortcut = false
+    private static let nowhere = CGPoint(x: -100_000, y: -100_000)
+
+    /// A view that SwiftUI holds for UIKit, or one that draws SwiftUI. There are several of each, for
+    /// windows, stacks and bars, and all are named for what they are.
+    private enum Kind { case held, layer, other }
+    private static var kinds: [ObjectIdentifier: Kind] = [:]
+
+    private static func kind(of view: UIView) -> Kind {
+        let type = type(of: view), id = ObjectIdentifier(type)
+        if let known = kinds[id] { return known }
+        let name = String(describing: type)
+        let kind: Kind = name.contains("PlatformViewHost") ? .held : name.contains("HostingView") ? .layer : .other
+        kinds[id] = kind
+        return kind
+    }
+
+    static func visibleRect(of scroller: UIScrollView) -> CGRect {
+        let inset = scroller.adjustedContentInset
+        return CGRect(
+            x: scroller.bounds.minX + inset.left,
+            y: scroller.bounds.minY + inset.top,
+            width: max(0, scroller.bounds.width - inset.left - inset.right),
+            height: max(0, scroller.bounds.height - inset.top - inset.bottom)
+        )
+    }
+
+    /// Walks from `window` down to `target` checking ONLY sibling views strictly
+    /// in front of `target`'s branch. Any front sibling that hits `point` is returned
+    /// directly so sheets, sidebars, bars, alerts, and floating buttons win without
+    /// re-running SwiftUI's root `_UIHostingView.hitTest`.
+    static func frontSiblingCheck(_ target: UIView, in window: UIWindow, at point: CGPoint, event: UIEvent?) -> FrontCheck {
+        var chain: [UIView] = []
+        var cursor: UIView? = target
+        while let current = cursor {
+            if current.isHidden || current.alpha <= 0.01 || !current.isUserInteractionEnabled {
+                return .notInWindow
+            }
+            chain.append(current)
+            if current === window { break }
+            cursor = current.superview
+        }
+        guard chain.last === window else { return .notInWindow }
+        chain.reverse()
+        var localPoint = point
+        for i in 0..<(chain.count - 1) {
+            let parent = chain[i]
+            if parent.clipsToBounds && !parent.bounds.contains(localPoint) {
+                return .notInWindow
+            }
+            let targetChild = chain[i + 1]
+            for sub in parent.subviews.reversed() {
+                if sub === targetChild { break }
+                guard !sub.isHidden, sub.alpha > 0.01, sub.isUserInteractionEnabled else { continue }
+                let inSub = sub.convert(localPoint, from: parent)
+                guard sub.bounds.contains(inSub) else { continue }
+                if let hit = sub.hitTest(inSub, with: event) {
+                    return .obstructed(hit)
+                }
+            }
+            localPoint = targetChild.convert(localPoint, from: parent)
+        }
+        return .unobstructed
+    }
+
+    private static func swizzle(_ original: Selector, with replacement: Selector) {
+        let cls: AnyClass = UIWindow.self
+        guard let originalMethod = class_getInstanceMethod(cls, original),
+              let replacementMethod = class_getInstanceMethod(cls, replacement) else { return }
+        if class_addMethod(cls, original, method_getImplementation(replacementMethod),
+                           method_getTypeEncoding(replacementMethod)) {
+            class_replaceMethod(cls, replacement, method_getImplementation(originalMethod),
+                                method_getTypeEncoding(originalMethod))
+        } else {
+            method_exchangeImplementations(originalMethod, replacementMethod)
+        }
+    }
+}
+
+#if DEBUG
 /// How long UIKit spends on a touch before the app sees it: the window's hit test (which
 /// view the finger is on, through SwiftUI's responders) and the window's delivery of the
 /// event (gesture recognizers, their delegates, `touchesBegan`). A new drag that lands on
@@ -12,16 +331,24 @@ import ObjectiveC
 /// of 1 ms or more is a mark on that frame's `[LISTHITCH]` line. Debug builds only; both
 /// methods are public UIKit ones.
 public enum TouchDispatchProbe {
-    @MainActor private static var installed = false
     /// `ripul://perf?touchTimes=on`: a `[TOUCHHIT]` line for every touch's first hit test of
     /// 2 ms or more, on any screen, measured or not, to compare screens.
     @MainActor static var logsEveryTouch = false
 
     @MainActor static func install() {
-        guard !installed else { return }
-        installed = true
-        swizzle(#selector(UIWindow.hitTest(_:with:)), with: #selector(UIWindow.ripul_timedHitTest(_:with:)))
-        swizzle(#selector(UIWindow.sendEvent(_:)), with: #selector(UIWindow.ripul_timedSendEvent(_:)))
+        CoastScrollTouchFastPath.installWindowHookIfNeeded()
+    }
+
+    /// `ripul://perf?touchJoin=never` (or `always`, `once`), to compare: how often a shortcut's touch is joined
+    /// up to its window. `never` is the shortcut of 21 December 2026, whose touches the window may not hear.
+    public enum Joining: String { case never, always, once }
+    @MainActor public static var joins = Joining.once
+
+    /// A line in the log and the perf journal, while every touch is logged or `always`.
+    @MainActor static func note(_ line: String, always: Bool = false) {
+        guard logsEveryTouch || always else { return }
+        NSLog("%@", line)
+        PerfJournal.append(line)
     }
 
     /// `ripul://perf?touchTimes=on` (or `off`).
@@ -30,24 +357,23 @@ public enum TouchDispatchProbe {
         logsEveryTouch = on
     }
 
-    /// The chat lists in a window, for `catchesCoasts`.
-    @MainActor static let coastScrollers = NSHashTable<UIScrollView>.weakObjects()
+    /// The chat/Home lists in a window, shared with `CoastScrollTouchFastPath`.
+    @MainActor static var coastScrollers: NSHashTable<UIScrollView> { CoastScrollTouchFastPath.scrollers }
 
     @MainActor public static func registerCoastScroller(_ scroller: UIScrollView) {
-        if !coastScrollers.contains(scroller) {
-            coastScrollers.add(scroller)
-        }
+        CoastScrollTouchFastPath.register(scroller)
     }
-    /// `ripul://perf?coastCatch=on`, an experiment: a touch landing on a coasting chat is
-    /// answered by the window's hit test with the list itself, before SwiftUI's root
-    /// hosting view is asked. Its hit test marked every position in the root's graph dirty
-    /// and searched it again, 5-9 ms of each touch that stopped a coast. Measures whether
-    /// the frame is then on time, or the cost only moves to UIKit's gesture-container search.
-    @MainActor static var catchesCoasts = false
+
+    /// Backed by `CoastScrollTouchFastPath.isEnabled` (on by default).
+    /// Pass `ripul://perf?coastCatch=off` in Debug to A/B against stock UIKit hit testing.
+    @MainActor static var catchesCoasts: Bool {
+        get { CoastScrollTouchFastPath.isEnabled }
+        set { CoastScrollTouchFastPath.isEnabled = newValue }
+    }
 
     @MainActor public static func setCatchesCoasts(_ on: Bool) {
         install()
-        catchesCoasts = on
+        CoastScrollTouchFastPath.isEnabled = on
     }
 
     /// `ripul://perf?listCatch=on`, an experiment: `coastCatch` for lists at rest too. A touch
@@ -119,40 +445,6 @@ public enum TouchDispatchProbe {
 
     /// Why the last walk found no list, for `[TOUCHHIT]`.
     @MainActor static var lastMiss = ""
-
-    /// The list a touch was caught for: later hit tests of the same touch (a recognizer's
-    /// check as it begins) go to it too, though it stopped coasting as the touch landed.
-    @MainActor static weak var caughtList: UIScrollView?
-
-    /// A chat list in `window` that is coasting, with `point` (in the window) inside it.
-    @MainActor static func coastingList(in window: UIWindow, at point: CGPoint) -> UIScrollView? {
-        if let caught = caughtList, caught.window === window,
-           caught.bounds.contains(caught.convert(point, from: window)) { return caught }
-        for scroller in coastScrollers.allObjects where scroller.window === window && scroller.isDecelerating {
-            let local = scroller.convert(point, from: window)
-            let inset = scroller.adjustedContentInset
-            let visible = CGRect(x: scroller.bounds.minX, y: scroller.bounds.minY + inset.top,
-                                 width: scroller.bounds.width,
-                                 height: scroller.bounds.height - inset.top - inset.bottom)
-            if visible.contains(local) { return scroller }
-        }
-        return nil
-    }
-
-    /// On UIWindow itself: a method UIWindow only inherits is added to it first, so UIView's
-    /// own (every view's hit test) is never the one exchanged.
-    private static func swizzle(_ original: Selector, with replacement: Selector) {
-        let cls: AnyClass = UIWindow.self
-        guard let originalMethod = class_getInstanceMethod(cls, original),
-              let replacementMethod = class_getInstanceMethod(cls, replacement) else { return }
-        if class_addMethod(cls, original, method_getImplementation(replacementMethod),
-                           method_getTypeEncoding(replacementMethod)) {
-            class_replaceMethod(cls, replacement, method_getImplementation(originalMethod),
-                                method_getTypeEncoding(originalMethod))
-        } else {
-            method_exchangeImplementations(originalMethod, replacementMethod)
-        }
-    }
 
     static func phases(_ event: UIEvent) -> String {
         guard let touches = event.allTouches, !touches.isEmpty else { return "none" }
@@ -245,17 +537,46 @@ public enum TouchDispatchProbe {
         return full.split(separator: ".").last.map(String.init) ?? full
     }
 }
+#endif
 
 extension UIWindow {
-    /// After `TouchDispatchProbe.install`, the original hit test.
+    /// After `CoastScrollTouchFastPath.installWindowHookIfNeeded`, the original hit test.
     @objc func ripul_timedHitTest(_ point: CGPoint, with event: UIEvent?) -> UIView? {
+        #if DEBUG
         let started = CACurrentMediaTime()
-        if TouchDispatchProbe.catchesCoasts, event?.type == .touches,
-           let list = TouchDispatchProbe.coastingList(in: self, at: point) {
-            TouchDispatchProbe.caughtList = list
-            ChatSlideProbe.mark(String(format: "window.hitTest caught coast %.2fms", (CACurrentMediaTime() - started) * 1000))
-            return list
+        #endif
+        if let fast = CoastScrollTouchFastPath.fastHitTest(in: self, at: point, event: event) {
+            switch fast {
+            case .coast(let list):
+                CoastScrollTouchFastPath.caughtList = list
+                #if DEBUG
+                ChatSlideProbe.mark(String(format: "window.hitTest caught coast %.2fms", (CACurrentMediaTime() - started) * 1000))
+                #endif
+                return list
+            case .frontSibling(let frontHit):
+                #if DEBUG
+                let ms = (CACurrentMediaTime() - started) * 1000
+                if ms >= 1 {
+                    ChatSlideProbe.mark(String(format: "window.hitTest front %.2fms hit=%@", ms, String(describing: type(of: frontHit))))
+                }
+                #endif
+                return frontHit
+            case .restContainer(let hit):
+                #if DEBUG
+                let ms = (CACurrentMediaTime() - started) * 1000
+                if ms >= 1 {
+                    ChatSlideProbe.mark(String(format: "window.hitTest rest %.2fms hit=%@", ms, String(describing: type(of: hit))))
+                }
+                if TouchDispatchProbe.logsEveryTouch, ms >= 2 {
+                    let line = String(format: "[TOUCHHIT] %.1fms rest hit=%@", ms, String(String(describing: type(of: hit)).prefix(80)))
+                    RipulLog.log(line)
+                    PerfJournal.append(line)
+                }
+                #endif
+                return hit
+            }
         }
+        #if DEBUG
         if TouchDispatchProbe.catchesLists, event?.type == .touches,
            let caught = TouchDispatchProbe.listHit(in: self, at: point, event: event) {
             ChatSlideProbe.mark(String(format: "window.hitTest caught list %.2fms", (CACurrentMediaTime() - started) * 1000))
@@ -267,7 +588,9 @@ extension UIWindow {
             }
             return caught.hit
         }
+        #endif
         let hit = ripul_timedHitTest(point, with: event)
+        #if DEBUG
         let ms = (CACurrentMediaTime() - started) * 1000
         if ms >= 1 {
             let kind = event.map { $0.type == .touches ? "touches" : "type\($0.type.rawValue)" } ?? "nil"
@@ -280,17 +603,25 @@ extension UIWindow {
                 PerfJournal.append(line)
             }
         }
+        #endif
         return hit
     }
 
-    /// After `TouchDispatchProbe.install`, the original delivery.
+    /// After `CoastScrollTouchFastPath.installWindowHookIfNeeded`, the original delivery.
     @objc func ripul_timedSendEvent(_ event: UIEvent) {
-        let started = CACurrentMediaTime()
-        ripul_timedSendEvent(event)
-        if TouchDispatchProbe.caughtList != nil, event.type == .touches,
-           event.allTouches?.allSatisfy({ $0.phase == .ended || $0.phase == .cancelled }) ?? true {
-            TouchDispatchProbe.caughtList = nil
+        if CoastScrollTouchFastPath.tookShortcut, event.type == .touches,
+           let touch = event.touches(for: self)?.first(where: { $0.phase == .began }) {
+            CoastScrollTouchFastPath.heard(touch, in: self)
         }
+        #if DEBUG
+        let started = CACurrentMediaTime()
+        #endif
+        ripul_timedSendEvent(event)
+        if CoastScrollTouchFastPath.caughtList != nil, event.type == .touches,
+           event.allTouches?.allSatisfy({ $0.phase == .ended || $0.phase == .cancelled }) ?? true {
+            CoastScrollTouchFastPath.caughtList = nil
+        }
+        #if DEBUG
         let ms = (CACurrentMediaTime() - started) * 1000
         if ms >= 1, event.type == .touches {
             let phases = TouchDispatchProbe.phases(event)
@@ -304,6 +635,7 @@ extension UIWindow {
                 PerfJournal.append(line)
             }
         }
+        #endif
     }
 }
 #endif

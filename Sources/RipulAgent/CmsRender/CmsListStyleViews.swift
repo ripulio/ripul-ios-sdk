@@ -26,6 +26,8 @@ struct CmsStyledRows<Item, Row: View>: View {
     let items: [Item]
     /// Where separators start, from the row's leading edge.
     var separatorInset: CGFloat? = nil
+    /// Where separators stop, from the row's trailing edge (defaults to `paddingHorizontal` on `.system` inset cards).
+    var separatorTrailingInset: CGFloat? = nil
     /// A row's swipe actions (CmsSwipe): with any, the rows are a real `List`
     /// (the shared `GlassSwipeList`), so they take the system's swipe actions.
     var swipe: ((Item) -> GlassSwipeSet)? = nil
@@ -46,15 +48,17 @@ struct CmsStyledRows<Item, Row: View>: View {
     private func swipingRows(_ swipe: @escaping (Item) -> GlassSwipeSet) -> some View {
         switch style.layout {
         case .cards:
-            GlassSwipeList(items.indices, id: \.self, spacing: style.gap, swipe: { swipe(items[$0]) }) { index in
+            GlassSwipeList(items.indices, id: \.self, spacing: style.gap, clips: false, swipe: { swipe(items[$0]) }) { index in
                 row(items[index])
                     .frame(maxWidth: .infinity, alignment: .leading)
                     .cmsListCard(style)
             }
         case .system, .plain:
+            let trailingInset = separatorTrailingInset ?? (style.layout == .system ? style.paddingHorizontal : 0)
             let list = GlassSwipeList(items.indices, id: \.self, spacing: 0, separators: style.separators,
                                       separatorColor: style.separatorColor,
                                       separatorInset: separatorInset ?? style.paddingHorizontal,
+                                      separatorTrailingInset: trailingInset,
                                       swipe: { swipe(items[$0]) }) { index in
                 row(items[index])
                     .frame(maxWidth: .infinity, alignment: .leading)
@@ -90,10 +94,12 @@ struct CmsStyledRows<Item, Row: View>: View {
                 row(items[index])
                     .frame(maxWidth: .infinity, alignment: .leading)
                 if style.separators && index < items.count - 1 {
+                    let trailingInset = separatorTrailingInset ?? (style.layout == .system ? style.paddingHorizontal : 0)
                     Rectangle()
                         .fill(style.separatorColor)
                         .frame(height: 1 / CmsListMetrics.displayScale)
                         .padding(.leading, separatorInset ?? style.paddingHorizontal)
+                        .padding(.trailing, trailingInset)
                 }
             }
         }
@@ -243,7 +249,7 @@ struct CmsListPictureView: View {
                     .frame(width: size, height: size)
                     .foregroundStyle(style.color(.primary) ?? .accentColor)
             case .url(let url):
-                AsyncImage(url: url) { phase in
+                CmsRemoteImage(url: url) { phase in
                     if let image = phase.image { image.resizable().scaledToFill() }
                     else { style.badgeTint }
                 }

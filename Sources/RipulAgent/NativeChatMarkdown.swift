@@ -43,6 +43,10 @@ enum NativeChatMarkdownDocument {
         return content
     }
 
+    static func purgeCache() {
+        cache.removeAllObjects()
+    }
+
     static func displaySource(_ source: String, contextMentions: Bool) -> String {
         if contextMentions {
             return NativeChatParticipantMentions.prepare(NativeChatContextMentions.prepare(source))
@@ -281,6 +285,17 @@ enum NativeChatMarkdownBlocks {
         table: margin(.table),
         thematicBreak: margin(.rule)
     )
+
+    static let documentBlockMargins = MarkdownBlockMargins(
+        heading: BlockMargin(top: 14, bottom: 6),
+        paragraph: BlockMargin(top: 0, bottom: 8),
+        blockquote: BlockMargin(top: 6, bottom: 10),
+        codeBlock: BlockMargin(top: 8, bottom: 10),
+        list: BlockMargin(top: 4, bottom: 8),
+        listItem: BlockMargin(top: 3, bottom: 3),
+        table: BlockMargin(top: 8, bottom: 10),
+        thematicBreak: BlockMargin(top: 14, bottom: 14)
+    )
 }
 
 @available(iOS 16.0, macOS 14.0, *)
@@ -340,8 +355,7 @@ struct NativeChatMarkdownBody: View, Equatable {
             .markdownImageProvider(NativeChatMarkdownTheme.mathImageProvider(fontSize: mathFontSize))
             .markdownInlineImageFlow()
             .frame(maxWidth: .infinity, alignment: .leading)
-        // Settings > Debug > Native Chat Performance > Select text in messages.
-        if selectable ?? NativeChatPerformance.isEnabled(.textSelection) {
+        if selectable ?? true {
             content.textSelection(.enabled)
         } else {
             content
@@ -468,10 +482,26 @@ private struct NativeChatMarkdownBlockView: View, Equatable {
 enum NativeChatMarkdownTheme {
     private static let lock = NSLock()
     nonisolated(unsafe) private static var cachedThemes: (version: Int, themes: [Bool: Theme])?
+    nonisolated(unsafe) private static var cachedDocumentTheme: (version: Int, theme: Theme)?
     nonisolated(unsafe) private static var cachedMathProviders: [CGFloat: (version: Int, provider: NativeMarkdownMathImageProvider)] = [:]
 
     static var theme: Theme {
         theme(fastCellStyle: true)
+    }
+
+    static var documentTheme: Theme {
+        let version = RipulTheme.version
+        lock.lock()
+        if let hit = cachedDocumentTheme, hit.version == version {
+            lock.unlock()
+            return hit.theme
+        }
+        lock.unlock()
+        let built = buildDocumentTheme()
+        lock.lock()
+        cachedDocumentTheme = (version, built)
+        lock.unlock()
+        return built
     }
 
     static func theme(fastCellStyle: Bool) -> Theme {
@@ -532,6 +562,60 @@ enum NativeChatMarkdownTheme {
             .table { makeTable($0, fastCellStyle: fastCellStyle) }
             .tableCell { NativeChatMarkdownTableCell(configuration: $0) }
             .thematicBreak { thematicBreakBase() }
+    }
+
+    /// Editorial document theme for CMS artefacts and SwiftUI `List`-hosted sheets.
+    /// Supplies explicit bullet and task list markers so `MarkdownUI` bypasses
+    /// `BulletedListLayout`'s hidden `minHeight: 100` `Label` probe, which `SwiftUI.List`
+    /// collapses on iOS (~+78 pt vertical gaps and misaligned dots).
+    private static func buildDocumentTheme() -> Theme {
+        var theme = Theme.basic
+            .text {
+                FontSize(15)
+                ForegroundColor(.ripul(.text))
+            }
+            .strong { FontWeight(.semibold) }
+            .link {
+                ForegroundColor(.ripul(.accent))
+                UnderlineStyle(.single)
+            }
+            .code {
+                FontFamilyVariant(.monospaced)
+                FontSize(.em(0.88))
+                BackgroundColor(Color.ripul(.text).opacity(0.08))
+            }
+            .paragraph(lineSpacing: .em(0.24))
+            .bulletedListMarker { configuration in
+                let symbol: String = {
+                    switch configuration.listLevel {
+                    case 1: return "•"
+                    case 2: return "◦"
+                    default: return "▪︎"
+                    }
+                }()
+                Text(symbol)
+                    .font(.ripul(size: configuration.listLevel == 1 ? 15 : 13.5, weight: .semibold))
+                    .foregroundStyle(.ripul(.textSecondary))
+                    .frame(minWidth: 16, alignment: .trailing)
+            }
+            .taskListMarker { configuration in
+                Image(systemName: configuration.isCompleted ? "checkmark.square.fill" : "square")
+                    .font(.ripulIcon(size: 14, weight: .medium))
+                    .foregroundStyle(configuration.isCompleted ? .ripul(.success) : .ripul(.textSecondary))
+                    .frame(minWidth: 18, alignment: .trailing)
+            }
+            .blockquote { blockquoteBase($0) }
+            .codeBlock { codeBlockBase($0) }
+            .table { makeTable($0, fastCellStyle: true) }
+            .tableCell { NativeChatMarkdownTableCell(configuration: $0) }
+            .thematicBreak { thematicBreakBase() }
+        theme.heading1 = .heading(fontWeight: .bold, fontSize: .em(1.36), lineSpacing: .em(0.14))
+        theme.heading2 = .heading(fontWeight: .bold, fontSize: .em(1.2), lineSpacing: .em(0.16))
+        theme.heading3 = .heading(fontWeight: .semibold, fontSize: .em(1.06), lineSpacing: .em(0.16))
+        theme.heading4 = .heading(fontWeight: .semibold, fontSize: .em(1.0), lineSpacing: .em(0.16))
+        theme.heading5 = .heading(fontWeight: .semibold, fontSize: .em(0.96), lineSpacing: .em(0.16))
+        theme.heading6 = .heading(fontWeight: .semibold, fontSize: .em(0.92), lineSpacing: .em(0.16))
+        return theme
     }
 
     static func makeTable(_ configuration: BlockConfiguration, fastCellStyle: Bool) -> some View {

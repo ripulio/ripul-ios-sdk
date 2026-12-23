@@ -64,8 +64,13 @@ extension AgentBridge {
     /// always be handed back.
     func attemptSubmission(_ arguments: [Any?]) async -> SubmissionAnswer {
         let call = Self.pageCallScript("__ripulSubmitMessage", arguments, .nothing)
+        // A page from before targeted sends would ignore the destination
+        // argument. Refuse instead of sending to whatever tab it has active.
+        let targeted = arguments.count > 5
         let script = """
         if (typeof window.__ripulSubmitMessage !== 'function') return { missing: true };
+        if (\(targeted) && !window.__ripulSubmitMessage.supportsAgentTarget)
+            return { success: false, error: "Update the chat before sending to an agent." };
         const reply = await (async () => { \(call.script) })();
         return {
             success: reply?.success === true,

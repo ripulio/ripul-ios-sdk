@@ -312,5 +312,93 @@ final class ProjectBugsTests: XCTestCase {
         XCTAssertEqual(detail.bug.followUp, "Verify on iPad after TestFlight")
         XCTAssertEqual(detail.bug.fixedIn, "fe0fe37b3")
         XCTAssertEqual(detail.bug.resolution, "Removed length cap")
+        XCTAssertEqual(detail.bug.resolvedKind, .bug)
+    }
+
+    func testDecodesAndEncodesExtendedBugMetadataAndProjectMove() throws {
+        let json = """
+        {
+          "bugs": [
+            {
+              "id": "bug_20",
+              "projectId": "prj_2",
+              "projectName": "Wac 3.2",
+              "number": 5,
+              "title": "Split shifts across midnight",
+              "description": "Allow overnight split",
+              "kind": "feature",
+              "status": "open",
+              "severity": "medium",
+              "priority": "urgent",
+              "targetRelease": "3.2",
+              "platform": "iOS",
+              "component": "Payroll",
+              "reportedBy": "George",
+              "repoKey": "github.com/peter/wac",
+              "reportedById": "u1",
+              "reportedByName": "Bug filer 3.1",
+              "reportedByKind": "agent",
+              "reopenCount": 0,
+              "commentCount": 0,
+              "role": "owner",
+              "canEdit": true,
+              "canTriage": true,
+              "canVerify": true,
+              "createdAt": 1700000000000,
+              "updatedAt": 1700000200000
+            }
+          ],
+          "counts": { "open": 1, "inProgress": 0, "fixed": 0, "verified": 0, "total": 1 },
+          "projects": [{ "id": "prj_2", "name": "Wac 3.2", "role": "owner" }],
+          "releases": ["3.2", "3.1"],
+          "platforms": ["iOS", "Web"],
+          "components": ["Payroll"],
+          "reporters": ["George", "Peter"],
+          "labels": ["ios", "payroll"]
+        }
+        """.data(using: .utf8)!
+
+        let page = try XCTUnwrap(PendingQuestionStore.decodeBugListPage(json))
+        let bug = try XCTUnwrap(page.bugs.first)
+        XCTAssertEqual(bug.kind, .feature)
+        XCTAssertEqual(bug.resolvedKind, .feature)
+        XCTAssertEqual(bug.priority, .urgent)
+        XCTAssertEqual(bug.targetRelease, "3.2")
+        XCTAssertEqual(bug.platform, "iOS")
+        XCTAssertEqual(bug.component, "Payroll")
+        XCTAssertEqual(bug.reportedBy, "George")
+        XCTAssertEqual(bug.reportedByName, "Bug filer 3.1")
+        XCTAssertEqual(bug.repoKey, "github.com/peter/wac")
+        XCTAssertEqual(page.releases, ["3.2", "3.1"])
+        XCTAssertEqual(page.platforms, ["iOS", "Web"])
+        XCTAssertEqual(page.components, ["Payroll"])
+        XCTAssertEqual(page.reporters, ["George", "Peter"])
+        XCTAssertEqual(page.labels, ["ios", "payroll"])
+
+        let mergedPlatforms = BugPlatformPresets.merged(with: ["ios", "Catalyst"])
+        XCTAssertEqual(mergedPlatforms, ["iOS", "Android", "Web", "Mac", "Backend", "Catalyst"])
+
+        let patch = BugPatch(
+            projectId: "prj_2",
+            kind: .improvement,
+            priority: "",
+            targetRelease: "3.3",
+            platform: "Android",
+            component: "Calendar",
+            reportedBy: "Eden",
+            repoKey: "github.com/peter/wac",
+            files: ["src/calendar.swift:12"]
+        )
+        let encoded = try JSONSerialization.jsonObject(with: JSONEncoder().encode(patch)) as? [String: Any]
+        XCTAssertEqual(encoded?["projectId"] as? String, "prj_2")
+        XCTAssertEqual(encoded?["kind"] as? String, "improvement")
+        XCTAssertEqual(encoded?["priority"] as? String, "")
+        XCTAssertEqual(encoded?["targetRelease"] as? String, "3.3")
+        XCTAssertEqual(encoded?["platform"] as? String, "Android")
+        XCTAssertEqual(encoded?["component"] as? String, "Calendar")
+        XCTAssertEqual(encoded?["reportedBy"] as? String, "Eden")
+        XCTAssertEqual(encoded?["repoKey"] as? String, "github.com/peter/wac")
+        XCTAssertEqual(encoded?["files"] as? [String], ["src/calendar.swift:12"])
+        XCTAssertEqual(BugStatus.allowedTransitions(for: bug), BugStatus.allCases)
     }
 }

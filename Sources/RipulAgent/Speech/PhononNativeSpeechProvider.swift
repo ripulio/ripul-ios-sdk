@@ -2,6 +2,9 @@ import Foundation
 import AVFoundation
 import Compression
 import CryptoKit
+#if os(iOS)
+import UIKit
+#endif
 
 /// Injectable bridge to the compiled `PhononTTS` (`ptts`) Core ML runtime so
 /// `RipulAgent` can drive Phonon on iPhone and Mac without forcing every SDK
@@ -386,8 +389,30 @@ public final class PhononNativeSpeechProvider: NativeSpeechProviding {
     private var speakTask: Task<Void, Never>?
     private var generation: Int = 0
     private var isPaused: Bool = false
+    private var lifecycleObservers: [NSObjectProtocol] = []
 
-    public init() {}
+    public init() {
+        #if os(iOS)
+        let nc = NotificationCenter.default
+        for name in [UIApplication.didEnterBackgroundNotification, UIApplication.didReceiveMemoryWarningNotification] {
+            lifecycleObservers.append(
+                nc.addObserver(forName: name, object: nil, queue: .main) { [weak self] _ in
+                    MainActor.assumeIsolated { self?.releaseAudioEngineIfIdle() }
+                }
+            )
+        }
+        #endif
+    }
+
+    /// Tear down the idle audio engine on background/memory pressure so playback
+    /// buffers are not retained while no speech is active.
+    func releaseAudioEngineIfIdle() {
+        guard speakTask == nil, !isPaused, playerNode?.isPlaying != true else { return }
+        playerNode?.stop()
+        engine?.stop()
+        playerNode = nil
+        engine = nil
+    }
 
     public func listVoicesSync() -> [SpeechService.Voice] {
         Self.builtInVoiceCatalog

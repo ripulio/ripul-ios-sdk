@@ -1,11 +1,12 @@
 import XCTest
+import RipulTestSupport
 import SwiftUI
 @testable import RipulAgent
 
 final class NativeSourceHighlightingTests: XCTestCase {
     func testAutomaticTerminalOutputRecognizesSource() async throws {
-        let sdk = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
-        let swift = try String(contentsOf: sdk.appendingPathComponent("Sources/RipulAgent/Speech/RipulVoiceModeRequest.swift"))
+        let fixture = try RepositoryFixtures.required(["Sources/RipulAgent/Speech/RipulVoiceModeRequest.swift"], from: #filePath)
+        let swift = try String(contentsOf: fixture)
         let c = "#include <stdio.h>\nint main(void) {\n    printf(\"Hello world\\n\");\n    return 0;\n}\n"
         for source in [swift, c, swift + "\nSources/Example.swift:12:let pending = false\n"] {
             let result = await NativeSourceHighlighting.shared.attributed(.init(source: source, language: "auto", dark: true))

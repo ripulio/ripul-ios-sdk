@@ -53,9 +53,9 @@ struct CmsReportLibraryBlockView: View {
         }()
         VStack(alignment: .leading, spacing: 12) {
             let heading = props.string("heading") ?? "Pay period reports"
-            if !heading.isEmpty { Text(heading).font(.system(size: 18, weight: .bold)) }
+            if !heading.isEmpty { Text(heading).font(runtime.theme.font(exactly: 18, weight: .bold)) }
             if let intro = props.string("intro"), !intro.isEmpty {
-                Text(intro).font(.system(size: 13.5)).foregroundColor(runtime.theme.textSecondary)
+                Text(intro).font(runtime.theme.font(exactly: 13.5, weight: .regular)).foregroundColor(runtime.theme.textSecondary)
             }
             if case .error(let message) = state {
                 CmsQueryErrorView(message: message, querySlug: querySlug)
@@ -63,7 +63,7 @@ struct CmsReportLibraryBlockView: View {
                 if reports.isEmpty {
                     Label(props.string("emptyText") ?? "Each pay period’s report is kept here once it has been reconciled.",
                           systemImage: "doc.text")
-                        .font(.system(size: 13.5))
+                        .font(runtime.theme.font(exactly: 13.5, weight: .regular))
                         .foregroundColor(runtime.theme.textSecondary)
                         .padding(18)
                         .frame(maxWidth: .infinity, alignment: .leading)
@@ -87,9 +87,9 @@ struct CmsReportLibraryBlockView: View {
                     #endif
                     .toolbar {
                         ToolbarItem(placement: .confirmationAction) { Button("Done") { open = nil } }
-                        if kept.report.table != nil, let file = kept.report.csvFile() {
+                        if kept.report.table != nil {
                             ToolbarItem(placement: .primaryAction) {
-                                ShareLink(item: file) { Image(systemName: "square.and.arrow.up") }
+                                CmsSpreadsheetButton(report: kept.report) { Image(systemName: "square.and.arrow.up") }
                             }
                         }
                     }
@@ -102,14 +102,14 @@ struct CmsReportLibraryBlockView: View {
     private func card(_ k: Kept) -> some View {
         VStack(alignment: .leading, spacing: 6) {
             Text("PAY PERIOD · \(Self.day(k.from).uppercased()) – \(Self.day(k.to, year: true).uppercased())")
-                .font(.system(size: 11.5, weight: .bold)).tracking(1).foregroundColor(runtime.theme.textSecondary)
-            Text(k.report.title.isEmpty ? "Pay period report" : k.report.title).font(.system(size: 15, weight: .bold))
+                .font(runtime.theme.font(exactly: 11.5, weight: .bold)).tracking(1).foregroundColor(runtime.theme.textSecondary)
+            Text(k.report.title.isEmpty ? "Pay period report" : k.report.title).font(runtime.theme.font(exactly: 15, weight: .bold))
             if !k.report.stats.isEmpty {
                 ScrollView(.horizontal, showsIndicators: false) {
                     HStack(spacing: 6) {
                         ForEach(Array(k.report.stats.enumerated()), id: \.offset) { _, s in
-                            (Text(s.value).fontWeight(.bold).foregroundColor(runtime.theme.primary) + Text(" \(s.label)"))
-                                .font(.system(size: 12))
+                            (Text(s.value).font(runtime.theme.font(exactly: 12, weight: .bold)).foregroundColor(runtime.theme.primary) + Text(" \(s.label)"))
+                                .font(runtime.theme.font(exactly: 12, weight: .regular))
                                 .padding(.horizontal, 8).padding(.vertical, 3)
                                 .background(Capsule().fill(runtime.theme.tint))
                         }
@@ -118,13 +118,13 @@ struct CmsReportLibraryBlockView: View {
             }
             if let saved = k.savedAt {
                 Text("Reconciled \(saved.formatted(.dateTime.day().month(.abbreviated).year().locale(Locale(identifier: "en_GB"))))")
-                    .font(.system(size: 12)).foregroundColor(runtime.theme.textSecondary)
+                    .font(runtime.theme.font(exactly: 12, weight: .regular)).foregroundColor(runtime.theme.textSecondary)
             }
             HStack(spacing: 8) {
                 Button { open = k } label: { Label("Open full report", systemImage: "doc.richtext") }
                     .buttonStyle(.borderedProminent)
-                if k.report.table != nil, let file = k.report.csvFile() {
-                    ShareLink(item: file) { Label("Spreadsheet", systemImage: "tablecells") }
+                if k.report.table != nil {
+                    CmsSpreadsheetButton(report: k.report) { Label("Spreadsheet", systemImage: "tablecells") }
                         .buttonStyle(.bordered)
                 }
             }

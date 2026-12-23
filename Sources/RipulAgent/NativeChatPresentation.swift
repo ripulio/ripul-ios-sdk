@@ -11,6 +11,7 @@ public enum NativeRespondentLabelMode: String, Equatable, Sendable {
 public enum NativeWelcomePromptStyle: String, Equatable, Sendable {
     case cards
     case compact
+    case starter
 }
 
 public enum NativeReadAloudMode: String, Equatable, Sendable {
@@ -140,6 +141,8 @@ public struct NativeChatInputConfig: Equatable, Sendable {
         }
         let buttons = features["chatActionButtons"] as? [[String: Any]] ?? []
         let hasWebSendReplacement = buttons.contains { ($0["eventName"] as? String) == "chat:send" }
+        let timelineMode = (features["timelineMode"] as? String)?.lowercased()
+        let isDeveloperContext = timelineMode == "developer" || timelineMode == "admin"
         var config = NativeChatInputConfig()
         config.glassStyle = str("chatInputGlassStyle")
         config.layout = str("chatInputLayout") ?? "twoRow"
@@ -148,7 +151,9 @@ public struct NativeChatInputConfig: Equatable, Sendable {
         config.hidePromptHistoryButton = features["hidePromptHistoryButton"] as? Bool ?? false
         config.hideMicButton = features["hideMicButton"] as? Bool ?? false
         config.hideSendButton = (features["hideSendButton"] as? Bool ?? false) && !hasWebSendReplacement
-        config.hideContextPickerButton = features["hideContextPickerButton"] as? Bool ?? false
+        // The screen/element context picker is a developer tool; hidden by default
+        // outside developer/admin view contexts unless explicitly opted in (false).
+        config.hideContextPickerButton = features["hideContextPickerButton"] as? Bool ?? !isDeveloperContext
         config.hideNoteButton = features["hideNoteButton"] as? Bool ?? false
         config.imageAttachments = features["imageAttachments"] as? Bool ?? true
         config.plusMenuItems = NativeAllowlist.parse(features["plusMenuItems"])
@@ -161,6 +166,18 @@ public struct NativeChatInputConfig: Equatable, Sendable {
     }
 }
 
+public struct NativeChatWelcomePromptGroup: Equatable, Sendable {
+    public let title: String
+    public let emphasis: String?
+    public let rows: [NativeChatWelcomePrompt]
+
+    public init(title: String, emphasis: String? = nil, rows: [NativeChatWelcomePrompt]) {
+        self.title = title
+        self.emphasis = emphasis
+        self.rows = rows
+    }
+}
+
 public struct NativeChatWelcomePrompt: Equatable, Identifiable, Sendable {
     public let id: String
     public let icon: String
@@ -170,6 +187,7 @@ public struct NativeChatWelcomePrompt: Equatable, Identifiable, Sendable {
     public let eventName: String?
     public let immediateSubmit: Bool
     public let openImagePicker: Bool
+    public let more: NativeChatWelcomePromptGroup?
 
     public init(
         id: String,
@@ -179,7 +197,8 @@ public struct NativeChatWelcomePrompt: Equatable, Identifiable, Sendable {
         example: String,
         eventName: String? = nil,
         immediateSubmit: Bool = false,
-        openImagePicker: Bool = false
+        openImagePicker: Bool = false,
+        more: NativeChatWelcomePromptGroup? = nil
     ) {
         self.id = id
         self.icon = icon
@@ -189,6 +208,7 @@ public struct NativeChatWelcomePrompt: Equatable, Identifiable, Sendable {
         self.eventName = eventName
         self.immediateSubmit = immediateSubmit
         self.openImagePicker = openImagePicker
+        self.more = more
     }
 }
 
@@ -228,9 +248,11 @@ public struct NativeChatPresentationConfig: Equatable, Sendable {
 
     public var hideWelcomeScreen: Bool = false
     public var welcomeReady: Bool = true
+    public var welcomeEyebrow: String? = nil
     public var welcomeLogoUrl: String? = nil
     public var welcomeLogoWidth: String? = nil
     public var welcomeTitle: String? = nil
+    public var welcomeEmphasis: String? = nil
     public var welcomeDescription: String? = nil
     public var emptyText: String? = nil
     public var welcomeTextColor: String? = nil
@@ -252,6 +274,7 @@ public struct NativeChatPresentationConfig: Equatable, Sendable {
     public var hasAnyAssistantBubbleAction: Bool {
         bubbleActions.allows("copy")
             || bubbleActions.allows("reply")
+            || bubbleActions.allows("pin")
             || bubbleActions.allows("readAloud")
             || bubbleActions.allows("time")
     }
@@ -259,6 +282,7 @@ public struct NativeChatPresentationConfig: Equatable, Sendable {
     public var hasAnyUserBubbleAction: Bool {
         bubbleActions.allows("copy")
             || bubbleActions.allows("reply")
+            || bubbleActions.allows("pin")
             || bubbleActions.allows("time")
             || userMessageNavigation
     }
@@ -287,7 +311,11 @@ public struct NativeChatPresentationConfig: Equatable, Sendable {
     }
 
     public var showsWelcomeScreen: Bool {
-        !hideWelcomeScreen && (!welcomePrompts.isEmpty || welcomeTitle != nil || welcomeLogoUrl != nil || welcomeDescription != nil)
+        guard !hideWelcomeScreen else { return false }
+        if welcomePromptStyle == .starter {
+            return !welcomePrompts.isEmpty
+        }
+        return !welcomePrompts.isEmpty || welcomeTitle != nil || welcomeLogoUrl != nil || welcomeDescription != nil
     }
 
     /// Parses a CSS border-radius value like `"14px"` or `"12"` into points.
@@ -355,9 +383,11 @@ public struct NativeChatPresentationConfig: Equatable, Sendable {
 
         config.hideWelcomeScreen = dict["hideWelcomeScreen"] as? Bool ?? false
         config.welcomeReady = dict["welcomeReady"] as? Bool ?? true
+        config.welcomeEyebrow = str("welcomeEyebrow")
         config.welcomeLogoUrl = str("welcomeLogoUrl")
         config.welcomeLogoWidth = str("welcomeLogoWidth")
         config.welcomeTitle = str("welcomeTitle")
+        config.welcomeEmphasis = str("welcomeEmphasis")
         config.welcomeDescription = str("welcomeDescription")
         config.emptyText = str("emptyText")
         config.welcomeTextColor = str("welcomeTextColor")
@@ -366,28 +396,44 @@ public struct NativeChatPresentationConfig: Equatable, Sendable {
             config.welcomePromptStyle = parsed
         }
         config.welcomePromptBackgroundColor = str("welcomePromptBackgroundColor")
-
-        if let rawPrompts = dict["welcomePrompts"] as? [[String: Any]] {
-            config.welcomePrompts = rawPrompts.enumerated().compactMap { index, entry in
-                let title = (entry["title"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
-                let example = (entry["example"] as? String) ?? ""
-                let eventName = (entry["eventName"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines)
-                guard !title.isEmpty || !example.isEmpty || !(eventName ?? "").isEmpty else { return nil }
-                let icon = (entry["icon"] as? String) ?? ""
-                let description = (entry["description"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines)
-                return NativeChatWelcomePrompt(
-                    id: "\(index):\(title):\(example)",
-                    icon: icon,
-                    title: title,
-                    description: (description?.isEmpty == false) ? description : nil,
-                    example: example,
-                    eventName: (eventName?.isEmpty == false) ? eventName : nil,
-                    immediateSubmit: entry["immediateSubmit"] as? Bool ?? false,
-                    openImagePicker: entry["openImagePicker"] as? Bool ?? false
-                )
-            }
-        }
+        config.welcomePrompts = parseWelcomePrompts(dict["welcomePrompts"])
         return config
+    }
+
+    private static func parseWelcomePrompts(_ raw: Any?, idPrefix: String = "") -> [NativeChatWelcomePrompt] {
+        guard let entries = raw as? [[String: Any]] else { return [] }
+        return entries.enumerated().compactMap { index, entry in
+            let title = (entry["title"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+            let example = (entry["example"] as? String) ?? ""
+            let eventName = (entry["eventName"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines)
+            var moreGroup: NativeChatWelcomePromptGroup? = nil
+            if let moreDict = entry["more"] as? [String: Any] {
+                let moreTitle = (moreDict["title"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+                let moreEmphasis = (moreDict["emphasis"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines)
+                let moreRows = parseWelcomePrompts(moreDict["rows"], idPrefix: "\(idPrefix)\(index).")
+                if !moreTitle.isEmpty && !moreRows.isEmpty {
+                    moreGroup = NativeChatWelcomePromptGroup(
+                        title: moreTitle,
+                        emphasis: (moreEmphasis?.isEmpty == false) ? moreEmphasis : nil,
+                        rows: moreRows
+                    )
+                }
+            }
+            guard !title.isEmpty || !example.isEmpty || !(eventName ?? "").isEmpty || moreGroup != nil else { return nil }
+            let icon = (entry["icon"] as? String) ?? ""
+            let description = (entry["description"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines)
+            return NativeChatWelcomePrompt(
+                id: "\(idPrefix)\(index):\(title):\(example)",
+                icon: icon,
+                title: title,
+                description: (description?.isEmpty == false) ? description : nil,
+                example: example,
+                eventName: (eventName?.isEmpty == false) ? eventName : nil,
+                immediateSubmit: entry["immediateSubmit"] as? Bool ?? false,
+                openImagePicker: entry["openImagePicker"] as? Bool ?? false,
+                more: moreGroup
+            )
+        }
     }
 
     /// Builds a live `NativeChatPresentationConfig` directly from a `ViewContext.features`
@@ -431,36 +477,198 @@ extension MastheadConfig {
 // MARK: - Row Filtering for End-User Presentation
 
 enum NativeChatPresentationFilter {
-    /// Mirrors web `withoutToolRows` (`useChatItems.ts`) and `showThinkingPanels`:
-    /// - Fast O(1) pass-through when tools and thinking are both visible.
-    /// - Drops `.thinking` rows when `hidesThinking` is true.
-    /// - Drops `.toolGroup` rows when `hideToolCalls` is true, except the trailing
-    ///   row while it still has running/pending calls (drawn as `NativeChatWorkingSign`).
+    struct FilterResult {
+        let rows: [NativeChatRow]
+        /// Maps raw row IDs absorbed into a coalesced row -> the emitted row ID so
+        /// incremental dirty-row updates and scroll-position restorations stay exact.
+        let sourceToEmittedId: [String: String]
+    }
+
+    /// Mirrors web `withoutToolRows` (`useChatItems.ts`) and `showThinkingPanels`, and
+    /// coalesces consecutive work bursts (`toolGroup` + interleaved `thinking`) when
+    /// thinking is `.folded` or `.none` so a single investigation never fragments into
+    /// a vertical ladder of alternating pills.
     static func visibleRows(
         _ rows: [NativeChatRow],
-        presentation: NativeChatPresentationConfig
+        presentation: NativeChatPresentationConfig,
+        thinkingMode: ThinkingDisplayMode = .open
     ) -> [NativeChatRow] {
-        guard presentation.hideToolCalls || !presentation.showThinkingPanels else {
-            return rows
-        }
-        let lastRowId = rows.last?.id
-        var filtered: [NativeChatRow] = []
-        filtered.reserveCapacity(rows.count)
-        for row in rows {
-            switch row {
-            case .thinking:
-                continue
-            case .toolGroup(let group):
-                if !presentation.hideToolCalls {
-                    filtered.append(row)
-                } else if row.id == lastRowId && groupHasActiveTool(group) {
+        filter(rows, presentation: presentation, thinkingMode: thinkingMode).rows
+    }
+
+    static func filter(
+        _ rows: [NativeChatRow],
+        presentation: NativeChatPresentationConfig,
+        thinkingMode: ThinkingDisplayMode = .open
+    ) -> FilterResult {
+        // 1. End-user hidden-tools mode: hide thinking and completed tool groups;
+        //    keep only a trailing active group as a working indicator.
+        if presentation.hideToolCalls {
+            let lastRowId = rows.last?.id
+            var filtered: [NativeChatRow] = []
+            filtered.reserveCapacity(rows.count)
+            for row in rows {
+                switch row {
+                case .thinking:
+                    continue
+                case .toolGroup(let group):
+                    if row.id == lastRowId && groupHasActiveTool(group) {
+                        filtered.append(row)
+                    }
+                default:
                     filtered.append(row)
                 }
+            }
+            return FilterResult(rows: filtered, sourceToEmittedId: [:])
+        }
+
+        let effectiveThinking: ThinkingDisplayMode = presentation.hidesThinking ? .none : thinkingMode
+
+        // 2. Open thinking mode: preserve every thinking panel inline in chronological order.
+        if effectiveThinking == .open {
+            return FilterResult(rows: rows, sourceToEmittedId: [:])
+        }
+
+        // 3. Folded or hidden thinking mode: coalesce consecutive internal activity
+        //    (`toolGroup` + `thinking`) into one chronologically faithful burst while
+        //    never reordering tools across substantive embedded cards (`taskRuns`, `agentComms`).
+        let keepFoldedThinking = effectiveThinking == .folded
+        var result: [NativeChatRow] = []
+        result.reserveCapacity(rows.count)
+        var idMap: [String: String] = [:]
+
+        var pendingGroups: [NativeChatToolGroup] = []
+        var pendingThoughts: [(row: NativeChatRow, chatId: String, timestamp: Double, step: NativeChatThinkingStep)] = []
+        var unlabeledThoughtStart = 0
+
+        func flushBurst() {
+            guard !pendingGroups.isEmpty || !pendingThoughts.isEmpty else { return }
+            defer {
+                pendingGroups.removeAll(keepingCapacity: true)
+                pendingThoughts.removeAll(keepingCapacity: true)
+                unlabeledThoughtStart = 0
+            }
+
+            if pendingGroups.isEmpty {
+                guard keepFoldedThinking else { return }
+                if pendingThoughts.count == 1 {
+                    result.append(pendingThoughts[0].row)
+                    return
+                }
+                let first = pendingThoughts[0]
+                let burstId = "thinking-burst:\(first.row.id)"
+                let merged = NativeChatToolGroup(
+                    id: burstId,
+                    chatId: first.chatId,
+                    updatedAt: pendingThoughts.map(\.timestamp).max() ?? first.timestamp,
+                    tools: [],
+                    callIdsByToolId: [:],
+                    taskRuns: [],
+                    agentComms: [],
+                    calls: [],
+                    allCallIds: [],
+                    foldedThinking: pendingThoughts.map(\.step)
+                )
+                let emitted = NativeChatRow.toolGroup(merged)
+                let emittedId = emitted.id
+                for thought in pendingThoughts {
+                    idMap[thought.row.id] = emittedId
+                }
+                result.append(emitted)
+                return
+            }
+
+            let thoughts = keepFoldedThinking ? pendingThoughts.map(\.step) : []
+            let merged = NativeChatMessageStore.mergeToolGroups(pendingGroups, foldedThinking: thoughts)
+            let emitted = NativeChatRow.toolGroup(merged)
+            let emittedId = emitted.id
+            if pendingGroups.count > 1 || !pendingThoughts.isEmpty {
+                for group in pendingGroups {
+                    let rawId = "toolGroup:\(group.id)"
+                    if rawId != emittedId {
+                        idMap[rawId] = emittedId
+                    }
+                }
+                for thought in pendingThoughts {
+                    idMap[thought.row.id] = emittedId
+                }
+            }
+            result.append(emitted)
+        }
+
+        for row in rows {
+            switch row {
+            case .thinking(let msg):
+                if !keepFoldedThinking {
+                    // Dropping thinking must NOT split consecutive tool groups; just skip it.
+                    continue
+                }
+                if pendingGroups.last?.hasEmbeddedCards == true {
+                    flushBurst()
+                }
+                let content = msg.thinking ?? ""
+                guard !content.isEmpty || msg.isThinkingStreaming else { continue }
+                let step = NativeChatThinkingStep(
+                    id: row.id,
+                    content: content,
+                    isStreaming: msg.isThinkingStreaming,
+                    nextActivityLabel: nil
+                )
+                pendingThoughts.append((row: row, chatId: msg.chatId ?? "chat", timestamp: msg.timestamp, step: step))
+
+            case .toolGroup(let group):
+                if pendingGroups.last?.hasEmbeddedCards == true {
+                    flushBurst()
+                }
+                if keepFoldedThinking && unlabeledThoughtStart < pendingThoughts.count {
+                    let label = activityContextLabel(for: group)
+                    if let label {
+                        for idx in unlabeledThoughtStart..<pendingThoughts.count {
+                            let existing = pendingThoughts[idx].step
+                            pendingThoughts[idx].step = NativeChatThinkingStep(
+                                id: existing.id,
+                                content: existing.content,
+                                isStreaming: existing.isStreaming,
+                                nextActivityLabel: label
+                            )
+                        }
+                    }
+                    unlabeledThoughtStart = pendingThoughts.count
+                }
+                pendingGroups.append(group)
+                // Flush after substantive cards (`taskRuns` / `agentComms`) so subsequent
+                // tools or thinking stay chronologically below those cards.
+                if group.hasEmbeddedCards {
+                    flushBurst()
+                }
+
             default:
-                filtered.append(row)
+                flushBurst()
+                result.append(row)
             }
         }
-        return filtered
+
+        flushBurst()
+        return FilterResult(rows: result, sourceToEmittedId: idMap)
+    }
+
+    private static func activityContextLabel(for group: NativeChatToolGroup) -> String? {
+        if let firstTool = group.tools.first {
+            if group.tools.count == 1 {
+                return firstTool.label
+            }
+            let totalCalls = group.tools.reduce(0) { $0 + $1.count }
+            return "\(totalCalls) tool \(totalCalls == 1 ? "call" : "calls")"
+        }
+        if let comms = group.agentComms.first {
+            return comms.presentation.target.name.isEmpty
+                ? comms.presentation.verb
+                : "\(comms.presentation.verb) \(comms.presentation.target.name)"
+        }
+        if let task = group.taskRuns.first {
+            return task.snapshot.title
+        }
+        return nil
     }
 
     static func groupHasActiveTool(_ group: NativeChatToolGroup) -> Bool {
@@ -585,13 +793,15 @@ struct NativeChatWorkingSign: View {
     }
 }
 
-// MARK: - Native Welcome Screen (Site-Key / Embedded Chats)
+// MARK: - Native Welcome Screen (Site-Key / Embedded & First-Party Starter Chats)
 
-@available(iOS 16.0, macOS 14.0, *)
+@available(iOS 17.0, macOS 14.0, *)
 struct NativeChatWelcomeView: View {
     let presentation: NativeChatPresentationConfig
     let topInset: CGFloat
     let bottomInset: CGFloat
+    var chatId: String? = nil
+    var embedsInOuterScroll: Bool = false
     let onSelectPrompt: (NativeChatWelcomePrompt) -> Void
 
     private var accentColor: Color {
@@ -623,9 +833,24 @@ struct NativeChatWelcomeView: View {
     }
 
     var body: some View {
+        if presentation.welcomePromptStyle == .starter {
+            NativeChatStarterView(
+                presentation: presentation,
+                topInset: topInset,
+                bottomInset: bottomInset,
+                chatId: chatId,
+                embedsInOuterScroll: embedsInOuterScroll,
+                onSelectPrompt: onSelectPrompt
+            )
+        } else {
+            siteKeyWelcomeBody
+        }
+    }
+
+    @ViewBuilder
+    private var siteKeyWelcomeBody: some View {
         let isCompact = presentation.welcomePromptStyle == .compact
-        ScrollView {
-            LazyVStack(alignment: isCompact ? .leading : .center, spacing: isCompact ? 10 : 14) {
+        let stack = LazyVStack(alignment: isCompact ? .leading : .center, spacing: isCompact ? 10 : 14) {
                 if let logoUrl = presentation.welcomeLogoUrl, let url = URL(string: logoUrl) {
                     AsyncImage(url: url) { phase in
                         switch phase {
@@ -681,8 +906,18 @@ struct NativeChatWelcomeView: View {
             .padding(.horizontal, isCompact ? 16 : 20)
             .padding(.top, max(topInset, 0) + (isCompact ? 16 : 28))
             .padding(.bottom, max(bottomInset, 0) + 24)
+
+        Group {
+            if embedsInOuterScroll {
+                stack
+            } else {
+                ScrollView {
+                    stack
+                }
+                .scrollDismissesKeyboard(.interactively)
+                .modifier(WelcomeScrollEdgeEffectModifier())
+            }
         }
-        .modifier(WelcomeScrollEdgeEffectModifier())
         .background(
             (Color(cssColor: presentation.effectiveWelcomeBackgroundHex) ?? Color.clear)
                 .ignoresSafeArea()
@@ -863,5 +1098,339 @@ private struct WelcomeScrollEdgeEffectModifier: ViewModifier {
         #else
         content
         #endif
+    }
+}
+
+// MARK: - First-Party Native Starter Screen (mirrors V2StarterScreen)
+
+extension RipulColorRole {
+    /// The website's three companion dot accents alongside `.accent` teal
+    /// (website/public/css/site.css, chrome-extension/src/themes/namedColours.ts).
+    static let starterCoral = RipulColorRole("starterCoral", default: "#e2714f", dark: "#f0947a", label: "Starter dot coral")
+    static let starterSun = RipulColorRole("starterSun", default: "#d9a43c", dark: "#f1c56f", label: "Starter dot sun")
+    static let starterLilac = RipulColorRole("starterLilac", default: "#8d86d6", dark: "#aaa4ee", label: "Starter dot lilac")
+}
+
+/// The cut dot of the "i" in Ripul (`M5.2 60.4 A46 46 0 1 0 91 29.2 Z` in 0...100).
+struct RipulCutDotShape: Shape {
+    func path(in rect: CGRect) -> Path {
+        let side = min(rect.width, rect.height)
+        let center = CGPoint(x: rect.midX, y: rect.midY)
+        let radius = side * 0.46
+        let start = Angle(radians: atan2(60.4 - 50.0, 5.2 - 50.0))
+        let end = Angle(radians: atan2(29.2 - 50.0, 91.0 - 50.0))
+        var path = Path()
+        // In SwiftUI's y-down coordinates, `clockwise: true` sweeps visually
+        // counter-clockwise through the bottom-right large arc, leaving the
+        // diagonal cut across the top-left.
+        path.addArc(center: center, radius: radius, startAngle: start, endAngle: end, clockwise: true)
+        path.closeSubpath()
+        return path
+    }
+}
+
+private struct StarterRowButtonStyle: ButtonStyle {
+    func makeBody(configuration: Configuration) -> some View {
+        configuration.label
+            .background(
+                configuration.isPressed ? Color.ripul(.text).opacity(0.05) : Color.clear,
+                in: RoundedRectangle(cornerRadius: 10, style: .continuous)
+            )
+    }
+}
+
+@available(iOS 17.0, macOS 14.0, *)
+struct NativeChatStarterView: View {
+    let presentation: NativeChatPresentationConfig
+    let topInset: CGFloat
+    let bottomInset: CGFloat
+    var chatId: String? = nil
+    var embedsInOuterScroll: Bool = false
+    let onSelectPrompt: (NativeChatWelcomePrompt) -> Void
+
+    @Environment(\.displayScale) private var displayScale
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    #if os(iOS)
+    @Environment(\.horizontalSizeClass) private var horizontalSizeClass
+    #endif
+    @State private var openIndex: Int? = nil
+    @State private var viewportHeight: CGFloat = 0
+    @State private var revealed: Bool = false
+
+    @ScaledMetric(relativeTo: .caption) private var scaledEyebrowSize: CGFloat = 11.5
+    @ScaledMetric(relativeTo: .largeTitle) private var scaledCompactHeadingSize: CGFloat = 44
+    @ScaledMetric(relativeTo: .largeTitle) private var scaledRegularHeadingSize: CGFloat = 48
+    @ScaledMetric(relativeTo: .body) private var scaledRowTitleSize: CGFloat = 16.5
+    @ScaledMetric(relativeTo: .subheadline) private var scaledRowDescriptionSize: CGFloat = 14
+    @ScaledMetric(relativeTo: .footnote) private var scaledHintSize: CGFloat = 13.5
+
+    /// The website's four list-dot colour roles, in the exact order V2StarterScreen cycles them.
+    static let dotRoles: [RipulColorRole] = [.accent, .starterCoral, .starterSun, .starterLilac]
+
+    private var isRegularWidth: Bool {
+        #if os(iOS)
+        horizontalSizeClass == .regular
+        #else
+        true
+        #endif
+    }
+
+    private var eyebrowSize: CGFloat { min(max(scaledEyebrowSize, 11), 15) }
+    private var headingSize: CGFloat {
+        let base = isRegularWidth ? scaledRegularHeadingSize : scaledCompactHeadingSize
+        return min(max(base, 36), 60)
+    }
+    private var rowTitleSize: CGFloat { min(max(scaledRowTitleSize, 15), 24) }
+    private var rowDescriptionSize: CGFloat { min(max(scaledRowDescriptionSize, 13), 20) }
+    private var hintSize: CGFloat { min(max(scaledHintSize, 12), 18) }
+    private var horizontalPadding: CGFloat { isRegularWidth ? 40 : 24 }
+
+    private var activeGroup: NativeChatWelcomePromptGroup? {
+        guard let openIndex, presentation.welcomePrompts.indices.contains(openIndex) else { return nil }
+        return presentation.welcomePrompts[openIndex].more
+    }
+
+    private var currentTitle: String {
+        activeGroup?.title ?? presentation.welcomeTitle ?? "What shall we work on?"
+    }
+
+    private var currentEmphasis: String? {
+        if let group = activeGroup { return group.emphasis }
+        return presentation.welcomeEmphasis
+    }
+
+    private var currentRows: [NativeChatWelcomePrompt] {
+        activeGroup?.rows ?? presentation.welcomePrompts
+    }
+
+    private var hairlineHeight: CGFloat {
+        1 / max(displayScale, 1)
+    }
+
+    private var minimumCenteredHeight: CGFloat {
+        guard !embedsInOuterScroll, viewportHeight > 0 else { return 0 }
+        let verticalPadding = max(topInset, 0) + 24 + max(bottomInset, 0) + 32
+        return max(0, viewportHeight - verticalPadding)
+    }
+
+    private func dotColor(at index: Int) -> Color {
+        Color.ripul(Self.dotRoles[index % Self.dotRoles.count])
+    }
+
+    private func triggerReveal() {
+        if reduceMotion {
+            revealed = true
+            return
+        }
+        var reset = Transaction()
+        reset.disablesAnimations = true
+        withTransaction(reset) {
+            revealed = false
+        }
+        DispatchQueue.main.async {
+            revealed = true
+        }
+    }
+
+    var body: some View {
+        Group {
+            if embedsInOuterScroll {
+                starterColumn(onScrollTop: {})
+            } else {
+                ScrollViewReader { proxy in
+                    ScrollView {
+                        starterColumn {
+                            proxy.scrollTo("starter-top", anchor: .top)
+                        }
+                    }
+                    .scrollDismissesKeyboard(.interactively)
+                    .modifier(WelcomeScrollEdgeEffectModifier())
+                    .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { height in
+                        if abs(viewportHeight - height) > 1 {
+                            viewportHeight = height
+                        }
+                    }
+                }
+                .background(Color.ripul(.canvas).ignoresSafeArea())
+            }
+        }
+        .onAppear { triggerReveal() }
+        .onChange(of: chatId) {
+            openIndex = nil
+            triggerReveal()
+        }
+        .onChange(of: presentation) {
+            openIndex = nil
+            triggerReveal()
+        }
+        .accessibilityElement(children: .contain)
+        .accessibilityIdentifier("NativeChatStarter.root")
+    }
+
+    private func starterColumn(onScrollTop: @escaping () -> Void) -> some View {
+        LazyVStack(alignment: .leading, spacing: 0) {
+            Color.clear
+                .frame(height: 0)
+                .id("starter-top")
+
+            eyebrowRow(onScrollTop: onScrollTop)
+                .padding(.bottom, 14)
+                .opacity(revealed ? 1 : 0)
+                .offset(y: revealed ? 0 : 8)
+                .animation(reduceMotion ? nil : .easeOut(duration: 0.36), value: revealed)
+
+            headingText
+                .padding(.bottom, 28)
+                .opacity(revealed ? 1 : 0)
+                .offset(y: revealed ? 0 : 8)
+                .animation(reduceMotion ? nil : .easeOut(duration: 0.36).delay(0.04), value: revealed)
+
+            Rectangle()
+                .fill(Color.ripul(.separator))
+                .frame(height: hairlineHeight)
+
+            ForEach(Array(currentRows.enumerated()), id: \.element.id) { index, row in
+                VStack(alignment: .leading, spacing: 0) {
+                    Button {
+                        if openIndex == nil && row.more != nil {
+                            openIndex = index
+                            onScrollTop()
+                            triggerReveal()
+                        } else {
+                            onSelectPrompt(row)
+                        }
+                    } label: {
+                        HStack(alignment: .center, spacing: 12) {
+                            HStack(alignment: .top, spacing: 14) {
+                                Circle()
+                                    .fill(dotColor(at: index))
+                                    .frame(width: 9, height: 9)
+                                    .padding(.top, max(4, round(rowTitleSize * 0.36)))
+                                    .accessibilityHidden(true)
+
+                                VStack(alignment: .leading, spacing: 2) {
+                                    Text(row.title)
+                                        .font(.ripul(size: rowTitleSize, weight: .semibold))
+                                        .foregroundStyle(.ripul(.text))
+                                        .lineSpacing(2)
+                                        .multilineTextAlignment(.leading)
+
+                                    if let desc = row.description, !desc.isEmpty {
+                                        Text(desc)
+                                            .font(.ripul(size: rowDescriptionSize))
+                                            .foregroundStyle(.ripul(.textSecondary))
+                                            .lineSpacing(2.5)
+                                            .multilineTextAlignment(.leading)
+                                    }
+                                }
+                            }
+
+                            Spacer(minLength: 8)
+
+                            if openIndex == nil && row.more != nil {
+                                Image(systemName: "chevron.right")
+                                    .font(.ripulIcon(size: 13, weight: .regular))
+                                    .foregroundStyle(.ripul(.textTertiary))
+                                    .accessibilityHidden(true)
+                            }
+                        }
+                        .padding(.horizontal, 4)
+                        .padding(.vertical, 14)
+                        .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
+                        .contentShape(Rectangle())
+                    }
+                    .buttonStyle(StarterRowButtonStyle())
+                    .accessibilityIdentifier("NativeChatStarter.row.\(row.title)")
+
+                    Rectangle()
+                        .fill(Color.ripul(.separator))
+                        .frame(height: hairlineHeight)
+                }
+                .opacity(revealed ? 1 : 0)
+                .offset(y: revealed ? 0 : 8)
+                .animation(
+                    reduceMotion ? nil : .easeOut(duration: 0.36).delay(0.08 + Double(min(index, 6)) * 0.035),
+                    value: revealed
+                )
+            }
+
+            Text("Or say what you want in your own words.")
+                .font(.ripul(size: hintSize))
+                .foregroundStyle(.ripul(.textTertiary))
+                .padding(.top, 18)
+                .opacity(revealed ? 1 : 0)
+                .offset(y: revealed ? 0 : 8)
+                .animation(
+                    reduceMotion ? nil : .easeOut(duration: 0.36).delay(0.08 + Double(min(currentRows.count, 6)) * 0.035),
+                    value: revealed
+                )
+                .accessibilityIdentifier("NativeChatStarter.hint")
+        }
+        .frame(maxWidth: 560, alignment: .leading)
+        .frame(maxWidth: .infinity, minHeight: minimumCenteredHeight, alignment: .center)
+        .padding(.horizontal, horizontalPadding)
+        .padding(.top, max(topInset, 0) + 24)
+        .padding(.bottom, max(bottomInset, 0) + 32)
+    }
+
+    private func eyebrowRow(onScrollTop: @escaping () -> Void) -> some View {
+        HStack(spacing: 10) {
+            RipulCutDotShape()
+                .fill(Color.ripul(.accent))
+                .frame(width: 15, height: 15)
+                .accessibilityHidden(true)
+
+            if activeGroup != nil {
+                Button {
+                    openIndex = nil
+                    onScrollTop()
+                    triggerReveal()
+                } label: {
+                    Text("\u{2190} Back")
+                        .font(.ripul(size: eyebrowSize, weight: .bold))
+                        .tracking(1.6)
+                        .textCase(.uppercase)
+                        .foregroundStyle(.ripul(.accent))
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel("Back")
+                .accessibilityIdentifier("NativeChatStarter.back")
+            } else if let eyebrow = presentation.welcomeEyebrow, !eyebrow.isEmpty {
+                Text(eyebrow)
+                    .font(.ripul(size: eyebrowSize, weight: .bold))
+                    .tracking(1.6)
+                    .textCase(.uppercase)
+                    .foregroundStyle(.ripul(.accent))
+                    .accessibilityIdentifier("NativeChatStarter.eyebrow")
+            }
+        }
+    }
+
+    @ViewBuilder
+    private var headingText: some View {
+        let tightLeading = -(headingSize * 0.20)
+        let editorialTracking = -(headingSize * 0.012)
+        if let emphasis = currentEmphasis, !emphasis.isEmpty, currentTitle.hasSuffix(emphasis) {
+            let plain = String(currentTitle.dropLast(emphasis.count))
+            let plainPart = Text(plain)
+                .font(.ripul(size: headingSize, family: .display))
+                .foregroundStyle(Color.ripul(.text))
+            let emphasisPart = Text(emphasis)
+                .font(.ripul(size: headingSize, family: .display, italic: true))
+                .foregroundStyle(Color.ripul(.accent))
+            Text("\(plainPart)\(emphasisPart)")
+                .tracking(editorialTracking)
+                .lineSpacing(tightLeading)
+                .multilineTextAlignment(.leading)
+                .accessibilityIdentifier("NativeChatStarter.title")
+        } else {
+            Text(currentTitle)
+                .font(.ripul(size: headingSize, family: .display))
+                .tracking(editorialTracking)
+                .lineSpacing(tightLeading)
+                .foregroundStyle(.ripul(.text))
+                .multilineTextAlignment(.leading)
+                .accessibilityIdentifier("NativeChatStarter.title")
+        }
     }
 }

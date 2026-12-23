@@ -7,8 +7,27 @@ import Foundation
 public enum StandaloneNetworkPolicy {
     public static func install() { URLProtocol.registerClass(StandaloneBlockedRequest.self) }
     private static let speechMarker = "RipulNativeElevenLabsRequest"
+    private static let tailscaleInstallerMarker = "RipulNativeTailscaleInstallerRequest"
     static func authorizeDirectSpeech(_ request: NSMutableURLRequest) {
         URLProtocol.setProperty(true, forKey: speechMarker, in: request)
+    }
+    public static func authorizeTailscaleInstaller(_ request: NSMutableURLRequest) {
+        URLProtocol.setProperty(true, forKey: tailscaleInstallerMarker, in: request)
+    }
+    public static func isTailscaleInstallerRequest(_ request: URLRequest) -> Bool {
+        guard URLProtocol.property(forKey: tailscaleInstallerMarker, in: request) as? Bool == true,
+              let url = request.url, url.scheme?.lowercased() == "https",
+              url.host?.lowercased() == "pkgs.tailscale.com",
+              url.port == nil || url.port == 443, url.user == nil, url.password == nil,
+              (request.httpMethod ?? "GET") == "GET" else { return false }
+        if (url.path == "/stable" || url.path == "/stable/"), url.query == "mode=json" {
+            return true
+        }
+        if url.path.hasPrefix("/stable/") && url.path.hasSuffix(".pkg") && url.query == nil {
+            let name = String(url.path.dropFirst("/stable/".count))
+            return !name.isEmpty && !name.contains("/") && !name.contains("..")
+        }
+        return false
     }
     static func isDirectSpeechRequest(_ request: URLRequest) -> Bool {
         guard URLProtocol.property(forKey: speechMarker, in: request) as? Bool == true,
@@ -30,7 +49,8 @@ public enum StandaloneNetworkPolicy {
 
 private final class StandaloneBlockedRequest: URLProtocol {
     override class func canInit(with request: URLRequest) -> Bool {
-        if StandaloneNetworkPolicy.isDirectSpeechRequest(request) { return false }
+        if StandaloneNetworkPolicy.isDirectSpeechRequest(request)
+            || StandaloneNetworkPolicy.isTailscaleInstallerRequest(request) { return false }
         guard let url = request.url else { return false }
         return StandaloneNetworkPolicy.denies(url, standalone: UserDefaults.standard.bool(forKey: "ripul.standalone.enabled"))
     }

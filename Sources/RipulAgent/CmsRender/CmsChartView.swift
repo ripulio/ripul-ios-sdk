@@ -121,13 +121,9 @@ struct CmsChartView: View {
 
     private func colorFor(_ key: String, index: Int) -> Color {
         if let explicit = seriesColors?[key] {
-            if let role = CmsPaletteRole(rawValue: explicit) {
-                return theme.color(role: role)
-            }
-            let prefixed = explicit.hasPrefix("color.") || explicit.hasPrefix("#") ? explicit : "color.\(explicit)"
-            if let resolved = theme.resolve(prefixed) ?? theme.resolve(explicit) {
-                return resolved
-            }
+            // A role or one of the site's own, with or without `color.` before it.
+            let named = explicit.hasPrefix("color.") ? explicit : "color.\(explicit)"
+            if let color = theme.lookup(named)?.color ?? theme.resolve(explicit) { return color }
         }
         let palette = defaultPalette
         return palette[index % palette.count]

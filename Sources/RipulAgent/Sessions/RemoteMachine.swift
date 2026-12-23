@@ -44,6 +44,18 @@ public struct RemoteMachine: Identifiable, Codable, Equatable {
         return Date().timeIntervalSince(date) < 300 // 5 minute TTL
     }
 
+    /// True when this Direct Mac is reached over Tailscale and this iPhone's
+    /// Tailscale interface is currently off (`DirectMacSessionSource` stamps
+    /// `offlineReason = "tailscale_off"`).
+    public var isTailscaleOffOnClient: Bool {
+        !isOnline && meta?["offlineReason"] == "tailscale_off"
+    }
+
+    /// Concise status string for an unreachable Mac.
+    public var offlineStatusLabel: String {
+        isTailscaleOffOnClient ? "Tailscale off" : "Offline"
+    }
+
     /// `lastSeenAt` as a date, remembered by its text. The session list asks
     /// every Mac whether it is online for every row it builds, and parsing the
     /// same few strings each time was 7.5% of the main thread during a tab
@@ -170,6 +182,14 @@ public struct RemoteMachine: Identifiable, Codable, Equatable {
     /// start from the list before.
     nonisolated(unsafe) private static var unwritten: [ObjectIdentifier: (generation: Int, machines: [RemoteMachine])] = [:]
     nonisolated(unsafe) private static var generation = 0
+    /// Last encoded payload written per cache (touched only on `cacheQueue`) so
+    /// identical refreshes skip `UserDefaults.set` and its change notification fan-out.
+    nonisolated(unsafe) private static var lastWrittenData: [ObjectIdentifier: Data] = [:]
+    private static let cacheEncoder: JSONEncoder = {
+        let encoder = JSONEncoder()
+        encoder.outputFormatting = [.sortedKeys]
+        return encoder
+    }()
 
     /// Encoded and written off the main thread, the newest list only. Every machines
     /// refresh saves (a fresh heartbeat is a change), and on the main thread the write and
@@ -185,11 +205,25 @@ public struct RemoteMachine: Identifiable, Codable, Equatable {
         nonisolated(unsafe) let target = cache
         cacheQueue.async {
             guard let entry = unwrittenLock.withLock({ unwritten[key] }), entry.generation == mine else { return }
-            if let data = try? JSONEncoder().encode(entry.machines) {
-                target.set(data, forKey: cacheKey)
+            let clearPending: @Sendable () -> Void = {
+                unwrittenLock.withLock {
+                    if unwritten[key]?.generation == mine { unwritten.removeValue(forKey: key) }
+                }
             }
-            unwrittenLock.withLock {
-                if unwritten[key]?.generation == mine { unwritten.removeValue(forKey: key) }
+            if let data = try? cacheEncoder.encode(entry.machines), lastWrittenData[key] != data {
+                lastWrittenData[key] = data
+                ScrollDeferredDefaults.writeEncodedDataWhenIdle(
+                    data,
+                    forKey: cacheKey,
+                    in: target,
+                    deferKey: "machines.saveCache",
+                    shouldCommit: {
+                        unwrittenLock.withLock { unwritten[key]?.generation == mine }
+                    },
+                    completion: clearPending
+                )
+            } else {
+                clearPending()
             }
         }
     }
@@ -198,8 +232,11 @@ public struct RemoteMachine: Identifiable, Codable, Equatable {
     /// saved but not yet written is dropped, and one being written finishes first, so no
     /// write of the last account's Macs lands after the purge.
     static func discardUnwritten(cache: RipulSessionCache) {
-        _ = unwrittenLock.withLock { unwritten.removeValue(forKey: ObjectIdentifier(cache)) }
-        cacheQueue.sync {}
+        let key = ObjectIdentifier(cache)
+        _ = unwrittenLock.withLock { unwritten.removeValue(forKey: key) }
+        cacheQueue.sync {
+            _ = lastWrittenData.removeValue(forKey: key)
+        }
     }
 
     // MARK: - Machine icons

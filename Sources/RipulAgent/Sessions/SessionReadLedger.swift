@@ -71,17 +71,31 @@ struct SessionReadLedger {
         guard let cache else { return }
         Self.keptLock.lock()
         let kept = Self.keptLocked(for: cache)
+        if kept.waiting == entries {
+            Self.keptLock.unlock()
+            return
+        }
         kept.waiting = entries
         kept.waitingGeneration += 1
         let generation = kept.waitingGeneration
         Self.keptLock.unlock()
+        Self.flushWaiting(generation: generation, kept: kept, cache: cache)
+    }
+
+    private static func flushWaiting(generation: Int, kept: Kept, cache: RipulSessionCache) {
+        nonisolated(unsafe) let target = cache
         Self.writeQueue.async {
             // Only the newest of several queued writes is written.
             Self.keptLock.lock()
             let latest = kept.waitingGeneration == generation ? kept.waiting : nil
             Self.keptLock.unlock()
             guard let latest, let data = try? JSONEncoder().encode(latest) else { return }
-            cache.set(data, forKey: Self.waitingKey)
+            ScrollDeferredDefaults.writeEncodedDataWhenIdle(
+                data,
+                forKey: Self.waitingKey,
+                in: target,
+                deferKey: "sessionReadLedger.waiting"
+            )
         }
     }
 
@@ -203,12 +217,18 @@ struct SessionReadLedger {
         kept.stampsGeneration += 1
         let generation = kept.stampsGeneration
         Self.keptLock.unlock()
+        nonisolated(unsafe) let target = cache
         Self.writeQueue.async {
             Self.keptLock.lock()
             let latest = kept.stampsGeneration == generation ? kept.readStamps : nil
             Self.keptLock.unlock()
             guard let latest, let data = try? JSONEncoder().encode(latest) else { return }
-            cache.set(data, forKey: Self.readStampsKey)
+            ScrollDeferredDefaults.writeEncodedDataWhenIdle(
+                data,
+                forKey: Self.readStampsKey,
+                in: target,
+                deferKey: "sessionReadLedger.readStamps"
+            )
         }
     }
 

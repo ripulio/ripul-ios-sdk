@@ -20,8 +20,8 @@ struct NativeToolCallRenderer: View {
             case .evaluate:
                 let reason = content.string("reason", "description")
                 if !reason.isEmpty { Label(reason, systemImage: "text.magnifyingglass") }
-                NativeToolCodeBlock(text: content.string("expression", "code", "script"), title: "JavaScript", numbered: true, syntax: .javascript, identifier: "NativeTool.expression")
-                NativeToolParameters(args: content.args, excluding: ["reason", "description", "expression", "code", "script"])
+                NativeToolCodeBlock(text: content.string("expression", "code", "script", "input"), title: "JavaScript", numbered: true, syntax: .javascript, identifier: "NativeTool.expression")
+                NativeToolParameters(args: content.args, excluding: ["reason", "description", "expression", "code", "script", "input"])
                 NativeToolResultView(content: content, textSyntax: .automatic)
             case .web, .http: NativeWebToolView(content: content)
             case .agent:
@@ -45,7 +45,7 @@ struct NativeToolCallRenderer: View {
             case .image:
                 NativeToolParameters(args: content.args)
                 NativeToolResultView(content: content, title: "Screenshot")
-            case .fields:
+            case .deviceAction, .screenInspect, .milestone, .observation, .schedule, .bug, .question, .readChat, .roomPost, .guide, .decision, .fields:
                 if !content.args.isEmpty { NativeToolSection(title: "Parameters") { NativeToolValueView(value: .object(content.args)) } }
                 NativeToolResultView(content: content)
             }
@@ -213,25 +213,26 @@ private struct NativeSearchToolView: View {
 private struct NativeTodoToolView: View {
     let content: NativeToolContent
     var body: some View {
-        let todos = content.args["todos"]?.toolArray ?? content.args["plan"]?.toolArray ?? []
-        let completed = todos.filter { $0.objectValue?.string("status") == "completed" }.count
+        let todos = content.args["todos"]?.toolArray ?? content.args["plan"]?.toolArray ?? content.args["steps"]?.toolArray ?? []
+        let completed = todos.filter { ["completed", "done"].contains($0.objectValue?.string("status") ?? "") }.count
         NativeToolSection(title: "Tasks") {
             ProgressView(value: Double(completed), total: Double(max(todos.count, 1))) { Text("\(completed) of \(todos.count) completed").font(.ripul(.caption)) }
             ForEach(Array(todos.enumerated()), id: \.offset) { _, todo in
                 let fields = todo.objectValue ?? [:]
                 let state = fields.string("status") ?? "pending"
+                let done = state == "completed" || state == "done" || state == "skipped"
                 Label {
                     VStack(alignment: .leading, spacing: 4) {
-                        Text(fields.string("content") ?? fields.string("step") ?? "Task").strikethrough(state == "completed")
+                        Text(fields.string("content") ?? fields.string("step") ?? fields.string("title") ?? "Task").strikethrough(done)
                         if state == "in_progress", let active = fields.string("activeForm") { Text(active).font(.ripul(.caption)).foregroundStyle(.ripul(.textSecondary)) }
                     }
                 } icon: {
-                    Image(systemName: state == "completed" ? "checkmark.circle.fill" : state == "in_progress" ? "play.circle" : "circle")
-                        .foregroundStyle(state == "completed" ? Color.ripul(.success) : state == "in_progress" ? Color.ripul(.info) : Color.ripul(.textSecondary))
+                    Image(systemName: done ? "checkmark.circle.fill" : state == "in_progress" ? "play.circle" : state == "failed" ? "xmark.circle.fill" : "circle")
+                        .foregroundStyle(done ? Color.ripul(.success) : state == "in_progress" ? Color.ripul(.info) : state == "failed" ? Color.ripul(.danger) : Color.ripul(.textSecondary))
                 }
             }
         }.accessibilityIdentifier("NativeTool.todos")
-        NativeToolParameters(args: content.args, excluding: ["todos", "plan"])
+        NativeToolParameters(args: content.args, excluding: ["todos", "plan", "steps"])
         NativeToolResultView(content: content)
     }
 }

@@ -17,9 +17,16 @@ import AppKit
 /// stands, so this draws the same facts as the web card.
 struct NativeAgentCommsToolView: View {
     let content: NativeToolContent
+    @Environment(\.ripulSessionListModel) private var listModel
 
     var body: some View {
-        if let shown = content.call.agentComms {
+        if let rawShown = content.call.agentComms {
+            let shown = NativeChatSessionListResolver.resolvedPresentation(
+                for: rawShown,
+                fallbackAgentId: content.args.string("agentId"),
+                listModel: listModel,
+                bridge: nil
+            )
             HStack(alignment: .center, spacing: 12) {
                 NativeAgentGlyph(model: shown.target.model, size: 40)
                 VStack(alignment: .leading, spacing: 2) {
@@ -262,7 +269,11 @@ struct NativeAgentList {
         agents = rows.enumerated().compactMap { index, row in
             guard let fields = row.objectValue else { return nil }
             let status = fields.string("status") ?? "idle"
-            let doing = fields.string("currentTask"), said = fields.string("lastReply")
+            // The goal it set, else what it was last asked. `currentTask` is what lists from before 22 December 2026 have.
+            let doing = fields.string("goal") ?? fields.string("lastAsked") ?? fields.string("currentTask")
+            let said = fields.string("lastReply")
+            // Where its last commands were, when that is not the folder it was opened in.
+            let place = fields["workingIn"]?.objectValue
             return Agent(
                 id: fields.string("agentId") ?? "agent-\(index)",
                 title: fields.string("title") ?? "Untitled chat",
@@ -274,9 +285,11 @@ struct NativeAgentList {
                 },
                 // A working agent is best told by its task; any other by what it last said.
                 activity: status == "running" ? doing ?? said : said ?? doing,
-                folder: fields.string("cwd").map { ($0 as NSString).lastPathComponent },
-                branch: fields.string("gitBranch"),
-                device: fields["device"]?.objectValue?.string("device"),
+                folder: (place?.string("folder") ?? fields.string("cwd")).map { ($0 as NSString).lastPathComponent },
+                branch: place == nil ? fields.string("gitBranch") : place?.string("branch"),
+                // "simulator iPhone 17 Pro on Macbook: why it is held", or the device a list from before that date names.
+                device: fields["holds"]?.toolArray?.first?.stringValue.map { String($0.prefix { $0 != ":" }) }
+                    ?? fields["device"]?.objectValue?.string("device"),
                 startedByCaller: fields.bool("startedByYou") == true)
         }
         machine = object.string("machine")

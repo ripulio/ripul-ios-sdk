@@ -243,6 +243,24 @@ final class ConnectionDiagnosticsReportTests: XCTestCase {
         XCTAssertNil(subject.matching("a later, different failure"))
     }
 
+    /// The diagnostics are collected when Details is tapped, which can be long
+    /// after the failure (19 minutes on 2026-12-14): the report says when the
+    /// failure was, and how long before the report.
+    func testTheReportSaysWhenTheFailureHappenedAndHowLongBeforeTheReport() {
+        let utc = TimeZone(identifier: "UTC")!
+        let failedAt = Date(timeIntervalSince1970: 1_797_282_614) // 2026-12-14 21:10:14 UTC
+        func line(after seconds: TimeInterval?) -> String {
+            ConnectionDiagnosis.failureTimeLine(failedAt: failedAt, reportedAt: seconds.map { failedAt.addingTimeInterval($0) }, timeZone: utc)
+        }
+        XCTAssertEqual(line(after: nil), "Failed at: 21:10:14")
+        XCTAssertEqual(line(after: 12), "Failed at: 21:10:14 (12 s before this report)")
+        XCTAssertEqual(line(after: 19 * 60 + 22), "Failed at: 21:10:14 (19 min before this report)")
+        XCTAssertEqual(line(after: 2 * 3600 + 5 * 60), "Failed at: 21:10:14 (2 h 5 min before this report)")
+
+        let subject = ConnectionDiagnosisSubject(action: .open, chatId: "cli_x", rawError: "not ready")
+        XCTAssertLessThan(abs(subject.failedAt.timeIntervalSinceNow), 5, "A subject is stamped when the failure is reported")
+    }
+
     func testCrashObjectIsRenderedRatherThanDropped() throws {
         let json = #"{"crash":{"live":"ReferenceError: x","lastPersisted":{"at":1,"message":"boom"}}}"#
         let report = try XCTUnwrap(ConnectionDiagnosticsReport.parse(json: json))

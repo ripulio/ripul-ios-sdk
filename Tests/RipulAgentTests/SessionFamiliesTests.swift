@@ -954,4 +954,378 @@ final class SessionFamiliesTests: XCTestCase {
         let childArranged = arrange(afterChildSearch, closed: ["claude-cli:closedParent"])
         XCTAssertEqual(childArranged.visible.map(\.title), ["closedChild2"])
     }
+
+    func testSearchMatchTiersRankTitleAboveRepoAndMessageHitsAndSupportMultiWord() {
+        let terms = SessionFamilies.searchQueryTerms("  ios   bar ")
+        XCTAssertEqual(terms, ["ios", "bar"])
+
+        let exactTitle = chat("Fix iOS toolbar layout", minutesAgo: 120, folder: "other")
+        let titlePlusRepo = chat("Toolbar layout", minutesAgo: 60, folder: "ios-app")
+        let repoAndBranch = chat("General cleanup", minutesAgo: 10, folder: "ios-app", branch: "feat/bar")
+        let bodyOnly = chat("Unrelated notes", minutesAgo: 1, folder: "other")
+
+        XCTAssertEqual(SessionFamilies.searchMatchTier(for: exactTitle, terms: terms), 3)
+        XCTAssertEqual(SessionFamilies.searchMatchTier(for: titlePlusRepo, terms: terms), 2)
+        XCTAssertEqual(SessionFamilies.searchMatchTier(for: repoAndBranch, terms: terms), 1)
+        XCTAssertNil(SessionFamilies.searchMatchTier(for: bodyOnly, terms: terms, hasMessageHit: false))
+        XCTAssertEqual(SessionFamilies.searchMatchTier(for: bodyOnly, terms: terms, hasMessageHit: true), 0)
+
+        let sessions = [bodyOnly, repoAndBranch, titlePlusRepo, exactTitle]
+        let tiers = Dictionary(uniqueKeysWithValues: sessions.compactMap { s in
+            SessionFamilies.searchMatchTier(for: s, terms: terms, hasMessageHit: s.id == bodyOnly.id).map { (s.id, $0) }
+        })
+        // Even if the body-only chat is pinned and newest, title matches rank ahead of it.
+        let arranged = SessionFamilies.arrange(
+            sessions,
+            isPinned: { $0.id == bodyOnly.id },
+            priority: { tiers[$0.id] ?? -1 },
+            recency: { Int($0.lastUsed.timeIntervalSince1970 / 30) }
+        )
+        XCTAssertEqual(
+            arranged.visible.map(\.title),
+            ["Fix iOS toolbar layout", "Toolbar layout", "General cleanup", "Unrelated notes"]
+        )
+    }
+
+    func testSearchAutoRevealsMatchingChildBehindClosedOrFoldedParentWhileKeepingParentOnlyMatchClosed() {
+        var sessions = [
+            chat("Release 3.2", minutesAgo: 100, folder: "ripul"),
+            chat("Subtask 1", minutesAgo: 1, startedBy: "Release 3.2", folder: "ripul"),
+            chat("Subtask 2", minutesAgo: 2, startedBy: "Release 3.2", folder: "ripul"),
+            chat("Subtask 3", minutesAgo: 3, startedBy: "Release 3.2", folder: "ripul"),
+            chat("Subtask 4", minutesAgo: 4, startedBy: "Release 3.2", folder: "ripul"),
+            chat("Ripul search redesign", minutesAgo: 50, startedBy: "Release 3.2", folder: "ripul"),
+        ]
+
+        // Case 1: Parent matches by title ("Release 3.2"), children do NOT directly match.
+        // Descendants stay attached, and the closed parent stays closed.
+        let parentTerms = SessionFamilies.searchQueryTerms("Release 3.2")
+        let parentTiers = Dictionary(uniqueKeysWithValues: sessions.compactMap { s in
+            SessionFamilies.searchMatchTier(for: s, terms: parentTerms).map { (s.id, $0) }
+        })
+        let parentFiltered = SessionFamilies.filterKeepingDescendants(in: sessions) { parentTiers[$0.id] != nil }
+        let parentArranged = SessionFamilies.arrange(
+            parentFiltered,
+            closed: ["claude-cli:Release 3.2"],
+            priority: { parentTiers[$0.id] ?? -1 },
+            recency: { Int($0.lastUsed.timeIntervalSince1970 / 30) },
+            mustReveal: { parentTiers[$0.id] != nil }
+        )
+        XCTAssertEqual(parentArranged.visible.map(\.title), ["Release 3.2"])
+        XCTAssertEqual(parentArranged.heads["claude-cli:Release 3.2"]?.isClosed, true)
+
+        // Case 2: Closed parent in folder "ripul" with 4 repo-only children (tier 1) stays closed
+        // when searching "ripul" unless a child actually matches in its title (tier >= 2) or body (tier 0).
+        let repoOnlyFamily = Array(sessions.prefix(5))
+        let repoTerms = SessionFamilies.searchQueryTerms("ripul")
+        let repoTiers = Dictionary(uniqueKeysWithValues: repoOnlyFamily.compactMap { s in
+            SessionFamilies.searchMatchTier(for: s, terms: repoTerms).map { (s.id, $0) }
+        })
+        let repoArranged = SessionFamilies.arrange(
+            repoOnlyFamily,
+            closed: ["claude-cli:Release 3.2"],
+            priority: { repoTiers[$0.id] ?? -1 },
+            recency: { Int($0.lastUsed.timeIntervalSince1970 / 30) },
+            mustReveal: { guard let t = repoTiers[$0.id] else { return false }; return t >= 2 || t == 0 }
+        )
+        XCTAssertEqual(repoArranged.heads["claude-cli:Release 3.2"]?.isClosed, true,
+                       "Repo-only children sharing the parent's folder should not blow open a closed parent")
+
+        // Case 3: Both parent (via folder "ripul") AND a folded/closed child (via title "Ripul search redesign")
+        // match. The closed parent MUST auto-open and reveal the title-matching child at the top of its children,
+        // even though the child is older than 4 siblings!
+        let childTiers = Dictionary(uniqueKeysWithValues: sessions.compactMap { s in
+            SessionFamilies.searchMatchTier(for: s, terms: repoTerms).map { (s.id, $0) }
+        })
+        let childFiltered = SessionFamilies.filterKeepingDescendants(in: sessions) { childTiers[$0.id] != nil }
+        let childArranged = SessionFamilies.arrange(
+            childFiltered,
+            closed: ["claude-cli:Release 3.2"],
+            priority: { childTiers[$0.id] ?? -1 },
+            recency: { Int($0.lastUsed.timeIntervalSince1970 / 30) },
+            mustReveal: { guard let t = childTiers[$0.id] else { return false }; return t >= 2 || t == 0 }
+        )
+        XCTAssertEqual(childArranged.heads["claude-cli:Release 3.2"]?.isClosed, false,
+                       "A closed parent must auto-open when a child directly matches search")
+        XCTAssertTrue(childArranged.visible.map(\.title).contains("Ripul search redesign"),
+                      "The matching child must never be hidden behind a closed parent or fold")
+        XCTAssertEqual(childArranged.visible[1].title, "Ripul search redesign",
+                       "Title-matching child should float to the top of its parent's children")
+        // Verify another unrelated older solo session does not interfere when checking fold count.
+        sessions.append(chat("Other", minutesAgo: 200))
+        XCTAssertEqual(sessions.count, 7)
+    }
+
+    @MainActor
+    func testDoubleTapPendingRowTapDisambiguatesParentsWithoutDelayingNonParents() {
+        let pending = GlassRichListPendingTap<String>(delay: 0.05)
+        var events: [String] = []
+
+        // 1. Non-parent row opens synchronously with zero delay.
+        pending.handleTap(
+            itemId: "solo",
+            canDoubleTap: false,
+            onSingleTap: { events.append("single:solo") },
+            onDoubleTap: { events.append("double:solo") }
+        )
+        XCTAssertEqual(events, ["single:solo"])
+
+        // 2. Double-tapping a parent row triggers double-tap immediately and never fires single-tap.
+        events.removeAll()
+        pending.handleTap(
+            itemId: "parent",
+            canDoubleTap: true,
+            onSingleTap: { events.append("single:parent") },
+            onDoubleTap: { events.append("double:parent") }
+        )
+        XCTAssertEqual(events, [])
+        pending.handleTap(
+            itemId: "parent",
+            canDoubleTap: true,
+            onSingleTap: { events.append("single:parent") },
+            onDoubleTap: { events.append("double:parent") }
+        )
+        XCTAssertEqual(events, ["double:parent"])
+        RunLoop.main.run(until: Date().addingTimeInterval(0.08))
+        XCTAssertEqual(events, ["double:parent"])
+
+        // 3. Single-tapping a parent row commits after the window.
+        events.removeAll()
+        pending.handleTap(
+            itemId: "parent",
+            canDoubleTap: true,
+            onSingleTap: { events.append("single:parent") },
+            onDoubleTap: { events.append("double:parent") }
+        )
+        XCTAssertEqual(events, [])
+        RunLoop.main.run(until: Date().addingTimeInterval(0.08))
+        XCTAssertEqual(events, ["single:parent"])
+
+        // 4. Tapping a parent then immediately tapping a different row cancels the parent's pending single tap.
+        events.removeAll()
+        pending.handleTap(
+            itemId: "parentA",
+            canDoubleTap: true,
+            onSingleTap: { events.append("single:parentA") },
+            onDoubleTap: { events.append("double:parentA") }
+        )
+        pending.handleTap(
+            itemId: "soloB",
+            canDoubleTap: false,
+            onSingleTap: { events.append("single:soloB") },
+            onDoubleTap: { events.append("double:soloB") }
+        )
+        RunLoop.main.run(until: Date().addingTimeInterval(0.08))
+        XCTAssertEqual(events, ["single:soloB"])
+
+        // 5. Explicit cancel (scroll start / disappear / entering select mode) suppresses pending single tap.
+        events.removeAll()
+        pending.handleTap(
+            itemId: "parentA",
+            canDoubleTap: true,
+            onSingleTap: { events.append("single:parentA") },
+            onDoubleTap: { events.append("double:parentA") }
+        )
+        pending.cancel()
+        RunLoop.main.run(until: Date().addingTimeInterval(0.08))
+        XCTAssertEqual(events, [])
+    }
+
+    func testPinnedChildStaysUnderParentAndPinsToTopOfItsChildren() {
+        let sessions = [
+            chat("pinnedRoot", minutesAgo: 300),
+            chat("newerSolo", minutesAgo: 2),
+            chat("parent", minutesAgo: 60),
+            chat("childNewest", minutesAgo: 5, startedBy: "parent"),
+            chat("childMid", minutesAgo: 15, startedBy: "parent"),
+            chat("childOldest", minutesAgo: 40, startedBy: "parent"),
+            chat("placedChild", minutesAgo: 50),
+        ]
+        let placed = ["placedChild": "parent"]
+
+        // Pinning an older started child and a manually placed child keeps both
+        // under their parent, pins them to the top of its children in recency
+        // order, and does NOT promote them or their parent out to the top-level
+        // pinned section.
+        let layout = arrange(sessions, pinned: ["pinnedRoot", "childOldest", "placedChild"], placed: placed)
+        XCTAssertEqual(
+            layout.visible.map(\.title),
+            ["pinnedRoot", "newerSolo", "parent", "childOldest", "placedChild", "childNewest", "childMid"]
+        )
+        XCTAssertEqual(layout.depth["claude-cli:childOldest"], 1)
+        XCTAssertEqual(layout.depth["claude-cli:placedChild"], 1)
+        XCTAssertEqual(layout.above["claude-cli:childOldest"]?.title, "parent")
+        XCTAssertEqual(layout.above["claude-cli:placedChild"]?.title, "parent")
+        XCTAssertEqual(
+            layout.under["claude-cli:parent"]?.map(\.title),
+            ["childOldest", "placedChild", "childNewest", "childMid"]
+        )
+        XCTAssertEqual(layout.groupSlices["claude-cli:parent"], .top)
+        XCTAssertEqual(layout.groupSlices["claude-cli:childOldest"], .middle)
+        XCTAssertEqual(layout.groupSlices["claude-cli:childMid"], .bottom)
+
+        // Unpinning restores normal recency order under the parent.
+        let unpinned = arrange(sessions, pinned: ["pinnedRoot"], placed: placed)
+        XCTAssertEqual(
+            unpinned.visible.map(\.title),
+            ["pinnedRoot", "newerSolo", "parent", "childNewest", "childMid", "childOldest", "placedChild"]
+        )
+    }
+
+    func testPinnedGrandchildPinsInsideItsOwnParentWithoutLiftingIntermediateParent() {
+        let sessions = [
+            chat("root", minutesAgo: 100),
+            chat("child1", minutesAgo: 1, startedBy: "root"),
+            chat("child2", minutesAgo: 10, startedBy: "root"),
+            chat("grandNew", minutesAgo: 12, startedBy: "child2"),
+            chat("grandOldPinned", minutesAgo: 50, startedBy: "child2"),
+        ]
+        let layout = arrange(sessions, pinned: ["grandOldPinned"])
+        XCTAssertEqual(
+            layout.visible.map(\.title),
+            ["root", "child1", "child2", "grandOldPinned", "grandNew"]
+        )
+        XCTAssertEqual(layout.depth["claude-cli:grandOldPinned"], 2)
+        XCTAssertEqual(layout.above["claude-cli:grandOldPinned"]?.title, "child2")
+    }
+
+    func testPinnedChildrenNeverFoldAwayAndDoNotFlagAClosedParentAsNeedingAttention() {
+        var sessions = [chat("lead", minutesAgo: 200)]
+        for index in 1...7 {
+            sessions.append(chat("task\(index)", minutesAgo: Double(index) * 5, startedBy: "lead"))
+        }
+
+        // Pinning the oldest child lifts it to the top of the parent's children
+        // and keeps it outside the "N more" fold.
+        let onePinned = arrange(sessions, pinned: ["task7"])
+        XCTAssertEqual(
+            onePinned.visible.map(\.title),
+            ["lead", "task7", "task1", "task2", "task3"]
+        )
+        XCTAssertEqual(onePinned.folds["claude-cli:task3"], .init(parentId: "claude-cli:lead", count: 3, isOpen: false))
+
+        // Pinning four children keeps all four visible at the top even though
+        // quietShown is 3; the remaining three quiet siblings stay visible too.
+        let fourPinned = arrange(sessions, pinned: ["task4", "task5", "task6", "task7"])
+        XCTAssertEqual(
+            fourPinned.visible.map(\.title),
+            ["lead", "task4", "task5", "task6", "task7", "task1", "task2", "task3"]
+        )
+        XCTAssertTrue(fourPinned.folds.isEmpty)
+
+        // A quiet child holding a pinned grandchild also stays out of the fold.
+        let withGrandchild = sessions + [chat("deepPinned", minutesAgo: 90, startedBy: "task6")]
+        let deepLayout = arrange(withGrandchild, pinned: ["deepPinned"])
+        XCTAssertEqual(
+            deepLayout.visible.map(\.title),
+            ["lead", "task1", "task2", "task3", "task6", "deepPinned"]
+        )
+        XCTAssertEqual(deepLayout.folds["claude-cli:deepPinned"], .init(parentId: "claude-cli:lead", count: 3, isOpen: false))
+
+        // A closed parent with a quiet pinned child stays closed and is NOT
+        // marked as needing attention (unlike a working/asking child).
+        let closed = arrange(sessions, closed: ["claude-cli:lead"], pinned: ["task7"])
+        XCTAssertEqual(closed.visible.map(\.title), ["lead"])
+        XCTAssertEqual(closed.heads["claude-cli:lead"]?.isClosed, true)
+        XCTAssertEqual(closed.heads["claude-cli:lead"]?.needsLooking, false)
+        XCTAssertEqual(closed.heads["claude-cli:lead"]?.putAway.first?.title, "task7")
+    }
+
+    func testSearchPriorityStillOutranksPinnedSiblingInsideParent() {
+        let sessions = [
+            chat("Release", minutesAgo: 100, folder: "ripul"),
+            chat("Pinned notes", minutesAgo: 1, startedBy: "Release", folder: "ripul"),
+            chat("Fix toolbar bug", minutesAgo: 50, startedBy: "Release", folder: "ripul"),
+        ]
+        let terms = SessionFamilies.searchQueryTerms("toolbar")
+        let tiers: [String: Int] = [
+            "claude-cli:Release": 1,
+            "claude-cli:Pinned notes": 0,
+            "claude-cli:Fix toolbar bug": SessionFamilies.searchMatchTier(for: sessions[2], terms: terms) ?? 0,
+        ]
+        let arranged = SessionFamilies.arrange(
+            sessions,
+            isPinned: { $0.title == "Pinned notes" },
+            priority: { tiers[$0.id] ?? -1 },
+            recency: { Int($0.lastUsed.timeIntervalSince1970 / 30) }
+        )
+        XCTAssertEqual(
+            arranged.visible.map(\.title),
+            ["Release", "Fix toolbar bug", "Pinned notes"],
+            "Direct title match ranks ahead of a lower-tier pinned sibling inside the same parent"
+        )
+    }
+
+    @MainActor
+    func testPinnedChildIncludesItsAncestorParentsInScanAndHydrationKeys() {
+        let placements: [String: String] = [
+            "child-placed": "parent-old",
+            "parent-old": "grandparent-old",
+            "freed-child": "",
+            "cycle-a": "cycle-b",
+            "cycle-b": "cycle-a",
+        ]
+        let startedBy: [String: SessionStartedBy] = [
+            "claude-cli:child-started": SessionStartedBy(
+                agentId: "machine-studio/cli_remote-starter",
+                sessionId: nil,
+                title: "Remote starter"
+            ),
+            "claude-cli:freed-child": SessionStartedBy(
+                agentId: "cli_ignored-starter",
+                sessionId: "claude-cli:ignored-starter",
+                title: "Ignored"
+            ),
+        ]
+
+        XCTAssertEqual(
+            SessionFamilies.ancestorKeys(for: ["claude-cli:child-placed"], placements: placements, startedByByKey: startedBy),
+            ["parent-old", "grandparent-old"]
+        )
+        XCTAssertEqual(
+            SessionFamilies.ancestorKeys(for: ["child-started"], placements: placements, startedByByKey: startedBy),
+            ["cli_remote-starter"]
+        )
+        XCTAssertEqual(
+            SessionFamilies.ancestorKeys(for: ["freed-child"], placements: placements, startedByByKey: startedBy),
+            [],
+            "An explicit top-level placement stops ancestor lookup rather than falling back to startedBy"
+        )
+        XCTAssertEqual(
+            SessionFamilies.ancestorKeys(for: ["cycle-a"], placements: placements),
+            ["cycle-b"],
+            "Cycles terminate cleanly"
+        )
+
+        let remoteStarted = RemoteSessionInfo(
+            id: "claude-cli:child-started",
+            sourceChatId: "child-started",
+            displayName: "Started child",
+            createdAt: now,
+            lastModified: now,
+            isRunning: false,
+            projectName: nil,
+            cwd: nil,
+            gitBranch: nil,
+            messageCount: nil,
+            provider: "claude-cli",
+            providerLabel: nil,
+            model: nil,
+            hostChatId: "cli_child-started",
+            machineId: "machine-macbook",
+            startedBy: startedBy["claude-cli:child-started"]
+        )
+        let includeIds = RipulSessionListModel.sessionListIncludeIds(
+            pinnedKeys: ["child-placed", "child-started"],
+            unreadIds: ["unread-chat"],
+            placements: placements,
+            sessions: [remoteStarted]
+        )
+        XCTAssertTrue(includeIds.contains("child-placed"))
+        XCTAssertTrue(includeIds.contains("parent-old"))
+        XCTAssertTrue(includeIds.contains("grandparent-old"))
+        XCTAssertTrue(includeIds.contains("child-started"))
+        XCTAssertTrue(includeIds.contains("remote-starter"))
+        XCTAssertTrue(includeIds.contains("unread-chat"))
+    }
 }

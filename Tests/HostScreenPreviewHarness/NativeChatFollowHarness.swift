@@ -32,9 +32,6 @@ struct NativeChatFollowHarness: View {
                     .padding(.top, 70)
             }
             .onAppear {
-                // `--old-follow`: Smooth follow off, the control.
-                let old = ProcessInfo.processInfo.arguments.contains("--old-follow")
-                UserDefaults.standard.set(old ? false : nil, forKey: NativeChatPerformance.key(.smoothFollow))
                 bridge.nativeChatScrollerEnabled = true
                 Task { @MainActor in await run() }
             }
@@ -48,7 +45,6 @@ struct NativeChatFollowHarness: View {
         report = "quiet"
         // Quiet for longer than the chat's 3 s of activity, so its band grows.
         try? await Task.sleep(nanoseconds: 6_000_000_000)
-        NativeChatScrollCoordinator.debugInstantFollows = []
         NativeChatListScroller.debugCorrections = []
         recorder.trackedRowId = "f-\(Self.rows - 1)"
         // The keyboard comes up, as for typing the message, and the message is typed:
@@ -92,7 +88,6 @@ struct NativeChatFollowHarness: View {
         try? await Task.sleep(nanoseconds: 1_500_000_000)
         recorder.stop()
         report = "done " + recorder.summary + " corr=" + NativeChatListScroller.debugCorrections.joined(separator: ",")
-            + " instant=" + NativeChatScrollCoordinator.debugInstantFollows.joined(separator: ",")
     }
 
     /// The system's keyboard notices, as a keyboard 336 pt tall coming up or going
@@ -237,8 +232,8 @@ private final class FollowRecorder {
         lastOffset = offset
     }
 
-    /// The history's last row, found by its position marker (the chat's own
-    /// `NativeChatRowMarker` view, whose `rowId` names the row).
+    /// The history's last row, found by its position marker (the owned list's
+    /// `NativeChatListRowMarkerView`, whose `rowId` names the row).
     var trackedRowId = ""
     private weak var trackedRow: UIView?
     private var lastRowY: CGFloat?

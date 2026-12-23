@@ -275,6 +275,206 @@ final class NativeChatViewportTests: XCTestCase {
         guard case .reading = model.intent else { return XCTFail("expected reading, got \(model.intent)") }
     }
 
+    // MARK: A chat shorter than the screen (22 December 2026)
+
+    /// As `geometry`, resting at its end when short (`shortChatsRestAtEnd`), below a bar.
+    private func resting(_ rows: [(String, CGFloat)], viewport: CGFloat = 800,
+                         bottomInset: CGFloat = 170) -> NativeChatViewport.Geometry {
+        var g = geometry(rows, viewport: viewport, origin: 120, bottomInset: bottomInset)
+        // An empty chat's content is the room above its first row.
+        if rows.isEmpty { g.contentHeight = 120 }
+        g.restAtEnd()
+        return g
+    }
+
+    /// Runs the glide out, checking it never turns back, and returns where it stopped.
+    @discardableResult
+    private func glide(_ model: inout NativeChatViewport, upward: Bool = true, now: Double = 10,
+                       _ label: String = "", file: StaticString = #filePath, line: UInt = #line) -> CGFloat {
+        var last = model.offset, steps = 0
+        while let step = model.advance(by: 1 / 60, now: now) {
+            if upward { XCTAssertGreaterThanOrEqual(step, last - 0.001, "turned back \(label)", file: file, line: line) }
+            else { XCTAssertLessThanOrEqual(step, last + 0.001, "turned back \(label)", file: file, line: line) }
+            last = step
+            steps += 1
+            guard steps < 120 else { XCTFail("the glide never arrived \(label)", file: file, line: line); break }
+        }
+        return last
+    }
+
+    /// Peter, 22 December 2026: a new chat's messages started at the top and filled downward.
+    /// A short chat's last row rests where a long chat's does: just above the composer.
+    func testAShortChatRestsAtItsEnd() {
+        let rows: [(String, CGFloat)] = [("m0", 60), ("m1", 100)]
+        var model = NativeChatViewport()
+        model.enter(now: 10)
+        let g = resting(rows)
+        let offset = model.commit(g, liveOffset: 0, now: 10)
+        XCTAssertEqual((g.top(of: "m1") ?? 0) + 100 - offset, 800 - 170, accuracy: 0.001)
+        XCTAssertEqual(g.start, g.end, "a chat that fits has one resting place")
+        XCTAssertTrue(g.fits)
+        XCTAssertNil(model.advance(by: 1 / 60, now: 10), "opening must not glide")
+        // Without the switch it starts under the bar, as before.
+        let under = geometry(rows, origin: 120)
+        XCTAssertEqual(under.end, 0)
+        XCTAssertEqual(under.floor, 0)
+        XCTAssertEqual(under.below, 0)
+    }
+
+    /// A row added to a short chat starts out of sight under the composer's line, moves no
+    /// row as it lands, and glides up: the same distance as in a long chat.
+    func testARowAddedToAShortChatGlidesUp() {
+        var rows: [(String, CGFloat)] = [("m0", 60)]
+        var model = NativeChatViewport()
+        model.follow()
+        var offset = model.commit(resting(rows), liveOffset: 0, now: 10)
+        rows.append(("m1", 90))
+        let next = resting(rows)
+        let landed = model.commit(next, liveOffset: offset, now: 10)
+        XCTAssertEqual(landed, offset, accuracy: 0.001, "the row on screen jumped as another landed")
+        XCTAssertGreaterThanOrEqual((next.top(of: "m1") ?? 0) - landed, 800 - 170, "the new row was in sight at once")
+        XCTAssertEqual(model.lag, 100, accuracy: 0.001)
+        offset = glide(&model)
+        XCTAssertEqual(offset, next.end, accuracy: 0.5)
+    }
+
+    /// A reply streaming past the height of the screen: no jump at the crossing, where the
+    /// room above the first row runs out and the chat begins to scroll.
+    func testAShortChatGrowsPastTheScreenWithoutAJump() {
+        var rows: [(String, CGFloat)] = [("m0", 60), ("m1", 40)]
+        var model = NativeChatViewport()
+        model.follow()
+        var offset = model.commit(resting(rows), liveOffset: 0, now: 10)
+        var crossed = false
+        for step in 0..<60 {
+            rows[1].1 += 22
+            let next = resting(rows)
+            let landed = model.commit(next, liveOffset: offset, now: 10)
+            XCTAssertEqual(landed, offset, accuracy: 0.001, "step \(step) jumped")
+            let stepped = model.advance(by: 1 / 30, now: 10) ?? landed
+            XCTAssertGreaterThan(stepped, landed, "step \(step) did not move up")
+            XCTAssertLessThanOrEqual(stepped, next.end + 0.001)
+            offset = stepped
+            if !next.fits { crossed = true }
+        }
+        XCTAssertTrue(crossed, "the reply never outgrew the screen")
+        XCTAssertEqual(glide(&model), resting(rows).end, accuracy: 0.5)
+    }
+
+    /// A new chat's first messages come up from under the composer, though the chat was
+    /// entered a moment ago, and are held there while they are measured.
+    func testTheFirstMessagesOfANewChatRise() {
+        var model = NativeChatViewport()
+        model.enter(now: 10)
+        let empty = resting([])
+        let rest = model.commit(empty, liveOffset: 0, now: 10)
+        model.rise()
+        // Estimated, then measured taller, in one layout: both start out of sight.
+        for heights in [(60, 44), (140, 60)] as [(CGFloat, CGFloat)] {
+            let g = resting([("m0", heights.0), ("m1", heights.1)])
+            let offset = model.commit(g, liveOffset: rest, now: 10.5)
+            XCTAssertEqual((g.top(of: "m0") ?? 0) - offset, 800 - 170, accuracy: 0.001, "in sight before the glide")
+        }
+        let g = resting([("m0", 140), ("m1", 60)])
+        XCTAssertEqual(glide(&model, now: 10.5), g.end, accuracy: 0.5)
+        // The next message, still within the entry's three seconds, glides too.
+        let next = resting([("m0", 140), ("m1", 60), ("m2", 80)])
+        let before = model.offset
+        XCTAssertEqual(model.commit(next, liveOffset: before, now: 11), before, accuracy: 0.001)
+        XCTAssertEqual(glide(&model, now: 11), next.end, accuracy: 0.5)
+    }
+
+    /// The last chat's offset is no place to glide from: a new chat opened from a long one,
+    /// its empty layout never made, still comes up from below.
+    func testANewChatRisesWhateverChatWasShownBefore() {
+        var model = NativeChatViewport()
+        model.follow()
+        let long = resting(chat(60))
+        let far = model.commit(long, liveOffset: 0, now: 5)
+        XCTAssertGreaterThan(far, 3000)
+        model.enter(now: 10)
+        model.rise()
+        let g = resting([("new", 80)])
+        let offset = model.commit(g, liveOffset: far, now: 10)
+        XCTAssertEqual(offset, g.below)
+        XCTAssertEqual((g.top(of: "new") ?? 0) - offset, 800 - 170, accuracy: 0.001, "not just under the composer")
+        XCTAssertEqual(glide(&model), g.end, accuracy: 0.5)
+    }
+
+    /// An entry first laid out after its hold ran out (the chat hidden, the phone busy) opens
+    /// at its end, not gliding down to it from the last chat's offset.
+    func testAnEntryLaidOutLateStillOpensAtItsEnd() {
+        for rows in [[("only", CGFloat(90))], chat(40)] {
+            var model = NativeChatViewport()
+            model.follow()
+            let far = model.commit(resting(chat(60)), liveOffset: 0, now: 5)
+            model.enter(now: 10)
+            let g = resting(rows)
+            XCTAssertEqual(model.commit(g, liveOffset: far, now: 20), g.end)
+            XCTAssertEqual(model.intent, .following)
+            XCTAssertNil(model.advance(by: 1 / 60, now: 20), "it glided to its end")
+        }
+    }
+
+    /// The keyboard lifts a short chat with the composer and sets it down again.
+    func testAShortChatFollowsTheKeyboard() {
+        let rows: [(String, CGFloat)] = [("m0", 60), ("m1", 100)]
+        var model = NativeChatViewport()
+        model.follow()
+        let rest = model.commit(resting(rows), liveOffset: 0, now: 10)
+        model.clearanceMoving(now: 10)
+        let up = resting(rows, bottomInset: 170 + 300)
+        XCTAssertEqual(model.commit(up, liveOffset: rest, now: 10), rest, accuracy: 0.001)
+        let raised = glide(&model, now: 10, "up")
+        XCTAssertEqual(raised - rest, 300, accuracy: 0.5)
+        model.clearanceMoving(now: 11)
+        XCTAssertEqual(model.commit(resting(rows), liveOffset: raised, now: 11), raised, accuracy: 0.001)
+        XCTAssertEqual(glide(&model, upward: false, now: 11, "down"), rest, accuracy: 0.5)
+    }
+
+    /// History loading above a short chat, enough to outgrow the screen, moves nothing on it.
+    func testHistoryAboveAShortChatMovesNothingOnScreen() {
+        let rows: [(String, CGFloat)] = [("m0", 60), ("m1", 100)]
+        var model = NativeChatViewport()
+        model.follow()
+        let g = resting(rows)
+        let offset = model.commit(g, liveOffset: 0, now: 10)
+        let before = (g.top(of: "m1") ?? 0) - offset
+        for page in [2, 40] {
+            let older = (0..<page).map { ("old\($0)", CGFloat(80)) }
+            var copy = model
+            let next = resting(older + rows)
+            let after = copy.commit(next, liveOffset: offset, now: 10)
+            XCTAssertEqual((next.top(of: "m1") ?? 0) - after, before, accuracy: 0.001, "\(page) older rows")
+            XCTAssertNil(copy.advance(by: 1 / 60, now: 10), "\(page) older rows started a glide")
+        }
+    }
+
+    /// A working row goes from a short chat: the rows above it do not jump, they come down.
+    func testARowLeavingAShortChatLetsItDown() {
+        let rows: [(String, CGFloat)] = [("m0", 60), ("m1", 100), ("working", 44)]
+        var model = NativeChatViewport()
+        model.follow()
+        let offset = model.commit(resting(rows), liveOffset: 0, now: 10)
+        let next = resting(Array(rows.dropLast()))
+        XCTAssertEqual(model.commit(next, liveOffset: offset, now: 10), offset, accuracy: 0.001)
+        XCTAssertEqual(glide(&model, upward: false), next.end, accuracy: 0.5)
+    }
+
+    /// Let go of a short chat, wherever it was pulled, and it follows: there is nothing to read
+    /// away from its end.
+    func testLettingGoOfAShortChatFollows() {
+        var model = NativeChatViewport()
+        let g = resting([("m0", 60), ("m1", 100)])
+        _ = model.commit(g, liveOffset: 0, now: 10)
+        for pull in [CGFloat(-140), -40, 60] {
+            model.beginManual()
+            model.noteManualOffset(g.end + pull)
+            model.settle()
+            XCTAssertEqual(model.intent, .following, "pulled \(pull)")
+        }
+    }
+
     /// The tops kept by place, with the ids shared between layouts as the list builds
     /// them (11 November 2026), answer as the dictionary by id did.
     func testGeometryByPlaceAnswersAsByID() {

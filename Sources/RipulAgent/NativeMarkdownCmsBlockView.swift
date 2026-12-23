@@ -3,7 +3,7 @@ import RipulThemeKit
 
 // MARK: - Inline ` ```cms-block ` renderer for Native Chat
 
-private actor NativeCmsBlockParser {
+actor NativeCmsBlockParser {
     static let shared = NativeCmsBlockParser()
 
     private final class Box: NSObject {
@@ -16,6 +16,10 @@ private actor NativeCmsBlockParser {
         cache.countLimit = 128
         return cache
     }()
+
+    nonisolated static func purgeCache() {
+        cache.removeAllObjects()
+    }
 
     nonisolated static func cached(_ source: String) -> CmsChatBlockParseResult? {
         cache.object(forKey: source as NSString)?.result
@@ -31,6 +35,32 @@ private actor NativeCmsBlockParser {
     }
 }
 
+extension CmsPrimitiveView.Standalone {
+    /// Use the resolved order (including repeats) and key each occurrence separately,
+    /// even when two slides show the same URL.
+    init(root: CmsPrimitive, title: String?, present: @escaping (NativeChatImageGallery) -> Void) {
+        self.init()
+        var images: [NativeChatImageAttachment] = []
+        func collect(_ node: CmsPrimitive) {
+            guard !node.hidden else { return }
+            if let url = node.standaloneImageURL, !node.template, !node.disabled {
+                images.append(NativeChatImageAttachment(
+                    id: node.key, mediaType: "image/*", url: url.absoluteString, name: node.label ?? title
+                ))
+            }
+            node.children?.forEach(collect)
+            if let fallback = node.resolvedFallback { collect(fallback) }
+        }
+        collect(root)
+        for (index, image) in images.enumerated() {
+            let position = "Image \(index + 1) of \(images.count)"
+            imagePreviews[image.id] = ImagePreview(label: image.name.map { "\($0), \(position)" } ?? position) {
+                present(NativeChatImageGallery(attachments: images, initialIndex: index))
+            }
+        }
+    }
+}
+
 struct NativeMarkdownCmsBlockView: View {
     let source: String
     @Environment(\.colorScheme) private var colorScheme
@@ -39,6 +69,7 @@ struct NativeMarkdownCmsBlockView: View {
     @NativeRowState("cmsBlock.source") private var showsSource = false
     @NativeRowState("cmsBlock.layout") private var layoutSignature = ""
     @State private var copied = false
+    @State private var gallery: NativeChatImageGallery?
 
     init(source: String) {
         self.source = source
@@ -51,18 +82,36 @@ struct NativeMarkdownCmsBlockView: View {
         content
             .task(id: source) {
                 if let cached = NativeCmsBlockParser.cached(source) {
-                    parsed = cached
-                    parsedSource = source
-                    layoutSignature = String(source.hashValue)
+                    await publishWhenRested(cached)
                     return
                 }
                 do { try await Task.sleep(for: .milliseconds(120)) } catch { return }
                 let next = await NativeCmsBlockParser.shared.parse(source)
-                guard !Task.isCancelled else { return }
-                parsed = next
-                parsedSource = source
-                layoutSignature = String(source.hashValue)
+                await publishWhenRested(next)
             }
+    }
+
+    @MainActor
+    private func publishWhenRested(_ next: CmsChatBlockParseResult) async {
+        // A cached card was already present for the row's first measurement.
+        guard parsedSource != source || parsed != next else { return }
+        // perf-ok: event-driven suspension, not polling. A fresh gesture can begin
+        // between the rest callback and this task resuming, so check the hold again.
+        while !Task.isCancelled && ChatSlideProbe.isHolding {
+            await withCheckedContinuation { (continuation: CheckedContinuation<Void, Never>) in
+                // Each waiter needs its own key, even for identical cards: coalescing
+                // by source would discard another view's continuation.
+                ChatSlideProbe.afterSlide("cmsBlock.ready.\(UUID().uuidString)") {
+                    continuation.resume()
+                }
+            }
+        }
+        // Keep the view task alive until publication so SwiftUI can cancel an old
+        // source or a removed view while it waits. Parsing itself stays off-main.
+        guard !Task.isCancelled else { return }
+        parsed = next
+        parsedSource = source
+        layoutSignature = String(source.hashValue)
     }
 
     @ViewBuilder
@@ -99,6 +148,7 @@ struct NativeMarkdownCmsBlockView: View {
             case .kpiStrip(let k): return (k.appearance == .band || k.appearance == .slim) ? nil : k.title
             case .layout(let l): return l.title
             case .bugForm(let b): return b.title ?? (b.bugId == nil ? "File a Bug" : "Edit Bug")
+            case .finding: return nil
             }
         }()
         let subtitle: String? = {
@@ -112,6 +162,9 @@ struct NativeMarkdownCmsBlockView: View {
         return VStack(alignment: .leading, spacing: 10) {
             HStack(alignment: .top, spacing: 8) {
                 VStack(alignment: .leading, spacing: 2) {
+                    if case .finding(let f) = block {
+                        CmsFindingBadges(severity: f.severity, category: f.category)
+                    }
                     if let title, !title.isEmpty {
                         Text(title)
                             .font(.ripul(.headline))
@@ -213,10 +266,13 @@ struct NativeMarkdownCmsBlockView: View {
                     node: root,
                     theme: theme,
                     hostActions: [],
-                    standalone: true,
+                    standalone: .init(root: root, title: l.title) { gallery = $0 },
                     perform: { _, _ in }
                 )
                 .accessibilityIdentifier("NativeMarkdown.cmsBlock.layout")
+                .ripulSheet(item: $gallery) { selection in
+                    NativeChatImageZoomSheet(gallery: selection) { gallery = nil }
+                }
             }
 
         case .bugForm(let form):
@@ -228,6 +284,10 @@ struct NativeMarkdownCmsBlockView: View {
                     .font(.ripul(.caption))
                     .foregroundStyle(.ripul(.textSecondary))
             }
+
+        case .finding(let finding):
+            CmsFindingView(finding: finding, hideBadges: true)
+                .accessibilityIdentifier("NativeMarkdown.cmsBlock.finding")
         }
     }
 }

@@ -1,4 +1,5 @@
 import XCTest
+import RipulTestSupport
 import SwiftUI
 @testable import RipulThemeKit
 
@@ -80,10 +81,7 @@ final class RipulThemeCoreTests: XCTestCase {
     /// website's grounds, surfaces, separator and ink, and a faint ink one step stronger
     /// than the website's. The roles it does not name stay the system's.
     func testTheRepositoryDocumentIsPaperAndNavy() throws {
-        let root = URL(fileURLWithPath: #filePath).deletingLastPathComponent()
-            .deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
-        let url = root.appendingPathComponent("theme/ripul-theme.json")
-        guard FileManager.default.fileExists(atPath: url.path) else {
+        guard let url = RepositoryFixtures.find(["theme/ripul-theme.json"], from: #filePath) else {
             throw XCTSkip("theme/ripul-theme.json is outside the SDK; not present in a standalone package checkout")
         }
         try RipulTheme.adopt(documentData: Data(contentsOf: url))
@@ -111,10 +109,7 @@ final class RipulThemeCoreTests: XCTestCase {
     /// The trial brand document sets the accent, what sits on it and two families, and
     /// leaves the canvas, the surfaces and every text colour the system's.
     func testTheBrandDocumentSetsTheAccentAndFamiliesOnly() throws {
-        let root = URL(fileURLWithPath: #filePath).deletingLastPathComponent()
-            .deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
-        let url = root.appendingPathComponent("theme/ripul-theme-brand.json")
-        guard FileManager.default.fileExists(atPath: url.path) else {
+        guard let url = RepositoryFixtures.find(["theme/ripul-theme-brand.json"], from: #filePath) else {
             throw XCTSkip("theme/ripul-theme-brand.json is outside the SDK; not present in a standalone package checkout")
         }
         try RipulTheme.adopt(documentData: Data(contentsOf: url))

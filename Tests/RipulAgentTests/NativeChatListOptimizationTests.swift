@@ -99,6 +99,55 @@ final class NativeChatListOptimizationTests: XCTestCase {
 
     #if os(iOS)
     @MainActor
+    private func makeVisibleList() -> (UIWindow, NativeChatListController) {
+        let window = UIWindow(frame: CGRect(x: 0, y: 0, width: 390, height: 844))
+        let controller = NativeChatListController()
+        window.rootViewController = controller
+        window.isHidden = false
+        controller.scroller.frame = window.bounds
+        return (window, controller)
+    }
+
+    @MainActor
+    func testToolRowExpansionWithBothLayoutMeasurementModes() {
+        let previous = NativeChatPerformance.debugForceLayoutMeasurements
+        defer { NativeChatPerformance.debugForceLayoutMeasurements = previous }
+
+        for forceLayout in [false, true] {
+            NativeChatPerformance.debugForceLayoutMeasurements = forceLayout
+            let (window, controller) = makeVisibleList()
+            defer { window.isHidden = true }
+            let row = NativeChatRow.toolGroup(makeToolGroup())
+            var content = NativeChatListScroller.Content(
+                chatId: "chat-1", rows: [row], rowsGeneration: 1
+            ) { _ in AnyView(Text("Search").frame(height: 44)) }
+            controller.scroller.update(content)
+            controller.scroller.layoutIfNeeded()
+
+            guard let host = controller.scroller.childHostForTesting(row.id),
+                  let marker = host.view.superview else {
+                XCTFail("Expected a mounted tool row")
+                continue
+            }
+            XCTAssertEqual(marker.frame.height, 44, accuracy: 0.5)
+
+            // Opening details changes the row state before rehosting. Both probe
+            // modes must measure and place the newly expanded content correctly.
+            content.rowStates[row.id] = 1
+            content.makeRow = { _ in AnyView(Text("Expanded details").frame(height: 180)) }
+            controller.scroller.update(content)
+            controller.scroller.layoutIfNeeded()
+            XCTAssertEqual(marker.frame.height, 180, accuracy: 0.5)
+
+            content.rowStates[row.id] = 0
+            content.makeRow = { _ in AnyView(Text("Search").frame(height: 44)) }
+            controller.scroller.update(content)
+            controller.scroller.layoutIfNeeded()
+            XCTAssertEqual(marker.frame.height, 44, accuracy: 0.5)
+        }
+    }
+
+    @MainActor
     func testFollowingChangedSuppressesUnchangedLayoutNotifications() async {
         let handle = NativeChatListHandle()
         var callbacks: [Bool] = []
@@ -120,9 +169,8 @@ final class NativeChatListOptimizationTests: XCTestCase {
 
     @MainActor
     func testMountedRowHostingControllerDisablesPreferredContentSizeSizing() {
-        let controller = NativeChatListController()
-        controller.loadViewIfNeeded()
-        controller.scroller.frame = CGRect(x: 0, y: 0, width: 390, height: 844)
+        let (window, controller) = makeVisibleList()
+        defer { window.isHidden = true }
 
         let msg = makeMessage(id: "m-sizing", role: .assistant)
         var content = NativeChatListScroller.Content(

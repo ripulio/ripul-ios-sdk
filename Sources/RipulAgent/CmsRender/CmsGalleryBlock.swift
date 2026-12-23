@@ -14,18 +14,51 @@ struct CmsGalleryBlockView: View {
     @State private var viewing: CmsGalleryViewing?
 
     var body: some View {
-        let gallery = CmsGallery(runtime.resolvedProps(for: block))
+        let props = runtime.resolvedProps(for: block)
+        let querySlug = props.string("querySlug").flatMap { $0.isEmpty ? nil : $0 }
+        let queryRows: [[String: CmsJSON]]? = querySlug.map { slug in
+            if case .ok(let res) = runtime.state(for: slug) { return res.rows }
+            return []
+        }
+        let gallery = CmsGallery(props, rows: queryRows)
+        let title = props.string("title").flatMap { $0.isEmpty ? nil : $0 }
+        let showCount = props.bool("showCount") == true
+        let emptyText = props.string("emptyText").flatMap { $0.isEmpty ? nil : $0 }
+        let hideWhenEmpty = props.bool("hideWhenEmpty") == true
+        let heading = title.map { showCount ? "\($0) (\(gallery.items.count))" : $0 }
+
         Group {
-            if gallery.items.isEmpty {
-                Text("No media items.")
-                    .font(.ripul(.caption))
-                    .foregroundStyle(.ripul(.textSecondary))
-                    .frame(maxWidth: .infinity)
-                    .padding(.vertical, 32)
-                    .overlay(RoundedRectangle(cornerRadius: 4).strokeBorder(style: StrokeStyle(lineWidth: 2, dash: [6])).foregroundStyle(.ripul(.separator)))
+            if gallery.items.isEmpty && hideWhenEmpty {
+                EmptyView()
             } else {
-                layout(gallery)
+                VStack(alignment: .leading, spacing: 10) {
+                    if let heading {
+                        Text(heading)
+                            .font(runtime.theme.font(size: 12, weight: .semibold))
+                            .foregroundStyle(runtime.theme.textSecondary)
+                    }
+                    if gallery.items.isEmpty {
+                        if let emptyText {
+                            Text(emptyText)
+                                .font(runtime.theme.font(size: 15, weight: .regular))
+                                .foregroundStyle(runtime.theme.textSecondary)
+                        } else {
+                            Text("No media items.")
+                                .font(.ripul(.caption))
+                                .foregroundStyle(.ripul(.textSecondary))
+                                .frame(maxWidth: .infinity)
+                                .padding(.vertical, 32)
+                                .overlay(RoundedRectangle(cornerRadius: 4).strokeBorder(style: StrokeStyle(lineWidth: 2, dash: [6])).foregroundStyle(.ripul(.separator)))
+                        }
+                    } else {
+                        layout(gallery)
+                    }
+                }
+                .frame(maxWidth: .infinity, alignment: .leading)
             }
+        }
+        .task(id: querySlug) {
+            if let querySlug { runtime.ensureLoaded(querySlug) }
         }
         .fullScreenCover(item: $viewing) { viewing in
             CmsGalleryViewer(items: gallery.items, start: viewing.index)
@@ -62,6 +95,15 @@ struct CmsGalleryBlockView: View {
                         ForEach(column, id: \.self) { i in
                             tile(gallery, i, radius: r, natural: true)
                         }
+                    }
+                }
+            }
+        case .strip:
+            ScrollView(.horizontal, showsIndicators: false) {
+                HStack(spacing: gap) {
+                    ForEach(gallery.items.indices, id: \.self) { i in
+                        tile(gallery, i, radius: r, aspect: 1)
+                            .frame(width: 96, height: 96)
                     }
                 }
             }

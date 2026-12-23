@@ -19,11 +19,24 @@ import Foundation
 public enum RipulDomain {
     public static let rootDomain = "ripul.io"
 
-    public static let demoHost = "demo.\(rootDomain)"
-    public static let llmProxyHost = "llm-proxy.\(rootDomain)"
+    public static let demoURL = configuredOrigin("RIPUL_APP_URL", fallback: "https://demo.\(rootDomain)")
+    public static let llmProxyURL = configuredOrigin("RIPUL_API_URL", fallback: "https://llm-proxy.\(rootDomain)")
+    public static let siteURL = configuredOrigin("RIPUL_SITE_URL", fallback: "https://app.\(rootDomain)")
 
-    public static let demoURL = "https://\(demoHost)"
-    public static let llmProxyURL = "https://\(llmProxyHost)"
+    public static let demoHost = URL(string: demoURL)!.host!
+    public static let llmProxyHost = URL(string: llmProxyURL)!.host!
+
+    private static func configuredOrigin(_ key: String, fallback: String) -> String {
+        let input = ProcessInfo.processInfo.environment[key] ?? Bundle.main.object(forInfoDictionaryKey: key) as? String
+        guard let input, var url = URLComponents(string: input.trimmingCharacters(in: .whitespacesAndNewlines)),
+              url.scheme?.lowercased() == "https", let host = url.host?.lowercased(), !host.isEmpty,
+              url.user == nil, url.password == nil, url.query == nil, url.fragment == nil,
+              url.path.isEmpty || url.path == "/" else { return fallback }
+        url.scheme = "https"
+        url.host = host
+        url.path = ""
+        return url.string ?? fallback
+    }
 
     /// The page that installs Ripul Host and Ripul on a Mac
     /// (`chrome-extension/functions/mac.ts`).

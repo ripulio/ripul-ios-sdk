@@ -43,6 +43,10 @@ struct NativeMarkdownReport: Sendable {
 
     static func cached(_ source: String) -> Parsed? { cache.object(forKey: source as NSString)?.value }
 
+    static func purgeCache() {
+        cache.removeAllObjects()
+    }
+
     static func parse(_ source: String) -> Parsed {
         guard source.utf8.count <= 2 * 1024 * 1024 else { return .invalid }
         if let hit = cache.object(forKey: source as NSString) { return hit.value }

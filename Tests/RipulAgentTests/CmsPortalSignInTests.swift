@@ -5,9 +5,9 @@ import XCTest
 /// (CmsPortalSignIn.swift, the worker's siteKeys/nativeHandoff.ts).
 final class CmsPortalSignInTests: XCTestCase {
     private let handoff = CmsPortalHandoff(
-        siteURL: URL(string: "https://business.wac.rocks")!,
-        providerKey: "pk_live_Y2xlcmsud2FjLnJvY2tzJA",
-        siteKey: "pk_live_2qbx8m0vxxkqnr8i14mpri8s",
+        siteURL: URL(string: "https://business.acme.example.com")!,
+        providerKey: "pk_test_Y2xlcmsud2FjLnJvY2tzJA",
+        siteKey: "pk_test_2qbx8m0vxxkqnr8i14mpri8s",
         redirect: URL(string: "wacbusiness://portal-signed-in")!,
         apiBase: "https://llm-proxy.ripul.io"
     )
@@ -30,11 +30,11 @@ final class CmsPortalSignInTests: XCTestCase {
     func testSignInAddress() throws {
         let url = handoff.signInURL(challenge: "E9Melhoa2OwvFrEMTJguCHaoeK1t8URWbuGJSstw-cM", promptLogin: false)
         let parts = try XCTUnwrap(URLComponents(url: url, resolvingAgainstBaseURL: false))
-        XCTAssertEqual(parts.host, "business.wac.rocks")
+        XCTAssertEqual(parts.host, "business.acme.example.com")
         XCTAssertEqual(parts.path, "/portal-session")
         let query = Dictionary(uniqueKeysWithValues: (parts.queryItems ?? []).map { ($0.name, $0.value ?? "") })
-        XCTAssertEqual(query["pk"], "pk_live_Y2xlcmsud2FjLnJvY2tzJA")
-        XCTAssertEqual(query["siteKey"], "pk_live_2qbx8m0vxxkqnr8i14mpri8s")
+        XCTAssertEqual(query["pk"], "pk_test_Y2xlcmsud2FjLnJvY2tzJA")
+        XCTAssertEqual(query["siteKey"], "pk_test_2qbx8m0vxxkqnr8i14mpri8s")
         XCTAssertEqual(query["redirect"], "wacbusiness://portal-signed-in")
         XCTAssertEqual(query["challenge"], "E9Melhoa2OwvFrEMTJguCHaoeK1t8URWbuGJSstw-cM")
         XCTAssertNil(query["prompt"])
@@ -55,7 +55,7 @@ final class CmsPortalSignInTests: XCTestCase {
         XCTAssertEqual(exchange.url?.absoluteString, "https://llm-proxy.ripul.io/v1/site-key/native-handoff/exchange")
         XCTAssertEqual(exchange.httpMethod, "POST")
         let body = try XCTUnwrap(JSONSerialization.jsonObject(with: XCTUnwrap(exchange.httpBody)) as? [String: String])
-        XCTAssertEqual(body, ["siteKey": "pk_live_2qbx8m0vxxkqnr8i14mpri8s", "code": "rnc_x", "verifier": "v",
+        XCTAssertEqual(body, ["siteKey": "pk_test_2qbx8m0vxxkqnr8i14mpri8s", "code": "rnc_x", "verifier": "v",
                               "redirect": "wacbusiness://portal-signed-in"])
 
         let signOut = handoff.signOutRequest(token: "rns_t")

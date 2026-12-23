@@ -197,6 +197,37 @@ private struct CmsPinnedPlace: View {
     }
 }
 
+/// The spacer and cover must follow the same motion. A card header can
+/// measure very tall while a tab is narrow, then reflow as its query loads.
+/// Apply those measurements immediately, and a section's too: its words and
+/// timers come in with their query, and a header that grew into place on every
+/// first opening read as unfinished. Other blocks retain their existing
+/// resize animation, including a calendar switching to its slim row, alone or
+/// in a section.
+struct CmsPinnedResize {
+    private let animated: Bool
+
+    init(block: CmsBlock) {
+        animated = block.type != "cards" && (block.type != "section" || Self.holdsCalendar(block))
+    }
+
+    private static func holdsCalendar(_ block: CmsBlock) -> Bool {
+        block.type.lowercased().contains("calendar") || block.children.map(holdsCalendar) ?? false
+    }
+
+    private static func holdsCalendar(_ blocks: CmsPageBlocks) -> Bool {
+        switch blocks {
+        case .list(let items, _), .carousel(let items, _): return items.contains { holdsCalendar($0) }
+        case .canvas(let items, _, _, _): return items.contains { holdsCalendar($0) }
+        case .template(_, let slots, _), .sidebar(_, let slots, _): return slots.values.contains { holdsCalendar($0) }
+        }
+    }
+
+    func animation(measured: Bool, live: Bool) -> Animation? {
+        animated && measured && !live ? .snappy : nil
+    }
+}
+
 /// The pinned block's height for its place, as an object the place observes.
 /// Not the height itself in the environment: a value that changed every frame
 /// (a calendar's height following a swipe) reached every UIKit view in the
@@ -255,6 +286,13 @@ extension EnvironmentValues {
 
 /// Where the pinned block sits in the page's scroll content, at rest.
 struct CmsPinnedGeometry: Equatable {
+    /// Bound the area that actually stays above the list. A large scrolling
+    /// hero with a small retained strip can still keep the strip visible.
+    static func canKeep(_ line: CGFloat?, viewport: CGFloat) -> Bool {
+        guard let line else { return true }
+        return viewport > 0 && line <= viewport * 0.52 && viewport - line >= 220
+    }
+
     /// The top of its content: below the status bar's area for a top bleed.
     var contentTop: CGFloat
     /// The bottom of its surface, overlap included: where a sheet starts.
@@ -326,12 +364,13 @@ struct CmsScrollTrackerProbe: UIViewRepresentable {
 ///   stays where it is (never shrinking, fading or stretching), and taking
 ///   taps wherever nothing covers it;
 /// - `pinCover: 'sheet'`: the list rides on one sheet of the page's
-///   background, from the bottom of the block's surface (overlap included)
+///   background (or of the colour it names, `color.paper`), from the bottom of the block's surface (overlap included)
 ///   to the end of the page, and at least a screen further;
 /// - `pinKeep: K`: the top K points of the block's content are never covered;
 ///   the list is clipped there, and taps there reach the block.
 struct CmsPinnedLayers<Pinned: View, List: View>: View {
     let frame: CmsBlockFrame?
+    let resize: CmsPinnedResize
     let viewportHeight: CGFloat
     let tracker: CmsScrollTracker
     /// `pinUnder: rounded`: the corners kept at the cut, and how far in from the sides the cards start.
@@ -354,14 +393,19 @@ struct CmsPinnedLayers<Pinned: View, List: View>: View {
         // alone and not the page's blocks.
         // pinUnder: what follows is cut at the cover line (the surface's bottom less the overlap),
         // so it goes under the block there, as WAC's screens do; else at pinKeep from the top.
-        let keepTop: CGFloat? = frame?.pinUnder != nil
+        let requested: CGFloat? = frame?.pinUnder != nil
             ? geometry.map { $0.surfaceBottom - CGFloat(frame?.overlap ?? 0) }
             : frame?.pinKeep.flatMap { k in geometry.map { $0.contentTop + CGFloat(k) } }
-        let rounded = frame?.pinUnder == "rounded" 
+        // Keep the same view, measurements and touch boundary when the
+        // header becomes inline. Only the scroll compensation and cut stop.
+        let follows = CmsPinnedGeometry.canKeep(requested, viewport: viewportHeight)
+        let keepTop = follows ? requested : nil
+        let rounded = frame?.pinUnder == "rounded"
+        let cover = frame?.pinCover
         ZStack(alignment: .top) {
             pinned()
-                .modifier(CmsFollowScroll(tracker: tracker))
-                .environment(\.cmsPinnedCover, restingGeometry.map {
+                .modifier(CmsFollowScroll(tracker: tracker, enabled: follows))
+                .environment(\.cmsPinnedCover, (follows ? restingGeometry : nil).map {
                     CmsPinnedCover(coverTop: $0.surfaceBottom - CGFloat(frame?.overlap ?? 0), keepTop: keepTop)
                 })
                 .environment(\.cmsPinnedLiveResize, liveResize)
@@ -371,8 +415,8 @@ struct CmsPinnedLayers<Pinned: View, List: View>: View {
                 .environment(\.cmsPinnedHeight, placeHeight)
                 .environment(\.cmsPinnedGeometryReport, CmsPinnedGeometryReport { take($0) })
                 .background(alignment: .top) {
-                    if frame?.pinCover == "sheet", let top = geometry?.surfaceBottom {
-                        CmsPageSheet()
+                    if let cover, let top = geometry?.surfaceBottom {
+                        CmsPageSheet(fill: cover == "sheet" ? nil : cover)
                             .padding(.top, top)
                             .padding(.bottom, -viewportHeight)
                             .padding(.horizontal, -1)
@@ -383,7 +427,7 @@ struct CmsPinnedLayers<Pinned: View, List: View>: View {
                 // shapes decide, so the block shows and takes taps between cards.
                 .modifier(CmsPinnedListClip(tracker: tracker, keepTop: keepTop,
                                             radius: rounded ? cutRadius : 0, inset: cutInset,
-                                            hitTop: frame?.pinCover == "sheet" || keepTop != nil
+                                            hitTop: cover != nil || requested != nil
                                                 ? restingGeometry.map { $0.surfaceBottom - CGFloat(frame?.overlap ?? 0) } : nil))
         }
         .coordinateSpace(name: CmsPinnedSpace.name)
@@ -400,25 +444,33 @@ struct CmsPinnedLayers<Pinned: View, List: View>: View {
     /// The place's geometry, whenever it changes.
     private func take(_ new: CmsPinnedGeometry) {
         guard new != geometry else { return }
-        if geometry == nil || liveResize.active { geometry = new } else { withAnimation(.snappy) { geometry = new } }
+        withAnimation(resize.animation(measured: geometry != nil, live: liveResize.active)) {
+            geometry = new
+        }
         if restingGeometry == nil || !liveResize.active { restingGeometry = new }
     }
 }
 
-/// A pinned block's sheet: the site's page background, else the system's.
+/// A pinned block's sheet: the colour it names, else the site's page background, else the system's.
 /// It observes the runtime, so it follows a live switch to dark mode.
 struct CmsPageSheet: View {
+    var fill: String? = nil
     @EnvironmentObject private var runtime: CmsRuntime
 
     var body: some View {
-        runtime.theme.setsPageBackground ? runtime.theme.background : Color.ripul(system: .systemBackground)
+        if let fill = runtime.fill(fill) {
+            Rectangle().fill(fill)
+        } else {
+            runtime.theme.setsPageBackground ? runtime.theme.background : Color.ripul(system: .systemBackground)
+        }
     }
 }
 
 /// Moves the pinned block by the scroll, so it stays where it is on screen.
 struct CmsFollowScroll: ViewModifier {
     @ObservedObject var tracker: CmsScrollTracker
-    func body(content: Content) -> some View { content.offset(y: tracker.scrolled) }
+    var enabled = true
+    func body(content: Content) -> some View { content.offset(y: enabled ? tracker.scrolled : 0) }
 }
 
 /// Where the list (and its sheet) can be drawn and tapped:
@@ -490,11 +542,20 @@ enum CmsLevers {
         if block.hidden == true { return true }
         if let on = block.visibleOn, !on.isEmpty, !on.contains("mobile") { return true }
         if block.type == CmsTabBarConfig.blockType { return true }
-        return isFloatingButton(block)
+        return isFloatingButton(block) || isToolbarButton(block) || isPinnedPageTabs(block)
+    }
+
+    /// A trailing, bottom-pinned host slot can hold actions outside a page's
+    /// scroll view. Preserve the list frame on the scrolling content only.
+    /// Nested lists (including drawers) have their own placement rules.
+    static func pageParts(_ blocks: CmsPageBlocks?) -> (body: CmsPageBlocks?, footer: CmsBlock?) {
+        guard case let .list(items, frame)? = blocks, let last = items.last,
+              last.type == "hostSlot", last.frame?.pin == "bottom", last.frame?.size != "fill",
+              !outOfFlow(last) else { return (blocks, nil) }
+        return (.list(items: Array(items.dropLast()), frame: frame), last)
     }
 
     /// The page's pinned block: its first, when its frame has `pin: 'behind'`.
-    /// Any other block with `pin` scrolls normally.
     static func pinnedBlock(_ blocks: CmsPageBlocks?) -> CmsBlock? {
         firstBlock(blocks).flatMap { $0.frame?.pin == "behind" ? $0 : nil }
     }
@@ -508,6 +569,86 @@ enum CmsLevers {
 
     static func isFloatingButton(_ block: CmsBlock) -> Bool {
         block.type == "actionButton" && block.props.string("placement") == "floating"
+    }
+
+    static func isToolbarButton(_ block: CmsBlock) -> Bool {
+        block.type == "actionButton" && block.props.string("placement") == "toolbar"
+    }
+
+    static func isPinnedPageTabs(_ block: CmsBlock) -> Bool {
+        block.type == "pageTabs" && block.props.bool("pinned") == true
+    }
+
+    /// Toolbar action buttons lifted into the native iOS navigation bar (`placement: "toolbar"`).
+    static func toolbarButtons(_ blocks: CmsPageBlocks?) -> [CmsBlock] {
+        var out: [CmsBlock] = []
+        func walk(_ container: CmsPageBlocks?) {
+            switch container {
+            case .list(let items, _)?, .canvas(let items, _, _, _)?, .carousel(let items, _)?:
+                for item in items where item.hidden != true {
+                    if isToolbarButton(item) { out.append(item) }
+                    walk(item.children)
+                }
+            case .template(_, let slots, _)?, .sidebar(_, let slots, _)?:
+                for key in slots.keys.sorted(by: { ($0 == "main" ? 0 : 1, $0) < ($1 == "main" ? 0 : 1, $1) }) {
+                    walk(slots[key])
+                }
+            default:
+                break
+            }
+        }
+        walk(blocks)
+        return out
+    }
+
+    /// Pinned segmented `pageTabs` block lifted above the scroll view (`pinned: true`).
+    static func pinnedTabs(_ blocks: CmsPageBlocks?) -> CmsBlock? {
+        func search(_ container: CmsPageBlocks?) -> CmsBlock? {
+            switch container {
+            case .list(let items, _)?, .canvas(let items, _, _, _)?, .carousel(let items, _)?:
+                for item in items where item.hidden != true {
+                    if isPinnedPageTabs(item) { return item }
+                    if let found = search(item.children) { return found }
+                }
+                return nil
+            case .template(_, let slots, _)?, .sidebar(_, let slots, _)?:
+                for key in slots.keys.sorted(by: { ($0 == "main" ? 0 : 1, $0) < ($1 == "main" ? 0 : 1, $1) }) {
+                    if let found = search(slots[key]) { return found }
+                }
+                return nil
+            default:
+                return nil
+            }
+        }
+        return search(blocks)
+    }
+
+    /// First visible (not hidden, not closed by pageTabs) `comments` block with `composerPlacement: "stickyBottom"`.
+    @MainActor
+    static func stickyBottomComments(_ blocks: CmsPageBlocks?, runtime: CmsRuntime) -> CmsBlock? {
+        func search(_ container: CmsPageBlocks?) -> CmsBlock? {
+            switch container {
+            case .list(let items, _)?, .canvas(let items, _, _, _)?, .carousel(let items, _)?:
+                for item in items where item.hidden != true {
+                    if runtime.isTabHidden(item) { continue }
+                    if item.type == "comments",
+                       item.props.string("composerPlacement") == "stickyBottom",
+                       let mut = item.props.string("mutationSlug"), !mut.isEmpty {
+                        return item
+                    }
+                    if let found = search(item.children) { return found }
+                }
+                return nil
+            case .template(_, let slots, _)?, .sidebar(_, let slots, _)?:
+                for key in slots.keys.sorted(by: { ($0 == "main" ? 0 : 1, $0) < ($1 == "main" ? 0 : 1, $1) }) {
+                    if let found = search(slots[key]) { return found }
+                }
+                return nil
+            default:
+                return nil
+            }
+        }
+        return search(blocks)
     }
 
     /// The page's first block in reading order that takes room: a bleeding
@@ -550,7 +691,10 @@ enum CmsLevers {
     // MARK: Built-in slots
 
     /// The device's clock, replaceable in tests.
-    static var now: () -> Date = { Date() }
+    static var now: () -> Date {
+        get { CmsSlots.now }
+        set { CmsSlots.now = newValue }
+    }
 
     /// `{today}` and `{timeOfDay}`: today's date (formatted with the slot's
     /// own format, unset = `d MMM yyyy`) and "morning" before 12:00,
@@ -558,24 +702,7 @@ enum CmsLevers {
     /// calendar. nil for any other name.
     static func builtIn(_ name: String, format: String?, now: Date = CmsLevers.now(),
                         calendar: Calendar = .current) -> String? {
-        switch name {
-        case "today":
-            // Formatted directly as a date, not through the column format
-            // engine, which reads a pattern with no y, M, d or H (`EEEE`) as
-            // a number pattern. Double quotes are literal text, as in formats.
-            let f = DateFormatter()
-            f.calendar = calendar
-            f.timeZone = calendar.timeZone
-            f.locale = Locale(identifier: "en_GB")
-            f.dateFormat = (format ?? "d MMM yyyy")
-                .replacingOccurrences(of: #""([^"]*)""#, with: "'$1'", options: .regularExpression)
-            return f.string(from: now)
-        case "timeOfDay":
-            let hour = calendar.component(.hour, from: now)
-            return hour < 12 ? "morning" : hour < 18 ? "afternoon" : "evening"
-        default:
-            return nil
-        }
+        CmsSlots.builtIn(name, format: format, now: now, calendar: calendar)
     }
 
     /// `groupDefaultExpanded`: AG Grid's depth. The iPhone list has one level

@@ -75,7 +75,10 @@ import SwiftUI
     /// answers nor drops them. A second caller waits for the one under way.
     public func refresh(bridge: AgentBridge, machines supplied: [RemoteMachine]? = nil,
                         olderThan maxAge: TimeInterval = 0) async {
-        if reading == .read, let refreshedAt, Date().timeIntervalSince(refreshedAt) < maxAge,
+        // Never hold an empty reading for five minutes: if a cold launch or
+        // newly-signed-in Mac reported zero accounts, re-check promptly.
+        let effectiveMaxAge = accounts.isEmpty ? min(maxAge, 15) : maxAge
+        if reading == .read, let refreshedAt, Date().timeIntervalSince(refreshedAt) < effectiveMaxAge,
            supplied.map(Self.onlineKey) ?? readKey == readKey { return }
         if let running { await running.value; return }
         let task = Task { await self.read(bridge: bridge, supplied: supplied) }
@@ -142,11 +145,15 @@ import SwiftUI
         let online = Set(macs.filter(\.online).map(\.id))
         // Unknown while any online Mac has still not answered for a provider,
         // so "nobody is signed in" is never said early; and while any gave
-        // only errors ("not ready" at launch, a timeout), so it is never said
-        // wrongly. One agent failing on a Mac (not installed there) is an answer.
+        // only errors across the primary CLI providers ("not ready" at launch,
+        // a timeout), so an unconfigured optional OpenRouter check alone never
+        // marks Home as signed out. One CLI agent failing on a Mac (not
+        // installed there) still lets the others answer for it.
+        let primaryProviders = providers.filter { $0.provider != .openrouter }
+        let requiredProviders = primaryProviders.isEmpty ? providers : primaryProviders
         let everyoneAnswered = !online.isEmpty
             && providers.allSatisfy { online.isSubset(of: $0.answered) }
-            && online.allSatisfy { mac in providers.contains { $0.answeredWithoutError.contains(mac) } }
+            && online.allSatisfy { mac in requiredProviders.contains { $0.answeredWithoutError.contains(mac) } }
         let accounts = providers.flatMap { provider -> [Account] in
             let names = Dictionary(provider.machines.map { ($0.id, $0.name) }, uniquingKeysWith: { first, _ in first })
             return provider.groups.map { group in

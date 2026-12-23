@@ -17,6 +17,68 @@ public enum CmsDateSets {
     /// The longest range a set of days offers.
     public static let maxDays = 366
 
+    static func exclusions(_ occupied: CmsJSON?, input: CmsActionInputDef,
+                           choice: String, selected: CmsJSON?, record: [String: CmsJSON]) -> Set<String> {
+        let days = Set(value(itemField: nil, occupied))
+        guard input.type == "dates", input.allowOriginalDays == true,
+              let original = record[choice], original != .null, let selected, selected != .null,
+              !CmsCards.text(original).isEmpty, CmsCards.text(original) == CmsCards.text(selected) else { return days }
+        return days.subtracting(value(itemField: input.itemField, record[input.name]))
+    }
+
+    /// Count only the selected days. The endpoints describe their span.
+    static func caption(_ days: [String]) -> String? {
+        guard let first = days.first, let last = days.last else { return nil }
+        let pattern = first.prefix(4) == last.prefix(4) ? "d MMM" : "d MMM yyyy"
+        let formatter = DateFormatter()
+        formatter.locale = Locale(identifier: "en_GB")
+        formatter.calendar = utc
+        formatter.timeZone = utc.timeZone
+        formatter.dateFormat = pattern
+        guard let a = parse(first), let b = parse(last) else { return nil }
+        if days.count == 1 { return "1 day · \(formatter.string(from: a))" }
+        return "\(days.count) days · \(formatter.string(from: a)) – \(formatter.string(from: b))"
+    }
+
+    /// Spell out separate picks. Only collapse runs of at least three
+    /// consecutive days, and keep the year when the selection crosses years.
+    static func groupedCaption(_ days: Set<String>) -> String? {
+        let dates = days.sorted().compactMap(parse)
+        guard let first = dates.first, let last = dates.last else { return nil }
+        let month = DateFormatter()
+        month.locale = Locale(identifier: "en_GB")
+        month.calendar = utc
+        month.timeZone = utc.timeZone
+        month.dateFormat = utc.isDate(first, equalTo: last, toGranularity: .year) ? "MMM" : "MMM yyyy"
+        let numbers = NumberFormatter()
+        numbers.locale = month.locale
+        numbers.numberStyle = .ordinal
+        func ordinal(_ d: Int) -> String { numbers.string(from: NSNumber(value: d)) ?? String(d) }
+        var groups: [[Date]] = []
+        for date in dates {
+            if let previous = groups.last?.last, utc.isDate(previous, equalTo: date, toGranularity: .month) {
+                groups[groups.count - 1].append(date)
+            } else { groups.append([date]) }
+        }
+        let labels = groups.map { group -> String in
+            var runs: [String] = []
+            let values = group.map { utc.component(.day, from: $0) }
+            var i = 0
+            while i < values.count {
+                var j = i
+                while j + 1 < values.count && values[j + 1] == values[j] + 1 { j += 1 }
+                if j - i >= 2 {
+                    runs.append(ordinal(values[i]) + "\u{202F}→\u{202F}" + ordinal(values[j]))
+                } else {
+                    runs.append(contentsOf: values[i...j].map(ordinal))
+                }
+                i = j + 1
+            }
+            return month.string(from: group[0]) + "\u{00A0}-\u{00A0}" + runs.joined(separator: ", ")
+        }
+        return labels.joined(separator: ", ")
+    }
+
     private static let utc: Calendar = {
         var c = Calendar(identifier: .gregorian)
         c.timeZone = TimeZone(identifier: "UTC")!

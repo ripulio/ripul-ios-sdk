@@ -13,8 +13,10 @@ public struct CmsActionConfigDef: Codable, Equatable {
     public var computed: [CmsComputedDef]?
     /// After a success: a countdown, a summary, a page (CmsMutationAfter).
     public var after: CmsJSON?
+    /// Declarative offline queuing, temporary ID chaining, and optimistic cached-query overlays.
+    public var offline: CmsJSON?
 
-    private enum CodingKeys: String, CodingKey { case enabled, operation, inputs, form, computed, after }
+    private enum CodingKeys: String, CodingKey { case enabled, operation, inputs, form, computed, after, offline }
 
     /// Lenient: an input that does not decode is dropped, not the contract.
     public init(from decoder: Decoder) throws {
@@ -29,6 +31,7 @@ public struct CmsActionConfigDef: Codable, Equatable {
         }
         form = try? c.decodeIfPresent(CmsFormDef.self, forKey: .form)
         after = try? c.decodeIfPresent(CmsJSON.self, forKey: .after)
+        offline = try? c.decodeIfPresent(CmsJSON.self, forKey: .offline)
         if let raw = try? c.decodeIfPresent([CmsJSON].self, forKey: .computed) {
             computed = raw.compactMap { item in
                 guard let o = item.objectValue, let name = o.string("name"), let expr = o.string("expr") else { return nil }
@@ -37,10 +40,13 @@ public struct CmsActionConfigDef: Codable, Equatable {
         }
     }
 
-    public init(enabled: Bool? = nil, operation: String? = nil, inputs: [CmsActionInputDef]?) {
+    public init(enabled: Bool? = nil, operation: String? = nil, inputs: [CmsActionInputDef]?,
+                after: CmsJSON? = nil, offline: CmsJSON? = nil) {
         self.enabled = enabled
         self.operation = operation
         self.inputs = inputs
+        self.after = after
+        self.offline = offline
     }
 }
 
@@ -54,6 +60,46 @@ public struct CmsActionInputDef: Codable, Equatable, Identifiable {
     public var required: Bool?
     public var nullable: Bool?
     public var defaultValue: CmsJSON?
+    /// Date-only defaults use the viewer's calendar at the time the form opens.
+    /// A literal default or the value on an existing record takes precedence.
+    public var defaultOffset: DateOffset?
+    /// Inclusive last day, relative to today in the viewer's calendar.
+    public var maximumDateOffset: DateOffset?
+
+    var confirmsDay: Bool {
+        type == "date" && (maximumDateOffset != nil || (startEmpty == true && defaultOffset != nil))
+    }
+
+    /// Opening an empty picker suggests a day. Only Done supplies a value.
+    func dayPickerDates(now: Date = Date(), calendar: Calendar = .current) -> (suggestion: Date, latest: Date?) {
+        let suggested = defaultOffset?.resolve(from: now, calendar: calendar) ?? calendar.startOfDay(for: now)
+        let latest = maximumDateOffset?.resolve(from: now, calendar: calendar)
+        return (min(suggested, latest ?? suggested), latest)
+    }
+
+    public struct DateOffset: Codable, Equatable {
+        public let unit: String
+        public let value: Int
+
+        func resolve(from now: Date, calendar: Calendar) -> Date? {
+            let part: Calendar.Component
+            switch unit {
+            case "day": part = .day
+            case "month": part = .month
+            case "year": part = .year
+            default: return nil
+            }
+            guard (-3650...3650).contains(value) else { return nil }
+            return calendar.date(byAdding: part, value: value, to: calendar.startOfDay(for: now))
+        }
+    }
+    /// A required date, time or timestamp can wait for an explicit choice.
+    public var startEmpty: Bool? = nil
+    /// For a date in its own form card, the bound record field supplying
+    /// labelled dates, a custom calendar range and optional explanatory copy.
+    public var dateChoicesFrom: String?
+    /// When the caller supplies an ISO date here, open an empty floating timestamp picker on that day.
+    public var pickerDayFrom: String? = nil
     public var options: CmsColumnOptions?
     public var validation: CmsColumnValidation?
     public var conditional: CmsColumnConditional?
@@ -61,10 +107,63 @@ public struct CmsActionInputDef: Codable, Equatable, Identifiable {
     /// This input must come after another input of the action: an end after
     /// its start (dates, timestamps, numbers; an equal value is refused).
     public var after: CmsActionAfter?
+    /// Cross-field inclusive lower bound (`>=` another input's value).
+    public var minFrom: CmsActionAfter? = nil
+    /// Cross-field inclusive upper bound (`<=` another input's value).
+    public var maxFrom: CmsActionAfter? = nil
+    /// On a day-of-month grid, the dates it shows in place of 1 to 31.
+    public var dayRange: CmsDayRange?
+    /// Optional inline help icon opening an explanation alert/link.
+    public var helpAction: CmsInputHelpAction? = nil
     // The record form (docs/plans/cms-record-form.md):
-    /// `tile`: the value big with a detail line under it (a time over its date).
+    /// Tile, headline or underline. A compact dropdown places its label beside the selection.
+    /// On a string, decimal requests a decimal pad while preserving the exact
+    /// text for validation (including trailing digits and the local separator).
+    /// On a summary line, amountPrompt edits a nonnegative two-decimal amount in an alert.
+    /// On a boolean, checkbox places the control before the label in a tappable row.
+    /// "circle" gives a row of toggles or one inline choice short labels and full accessible names.
+    /// "inlineValue" pairs a label with a number, menu or time, "plain" omits a number's visible label.
+    /// "system" requests the platform's segmented picker, "track" a white segment on a grey track, which isn't
+    /// drawn while there is one choice. "stepper" changes a whole number one at a time between its bounds.
+    /// "header" draws a dropdown as the record's heading: its picture, the label over what is chosen, and `badge`.
     public var look: String? = nil
-    /// A tile's small line: a date pattern for a moment (default `d MMM`).
+    /// On a `header` choice, a chip at its end for one of the record's own columns:
+    /// `{ column, values: { <value>: { text, color } } }`. A value with no entry shows none.
+    public var badge: CmsJSON? = nil
+    /// On a dropdown: with nothing chosen and more than one to choose from, its list opens with the form, once.
+    public var autoOpen: Bool? = nil
+    /// Placeholder text shown inside empty text, markdown, or tags inputs (falls back to `description`), and on a dropdown with nothing chosen.
+    public var placeholder: String? = nil
+    /// Optional leading icon key (CMS nav icon key or SF Symbol name) for labeled inputs, tag fields, and property tiles.
+    public var icon: String? = nil
+    /// Render text or tags in a monospace/code font (paths, SHAs, repository keys).
+    public var monospace: Bool? = nil
+    /// For `markdown` inputs: show the built-in template picker in rich editors.
+    public var showTemplates: Bool? = nil
+    /// Quick-pick suggestion chips shown below free-text or tags inputs.
+    public var suggestions: [String]? = nil
+    /// `buttons` offers presets above an editable number. Display labels never replace the submitted values.
+    public var suggestionLabels: [String: String]?
+    /// `menu` keeps a number editable beside preset values. `list` gives each suggestion a row.
+    public var suggestionStyle: String?
+    public var suggestionsTitle: String?
+    public var prefix: String?
+    public var suffix: String?
+    /// The input or computed value that holds this number's prefix, such as the account's currency sign.
+    public var prefixFrom: String?
+    /// A number's second mode: a small button beside it flips a boolean input of the form and clears what was typed,
+    /// such as "£/hr" beside a multiplier. Choosing one of the suggested values turns it off again.
+    public var toggle: CmsInputToggle?
+    /// For numeric record fields in review mode, show the formatted value
+    /// in place of the editor and its affixes. Editing keeps the raw number.
+    public var reviewFormat: String?
+    /// A text input's tile, drawn from what two choices of the form hold now: `{ icon, color }`, their names.
+    public var tile: CmsInputTile?
+    /// The label's colour, a palette role, on a raised card.
+    public var labelColor: String?
+    /// Dynamic quick-pick suggestions read from a saved query column for free-text or tags inputs.
+    public var suggestionsQuery: CmsActionSuggestionsQuery? = nil
+    /// A date pattern for a moment tile, or a short hint below an underlined number.
     public var detail: String? = nil
     /// Text over several lines.
     public var multiline: Bool? = nil
@@ -76,12 +175,31 @@ public struct CmsActionInputDef: Codable, Equatable, Identifiable {
     public var fields: [CmsActionInputDef]? = nil
     public var itemLabel: String? = nil
     public var addLabel: String? = nil
+    /// A named native editor registered by the host for an array of draft items.
+    public var listEditor: String?
+    /// Ordered options and submenus for an amount list. Decode at the editor
+    /// so an invalid presentation never drops a list from the form draft.
+    public var amountMenu: CmsJSON?
+    /// The photos and files kept with the record, beside a compact, multiline field.
+    public var attachments: CmsInputAttachments?
+    /// For a non-empty selection, replace {count} with the number of rows.
+    public var listSubmitLabel: String?
+    /// Inclusive lower bound for a date, e.g. a one-day range is valid.
+    public var minimumDateFrom: String?
+    /// A tile that manages a list of durations inside the current form.
+    public var durationList: CmsDurationList?
+    /// Repeatable rows with independent start, end, dates and optional durations.
+    public var timeRanges: CmsTimeRanges?
+    /// An existing record can save a replacement list separately from the rest of the form.
+    public var listSave: CmsListSaveSpec?
     /// A list's removed items sent as `{ id, <flag>: true }` (Rails' `_destroy`).
     public var removedItems: CmsRemovedItems? = nil
     /// An integer duration: `seconds` or `minutes`, shown and edited as hours and minutes.
     public var unit: String? = nil
     /// Sent with its `defaultValue`, never shown.
     public var hidden: Bool? = nil
+    /// Keep a value supplied by the record visible but fixed in its editor.
+    public var lockWhenBound: Bool?
     /// Sends a computed value (the only way one is sent).
     public var fromComputed: String? = nil
     /// A date or timestamp's picker: `sheet`, `floating` or `inline` (wins over `form.picker`).
@@ -89,8 +207,12 @@ public struct CmsActionInputDef: Codable, Equatable, Identifiable {
     // Steps, conditions and choices (docs/plans/cms-add-job.md):
     /// Shown only while another input holds a value; not shown is not required and not sent.
     public var showWhen: CmsShowWhen? = nil
+    /// Non-editable while another input matches this condition; value stays visible and submitted.
+    public var readOnlyWhen: CmsShowWhen? = nil
     /// How a choice is offered: `menu`, a pushed `list`, or `inline` rows.
     public var choiceStyle: String? = nil
+    /// An iOS list choice in a record form may open a full-screen search instead of pushing.
+    public var choicePresentation: String? = nil
     /// A choice list with a search field.
     public var searchable: Bool? = nil
     // A set of days (docs/plans/cms-sick-holiday.md; CmsDateSets):
@@ -100,10 +222,21 @@ public struct CmsActionInputDef: Codable, Equatable, Identifiable {
     public var defaultSelection: String? = nil
     /// `type: "dates"`: each day sent, and read from a row, as `{ <itemField>: day }`.
     public var itemField: String? = nil
+    /// Optional "choice.column" containing unavailable days for a floating dates picker.
+    public var excludedDaysFrom: String?
+    /// The source includes this record's own days. Offer those again only
+    /// while the original choice that owns the dates remains selected.
+    public var allowOriginalDays: Bool?
+    /// Shown on an unavailable day tap or when a different choice conflicts with selected dates.
+    public var excludedDaysMessage: String?
+    /// Graceful degradation hint when an older binary does not know `type`
+    /// (`multiline`, `text`, or `readonly` preserving the original value on save).
+    public var fallbackType: String? = nil
 
     public var id: String { name }
     public var displayLabel: String { (label?.isEmpty == false ? label : nil) ?? name }
     var isRequired: Bool { required == true }
+    var usesDecimalPad: Bool { type == "float" || (type == "string" && look == "decimal") }
 
     public init(name: String, label: String? = nil, description: String? = nil, type: String,
                 required: Bool? = nil, nullable: Bool? = nil, defaultValue: CmsJSON? = nil,
@@ -118,6 +251,32 @@ public struct CmsActionInputDef: Codable, Equatable, Identifiable {
     }
 }
 
+/// `CmsActionInputDef.toggle`: the boolean input it flips and the button's words.
+public struct CmsInputToggle: Codable, Equatable {
+    public var input: String
+    public var label: String
+
+    public init(input: String, label: String) { self.input = input; self.label = label }
+}
+
+/// A picture beside a text input: the icon and the colour chosen by two other inputs of the form.
+public struct CmsInputTile: Codable, Equatable {
+    public var icon: String?
+    public var color: String?
+}
+
+/// Inline help popover/alert attached to a form input (`helpAction`).
+public struct CmsInputHelpAction: Codable, Equatable {
+    public var title: String?
+    public var body: String?
+    public var url: String?
+    public var linkLabel: String?
+
+    public init(title: String? = nil, body: String? = nil, url: String? = nil, linkLabel: String? = nil) {
+        self.title = title; self.body = body; self.url = url; self.linkLabel = linkLabel
+    }
+}
+
 /// A list input's `removedItems`: the flag a removed item is sent with.
 public struct CmsRemovedItems: Codable, Equatable {
     public var flag: String
@@ -127,10 +286,22 @@ public struct CmsRemovedItems: Codable, Equatable {
 public struct CmsActionAfter: Codable, Equatable {
     public var input: String
     public var message: String?
+    /// On a floating timestamp tile, propose the earlier time and check the
+    /// pair on Done. A supplied missing-end alert can also be shown on Save.
+    public var checkOnPick: Bool?
+    public var missingStartMessage: String?
+    public var missingEndMessage: String?
 
-    public init(input: String, message: String? = nil) { self.input = input; self.message = message }
+    public init(input: String, message: String? = nil, checkOnPick: Bool? = nil,
+                missingStartMessage: String? = nil, missingEndMessage: String? = nil) {
+        self.input = input
+        self.message = message
+        self.checkOnPick = checkOnPick
+        self.missingStartMessage = missingStartMessage
+        self.missingEndMessage = missingEndMessage
+    }
 
-    private enum CodingKeys: String, CodingKey { case input, message }
+    private enum CodingKeys: String, CodingKey { case input, message, checkOnPick, missingStartMessage, missingEndMessage }
 
     public init(from decoder: Decoder) throws {
         if let name = try? decoder.singleValueContainer().decode(String.self) {
@@ -141,6 +312,9 @@ public struct CmsActionAfter: Codable, Equatable {
         let c = try decoder.container(keyedBy: CodingKeys.self)
         input = try c.decode(String.self, forKey: .input)
         message = try? c.decodeIfPresent(String.self, forKey: .message)
+        checkOnPick = try? c.decodeIfPresent(Bool.self, forKey: .checkOnPick)
+        missingStartMessage = try? c.decodeIfPresent(String.self, forKey: .missingStartMessage)
+        missingEndMessage = try? c.decodeIfPresent(String.self, forKey: .missingEndMessage)
     }
 }
 
@@ -153,6 +327,10 @@ public struct CmsActionOptionsQuery: Codable, Equatable {
     /// as a list row's picture.
     public var imageColumn: String? = nil
     public var image: CmsJSON? = nil
+    /// A row can supply a local badge for both the selected value and its menu.
+    /// An icon is an SF Symbol, a nav icon key or a registered badge image.
+    public var iconColumn: String? = nil
+    public var colorColumn: String? = nil
     /// A line under each choice's label.
     public var descriptionColumn: String? = nil
     /// The query's params as templates over the form's values; the list waits until each has one.
@@ -161,6 +339,7 @@ public struct CmsActionOptionsQuery: Codable, Equatable {
     public var create: CmsOptionsCreate? = nil
     /// `pick`: one choice is made for the person and hidden; none hides the
     /// input and sends nothing; several ask (`CmsFormSteps.whenOne`).
+    /// `select` makes the sole choice but keeps the field visible.
     public var whenOne: String? = nil
     /// `"hide"`: shown only when there is something to choose; one or more
     /// are asked, never picked (`CmsFormSteps.whenOne`).
@@ -175,10 +354,31 @@ public struct CmsActionOptionsQuery: Codable, Equatable {
     public var fills: [String: String]? = nil
     /// Each choice's subtitle, a template over its row, when every slot has a value.
     public var description: String? = nil
+    /// Column grouping related choices together in a dropdown menu.
+    public var groupBy: String? = nil
+    /// Column supplying a multi-item group header's label (falls back to `labelColumn` / group key).
+    public var groupLabelColumn: String? = nil
+    /// Column supplying each child row's label inside a multi-item group (falls back to `labelColumn`).
+    public var itemLabelColumn: String? = nil
+    /// Column rendered right-aligned on each selectable menu row beside the checkmark slot.
+    public var trailingColumn: String? = nil
+    /// Optional cell format pattern for `trailingColumn` (e.g. `"£#,##0.00"`).
+    public var trailingFormat: String? = nil
+    /// Optional column for the resting dropdown trigger title (falls back to `labelColumn`).
+    public var triggerTitleColumn: String? = nil
+    /// Optional column for the resting dropdown trigger subtitle; when set, blank keeps the trigger single-line.
+    public var triggerSubtitleColumn: String? = nil
+    /// Automatic default choice on a fresh form (`first` or `singleGroup`) while keeping the input visible.
+    public var defaultChoice: String? = nil
 
     public struct EmptyChoice: Codable, Equatable {
         public var label: String
         public var description: String?
+
+        public init(label: String, description: String? = nil) {
+            self.label = label
+            self.description = description
+        }
     }
 
     /// An option's subtitle (the web's `choiceDescription`): `description` filled
@@ -243,17 +443,118 @@ public struct CmsActionOptionsQuery: Codable, Equatable {
         return best.flatMap { text($0, valueColumn) }
     }
 
+    private static func nonEmpty(_ value: CmsJSON?) -> String? {
+        guard let value, value != .null else { return nil }
+        let s = CmsCards.text(value).trimmingCharacters(in: .whitespacesAndNewlines)
+        return s.isEmpty ? nil : s
+    }
+
+    /// Right-aligned value text for a choice row (`trailingColumn` + optional `trailingFormat`).
+    public func trailing(_ row: [String: CmsJSON]) -> String? {
+        guard let column = trailingColumn, let value = row[column], value != .null else { return nil }
+        let raw = trailingFormat.map { Self.formatted(value, $0) } ?? CmsCards.text(value)
+        let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+        return trimmed.isEmpty ? nil : raw
+    }
+
+    /// Resting trigger title & optional subtitle for a selected choice (the web's `choiceTriggerDisplay`).
+    public func triggerDisplay(label: String, description: String?, row: [String: CmsJSON]) -> (title: String, subtitle: String?) {
+        let title = triggerTitleColumn.flatMap { Self.nonEmpty(row[$0]) } ?? label
+        if let subCol = triggerSubtitleColumn {
+            return (title, Self.nonEmpty(row[subCol]))
+        }
+        return (title, description)
+    }
+
+    /// Organises flat choices into single selectable rows and multi-item groups (the web's `groupDropdownChoices`).
+    public func groupChoices<Choice: Equatable>(
+        _ choices: [Choice],
+        label: (Choice) -> String,
+        row: (Choice) -> [String: CmsJSON]
+    ) -> [CmsGroupedChoice<Choice>] {
+        guard let groupCol = groupBy, !groupCol.isEmpty else {
+            return choices.map { .single(choice: $0, groupKey: nil) }
+        }
+        var buckets: [(key: String?, items: [Choice])] = []
+        var indexByKey: [String: Int] = [:]
+        for choice in choices {
+            let key = Self.nonEmpty(row(choice)[groupCol])
+            if let key {
+                if let idx = indexByKey[key] {
+                    buckets[idx].items.append(choice)
+                } else {
+                    indexByKey[key] = buckets.count
+                    buckets.append((key: key, items: [choice]))
+                }
+            } else {
+                buckets.append((key: nil, items: [choice]))
+            }
+        }
+        var out: [CmsGroupedChoice<Choice>] = []
+        for bucket in buckets {
+            if bucket.key == nil || bucket.items.count == 1 {
+                out.append(.single(choice: bucket.items[0], groupKey: bucket.key))
+                continue
+            }
+            let key = bucket.key!
+            let first = bucket.items[0]
+            let firstRow = row(first)
+            let headerLabel = groupLabelColumn.flatMap { Self.nonEmpty(firstRow[$0]) }
+                ?? (label(first).trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? nil : label(first))
+                ?? key
+            out.append(.header(groupKey: key, label: headerLabel, representative: first))
+            for choice in bucket.items {
+                let childLabel = itemLabelColumn.flatMap { Self.nonEmpty(row(choice)[$0]) } ?? label(choice)
+                out.append(.child(groupKey: key, label: childLabel, choice: choice))
+            }
+        }
+        return out
+    }
+
     public init(querySlug: String, valueColumn: String, labelColumn: String? = nil) {
         self.querySlug = querySlug; self.valueColumn = valueColumn; self.labelColumn = labelColumn
+    }
+}
+
+/// One row in a grouped dropdown menu (`CmsActionOptionsQuery.groupChoices`).
+public enum CmsGroupedChoice<Choice: Equatable>: Equatable {
+    case single(choice: Choice, groupKey: String?)
+    case header(groupKey: String, label: String, representative: Choice)
+    case child(groupKey: String, label: String, choice: Choice)
+}
+
+/// Quick-pick suggestions read from a saved query's column for free-text or tags inputs.
+public struct CmsActionSuggestionsQuery: Codable, Equatable {
+    public var querySlug: String
+    public var valueColumn: String
+    public init(querySlug: String, valueColumn: String) {
+        self.querySlug = querySlug
+        self.valueColumn = valueColumn
     }
 }
 
 public struct CmsColumnChoice: Codable, Equatable {
     public var value: String
     public var label: String?
+    /// Literal values suggested on selection, only for editable fields that are still blank.
+    public var suggestions: [String: String]?
     /// A line under the choice's label (a record form's choice list).
     public var description: String? = nil
-    public init(value: String, label: String? = nil) { self.value = value; self.label = label }
+    /// Optional icon key (CMS nav icon key or SF Symbol name) for segmented controls and property tiles.
+    public var icon: String? = nil
+    /// Optional colour token (e.g. `color.error`, `color.warning`, `color.info`, `color.primary`) or CSS hex.
+    public var color: String? = nil
+    /// Draw a small coloured dot beside the choice label when `color` is set.
+    public var dot: Bool? = nil
+    public init(value: String, label: String? = nil, description: String? = nil,
+                icon: String? = nil, color: String? = nil, dot: Bool? = nil) {
+        self.value = value
+        self.label = label
+        self.description = description
+        self.icon = icon
+        self.color = color
+        self.dot = dot
+    }
 }
 
 public struct CmsColumnOptions: Codable, Equatable {
@@ -293,9 +594,23 @@ public struct CmsColumnConditional: Codable, Equatable {
         public var `in`: [String]
         public var options: CmsColumnOptions?
         public var validation: CmsColumnValidation?
+        public var placeholder: String?
+        /// What stands before and after a number while this case holds.
+        public var prefix: String?
+        public var suffix: String?
+        public init(in values: [String], options: CmsColumnOptions? = nil, validation: CmsColumnValidation? = nil,
+                    placeholder: String? = nil, prefix: String? = nil, suffix: String? = nil) {
+            self.placeholder = placeholder
+            self.prefix = prefix
+            self.suffix = suffix
+            self.in = values
+            self.options = options
+            self.validation = validation
+        }
     }
     public var on: String
     public var cases: [Case]
+    public init(on: String, cases: [Case]) { self.on = on; self.cases = cases }
 }
 
 // MARK: - The form's logic (mirror of src/cms/actions/actionInputForm.ts)
@@ -305,12 +620,13 @@ public struct CmsColumnConditional: Codable, Equatable {
 /// same rules as `validateActionValues`.
 public enum CmsActionForm {
     /// The choice styles an input can name.
-    static let choiceStyles: Set<String> = ["menu", "list", "inline", "dropdown"]
+    static let choiceStyles: Set<String> = ["menu", "list", "inline", "cards", "chips", "dropdown", "segmented", "dayOfMonthGrid", "iconGrid", "colorGrid"]
 
     /// How a choice input is offered: its own `choiceStyle`, else the site's default
     /// (`theme.inputs.choiceStyle`), else nil (the renderer's own). Only an input
     /// with choices takes one. The web's `choiceStyleFor`, held to `cmsFormSteps.cases.json`.
     static func choiceStyle(_ input: CmsActionInputDef, themeInputs: CmsJSON?) -> String? {
+        if input.choiceStyle == "dayOfMonthGrid" { return "dayOfMonthGrid" }
         guard input.options != nil || input.optionsQuery != nil else { return nil }
         if let own = input.choiceStyle, choiceStyles.contains(own) { return own }
         if let site = themeInputs?.objectValue?.string("choiceStyle"), choiceStyles.contains(site) { return site }
@@ -328,13 +644,38 @@ public enum CmsActionForm {
         return CmsActionOptionsQuery.EmptyChoice(label: "None", description: nil)
     }
 
-    public enum Control: Equatable { case text, multiline, number, toggle, date, dateTime, choice, unsupported, list, duration, dates, time }
+    public enum Control: Equatable { case text, multiline, markdown, tags, number, toggle, date, dateTime, choice, unsupported, list, duration, dates, time }
+
+    /// Static choices can suggest values for other editable inputs in this draft.
+    /// Never write identifiers, calculated fields or an answer already entered.
+    static func suggest(_ choice: CmsColumnChoice, in inputs: [CmsActionInputDef], draft: inout [String: Draft]) {
+        for (name, suggestion) in choice.suggestions ?? [:] {
+            guard let field = inputs.first(where: { $0.name == name }),
+                  field.hidden != true, field.fromComputed == nil, field.optionsQuery == nil,
+                  case .text(let current)? = draft[name], current.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+            else { continue }
+            switch control(for: field) {
+            case .choice where field.options?.choices.contains(where: { $0.value == suggestion }) == true, .text:
+                draft[name] = .text(suggestion)
+            default: break
+            }
+        }
+    }
+
+    /// Input types understood by this version of the SDK.
+    public static let knownInputTypes: Set<String> = [
+        "string", "integer", "float", "boolean", "date", "timestamp", "time", "json", "blob", "list", "dates", "markdown", "tags",
+    ]
 
     /// What a control holds while the person edits.
     public enum Draft: Equatable {
         case text(String)
         case bool(Bool)
         case date(Date?)
+        /// A tags input's deduplicated string chips.
+        case tags([String])
+        /// An unsupported input's original value preserved untouched on Save.
+        case preserved(CmsJSON)
         /// A list input's items (each keeping its own keys), and the items
         /// removed that came with the record.
         case list([[String: CmsJSON]], removed: [[String: CmsJSON]])
@@ -353,14 +694,33 @@ public enum CmsActionForm {
         public var missing: [String]
         public var errors: [Issue]
         public var ready: Bool { missing.isEmpty && errors.isEmpty }
+
+        /// Allows a tap to explain a missing end. The form is still incomplete
+        /// and cannot proceed to its mutation.
+        func missingEndAlert(_ inputs: [CmsActionInputDef]) -> String? {
+            guard errors.isEmpty, missing.count == 1,
+                  let end = inputs.first(where: { $0.name == missing[0] }), end.type == "timestamp",
+                  let rule = end.after, rule.checkOnPick == true,
+                  let start = values.string(rule.input), !start.isEmpty,
+                  let message = rule.missingEndMessage, !message.isEmpty else { return nil }
+            return message
+        }
     }
 
     public static func control(for input: CmsActionInputDef) -> Control {
         if input.type == "list" { return .list }
         // A set of days: its draft is the days joined with commas.
         if input.type == "dates" { return .dates }
+        if input.type == "markdown" { return .markdown }
+        if input.type == "tags" { return .tags }
+        if !knownInputTypes.contains(input.type) {
+            if input.fallbackType == "multiline" { return .multiline }
+            if input.fallbackType == "text" { return .text }
+            return .unsupported
+        }
         if input.type == "integer", ["seconds", "minutes"].contains(input.unit ?? "") { return .duration }
         if input.multiline == true, input.type == "string" { return .multiline }
+        if input.choiceStyle == "dayOfMonthGrid", (input.type == "integer" || input.type == "string") { return .choice }
         if input.optionsQuery != nil || (!(input.options?.choices.isEmpty ?? true) && input.type != "boolean") { return .choice }
         switch input.type {
         case "integer", "float": return .number
@@ -372,6 +732,43 @@ public enum CmsActionForm {
         case "blob": return .unsupported
         default: return .text
         }
+    }
+
+    /// Normalize a tags value (array, JSON array string, or comma-separated string) into deduplicated tags.
+    public static func tagsValue(_ raw: CmsJSON?) -> [String] {
+        guard let raw else { return [] }
+        let items: [String]
+        switch raw {
+        case .array(let arr):
+            items = arr.compactMap { el -> String? in
+                switch el {
+                case .string(let s): return s
+                case .number(let n): return numberString(n)
+                default: return nil
+                }
+            }
+        case .string(let s):
+            let trimmed = s.trimmingCharacters(in: .whitespacesAndNewlines)
+            if trimmed.isEmpty { return [] }
+            if trimmed.hasPrefix("["),
+               let data = trimmed.data(using: .utf8),
+               let decoded = try? JSONDecoder().decode([String].self, from: data) { // main-thread-ok: tiny tag-array JSON string (<1KB) parsed on form open
+                items = decoded
+            } else {
+                items = trimmed.split(separator: ",").map(String.init)
+            }
+        default:
+            return []
+        }
+        var seen = Set<String>()
+        var out: [String] = []
+        for item in items {
+            let cleaned = item.trimmingCharacters(in: .whitespacesAndNewlines)
+            guard !cleaned.isEmpty else { continue }
+            let key = cleaned.lowercased()
+            if seen.insert(key).inserted { out.append(cleaned) }
+        }
+        return out
     }
 
     /// The mutation's declared inputs that neither its `paramSources` nor the
@@ -401,19 +798,34 @@ public enum CmsActionForm {
             switch control(for: input) {
             case .list:
                 draft[input.name] = .list(input.defaultValue.map(listValue) ?? [], removed: [])
+            case .tags:
+                draft[input.name] = .tags(tagsValue(input.defaultValue))
+            case .unsupported:
+                if let def = input.defaultValue { draft[input.name] = .preserved(def) }
+                else { draft[input.name] = .text("") }
             case .dates:
                 draft[input.name] = .text(CmsDateSets.value(itemField: input.itemField, input.defaultValue).joined(separator: ","))
             case .toggle:
                 draft[input.name] = .bool(["true", "1", "yes"].contains((text ?? "").lowercased()))
             case .date:
                 let parsed = text.flatMap { parseDate($0, calendar: calendar) }
-                draft[input.name] = .date(parsed ?? (input.isRequired ? calendar.startOfDay(for: now) : nil))
+                let relative = input.startEmpty == true ? nil : input.defaultOffset?.resolve(from: now, calendar: calendar)
+                let today = input.isRequired && input.startEmpty != true ? calendar.startOfDay(for: now) : nil
+                // Retain stored dates for review. Never manufacture an invalid
+                // initial value when a required field ends before today.
+                let seed = relative ?? today
+                let latest = input.maximumDateOffset?.resolve(from: now, calendar: calendar)
+                draft[input.name] = .date(parsed ?? seed.flatMap { day in
+                    if let latest, day > latest { return nil }
+                    return day
+                })
             case .dateTime:
                 let parsed = text.flatMap(parseTimestamp)
-                draft[input.name] = .date(parsed ?? (input.isRequired ? nextHour(after: now, calendar: calendar) : nil))
+                draft[input.name] = .date(parsed ?? (input.isRequired && input.startEmpty != true ? nextHour(after: now, calendar: calendar) : nil))
             case .time:
                 let parsed = text.flatMap { parseTime($0, on: now, calendar: calendar) }
-                draft[input.name] = .date(parsed ?? (input.isRequired ? nextHour(after: now, calendar: calendar) : nil))
+                draft[input.name] = .date(input.startEmpty == true ? nil :
+                    (parsed ?? (input.isRequired ? nextHour(after: now, calendar: calendar) : nil)))
             default:
                 draft[input.name] = .text(text ?? "")
             }
@@ -429,13 +841,14 @@ public enum CmsActionForm {
         }
         // A required end that opened by default starts after its start, as a
         // new event in Calendar ends an hour after it begins.
-        for input in inputs where input.isRequired && input.defaultValue == nil {
+        for input in inputs where input.isRequired && input.defaultValue == nil && input.startEmpty != true {
             guard let rule = input.after, let start = inputs.first(where: { $0.name == rule.input }),
                   case .date(let from?)? = draft[start.name] else { continue }
             switch control(for: input) {
             case .dateTime:
                 draft[input.name] = .date(calendar.date(byAdding: .hour, value: 1, to: from) ?? from)
             case .date:
+                if input.defaultOffset?.resolve(from: now, calendar: calendar) != nil { continue }
                 draft[input.name] = .date(earliest(after: from, control: .date, calendar: calendar))
             default:
                 break
@@ -474,7 +887,11 @@ public enum CmsActionForm {
             hm = [c.hour ?? 0, c.minute ?? 0]
         } else { return nil }
         guard hm.count == 2, (0..<24).contains(hm[0]), (0..<60).contains(hm[1]) else { return nil }
-        return calendar.date(bySettingHour: hm[0], minute: hm[1], second: 0, of: day)
+        // A recurring wall time has no date. Anchor it on a full day even if
+        // today's clock change would otherwise turn a valid 01:30 into 02:00.
+        let anchor = calendar.dateInterval(of: .day, for: day)?.duration == 86400
+            ? day : (calendar.date(byAdding: .day, value: 1, to: day) ?? day)
+        return calendar.date(bySettingHour: hm[0], minute: hm[1], second: 0, of: anchor)
     }
 
     /// A time of day as `HH:mm` in `timeZone`.
@@ -489,13 +906,36 @@ public enum CmsActionForm {
         return f.date(from: text)
     }
 
-    private static func formatter(_ format: String, _ timeZone: TimeZone) -> DateFormatter {
+    static func formatter(_ format: String, _ timeZone: TimeZone) -> DateFormatter {
         let f = DateFormatter()
         f.locale = Locale(identifier: "en_US_POSIX")
         f.calendar = Calendar(identifier: .gregorian)
         f.timeZone = timeZone
         f.dateFormat = format
         return f
+    }
+
+    /// The initial wheel position for an empty timestamp is just a suggestion.
+    /// It does not become a value until the picker is confirmed.
+    static func pickerSuggestion(day: String?, after: Date?, useStart: Bool = false, now: Date = Date(),
+                                 calendar: Calendar = .current) -> Date {
+        if useStart, let after { return after }
+        if let after { return calendar.date(byAdding: .hour, value: 1, to: after) ?? after }
+        let hour = calendar.dateInterval(of: .hour, for: now)?.start ?? now
+        guard let day, let date = parseDate(day, calendar: calendar) else { return hour }
+        return calendar.date(bySettingHour: calendar.component(.hour, from: hour),
+                             minute: 0, second: 0, of: date) ?? date
+    }
+
+    static func timePickerIssue(_ input: CmsActionInputDef, proposed: Date, draft: [String: Draft]) -> String? {
+        guard input.type == "timestamp", let rule = input.after, rule.checkOnPick == true else { return nil }
+        guard case .date(let start?)? = draft[rule.input] else {
+            return rule.missingStartMessage.flatMap { $0.isEmpty ? nil : $0 } ?? "Choose a start time first."
+        }
+        guard Calendar.current.compare(proposed, to: start, toGranularity: .minute) == .orderedDescending else {
+            return rule.message.flatMap { $0.isEmpty ? nil : $0 } ?? "Choose an end time after the start."
+        }
+        return nil
     }
 
     private static func nextHour(after now: Date, calendar: Calendar) -> Date {
@@ -505,8 +945,7 @@ public enum CmsActionForm {
 
     /// A number as JavaScript's `String(n)` writes it: `5`, `7.5`.
     static func numberString(_ n: Double) -> String {
-        if n.rounded() == n, abs(n) < 9_007_199_254_740_992 { return String(Int64(n)) }
-        return String(n)
+        CmsSlots.numberString(n)
     }
 
     /// A date, timestamp or time as the contract writes it.
@@ -564,7 +1003,16 @@ public enum CmsActionForm {
                 if let d { value = .string(wireMoment(d, control: control(for: input), timeZone: timeZone)) }
                 else { value = nil }
             case .list(let items, let removed):
+                if input.timeRanges != nil, !items.isEmpty,
+                   !items.allSatisfy(CmsTimeRanges.hasTimes) || CmsTimeRanges.count(items) == 0 {
+                    missing.append(input.name)
+                    continue
+                }
                 value = items.isEmpty && removed.isEmpty && input.isRequired ? nil : listWire(input, items: items, removed: removed)
+            case .tags(let tags):
+                value = tags.isEmpty && input.isRequired ? nil : .array(tags.map(CmsJSON.string))
+            case .preserved(let raw):
+                value = raw
             case .text(let t) where control(for: input) == .dates:
                 let days = CmsDateSets.value(itemField: nil, .string(t))
                 value = days.isEmpty && input.isRequired ? nil : .array(days.map(CmsJSON.string))
@@ -583,7 +1031,7 @@ public enum CmsActionForm {
             else if control(for: input) == .toggle { supplied[input.name] = .bool(false) }
             else { supplied[input.name] = .null }
         }
-        let checked = validateValues(inputs, supplied)
+        let checked = validateValues(inputs, supplied, timeZone: timeZone)
         return Validation(values: checked.values, missing: missing, errors: computedIssues + checked.errors)
     }
 
@@ -599,6 +1047,8 @@ public enum CmsActionForm {
             case .date(let d?)?:
                 out[input.name] = .string(wireMoment(d, control: control(for: input), timeZone: timeZone))
             case .date(nil)?, .list?: break
+            case .tags(let items)?: out[input.name] = .array(items.map(CmsJSON.string))
+            case .preserved(let raw)?: out[input.name] = raw
             case nil: if let d = input.defaultValue { out[input.name] = d }
             }
         }
@@ -622,7 +1072,8 @@ public enum CmsActionForm {
     }
 
     /// `validateActionValues` for values already in hand.
-    static func validateValues(_ inputs: [CmsActionInputDef], _ supplied: [String: CmsJSON]) -> (values: [String: CmsJSON], errors: [Issue]) {
+    static func validateValues(_ inputs: [CmsActionInputDef], _ supplied: [String: CmsJSON],
+                               now: Date = Date(), timeZone: TimeZone = .current) -> (values: [String: CmsJSON], errors: [Issue]) {
         var values: [String: CmsJSON] = [:]
         var errors: [Issue] = []
         for input in inputs {
@@ -632,6 +1083,15 @@ public enum CmsActionForm {
             if input.type == "list" {
                 if case .array = raw { values[input.name] = raw }
                 else { errors.append(Issue(field: input.name, message: "\(label) requires a list.")) }
+                continue
+            }
+            if input.type == "tags" {
+                let normalized = tagsValue(raw)
+                values[input.name] = .array(normalized.map(CmsJSON.string))
+                continue
+            }
+            if !knownInputTypes.contains(input.type) && control(for: input) == .unsupported {
+                values[input.name] = raw
                 continue
             }
             if input.type == "dates" {
@@ -667,6 +1127,20 @@ public enum CmsActionForm {
                 else { invalid = "\(label) must be true or false." }
             case "date":
                 if !isValidDate(text) { invalid = "\(label) must be a valid date (YYYY-MM-DD)." }
+                else if input.after == nil, let key = input.minimumDateFrom,
+                        let start = supplied.string(key), isValidDate(start), text < start {
+                    invalid = "\(label) cannot be before \(inputs.first { $0.name == key }?.displayLabel ?? key)."
+                }
+                if invalid == nil, let offset = input.maximumDateOffset {
+                    var calendar = Calendar.current
+                    calendar.timeZone = timeZone
+                    if let limit = offset.resolve(from: now, calendar: calendar) {
+                        let day = dateString(limit, timeZone: timeZone)
+                        if text > day { invalid = "\(label) must be on or before \(day)." }
+                    } else {
+                        invalid = "\(label) has an invalid date limit."
+                    }
+                }
             case "time":
                 if trimmed.range(of: #"^([01]\d|2[0-3]):[0-5]\d$"#, options: .regularExpression) == nil {
                     invalid = "\(label) must be a time of day (HH:mm)."
@@ -694,7 +1168,56 @@ public enum CmsActionForm {
         // Only between values that passed their own rules.
         let valid = values.filter { name, _ in !errors.contains { $0.field == name } }
         errors.append(contentsOf: orderIssues(inputs, valid))
+        errors.append(contentsOf: boundIssues(inputs, valid))
         return (values, errors)
+    }
+
+    /// Cross-field inclusive `minFrom` (`>=`) and `maxFrom` (`<=`) numeric/date/timestamp bounds.
+    public static func boundIssues(_ inputs: [CmsActionInputDef], _ values: [String: CmsJSON]) -> [Issue] {
+        var out: [Issue] = []
+        for input in inputs {
+            guard let mine = orderKey(type: input.type, values[input.name]) else { continue }
+            let myLabel = input.displayLabel
+            if let rule = input.minFrom, !rule.input.isEmpty,
+               let other = inputs.first(where: { $0.name == rule.input }),
+               let lower = orderKey(type: other.type, values[other.name]),
+               mine < lower {
+                let message = (rule.message?.isEmpty == false ? rule.message : nil)
+                    ?? "\(myLabel) must be at least \(other.displayLabel)."
+                out.append(Issue(field: input.name, message: message))
+            }
+            if let rule = input.maxFrom, !rule.input.isEmpty,
+               let other = inputs.first(where: { $0.name == rule.input }),
+               let upper = orderKey(type: other.type, values[other.name]),
+               mine > upper {
+                let message = (rule.message?.isEmpty == false ? rule.message : nil)
+                    ?? "\(myLabel) cannot exceed \(other.displayLabel)."
+                out.append(Issue(field: input.name, message: message))
+            }
+        }
+        return out
+    }
+
+    /// A track with one choice left asks nothing: its answer stands and it isn't drawn.
+    static func asksNothing(_ input: CmsActionInputDef, _ values: [String: CmsJSON]) -> Bool {
+        guard input.look == "track", input.choiceStyle == "segmented", input.optionsQuery == nil else { return false }
+        return (resolvedRules(input, values).options?.choices.count ?? 0) < 2
+    }
+
+    /// What a stepper may count between: its own `validation` and the inputs `minFrom` and `maxFrom` name,
+    /// whichever is tighter. The least is unknown while the input it comes from is blank.
+    static func stepperBounds(_ input: CmsActionInputDef, inputs: [CmsActionInputDef],
+                              values: [String: CmsJSON]) -> (least: Int?, most: Int?) {
+        func other(_ rule: CmsActionAfter?) -> Double? {
+            guard let rule, let field = inputs.first(where: { $0.name == rule.input }) else { return nil }
+            return orderKey(type: field.type, values[field.name])
+        }
+        func whole(_ n: Double?, _ rule: FloatingPointRoundingRule) -> Int? {
+            n.flatMap { Int(exactly: $0.rounded(rule)) }
+        }
+        let own = resolvedRules(input, values).validation, low = other(input.minFrom)
+        let least = input.minFrom != nil && low == nil ? nil : [own?.min, low].compactMap { $0 }.max()
+        return (whole(least, .up), whole([own?.max, other(input.maxFrom)].compactMap { $0 }.min(), .down))
     }
 
     // MARK: Order (`after`, mirror of actionOrderIssues)
@@ -753,7 +1276,12 @@ public enum CmsActionForm {
 
     /// `resolveColumnRules`: a conditional case chosen by a sibling's value.
     static func resolvedRules(_ input: CmsActionInputDef, _ row: [String: CmsJSON]) -> (options: CmsColumnOptions?, validation: CmsColumnValidation?) {
-        guard let cond = input.conditional, !cond.cases.isEmpty else { return (input.options, input.validation) }
+        let hit = matchingCase(input, row)
+        return (hit?.options ?? input.options, hit?.validation ?? input.validation)
+    }
+
+    static func matchingCase(_ input: CmsActionInputDef, _ row: [String: CmsJSON]) -> CmsColumnConditional.Case? {
+        guard let cond = input.conditional, !cond.cases.isEmpty else { return nil }
         let key: String = {
             switch row[cond.on] {
             case .none, .some(.null): return ""
@@ -763,8 +1291,19 @@ public enum CmsActionForm {
             case .some(let other): return other.displayString
             }
         }()
-        guard let hit = cond.cases.first(where: { $0.in.contains(key) }) else { return (input.options, input.validation) }
-        return (hit.options ?? input.options, hit.validation ?? input.validation)
+        return cond.cases.first { $0.in.contains(key) }
+    }
+
+    /// A strict dependent choice can become unavailable after changing a
+    /// sibling field. Keep valid choices and any other fields in the draft.
+    static func reconcileChoices(after name: String, inputs: [CmsActionInputDef], draft: inout [String: Draft]) {
+        for input in inputs where input.conditional?.on == name && input.optionsQuery == nil {
+            guard control(for: input) == .choice, case .text(let selected)? = draft[input.name], !selected.isEmpty,
+                  let options = resolvedRules(input, showValues(inputs, draft: draft)).options,
+                  options.strict, !options.choices.contains(where: { $0.value == selected }) else { continue }
+            let fallback = input.defaultValue?.displayString ?? ""
+            draft[input.name] = .text(options.choices.contains(where: { $0.value == fallback }) ? fallback : "")
+        }
     }
 
     /// `validateColumnValue`. Choices from a query are offered, never

@@ -1,3 +1,4 @@
+import Security
 import XCTest
 #if canImport(UIKit)
 import UIKit
@@ -147,7 +148,47 @@ final class DeviceSpeechTransportTests: XCTestCase {
     }
     @MainActor func testKeychainIsProfileScopedAndRemovable() throws {
         let oldScope = DeviceSpeechCredentials.profileScope
+        let oldKeychain = DeviceSpeechCredentials.keychain
         let oldStore = SpeechPreferences.store
+        var items: [String: Data] = [:]
+        func account(_ attributes: CFDictionary) -> String {
+            let query = attributes as NSDictionary
+            XCTAssertEqual(query[kSecClass] as? String, kSecClassGenericPassword as String)
+            XCTAssertEqual(query[kSecAttrService] as? String,
+                           (Bundle.main.bundleIdentifier ?? "RipulAgent") + ".device-speech")
+            XCTAssertEqual(query[kSecAttrSynchronizable] as? Bool, false)
+            XCTAssertEqual(query[kSecUseDataProtectionKeychain] as? Bool, true)
+            guard let account = query[kSecAttrAccount] as? String else {
+                XCTFail("Missing credential account")
+                return ""
+            }
+            return account
+        }
+        DeviceSpeechCredentials.keychain = .init(
+            copyMatching: { query, out in
+                guard let item = items[account(query)] else { return errSecItemNotFound }
+                out?.pointee = item as CFData
+                return errSecSuccess
+            },
+            update: { query, update in
+                let key = account(query)
+                guard items[key] != nil else { return errSecItemNotFound }
+                items[key] = (update as NSDictionary)[kSecValueData] as? Data
+                return errSecSuccess
+            },
+            add: { attributes in
+                let query = attributes as NSDictionary
+                XCTAssertEqual(query[kSecAttrAccessible] as? String,
+                               kSecAttrAccessibleAfterFirstUnlockThisDeviceOnly as String)
+                let key = account(attributes)
+                guard items[key] == nil else { return errSecDuplicateItem }
+                items[key] = query[kSecValueData] as? Data
+                return errSecSuccess
+            },
+            delete: { query in
+                items.removeValue(forKey: account(query)) == nil ? errSecItemNotFound : errSecSuccess
+            }
+        )
         // A standalone (bundled-runtime) app: with no device key it must not fall back
         // to a Ripul token. Set here rather than read from whatever this machine holds.
         let oldStandalone = UserDefaults.standard.object(forKey: BundledAgentRuntime.modeKey)
@@ -156,7 +197,7 @@ final class DeviceSpeechTransportTests: XCTestCase {
         DeviceSpeechCredentials.profileScope = suite
         SpeechPreferences.store = UserDefaults(suiteName: suite)!
         defer {
-            DeviceSpeechCredentials.profileScope = suite; try? DeviceSpeechCredentials.remove()
+            DeviceSpeechCredentials.keychain = oldKeychain
             DeviceSpeechCredentials.profileScope = oldScope
             SpeechPreferences.store.removePersistentDomain(forName: suite); SpeechPreferences.store = oldStore
             UserDefaults.standard.set(oldStandalone, forKey: BundledAgentRuntime.modeKey)
@@ -172,7 +213,10 @@ final class DeviceSpeechTransportTests: XCTestCase {
         SpeechPreferences.store.set("elevenlabs", forKey: SpeechPreferences.ttsProviderKey)
         XCTAssertEqual(NativeSpeechProviderFactory.speaking(tokenProvider: { nil }).id, "elevenlabs")
         XCTAssertEqual(try DeviceSpeechCredentials.read(), "test-keychain-key")
-        XCTAssertFalse(SpeechPreferences.store.dictionaryRepresentation().values.contains { ($0 as? String) == "test-keychain-key" })
+        XCTAssertEqual(Set(items.keys), ["elevenlabs." + suite])
+        try DeviceSpeechCredentials.save("replacement-key")
+        XCTAssertEqual(try DeviceSpeechCredentials.read(), "replacement-key")
+        XCTAssertFalse(SpeechPreferences.store.dictionaryRepresentation().values.contains { ["test-keychain-key", "replacement-key"].contains($0 as? String ?? "") })
         DeviceSpeechCredentials.profileScope = suite + "-other"
         XCTAssertNil(try DeviceSpeechCredentials.read())
         DeviceSpeechCredentials.profileScope = suite

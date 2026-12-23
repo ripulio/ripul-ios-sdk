@@ -7,26 +7,24 @@ import XCTest
 /// new option does not compile without a default; this table makes it fail here until it is
 /// listed too, with the value its note promises.
 final class NativeChatPerformanceDefaultsTests: XCTestCase {
+    #if os(iOS) && !targetEnvironment(macCatalyst)
+    private static let glassToolsDefault = false
+    #else
+    private static let glassToolsDefault = true
+    #endif
     /// On: the new behaviour is what every phone runs. Off: proved on a phone first, or found to
     /// cost more than it saves.
     static let expected: [String: Bool] = [
-        "followRate": true,
         "slowLoops": true,
         "pacedSpinners": true,
         "incrementalRows": true,
         "leanForwarding": true,
-        "steadyBand": true,
-        "smoothFollow": true,
-        "ownedList": true,
-        "textSelection": true,
         "nearPlacement": true,
         "gentleTrim": true,
-        "glassToolButtons": true,
+        "glassToolButtons": glassToolsDefault,
         "coastTouchStops": true,
         "quietDrawer": true,
         "quietPageUnderChat": true,
-        "scrollEdgeEffects": false,
-        "keyboardStableReader": true,
         "composerOneGlass": true,
         "tabBarOneGlass": true,
         "moveOnlyNearRows": true,
@@ -40,21 +38,16 @@ final class NativeChatPerformanceDefaultsTests: XCTestCase {
         "prewarmListedChats": true,
         "coveredListIdle": true,
         "rowStrutCache": true,
+        "sessionRowLayoutCache": false,
         "listPulseHalfRate": true,
-        "hiddenFarRows": false,
-        "barsFollowScroll": false,
-        "closedDrawerOutOfTree": false,
+        "shortChatsRestAtEnd": true,
         "groupBubbleCache": true,
         "tightWindow": true,
-        "hideCoveredList": false,
-        "motion120": false,
         "holdPassedRows": true,
-        "composerPlain": false,
         "topBarGlassGroup": true,
-        "topBarNoOuterBlur": false,
+        "topBarNoOuterBlur": true,
         "agesPauseWhileScrolling": true,
         "layoutCheckRelayout": false,
-        "splitGroupMessages": false,
         "switcherKeepsChatCover": true,
         "turnInsetsFromOwnPose": false,
         "chatCoverInPlace": true,
@@ -65,10 +58,6 @@ final class NativeChatPerformanceDefaultsTests: XCTestCase {
         "edgeExposureOncePerTouch": true,
         "consoleLogsWaitForRest": true,
         "screenShownLeaves": false,
-        "composerPlainButtons": false,
-        "sharedLoopFrames": false,
-        "workspaceBarLeftOut": false,
-        "snapshotSlides": false,
         "chatLandTwoStep": false,
         "chatLayerListLiveWhenQuiet": false,
         "keepComposerChrome": false,
@@ -90,9 +79,7 @@ final class NativeChatPerformanceDefaultsTests: XCTestCase {
         "listSkipsIdleUpdates": true,
         "parkedCoverDropsFarRows": false,
         "growthReachesOneSide": true,
-        "olderPagesAskedEarly": false,
         "hiddenChatHoldsGeometry": false,
-        "windowSkipsSameLaunch": false,
         "turnSettlesChatChromeOnce": true,
         "turnPredictsShellMeasures": true,
         "hiddenScreensIgnoreKeyboard": true,

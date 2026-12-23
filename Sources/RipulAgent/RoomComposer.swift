@@ -94,6 +94,22 @@ public struct NativeRoomComposerStatus: Equatable {
 @Observable
 public final class RipulRoomComposerStore {
     @ObservationIgnored private var byChat: [String: RipulComposerChatEntry<NativeRoomComposerStatus>] = [:]
+    @ObservationIgnored private var pendingByChat: [String: NativeRoomComposerStatus?] = [:]
+    @ObservationIgnored private let deferredWork: ScrollDeferredWorkQueue?
+
+    init(deferredWork: ScrollDeferredWorkQueue? = nil) {
+        self.deferredWork = deferredWork
+    }
+
+    private var isHolding: Bool { deferredWork?.isHolding ?? ChatSlideProbe.isHolding }
+
+    private func deferUntilRest(_ key: String, _ work: @escaping () -> Void) {
+        if let deferredWork {
+            deferredWork.enqueue(key, work)
+        } else {
+            ChatSlideProbe.afterSlide(key, work)
+        }
+    }
 
     private func entry(_ chatId: String) -> RipulComposerChatEntry<NativeRoomComposerStatus> {
         if let entry = byChat[chatId] { return entry }
@@ -108,12 +124,30 @@ public final class RipulRoomComposerStore {
     }
 
     func update(chatId: String, status: NativeRoomComposerStatus?) {
+        if isHolding {
+            pendingByChat.updateValue(status, forKey: chatId)
+            deferUntilRest("roomComposer.\(chatId)") { [weak self] in
+                self?.flushPending(chatId: chatId)
+            }
+            return
+        }
+        pendingByChat.removeValue(forKey: chatId)
         let entry = entry(chatId)
         guard entry.value != status else { return }
         entry.value = status
     }
 
-    func clear() { for entry in byChat.values where entry.value != nil { entry.value = nil } }
+    private func flushPending(chatId: String) {
+        guard let next = pendingByChat.removeValue(forKey: chatId) else { return }
+        let entry = entry(chatId)
+        guard entry.value != next else { return }
+        entry.value = next
+    }
+
+    func clear() {
+        pendingByChat.removeAll()
+        for entry in byChat.values where entry.value != nil { entry.value = nil }
+    }
 }
 
 /// A choice between a room's agents, for a button that acts on several.

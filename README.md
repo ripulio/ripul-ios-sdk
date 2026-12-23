@@ -22,23 +22,26 @@ What this delivers:
 
 This reference app demonstrates the pattern with a **calendar assistant**: a native week-view calendar backed by EventKit, with a floating Ripul AI Agent that can list, create, delete, and search calendar events on the user's behalf. The same pattern applies to any native capability you want to expose.
 
-## Installation
+## Installation and tests
 
-Add the RipulAgent SDK to your Xcode project via Swift Package Manager:
-
-```
-https://github.com/ripulio/ripul-ios-sdk
-```
-
-Or add it to your `Package.swift`:
+Add this directory to your Xcode project with **File → Add Package Dependencies → Add Local**.
+Select the `RipulAgent` product and add `import RipulAgent` to your Swift source.
+For a SwiftPM app in a sibling directory, use a local package dependency:
 
 ```swift
 dependencies: [
-    .package(url: "https://github.com/ripulio/ripul-ios-sdk", from: "1.0.0"),
+    .package(path: "../ripul-ios-sdk"),
 ]
 ```
 
-Then `import RipulAgent` in any file that uses the SDK.
+The manifest targets iOS 17 and macOS 14 or later and uses Swift tools version
+5.9. Use Xcode 26 or newer for the full SDK and test suite, including the
+Apple platform APIs available from iOS 26 and macOS 26. Newer OS features,
+such as native conversation mode, are availability-gated; they do not raise
+the package's deployment floor.
+
+From a macOS checkout, run `cd ripul-ios-sdk && swift test`. SwiftPM unit tests
+do not need an app signing team, provisioning profile, or hosted Ripul credentials.
 
 ### Voice input privacy declarations
 
@@ -265,36 +268,30 @@ Agent → App:  agent-framework:theme:ready      (web app has applied theme)
 Agent → App:  agent-framework:widget:minimize  (user wants to close the agent panel)
 ```
 
-## Configuration
+## Configure a hosted or self-hosted deployment
 
-`AgentConfiguration` controls how the agent loads:
+Set `AgentConfiguration.baseURL` to the origin serving the Ripul web app,
+not to the Worker API or relay URL. For example, with the app deployed at
+`https://chat.example.org`:
 
 ```swift
-AgentConfiguration(
-    baseURL: URL(string: "https://your-agent.example.com")!,
-    siteKey: "pk_live_abc123...",    // your site key (see below)
-    sessionToken: "user-jwt",       // optional — authenticated sessions
-    theme: .system,                 // .light, .dark, or .system
-    newChat: true,                  // start a fresh conversation
-    prompt: "Help me with..."       // optional pre-filled prompt
+let configuration = AgentConfiguration(
+    baseURL: URL(string: "https://chat.example.org")!,
+    siteKey: siteKey,      // public embedding key from this deployment
+    theme: .system,
+    newChat: true
 )
 ```
 
-Settings for `baseURL` and `siteKey` are persisted via `@AppStorage` and editable from the in-app Settings screen.
+The SDK loads `/app` by default. Configure the web app and Worker origins
+and authentication together in your deployment. Use the site key issued by
+that deployment for embedded chat, or provide a user's session token where
+the deployment supports authenticated sessions. Never embed server-side
+secrets in `siteKey` or ship a shared session token. When using hosted Ripul,
+use the origin and site key supplied by your hosted deployment instead.
 
-### Site Key
-
-The **site key** identifies your app to the Ripul AI Agent platform. It connects your embedded agent to your account's configuration — including the agent's system prompt, model settings, and usage tracking.
-
-Site keys use the format `pk_live_...` for production and `pk_test_...` for development.
-
-**To get a site key:**
-
-1. Sign up at [ripul.io](https://ripul.io)
-2. Create a new project in the dashboard
-3. Copy the site key from your project's settings page
-
-The demo app ships with a pre-configured site key for testing. Replace it with your own before shipping to production.
+Local and Direct Mac modes use the Ripul host and its pairing flow. An
+`AgentConfiguration` URL does not install or start the standalone runtime.
 
 ## Adding Your Own Tools
 
@@ -740,21 +737,13 @@ The timeout value is sent as milliseconds in the MCP tool definition and the fra
 | **Custom (e.g. 60s)** | Slow API calls, external services |
 | **0 (no timeout)** | Native pickers, camera, confirmation dialogs |
 
-## Requirements
+## Run the calendar demo
 
-- iOS 14+ (agent UI requires iOS 15+)
-- Xcode 15+
-- EventKit entitlement (for the calendar demo)
-
-## Running the Demo
-
-1. Open `Examples/RipulAgentDemo/RipulAgentDemo.xcodeproj` in Xcode
-2. Select an iOS Simulator target
-3. Build and run
-4. Grant calendar access when prompted
-5. Tap the sparkle button (bottom-right) to open the Ripul AI Agent
-6. Try: "What events do I have this week?" or "Create a meeting tomorrow at 2pm"
-
+1. Open `Examples/RipulAgentDemo/RipulAgentDemo.xcodeproj` in Xcode.
+2. Choose an iOS 17 or later destination and run the example.
+3. In the example's Settings, enter your web app origin and embedding site key.
+4. Grant calendar access when prompted, then open the agent with the sparkle button.
+5. Start with a read-only request such as “What events do I have this week?”
 
 ### Embedded chat presentation (0.7.179+)
 
@@ -777,3 +766,17 @@ Website widgets also retain the iframe and draft across presentation/viewport
 changes. Old native integrations keep their existing layout until they adopt
 the new container. View-context changes arrive when the host reloads/refetches
 its configuration; this setting does not add a configuration polling service.
+
+
+## License
+
+Copyright 2026 Ripul. The SDK is licensed under [Apache-2.0](LICENSE).
+See [Third-party notices](../THIRD_PARTY_NOTICES.md) for bundled dependencies
+and resources.
+
+The SDK also includes developer-only touch synthesis and capture helpers that
+depend on private Apple APIs. Use a Release build and do not enable
+`RIPUL_DEVELOPER_BUILD` for distribution. For a Ripul app archive, run the
+repository's [private API checks](../ripul-native-app/docs/app-store-private-apis.md).
+A source check or unsigned SwiftPM test does not verify a final archive or its
+third-party binaries.

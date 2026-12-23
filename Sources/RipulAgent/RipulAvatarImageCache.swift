@@ -34,6 +34,10 @@ public final class RipulAvatarImageCache {
         cache.object(forKey: urlString as NSString)
     }
 
+    public func purgeCache() {
+        cache.removeAllObjects()
+    }
+
     public func load(urlString: String) async -> PlatformImage? {
         if let cached = cache.object(forKey: urlString as NSString) {
             return cached
@@ -141,6 +145,7 @@ public struct RipulAvatarView: View {
     public let name: String
     public let avatarUrl: String?
     public let identity: String
+    /// How wide and tall it is, whatever room it is offered.
     public var size: CGFloat = 32
     /// When provided, draws a subtle tinted disc with tinted initials instead of the
     /// deterministic participant colour palette (matching Users/Teams lists).
@@ -218,8 +223,9 @@ public struct RipulAvatarView: View {
                     .foregroundStyle(tintedFallback ? AnyShapeStyle(.tint) : AnyShapeStyle(.ripul(system: .white)))
             }
         }
-        .aspectRatio(1, contentMode: .fit)
-        .frame(idealWidth: size, idealHeight: size)
+        // Fixed, not ideal: an avatar that fitted itself to what it was offered took half the row
+        // beside a long message's last part, which fills its own (22 December 2026).
+        .frame(width: size, height: size)
         .accessibilityLabel(name)
         .task(id: avatarUrl) {
             guard let url = avatarUrl, !url.isEmpty else {

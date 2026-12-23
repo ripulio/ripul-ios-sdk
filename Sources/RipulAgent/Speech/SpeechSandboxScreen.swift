@@ -106,6 +106,7 @@ public struct SpeechSandboxScreen: View {
             }
         }.ripulThemedList()
         .navigationTitle("Speech Sandbox")
+        .toolbar { ScreenHelpToolbar(key: "voice") }
         #if os(macOS)
         .formStyle(.grouped)
         #endif

@@ -6,7 +6,7 @@ import UniformTypeIdentifiers
 ///
 /// Semantics mirrored, through `CmsRotaBuilderModel` and `CmsRotaLogic`: the
 /// plan (carried from the last one, saved as it changes, suggestions from
-/// the last four weeks or ask wac), Build, Copy last, Publish (a spreadsheet
+/// the last four weeks or ask the assistant), Build, Copy last, Publish (a spreadsheet
 /// on Reconcile), one shift saved, moved or removed, the warnings and the
 /// budget figures.
 ///
@@ -192,7 +192,7 @@ struct CmsRotaBuilderBlockView: View {
         } else if let r = m.reading, r.key == m.planKey {
             HStack(spacing: 8) {
                 ProgressView()
-                Text("ask wac is reading \(r.name). Its suggestion shows in the plan when it's done.").font(.system(size: 14))
+                Text("\(model.copy.assistantFirst) is reading \(r.name). Its suggestion shows in the plan when it's done.").font(.system(size: 14))
             }
             .padding(12).background(RoundedRectangle(cornerRadius: 12).fill(t.primarySoft))
         } else if m.status == "published", !m.lastPublished.at.isEmpty {

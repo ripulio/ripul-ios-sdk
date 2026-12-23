@@ -7,7 +7,7 @@ final class CmsSiteTextTests: XCTestCase {
         XCTAssertEqual(CmsCssLength.points("17px", viewport: 390), 17)
         XCTAssertEqual(CmsCssLength.points("1.5rem", viewport: 390), 24)
         XCTAssertEqual(CmsCssLength.points("10vw", viewport: 390), 39)
-        // Sandsend's body1 at a 390-wide phone: 17.77 + 0.315 × 3.9 = 19.0, held at least 19.
+        // AlderBay's body1 at a 390-wide phone: 17.77 + 0.315 × 3.9 = 19.0, held at least 19.
         XCTAssertEqual(CmsCssLength.points("clamp(19px, calc(17.77px + 0.315vw), 21.8px)", viewport: 390)!, 19, accuracy: 0.01)
         XCTAssertEqual(CmsCssLength.points("clamp(19px, calc(17.77px + 0.315vw), 21.8px)", viewport: 1400)!, 21.8, accuracy: 0.01)
         // h1: 28.87 + 2.314 × 3.9 = 37.9.
@@ -79,7 +79,7 @@ final class CmsSiteTextTests: XCTestCase {
     }
 
     func testPagePaddingWithExpressions() {
-        // Sandsend's page frame: 24 at a phone's width, a centred 1160 column on a wide screen.
+        // AlderBay's page frame: 24 at a phone's width, a centred 1160 column on a wide screen.
         let phone = CmsCss.insets("56px max(24px, calc(50% - 580px)) 80px", width: 390)
         XCTAssertEqual(phone?.top, 56); XCTAssertEqual(phone?.leading, 24); XCTAssertEqual(phone?.trailing, 24); XCTAssertEqual(phone?.bottom, 80)
         XCTAssertEqual(CmsCss.insets("56px max(24px, calc(50% - 580px)) 80px", width: 1400)?.leading, 120)

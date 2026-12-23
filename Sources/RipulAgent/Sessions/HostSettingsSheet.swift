@@ -169,6 +169,7 @@ public struct HostSettingsForm: View {
             }
         }.ripulThemedList()
         .navigationTitle(machineName)
+        .toolbar { ScreenHelpToolbar(key: "macSettings") }
         #if os(iOS)
         .navigationBarTitleDisplayMode(.inline)
         #endif
@@ -226,7 +227,8 @@ public struct HostSettingsListScreen: View {
                     HostSettingsForm(machineId: machine.machineId, machineName: machine.displayName, bridge: bridge)
                 } label: {
                     LabeledContent {
-                        Text(machine.isOnline ? "Online" : "Offline").foregroundStyle(.ripul(.textSecondary))
+                        Text(machine.isOnline ? "Online" : machine.offlineStatusLabel)
+                            .foregroundStyle(machine.isTailscaleOffOnClient ? .ripul(.warning) : .ripul(.textSecondary))
                     } label: {
                         Label(machine.displayName, systemImage: "desktopcomputer")
                     }
@@ -236,6 +238,7 @@ public struct HostSettingsListScreen: View {
             }
         }.ripulThemedList()
         .navigationTitle("Mac Settings")
+        .toolbar { ScreenHelpToolbar(key: "macSettings") }
         #if os(iOS)
         .navigationBarTitleDisplayMode(.inline)
         #endif

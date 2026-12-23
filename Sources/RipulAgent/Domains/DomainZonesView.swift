@@ -89,9 +89,7 @@ private struct DomainZoneDetail: View {
                     } header: { Text("Nameservers") }
                 }
                 Section { ForEach(review.records) { dnsRow($0) } } header: { Text("DNS records in Cloudflare") }
-                if let url = URL(string:"https://dash.cloudflare.com/48994301be053cfc75d066dfaed15e35/\(review.zone.name)/dns/records") {
-                    Section { Link("Open DNS in Cloudflare", destination:url) }
-                }
+                Section { Link("Open Cloudflare Dashboard", destination: Self.dashboardURL(for: review.zone.name)) }
             } else if model.error == nil { ProgressView("Loading domain…") }
         }
         .navigationTitle(review?.zone.name ?? "Domain")
@@ -99,6 +97,16 @@ private struct DomainZoneDetail: View {
         .task { await model.act { try await load() } }
         .refreshable { await model.act { try await load() } }
     }
+    private static func dashboardURL(for zone: String) -> URL {
+        let dashboard = URL(string: "https://dash.cloudflare.com")!
+        let account = ProcessInfo.processInfo.environment["CLOUDFLARE_ACCOUNT_ID"]
+            ?? Bundle.main.object(forInfoDictionaryKey: "CLOUDFLARE_ACCOUNT_ID") as? String
+        guard let account, account.wholeMatch(of: #/[a-fA-F0-9]{32}/#) != nil,
+              zone.wholeMatch(of: #/[a-zA-Z0-9.-]+/#) != nil else { return dashboard }
+        return dashboard.appendingPathComponent(account).appendingPathComponent(zone)
+            .appendingPathComponent("dns").appendingPathComponent("records")
+    }
+
     private func dnsRow(_ record: DomainDNSRecord) -> some View {
         VStack(alignment:.leading,spacing:4) {
             Text("\(record.type) · \(record.name)").font(.ripul(.subheadline))

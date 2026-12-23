@@ -94,6 +94,53 @@ final class ScreenSwitcherStoreTests: XCTestCase {
         XCTAssertEqual(store.documents.count, 8)
     }
 
+    func testCullActiveDocumentDoesNotHandOffToNeighbourOrFireOnClose() async {
+        let store = ScreenSwitcherStore()
+        let home = SwitcherDocument.singleton(host: "home", title: "Home", icon: "house")
+        let agent = SwitcherDocument.instance(host: "agent", instance: "chat-1", title: "Chat", icon: "message")
+        let placeholder = SwitcherDocument.singleton(host: "browser", title: "Browser", icon: "globe")
+        let tab = document(1)
+
+        store.open(home)
+        store.open(agent)
+        store.open(placeholder)
+
+        var evicted: [String] = []
+        store.onSelect = { id in XCTFail("Culling a superseded active card must not navigate to neighbour \(id)") }
+        store.onClose = { id in XCTFail("Culling must not invoke onClose for \(id)") }
+        store.onEvict = { evicted.append($0) }
+
+        store.cull(id: placeholder.id)
+        store.open(tab)
+
+        XCTAssertEqual(evicted, ["browser"])
+        XCTAssertNil(store.document(for: "browser"))
+        XCTAssertEqual(store.order, ["home", "agent:chat-1", "browser:1"])
+        XCTAssertEqual(store.activeDestinationId, "browser:1")
+    }
+
+    func testCullOnFullBoardMakesRoomWithoutEvictingUnrelatedCards() async {
+        let store = ScreenSwitcherStore()
+        for number in 1...7 {
+            store.open(.instance(host: "agent", instance: "chat-\(number)", title: "Chat \(number)", icon: "message"))
+        }
+        let placeholder = SwitcherDocument.singleton(host: "browser", title: "Browser", icon: "globe")
+        store.open(placeholder)
+
+        var evicted: [String] = []
+        store.onSelect = { id in XCTFail("Culling must not navigate to neighbour \(id)") }
+        store.onClose = { id in XCTFail("Culling must not invoke onClose for \(id)") }
+        store.onEvict = { evicted.append($0) }
+
+        store.cull(id: placeholder.id)
+        store.open(document(1))
+
+        XCTAssertEqual(evicted, ["browser"])
+        XCTAssertEqual(store.documents.count, 8)
+        XCTAssertNotNil(store.document(for: "agent:chat-1"))
+        XCTAssertEqual(store.activeDestinationId, "browser:1")
+    }
+
     func testRestoringOversizedBoardKeepsNewestEight() async {
         let store = ScreenSwitcherStore()
         var evicted: [String] = []

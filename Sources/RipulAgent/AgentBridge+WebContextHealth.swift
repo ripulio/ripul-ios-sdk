@@ -201,6 +201,91 @@ extension AgentBridge {
         return false
     }
 
+    // MARK: - A call that finds the page still starting
+
+    /// What a page call's own script answers when its callable is not on the
+    /// page yet. It replaced a bare `{success:false, error:'not ready'}`: the
+    /// marker tells it apart from anything the page itself can answer.
+    static let missingCallableAnswer = "{success:false, error:'not ready', callableMissing:true}"
+
+    /// How long a call that found its callable missing waits for a page that
+    /// is still starting (`callWhenPageStarted`). The golden test sets it to 0.
+    static var startingPagePatience: TimeInterval = 20
+
+    /// Whether a call that finds its callable missing waits for a page that is
+    /// still starting. On unless
+    /// `ripul://perf?default=ripul.bridge.waitForStartingPageOff&value=on`:
+    /// off, the call fails at once with "not ready", as it did before.
+    static var waitsForStartingPage: Bool {
+        !UserDefaults.standard.bool(forKey: "ripul.bridge.waitForStartingPageOff")
+    }
+
+    /// Runs `call`, a page call whose script answers `missingCallableAnswer`
+    /// when its callable is not installed, and runs it again once a page that
+    /// was still starting has installed it.
+    ///
+    /// Without this, opening a chat in the first seconds after launch, or just
+    /// after the page reloaded, failed at once with "not ready": the native
+    /// list, and `isSessionsReady` (which a reload never clears), were ready
+    /// before the page was. Seen on 24 November and 14 December 2026
+    /// (observation obs_mwubr6m5).
+    ///
+    /// A page that is not starting is not waited for. One that settled without
+    /// its callables, crashed or stopped answering gets
+    /// `classifyJsCallFailure`'s coded reason, which also heals it, when
+    /// `classify` is true; otherwise the call's own first answer comes back,
+    /// for a caller that escalates by itself.
+    func callWhenPageStarted(
+        _ callable: String,
+        classify: Bool = true,
+        _ call: () async throws -> Any?
+    ) async throws -> Any? {
+        let first = try await call()
+        guard ((first as? [String: Any])?["callableMissing"] as? Bool) == true,
+              Self.waitsForStartingPage else { return first }
+        if await waitForStartingPage(callable) == .healthy {
+            return try await call()
+        }
+        guard classify else { return first }
+        let reason = await classifyJsCallFailure("\(callable) is not on the page", callable: callable)
+        return ["success": false, "error": reason] as [String: Any]
+    }
+
+    /// Waits while the page is starting, at most `startingPagePatience`, and
+    /// gives the verdict it stopped on: `.healthy` once the callables are on
+    /// the page.
+    ///
+    /// It asks the page four times a second because nothing tells native that
+    /// a restarted page has installed its callables: `sessions:ready` follows
+    /// the page's storage, not its callables, and sets `isSessionsReady` once
+    /// per process, so a reloaded page's own changes nothing; and a page whose
+    /// boot broke sends nothing at all. Only the probe tells a page that is
+    /// starting from one that never will. It asks only while a call waits on a
+    /// starting page, and never past the patience.
+    private func waitForStartingPage(_ callable: String) async -> WebContextHealth {
+        let since = recoveryClock()
+        func waitedMs() -> Int { Int(recoveryClock().timeIntervalSince(since) * 1000) }
+        handleConsoleLog("WARN: [CONN_DIAG] \(callable) is not on the page yet: waiting while the page starts")
+        // perf-ok: no event says a starting page's callables are in (see above); runs only while a call waits on one, at most startingPagePatience
+        while true {
+            let health = await probeWebContextHealth()
+            switch health {
+            case .healthy:
+                handleConsoleLog("LOG: [CONN_DIAG] \(callable) is on the page (\(waitedMs())ms): calling again")
+                return health
+            case .callablesMissing, .noWebView:
+                guard !Task.isCancelled, Double(waitedMs()) < Self.startingPagePatience * 1000 else {
+                    handleConsoleLog("WARN: [CONN_DIAG] \(callable) is still not on the page (\(waitedMs())ms): \(health.rawValue)")
+                    return health
+                }
+                try? await Task.sleep(nanoseconds: 250_000_000)
+            case .callablesAbsent, .webCrashed, .contextDead:
+                handleConsoleLog("WARN: [CONN_DIAG] \(callable) is not on the page, and the page is not starting: \(health.rawValue)")
+                return health
+            }
+        }
+    }
+
     /// Set by the host app (macOS) to record web-view self-heal reloads into its
     /// persistent restart log — a heal reloads the whole web app, which reads as
     /// "the host restarted". Args: (reason, attempt) where attempt 1 = plain

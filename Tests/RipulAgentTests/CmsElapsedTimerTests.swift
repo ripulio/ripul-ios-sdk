@@ -1,15 +1,13 @@
 import XCTest
+import RipulTestSupport
 @testable import RipulAgent
 
 /// The elapsed timer against the table both renderers share:
 /// `chrome-extension/packages/shared-types/src/cmsElapsedTimer.cases.json`.
 final class CmsElapsedTimerTests: XCTestCase {
-    private static let table: [String: Any] = {
-        let url = URL(fileURLWithPath: #filePath)
-            .deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
-            .appendingPathComponent("chrome-extension/packages/shared-types/src/cmsElapsedTimer.cases.json")
-        return try! JSONSerialization.jsonObject(with: Data(contentsOf: url)) as! [String: Any]
-    }()
+    private static let table = Result {
+        try RepositoryFixtures.sharedTable("cmsElapsedTimer.cases.json", from: #filePath)
+    }
 
     private func json(_ any: Any?) -> CmsJSON? {
         guard let any, !(any is NSNull) else { return nil }
@@ -17,8 +15,8 @@ final class CmsElapsedTimerTests: XCTestCase {
         return try? JSONDecoder().decode(CmsJSON.self, from: data)
     }
 
-    func testState() {
-        let cases = Self.table["state"] as! [[String: Any]]
+    func testState() throws {
+        let cases = try Self.table.get()["state"] as! [[String: Any]]
         XCTAssertFalse(cases.isEmpty)
         for c in cases {
             let name = c["name"] as! String

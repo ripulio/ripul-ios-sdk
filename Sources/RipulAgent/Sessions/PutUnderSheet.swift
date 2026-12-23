@@ -133,6 +133,7 @@ struct PutUnderSheet: View {
             }.ripulThemedList()
             .searchable(text: $searchText, prompt: "Search chats")
             .navigationTitle("Move To")
+            .toolbar { ScreenHelpToolbar(key: "agent") }
             #if os(iOS)
             .navigationBarTitleDisplayMode(.inline)
             #endif

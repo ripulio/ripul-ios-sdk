@@ -51,7 +51,7 @@ struct CmsSidebarNavBlockView: View {
             // The card inside the closed drawer still picks the first record
             // (the web keeps the drawer mounted: useRecordCursor autoSelectFirst),
             // so pages waiting on that selection load.
-            .onReceive(runtime.$queries) { _ in anchorHeaderSource() }
+            .onReceive(runtime.queriesDidChange) { _ in anchorHeaderSource() }
             .onAppear { anchorHeaderSource() }
                 // A drawer-mode nav IS the page's side panel — register it
                 // for edge swipe (same channel as sidebar-layout columns),
@@ -362,7 +362,7 @@ struct CmsTopNavBlockView: View {
                 align: nil,
                 divider: false
             )
-            let mark = AsyncImage(url: url) { phase in
+            let mark = CmsRemoteImage(url: url) { phase in
                 switch phase {
                 case .success(let image): image.resizable().scaledToFit()
                 default: Color.clear

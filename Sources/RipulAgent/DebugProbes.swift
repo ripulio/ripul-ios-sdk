@@ -24,12 +24,6 @@ public enum DebugProbes {
 @MainActor
 public enum DebugFreeze {
     public static var rows = false
-    /// `ripul://perf?heldRowsParented=on` (or `off`): a row hidden in place keeps its hosting
-    /// controller in its parent, for a real-finger A/B of the 150-320 ms end-of-scroll stall
-    /// with hidden rows in the window: `hideFar` both hides a row and takes its controller out
-    /// of the controller tree while its view stays in the window, which a row out of the
-    /// window never is (Codex, 16 November 2026).
-    public static var heldRowsParented = false
 }
 #else
 enum DebugProbes {

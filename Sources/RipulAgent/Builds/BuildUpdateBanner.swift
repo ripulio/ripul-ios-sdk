@@ -25,9 +25,11 @@ import SwiftUI
 public struct RipulBuildUpdateBanner: View {
 
     @StateObject private var store: RipulBuildFeedStore
-    @State private var pendingInstall: RipulBuild?
+    private let inListSection: Bool
     private let onOpenBuilds: () -> Void
 
+    /// - Parameter inListSection: wrap in a `Section` for `Form`/`List` parents.
+    ///   Pass `false` when mounting inside a stack/CMS host slot.
     /// - Parameter onOpenBuilds: tapping the bar's body goes here — the full
     ///   build list, with history and release notes. The Install button is the
     ///   shortcut; this is the "what is this?" path.
@@ -35,6 +37,7 @@ public struct RipulBuildUpdateBanner: View {
         source: RipulBuildFeedSource,
         baseURL: URL = AgentConfiguration.defaultBaseURL,
         tokenProvider: @escaping () -> String? = { MachineTokenStore.token },
+        inListSection: Bool = true,
         onOpenBuilds: @escaping () -> Void
     ) {
         _store = StateObject(wrappedValue: RipulBuildFeedStore(
@@ -43,32 +46,68 @@ public struct RipulBuildUpdateBanner: View {
             tokenProvider: tokenProvider,
             autoRefresh: true
         ))
+        self.inListSection = inListSection
+        self.onOpenBuilds = onOpenBuilds
+    }
+
+    public var body: some View {
+        RipulBuildUpdateBannerBody(
+            store: store,
+            inListSection: inListSection,
+            onOpenBuilds: onOpenBuilds
+        )
+    }
+}
+
+/// Banner body backed by a caller-owned `RipulBuildFeedStore`, so a CMS host
+/// can observe `store.status` to gate slot visibility without a second feed store.
+@available(iOS 17.0, macOS 14.0, *)
+public struct RipulBuildUpdateBannerBody: View {
+
+    @ObservedObject private var store: RipulBuildFeedStore
+    @State private var pendingInstall: RipulBuild?
+    private let inListSection: Bool
+    private let onOpenBuilds: () -> Void
+
+    public init(
+        store: RipulBuildFeedStore,
+        inListSection: Bool = true,
+        onOpenBuilds: @escaping () -> Void
+    ) {
+        self.store = store
+        self.inListSection = inListSection
         self.onOpenBuilds = onOpenBuilds
     }
 
     public var body: some View {
         if case .updateAvailable(let build) = store.status {
-            Section {
-                bar(for: build)
-                    .ripulAlert(
-                        "Install the build from \(RipulBuildNumber.display(pendingInstall?.build ?? "", relative: false))?",
-                        isPresented: Binding(
-                            get: { pendingInstall != nil },
-                            set: { if !$0 { pendingInstall = nil } }
-                        )
-                    ) {
-                        Button("Cancel", role: .cancel) { pendingInstall = nil }
-                        Button("Install") {
-                            if let build = pendingInstall { install(build) }
-                            pendingInstall = nil
-                        }
-                    } message: {
-                        Text(pendingInstall.map { store.installWarning(for: $0) } ?? "")
+            let banner = bar(for: build)
+                .ripulAlert(
+                    "Install the build from \(RipulBuildNumber.display(pendingInstall?.build ?? "", relative: false))?",
+                    isPresented: Binding(
+                        get: { pendingInstall != nil },
+                        set: { if !$0 { pendingInstall = nil } }
+                    )
+                ) {
+                    Button("Cancel", role: .cancel) { pendingInstall = nil }
+                    Button("Install") {
+                        if let build = pendingInstall { install(build) }
+                        pendingInstall = nil
                     }
-                    .listRowInsets(EdgeInsets(top: 6, leading: 16, bottom: 6, trailing: 16))
-                    .listRowBackground(Color.clear)
-                    .uiKitIdentifier("SettingsScreen.buildUpdateBanner")
-            }.ripulThemedListRows()
+                } message: {
+                    Text(pendingInstall.map { store.installWarning(for: $0) } ?? "")
+                }
+                .uiKitIdentifier("SettingsScreen.buildUpdateBanner")
+
+            if inListSection {
+                Section {
+                    banner
+                        .listRowInsets(EdgeInsets(top: 6, leading: 16, bottom: 6, trailing: 16))
+                        .listRowBackground(Color.clear)
+                }.ripulThemedListRows()
+            } else {
+                banner
+            }
         }
     }
 

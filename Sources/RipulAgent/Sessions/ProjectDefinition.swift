@@ -320,6 +320,19 @@ extension PendingQuestionStore {
         return await Task.detached(priority: .userInitiated) { Self.decodeLinkableArtefacts(data) }.value
     }
 
+    /// Scaffold a live cms/v1 Triage Board from this project's active bugs, open calls, observations, and builds.
+    public func createProjectTriageBoard(_ projectId: String, title: String? = nil) async -> Result<String, ProjectRequestError> {
+        struct Body: Encodable, Sendable { let title: String? }
+        switch await send("projects/\(Self.pathPart(projectId))/triage-board", method: "POST", body: Body(title: title)) {
+        case .failure(let error):
+            return .failure(error)
+        case .success(let data):
+            let id = await Task.detached(priority: .userInitiated) { Self.decodeTriageBoardId(data) }.value
+            if let id, !id.isEmpty { return .success(id) }
+            return .failure(Self.unreadable)
+        }
+    }
+
     /// Take a chat out of its project; its questions keep the project they were filed under.
     public func removeChat(_ chatId: String, from projectId: String) async -> Result<Void, ProjectRequestError> {
         await send("projects/\(Self.pathPart(projectId))/chats/\(Self.pathPart(chatId))", method: "DELETE", body: nil as String?).map { _ in () }
@@ -371,6 +384,14 @@ extension PendingQuestionStore {
 
     struct MyTeamsReply: Decodable { let memberships: [ProjectTeamChoice] }
     struct ArtefactsReply: Decodable { let artefacts: [ProjectArtefactChoice] }
+    struct TriageBoardReply: Decodable {
+        struct CreatedArtefact: Decodable { let id: String }
+        let artefact: CreatedArtefact
+    }
+
+    nonisolated static func decodeTriageBoardId(_ data: Data) -> String? {
+        (try? JSONDecoder().decode(TriageBoardReply.self, from: data))?.artefact.id
+    }
 
     /// The artefacts in a page of the account's list that it manages.
     nonisolated static func decodeLinkableArtefacts(_ data: Data) -> [ProjectArtefactChoice]? {

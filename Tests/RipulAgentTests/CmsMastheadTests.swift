@@ -1,17 +1,14 @@
 import XCTest
+import RipulTestSupport
 @testable import RipulAgent
 
 /// Masthead styles, a page's masthead and how a form opens, against the table
 /// both renderers share: `chrome-extension/packages/shared-types/src/cmsMasthead.cases.json`
 /// (the web runs the same file in cmsMasthead.test.ts).
 final class CmsMastheadTests: XCTestCase {
-    private static let table: [String: Any] = {
-        let url = URL(fileURLWithPath: #filePath)
-            .deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
-            .appendingPathComponent("chrome-extension/packages/shared-types/src/cmsMasthead.cases.json")
-        let data = try! Data(contentsOf: url)
-        return try! JSONSerialization.jsonObject(with: data) as! [String: Any]
-    }()
+    private static let table = Result {
+        try RepositoryFixtures.sharedTable("cmsMasthead.cases.json", from: #filePath)
+    }
 
     private func decode<T: Decodable>(_ type: T.Type, _ any: Any?) -> T? {
         guard let any, !(any is NSNull) else { return nil }
@@ -19,18 +16,28 @@ final class CmsMastheadTests: XCTestCase {
         return try? JSONDecoder().decode(T.self, from: data)
     }
 
-    private func cases(_ key: String) -> [[String: Any]] {
-        let list = Self.table[key] as? [[String: Any]] ?? []
+    private func cases(_ key: String) throws -> [[String: Any]] {
+        let list = try Self.table.get()[key] as? [[String: Any]] ?? []
         XCTAssertFalse(list.isEmpty, "the table has \(key) cases")
         return list
     }
 
-    func testStyles() {
-        for c in cases("styles") {
+    func testLeadingControlGroupRequiresInlinePlacementAndLeadingStyle() {
+        var style = CmsMasthead.Style()
+        XCTAssertFalse(style.placingTitle("navigationBar").leadingTitle)
+        style.barTitleLeading = true
+        XCTAssertFalse(style.placingTitle(nil).leadingTitle)
+        XCTAssertFalse(style.placingTitle("band").leadingTitle)
+        XCTAssertTrue(style.placingTitle("navigationBar").leadingTitle)
+    }
+
+    func testStyles() throws {
+        for c in try cases("styles") {
             let name = c["name"] as! String
             let theme = decode(CmsPortalThemeConfig.self, c["theme"])
             let got = CmsMasthead.style(theme, named: c["style"] as? String)
             let expect = c["expect"] as! [String: Any]
+            if let v = expect["titlePlacement"] as? String { XCTAssertEqual(got.titlePlacement, v, name) }
             if let v = expect["name"] as? String { XCTAssertEqual(got.name, v, name) }
             if let v = expect["fill"] as? String { XCTAssertEqual(got.fill?.rawValue ?? "gradient", v, name) }
             if let v = expect["text"] as? String { XCTAssertEqual(got.text.rawValue, v, name) }
@@ -45,19 +52,19 @@ final class CmsMastheadTests: XCTestCase {
         }
     }
 
-    func testPages() {
-        for c in cases("pages") {
+    func testPages() throws {
+        for c in try cases("pages") {
             let name = c["name"] as! String
             let blocks = decode(CmsPageBlocks.self, c["blocks"])
             let masthead = decode(CmsJSON.self, c["masthead"])
             let theme = decode(CmsPortalThemeConfig.self, c["theme"])
-            let out = CmsMasthead.withMasthead(blocks, masthead: masthead, title: c["title"] as? String, theme: theme)
+            let out = CmsMasthead.withMasthead(blocks, masthead: masthead, title: c["title"] as? String, theme: theme, pushed: true)
             var list = out
             if let slot = c["expectSlot"] as? String, case .sidebar(_, let slots, _)? = out { list = slots[slot] }
             guard case .list(let items, _)? = list, let first = items.first else { return XCTFail(name) }
             XCTAssertEqual(first.id, c["expectFirst"] as? String, name)
-            if let props = c["expectProps"] as? [String: String] {
-                for (k, v) in props { XCTAssertEqual(first.props.string(k), v, "\(name): \(k)") }
+            if let props = decode([String: CmsJSON].self, c["expectProps"]) {
+                for (k, v) in props { XCTAssertEqual(first.props[k], v, "\(name): \(k)") }
             }
             if let frame = c["expectFrame"] as? [String: Any] {
                 XCTAssertEqual(first.frame?.bleed, frame["bleed"] as? Bool, name)
@@ -69,8 +76,8 @@ final class CmsMastheadTests: XCTestCase {
         }
     }
 
-    func testPresentation() {
-        for c in cases("presentation") {
+    func testPresentation() throws {
+        for c in try cases("presentation") {
             let name = c["name"] as! String
             let theme = decode(CmsPortalThemeConfig.self, c["theme"])
             let form = (c["form"] as? [String: Any])?["presentation"] as? String

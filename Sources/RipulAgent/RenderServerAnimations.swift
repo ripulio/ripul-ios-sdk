@@ -271,17 +271,11 @@ private func paced(_ animation: CABasicAnimation, shipped: Float = turnLoopFrame
     return animation
 }
 
-/// The frames a stepping loop (the spinner, the waiting glyph) asks for. Its own step rate,
-/// or with `NativeChatPerformance.sharedLoopFrames` the composer glow's rate, so a running
-/// chat's loops land on the same frames: each still steps at its own rate on the glow's
-/// frames, and the render server draws about 12 frames a second instead of about 29 (the
-/// spinner's 8, the glow's 12 and the glyph's 7 fell on different frames; 15 Pro Max, 16
-/// November 2026).
+/// The frames a stepping loop (the spinner, the waiting glyph) asks for, capped by the
+/// current loop frame-rate limit.
 private func steppingLoopRate(ownRate: Float) -> Float {
     let limit = PerfSwitch.loopFramesPerSecond ?? turnLoopFramesPerSecond
-    guard NativeChatPerformance.isEnabled(.sharedLoopFrames) else { return min(ownRate, limit) }
-    let capped = !PerfSwitch.isOff("slowLoops") && NativeChatPerformance.isEnabled(.slowLoops)
-    return capped ? min(limit, glowFramesPerSecond) : limit
+    return min(ownRate, limit)
 }
 
 // MARK: - Layer views

@@ -156,7 +156,8 @@ final class SessionFamiliesUITests: XCTestCase {
     func testALongListBuildsOnlyTheRowsOnScreenAndStillOpensAndCloses() {
         continueAfterFailure = false
         let app = XCUIApplication()
-        app.launchArguments = ["--session-families-ui-tests", "--light-appearance", "--many-sessions"]
+        let rowCache = ["-ripul.nativeChatPerf.all", "YES", "-ripul.nativeChatPerf.sessionRowLayoutCache", "YES"]
+        app.launchArguments = ["--session-families-ui-tests", "--light-appearance", "--many-sessions"] + rowCache
         let launched = Date()
         app.launch()
         XCTAssertTrue(app.staticTexts["Design alignment"].waitForExistence(timeout: 15))
@@ -186,7 +187,7 @@ final class SessionFamiliesUITests: XCTestCase {
         app.terminate()
 
         // Closed families stay closed across a restart, and can be opened again.
-        app.launchArguments = ["--session-families-ui-tests", "--light-appearance", "--many-sessions", "--keep-closed-families"]
+        app.launchArguments = ["--session-families-ui-tests", "--light-appearance", "--many-sessions", "--keep-closed-families"] + rowCache
         app.launch()
         XCTAssertTrue(app.buttons["Show 7 chats under it"].firstMatch.waitForExistence(timeout: 5), "Closed family stays closed after restart")
         XCTAssertFalse(app.staticTexts["Theme: chat panels"].exists)
@@ -259,5 +260,96 @@ final class SessionFamiliesUITests: XCTestCase {
         topLevel.tap()
         XCTAssertFalse(app.buttons["Hide 2 chats under it"].exists, "Top Level moves the selected chats back out")
         app.terminate()
+    }
+
+    func testLoadingOlderChatsKeepsTheListInPlace() {
+        continueAfterFailure = false
+        let app = XCUIApplication()
+        app.launchArguments = ["--session-families-ui-tests", "--glass-sessions-list", "--with-tags", "--older-chats"]
+        app.launch()
+        let chat = app.staticTexts["Tool panel renders"]
+        let footer = app.staticTexts["Older chats"]
+        XCTAssertTrue(footer.waitForExistence(timeout: 6))
+        let chatY = chat.frame.minY
+        let footerY = footer.frame.minY
+        app.terminate()
+
+        app.launchArguments.append("--loading-older-chats")
+        app.launch()
+        XCTAssertTrue(footer.waitForExistence(timeout: 6))
+        XCTAssertEqual(chat.frame.minY, chatY, accuracy: 1)
+        XCTAssertEqual(footer.frame.minY, footerY, accuracy: 1)
+        XCTAssertFalse(app.activityIndicators.firstMatch.exists)
+        app.terminate()
+    }
+
+    func testSessionsHeaderFourControlsAlignInBothAppearances() {
+        continueAfterFailure = false
+        for (extraArgs, label) in [([], "Dark"), (["--light-appearance"], "Light")] {
+            let app = XCUIApplication()
+            app.launchArguments = [
+                "--session-families-ui-tests",
+                "--glass-sessions-list",
+                "--many-sessions",
+                "--with-tags",
+            ] + extraArgs
+            app.launch()
+
+            let tabStrip = app.scrollViews["GlassSessionsList.tagQuickFilters"].firstMatch
+            let tabBar = app.segmentedControls["GlassSessionsList.tagQuickFilters.tabs"].firstMatch
+            let selectButton = app.buttons["Select"].firstMatch
+            let filterButton = app.buttons["Filter"].firstMatch
+            let searchField = app.textFields["Search agents"].firstMatch
+
+            XCTAssertTrue(tabStrip.waitForExistence(timeout: 6), "Expected tag tab strip in \(label)")
+            XCTAssertTrue(tabBar.waitForExistence(timeout: 6), "Expected tag tab bar in \(label)")
+            XCTAssertTrue(selectButton.waitForExistence(timeout: 6), "Expected Select button in \(label)")
+            XCTAssertTrue(filterButton.waitForExistence(timeout: 6), "Expected Filter button in \(label)")
+            XCTAssertTrue(searchField.waitForExistence(timeout: 6), "Expected Search agents field in \(label)")
+
+            // Give onGeometryChange measurements a beat to settle into the aligned 2x2 grid.
+            Thread.sleep(forTimeInterval: 0.4)
+
+            let shot = XCTAttachment(screenshot: app.screenshot())
+            shot.name = "SessionsHeader_\(label)"
+            shot.lifetime = .keepAlways
+            add(shot)
+
+            let stripFrame = tabStrip.frame
+            let tabFrame = tabBar.frame
+            let selectFrame = selectButton.frame
+            let filterFrame = filterButton.frame
+            let searchFrame = searchField.frame
+            let diag = "[\(label)] strip=\(stripFrame) tab=\(tabFrame) select=\(selectFrame) search=\(searchFrame) filter=\(filterFrame)"
+
+            // 1. Select button matches tag tab bar height and vertical alignment.
+            XCTAssertEqual(selectFrame.height, tabFrame.height, accuracy: 1.5,
+                           "Select height must match tag tab bar height. \(diag)")
+            XCTAssertEqual(selectFrame.midY, tabFrame.midY, accuracy: 1.5,
+                           "Select must align vertically with tag tab bar. \(diag)")
+
+            // 2. Filter button matches Select button width and leading/trailing edges.
+            XCTAssertEqual(filterFrame.width, selectFrame.width, accuracy: 1.5,
+                           "Filter width must match Select width. \(diag)")
+            XCTAssertEqual(filterFrame.minX, selectFrame.minX, accuracy: 1.5,
+                           "Filter leading edge must align with Select leading edge. \(diag)")
+            XCTAssertEqual(filterFrame.maxX, selectFrame.maxX, accuracy: 1.5,
+                           "Filter trailing edge must align with Select trailing edge. \(diag)")
+
+            // 3. Filter button and Search row share the unified row height.
+            XCTAssertEqual(filterFrame.height, tabFrame.height, accuracy: 1.5,
+                           "Filter height must match row height. \(diag)")
+            XCTAssertEqual(searchFrame.midY, filterFrame.midY, accuracy: 2.0,
+                           "Search text field must center vertically with Filter button. \(diag)")
+
+            // 4. Tag strip aligns flush to the 8pt horizontal gap before Select,
+            //    and Row 2 aligns flush to the 8pt vertical gap below Row 1.
+            XCTAssertEqual(selectFrame.minX - stripFrame.maxX, 8, accuracy: 2.0,
+                           "Tag strip must align flush to the 8pt gap before Select. \(diag)")
+            XCTAssertEqual(filterFrame.minY - selectFrame.maxY, 8, accuracy: 1.5,
+                           "Row 2 must sit 8pt below Row 1 so horizontal and vertical gutters match. \(diag)")
+
+            app.terminate()
+        }
     }
 }

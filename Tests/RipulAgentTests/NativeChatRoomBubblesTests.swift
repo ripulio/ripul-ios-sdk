@@ -84,7 +84,7 @@ final class NativeChatRoomBubblesTests: XCTestCase {
         XCTAssertEqual(store.rows, [.user(updated)])
     }
 
-    func testRoomMessagesAreKeptWholeByMessagePartsSplitter() {
+    func testRoomMessagesSplitWhenPlainTextAndStayWholeWithRoomAgents() {
         var humanRoom = NativeChatMessage(
             id: "m_room_human",
             chatId: "room_leads",
@@ -94,7 +94,16 @@ final class NativeChatRoomBubblesTests: XCTestCase {
         )
         humanRoom.isRoom = true
         humanRoom.isOwnMessage = true
-        XCTAssertFalse(NativeChatMessageParts.splittable(humanRoom))
+        XCTAssertTrue(NativeChatMessageParts.splittable(humanRoom))
+        XCTAssertGreaterThan(NativeChatMessageParts.split(humanRoom).count, 1)
+
+        var withRoomAgents = humanRoom
+        withRoomAgents.id = "m_room_agents"
+        withRoomAgents.roomAgents = NativeRoomAgentLine.parse([
+            ["agentKey": "a1", "name": "Agent", "state": "working", "text": "Agent is working"]
+        ])
+        XCTAssertFalse(withRoomAgents.roomAgents.isEmpty)
+        XCTAssertFalse(NativeChatMessageParts.splittable(withRoomAgents))
 
         var soloOwn = humanRoom
         soloOwn.id = "m_solo"
@@ -204,6 +213,116 @@ final class NativeChatRoomBubblesTests: XCTestCase {
         XCTAssertEqual(humanChromeFrame.maxX, humanAvatarFrame.minX - 8, accuracy: 0.5)
         XCTAssertEqual(humanTabFrame.midY, humanChromeFrame.minY, accuracy: 0.5)
         XCTAssertEqual(humanTabFrame.maxX, humanChromeFrame.maxX - 10, accuracy: 0.5)
+
+        // Split human room part 0: forces full maxBubbleWidth [36, width - 38] and suppresses avatar until last part.
+        var splitChromeFrame: CGRect = .zero
+        var splitAvatarFrame: CGRect = .zero
+        let splitView = NativeRoomTabBubbleLayout(
+            alignment: .trailing,
+            showsSideAvatar: true,
+            showAvatar: false,
+            hasTab: true,
+            forceFullWidth: true,
+            bottomPad: 0
+        ) {
+            FrameProbeView { splitChromeFrame = $0 }
+            FrameProbeView { splitAvatarFrame = $0 }
+            Color.clear.frame(width: 80, height: 22)
+            Color.clear.frame(width: 90, height: 16)
+        }
+        #if os(macOS)
+        let splitHost = NSHostingView(rootView: splitView.frame(width: containerSize.width))
+        splitHost.frame = CGRect(origin: .zero, size: containerSize)
+        splitHost.layoutSubtreeIfNeeded()
+        #elseif os(iOS)
+        let splitHost = UIHostingController(rootView: splitView.frame(width: containerSize.width))
+        splitHost.view.frame = CGRect(origin: .zero, size: containerSize)
+        splitHost.view.setNeedsLayout()
+        splitHost.view.layoutIfNeeded()
+        #endif
+        XCTAssertEqual(splitAvatarFrame.width, 0, accuracy: 0.5)
+        XCTAssertEqual(splitChromeFrame.minX, 36, accuracy: 0.5)
+        XCTAssertEqual(splitChromeFrame.maxX, containerSize.width - 38, accuracy: 0.5)
+    }
+
+    func testRoomTabBubbleLayoutLeadingHumanAvatarAndTrailingUnavataredMargins() {
+        let containerSize = CGSize(width: 360, height: 120)
+
+        // Leading shared-chat human: 30pt avatar on leading edge, bubble to its right, tab on top-leading border.
+        var leadingChrome: CGRect = .zero
+        var leadingAvatar: CGRect = .zero
+        var leadingTab: CGRect = .zero
+        let leadingHuman = NativeRoomTabBubbleLayout(alignment: .leading, showsSideAvatar: true, hasTab: true) {
+            FrameProbeView { leadingChrome = $0 }
+            FrameProbeView { leadingAvatar = $0 }
+            Color.clear.frame(width: 240, height: 22)
+            FrameProbeView { leadingTab = $0 }.frame(width: 96, height: 16)
+        }
+        #if os(macOS)
+        let leadingHost = NSHostingView(rootView: leadingHuman.frame(width: containerSize.width))
+        leadingHost.frame = CGRect(origin: .zero, size: containerSize)
+        leadingHost.layoutSubtreeIfNeeded()
+        #elseif os(iOS)
+        let leadingHost = UIHostingController(rootView: leadingHuman.frame(width: containerSize.width))
+        leadingHost.view.frame = CGRect(origin: .zero, size: containerSize)
+        leadingHost.view.setNeedsLayout()
+        leadingHost.view.layoutIfNeeded()
+        #endif
+        XCTAssertEqual(leadingAvatar.minX, 0, accuracy: 0.5)
+        XCTAssertEqual(leadingAvatar.width, 30, accuracy: 0.5)
+        XCTAssertEqual(leadingChrome.minX, 38, accuracy: 0.5)
+        XCTAssertLessThanOrEqual(leadingChrome.maxX, containerSize.width - 35.5)
+        XCTAssertEqual(leadingTab.midY, leadingChrome.minY, accuracy: 0.5)
+        XCTAssertEqual(leadingTab.minX, leadingChrome.minX + 10, accuracy: 0.5)
+
+        // Trailing own group message without side avatar: retains 36pt leading opposite margin.
+        var trailingChrome: CGRect = .zero
+        var trailingAvatar: CGRect = .zero
+        var trailingTab: CGRect = .zero
+        let trailingOwn = NativeRoomTabBubbleLayout(alignment: .trailing, showsSideAvatar: false, hasTab: true) {
+            FrameProbeView { trailingChrome = $0 }
+            FrameProbeView { trailingAvatar = $0 }
+            Color.clear.frame(width: 340, height: 22)
+            FrameProbeView { trailingTab = $0 }.frame(width: 96, height: 16)
+        }
+        #if os(macOS)
+        let trailingHost = NSHostingView(rootView: trailingOwn.frame(width: containerSize.width))
+        trailingHost.frame = CGRect(origin: .zero, size: containerSize)
+        trailingHost.layoutSubtreeIfNeeded()
+        #elseif os(iOS)
+        let trailingHost = UIHostingController(rootView: trailingOwn.frame(width: containerSize.width))
+        trailingHost.view.frame = CGRect(origin: .zero, size: containerSize)
+        trailingHost.view.setNeedsLayout()
+        trailingHost.view.layoutIfNeeded()
+        #endif
+        XCTAssertEqual(trailingAvatar.width, 0, accuracy: 0.5)
+        XCTAssertEqual(trailingChrome.maxX, containerSize.width, accuracy: 0.5)
+        XCTAssertEqual(trailingChrome.minX, 36, accuracy: 0.5)
+        XCTAssertEqual(trailingTab.midY, trailingChrome.minY, accuracy: 0.5)
+        XCTAssertEqual(trailingTab.maxX, trailingChrome.maxX - 10, accuracy: 0.5)
+    }
+
+    /// An avatar is the size it is given, whatever it is offered. Beside the last part of a split
+    /// message, which fills its row, it took half the row instead (22 December 2026).
+    func testAvatarHoldsItsSizeBesideContentThatFillsTheRow() {
+        var content: CGRect = .zero
+        let row = HStack(alignment: .bottom, spacing: 8) {
+            RipulAvatarView(name: "Eden Heath", avatarUrl: nil, size: 30)
+            FrameProbeView { content = $0 }
+        }
+        let containerSize = CGSize(width: 360, height: 120)
+        #if os(macOS)
+        let host = NSHostingView(rootView: row.frame(width: containerSize.width, height: containerSize.height))
+        host.frame = CGRect(origin: .zero, size: containerSize)
+        host.layoutSubtreeIfNeeded()
+        #elseif os(iOS)
+        let host = UIHostingController(rootView: row.frame(width: containerSize.width, height: containerSize.height))
+        host.view.frame = CGRect(origin: .zero, size: containerSize)
+        host.view.setNeedsLayout()
+        host.view.layoutIfNeeded()
+        #endif
+        XCTAssertEqual(content.minX, 38, accuracy: 0.5)
+        XCTAssertEqual(content.width, containerSize.width - 38, accuracy: 0.5)
     }
 
     func testRemoteSearchStateEqualityIgnoresClosureIdentity() {
@@ -225,8 +344,15 @@ final class NativeChatRoomBubblesTests: XCTestCase {
             allKnownTags: ["perf"], isLoadingFilterMatches: false,
             onToggleArchived: { _ in }, onOpenArchived: { _ in }, onFilterChanged: { _, _ in }
         )
+        let d = RemoteSearchState(
+            revision: 3, query: "scroll", sessions: [], snippetsById: ["s1": "hit"],
+            archivedIds: ["s2"], isSearching: false, includesArchived: true, includesMessages: true,
+            allKnownTags: ["perf"], isLoadingFilterMatches: false,
+            onToggleArchived: { _ in }, onToggleMessages: { _ in }, onOpenArchived: { _ in }, onFilterChanged: { _, _ in }
+        )
         XCTAssertEqual(a, b)
         XCTAssertNotEqual(a, c)
+        XCTAssertNotEqual(a, d)
     }
 
     func testRenderCircularAvatarDownsamplesToSquareAndClipsCorners() throws {

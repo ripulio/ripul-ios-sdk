@@ -566,6 +566,13 @@ enum NativeChatDrawnText {
         layouts.setObject(made, forKey: key, cost: made.cost)
         return made
     }
+
+    static func purgeCaches(includeParsed: Bool) {
+        layouts.removeAllObjects()
+        if includeParsed {
+            parsed.removeAllObjects()
+        }
+    }
 }
 
 // MARK: Warm-up

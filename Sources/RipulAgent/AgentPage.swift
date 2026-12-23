@@ -41,7 +41,7 @@ public final class AgentPage {
         self.configuration = configuration
         self.bridge = bridge
         coordinator = AgentWebView.Coordinator(
-            bridge: bridge, baseHost: configuration.baseURL.host, standalone: configuration.standalone)
+            bridge: bridge, baseURL: configuration.baseURL, standalone: configuration.standalone)
         AgentPageLifecycle.expectNextPage(reason: reason)
         webView = AgentWebView.makePage(
             configuration: configuration, bridge: bridge, coordinator: coordinator,

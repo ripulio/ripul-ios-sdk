@@ -158,6 +158,20 @@ public struct NewChatRecentFolders: Codable, Equatable {
     }
 }
 
+/// A Specialist option offered in New Chat (optional — empty when signed out or none exist).
+public struct NewChatSpecialist: Identifiable, Equatable, Sendable {
+    public let id: String
+    public let name: String
+    public let subtitle: String
+    public let defaultModelID: String?
+    public init(id: String, name: String, subtitle: String, defaultModelID: String? = nil) {
+        self.id = id
+        self.name = name
+        self.subtitle = subtitle
+        self.defaultModelID = defaultModelID
+    }
+}
+
 public struct NewChatLaunch: Equatable {
     public let requestID: String
     public let connection: NewChatConnection
@@ -167,12 +181,33 @@ public struct NewChatLaunch: Equatable {
     /// Applied once the chat exists, so it is not part of the creation
     /// identity: retitling a failed attempt still retries the same request.
     public var title = ""
+    /// Optional Specialist attached to the newly created chat before its first turn.
+    public var specialistID: String?
+    /// Tags applied once the chat exists (e.g. from the selected Agents tag tab),
+    /// so they are not part of the creation identity: retrying a failed attempt
+    /// still retries the same request.
+    public var tags: [String] = []
     public init(draft: NewChatDraft, modelID: String, previous: NewChatLaunch? = nil) {
         connection = draft.connection; machineID = draft.machineID ?? ""
         folder = draft.folder.trimmingCharacters(in: .whitespacesAndNewlines); self.modelID = modelID
         if let previous, previous.connection == connection, previous.machineID == machineID,
            previous.folder == folder, previous.modelID == modelID { requestID = previous.requestID }
         else { requestID = UUID().uuidString.lowercased() }
+    }
+    /// Trim, cap length, drop empty/internal tags, dedupe case-insensitively
+    /// (keeping the first spelling), and cap count — matching server limits.
+    public static func normalizedTags(_ tags: [String], maxTags: Int = 20, maxTagLength: Int = 40) -> [String] {
+        var seen = Set<String>()
+        var result: [String] = []
+        for raw in tags {
+            let trimmed = String(raw.trimmingCharacters(in: .whitespacesAndNewlines).prefix(maxTagLength))
+            guard !trimmed.isEmpty, !trimmed.hasPrefix("plan:") else { continue }
+            let key = trimmed.lowercased()
+            guard seen.insert(key).inserted else { continue }
+            result.append(trimmed)
+            if result.count >= maxTags { break }
+        }
+        return result
     }
     /// The same request, sent to the Mac Automatic chose and the folder there.
     public func placed(on machineID: String, folder: String) -> Self {

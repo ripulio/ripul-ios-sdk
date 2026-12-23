@@ -8,15 +8,27 @@ struct NativeChatImageGallery: Identifiable, Equatable {
     let id: UUID
     let attachments: [NativeChatImageAttachment]
     let initialIndex: Int
+    let initialMode: NativeChatImageViewerMode
 
-    init(attachments: [NativeChatImageAttachment], initialIndex: Int, id: UUID = UUID()) {
+    init(
+        attachments: [NativeChatImageAttachment],
+        initialIndex: Int,
+        initialMode: NativeChatImageViewerMode = .view,
+        id: UUID = UUID()
+    ) {
         self.id = id
         self.attachments = attachments
         self.initialIndex = attachments.isEmpty ? 0 : min(max(0, initialIndex), attachments.count - 1)
+        self.initialMode = (initialMode == .compare && attachments.count < 2) ? .view : initialMode
     }
 
     init(attachment: NativeChatImageAttachment, id: UUID = UUID()) {
-        self.init(attachments: [attachment], initialIndex: 0, id: id)
+        self.init(attachments: [attachment], initialIndex: 0, initialMode: .view, id: id)
+    }
+
+    /// Match the pages mounted by the pager. A layout can repeat dozens of photos.
+    func pages(around index: Int) -> ArraySlice<NativeChatImageAttachment> {
+        attachments[max(0, index - 1)..<min(attachments.count, index + 2)]
     }
 }
 
@@ -26,30 +38,65 @@ struct NativeChatImageGallery: Identifiable, Equatable {
 /// buttons cycle on Catalyst and macOS). On iPhone, iPad and Catalyst each
 /// picture pinches to zoom, pans once zoomed, and a double tap zooms in on that
 /// point or back out to the fit. While it is zoomed a drag stays on the picture
-/// rather than paging or closing the sheet. The Mac host shows fitted images.
+/// rather than paging or closing the sheet. Includes Compare (wipe, flicker,
+/// pixel diff, sync side-by-side), Markup-to-Reply, and QA overlays (grid,
+/// hairline guides, eyedropper loupe).
 @available(iOS 16.0, macOS 14.0, *)
 struct NativeChatImageZoomSheet: View {
     let gallery: NativeChatImageGallery
     let onClose: () -> Void
+    var onAttachToReply: ((NativeImageAttachment, String?) -> Void)? = nil
+    var onInsertPrompt: ((String) -> Void)? = nil
     @State private var currentIndex: Int
+    @State private var viewerMode: NativeChatImageViewerMode
+    @State private var compareStyle: NativeChatCompareStyle = .wipe
+    @State private var compareIndexA: Int
+    @State private var compareIndexB: Int
+    @State private var qaOverlay: NativeChatQAOverlayMode = .none
+    @State private var qaState = NativeChatQAOverlayState()
+    @State private var markupElements: [NativeChatMarkupElement] = []
+    @State private var isExportingMarkup = false
+    @State private var showInfoPopover = false
     /// Held once read: the chat redraws the sheet as it streams, and a copy
     /// decoded again after the cache let the first go would fit it again.
-    @State private var imagesByKey: [String: NativeChatImagePreloader.PlatformImage]
+    @State private var imagesByKey: [String: NativeChatImagePreloader.PlatformImage] = [:]
     @State private var isCurrentPageZoomed = false
 
-    init(gallery: NativeChatImageGallery, onClose: @escaping () -> Void) {
+    init(
+        gallery: NativeChatImageGallery,
+        onAttachToReply: ((NativeImageAttachment, String?) -> Void)? = nil,
+        onInsertPrompt: ((String) -> Void)? = nil,
+        onClose: @escaping () -> Void
+    ) {
         self.gallery = gallery
+        self.onAttachToReply = onAttachToReply
+        self.onInsertPrompt = onInsertPrompt
         self.onClose = onClose
-        _currentIndex = State(initialValue: gallery.initialIndex)
+        let start = gallery.initialIndex
+        let second = gallery.attachments.count > 1 ? (start + 1) % gallery.attachments.count : start
+        _currentIndex = State(initialValue: start)
+        _viewerMode = State(initialValue: gallery.initialMode)
+        _compareIndexA = State(initialValue: start)
+        _compareIndexB = State(initialValue: second)
+    }
+
+    private func loadCurrentPages() {
         let preloader = NativeChatImagePreloader.shared
-        var initialImages: [String: NativeChatImagePreloader.PlatformImage] = [:]
-        for attachment in gallery.attachments {
-            let key = preloader.cacheKey(for: attachment)
-            if let cached = preloader.cachedImage(for: attachment) {
-                initialImages[key] = cached
+        var needed: [NativeChatImageAttachment] = Array(gallery.pages(around: clampedIndex))
+        if viewerMode == .compare {
+            if gallery.attachments.indices.contains(compareIndexA) {
+                needed.append(gallery.attachments[compareIndexA])
+            }
+            if gallery.attachments.indices.contains(compareIndexB) {
+                needed.append(gallery.attachments[compareIndexB])
             }
         }
-        _imagesByKey = State(initialValue: initialImages)
+        var images: [String: NativeChatImagePreloader.PlatformImage] = [:]
+        for attachment in needed {
+            let key = preloader.cacheKey(for: attachment)
+            images[key] = imagesByKey[key] ?? preloader.cachedImage(for: attachment)
+        }
+        imagesByKey = images
     }
 
     init(attachment: NativeChatImageAttachment, onClose: @escaping () -> Void) {
@@ -57,6 +104,8 @@ struct NativeChatImageZoomSheet: View {
     }
 
     private var hasMultiple: Bool { gallery.attachments.count > 1 }
+    private var isQAActive: Bool { viewerMode == .view && qaOverlay != .none }
+    private var isInSubMode: Bool { viewerMode != .view || qaOverlay != .none }
 
     private var clampedIndex: Int {
         guard !gallery.attachments.isEmpty else { return 0 }
@@ -85,63 +134,140 @@ struct NativeChatImageZoomSheet: View {
         "\(clampedIndex + 1) of \(gallery.attachments.count)"
     }
 
+    private var currentLoadedImage: NativeChatImagePreloader.PlatformImage? {
+        guard let attachment = currentAttachment else { return nil }
+        let key = NativeChatImagePreloader.shared.cacheKey(for: attachment)
+        return imagesByKey[key] ?? NativeChatImagePreloader.shared.cachedImage(for: attachment)
+    }
+
+    private func returnToViewMode() {
+        withAnimation(.easeInOut(duration: 0.16)) {
+            if viewerMode != .view {
+                viewerMode = .view
+            } else if qaOverlay != .none {
+                qaOverlay = .none
+            }
+        }
+    }
+
+    private func commitMarkedUpImage() {
+        guard !isExportingMarkup, let img = currentLoadedImage else { return }
+        isExportingMarkup = true
+        let rendered = NativeChatImageToolsEngine.renderMarkedUpImage(base: img, elements: markupElements) ?? img
+        let pinCount = markupElements.filter { $0.tool == .pin }.count
+        let suggestedPrompt: String?
+        if pinCount > 0 {
+            suggestedPrompt = "See the \(pinCount) marked callout\(pinCount == 1 ? "" : "s") on the attached screenshot: "
+        } else if !markupElements.isEmpty {
+            suggestedPrompt = "See the marked area on the attached screenshot: "
+        } else {
+            suggestedPrompt = nil
+        }
+        isExportingMarkup = false
+        attachPlatformImageToReply(rendered, prompt: suggestedPrompt)
+    }
+
+    private func referencePromptForCurrent() -> String {
+        let label = currentAttachment?.name?.trimmingCharacters(in: .whitespacesAndNewlines)
+        if hasMultiple {
+            if let label, !label.isEmpty {
+                return "Regarding image #\(clampedIndex + 1) (\(label)): "
+            }
+            return "Regarding image #\(clampedIndex + 1): "
+        } else if let label, !label.isEmpty {
+            return "Regarding \"\(label)\": "
+        }
+        return "Regarding this image: "
+    }
+
+    private func attachPlatformImageToReply(_ image: NativeChatImagePreloader.PlatformImage, prompt: String?) {
+        guard let onAttachToReply else { return }
+        #if os(iOS)
+        guard let attachment = PhotoAttachmentHelper.makeAttachment(from: image) else { return }
+        #elseif os(macOS)
+        guard let tiff = image.tiffRepresentation,
+              let attachment = PhotoAttachmentHelper.makeAttachment(from: tiff) else { return }
+        #endif
+        onAttachToReply(attachment, prompt)
+        onClose()
+    }
+
+    private func copyCurrentImageToClipboard() {
+        guard let img = currentLoadedImage else { return }
+        #if os(iOS)
+        UIPasteboard.general.image = img
+        #elseif os(macOS)
+        NSPasteboard.general.clearContents()
+        NSPasteboard.general.writeObjects([img])
+        #endif
+    }
+
     var body: some View {
         NavigationStack {
             content
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
                 .background(Color.ripul(system: .secondarySystemBackground))
-                .navigationTitle(currentAttachment?.name ?? "Image")
+                .navigationTitle("")
                 #if os(iOS)
                 .navigationBarTitleDisplayMode(.inline)
-                #elseif os(macOS)
-                .navigationSubtitle(hasMultiple ? counterLabel : "")
                 #endif
                 .toolbar {
                     #if os(iOS)
-                    if hasMultiple {
-                        ToolbarItem(placement: .principal) {
-                            VStack(spacing: 1) {
-                                if let name = currentAttachment?.name, !name.isEmpty {
-                                    Text(name)
-                                        .font(.ripul(.subheadline, weight: .semibold))
-                                        .foregroundStyle(.ripul(.text))
-                                        .lineLimit(1)
-                                        .truncationMode(.middle)
-                                    Text(counterLabel)
-                                        .font(.ripul(.caption2, weight: .medium))
-                                        .monospacedDigit()
-                                        .foregroundStyle(.ripul(.textSecondary))
-                                        .accessibilityIdentifier("NativeChat.imageViewer.counter")
-                                } else {
-                                    Text(counterLabel)
-                                        .font(.ripul(.headline, weight: .semibold))
-                                        .monospacedDigit()
-                                        .foregroundStyle(.ripul(.text))
-                                        .accessibilityIdentifier("NativeChat.imageViewer.counter")
-                                }
+                    ToolbarItemGroup(placement: .topBarLeading) {
+                        if viewerMode == .markup {
+                            Button("Cancel", action: returnToViewMode)
+                                .accessibilityIdentifier("NativeChat.imageViewer.backToView")
+                        } else if isInSubMode {
+                            Button(action: returnToViewMode) {
+                                Image(systemName: "chevron.left")
+                            }
+                            .accessibilityLabel("Back to view")
+                            .accessibilityIdentifier("NativeChat.imageViewer.backToView")
+                        } else {
+                            #if targetEnvironment(macCatalyst)
+                            if hasMultiple {
+                                previousNextButtons
+                            }
+                            #endif
+                            if currentAttachment != nil {
+                                infoToolbarButton
                             }
                         }
-                        #if targetEnvironment(macCatalyst)
-                        ToolbarItemGroup(placement: .topBarLeading) {
-                            previousNextButtons
-                        }
-                        #endif
+                    }
+
+                    ToolbarItem(placement: .principal) {
+                        topPrincipalControl
                     }
                     #elseif os(macOS)
-                    if hasMultiple {
-                        ToolbarItemGroup(placement: .navigation) {
-                            previousNextButtons
+                    ToolbarItemGroup(placement: .navigation) {
+                        if viewerMode == .markup {
+                            Button("Cancel", action: returnToViewMode)
+                                .accessibilityIdentifier("NativeChat.imageViewer.backToView")
+                        } else if isInSubMode {
+                            Button("Back", action: returnToViewMode)
+                                .accessibilityIdentifier("NativeChat.imageViewer.backToView")
+                        } else {
+                            if hasMultiple {
+                                previousNextButtons
+                            }
+                            if currentAttachment != nil {
+                                infoToolbarButton
+                            }
                         }
                     }
+
+                    ToolbarItem(placement: .principal) {
+                        topPrincipalControl
+                    }
                     #endif
+
                     ToolbarItem(placement: .confirmationAction) {
-                        Button("Done", action: onClose)
-                            .accessibilityIdentifier("NativeChat.imageViewer.done")
+                        topTrailingCommitControl
                     }
                 }
                 #if os(iOS) && !targetEnvironment(macCatalyst)
                 .background {
-                    if hasMultiple {
+                    if viewerMode == .view && hasMultiple {
                         // Hardware keyboard cycling on iPhone and iPad without cluttering the bar.
                         HStack(spacing: 0) {
                             Button(action: goToPrevious) { EmptyView() }
@@ -167,8 +293,209 @@ struct NativeChatImageZoomSheet: View {
                   let loaded = preloader.cachedImage(for: attachment) else { return }
             imagesByKey[key] = loaded
         }
-        .onChange(of: currentIndex) { _, _ in
+        .onChange(of: currentIndex, initial: true) { _, _ in
             isCurrentPageZoomed = false
+            markupElements = []
+            loadCurrentPages()
+            if qaOverlay != .none, let img = currentLoadedImage {
+                qaState.prepare(for: qaOverlay, image: img)
+            }
+        }
+        .onChange(of: viewerMode) { _, next in
+            if next == .markup {
+                markupElements = []
+            }
+            loadCurrentPages()
+        }
+        .onChange(of: compareIndexA) { _, _ in
+            loadCurrentPages()
+        }
+        .onChange(of: compareIndexB) { _, _ in
+            loadCurrentPages()
+        }
+        #if os(iOS)
+        .interactiveDismissDisabled(viewerMode != .view || qaOverlay == .guides || qaOverlay == .eyedropper)
+        #endif
+    }
+
+    // MARK: - Top Bar Slots (Unified 3-Zone Spatial Grammar)
+
+    private var infoToolbarButton: some View {
+        Button {
+            showInfoPopover.toggle()
+        } label: {
+            Image(systemName: "info.circle")
+        }
+        .accessibilityLabel("Image info")
+        .accessibilityIdentifier("NativeChat.imageViewer.info")
+        .popover(isPresented: $showInfoPopover) {
+            if let att = currentAttachment {
+                NativeChatImageInfoPopover(
+                    attachment: att,
+                    index: clampedIndex,
+                    totalCount: gallery.attachments.count,
+                    loadedImage: currentLoadedImage,
+                    onReferenceInReply: onInsertPrompt.map { cb in
+                        {
+                            showInfoPopover = false
+                            cb(referencePromptForCurrent())
+                            onClose()
+                        }
+                    },
+                    onAttachOriginalToReply: (onAttachToReply != nil && currentLoadedImage != nil) ? {
+                        showInfoPopover = false
+                        if let img = currentLoadedImage {
+                            attachPlatformImageToReply(img, prompt: referencePromptForCurrent())
+                        }
+                    } : nil,
+                    onCopyImage: currentLoadedImage != nil ? {
+                        copyCurrentImageToClipboard()
+                    } : nil
+                )
+                #if os(iOS)
+                .presentationCompactAdaptation(.popover)
+                #endif
+            }
+        }
+    }
+
+    /// Center navigation slot: mode switcher in Compare/QA, Undo/Clear cluster in Markup,
+    /// and a quiet counter HUD (never an auto-generated filename) in multi-image View mode.
+    @ViewBuilder
+    private var topPrincipalControl: some View {
+        switch viewerMode {
+        case .view:
+            if qaOverlay != .none {
+                qaModeSegmentedPicker
+            } else if hasMultiple {
+                RipulHUDReadout(counterLabel, surface: .plain)
+                    .accessibilityIdentifier("NativeChat.imageViewer.counter")
+            }
+        case .compare:
+            compareModeSegmentedPicker
+        case .markup:
+            RipulGlassCluster(spacing: 8) {
+                RipulGlassCircleButton(
+                    systemImage: "arrow.uturn.backward",
+                    label: "Undo annotation",
+                    size: .compact
+                ) {
+                    if !markupElements.isEmpty { _ = markupElements.removeLast() }
+                }
+                .disabled(markupElements.isEmpty)
+                .accessibilityIdentifier("NativeChat.imageViewer.markup.undo")
+
+                RipulGlassCircleButton(
+                    systemImage: "trash",
+                    label: "Clear annotations",
+                    size: .compact,
+                    destructive: true
+                ) {
+                    markupElements.removeAll()
+                }
+                .disabled(markupElements.isEmpty)
+                .accessibilityIdentifier("NativeChat.imageViewer.markup.clear")
+            }
+        }
+    }
+
+    private var compareModeSegmentedPicker: some View {
+        ViewThatFits(in: .horizontal) {
+            RipulGlassSegmentedControl(
+                selection: $compareStyle,
+                segments: NativeChatCompareStyle.allCases.map { item in
+                    .init(
+                        option: item,
+                        title: item.label,
+                        systemImage: nil,
+                        accessibilityLabel: item.label,
+                        accessibilityIdentifier: "NativeChat.imageViewer.compare.\(item.rawValue)"
+                    )
+                },
+                size: .compact,
+                denseLabels: false
+            )
+            RipulGlassSegmentedControl(
+                selection: $compareStyle,
+                segments: NativeChatCompareStyle.allCases.map { item in
+                    .init(
+                        option: item,
+                        title: item.label,
+                        systemImage: nil,
+                        accessibilityLabel: item.label,
+                        accessibilityIdentifier: "NativeChat.imageViewer.compare.\(item.rawValue)"
+                    )
+                },
+                size: .compact,
+                denseLabels: true
+            )
+            RipulGlassSegmentedControl(
+                selection: $compareStyle,
+                segments: NativeChatCompareStyle.allCases.map { item in
+                    .init(
+                        option: item,
+                        title: nil,
+                        systemImage: item.systemImage,
+                        accessibilityLabel: item.label,
+                        accessibilityIdentifier: "NativeChat.imageViewer.compare.\(item.rawValue)"
+                    )
+                },
+                size: .compact
+            )
+        }
+    }
+
+    private var qaModeSegmentedPicker: some View {
+        let activeModes: [NativeChatQAOverlayMode] = [.grid, .guides, .eyedropper]
+        return ViewThatFits(in: .horizontal) {
+            RipulGlassSegmentedControl(
+                selection: $qaOverlay,
+                segments: activeModes.map { item in
+                    .init(
+                        option: item,
+                        title: item.label,
+                        systemImage: nil,
+                        accessibilityLabel: item.label,
+                        accessibilityIdentifier: "NativeChat.imageViewer.qa.mode.\(item.rawValue)"
+                    )
+                },
+                size: .compact,
+                denseLabels: false
+            )
+            RipulGlassSegmentedControl(
+                selection: $qaOverlay,
+                segments: activeModes.map { item in
+                    .init(
+                        option: item,
+                        title: item.label,
+                        systemImage: nil,
+                        accessibilityLabel: item.label,
+                        accessibilityIdentifier: "NativeChat.imageViewer.qa.mode.\(item.rawValue)"
+                    )
+                },
+                size: .compact,
+                denseLabels: true
+            )
+        }
+    }
+
+    @ViewBuilder
+    private var topTrailingCommitControl: some View {
+        if viewerMode == .markup {
+            if onAttachToReply != nil {
+                RipulGlassCommitButton("Attach", systemImage: "paperplane.fill") {
+                    commitMarkedUpImage()
+                }
+                .disabled(isExportingMarkup || currentLoadedImage == nil)
+                .accessibilityIdentifier("NativeChat.imageViewer.markup.attach")
+            } else {
+                RipulGlassCommitButton("Done", action: returnToViewMode)
+                    .accessibilityIdentifier("NativeChat.imageViewer.done")
+            }
+        } else {
+            Button("Done", action: onClose)
+                .keyboardShortcut(.cancelAction)
+                .accessibilityIdentifier("NativeChat.imageViewer.done")
         }
     }
 
@@ -193,50 +520,254 @@ struct NativeChatImageZoomSheet: View {
 
     @ViewBuilder
     private var content: some View {
-        #if os(iOS)
-        if hasMultiple {
-            ZStack(alignment: .bottom) {
-                NativeChatImagePager(
-                    attachments: gallery.attachments,
-                    imagesByKey: imagesByKey,
-                    currentIndex: $currentIndex,
-                    isCurrentPageZoomed: $isCurrentPageZoomed
+        switch viewerMode {
+        case .view:
+            viewModeContent
+        case .compare:
+            NativeChatImageCompareView(
+                attachments: gallery.attachments,
+                imagesByKey: imagesByKey,
+                indexA: $compareIndexA,
+                indexB: $compareIndexB,
+                style: $compareStyle
+            )
+        case .markup:
+            if let img = currentLoadedImage {
+                NativeChatImageMarkupView(
+                    image: img,
+                    elements: $markupElements
                 )
-                // Down to the sheet's edge, as Photos goes; the top stays below the bar.
-                .ignoresSafeArea(edges: .bottom)
+            } else {
+                ProgressView()
+            }
+        }
+    }
 
+    /// 3-zone View/QA body: media fills the unobstructed middle canvas above the reserved
+    /// bottom Liquid Glass rail, so chrome never overlaps the bottom of an image.
+    private var viewModeContent: some View {
+        VStack(spacing: 0) {
+            ZStack {
+                #if os(iOS)
+                if hasMultiple {
+                    NativeChatImagePager(
+                        attachments: gallery.attachments,
+                        imagesByKey: imagesByKey,
+                        currentIndex: $currentIndex,
+                        isCurrentPageZoomed: $isCurrentPageZoomed
+                    )
+                } else if let attachment = currentAttachment {
+                    let key = NativeChatImagePreloader.shared.cacheKey(for: attachment)
+                    if let image = imagesByKey[key] {
+                        NativeChatZoomableImage(
+                            image: image,
+                            label: attachment.name ?? "Attached image",
+                            onZoomChanged: { zoomed in
+                                if isCurrentPageZoomed != zoomed {
+                                    isCurrentPageZoomed = zoomed
+                                }
+                            }
+                        )
+                    } else {
+                        ProgressView()
+                    }
+                }
+                #elseif os(macOS)
+                if let attachment = currentAttachment {
+                    let key = NativeChatImagePreloader.shared.cacheKey(for: attachment)
+                    if let image = imagesByKey[key] {
+                        Image(nsImage: image)
+                            .resizable()
+                            .scaledToFit()
+                            .padding()
+                    } else {
+                        ProgressView()
+                    }
+                }
+                #endif
+
+                if qaOverlay != .none, let img = currentLoadedImage {
+                    NativeChatQAOverlayCanvas(mode: qaOverlay, image: img, state: $qaState)
+                }
+            }
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
+
+            if qaOverlay != .none, let img = currentLoadedImage {
+                NativeChatQABottomRail(mode: qaOverlay, image: img, state: $qaState)
+            } else {
+                viewBottomGlassRail
+            }
+        }
+    }
+
+    /// Reserved Apple Photos–style bottom Liquid Glass rail for View mode.
+    /// Keeps full-sized 44pt labeled glass buttons on both iPhone and iPad, sits strictly
+    /// below the fitted image canvas, and fades out smoothly while zoomed.
+    private var viewBottomGlassRail: some View {
+        VStack(spacing: 6) {
+            #if os(iOS)
+            if hasMultiple {
                 NativeChatPageControl(
                     numberOfPages: gallery.attachments.count,
                     currentPage: $currentIndex
                 )
-                .padding(.bottom, 8)
-                .opacity(isCurrentPageZoomed ? 0 : 1)
-                .allowsHitTesting(!isCurrentPageZoomed)
-                .animation(.easeInOut(duration: 0.18), value: isCurrentPageZoomed)
             }
-        } else if let attachment = currentAttachment {
-            let key = NativeChatImagePreloader.shared.cacheKey(for: attachment)
-            if let image = imagesByKey[key] {
-                NativeChatZoomableImage(image: image, label: attachment.name ?? "Attached image")
-                    // Down to the sheet's edge, as Photos goes; the top stays below the bar.
-                    .ignoresSafeArea(edges: .bottom)
+            #endif
+
+            ViewThatFits(in: .horizontal) {
+                viewActionGlassCluster(size: .regular, iconOnly: false)
+                viewActionGlassCluster(size: .compact, iconOnly: false)
+                viewActionGlassCluster(size: .regular, iconOnly: true)
+            }
+            .accessibilityElement(children: .contain)
+            .accessibilityIdentifier("NativeChat.imageViewer.dock")
+        }
+        .padding(.horizontal, 16)
+        .padding(.top, 8)
+        .padding(.bottom, 10)
+        .opacity(isCurrentPageZoomed ? 0 : 1)
+        .allowsHitTesting(!isCurrentPageZoomed)
+        .animation(.easeInOut(duration: 0.18), value: isCurrentPageZoomed)
+    }
+
+    private func viewActionGlassCluster(size: RipulGlassControlSize, iconOnly: Bool) -> some View {
+        RipulGlassCluster(spacing: 8) {
+            if hasMultiple {
+                if iconOnly {
+                    RipulGlassCircleButton(
+                        systemImage: "arrow.left.arrow.right",
+                        label: "Compare",
+                        size: size
+                    ) {
+                        enterCompareMode()
+                    }
+                    .accessibilityIdentifier("NativeChat.imageViewer.dock.compare")
+                } else {
+                    RipulGlassActionButton(
+                        "Compare",
+                        systemImage: "arrow.left.arrow.right",
+                        size: size
+                    ) {
+                        enterCompareMode()
+                    }
+                    .accessibilityIdentifier("NativeChat.imageViewer.dock.compare")
+                }
+            }
+
+            if iconOnly {
+                RipulGlassCircleButton(
+                    systemImage: "pencil.tip",
+                    label: "Markup",
+                    size: size
+                ) {
+                    enterMarkupMode()
+                }
+                .disabled(currentLoadedImage == nil)
+                .accessibilityIdentifier("NativeChat.imageViewer.dock.markup")
             } else {
-                ProgressView()
+                RipulGlassActionButton(
+                    "Markup",
+                    systemImage: "pencil.tip",
+                    size: size
+                ) {
+                    enterMarkupMode()
+                }
+                .disabled(currentLoadedImage == nil)
+                .accessibilityIdentifier("NativeChat.imageViewer.dock.markup")
+            }
+
+            Menu {
+                ForEach([NativeChatQAOverlayMode.grid, .guides, .eyedropper], id: \.self) { item in
+                    Button {
+                        withAnimation(.easeInOut(duration: 0.16)) {
+                            qaOverlay = item
+                        }
+                    } label: {
+                        Label(item.label, systemImage: item.systemImage)
+                    }
+                }
+            } label: {
+                if iconOnly {
+                    Image(systemName: "ruler")
+                        .font(.ripulIcon(size: size.iconSize + 1, weight: .semibold))
+                        .foregroundStyle(Color.ripul(.text))
+                        .frame(width: size.height, height: size.height)
+                        .contentShape(Circle())
+                        .ripulGlassCircle(interactive: true)
+                } else {
+                    RipulGlassActionLabel(
+                        title: "QA",
+                        systemImage: "ruler",
+                        size: size
+                    )
+                    .ripulGlassCapsule(interactive: true)
+                }
+            }
+            .accessibilityLabel("QA overlays")
+            .accessibilityIdentifier("NativeChat.imageViewer.dock.qa")
+
+            if onInsertPrompt != nil || onAttachToReply != nil {
+                Menu {
+                    if let onInsertPrompt {
+                        Button {
+                            onInsertPrompt(referencePromptForCurrent())
+                            onClose()
+                        } label: {
+                            Label(
+                                hasMultiple ? "Reply about #\(clampedIndex + 1)" : "Reply about image",
+                                systemImage: "arrowshape.turn.up.left"
+                            )
+                        }
+                    }
+                    if onAttachToReply != nil, let img = currentLoadedImage {
+                        Button {
+                            attachPlatformImageToReply(img, prompt: referencePromptForCurrent())
+                        } label: {
+                            Label("Attach image to reply", systemImage: "paperclip")
+                        }
+                        Button {
+                            enterMarkupMode()
+                        } label: {
+                            Label("Mark up & attach to reply", systemImage: "pencil.tip.crop.circle")
+                        }
+                    }
+                } label: {
+                    if iconOnly {
+                        Image(systemName: "arrowshape.turn.up.left")
+                            .font(.ripulIcon(size: size.iconSize + 1, weight: .semibold))
+                            .foregroundStyle(Color.ripul(.text))
+                            .frame(width: size.height, height: size.height)
+                            .contentShape(Circle())
+                            .ripulGlassCircle(interactive: true)
+                    } else {
+                        RipulGlassActionLabel(
+                            title: "Reply",
+                            systemImage: "arrowshape.turn.up.left",
+                            size: size
+                        )
+                        .ripulGlassCapsule(interactive: true)
+                    }
+                }
+                .accessibilityLabel("Reply about image")
+                .accessibilityIdentifier("NativeChat.imageViewer.dock.reply")
             }
         }
-        #elseif os(macOS)
-        if let attachment = currentAttachment {
-            let key = NativeChatImagePreloader.shared.cacheKey(for: attachment)
-            if let image = imagesByKey[key] {
-                Image(nsImage: image)
-                    .resizable()
-                    .scaledToFit()
-                    .padding()
-            } else {
-                ProgressView()
-            }
+    }
+
+    private func enterCompareMode() {
+        compareIndexA = clampedIndex
+        compareIndexB = (clampedIndex + 1) % gallery.attachments.count
+        qaOverlay = .none
+        withAnimation(.easeInOut(duration: 0.16)) {
+            viewerMode = .compare
         }
-        #endif
+    }
+
+    private func enterMarkupMode() {
+        qaOverlay = .none
+        withAnimation(.easeInOut(duration: 0.16)) {
+            viewerMode = .markup
+        }
     }
 }
 
@@ -261,12 +792,14 @@ public struct RipulZoomableImage: View {
 struct NativeChatZoomableImage: UIViewRepresentable {
     let image: UIImage
     let label: String
+    var onZoomChanged: ((Bool) -> Void)? = nil
 
     func makeUIView(context: Context) -> NativeChatZoomingImageView {
         NativeChatZoomingImageView()
     }
 
     func updateUIView(_ view: NativeChatZoomingImageView, context: Context) {
+        view.onZoomChanged = onZoomChanged
         view.show(image, label: label)
     }
 }
@@ -695,7 +1228,11 @@ final class NativeChatZoomingImageView: UIScrollView, UIScrollViewDelegate {
     /// The bounds the zoom limits were last worked out for.
     private var limitsSize = CGSize.zero
     private var lastReportedZoomed = false
+    private var isApplyingSync = false
     var onZoomChanged: ((Bool) -> Void)?
+    /// Reports `(relativeZoom, normalizedCenter)` whenever the user zooms or pans,
+    /// used by synchronized side-by-side comparison.
+    var onViewportChanged: ((CGFloat, CGPoint) -> Void)?
 
     override init(frame: CGRect) {
         super.init(frame: frame)
@@ -787,16 +1324,54 @@ final class NativeChatZoomingImageView: UIScrollView, UIScrollViewDelegate {
         }
     }
 
+    func applySyncedViewport(relativeZoom: CGFloat, normalizedCenter: CGPoint) {
+        guard let size = imageView.image?.size, size.width > 0, size.height > 0,
+              limitsSize != .zero, minimumZoomScale > 0 else { return }
+        isApplyingSync = true
+        defer { isApplyingSync = false }
+        let targetScale = min(maximumZoomScale, max(minimumZoomScale, minimumZoomScale * max(1.0, relativeZoom)))
+        if abs(zoomScale - targetScale) > 0.001 {
+            zoomScale = targetScale
+        }
+        let contentW = size.width * zoomScale
+        let contentH = size.height * zoomScale
+        let targetX = normalizedCenter.x * contentW - bounds.width * 0.5
+        let targetY = normalizedCenter.y * contentH - bounds.height * 0.5
+        let clampedX = min(max(targetX, 0), max(0, contentW - bounds.width))
+        let clampedY = min(max(targetY, 0), max(0, contentH - bounds.height))
+        contentOffset = CGPoint(x: clampedX, y: clampedY)
+        centreImage()
+        syncZoomState()
+    }
+
+    private func notifyViewportChanged() {
+        guard !isApplyingSync, let onViewportChanged,
+              let size = imageView.image?.size, size.width > 0, size.height > 0,
+              limitsSize != .zero, minimumZoomScale > 0 else { return }
+        let relativeZoom = zoomScale / minimumZoomScale
+        let contentW = max(1, size.width * zoomScale)
+        let contentH = max(1, size.height * zoomScale)
+        let centerX = (contentOffset.x + bounds.width * 0.5 - max(0, (bounds.width - contentW) * 0.5)) / contentW
+        let centerY = (contentOffset.y + bounds.height * 0.5 - max(0, (bounds.height - contentH) * 0.5)) / contentH
+        onViewportChanged(relativeZoom, CGPoint(x: min(max(centerX, 0), 1), y: min(max(centerY, 0), 1)))
+    }
+
     func viewForZooming(in scrollView: UIScrollView) -> UIView? { imageView }
 
     func scrollViewDidZoom(_ scrollView: UIScrollView) {
         centreImage()
         syncZoomState()
+        notifyViewportChanged()
+    }
+
+    func scrollViewDidScroll(_ scrollView: UIScrollView) {
+        notifyViewportChanged()
     }
 
     func scrollViewDidEndZooming(_ scrollView: UIScrollView, with view: UIView?, atScale scale: CGFloat) {
         centreImage()
         syncZoomState()
+        notifyViewportChanged()
     }
 
     @objc private func toggleZoom(_ tap: UITapGestureRecognizer) {

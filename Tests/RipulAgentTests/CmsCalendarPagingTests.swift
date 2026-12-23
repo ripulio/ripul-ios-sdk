@@ -8,6 +8,43 @@ import Combine
 final class CmsCalendarPagingTests: XCTestCase {
     typealias P = CmsCalendarPaging
 
+    func testFixedGridRedistributesWeeksWithoutChangingHeight() throws {
+        let grid = try XCTUnwrap(P.FixedGrid(height: 314, inset: 4, minimumRow: 50.5))
+        for weeks in 4...6 {
+            XCTAssertEqual(grid.step(weeks) * CGFloat(weeks) + 8, 314, accuracy: 0.001)
+            XCTAssertGreaterThanOrEqual(grid.step(weeks), 50.5)
+        }
+        XCTAssertNil(P.FixedGrid(height: nil, inset: 4, minimumRow: 50))
+        XCTAssertNil(P.FixedGrid(height: .infinity, inset: 4, minimumRow: 50))
+        XCTAssertEqual(P.FixedGrid(height: 220, inset: 4, minimumRow: 50)?.step(6), 50)
+    }
+
+    func testDayPanelPreservesTheTappedWeekWithAndWithoutAHostedPager() {
+        let grid = CGRect(x: 12, y: 175, width: 366, height: 314)
+        let safeArea = CGRect(x: 0, y: 47, width: 390, height: 763)
+        for row in [1, 4] {
+            let local = CGRect(x: 106, y: CGFloat(row) * 61 + 4, width: 47, height: 61)
+            let hosted = CmsCalendarDayDetails.panelAnchor(cell: local, pager: grid, gridOrigin: .zero)
+            let plain = CmsCalendarDayDetails.panelAnchor(cell: local, pager: nil, gridOrigin: grid.origin)
+            XCTAssertEqual(hosted, plain)
+            XCTAssertEqual(hosted.minX, 118)
+            let source = hosted.offsetBy(dx: 0, dy: -safeArea.minY)
+            let panel = CmsCalendarDayDetails.panelFrame(cell: source, available: safeArea.size)
+            XCTAssertEqual(panel.minY + safeArea.minY, row == 1 ? 309 : 492)
+        }
+    }
+
+    func testDayPanelCentresBelowTheCellOrFlipsAbove() {
+        let size = CGSize(width: 390, height: 760)
+        let cell = CGRect(x: 230, y: 175, width: 47, height: 60)
+        let below = CmsCalendarDayDetails.panelFrame(cell: cell, available: size)
+        XCTAssertEqual(below.midX, 195)
+        XCTAssertEqual(below.width, 358)
+        XCTAssertEqual(below.minY, cell.maxY + 8)
+        let last = cell.offsetBy(dx: 0, dy: 450)
+        XCTAssertEqual(CmsCalendarDayDetails.panelFrame(cell: last, available: size).maxY, last.minY - 8)
+    }
+
     private let cal: Calendar = {
         var cal = Calendar(identifier: .gregorian)
         cal.firstWeekday = 2

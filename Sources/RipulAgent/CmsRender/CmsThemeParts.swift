@@ -1,0 +1,102 @@
+import SwiftUI
+
+// The parts the CMS draws by itself, in the colours a site gives them (`theme.components`,
+// docs/cms-theme-tokens.md): the selected tab, links in text, a form's ticks, values and
+// buttons. A site that names none of them is drawn exactly as it was before there were any.
+
+extension CmsPortalTheme {
+    /// Words in one of the app's text roles: the site's own font at that role's size where the site names
+    /// one, else the app's lettering for the role, as before.
+    func words(_ role: RipulTextRole, weight: Font.Weight? = nil) -> Font {
+        guard fontFamily != nil, !isHostTheme else { return .ripul(role, weight: weight) }
+        return font(Self.textStyle(role), weight: weight ?? (role == .headline ? .semibold : .regular))
+    }
+
+    private static func textStyle(_ role: RipulTextRole) -> Font.TextStyle {
+        switch role.defaultRelativeTo {
+        case .largeTitle: .largeTitle
+        case .title: .title
+        case .title2: .title2
+        case .title3: .title3
+        case .headline: .headline
+        case .callout: .callout
+        case .subheadline: .subheadline
+        case .footnote: .footnote
+        case .caption: .caption
+        case .caption2: .caption2
+        default: .body
+        }
+    }
+
+    /// What a form shows as ticked, chosen or switched on: the site's own (`form.selected`), else `usual`.
+    func formSelected(_ usual: Color) -> Color { part(.formSelected) ?? usual }
+    /// What has been entered or chosen in a field: the site's own (`form.value`), else `usual`.
+    func formValue(_ usual: Color) -> Color { part(.formValue) ?? usual }
+    /// The words on a form's Save, readable on the site's own fill for it (`form.save`), else white.
+    var formSaveInk: Color { partRGBA[.formSave]?.contrastText.color ?? .white } // theme-exempt: ink on the brand colour, as it always was
+}
+
+extension View {
+    /// A form's fields: what is ticked, chosen or switched on in the site's colour for it, else its
+    /// primary. Put it on the fields, not on the whole form: a form's buttons have parts of their own.
+    func cmsFormFields(_ theme: CmsPortalTheme) -> some View { tint(theme.formSelected(theme.primary)) }
+
+    /// A form's Save, filled with the site's colour for it (`form.save`).
+    @ViewBuilder
+    func cmsFormSave(_ theme: CmsPortalTheme) -> some View {
+        if let fill = theme.part(.formSave) { tint(fill) } else { self }
+    }
+
+    /// A form's Cancel in the site's colour for it (`form.cancel`). The words are coloured too: a
+    /// toolbar draws them in the text colour whatever the tint (iOS 26).
+    @ViewBuilder
+    func cmsFormCancel(_ theme: CmsPortalTheme) -> some View {
+        if let ink = theme.part(.formCancel) { tint(ink).foregroundStyle(ink) } else { self }
+    }
+
+    /// The site's font for words in here that name none, at the size the system gives a row's words. A
+    /// site that names no font is left alone. In a grouped `Form`, put it on the rows and not on the form:
+    /// the system draws its headings smaller, and a font set around them would replace that.
+    func cmsSiteLettering(_ theme: CmsPortalTheme) -> some View {
+        transformEnvironment(\.font) { font in
+            if theme.fontFamily != nil { font = theme.font(.body) }
+        }
+    }
+
+    /// Words entered or chosen in a field, in the site's colour for them (`form.value`).
+    @ViewBuilder
+    func cmsFormValue(_ theme: CmsPortalTheme) -> some View {
+        if let ink = theme.part(.formValue) { foregroundStyle(ink) } else { self }
+    }
+}
+
+/// The tab bar's tint: the site's colour for the selected tab (`tabBar.selected`), else its primary,
+/// when its theme names either. Nothing else about the bar is set: no appearance, no background, no
+/// shadow.
+struct CmsTabBarTint: ViewModifier {
+    @ObservedObject var runtime: CmsRuntime
+
+    func body(content: Content) -> some View {
+        if let selected = runtime.theme.part(.tabBarSelected) {
+            content.tint(selected)
+        } else if runtime.themeConfig?.palette?.primary != nil {
+            content.tint(runtime.theme.primary)
+        } else {
+            content
+        }
+    }
+}
+
+/// A tab's pages, which keep the site's primary when the bar is given a colour of its own: they
+/// take their tint from the `TabView`, as the bar does.
+struct CmsTabPageTint: ViewModifier {
+    @ObservedObject var runtime: CmsRuntime
+
+    func body(content: Content) -> some View {
+        if runtime.theme.part(.tabBarSelected) != nil {
+            content.tint(runtime.theme.primary)
+        } else {
+            content
+        }
+    }
+}

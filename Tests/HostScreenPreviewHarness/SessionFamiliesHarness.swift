@@ -44,12 +44,13 @@ struct SessionFamiliesHarness: View {
     /// - Parameter running: Mid-turn on its Mac and not open on this device, as a chat an agent has just started is.
     private static func chat(_ title: String, minutesAgo: Double, model: String = "claude-opus-5-5", branch: String? = "main",
                              startedBy starter: (id: String, title: String)? = nil, id: String? = nil,
-                             running: Bool = false) -> UnifiedSession {
+                             running: Bool = false, projectName: String = "ripul", tags: [String] = []) -> UnifiedSession {
         let key = id ?? title
         return UnifiedSession(
             id: "claude-cli:\(key)", title: title, lastUsed: now.addingTimeInterval(-minutesAgo * 60),
-            gitBranch: branch, messageCount: 12, projectName: "ripul", provider: "claude-cli", providerLabel: "Claude Code",
+            gitBranch: branch, messageCount: 12, projectName: projectName, provider: "claude-cli", providerLabel: "Claude Code",
             model: model, machineName: "Studio", machineId: "studio", matchKeys: ["claude-cli:\(key)", "cli_\(key)"],
+            tags: tags,
             startedBy: starter.map { SessionStartedBy(agentId: "cli_\($0.id)", sessionId: "claude-cli:\($0.id)", title: $0.title) },
             runningOnHost: running,
             ripulSession: openInRipul.contains(key)
@@ -63,25 +64,26 @@ struct SessionFamiliesHarness: View {
         : fixture(copy: 0)
 
     private static func fixture(copy: Int) -> [UnifiedSession] {
+        let withTags = ProcessInfo.processInfo.arguments.contains("--with-tags")
         let n = copy == 0 ? "" : " \(copy)", k = copy == 0 ? "" : "-\(copy)", ago = Double(copy) * 120
         let design = (id: "design\(k)", title: "Design alignment\(n)")
         return [
-            chat("Tool panel renders\(n)", minutesAgo: ago + 14, id: "tools\(k)"),
-            chat("Design alignment\(n)", minutesAgo: ago + 95, id: "design\(k)"),
-            chat("Theme: chat panels\(n)", minutesAgo: ago + 1, startedBy: design, id: "panels\(k)"),
+            chat("Tool panel renders\(n)", minutesAgo: ago + 14, id: "tools\(k)", projectName: withTags ? "wac" : "ripul", tags: withTags ? ["wac", "3.1"] : []),
+            chat("Design alignment\(n)", minutesAgo: ago + 95, id: "design\(k)", tags: withTags ? ["ripul"] : []),
+            chat("Theme: chat panels\(n)", minutesAgo: ago + 1, startedBy: design, id: "panels\(k)", tags: withTags ? ["ripul", "low-code"] : []),
             // Mid-turn, two steps under the head: the head has to say so when the family is put away.
             chat("Check the bubble colours for contrast\(n)", minutesAgo: ago + 3, model: "claude-haiku-4-5",
-                 startedBy: (id: "panels\(k)", title: "Theme: chat panels\(n)"), running: true),
-            chat("Theme: session rows\(n)", minutesAgo: ago + 4, startedBy: design, id: "rows\(k)"),
+                 startedBy: (id: "panels\(k)", title: "Theme: chat panels\(n)"), running: true, tags: withTags ? ["wac"] : []),
+            chat("Theme: session rows\(n)", minutesAgo: ago + 4, startedBy: design, id: "rows\(k)", tags: withTags ? ["ripul"] : []),
             // On a branch of its own, so it is the one started chat that says where it is.
-            chat("Theme: tool sheets\(n)", minutesAgo: ago + 9, branch: "tool-sheets", startedBy: design),
-            chat("Theme: settings screens\(n)", minutesAgo: ago + 16, startedBy: design),
+            chat("Theme: tool sheets\(n)", minutesAgo: ago + 9, branch: "tool-sheets", startedBy: design, tags: withTags ? ["low-code"] : []),
+            chat("Theme: settings screens\(n)", minutesAgo: ago + 16, startedBy: design, tags: withTags ? ["3.1"] : []),
             chat("Theme: plan review\(n)", minutesAgo: ago + 21, startedBy: design),
             chat("Theme: browser\(n)", minutesAgo: ago + 33, startedBy: design),
-            chat("Thermals\(n)", minutesAgo: ago + 40, branch: "thermals", id: "thermals\(k)"),
+            chat("Thermals\(n)", minutesAgo: ago + 40, branch: "thermals", id: "thermals\(k)", tags: withTags ? ["wac"] : []),
             // Its starter is not in the list, so it says whose it is.
             chat("Port the parser to the new grammar\(n)", minutesAgo: ago + 55, model: "gpt-5-codex",
-                 startedBy: (id: "gone\(k)", title: "Codex migration\(n)"), id: "parser\(k)"),
+                 startedBy: (id: "gone\(k)", title: "Codex migration\(n)"), id: "parser\(k)", tags: withTags ? ["ripul"] : []),
         ]
     }
 
@@ -275,6 +277,9 @@ private struct GlassSessionsListMoveToHarness: View {
     @State private var renamingSession: ChatSession?
     @State private var renameText = ""
 
+    private let showsOlderChats = ProcessInfo.processInfo.arguments.contains("--older-chats")
+    private let loadingOlderChats = ProcessInfo.processInfo.arguments.contains("--loading-older-chats")
+
     private static let cache: RipulSessionCache = {
         let suite = "io.ripul.tests.glassSessionsListMoveTo"
         UserDefaults.standard.removePersistentDomain(forName: suite)
@@ -299,7 +304,7 @@ private struct GlassSessionsListMoveToHarness: View {
             machines: [],
             connectingMachineId: nil,
             callbacks: SessionsListCallbacks(),
-            unifiedSessions: sessions,
+            unifiedSessions: showsOlderChats ? Array(sessions.prefix(2)) : sessions,
             isLoadingRemoteSessions: false,
             hasResolvedMachines: true,
             openingUnifiedSessionId: nil,
@@ -321,6 +326,25 @@ private struct GlassSessionsListMoveToHarness: View {
             onPlaceSession: { session, parent, byItself in applyPlacement([session], under: parent, byItself: byItself) },
             onPlaceSessions: { targets, parent, byItself in applyPlacement(targets, under: parent, byItself: byItself) },
             showsMachinesPanel: false,
+            olderChats: showsOlderChats
+                ? OlderChatsRow(state: loadingOlderChats ? .loading : .more, note: nil, load: { _ in })
+                : nil,
+            remoteSearch: ProcessInfo.processInfo.arguments.contains("--with-tags")
+                ? RemoteSearchState(
+                    revision: 1,
+                    query: searchText,
+                    sessions: [],
+                    snippetsById: [:],
+                    archivedIds: [],
+                    isSearching: false,
+                    includesArchived: false,
+                    allKnownTags: ["wac", "ripul", "low-code", "3.1"],
+                    isLoadingFilterMatches: loadingOlderChats,
+                    onToggleArchived: { _ in },
+                    onOpenArchived: { _ in },
+                    onFilterChanged: { _, _ in }
+                )
+                : nil,
             searchText: $searchText,
             renamingSession: $renamingSession,
             renameText: $renameText

@@ -69,6 +69,10 @@ public final class RipulClerkAuthStore: ObservableObject {
             }
 
             while !Task.isCancelled {
+                if self?.token != nil {
+                    await ChatSlideProbe.waitForScrollRest()
+                    guard !Task.isCancelled else { break }
+                }
                 await self?.extractToken()
                 guard let self else { break }
                 let hasToken = self.token != nil
@@ -146,6 +150,36 @@ public final class RipulClerkAuthStore: ObservableObject {
         RipulSiteSwitch.reset()
     }
 
+    /// Asks a Ripul page who is signed in: `token`, `session` ("alive", "gone" or "unknown", as
+    /// `lastSessionState` says them), `name`, `email` and `imageUrl`.
+    package static let askForSession = """
+    try {
+        const clerk = window.Clerk;
+        if (!clerk) return { token: '', session: 'unknown' };
+        if (clerk.loaded === false) return { token: '', session: 'unknown' };
+        if (clerk.session === undefined || clerk.session === null) {
+            // undefined → still initializing; null → loaded, signed out
+            return { token: '', session: clerk.session === null ? 'gone' : 'unknown' };
+        }
+        try {
+            const token = await clerk.session.getToken();
+            if (!token) return { token: '', session: 'alive' };
+            const user = clerk.user;
+            return {
+                token: token,
+                session: 'alive',
+                name: user?.firstName || user?.fullName || '',
+                email: user?.primaryEmailAddress?.emailAddress || '',
+                imageUrl: user?.hasImage === false ? '' : (user?.imageUrl || '')
+            };
+        } catch (e) {
+            // getToken() rejects when the refresh request fails
+            // (bad network) — transient, NOT a sign-out.
+            return { token: '', session: 'alive' };
+        }
+    } catch(e) { return { token: '', session: 'unknown' }; }
+    """
+
     private func extractToken() async {
         guard let bridge else { return }
         do {
@@ -155,35 +189,7 @@ public final class RipulClerkAuthStore: ObservableObject {
             // still initializing ("unknown"). Previously every empty token
             // was treated as a sign-out, so a network blip wiped the token
             // AND the persisted returning-user flag.
-            let result = try await bridge.callAsyncJavaScript(
-                """
-                try {
-                    const clerk = window.Clerk;
-                    if (!clerk) return { token: '', session: 'unknown' };
-                    if (clerk.loaded === false) return { token: '', session: 'unknown' };
-                    if (clerk.session === undefined || clerk.session === null) {
-                        // undefined → still initializing; null → loaded, signed out
-                        return { token: '', session: clerk.session === null ? 'gone' : 'unknown' };
-                    }
-                    try {
-                        const token = await clerk.session.getToken();
-                        if (!token) return { token: '', session: 'alive' };
-                        const user = clerk.user;
-                        return {
-                            token: token,
-                            session: 'alive',
-                            name: user?.firstName || user?.fullName || '',
-                            email: user?.primaryEmailAddress?.emailAddress || '',
-                            imageUrl: user?.hasImage === false ? '' : (user?.imageUrl || '')
-                        };
-                    } catch (e) {
-                        // getToken() rejects when the refresh request fails
-                        // (bad network) — transient, NOT a sign-out.
-                        return { token: '', session: 'alive' };
-                    }
-                } catch(e) { return { token: '', session: 'unknown' }; }
-                """
-            )
+            let result = try await bridge.callAsyncJavaScript(Self.askForSession)
             guard let dict = result as? [String: Any] else { return }
             let sessionState = dict["session"] as? String ?? "unknown"
             if let t = dict["token"] as? String, !t.isEmpty {
@@ -200,15 +206,19 @@ public final class RipulClerkAuthStore: ObservableObject {
                 if self.userImageURL != nextImageURL {
                     self.userImageURL = nextImageURL
                 }
-                // Persist sign-in state for instant launch next time
+                // Persist sign-in state only when values actually changed,
+                // deferred until scroll/slide rests.
                 if !wasPreviouslySignedIn {
                     wasPreviouslySignedIn = true
                 }
-                cache.set(true, forKey: Self.wasSignedInKey)
-                if let n = userName { cache.set(n, forKey: Self.cachedNameKey) }
-                if let e = userEmail { cache.set(e, forKey: Self.cachedEmailKey) }
-                if let url = userImageURL { cache.set(url.absoluteString, forKey: Self.cachedImageURLKey) }
-                else { cache.removeObject(forKey: Self.cachedImageURLKey) }
+                ScrollDeferredDefaults.setIfChanged(true, forKey: Self.wasSignedInKey, in: cache, deferKey: "clerkAuth.wasSignedIn")
+                if let n = userName {
+                    ScrollDeferredDefaults.setIfChanged(n, forKey: Self.cachedNameKey, in: cache, deferKey: "clerkAuth.userName")
+                }
+                if let e = userEmail {
+                    ScrollDeferredDefaults.setIfChanged(e, forKey: Self.cachedEmailKey, in: cache, deferKey: "clerkAuth.userEmail")
+                }
+                ScrollDeferredDefaults.setIfChanged(userImageURL?.absoluteString, forKey: Self.cachedImageURLKey, in: cache, deferKey: "clerkAuth.userImageURL")
             } else {
                 lastSessionState = sessionState
                 if sessionState == "gone" {

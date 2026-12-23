@@ -30,6 +30,22 @@ final class RipulComposerChatEntry<Value: Equatable> {
 @Observable
 public final class RipulComposerActionStore {
     @ObservationIgnored private var byChat: [String: RipulComposerChatEntry<RipulComposerState>] = [:]
+    @ObservationIgnored private var pendingByChat: [String: RipulComposerState] = [:]
+    @ObservationIgnored private let deferredWork: ScrollDeferredWorkQueue?
+
+    init(deferredWork: ScrollDeferredWorkQueue? = nil) {
+        self.deferredWork = deferredWork
+    }
+
+    private var isHolding: Bool { deferredWork?.isHolding ?? ChatSlideProbe.isHolding }
+
+    private func deferUntilRest(_ key: String, _ work: @escaping () -> Void) {
+        if let deferredWork {
+            deferredWork.enqueue(key, work)
+        } else {
+            ChatSlideProbe.afterSlide(key, work)
+        }
+    }
 
     /// Made on first read too, so a view reading a chat before its first update observes
     /// the entry that update fills.
@@ -48,11 +64,28 @@ public final class RipulComposerActionStore {
         return entry(chatId).value?.runningSendLabel ?? "Send"
     }
     func update(chatId: String, state: RipulComposerState) {
+        if isHolding {
+            pendingByChat[chatId] = state
+            deferUntilRest("composerActions.\(chatId)") { [weak self] in
+                self?.flushPending(chatId: chatId)
+            }
+            return
+        }
+        pendingByChat.removeValue(forKey: chatId)
         let entry = entry(chatId)
         guard entry.value != state else { return }
         entry.value = state
     }
-    func clear() { for entry in byChat.values where entry.value != nil { entry.value = nil } }
+    private func flushPending(chatId: String) {
+        guard let state = pendingByChat.removeValue(forKey: chatId) else { return }
+        let entry = entry(chatId)
+        guard entry.value != state else { return }
+        entry.value = state
+    }
+    func clear() {
+        pendingByChat.removeAll()
+        for entry in byChat.values where entry.value != nil { entry.value = nil }
+    }
 }
 
 /// Each chat's composer goal, kept per chat as entries for the same reason.
@@ -60,6 +93,22 @@ public final class RipulComposerActionStore {
 @Observable
 public final class RipulComposerGoalStore {
     @ObservationIgnored private var byChat: [String: RipulComposerChatEntry<String>] = [:]
+    @ObservationIgnored private var pendingByChat: [String: String?] = [:]
+    @ObservationIgnored private let deferredWork: ScrollDeferredWorkQueue?
+
+    init(deferredWork: ScrollDeferredWorkQueue? = nil) {
+        self.deferredWork = deferredWork
+    }
+
+    private var isHolding: Bool { deferredWork?.isHolding ?? ChatSlideProbe.isHolding }
+
+    private func deferUntilRest(_ key: String, _ work: @escaping () -> Void) {
+        if let deferredWork {
+            deferredWork.enqueue(key, work)
+        } else {
+            ChatSlideProbe.afterSlide(key, work)
+        }
+    }
 
     private func entry(_ chatId: String) -> RipulComposerChatEntry<String> {
         if let entry = byChat[chatId] { return entry }
@@ -74,11 +123,28 @@ public final class RipulComposerGoalStore {
     func update(chatId: String, goal: String?) {
         let trimmed = goal?.trimmingCharacters(in: .whitespacesAndNewlines)
         let next = (trimmed?.isEmpty == false) ? trimmed : nil
+        if isHolding {
+            pendingByChat.updateValue(next, forKey: chatId)
+            deferUntilRest("composerGoals.\(chatId)") { [weak self] in
+                self?.flushPending(chatId: chatId)
+            }
+            return
+        }
+        pendingByChat.removeValue(forKey: chatId)
         let entry = entry(chatId)
         guard entry.value != next else { return }
         entry.value = next
     }
-    func clear() { for entry in byChat.values where entry.value != nil { entry.value = nil } }
+    private func flushPending(chatId: String) {
+        guard let next = pendingByChat.removeValue(forKey: chatId) else { return }
+        let entry = entry(chatId)
+        guard entry.value != next else { return }
+        entry.value = next
+    }
+    func clear() {
+        pendingByChat.removeAll()
+        for entry in byChat.values where entry.value != nil { entry.value = nil }
+    }
 }
 
 /// Shared by all native composer layouts and platforms.

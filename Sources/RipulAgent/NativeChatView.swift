@@ -95,13 +95,16 @@ public struct NativeChatView: View {
     private let syncsMainChat: Bool
     /// Optional replacement empty state shown when the store is ready with no rows.
     private let emptyStateView: AnyView?
+    /// Optional composer prompt insertion callback (defaults to appending via `bridge.pendingInputAppend` when `syncsMainChat` is true).
+    private let onInsertPrompt: (@MainActor (String) -> Void)?
+    /// Optional custom handler for loading earlier messages in non-main-chat stores (e.g., room topics & question threads).
+    private let onLoadMore: (@MainActor () async -> Void)?
 
     @State private var activeToolbarMessageId: String? = nil
     @State private var highlightedMessageId: String? = nil
     @State private var zoomedGallery: NativeChatImageGallery? = nil
     @State private var fileReferences: NativeChatFileReferenceGroup?
     @State private var pendingFileReference: (href: String, chatId: String)?
-    @State private var pendingLoadMoreAnchorId: String? = nil
     /// The load-more banner's own state: loading, and how many older messages are left.
     /// Held, not observed: the banner observes it, so a page of older rows being asked for
     /// and landing redraws the banner, not this whole view (two redraws, 44 ms, as the
@@ -109,24 +112,27 @@ public struct NativeChatView: View {
     /// Pro Max, 11 November 2026). This body hears only whether the banner is there.
     @State private var loadMore: NativeChatLoadMoreState
     @State private var bannerShown: Bool
-    /// Bumped as the banner changes while the old scroller draws it in this body.
-    @State private var bannerRevision = 0
     private var isLoadingMore: Bool {
         get { loadMore.isLoading }
         nonmutating set { setBanner(isLoading: newValue, count: loadMore.truncatedCount) }
     }
-    @State private var displayedRows: [NativeChatRow]
     private var displayedTruncatedCount: Int {
         get { loadMore.truncatedCount }
         nonmutating set { setBanner(isLoading: loadMore.isLoading, count: newValue) }
     }
     @State private var rowActions = NativeChatRowActions()
+    #if !os(iOS)
+    @State private var pendingLoadMoreAnchorId: String? = nil
+    /// Bumped as the banner changes while the macOS SwiftUI scroller draws it in this body.
+    @State private var bannerRevision = 0
+    @State private var displayedRows: [NativeChatRow]
     /// Made once for the view's life, with its coordinator: `StateObject` runs
     /// its closure only the first time. A coordinator made in `init` was made,
     /// and given every row, each time the screen above was drawn again (any
     /// change to the bridge), then thrown away.
     @StateObject private var windowBand: NativeChatWindowBand
     private var scrollCoordinator: NativeChatScrollCoordinator { windowBand.coordinator }
+    #endif
     @Environment(\.dynamicTypeSize) private var windowTextSize
     /// False while the chat is not on screen (its tab behind Home, say): new
     /// rows are held and drawn when it is shown. A chat left open behind Home
@@ -140,18 +146,18 @@ public struct NativeChatView: View {
     /// How thinking is shown, the page's setting. Handed to each row rather
     /// than read from the environment, so the rows' `.equatable()` gate sees it.
     @State private var thinkingMode: ThinkingDisplayMode
+    /// Correlation IDs of pinned messages in the active chat. Kept in view state
+    /// so `NativeChatList` invalidates only rows whose pin state flips.
+    @State private var pinnedMessageIds: Set<String>
     #if os(iOS)
     /// The owned UIKit list and its one viewport owner (docs/plans/native-chat-viewport-owner.md).
-    /// `ripul.nativeChatPerf.ownedList` set to NO brings back the SwiftUI scroller and its
-    /// coordinator, for an A/B; read when the chat is shown.
     /// Held, not observed: this body draws nothing from the handle, and as a state object
     /// each change of following (a fling reaching the end or leaving it) ran it in full. A
     /// fling settling at the end on Peter's Duo showed a 35 ms frame with nothing else
     /// named in it (9 November 2026). Its one publication reaches `updatePinnedToBottom`
     /// through `onReceive`.
     @State private var listHandle = NativeChatListHandle()
-    @State private var usesOwnedList: Bool
-    /// The chat `displayedRows` belong to, handed to the list with them.
+    /// The chat `ownedRows` belong to, handed to the list with them.
     @State private var ownedChatId: String?
     /// The list's edges beside the system's tab rail, where its rows keep no gutter.
     @State private var ownedRailEdges: Edge.Set = []
@@ -165,6 +171,8 @@ public struct NativeChatView: View {
     /// at all is state (`ownedRowsEmpty`), for the empty and loading overlays.
     @State private var ownedRows: NativeChatOwnedRows
     @State private var ownedRowsEmpty: Bool
+    /// Maps raw row IDs absorbed into a coalesced row -> their emitted row ID.
+    @State private var ownedRowIdMap: [String: String]
     #endif
 
     public init(store: NativeChatMessageStore, bridge: AgentBridge? = nil, topInset: CGFloat = 0, bottomInset: CGFloat = 0) {
@@ -174,7 +182,9 @@ public struct NativeChatView: View {
 
     init(store: NativeChatMessageStore, bridge: AgentBridge?, topInset: CGFloat, bottomInset: CGFloat,
          foldedBottomInset: CGFloat?, fold: ComposerFoldState?,
-         syncsMainChat: Bool = true, emptyStateView: AnyView? = nil) {
+         syncsMainChat: Bool = true, emptyStateView: AnyView? = nil,
+         onInsertPrompt: (@MainActor (String) -> Void)? = nil,
+         onLoadMore: (@MainActor () async -> Void)? = nil) {
         self.store = store
         self.bridge = bridge
         self.topInset = topInset
@@ -183,20 +193,30 @@ public struct NativeChatView: View {
         self.fold = fold
         self.syncsMainChat = syncsMainChat
         self.emptyStateView = emptyStateView
-        let initialRows = NativeChatPresentationFilter.visibleRows(store.rows, presentation: store.presentation)
-        self._thinkingMode = State(initialValue: bridge?.navigationStore.thinkingDisplayMode ?? .open)
-        self._displayedRows = State(initialValue: initialRows)
+        self.onInsertPrompt = onInsertPrompt
+        self.onLoadMore = onLoadMore
+        let initialThinkingMode = bridge?.navigationStore.thinkingDisplayMode ?? .open
+        let initialFilter = NativeChatPresentationFilter.filter(
+            store.rows,
+            presentation: store.presentation,
+            thinkingMode: initialThinkingMode
+        )
+        let initialRows = initialFilter.rows
+        self._thinkingMode = State(initialValue: initialThinkingMode)
+        self._pinnedMessageIds = State(initialValue: bridge?.chatPins.pinnedMessageIds(for: store.currentChatId) ?? [])
         self._loadMore = State(initialValue: NativeChatLoadMoreState(truncatedCount: store.truncatedCount))
         self._bannerShown = State(initialValue: store.truncatedCount > 0)
-        self._windowBand = StateObject(wrappedValue: NativeChatWindowBand(rows: initialRows))
         #if os(iOS)
-        self._usesOwnedList = State(initialValue: Self.ownedListSetting)
         self._ownedChatId = State(initialValue: store.currentChatId)
         self._ownedRows = State(initialValue: NativeChatOwnedRows(rows: initialRows))
         self._ownedRowsEmpty = State(initialValue: initialRows.isEmpty)
+        self._ownedRowIdMap = State(initialValue: initialFilter.sourceToEmittedId)
         #if !targetEnvironment(macCatalyst)
         self._ownedRailEdges = State(initialValue: syncsMainChat ? SystemTabRail.initialChatRailEdges(in: bridge?.hostingWindow) : [])
         #endif
+        #else
+        self._displayedRows = State(initialValue: initialRows)
+        self._windowBand = StateObject(wrappedValue: NativeChatWindowBand(rows: initialRows))
         #endif
     }
 
@@ -249,7 +269,11 @@ public struct NativeChatView: View {
                 return .systemAction
             })
             .ripulSheet(item: $zoomedGallery) { gallery in
-                NativeChatImageZoomSheet(gallery: gallery) {
+                NativeChatImageZoomSheet(
+                    gallery: gallery,
+                    onAttachToReply: resolvedAttachImage,
+                    onInsertPrompt: resolvedInsertPrompt
+                ) {
                     zoomedGallery = nil
                 }
             }
@@ -267,6 +291,12 @@ public struct NativeChatView: View {
             .onChange(of: store.currentChatId) { _ in
                 pendingFileReference = nil
                 fileReferences = nil
+                let nextPins = bridge?.chatPins.pinnedMessageIds(for: store.currentChatId) ?? []
+                if nextPins != pinnedMessageIds { pinnedMessageIds = nextPins }
+            }
+            .onReceive(pinnedIdsUpdates) { _ in
+                let nextPins = bridge?.chatPins.pinnedMessageIds(for: store.currentChatId) ?? []
+                if nextPins != pinnedMessageIds { pinnedMessageIds = nextPins }
             }
     }
 
@@ -275,32 +305,72 @@ public struct NativeChatView: View {
     }
 
     private var scroller: some View {
-        ScrollViewReader { proxy in
-            #if os(iOS)
-            if usesOwnedList { ownedList } else { scrollView(proxy: proxy) }
-            #else
-            scrollView(proxy: proxy)
-            #endif
-        }
-        .overlay(alignment: .top) {
-            // Retry is an empty-load state. A stale failure from a background
-            // refresh must never cover a conversation that is already readable.
-            if !rowsEmpty, store.loadingState.phase == .loading {
-                loadingState
-                    .padding(12)
-                    .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 12))
-                    .padding(.horizontal, 20)
-                    .padding(.top, topInset + 8)
+        scrollerCore
+            .overlay(alignment: .top) {
+                // Retry is an empty-load state. A stale failure from a background
+                // refresh must never cover a conversation that is already readable.
+                if !rowsEmpty, store.loadingState.phase == .loading {
+                    loadingState
+                        .padding(12)
+                        .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 12))
+                        .padding(.horizontal, 20)
+                        .padding(.top, topInset + 8)
+                }
             }
+            .onDisappear {
+                handleDisappear()
+            }
+            .onChange(of: store.truncatedCount) { _, newCount in
+                handleTruncatedCountChanged(newCount)
+            }
+            .onChange(of: store.rows) { _, newRows in
+                handleStoreRowsChanged(newRows)
+            }
+            .onChange(of: store.presentation) { _, _ in
+                handlePresentationChanged()
+            }
+            // Shown again: the rows held while it was not, once a slide that
+            // brings it in has landed, so the catch-up is not drawn mid-slide.
+            .screenShownTracker(shownBox, policy: .never, renders: $shownRenders) { shown in
+                guard shown else { return }
+                ChatSlideProbe.afterSlide("nativeChat.catchUp") { flushHeldRows() }
+            }
+            .onReceive(thinkingSettings) { setting in
+                let mode = ThinkingDisplayMode(setting: setting)
+                guard mode != thinkingMode else { return }
+                thinkingMode = mode
+                #if os(iOS)
+                publishOwnedRows(store.rows, forceRefresh: true)
+                #else
+                // Re-key the row heights before the rows redraw, as a text size
+                // change does, so the row being read stays where it is.
+                scrollCoordinator.windowTextMetrics = Self.windowMetrics(windowTextSize, mode)
+                let filtered = NativeChatPresentationFilter.visibleRows(
+                    store.rows,
+                    presentation: store.presentation,
+                    thinkingMode: mode
+                )
+                if displayedRows != filtered {
+                    displayedRows = filtered
+                    scrollCoordinator.updateWindowRows(filtered)
+                }
+                #endif
+            }
+    }
+
+    @ViewBuilder
+    private var scrollerCore: some View {
+        #if os(iOS)
+        ownedList
+            // The owned list hears of the composer folding from its own leaf.
+            .onChange(of: bottomInset) { old, new in
+                handleBottomInsetChanged(dropping: new < old)
+            }
+        #else
+        ScrollViewReader { proxy in
+            scrollView(proxy: proxy)
         }
-        .onDisappear {
-            handleDisappear()
-        }
-        .onChange(of: store.truncatedCount) { _, newCount in
-            handleTruncatedCountChanged(newCount)
-        }
-        // The owned list hears of the composer folding from its own leaf.
-        .onChange(of: ownsList ? bottomInset : scrollerBottomInset) { old, new in
+        .onChange(of: scrollerBottomInset) { old, new in
             scrollCoordinator.entryTrace("bottomInset \(Int(old))->\(Int(new))")
             handleBottomInsetChanged(dropping: new < old)
         }
@@ -309,78 +379,39 @@ public struct NativeChatView: View {
             // Set on appear; the bar's window clearance can arrive after it.
             scrollCoordinator.topInset = inset
         }
-        .onChange(of: store.rows) { _, newRows in
-            handleStoreRowsChanged(newRows)
-        }
-        .onChange(of: store.presentation) { _, _ in
-            handlePresentationChanged()
-        }
-        // Shown again: the rows held while it was not, once a slide that
-        // brings it in has landed, so the catch-up is not drawn mid-slide.
-        .screenShownTracker(shownBox, policy: .never, renders: $shownRenders) { shown in
-            guard shown else { return }
-            ChatSlideProbe.afterSlide("nativeChat.catchUp") { flushHeldRows() }
-        }
         .onChange(of: windowTextSize) { _, size in
             scrollCoordinator.windowTextMetrics = Self.windowMetrics(size, thinkingMode)
         }
-        .onReceive(thinkingSettings) { setting in
-            let mode = ThinkingDisplayMode(setting: setting)
-            guard mode != thinkingMode else { return }
-            // Re-key the row heights before the rows redraw, as a text size
-            // change does, so the row being read stays where it is.
-            scrollCoordinator.windowTextMetrics = Self.windowMetrics(windowTextSize, mode)
-            thinkingMode = mode
-        }
-        #if os(iOS)
-        // Settings > Debug > Native Chat Performance promises a switch takes effect in the
-        // chat that is open: the other scroller appears, and its own appear handler places it.
-        .onReceive(NotificationCenter.default.publisher(for: NativeChatPerformance.changed)) { _ in
-            let owned = Self.ownedListSetting
-            if owned != usesOwnedList { usesOwnedList = owned }
-        }
+        .accessibilityIdentifier("NativeChatView.scroller")
         #endif
-        .modifier(NativeChatScrollerIdentifier(active: !ownsList))
-    }
-
-    #if os(iOS)
-    /// Settings > Debug > Native Chat Performance > Owned chat list. A launch argument's
-    /// "NO" (`-ripul.nativeChatPerf.ownedList NO`) is read as well as a stored Bool.
-    private static var ownedListSetting: Bool {
-        let key = NativeChatPerformance.key(.ownedList)
-        return NativeChatPerformance.isEnabled(.ownedList)
-            && (UserDefaults.standard.object(forKey: key) == nil || UserDefaults.standard.bool(forKey: key))
-    }
-    #endif
-
-    /// The clearance below the rows as the SwiftUI scroller takes it: folded while the
-    /// composer is. Read only on that scroller's path; the owned list reads the fold in
-    /// `OwnedListClearance`, so a fold does not run this body.
-    private var scrollerBottomInset: CGFloat {
-        guard let fold, let foldedBottomInset, fold.collapsed else { return bottomInset }
-        return foldedBottomInset
     }
 
     /// Whether the list on screen has no rows.
     private var rowsEmpty: Bool {
         #if os(iOS)
-        if usesOwnedList { return ownedRowsEmpty }
-        #endif
-        return displayedRows.isEmpty
-    }
-
-    /// The owned list is on (iPhone and Catalyst, unless switched off).
-    private var ownsList: Bool {
-        #if os(iOS)
-        return usesOwnedList
+        return ownedRowsEmpty
         #else
-        return false
+        return displayedRows.isEmpty
         #endif
     }
 
     /// The page's thinking setting as the bridge hears it; nothing without a bridge.
     private var thinkingSettings: AnyPublisher<String, Never> {
         bridge?.navigationStore.$showThinkingMode.eraseToAnyPublisher() ?? Empty().eraseToAnyPublisher()
+    }
+
+    /// Pinned message IDs for the active chat as `bridge.chatPins` updates.
+    private var pinnedIdsUpdates: AnyPublisher<Set<String>, Never> {
+        bridge?.chatPins.$pinnedMessageIds.eraseToAnyPublisher() ?? Empty().eraseToAnyPublisher()
+    }
+
+    private static func rowWholeMessageId(_ row: NativeChatRow) -> String? {
+        switch row {
+        case .user(let msg), .assistant(let msg), .note(let msg):
+            return msg.wholeMessage.id
+        default:
+            return nil
+        }
     }
 
     /// Everything besides width and scale that sets how tall rows draw: the
@@ -390,26 +421,54 @@ public struct NativeChatView: View {
         "\(textSize)|thinking:\(thinking.rawValue)"
     }
 
+    private var resolvedInsertPrompt: (@MainActor (String) -> Void)? {
+        if let onInsertPrompt { return onInsertPrompt }
+        guard syncsMainChat, let bridge else { return nil }
+        let fold = self.fold
+        return { prompt in
+            if let fold, fold.collapsed {
+                withAnimation(.easeOut(duration: 0.2)) { fold.collapsed = false }
+            }
+            bridge.pendingInputAppend = prompt
+        }
+    }
+
+    private var resolvedAttachImage: (@MainActor (NativeImageAttachment, String?) -> Void)? {
+        guard syncsMainChat, let bridge else { return nil }
+        let fold = self.fold
+        return { attachment, prompt in
+            if let fold, fold.collapsed {
+                withAnimation(.easeOut(duration: 0.2)) { fold.collapsed = false }
+            }
+            bridge.pendingImageAttachments.append(attachment)
+            if let prompt, !prompt.isEmpty {
+                bridge.pendingInputAppend = prompt
+            }
+        }
+    }
+
+    #if !os(iOS)
+    /// The clearance below the rows as the macOS SwiftUI scroller takes it: folded while the
+    /// composer is.
+    private var scrollerBottomInset: CGFloat {
+        guard let fold, let foldedBottomInset, fold.collapsed else { return bottomInset }
+        return foldedBottomInset
+    }
+
     private func scrollView(proxy: ScrollViewProxy) -> some View {
         rowActions.configure(
             onToggleToolbar: { id in toggleToolbar(for: id) },
             onReply: syncsMainChat ? { msg in startReply(to: msg) } : nil,
             onScrollToMessage: { targetId in scrollToMessage(id: targetId, highlight: true, proxy: proxy) },
             onNavigateUserMessage: { id, dir in navigateUserMessage(from: id, direction: dir, proxy: proxy) },
-            onZoomImage: { images, index in zoomedGallery = NativeChatImageGallery(attachments: images, initialIndex: index) }
+            onZoomImage: { images, index in zoomedGallery = NativeChatImageGallery(attachments: images, initialIndex: index) },
+            onOpenCompare: { images, index in zoomedGallery = NativeChatImageGallery(attachments: images, initialIndex: index, initialMode: .compare) },
+            onInsertPrompt: resolvedInsertPrompt
         )
         return ScrollView {
             scrollContent
         }
         .modifier(NativeChatScrollActivity(model: syncsMainChat ? bridge?.scrollButton : nil))
-        #if os(iOS) && !targetEnvironment(macCatalyst)
-        // A turn of the phone: only the rows near the screen are laid out inside it
-        // (`beginSizeTransition`). Not on the Mac, where a drag passes every width.
-        .background(SizeTransitionReader { [scrollCoordinator] current, new in
-            guard new.width != current.width else { return }
-            scrollCoordinator.beginSizeTransition()
-        })
-        #endif
         .modifier(NativeDefaultBottomScrollAnchor(
             shouldAnchorBottom: scrollCoordinator.isPinnedToBottom && store.pendingScrollRestoration?.following != false && scrollCoordinator.activeRestoration == nil
         ))
@@ -433,6 +492,7 @@ public struct NativeChatView: View {
             handleScrollCommand(cmd, proxy: proxy)
         }
     }
+    #endif
 
     #if os(iOS)
     /// The owned list (docs/plans/native-chat-viewport-owner.md): one UIKit layout pass
@@ -444,7 +504,9 @@ public struct NativeChatView: View {
             onReply: syncsMainChat ? { msg in startReply(to: msg) } : nil,
             onScrollToMessage: { targetId in showOwnedMessage(id: targetId, highlight: true) },
             onNavigateUserMessage: { id, dir in navigateOwnedUserMessage(from: id, direction: dir) },
-            onZoomImage: { images, index in zoomedGallery = NativeChatImageGallery(attachments: images, initialIndex: index) }
+            onZoomImage: { images, index in zoomedGallery = NativeChatImageGallery(attachments: images, initialIndex: index) },
+            onOpenCompare: { images, index in zoomedGallery = NativeChatImageGallery(attachments: images, initialIndex: index, initialMode: .compare) },
+            onInsertPrompt: resolvedInsertPrompt
         )
         return OwnedListClearance(content: ownedListContent, handle: listHandle,
                                   foldedBottomInset: foldedBottomInset, fold: fold,
@@ -465,6 +527,7 @@ public struct NativeChatView: View {
                             presentation: store.presentation,
                             topInset: topInset,
                             bottomInset: bottomInset,
+                            chatId: store.currentChatId,
                             onSelectPrompt: handleWelcomePromptSelection
                         )
                         .frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -519,9 +582,17 @@ public struct NativeChatView: View {
         content.chatId = ownedChatId
         content.rows = ownedRows.rows
         content.rowsGeneration = ownedRows.generation
+        content.hasOlder = store.truncatedCount > 0
         var states: [String: Int] = [:]
         if let id = activeToolbarMessageId { states[id, default: 0] |= 1 }
         if let id = highlightedMessageId { states[id, default: 0] |= 2 }
+        if !pinnedMessageIds.isEmpty {
+            for row in ownedRows.rows {
+                if let wholeId = Self.rowWholeMessageId(row), pinnedMessageIds.contains(wholeId) {
+                    states[row.id, default: 0] |= 4
+                }
+            }
+        }
         content.rowStates = states
         if bannerShown {
             // Redraws itself from `loadMore`; one key, so the list hosts it once.
@@ -536,11 +607,14 @@ public struct NativeChatView: View {
         let store = store, bridge = bridge, actions = rowActions, thinking = thinkingMode
         let presentation = store.presentation
         let toolbar = activeToolbarMessageId, highlighted = highlightedMessageId
+        let pinned = pinnedMessageIds
         content.makeRow = { row in
-            AnyView(NativeChatRowContainerView(
+            let isPinned = Self.rowWholeMessageId(row).map { pinned.contains($0) } ?? false
+            return AnyView(NativeChatRowContainerView(
                 row: row,
                 isToolbarOpen: toolbar == row.id,
                 isHighlighted: highlighted == row.id,
+                isPinned: isPinned,
                 thinkingMode: thinking,
                 presentation: presentation,
                 store: store,
@@ -611,7 +685,11 @@ public struct NativeChatView: View {
         }
         let alreadyPositioned = listHandle.hasPositioned(chatId: store.currentChatId)
         publishOwnedRows(store.rows)
-        if let pending = store.pendingScrollRestoration {
+        if let pendingJump = store.pendingScrollToMessage,
+           pendingJump.chatId == nil || pendingJump.chatId == store.currentChatId {
+            store.pendingScrollToMessage = nil
+            showOwnedMessage(id: pendingJump.rowId, highlight: pendingJump.highlight)
+        } else if let pending = store.pendingScrollRestoration {
             store.pendingScrollRestoration = nil
             restoreOwned(pending)
         } else if !alreadyPositioned {
@@ -623,7 +701,6 @@ public struct NativeChatView: View {
     }
 
     private func handleOwnedChatChanged(previousChatID: String?) {
-        pendingLoadMoreAnchorId = nil
         isLoadingMore = false
         // Initial identity hydration can retain the very same mounted messages.
         // A genuine switch (including an unrelated first backfill) starts fresh.
@@ -633,27 +710,60 @@ public struct NativeChatView: View {
         displayedTruncatedCount = store.truncatedCount
         // The list enters the new chat when its rows arrive with the chat's id.
         publishOwnedRows(store.rows)
-        if let pending = store.pendingScrollRestoration {
+        if let pendingJump = store.pendingScrollToMessage,
+           pendingJump.chatId == nil || pendingJump.chatId == store.currentChatId {
+            store.pendingScrollToMessage = nil
+            showOwnedMessage(id: pendingJump.rowId, highlight: pendingJump.highlight)
+        } else if let pending = store.pendingScrollRestoration {
             store.pendingScrollRestoration = nil
             restoreOwned(pending)
         }
+    }
+
+    /// The first messages of a new chat, which come up from under the composer
+    /// (`shortChatsRestAtEnd`) and so wait for a send's clearance drop as any other. A
+    /// history that has just loaded is not held: it is placed, not glided.
+    private func firstMessagesRise(_ rows: [NativeChatRow]) -> Bool {
+        NativeChatPerformance.isEnabled(.shortChatsRestAtEnd)
+            && NativeChatNewChat.isStarting(rows, hasOlder: store.truncatedCount > 0)
     }
 
     /// Rows as they come: the list keeps what is on screen still through any change,
     /// so nothing is held for a coast, a jump or a restoration. Only a send's clearance
     /// drop holds them, for the sent message's glide.
     private func publishOwnedRows(_ rawRows: [NativeChatRow], forceRefresh: Bool = false) {
-        let rows = NativeChatPresentationFilter.visibleRows(rawRows, presentation: store.presentation)
+        let filtered = NativeChatPresentationFilter.filter(
+            rawRows,
+            presentation: store.presentation,
+            thinkingMode: thinkingMode
+        )
+        let rows = filtered.rows
         let chatId = store.currentChatId
         let sameChat = chatId == ownedChatId
-        if sameChat, !forceRefresh, !ownedRows.rows.isEmpty, CACurrentMediaTime() < ownedHoldUntil {
+        if sameChat, !forceRefresh, CACurrentMediaTime() < ownedHoldUntil,
+           !ownedRows.rows.isEmpty || firstMessagesRise(rows) {
             publishOwnedRowsAfterClearanceDrop()
             return
         }
         if !sameChat { ownedChatId = chatId }
         // The rows that changed since the list last took rows, from the store (nil: any
-        // may have, compare them all). The list compares only these with what it holds.
-        let changed = forceRefresh ? nil : store.consumeDirtyRowIds()
+        // may have, compare them all). Map absorbed IDs to their coalesced row ID so
+        // incremental updates still reach merged tool/thinking bursts.
+        let rawChanged = forceRefresh ? nil : store.consumeDirtyRowIds()
+        let previousIdMap = ownedRowIdMap
+        let newIdMap = filtered.sourceToEmittedId
+        let changed: Set<String>? = rawChanged.map { ids in
+            var mapped = Set<String>()
+            mapped.reserveCapacity(ids.count)
+            for id in ids {
+                mapped.insert(newIdMap[id] ?? id)
+                if let prev = previousIdMap[id], prev != (newIdMap[id] ?? id) {
+                    mapped.insert(prev)
+                }
+            }
+            return mapped
+        }
+        ownedRowIdMap = newIdMap
         if sameChat, !forceRefresh {
             if let changed {
                 guard !changed.isEmpty || rows.count != ownedRows.rows.count else { return }
@@ -683,7 +793,7 @@ public struct NativeChatView: View {
         }
         #endif
         listHandle.setRows(rows, chatId: chatId, generation: ownedRows.generation,
-                           changedRowIDs: sameChat ? changed : nil)
+                           hasOlder: store.truncatedCount > 0, changedRowIDs: sameChat ? changed : nil)
         if syncsMainChat, (emptinessChanged || !sameChat) {
             let reason = emptinessChanged ? (rows.isEmpty ? "rowsEmpty" : "rowsFilled") : "chatChanged"
             syncOwnedScrollButton(reason: reason)
@@ -705,6 +815,7 @@ public struct NativeChatView: View {
             guard let target = direction == "down" ? userIds.last : userIds.first else { return }
             showOwnedMessage(id: target, highlight: true)
         case .message(let id, let highlight):
+            store.pendingScrollToMessage = nil
             showOwnedMessage(id: id, highlight: highlight)
         case .restore(let position):
             store.pendingScrollRestoration = nil
@@ -716,16 +827,18 @@ public struct NativeChatView: View {
     private func restoreOwned(_ position: NativeChatScrollPosition) {
         store.lastScrollSnapshot = position
         guard !position.following, let webRowId = position.webRowId,
-              let rowID = store.resolveNativeRowId(forWebRowId: webRowId) else {
+              let rawRowID = store.resolveNativeRowId(forWebRowId: webRowId) else {
             listHandle.enter(reason: "restore.following")
             return
         }
+        let rowID = ownedRowIdMap[rawRowID] ?? rawRowID
         listHandle.hold(rowID: rowID, screenOffset: position.offset, chatId: position.chatId)
     }
 
     private func showOwnedMessage(id: String, highlight: Bool) {
         // A split message (`splitTallMessages`) is shown from its first part.
-        let rowID = store.rows.contains(where: { $0.id == id }) ? id : NativeChatMessageParts.firstPartId(of: id)
+        let rawRowID = store.rows.contains(where: { $0.id == id }) ? id : NativeChatMessageParts.firstPartId(of: id)
+        let rowID = ownedRowIdMap[rawRowID] ?? rawRowID
         listHandle.show(rowID: rowID, chatId: store.currentChatId)
         if highlight { highlightMessage(id: rowID) }
     }
@@ -762,36 +875,35 @@ public struct NativeChatView: View {
         guard syncsMainChat else { return }
         guard let snapshot = Self.ownedSnapshot(store: store, bridge: bridge, handle: listHandle) else { return }
         store.lastScrollSnapshot = snapshot
-        bridge?.send(NativeChatScrollCoordinator.syncPayload(snapshot))
+        bridge?.send(NativeChatScrollSupport.syncPayload(snapshot))
     }
     #endif
 
     private func handleDisappear() {
         #if os(iOS)
-        if usesOwnedList {
-            // Row changes stay unannounced. This view is the store's only observer, and
-            // out of sight it is often still alive (its tab under Home, the bubble): turned
-            // back on here, every streamed patch re-evaluated it whole for a chat no one
-            // could see, 13-18 ms each, the commonest late frame of Home's flings on Peter's
-            // Duo (12 November 2026). Its rows come from `rowsDidChange` and wait while it
-            // is not shown; shown again, it takes them (`handleOwnedAppear`).
-            listHandle.resetScrollActivity(reason: "disappear")
-            if syncsMainChat, bridge?.scrollButton.isScrolling == true {
-                bridge?.scrollButton.set(isScrolling: false, reason: "disappear",
-                                         context: listHandle.debugDiagnosticSummary)
-            }
-            syncOwnedPositionToWeb()
-            return
+        // Row changes stay unannounced. This view is the store's only observer, and
+        // out of sight it is often still alive (its tab under Home, the bubble): turned
+        // back on here, every streamed patch re-evaluated it whole for a chat no one
+        // could see, 13-18 ms each, the commonest late frame of Home's flings on Peter's
+        // Duo (12 November 2026). Its rows come from `rowsDidChange` and wait while it
+        // is not shown; shown again, it takes them (`handleOwnedAppear`).
+        listHandle.resetScrollActivity(reason: "disappear")
+        if syncsMainChat, bridge?.scrollButton.isScrolling == true {
+            bridge?.scrollButton.set(isScrolling: false, reason: "disappear",
+                                     context: listHandle.debugDiagnosticSummary)
         }
-        #endif
+        syncOwnedPositionToWeb()
+        #else
         store.announcesRowChanges = true
         scrollCoordinator.stopFollowAnimation()
         if syncsMainChat, let snap = scrollCoordinator.captureSnapshot() {
             store.lastScrollSnapshot = snap
             scrollCoordinator.sendSyncToWeb(snap)
         }
+        #endif
     }
 
+    #if !os(iOS)
     private func handleChatIdChanged(previousChatID: String?, proxy: ScrollViewProxy) {
         pendingLoadMoreAnchorId = nil
         isLoadingMore = false
@@ -802,30 +914,41 @@ public struct NativeChatView: View {
         if !isHydration { rowActions.rowStateRegistry.clear() }
         scrollCoordinator.resetForChatSwitch()
         displayedTruncatedCount = store.truncatedCount
-        displayedRows = NativeChatPresentationFilter.visibleRows(store.rows, presentation: store.presentation)
+        displayedRows = NativeChatPresentationFilter.visibleRows(
+            store.rows,
+            presentation: store.presentation,
+            thinkingMode: thinkingMode
+        )
         // The window takes the new chat's rows before it plans its end, so the
         // last chat's tail is never the band the new chat opens on.
         scrollCoordinator.updateWindowRows(displayedRows)
         consumePendingRestorationOrScrollBottom(proxy: proxy)
     }
+    #endif
 
     private func handlePresentationChanged() {
         #if os(iOS)
-        if usesOwnedList {
-            listHandle.scroller?.update(ownedListContent)
-            publishOwnedRows(store.rows, forceRefresh: true)
-            return
-        }
-        #endif
-        let filtered = NativeChatPresentationFilter.visibleRows(store.rows, presentation: store.presentation)
+        listHandle.scroller?.update(ownedListContent)
+        publishOwnedRows(store.rows, forceRefresh: true)
+        #else
+        let filtered = NativeChatPresentationFilter.visibleRows(
+            store.rows,
+            presentation: store.presentation,
+            thinkingMode: thinkingMode
+        )
         if displayedRows != filtered {
             displayedRows = filtered
             scrollCoordinator.updateWindowRows(filtered)
         }
+        #endif
     }
 
     private func handleWelcomePromptSelection(_ prompt: NativeChatWelcomePrompt) {
         guard let bridge else { return }
+        let prefillLocally = prompt.eventName == nil && !prompt.immediateSubmit && !prompt.openImagePicker
+        if prefillLocally {
+            bridge.pendingInputText = prompt.example
+        }
         var payload: [String: Any] = [
             "type": "agent-framework:nativeChat:action",
             "op": "chooseWelcomePrompt",
@@ -835,6 +958,9 @@ public struct NativeChatView: View {
             "immediateSubmit": prompt.immediateSubmit,
             "openImagePicker": prompt.openImagePicker,
         ]
+        if prefillLocally {
+            payload["prefilledLocally"] = true
+        }
         if let eventName = prompt.eventName {
             payload["eventName"] = eventName
         }
@@ -848,12 +974,9 @@ public struct NativeChatView: View {
         // Not on screen: taken with the rows when it is shown.
         guard screenIsShown else { return }
         #if os(iOS)
-        if usesOwnedList {
-            // The owned list lays out a banner change with its rows; nothing is held.
-            if displayedTruncatedCount != newCount { displayedTruncatedCount = newCount }
-            return
-        }
-        #endif
+        // The owned list lays out a banner change with its rows; nothing is held.
+        if displayedTruncatedCount != newCount { displayedTruncatedCount = newCount }
+        #else
         if scrollCoordinator.shouldHoldRowPublication {
             scrollCoordinator.scheduleFlushHeldRowsAtRest()
         } else {
@@ -862,19 +985,18 @@ public struct NativeChatView: View {
             }
             scrollCoordinator.scheduleAutoLoadCheck(delay: 0.25)
         }
+        #endif
     }
 
     private func handleBottomInsetChanged(dropping: Bool) {
         #if os(iOS)
         // The owned list takes a clearance change as its own displacement, in its layout.
-        if usesOwnedList {
-            if dropping { holdOwnedRowsWhileClearanceDrops(seconds: 0.4) }
-            return
-        }
-        #endif
+        if dropping { holdOwnedRowsWhileClearanceDrops(seconds: 0.4) }
+        #else
         guard scrollCoordinator.isPinnedToBottom, !scrollCoordinator.isRestoring else { return }
         scrollCoordinator.followTheKeyboard(dropping: dropping)
         scrollCoordinator.requestFollow()
+        #endif
     }
 
     private func handleStoreRowsChanged(_ rawRows: [NativeChatRow]) {
@@ -887,14 +1009,15 @@ public struct NativeChatView: View {
             return
         }
         #if os(iOS)
-        if usesOwnedList {
-            // Nothing is held: the list keeps what is on screen still through any change.
-            if displayedTruncatedCount != store.truncatedCount { displayedTruncatedCount = store.truncatedCount }
-            publishOwnedRows(rawRows)
-            return
-        }
-        #endif
-        let newRows = NativeChatPresentationFilter.visibleRows(rawRows, presentation: store.presentation)
+        // Nothing is held: the list keeps what is on screen still through any change.
+        if displayedTruncatedCount != store.truncatedCount { displayedTruncatedCount = store.truncatedCount }
+        publishOwnedRows(rawRows)
+        #else
+        let newRows = NativeChatPresentationFilter.visibleRows(
+            rawRows,
+            presentation: store.presentation,
+            thinkingMode: thinkingMode
+        )
         if scrollCoordinator.shouldHoldRowPublication {
             store.invalidateDirtyRowTracking()
             scrollCoordinator.scheduleFlushHeldRowsAtRest()
@@ -907,17 +1030,14 @@ public struct NativeChatView: View {
         if displayedTruncatedCount != store.truncatedCount {
             displayedTruncatedCount = store.truncatedCount
         }
-        #if os(iOS) && DEBUG
-        if !displayedRows.isEmpty, newRows.count > displayedRows.count + 4 {
-            scrollCoordinator.probeLanding(from: displayedRows.count, to: newRows.count)
-        }
-        #endif
         if displayedRows != newRows {
             displayedRows = newRows
         }
         scrollCoordinator.scheduleAutoLoadCheck(delay: 0.25)
+        #endif
     }
 
+    #if !os(iOS)
     private var scrollContent: some View {
         // Eager VStack for the active windowed chat rows so off-screen panels
         // above the viewport are already measured and rendered in the scroll
@@ -940,6 +1060,8 @@ public struct NativeChatView: View {
                         presentation: store.presentation,
                         topInset: 0,
                         bottomInset: bottomInset,
+                        chatId: store.currentChatId,
+                        embedsInOuterScroll: true,
                         onSelectPrompt: handleWelcomePromptSelection
                     )
                 } else {
@@ -1037,15 +1159,11 @@ public struct NativeChatView: View {
 
     private func handleDisplayedRowsChanged(oldRows: [NativeChatRow], newRows: [NativeChatRow], proxy: ScrollViewProxy) {
         scrollCoordinator.updateWindowRows(newRows)
-        #if !os(iOS)
         if let anchorId = pendingLoadMoreAnchorId {
             pendingLoadMoreAnchorId = nil
             proxy.scrollTo(anchorId, anchor: .top)
             return
         }
-        #else
-        pendingLoadMoreAnchorId = nil
-        #endif
         if store.pendingScrollRestoration != nil {
             consumePendingRestorationOrScrollBottom(proxy: proxy)
             return
@@ -1065,11 +1183,9 @@ public struct NativeChatView: View {
         }
         guard scrollCoordinator.isPinnedToBottom else { return }
         scrollCoordinator.requestFollow()
-        #if !os(iOS)
         withAnimation(.easeOut(duration: 0.2)) {
             proxy.scrollTo(Self.bottomAnchor, anchor: .bottom)
         }
-        #endif
     }
 
     private func chatRows(_ rows: [NativeChatRow]) -> some View {
@@ -1080,6 +1196,7 @@ public struct NativeChatView: View {
                 row: row,
                 isToolbarOpen: activeToolbarMessageId == row.id,
                 isHighlighted: highlightedMessageId == row.id,
+                isPinned: Self.rowWholeMessageId(row).map { pinnedMessageIds.contains($0) } ?? false,
                 thinkingMode: thinkingMode,
                 presentation: presentation,
                 store: store,
@@ -1105,6 +1222,7 @@ public struct NativeChatView: View {
             )
         }
     }
+    #endif
 
     private func toggleToolbar(for messageId: String) {
         // The edit menu's springs (`NativeEdgeMetrics`). The pills carry their own
@@ -1151,6 +1269,7 @@ public struct NativeChatView: View {
         activeToolbarMessageId = nil
     }
 
+    #if !os(iOS)
     private func handleScrollCommand(_ command: NativeChatScrollCommand, proxy: ScrollViewProxy) {
         // A jump may target a row that is still held below the screen.
         scrollCoordinator.releaseHeldTailRows()
@@ -1160,7 +1279,6 @@ public struct NativeChatView: View {
         case .bottom(let animated):
             scrollCoordinator.setFollowing(true)
             scrollCoordinator.requestFollow(forceInstant: !animated)
-            #if !os(iOS)
             if !animated {
                 proxy.scrollTo(Self.bottomAnchor, anchor: .bottom)
             } else {
@@ -1168,7 +1286,6 @@ public struct NativeChatView: View {
                     proxy.scrollTo(Self.bottomAnchor, anchor: .bottom)
                 }
             }
-            #endif
         case .userMessage(let direction):
             let userIds = store.rows.compactMap { row -> String? in
                 if case .user(let m) = row { return m.id }
@@ -1178,6 +1295,7 @@ public struct NativeChatView: View {
             let targetId = direction == "down" ? userIds.last! : userIds.first!
             scrollToMessage(id: targetId, highlight: true, proxy: proxy)
         case .message(let id, let highlight):
+            store.pendingScrollToMessage = nil
             scrollToMessage(id: id, highlight: highlight, proxy: proxy)
         case .restore(let position):
             store.pendingScrollRestoration = nil
@@ -1208,6 +1326,7 @@ public struct NativeChatView: View {
         }
         if highlight { highlightMessage(id: id) }
     }
+    #endif
 
     private func highlightMessage(id: String) {
         withAnimation(.easeInOut(duration: 0.2)) {
@@ -1228,7 +1347,7 @@ public struct NativeChatView: View {
         let shouldShow = !pinned && !store.rows.isEmpty
         let effectiveReason = store.rows.isEmpty ? "rowsEmpty" : reason
         #if os(iOS)
-        let context = usesOwnedList ? listHandle.debugDiagnosticSummary : nil
+        let context: String? = listHandle.debugDiagnosticSummary
         #else
         let context: String? = nil
         #endif
@@ -1240,36 +1359,15 @@ public struct NativeChatView: View {
         )
     }
 
-    /// A chat that is entered (a switch, its first rows, the view appearing, the
-    /// app's `.enter`) opens at its end and is held there while it settles.
-    private func openAtEnd(proxy: ScrollViewProxy) {
-        #if !os(iOS)
-        proxy.scrollTo(Self.bottomAnchor, anchor: .bottom)
-        #endif
-        scrollCoordinator.pinEntryToEnd()
-        DispatchQueue.main.async {
-            #if !os(iOS)
-            proxy.scrollTo(Self.bottomAnchor, anchor: .bottom)
-            #endif
-            scrollCoordinator.requestFollow(forceInstant: true)
-        }
-    }
-
     private func flushHeldRows() {
         #if os(iOS)
-        if usesOwnedList {
-            publishStoreRows()
-            return
-        }
-        #endif
+        publishStoreRows()
+        #else
         // Rows held through a coast stay held when they only change what is
         // below the screen of a reader away from the tail.
         if scrollCoordinator.holdsTailChange(from: displayedRows, to: visibleRows) { return }
         publishStoreRows()
-    }
-
-    private var visibleRows: [NativeChatRow] {
-        NativeChatPresentationFilter.visibleRows(store.rows, presentation: store.presentation)
+        #endif
     }
 
     private func publishStoreRows() {
@@ -1277,14 +1375,32 @@ public struct NativeChatView: View {
             displayedTruncatedCount = store.truncatedCount
         }
         #if os(iOS)
-        if usesOwnedList {
-            publishOwnedRows(store.rows)
-            return
-        }
-        #endif
+        publishOwnedRows(store.rows)
+        #else
         if displayedRows != visibleRows {
             displayedRows = visibleRows
         }
+        #endif
+    }
+
+    #if !os(iOS)
+    /// A chat that is entered (a switch, its first rows, the view appearing, the
+    /// app's `.enter`) opens at its end and is held there while it settles.
+    private func openAtEnd(proxy: ScrollViewProxy) {
+        proxy.scrollTo(Self.bottomAnchor, anchor: .bottom)
+        scrollCoordinator.pinEntryToEnd()
+        DispatchQueue.main.async {
+            proxy.scrollTo(Self.bottomAnchor, anchor: .bottom)
+            scrollCoordinator.requestFollow(forceInstant: true)
+        }
+    }
+
+    private var visibleRows: [NativeChatRow] {
+        NativeChatPresentationFilter.visibleRows(
+            store.rows,
+            presentation: store.presentation,
+            thinkingMode: thinkingMode
+        )
     }
 
     private func consumePendingRestorationOrScrollBottom(proxy: ScrollViewProxy) {
@@ -1308,8 +1424,27 @@ public struct NativeChatView: View {
     /// 49 pt above the composer's glass. Peter, 5 November 2026: "the gap is a
     /// bit big, halve it". About 24 pt now.
     private static let composerGapTrim: CGFloat = 25
+    #endif
 
     private func requestLoadMore(force: Bool = false) {
+        if let onLoadMore {
+            #if DEBUG && os(iOS)
+            if DebugFreeze.rows { return }
+            #endif
+            guard (force || store.truncatedCount > 0), !isLoadingMore else { return }
+            isLoadingMore = true
+            #if !os(iOS)
+            pendingLoadMoreAnchorId = displayedRows.first?.id
+            #endif
+            Task { @MainActor in
+                await onLoadMore()
+                isLoadingMore = false
+                #if !os(iOS)
+                scrollCoordinator.scheduleAutoLoadCheck(delay: 0.25)
+                #endif
+            }
+            return
+        }
         guard syncsMainChat else { return }
         #if DEBUG && os(iOS)
         if DebugFreeze.rows { return }
@@ -1328,22 +1463,27 @@ public struct NativeChatView: View {
         DispatchQueue.main.asyncAfter(deadline: .now() + 2.5) {
             if isLoadingMore {
                 isLoadingMore = false
+                #if !os(iOS)
                 scrollCoordinator.scheduleAutoLoadCheck(delay: 0.25)
+                #endif
             }
         }
     }
 
     /// The banner's state, changed in one place: the banner follows by itself; this body
-    /// only when the banner comes or goes, or when the old scroller draws it inline.
+    /// only when the banner comes or goes, or on macOS where the SwiftUI scroller draws it inline.
     private func setBanner(isLoading: Bool, count: Int) {
         guard loadMore.isLoading != isLoading || loadMore.truncatedCount != count else { return }
         loadMore.isLoading = isLoading
         loadMore.truncatedCount = count
         let shown = count > 0 || isLoading
         if bannerShown != shown { bannerShown = shown }
-        if !ownsList { bannerRevision &+= 1 }
+        #if !os(iOS)
+        bannerRevision &+= 1
+        #endif
     }
 
+    #if !os(iOS)
     private var loadMoreBanner: some View {
         Button {
             requestLoadMore()
@@ -1368,6 +1508,7 @@ public struct NativeChatView: View {
         .disabled(isLoadingMore)
         .accessibilityIdentifier("NativeChatView.loadMore")
     }
+    #endif
 
     private var loadingState: some View {
         VStack(spacing: 10) {
@@ -1431,16 +1572,6 @@ public struct NativeChatView: View {
     }
 }
 
-/// The SwiftUI scroller's identifier. The owned list's scroll view carries it itself: put
-/// on the list and its overlay, which make no one element, it replaced the identifiers of
-/// the empty and loading states inside (`NativeChatView.empty` read "NativeChatView.scroller").
-private struct NativeChatScrollerIdentifier: ViewModifier {
-    let active: Bool
-    func body(content: Content) -> some View {
-        if active { content.accessibilityIdentifier("NativeChatView.scroller") } else { content }
-    }
-}
-
 #if os(iOS)
 /// The owned list given the composer's clearance, folded or open. The fold is read here
 /// and not in `NativeChatView`, so the composer folding as the chat scrolls away from its
@@ -1467,27 +1598,17 @@ private struct OwnedListClearance: View {
 }
 
 private struct ChatListScrollEdgeEffectModifier: ViewModifier {
-    @State private var hidden = !NativeChatPerformance.isEnabled(.scrollEdgeEffects)
-
     func body(content: Content) -> some View {
-        Group {
-            if #available(iOS 26.0, *) {
-                content.scrollEdgeEffectHidden(hidden, for: .all)
-            } else {
-                content
-            }
-        }
-        // perf-ok: event-driven debug switch toggle for scrollEdgeEffects
-        .onReceive(NotificationCenter.default.publisher(for: NativeChatPerformance.changed)) { _ in
-            let next = !NativeChatPerformance.isEnabled(.scrollEdgeEffects)
-            if next != hidden { hidden = next }
+        if #available(iOS 26.0, *) {
+            content.scrollEdgeEffectHidden(true, for: .all)
+        } else {
+            content
         }
     }
 }
-#endif
-
+#else
 /// Leaf publication: one assignment per band/data/filler change, never per scroll tick.
-@available(iOS 16.0, macOS 14.0, *)
+@available(macOS 14.0, *)
 @MainActor
 final class NativeChatWindowBand: ObservableObject {
     struct Snapshot {
@@ -1504,6 +1625,7 @@ final class NativeChatWindowBand: ObservableObject {
         coordinator.configureWindow(rows: rows, publication: self)
     }
 }
+#endif
 
 @available(iOS 16.0, macOS 14.0, *)
 @MainActor
@@ -1514,6 +1636,8 @@ final class NativeChatRowActions {
     var onScrollToMessage: ((String) -> Void)?
     var onNavigateUserMessage: ((String, String) -> Void)?
     var onZoomImage: (([NativeChatImageAttachment], Int) -> Void)?
+    var onOpenCompare: (([NativeChatImageAttachment], Int) -> Void)?
+    var onInsertPrompt: (@MainActor (String) -> Void)?
 
     init() {}
 
@@ -1522,13 +1646,17 @@ final class NativeChatRowActions {
         onReply: ((NativeChatMessage) -> Void)?,
         onScrollToMessage: @escaping (String) -> Void,
         onNavigateUserMessage: @escaping (String, String) -> Void,
-        onZoomImage: @escaping ([NativeChatImageAttachment], Int) -> Void
+        onZoomImage: @escaping ([NativeChatImageAttachment], Int) -> Void,
+        onOpenCompare: (([NativeChatImageAttachment], Int) -> Void)? = nil,
+        onInsertPrompt: (@MainActor (String) -> Void)? = nil
     ) {
         self.onToggleToolbar = onToggleToolbar
         self.onReply = onReply
         self.onScrollToMessage = onScrollToMessage
         self.onNavigateUserMessage = onNavigateUserMessage
         self.onZoomImage = onZoomImage
+        self.onOpenCompare = onOpenCompare
+        self.onInsertPrompt = onInsertPrompt
     }
 }
 
@@ -1537,6 +1665,7 @@ struct NativeChatRowContainerView: View, Equatable {
     let row: NativeChatRow
     let isToolbarOpen: Bool
     let isHighlighted: Bool
+    var isPinned: Bool = false
     var thinkingMode: ThinkingDisplayMode = .open
     var presentation: NativeChatPresentationConfig = .default
     let store: NativeChatMessageStore
@@ -1551,6 +1680,7 @@ struct NativeChatRowContainerView: View, Equatable {
         lhs.row == rhs.row
             && lhs.isToolbarOpen == rhs.isToolbarOpen
             && lhs.isHighlighted == rhs.isHighlighted
+            && lhs.isPinned == rhs.isPinned
             && lhs.thinkingMode == rhs.thinkingMode
             && lhs.presentation == rhs.presentation
     }
@@ -1571,6 +1701,7 @@ struct NativeChatRowContainerView: View, Equatable {
         #endif
         rowContent
             .nativeChatRowStateRoot(registry: actions.rowStateRegistry, rowId: row.id)
+            .environment(\.nativeChatInsertPrompt, actions.onInsertPrompt)
     }
 
     @ViewBuilder
@@ -1579,7 +1710,13 @@ struct NativeChatRowContainerView: View, Equatable {
         case .gap(let gap):
             NativeConversationGapView(gap: gap)
         case .toolGroup(let group):
-            NativeToolGroupRowView(group: group, bridge: bridge, presentation: presentation)
+            NativeToolGroupRowView(
+                group: group,
+                bridge: bridge,
+                presentation: presentation,
+                thinkingMode: thinkingMode,
+                onSetThinkingMode: setThinkingMode
+            )
         case .thinking(let msg):
             // Draws nothing when thinking is hidden; the window then treats
             // the row as one without a slot.
@@ -1588,6 +1725,7 @@ struct NativeChatRowContainerView: View, Equatable {
                     thinking: msg.thinking ?? "",
                     isStreaming: msg.isThinkingStreaming,
                     mode: thinkingMode,
+                    surface: .canvas,
                     onSetMode: setThinkingMode
                 )
             }
@@ -1598,6 +1736,7 @@ struct NativeChatRowContainerView: View, Equatable {
                 presentation: presentation,
                 isToolbarOpen: isToolbarOpen,
                 isHighlighted: isHighlighted,
+                isPinned: isPinned,
                 onToggleToolbar: { actions.onToggleToolbar?(msg.id) },
                 onReply: actions.onReply.map { cb in { cb(msg.wholeMessage) } },
                 onScrollToMessage: { targetId in actions.onScrollToMessage?(targetId) },
@@ -1608,7 +1747,9 @@ struct NativeChatRowContainerView: View, Equatable {
             NativeUserNoteRowView(
                 message: msg,
                 bridge: bridge,
+                presentation: presentation,
                 isToolbarOpen: isToolbarOpen,
+                isPinned: isPinned,
                 onToggleToolbar: { actions.onToggleToolbar?(msg.id) }
             )
         case .assistant(let msg):
@@ -1619,11 +1760,13 @@ struct NativeChatRowContainerView: View, Equatable {
                 presentation: presentation,
                 isToolbarOpen: isToolbarOpen,
                 isHighlighted: isHighlighted,
+                isPinned: isPinned,
                 thinkingMode: thinkingMode,
                 onSetThinkingMode: setThinkingMode,
                 onToggleToolbar: { actions.onToggleToolbar?(msg.id) },
-                onReply: actions.onReply.map { cb in { cb(msg) } },
-                onZoomImage: { images, index in actions.onZoomImage?(images, index) }
+                onReply: actions.onReply.map { cb in { cb(msg.wholeMessage) } },
+                onZoomImage: { images, index in actions.onZoomImage?(images, index) },
+                onOpenCompare: { images, index in actions.onOpenCompare?(images, index) }
             )
         case .taskNotification(let msg):
             if let tn = msg.taskNotification {
@@ -1687,14 +1830,39 @@ struct NativeToolGroupRowView: View {
     let group: NativeChatToolGroup
     let bridge: AgentBridge?
     var presentation: NativeChatPresentationConfig = .default
+    var thinkingMode: ThinkingDisplayMode = .open
+    var onSetThinkingMode: (ThinkingDisplayMode) -> Void = { _ in }
 
     @Environment(\.nativeChatRowStateContext) private var rowStateContext
     @Environment(\.nativeChatRowPresence) private var rowPresence
     @State private var fallbackStoreHolder = LazyToolStripStoreHolder()
+    @NativeRowState("thinking.isExpanded") private var isFoldedThinkingExpanded = false
 
     private var activeStripStore: NativeToolStripStore {
         rowStateContext.registry?.toolStripStore(forRow: rowStateContext.rowId, group: group)
             ?? fallbackStoreHolder.store
+    }
+
+    private var showsFoldedThinking: Bool {
+        !group.foldedThinking.isEmpty && !presentation.hidesThinking && thinkingMode == .folded
+    }
+
+    private var hasStreamingFoldedThinking: Bool {
+        group.foldedThinking.contains(where: \.isStreaming)
+    }
+
+    private var thinkingAccessory: NativeToolStripThinkingAccessory? {
+        guard showsFoldedThinking else { return nil }
+        return NativeToolStripThinkingAccessory(
+            stepCount: group.foldedThinking.count,
+            isStreaming: hasStreamingFoldedThinking,
+            isExpanded: isFoldedThinkingExpanded,
+            onToggle: {
+                withAnimation(.easeInOut(duration: 0.18)) {
+                    isFoldedThinkingExpanded.toggle()
+                }
+            }
+        )
     }
 
     private var hiddenWorkingLabel: String {
@@ -1718,14 +1886,31 @@ struct NativeToolGroupRowView: View {
 
     private var expandedToolsBody: some View {
         let stripStore = activeStripStore
-        return VStack(alignment: .leading, spacing: 6) {
+        return VStack(alignment: .leading, spacing: 8) {
             if !group.tools.isEmpty {
                 if presentation.toolCallSummaryLayout == "list" {
                     verticalToolListView
+                    if let accessory = thinkingAccessory {
+                        standaloneThinkingPillRow(accessory)
+                    }
                 } else {
-                    NativeToolStripContent(store: stripStore)
+                    NativeToolStripContent(store: stripStore, thinkingAccessory: thinkingAccessory)
                         .frame(minHeight: 44)
                 }
+            } else if let accessory = thinkingAccessory {
+                standaloneThinkingPillRow(accessory)
+            }
+
+            if showsFoldedThinking && isFoldedThinkingExpanded {
+                NativeFoldedThinkingStepsPanel(
+                    steps: group.foldedThinking,
+                    onPinOpen: { onSetThinkingMode(.open) },
+                    onCollapse: {
+                        withAnimation(.easeInOut(duration: 0.18)) {
+                            isFoldedThinkingExpanded = false
+                        }
+                    }
+                )
             }
 
             ForEach(group.taskRuns) { item in
@@ -1736,30 +1921,34 @@ struct NativeToolGroupRowView: View {
                 }
             }
 
-            ForEach(group.agentComms) { commsItem in
-                NativeChatAgentCommsRowView(
-                    item: commsItem,
+            if !group.agentComms.isEmpty {
+                NativeChatAgentCommsSectionView(
+                    items: group.agentComms,
                     bridge: bridge,
                     chatId: group.chatId
-                ) {
+                ) { commsId in
                     guard presentation.toolCallExpandable else { return }
                     let currentGroup = stripStore.latestGroup ?? group
-                    Self.openToolDetails(for: currentGroup, initialCallId: commsItem.id, bridge: bridge)
+                    Self.openToolDetails(for: currentGroup, initialCallId: commsId, bridge: bridge)
                 }
-                .nativeChatRowStateScope("agentComms:\(commsItem.id)")
             }
         }
         .frame(maxWidth: .infinity, alignment: .leading)
         .onAppear {
-            syncStripStore(for: group)
-            bindStripHandler(to: stripStore, group: group, presentIfNeeded: true)
+            if !group.tools.isEmpty {
+                syncStripStore(for: group)
+                bindStripHandler(to: stripStore, group: group, presentIfNeeded: true)
+            }
         }
         .onDisappear {
-            stripStore.hide()
+            if !group.tools.isEmpty {
+                stripStore.hide()
+            }
         }
         // The row hidden far from the screen and shown again, where `onDisappear` and
         // `onAppear` do not run (`NativeChatRowPresence`).
         .onChange(of: rowPresence?.isShown ?? true) { _, shown in
+            guard !group.tools.isEmpty else { return }
             if shown {
                 syncStripStore(for: group)
                 bindStripHandler(to: stripStore, group: group, presentIfNeeded: true)
@@ -1768,6 +1957,7 @@ struct NativeToolGroupRowView: View {
             }
         }
         .onChange(of: group) { oldGroup, newGroup in
+            guard !newGroup.tools.isEmpty else { return }
             let store = rowStateContext.registry?.toolStripStore(forRow: rowStateContext.rowId, group: newGroup)
                 ?? fallbackStoreHolder.store
             if oldGroup.tools != newGroup.tools
@@ -1785,9 +1975,25 @@ struct NativeToolGroupRowView: View {
             bindStripHandler(to: store, group: newGroup, presentIfNeeded: false)
         }
         .onChange(of: presentation.toolCallSummaryMode) { _, _ in
+            guard !group.tools.isEmpty else { return }
             syncStripStore(for: group)
         }
+        .accessibilityElement(children: .contain)
         .accessibilityIdentifier("NativeChat.toolGroup.\(group.id)")
+    }
+
+    private func standaloneThinkingPillRow(_ accessory: NativeToolStripThinkingAccessory) -> some View {
+        HStack(spacing: 8) {
+            NativeThinkingPillButton(
+                stepCount: accessory.stepCount,
+                isStreaming: accessory.isStreaming,
+                isExpanded: accessory.isExpanded,
+                surface: .canvas,
+                action: accessory.onToggle
+            )
+            Spacer(minLength: 0)
+        }
+        .frame(minHeight: 44)
     }
 
     private var visibleToolsForList: [NativeToolStripItem] {
@@ -2019,17 +2225,118 @@ private struct NativeChatTaskRunEmbedView: View {
     }
 }
 
+/// Groups consecutive standard agent-comms rows into one calm inset-grouped card
+/// (inset hairline dividers, unified icon badges) while letting `present_chats`
+/// render its own live session list directly in the stream.
+@available(iOS 16.0, macOS 14.0, *)
+private struct NativeChatAgentCommsSectionView: View {
+    let items: [NativeChatAgentCommsItem]
+    var bridge: AgentBridge? = nil
+    var chatId: String? = nil
+    let onOpen: (String) -> Void
+
+    private enum Segment: Identifiable {
+        case present(NativeChatAgentCommsItem)
+        case grouped([NativeChatAgentCommsItem])
+
+        var id: String {
+            switch self {
+            case .present(let item): return "present:\(item.id)"
+            case .grouped(let group): return "group:\(group.first?.id ?? "")"
+            }
+        }
+    }
+
+    private var segments: [Segment] {
+        var result: [Segment] = []
+        var buffer: [NativeChatAgentCommsItem] = []
+
+        func flush() {
+            guard !buffer.isEmpty else { return }
+            result.append(.grouped(buffer))
+            buffer.removeAll(keepingCapacity: true)
+        }
+
+        for item in items {
+            let isPresentCard = item.presentation.kind == "present" && item.presentation.status.tone != "error"
+            if isPresentCard {
+                flush()
+                result.append(.present(item))
+            } else {
+                buffer.append(item)
+            }
+        }
+        flush()
+        return result
+    }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            ForEach(segments) { segment in
+                switch segment {
+                case .present(let item):
+                    NativeChatAgentCommsRowView(
+                        item: item,
+                        bridge: bridge,
+                        chatId: chatId,
+                        isGroupedMember: false
+                    ) {
+                        onOpen(item.id)
+                    }
+                    .nativeChatRowStateScope("agentComms:\(item.id)")
+
+                case .grouped(let groupItems):
+                    VStack(alignment: .leading, spacing: 0) {
+                        ForEach(Array(groupItems.enumerated()), id: \.element.id) { index, item in
+                            if index > 0 {
+                                Rectangle()
+                                    .fill(Color.ripul(.separator).opacity(0.6))
+                                    .frame(height: 0.5)
+                                    .padding(.leading, 50)
+                            }
+                            NativeChatAgentCommsRowView(
+                                item: item,
+                                bridge: bridge,
+                                chatId: chatId,
+                                isGroupedMember: true
+                            ) {
+                                onOpen(item.id)
+                            }
+                            .nativeChatRowStateScope("agentComms:\(item.id)")
+                        }
+                    }
+                    .background(
+                        RoundedRectangle(cornerRadius: 14, style: .continuous)
+                            .fill(Color.ripul(.text).opacity(0.04))
+                    )
+                    .overlay(
+                        RoundedRectangle(cornerRadius: 14, style: .continuous)
+                            .strokeBorder(Color.ripul(.separator).opacity(0.75), lineWidth: 0.5)
+                    )
+                }
+            }
+        }
+    }
+}
+
 @available(iOS 16.0, macOS 14.0, *)
 private struct NativeChatAgentCommsRowView: View {
     let item: NativeChatAgentCommsItem
     var bridge: AgentBridge? = nil
     var chatId: String? = nil
+    var isGroupedMember: Bool = false
     let onOpen: () -> Void
+    @Environment(\.ripulSessionListModel) private var listModel
     @NativeRowState("isExpanded") private var isExpanded = false
     @NativeRowState("showCallDetails") private var showCallDetails = false
 
     var body: some View {
-        let comms = item.presentation
+        let comms = NativeChatSessionListResolver.resolvedPresentation(
+            for: item.presentation,
+            fallbackAgentId: item.detail?.renderArguments?.objectValue?.string("agentId"),
+            listModel: listModel,
+            bridge: bridge
+        )
         let isError = comms.status.tone == "error"
         if comms.kind == "present" && !isError {
             NativeChatSessionListView(
@@ -2048,28 +2355,49 @@ private struct NativeChatAgentCommsRowView: View {
 
     @ViewBuilder
     private func standardCardBody(comms: AgentCommsPresentation, isError: Bool) -> some View {
-        let statusColor: Color = isError
-            ? .ripul(.danger)
-            : comms.status.tone == "pending"
-                ? .ripul(.warning)
-                : .ripul(.textSecondary)
+        let visualState = isError ? .error : comms.rowVisualState(callStatus: item.detail?.status)
+        let statusColor: Color = switch visualState {
+        case .error: .ripul(.danger)
+        case .spinning, .waitingNotice: .ripul(.warning)
+        case .settled: .ripul(.textSecondary)
+        }
+        let badgeTint: Color = switch visualState {
+        case .error: .ripul(.danger).opacity(0.14)
+        case .spinning, .waitingNotice: .ripul(.warning).opacity(0.14)
+        case .settled: Color.ripul(.text).opacity(0.07)
+        }
+        let symbolName: String = switch visualState {
+        case .error: "xmark.circle.fill"
+        case .waitingNotice: "clock"
+        case .spinning, .settled:
+            comms.kind == "search" ? "magnifyingglass" : "bubble.left.and.bubble.right.fill"
+        }
         let titleLine = comms.target.name.isEmpty ? comms.verb : "\(comms.verb) \(comms.target.name)"
 
-        VStack(alignment: .leading, spacing: 0) {
+        let content = VStack(alignment: .leading, spacing: 0) {
             Button {
                 withAnimation(.easeInOut(duration: 0.18)) {
                     isExpanded.toggle()
                 }
             } label: {
                 HStack(alignment: .center, spacing: 10) {
-                    Image(systemName: isError ? "xmark.circle.fill" : "bubble.left.and.bubble.right.fill")
-                        .font(.ripulIcon(size: 13, weight: .semibold))
-                        .foregroundStyle(statusColor)
-                        .frame(width: 20, height: 20)
+                    ZStack {
+                        Circle()
+                            .fill(badgeTint)
+                        if visualState == .spinning {
+                            RenderServerSpinner(color: .ripul(.warning), size: 12)
+                        } else {
+                            Image(systemName: symbolName)
+                                .font(.ripulIcon(size: 11, weight: .semibold))
+                                .foregroundStyle(statusColor)
+                        }
+                    }
+                    .frame(width: 26, height: 26)
+                    .accessibilityHidden(true)
 
                     VStack(alignment: .leading, spacing: 2) {
                         Text(titleLine)
-                            .font(.ripul(.subheadline, weight: .semibold))
+                            .font(.ripul(.subheadline, weight: .medium))
                             .foregroundStyle(.ripul(.text))
                             .lineLimit(2)
                             .multilineTextAlignment(.leading)
@@ -2090,14 +2418,18 @@ private struct NativeChatAgentCommsRowView: View {
                         .foregroundStyle(.ripul(.textTertiary))
                         .rotationEffect(.degrees(isExpanded ? 90 : 0))
                 }
-                .padding(.horizontal, 12)
+                .padding(.horizontal, 14)
                 .padding(.vertical, 10)
                 .contentShape(Rectangle())
             }
             .buttonStyle(.plain)
 
             if isExpanded {
-                Divider()
+                Rectangle()
+                    .fill(Color.ripul(.separator).opacity(0.55))
+                    .frame(height: 0.5)
+                    .padding(.horizontal, 14)
+
                 VStack(alignment: .leading, spacing: 8) {
                     if let sessions = comms.sessions {
                         NativeChatSessionListView(
@@ -2183,23 +2515,130 @@ private struct NativeChatAgentCommsRowView: View {
                             .buttonStyle(.plain)
                     }
                 }
-                .padding(.horizontal, 12)
+                .padding(.horizontal, 14)
                 .padding(.vertical, 10)
             }
         }
-        .background(
-            RoundedRectangle(cornerRadius: 12, style: .continuous)
-                .fill(Color.ripul(.text).opacity(0.03))
-        )
-        .overlay(
-            RoundedRectangle(cornerRadius: 12, style: .continuous)
-                .strokeBorder(Color.ripul(.separator), lineWidth: 1)
-        )
+        .accessibilityElement(children: .contain)
         .accessibilityIdentifier("NativeChat.agentComms.\(item.id)")
+
+        if isGroupedMember {
+            content
+        } else {
+            content
+                .background(
+                    RoundedRectangle(cornerRadius: 14, style: .continuous)
+                        .fill(Color.ripul(.text).opacity(0.04))
+                )
+                .overlay(
+                    RoundedRectangle(cornerRadius: 14, style: .continuous)
+                        .strokeBorder(Color.ripul(.separator).opacity(0.75), lineWidth: 0.5)
+                )
+        }
     }
 }
 
 // MARK: - 3. Thinking Peer Row / Collapsible Thinking Section
+
+/// Multi-step folded thinking panel rendered directly beneath a coalesced work burst's
+/// activity strip when the user taps its `Thinking [N]` pill.
+@available(iOS 16.0, macOS 14.0, *)
+private struct NativeFoldedThinkingStepsPanel: View {
+    let steps: [NativeChatThinkingStep]
+    let onPinOpen: () -> Void
+    let onCollapse: () -> Void
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            HStack(spacing: 6) {
+                Button(action: onCollapse) {
+                    HStack(spacing: 6) {
+                        if steps.contains(where: \.isStreaming) {
+                            RenderServerSpinner(color: .ripul(.info), size: 12)
+                        } else {
+                            Image(systemName: "brain.head.profile")
+                                .font(.ripulIcon(size: 11, weight: .semibold))
+                                .foregroundStyle(.ripul(.info))
+                        }
+                        Text(steps.count > 1 ? "Thinking · \(steps.count) steps" : "Thinking")
+                            .font(.ripul(.caption, weight: .semibold))
+                            .foregroundStyle(.ripul(.info))
+                    }
+                    .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel("Collapse Thinking")
+                Spacer(minLength: 8)
+                Button(action: onPinOpen) {
+                    Image(systemName: "pin")
+                        .font(.ripulIcon(size: 11, weight: .semibold))
+                        .foregroundStyle(.ripul(.textTertiary))
+                        .frame(width: 24, height: 22)
+                        .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel("Keep Thinking Open")
+                .accessibilityIdentifier("NativeChat.thinking.pin")
+                Button(action: onCollapse) {
+                    Image(systemName: "chevron.up")
+                        .font(.ripulIcon(size: 10, weight: .semibold))
+                        .foregroundStyle(.ripul(.textTertiary))
+                        .frame(width: 24, height: 22)
+                        .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel("Hide Thinking")
+                .accessibilityIdentifier("NativeChat.thinking.collapse")
+            }
+
+            ForEach(Array(steps.enumerated()), id: \.element.id) { index, step in
+                if index > 0 {
+                    Rectangle()
+                        .fill(Color.ripul(.separator).opacity(0.55))
+                        .frame(height: 0.5)
+                }
+                VStack(alignment: .leading, spacing: 4) {
+                    if steps.count > 1 {
+                        HStack(spacing: 5) {
+                            Text("Step \(index + 1)")
+                                .font(.ripul(.caption2, weight: .semibold))
+                                .foregroundStyle(.ripul(.textTertiary))
+                                .monospacedDigit()
+                            if let nextLabel = step.nextActivityLabel, !nextLabel.isEmpty {
+                                Text("·")
+                                    .font(.ripul(.caption2))
+                                    .foregroundStyle(.ripul(.textTertiary))
+                                Text(nextLabel)
+                                    .font(.ripul(.caption2, weight: .medium))
+                                    .foregroundStyle(.ripul(.textSecondary))
+                                    .lineLimit(1)
+                            }
+                        }
+                    }
+                    if !step.content.isEmpty {
+                        NativeChatMarkdownBody(content: step.content)
+                            .nativeChatRowStateScope("thinking:\(step.id)")
+                            .font(.ripul(.callout))
+                            .foregroundStyle(.ripul(.textSecondary))
+                    }
+                }
+            }
+        }
+        .padding(.leading, 14)
+        .padding([.trailing, .vertical], 11)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(Color.ripul(.info).opacity(0.07), in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+        .overlay(alignment: .leading) {
+            RoundedRectangle(cornerRadius: 1.5)
+                .fill(Color.ripul(.info))
+                .frame(width: 2.5)
+                .padding(.vertical, 6)
+                .padding(.leading, 3)
+        }
+        .accessibilityElement(children: .contain)
+        .accessibilityIdentifier("NativeChat.thinking.content")
+    }
+}
 
 /// A turn's thinking, drawn as the web's `ThinkingPeer` draws it for the same
 /// setting: nothing, a lozenge that opens it, or the whole text under a header.
@@ -2208,6 +2647,7 @@ private struct NativeThinkingPeerView: View {
     let thinking: String
     let isStreaming: Bool
     let mode: ThinkingDisplayMode
+    var surface: NativeThinkingPillButton.Surface = .canvas
     /// Sets every chat's thinking display: the open panel's close button
     /// folds them all, an opened lozenge's pin opens them all.
     let onSetMode: (ThinkingDisplayMode) -> Void
@@ -2227,6 +2667,7 @@ private struct NativeThinkingPeerView: View {
                         pinButton
                     }
                 }
+                .frame(minHeight: surface == .canvas ? 44 : 0)
                 if isExpanded {
                     thinkingPanel(withHeader: false)
                 }
@@ -2257,33 +2698,16 @@ private struct NativeThinkingPeerView: View {
     }
 
     private var foldedToggle: some View {
-        Button {
+        NativeThinkingPillButton(
+            stepCount: 1,
+            isStreaming: isStreaming,
+            isExpanded: isExpanded,
+            surface: surface
+        ) {
             withAnimation(.easeInOut(duration: 0.18)) {
                 isExpanded.toggle()
             }
-        } label: {
-            HStack(spacing: 6) {
-                statusIcon
-                Text(isStreaming ? "Thinking…" : (isExpanded ? "Hide Thinking" : "Show Thinking"))
-                    .font(.ripul(.caption, weight: .medium))
-                    .foregroundStyle(.ripul(.textSecondary))
-                Image(systemName: isExpanded ? "chevron.up" : "chevron.down")
-                    .font(.ripulIcon(size: 10, weight: .semibold))
-                    .foregroundStyle(.ripul(.textTertiary))
-            }
-            .padding(.horizontal, 10)
-            .padding(.vertical, 5)
-            .background(
-                Capsule(style: .continuous)
-                    .fill(Color.ripul(.surface))
-                    .overlay(
-                        Capsule(style: .continuous)
-                            .strokeBorder(Color.ripul(.separator), lineWidth: 1)
-                    )
-            )
         }
-        .buttonStyle(.plain)
-        .accessibilityIdentifier("NativeChat.thinking.toggle")
     }
 
     /// The text on the web's tint, with its accent bar down the leading edge.
@@ -2317,16 +2741,16 @@ private struct NativeThinkingPeerView: View {
                 .font(.ripul(.callout))
                 .foregroundStyle(.ripul(.textSecondary))
         }
-        .padding(.leading, 13)
+        .padding(.leading, 14)
         .padding([.trailing, .vertical], 10)
         .frame(maxWidth: .infinity, alignment: .leading)
-        .background(Color.ripul(.info).opacity(0.08), in: RoundedRectangle(cornerRadius: 8, style: .continuous))
+        .background(Color.ripul(.info).opacity(0.07), in: RoundedRectangle(cornerRadius: 10, style: .continuous))
         .overlay(alignment: .leading) {
             RoundedRectangle(cornerRadius: 1.5)
                 .fill(Color.ripul(.info))
-                .frame(width: 3)
-                .padding(.vertical, 4)
-                .padding(.leading, 2)
+                .frame(width: 2.5)
+                .padding(.vertical, 6)
+                .padding(.leading, 3)
         }
         // A container of its own, so the close button keeps its identifier.
         .accessibilityElement(children: .contain)
@@ -2354,6 +2778,7 @@ private struct NativeUserMessageRowView: View {
     var presentation: NativeChatPresentationConfig = .default
     let isToolbarOpen: Bool
     let isHighlighted: Bool
+    var isPinned: Bool = false
     let onToggleToolbar: () -> Void
     let onReply: (() -> Void)?
     let onScrollToMessage: (String) -> Void
@@ -2368,6 +2793,7 @@ private struct NativeUserMessageRowView: View {
         presentation.resolvedCornerRadius ?? 10
     }
 
+    @Environment(\.ripulSessionListModel) private var listModel
     @NativeRowState("user.expandedTagId") private var expandedTagId: String? = nil
     /// The pills a tap shows, as this row animates them.
     private var pills = NativeEdgePills()
@@ -2384,20 +2810,50 @@ private struct NativeUserMessageRowView: View {
 
     private var showsLeadingAvatar: Bool {
         if message.isRoom { return isAgentOrNotice }
-        return message.isGroupChat && !message.isOwnMessage
+        return isAgentOrNotice || (message.isGroupChat && !message.isOwnMessage)
     }
 
-    private var showsAdaptiveAvatarLayout: Bool {
-        showsLeadingAvatar || isRoomHumanMessage
+    /// Circular 30pt photo avatars belong strictly to real human participants beside their
+    /// bubbles (rooms and shared group chats). Agents and notices identify themselves via
+    /// their top-edge cut-in tab instead of floating an icon outside the card.
+    private var showsSideHumanAvatar: Bool {
+        if message.isRoom { return !isAgentOrNotice }
+        return message.isGroupChat && !message.isOwnMessage && !isAgentOrNotice
     }
 
-    /// Rooms omit the outer vertical cyan bar on chat bubbles; quoted messages inside keep theirs.
+    /// Clean sender label for the top-edge cut-in tab across rooms, notices, peer agents,
+    /// and shared group chats.
+    private var resolvedSenderText: String {
+        let raw = NativeRoomTabBubbleLayout.cleanSenderLabel(message.senderLabel, isRoom: message.isRoom)
+        let resolved = NativeChatSessionListResolver.resolvedSenderLabel(
+            raw,
+            sender: message.senderAgent,
+            listModel: listModel,
+            bridge: bridge
+        )
+        if !resolved.isEmpty { return resolved }
+        if let notice = message.senderNotice { return notice.label }
+        return ""
+    }
+
+    /// Every attributed message (rooms, notices, peer agents, and shared group messages
+    /// carrying a sender label) uses the unified top-edge `NativeEdgeCutIn` sender tab.
+    private var usesSenderTabLayout: Bool {
+        if message.isRoom { return true }
+        if isAgentOrNotice { return true }
+        if message.isGroupChat && (!message.isOwnMessage || !resolvedSenderText.isEmpty) { return true }
+        return false
+    }
+
+    /// Only plain un-tabbed solo user bubbles keep the outer vertical cyan bar;
+    /// rooms, notices, peer agents, and tabbed group bubbles use clean bordered cards
+    /// (quoted reply banners inside keep their cyan bar).
     private var showsBubbleStripe: Bool {
-        !message.isRoom
+        !message.isRoom && !isAgentOrNotice && !usesSenderTabLayout
     }
 
     private var showsBubbleAccentTint: Bool {
-        !(message.isRoom && showsLeadingAvatar)
+        !isAgentOrNotice && message.trainyardJob == nil && message.trainyardNotice == nil
     }
 
     /// A tap on the bubble opens or closes its pills; one that opens them is the
@@ -2412,15 +2868,27 @@ private struct NativeUserMessageRowView: View {
         VStack(alignment: showsLeadingAvatar ? .leading : .trailing, spacing: 4) {
             if let job = message.trainyardJob {
                 trainyardJobRow(job)
-            } else if message.isRoom {
-                let senderText = NativeRoomTabBubbleLayout.cleanSenderLabel(message.senderLabel, isRoom: true)
+            } else if let notice = message.trainyardNotice {
+                trainyardNoticeRow(notice)
+            } else if usesSenderTabLayout, let part = message.part, !part.isFirst {
+                partTabBubble(
+                    part,
+                    leading: showsLeadingAvatar,
+                    showsSideAvatar: showsSideHumanAvatar,
+                    senderText: resolvedSenderText
+                )
+            } else if usesSenderTabLayout {
+                let senderText = resolvedSenderText
                 NativeRoomTabBubbleLayout(
                     alignment: showsLeadingAvatar ? .leading : .trailing,
-                    showsSideAvatar: isRoomHumanMessage,
-                    hasTab: !senderText.isEmpty
+                    showsSideAvatar: showsSideHumanAvatar,
+                    showAvatar: message.part?.isLast ?? true,
+                    hasTab: !senderText.isEmpty,
+                    forceFullWidth: message.part != nil,
+                    bottomPad: message.part.map { $0.isLast ? 10 : 0 } ?? 10
                 ) {
-                    wholeAdaptiveBubbleChrome(leading: showsLeadingAvatar)
-                    if isRoomHumanMessage {
+                    adaptiveBubbleChrome(leading: showsLeadingAvatar)
+                    if showsSideHumanAvatar && (message.part?.isLast ?? true) {
                         NativeParticipantAvatarView(
                             name: senderText.isEmpty ? "Participant" : senderText,
                             avatarUrl: message.avatarUrl,
@@ -2430,44 +2898,14 @@ private struct NativeUserMessageRowView: View {
                     } else {
                         Color.clear.frame(width: 0, height: 0)
                     }
-                    bubbleInnerContent(includeSenderHeader: false)
+                    bubbleInnerContent(includeSenderHeader: false, hasSenderTab: !senderText.isEmpty)
                         .contentShape(Rectangle())
                         .nativeRowTap { toggleToolbar(at: $0) }
                     if !senderText.isEmpty {
-                        roomSenderCutInTab(senderText: senderText)
+                        senderCutInTab(senderText: senderText)
                     } else {
                         Color.clear.frame(width: 0, height: 0)
                     }
-                }
-            } else if showsAdaptiveAvatarLayout, let part = message.part, !part.isFirst {
-                partAdaptiveBubble(part, leading: showsLeadingAvatar)
-            } else if showsAdaptiveAvatarLayout {
-                let senderText = NativeRoomTabBubbleLayout.cleanSenderLabel(message.senderLabel, isRoom: false)
-                NativeAdaptiveGroupBubbleLayout(
-                    alignment: showsLeadingAvatar ? .leading : .trailing,
-                    hasSender: !senderText.isEmpty,
-                    showsStripe: showsBubbleStripe
-                ) {
-                    adaptiveBubbleChrome(leading: showsLeadingAvatar)
-                    if let sender = message.senderNotice {
-                        NativeChatNoticeAvatar(sender: sender)
-                    } else if let sender = message.senderAgent {
-                        NativeChatAgentAvatar(sender: sender, sessionList: bridge?.sessionList)
-                    } else {
-                        NativeParticipantAvatarView(
-                            name: message.senderLabel ?? "Participant",
-                            avatarUrl: message.avatarUrl,
-                            identity: message.senderUserId ?? message.senderLabel ?? "Participant",
-                            size: 30
-                        )
-                    }
-                    Text(senderText)
-                        .font(.ripul(.caption, weight: .semibold))
-                        .foregroundStyle(.ripul(.accent))
-                        .lineLimit(1)
-                    bubbleInnerContent(includeSenderHeader: false)
-                        .contentShape(Rectangle())
-                        .nativeRowTap { toggleToolbar(at: $0) }
                 }
             } else {
                 HStack(alignment: .bottom, spacing: 8) {
@@ -2484,38 +2922,94 @@ private struct NativeUserMessageRowView: View {
 
     @ViewBuilder
     private func trainyardJobRow(_ job: NativeTrainyardJobNotice) -> some View {
-        VStack(alignment: .leading, spacing: 4) {
-            HStack(spacing: 6) {
-                NativeChatNoticeAvatar(sender: .trainyard)
-                    .frame(width: 24, height: 24)
-                Text("Trainyard")
-                    .font(.ripul(.caption, weight: .semibold))
-                    .foregroundStyle(.ripul(.textSecondary))
-                    .lineLimit(1)
+        let sender = message.senderNotice ?? .trainyard
+        let cardOutline: Color = isHighlighted ? Color.ripul(.info) : Color.ripul(.separator)
+        NativeTrainyardJobNoticeCard(
+            job: job,
+            isHighlighted: isHighlighted,
+            cornerRadius: bubbleRadius,
+            hasTopSenderTab: true,
+            onToggleToolbar: { toggleToolbar(at: $0) }
+        )
+        .overlay(alignment: .topLeading) {
+            NativeEdgeCutIn(edge: .top, ground: Color.ripul(.surface), tint: .clear, outline: cardOutline) {
+                HStack(spacing: 4) {
+                    Image(systemName: sender.symbol)
+                        .font(.ripulIcon(size: 10, weight: .semibold))
+                        .foregroundStyle(sender.tintColor)
+                    Text(sender.label)
+                        .font(.ripul(size: 11, weight: .medium))
+                        .tracking(0.11)
+                        .foregroundStyle(sender.tintColor)
+                        .lineLimit(1)
+                }
             }
-            NativeTrainyardJobNoticeCard(
-                job: job,
-                isHighlighted: isHighlighted,
-                onToggleToolbar: { toggleToolbar(at: $0) }
-            )
-            .overlay(alignment: .topLeading) { edgeActions(from: .leading) }
-            .overlay(alignment: .bottomTrailing) { edgeTime }
+            .opacity(pills.shown ? 0 : 1)
+            .animation(pills.shown ? NativeEdgeMetrics.revealSpring : NativeEdgeMetrics.dismissSpring, value: pills.shown)
+            .allowsHitTesting(false)
+            .padding(.leading, 10)
+            .offset(y: -NativeEdgeMetrics.cutInHeight / 2)
+            .accessibilityElement(children: .combine)
+            .accessibilityIdentifier("NativeChat.senderTab.\(message.id)")
         }
+        .overlay(alignment: .topLeading) { edgeActions(from: .leading) }
+        .overlay(alignment: .bottomTrailing) { edgeTime }
+        .padding(.top, NativeEdgeMetrics.pillHeight / 2)
         .frame(maxWidth: .infinity, alignment: .leading)
     }
 
-    /// Top-edge sender tab cut into a room bubble's border, matching the assistant
-    /// card's respondent notch (`NativeEdgeCutIn`). Stays in layout when actions open
-    /// so short bubbles never shift width, fading out cleanly in step with the pills.
     @ViewBuilder
-    private func roomSenderCutInTab(senderText: String) -> some View {
-        let accentTint: Color = showsBubbleAccentTint ? Color.ripul(.accent).opacity(0.08) : .clear
+    private func trainyardNoticeRow(_ notice: NativeTrainyardNotice) -> some View {
+        let sender = message.senderNotice ?? .trainyard
+        let cardOutline: Color = isHighlighted ? Color.ripul(.info) : Color.ripul(.separator)
+        NativeTrainyardNoticeCard(
+            notice: notice,
+            isHighlighted: isHighlighted,
+            cornerRadius: bubbleRadius,
+            hasTopSenderTab: true,
+            onToggleToolbar: { toggleToolbar(at: $0) }
+        )
+        .overlay(alignment: .topLeading) {
+            NativeEdgeCutIn(edge: .top, ground: Color.ripul(.surface), tint: .clear, outline: cardOutline) {
+                HStack(spacing: 4) {
+                    Image(systemName: sender.symbol)
+                        .font(.ripulIcon(size: 10, weight: .semibold))
+                        .foregroundStyle(sender.tintColor)
+                    Text(sender.label)
+                        .font(.ripul(size: 11, weight: .medium))
+                        .tracking(0.11)
+                        .foregroundStyle(sender.tintColor)
+                        .lineLimit(1)
+                }
+            }
+            .opacity(pills.shown ? 0 : 1)
+            .animation(pills.shown ? NativeEdgeMetrics.revealSpring : NativeEdgeMetrics.dismissSpring, value: pills.shown)
+            .allowsHitTesting(false)
+            .padding(.leading, 10)
+            .offset(y: -NativeEdgeMetrics.cutInHeight / 2)
+            .accessibilityElement(children: .combine)
+            .accessibilityIdentifier("NativeChat.senderTab.\(message.id)")
+        }
+        .overlay(alignment: .topLeading) { edgeActions(from: .leading) }
+        .overlay(alignment: .bottomTrailing) { edgeTime }
+        .padding(.top, NativeEdgeMetrics.pillHeight / 2)
+        .frame(maxWidth: .infinity, alignment: .leading)
+    }
+
+    /// Top-edge sender tab cut into a card's border, matching the assistant card's
+    /// respondent notch (`NativeEdgeCutIn`). Stays in layout when actions open so
+    /// short bubbles never shift width, fading out cleanly in step with the pills.
+    @ViewBuilder
+    private func senderCutInTab(senderText: String) -> some View {
+        let customFill = customBubbleColor
+        let ground: Color = customFill?.swiftUIColor ?? Color.ripul(.surface)
+        let accentTint: Color = (customFill == nil && showsBubbleAccentTint) ? Color.ripul(.accent).opacity(0.08) : .clear
         let labelTint: Color = {
             if let sender = message.senderAgent { return sender.accentColor }
             if let sender = message.senderNotice { return sender.tintColor }
             return Color.ripul(.accent)
         }()
-        NativeEdgeCutIn(edge: .top, ground: Color.ripul(.surface), tint: accentTint, outline: bubbleStroke) {
+        NativeEdgeCutIn(edge: .top, ground: ground, tint: accentTint, outline: bubbleStroke) {
             HStack(spacing: 4) {
                 if let sender = message.senderNotice {
                     Image(systemName: sender.symbol)
@@ -2524,6 +3018,10 @@ private struct NativeUserMessageRowView: View {
                 } else if let sender = message.senderAgent {
                     NativeChatAgentIcon(sender: sender, sessionList: bridge?.sessionList, size: 11)
                         .frame(width: 13, height: 13)
+                } else if message.isVoice {
+                    Image(systemName: "waveform")
+                        .font(.ripulIcon(size: 10, weight: .semibold))
+                        .foregroundStyle(labelTint)
                 }
                 Text(senderText)
                     .font(.ripul(size: 11, weight: .medium))
@@ -2535,7 +3033,8 @@ private struct NativeUserMessageRowView: View {
         .opacity(pills.shown ? 0 : 1)
         .animation(pills.shown ? NativeEdgeMetrics.revealSpring : NativeEdgeMetrics.dismissSpring, value: pills.shown)
         .allowsHitTesting(false)
-        .accessibilityIdentifier("NativeChat.roomSenderTab.\(message.id)")
+        .accessibilityElement(children: .combine)
+        .accessibilityIdentifier("NativeChat.senderTab.\(message.id)")
     }
 
     @ViewBuilder
@@ -2556,27 +3055,77 @@ private struct NativeUserMessageRowView: View {
         }
     }
 
-    /// A later part of a split adaptive-avatar message: full width under the first part's header.
-    private func partAdaptiveBubble(_ part: NativeChatMessagePart, leading: Bool) -> some View {
+    /// A later part of a split tabbed message (`splitTallMessages`): aligns flush with
+    /// `NativeRoomTabBubbleLayout` across rooms, shared chats, notices, and peer agents.
+    private func partTabBubble(
+        _ part: NativeChatMessagePart,
+        leading: Bool,
+        showsSideAvatar: Bool,
+        senderText: String
+    ) -> some View {
         let gap: CGFloat = 10
-        let stripeInset: CGFloat = showsBubbleStripe ? 3 : 0
-        return bubbleInnerContent(includeSenderHeader: false)
-            .padding(.leading, leading ? 12 + stripeInset : 12)
-            .padding(.trailing, leading ? 12 : 12 + stripeInset)
+        let content = bubbleInnerContent(includeSenderHeader: false, hasSenderTab: !senderText.isEmpty)
+            .padding(.horizontal, 12)
             .padding(.bottom, part.isLast ? 10 : 0)
             .frame(maxWidth: .infinity, alignment: .leading)
             .background(alignment: .top) {
                 NativeMessagePartChrome(first: false, last: part.isLast, stroke: bubbleStroke,
                                         lineWidth: isHighlighted ? 2 : 1, stripeLeading: leading,
-                                        showsStripe: showsBubbleStripe, showsAccentTint: showsBubbleAccentTint)
+                                        showsStripe: false, showsAccentTint: showsBubbleAccentTint)
                     .padding(.top, -2)
                     .padding(.bottom, part.isLast ? 0 : -(gap + 2))
                     .mask(Rectangle().padding(.bottom, part.isLast ? 0 : -(gap + 1)))
             }
             .overlay(alignment: leading ? .topLeading : .topTrailing) { edgeActions(from: leading ? .leading : .trailing) }
+            .overlay(alignment: leading ? .topTrailing : .topLeading) {
+                if part.isFirst && isPinned && !pills.shown {
+                    NativePinnedBubbleBadge()
+                        .padding(leading ? .trailing : .leading, 10)
+                        .offset(y: -NativeEdgeMetrics.cutInHeight / 2)
+                }
+            }
             .overlay(alignment: .bottomTrailing) { if part.isLast { edgeTime } }
             .contentShape(Rectangle())
             .nativeRowTap { toggleToolbar(at: $0) }
+
+        return Group {
+            if showsSideAvatar && !leading {
+                HStack(alignment: .bottom, spacing: 8) {
+                    content
+                        .padding(.leading, 36)
+                    if part.isLast {
+                        NativeParticipantAvatarView(
+                            name: senderText.isEmpty ? "Participant" : senderText,
+                            avatarUrl: message.avatarUrl,
+                            identity: message.senderUserId ?? (senderText.isEmpty ? "Participant" : senderText),
+                            size: 30
+                        )
+                    } else {
+                        Color.clear.frame(width: 30, height: 1)
+                    }
+                }
+            } else if showsSideAvatar && leading {
+                HStack(alignment: .bottom, spacing: 8) {
+                    if part.isLast {
+                        NativeParticipantAvatarView(
+                            name: senderText.isEmpty ? "Participant" : senderText,
+                            avatarUrl: message.avatarUrl,
+                            identity: message.senderUserId ?? (senderText.isEmpty ? "Participant" : senderText),
+                            size: 30
+                        )
+                    } else {
+                        Color.clear.frame(width: 30, height: 1)
+                    }
+                    content
+                        .padding(.trailing, 36)
+                }
+            } else if !leading {
+                content
+                    .padding(.leading, 36)
+            } else {
+                content
+            }
+        }
     }
 
     private func wholeAdaptiveBubbleChrome(leading: Bool) -> some View {
@@ -2592,6 +3141,13 @@ private struct NativeUserMessageRowView: View {
         // Anchor tap-revealed actions on the bubble's own edge so short bubbles
         // never push them off the screen.
         .overlay(alignment: leading ? .topLeading : .topTrailing) { edgeActions(from: leading ? .leading : .trailing) }
+        .overlay(alignment: leading ? .topTrailing : .topLeading) {
+            if isPinned && !pills.shown {
+                NativePinnedBubbleBadge()
+                    .padding(leading ? .trailing : .leading, 10)
+                    .offset(y: -NativeEdgeMetrics.cutInHeight / 2)
+            }
+        }
         .overlay(alignment: .bottomTrailing) { edgeTime }
         .contentShape(RoundedRectangle(cornerRadius: bubbleRadius, style: .continuous))
         .nativeRowTap { toggleToolbar(at: $0) }
@@ -2710,13 +3266,13 @@ private struct NativeUserMessageRowView: View {
     }
 
     @ViewBuilder
-    private func bubbleInnerContent(includeSenderHeader: Bool) -> some View {
+    private func bubbleInnerContent(includeSenderHeader: Bool, hasSenderTab: Bool = false) -> some View {
         VStack(alignment: .leading, spacing: 8) {
             if includeSenderHeader, showsLeadingAvatar, let sender = message.senderLabel, !sender.isEmpty {
                 Text(sender)
                     .font(.ripul(.caption, weight: .semibold))
                     .foregroundStyle(.ripul(.accent))
-            } else if let sender = message.senderLabel, !sender.isEmpty, message.isGroupChat, !showsAdaptiveAvatarLayout {
+            } else if let sender = message.senderLabel, !sender.isEmpty, message.isGroupChat, !usesSenderTabLayout {
                 HStack(spacing: 4) {
                     Text(sender)
                         .font(.ripul(.caption2, weight: .semibold))
@@ -2727,7 +3283,7 @@ private struct NativeUserMessageRowView: View {
                             .foregroundStyle(.ripul(.textSecondary))
                     }
                 }
-            } else if message.isVoice {
+            } else if message.isVoice && !hasSenderTab {
                 HStack(spacing: 4) {
                     Image(systemName: "waveform")
                         .font(.ripulIcon(size: 10))
@@ -2879,6 +3435,39 @@ private struct NativeUserMessageRowView: View {
                     .font(.ripul(.caption))
                     .foregroundStyle(.ripul(.textSecondary))
             }
+            #if os(iOS)
+            if let topicId = message.filedTopicId, let topicTitle = message.filedTopicTitle, let bridge {
+                Button {
+                    let roomChatId = bridge.canonicalHostChatId(for: message.chatId) ?? message.chatId ?? ""
+                    let req = QuestionThreadOpenRequest(
+                        chatId: roomChatId,
+                        questionId: "",
+                        title: topicTitle,
+                        question: "",
+                        threadId: topicId
+                    )
+                    if !bridge.roomTopics.openTopic(req) {
+                        QuestionThreadWindow.show(bridge: bridge, request: req)
+                    }
+                } label: {
+                    HStack(spacing: 5) {
+                        Image(systemName: "square.stack.3d.up.fill")
+                            .font(.ripulIcon(.caption2))
+                        Text("Filed to \(topicTitle)")
+                            .font(.ripul(.caption, weight: .semibold))
+                            .lineLimit(1)
+                        Image(systemName: "chevron.right")
+                            .font(.ripulIcon(.caption2, weight: .semibold))
+                    }
+                    .foregroundStyle(.ripul(.accent))
+                    .padding(.horizontal, 10)
+                    .padding(.vertical, 4)
+                    .background(Color.ripul(.accent).opacity(0.11), in: Capsule())
+                }
+                .buttonStyle(.plain)
+                .accessibilityIdentifier("NativeChat.filedTopicPill")
+            }
+            #endif
         }
     }
 
@@ -3023,11 +3612,13 @@ private struct NativeAssistantMessageRowView: View {
     var presentation: NativeChatPresentationConfig = .default
     let isToolbarOpen: Bool
     let isHighlighted: Bool
+    var isPinned: Bool = false
     let thinkingMode: ThinkingDisplayMode
     let onSetThinkingMode: (ThinkingDisplayMode) -> Void
     let onToggleToolbar: () -> Void
     let onReply: (() -> Void)?
     let onZoomImage: ([NativeChatImageAttachment], Int) -> Void
+    var onOpenCompare: (([NativeChatImageAttachment], Int) -> Void)? = nil
 
     private var canvasGround: Color {
         Color(cssColor: presentation.effectiveCanvasBackgroundHex) ?? Color.ripul(.canvas)
@@ -3048,6 +3639,7 @@ private struct NativeAssistantMessageRowView: View {
     @NativeRowState("assistant.showRespondentMeta") private var showRespondentMeta = false
     @NativeRowState("assistant.selectedTabIndex") private var selectedTabIndex = 0
     @State private var metaCopiedFeedback = false
+    @State private var actionCopiedFeedback = false
     @NativeRowState("assistant.multiSelectedValues") private var multiSelectedValues: Set<String> = []
     @NativeRowState("assistant.selectedDate", affectsHeight: false) private var selectedDate: Date = Date()
     @State private var passwordText: String = ""
@@ -3095,7 +3687,11 @@ private struct NativeAssistantMessageRowView: View {
         if isMediaOnly {
             VStack(alignment: .leading, spacing: 8) {
                 ForEach(message.videoAttachments) { NativeChatVideoView(attachment: $0) }
-                NativeAssistantImagesView(attachments: message.imageAttachments, onZoomImage: onZoomImage)
+                NativeAssistantImagesView(
+                    attachments: message.imageAttachments,
+                    onZoomImage: onZoomImage,
+                    onOpenCompare: onOpenCompare
+                )
             }
             .accessibilityElement(children: .contain)
             .accessibilityIdentifier("NativeChat.assistantMessage.\(message.id)")
@@ -3105,10 +3701,14 @@ private struct NativeAssistantMessageRowView: View {
     }
 
     private var cardBody: some View {
-        VStack(alignment: .leading, spacing: 4) {
+        let part = message.part
+        let isFirstPart = part?.isFirst ?? true
+        let isLastPart = part?.isLast ?? true
+        let gap: CGFloat = 10
+        return VStack(alignment: .leading, spacing: 4) {
             VStack(alignment: .leading, spacing: 10) {
                 // Expandable turn metadata panel (opened via respondent lozenge in toolbar or top notch; 'model' mode only)
-                if showRespondentMeta, canRevealRespondentMeta, let resp = message.respondent {
+                if isFirstPart, showRespondentMeta, canRevealRespondentMeta, let resp = message.respondent {
                     respondentMetadataPanel(resp)
                         .transition(.opacity.combined(with: .move(edge: .top)))
                 }
@@ -3119,6 +3719,7 @@ private struct NativeAssistantMessageRowView: View {
                         thinking: thinking,
                         isStreaming: message.isThinkingStreaming,
                         mode: thinkingMode,
+                        surface: .embedded,
                         onSetMode: onSetThinkingMode
                     )
                 }
@@ -3140,7 +3741,7 @@ private struct NativeAssistantMessageRowView: View {
                         interactiveQuestionSection(ask)
                     }
                 } else if !message.content.isEmpty {
-                    NativeChatMarkdownBody(content: message.content, streamsByBlock: true)
+                    NativeChatMarkdownBody(content: message.content, streamsByBlock: part == nil)
                         .equatable()
                         .nativeChatRowStateScope("content")
                 } else if shownThinking == nil && effectiveTable == nil && message.imageAttachments.isEmpty && message.videoAttachments.isEmpty {
@@ -3168,7 +3769,8 @@ private struct NativeAssistantMessageRowView: View {
                 if !message.imageAttachments.isEmpty {
                     NativeAssistantImagesView(
                         attachments: message.imageAttachments,
-                        onZoomImage: onZoomImage
+                        onZoomImage: onZoomImage,
+                        onOpenCompare: onOpenCompare
                     )
                 }
 
@@ -3191,42 +3793,69 @@ private struct NativeAssistantMessageRowView: View {
                 }
             }
             .padding(.horizontal, 12)
-            .padding(.top, presentation.respondentLabelMode == .hidden ? 10 : 14)
-            .padding(.bottom, 10)
+            .padding(.top, isFirstPart ? (presentation.respondentLabelMode == .hidden ? 10 : 14) : 0)
+            .padding(.bottom, isLastPart ? 10 : 0)
             .frame(maxWidth: .infinity, alignment: .leading)
-            .background(
-                RoundedRectangle(cornerRadius: cardRadius, style: .continuous)
-                    .fill(resolvedCardGround)
-            )
-            .overlay(
-                RoundedRectangle(cornerRadius: cardRadius, style: .continuous)
-                    .strokeBorder(cardStroke, lineWidth: isHighlighted ? 2 : 1)
-            )
+            .background(alignment: .top) {
+                if let part {
+                    NativeAssistantPartChrome(
+                        first: part.isFirst,
+                        last: part.isLast,
+                        cornerRadius: cardRadius,
+                        fill: resolvedCardGround,
+                        stroke: cardStroke,
+                        lineWidth: isHighlighted ? 2 : 1
+                    )
+                    .padding(.top, part.isFirst ? 0 : -2)
+                    .padding(.bottom, part.isLast ? 0 : -(gap + 2))
+                    .mask(Rectangle().padding(.bottom, part.isLast ? 0 : -(gap + 1)))
+                } else {
+                    RoundedRectangle(cornerRadius: cardRadius, style: .continuous)
+                        .fill(resolvedCardGround)
+                        .overlay(
+                            RoundedRectangle(cornerRadius: cardRadius, style: .continuous)
+                                .strokeBorder(cardStroke, lineWidth: isHighlighted ? 2 : 1)
+                        )
+                }
+            }
             // The respondent label, and what a tap reveals, on the card's edges as
             // the web chat has them: over the card, so it never moves.
             .overlay(alignment: .top) {
-                NativeEdgeActions(mounted: pills.mounted, shown: pills.shown, tapX: pills.tapX) {
-                    if presentation.respondentLabelMode == .hidden {
+                NativeEdgeActions(
+                    mounted: pills.mounted,
+                    shown: pills.shown,
+                    tapX: pills.tapX,
+                    fullLabelHeadroom: fullLabelHeadroom
+                ) {
+                    if !isFirstPart || presentation.respondentLabelMode == .hidden {
                         EmptyView()
                     } else if pills.shown || (showRespondentMeta && canRevealRespondentMeta) {
                         respondentActionLozenge
                     } else {
                         respondentNotchLabel
                     }
-                } actions: {
-                    assistantActions
+                } actions: { compact in
+                    assistantActions(compact: compact)
                 }
+                .offset(y: isFirstPart ? 0 : 6)
                 .accessibilityElement(children: .contain)
                 .accessibilityIdentifier("NativeChat.assistantToolbar.\(message.id)")
             }
+            .overlay(alignment: .topTrailing) {
+                if isFirstPart && isPinned && !pills.shown {
+                    NativePinnedBubbleBadge()
+                        .padding(.trailing, 10)
+                        .offset(y: -NativeEdgeMetrics.cutInHeight / 2)
+                }
+            }
             .overlay(alignment: .bottomTrailing) {
-                if pills.shown && message.timestamp > 0 && presentation.allowsBubbleAction("time") {
+                if isLastPart && pills.shown && message.timestamp > 0 && presentation.allowsBubbleAction("time") {
                     NativeEdgeTime(timestamp: message.timestamp, ground: canvasGround,
                                    tint: resolvedCardGround, outline: cardStroke)
                 }
             }
-            .padding(.top, presentation.respondentLabelMode == .hidden ? 0 : NativeEdgeMetrics.pillHeight / 2)
-            .contentShape(RoundedRectangle(cornerRadius: cardRadius, style: .continuous))
+            .padding(.top, (!isFirstPart || presentation.respondentLabelMode == .hidden) ? 0 : NativeEdgeMetrics.pillHeight / 2)
+            .contentShape(part != nil ? AnyShape(Rectangle()) : AnyShape(RoundedRectangle(cornerRadius: cardRadius, style: .continuous)))
             .nativeRowTap { toggleToolbar(at: $0) }
         }
         .modifier(NativeSwipeToReplyModifier(onTrigger: presentation.allowsBubbleAction("reply") ? onReply : nil))
@@ -3307,6 +3936,7 @@ private struct NativeAssistantMessageRowView: View {
                     .font(.ripul(size: 11, weight: .medium))
                     .tracking(0.11)
                     .foregroundStyle(tintColor)
+                    .lineLimit(1)
                 if !isCustom, let pct = resp?.contextPercent, pct >= 90 {
                     Text("\(pct)%")
                         .font(.ripul(size: 10, weight: .medium))
@@ -3382,6 +4012,7 @@ private struct NativeAssistantMessageRowView: View {
                     .font(.ripul(size: 12, weight: .semibold))
                     .tracking(0.24)
                     .foregroundStyle(tintColor)
+                    .lineLimit(1)
                 // Only when it calls for attention, as the web's pill shows none:
                 // with it, the actions no longer fit beside the pill on a phone.
                 if !isCustom, let pct = resp?.contextPercent, pct >= 75 {
@@ -3471,7 +4102,7 @@ private struct NativeAssistantMessageRowView: View {
                             "type": "agent-framework:nativeChat:action",
                             "op": "rewind",
                             "chatId": message.chatId ?? bridge?.currentSourceChatId ?? "",
-                            "messageId": message.id,
+                            "messageId": message.wholeMessage.id,
                         ])
                     } label: {
                         Label("Rewind to here", systemImage: "arrow.uturn.backward")
@@ -3643,15 +4274,20 @@ private struct NativeAssistantMessageRowView: View {
                let responseKey = ask.responseKey, !responseKey.isEmpty,
                !responseKey.hasPrefix("owner_browser_access_"),
                let activeBridge = bridge,
-               let chatId = message.chatId ?? activeBridge.currentSourceChatId, !chatId.isEmpty {
+               let rawChatId = message.chatId ?? activeBridge.currentSourceChatId, !rawChatId.isEmpty,
+               let chatId = activeBridge.canonicalHostChatId(for: rawChatId), !chatId.isEmpty {
                 Button {
-                    let firstLine = ask.question.split(separator: "\n", maxSplits: 1).first.map(String.init) ?? ""
-                    let title = firstLine.isEmpty ? "Question discussion" : String(firstLine.prefix(100))
+                    let strippedTitle = QuestionCardMarkdown.plainTitle(ask.question, maxLength: 100)
+                    let title = strippedTitle.isEmpty ? "Question discussion" : strippedTitle
+                    let sessionMachineId = activeBridge.sessions.first(where: {
+                        $0.id == rawChatId || $0.sourceChatId == rawChatId || $0.hostChatId == rawChatId || $0.hostChatId == chatId
+                    })?.remoteMachineId
                     let req = QuestionThreadOpenRequest(
                         chatId: chatId,
                         questionId: responseKey,
                         title: title,
                         question: ask.question,
+                        machineId: sessionMachineId,
                         fallbackFormThreadId: ask.threadId,
                         fallbackFormActionId: ask.actionId
                     )
@@ -3704,7 +4340,7 @@ private struct NativeAssistantMessageRowView: View {
                         .foregroundStyle(.ripul(.text))
                         .multilineTextAlignment(.leading)
                     if let desc = opt.description, !desc.isEmpty {
-                        Text(desc)
+                        Text(QuestionCardMarkdown.inlineAttributed(desc))
                             .font(.ripul(.caption))
                             .foregroundStyle(.ripul(.textSecondary))
                             .multilineTextAlignment(.leading)
@@ -3788,13 +4424,29 @@ private struct NativeAssistantMessageRowView: View {
         ])
     }
 
+    /// Leading headroom reserved for the full-label toolbar branch so toggling
+    /// `Pin` → `Pinned` or flashing `Copy` → `Copied` never flips the toolbar
+    /// between text labels and compact icon pills mid-tap.
+    private var fullLabelHeadroom: CGFloat {
+        var extra: CGFloat = 0
+        if presentation.allowsBubbleAction("copy") && !actionCopiedFeedback {
+            extra += 14
+        }
+        if presentation.allowsBubbleAction("pin") && bridge != nil && !isPinned {
+            extra += 22
+        }
+        return extra
+    }
+
     /// What a tap on the card reveals on its top edge, beside the respondent pill.
     @ViewBuilder
-    private var assistantActions: some View {
+    private func assistantActions(compact: Bool) -> some View {
         NativeMessageActions(
-            message: message,
+            message: message.wholeMessage,
             bridge: bridge,
             includesSpeech: true,
+            compact: compact,
+            copiedFeedback: $actionCopiedFeedback,
             presentation: presentation,
             onReply: onReply
         )
@@ -3815,7 +4467,9 @@ private struct NativeAssistantMessageRowView: View {
 private struct NativeUserNoteRowView: View {
     let message: NativeChatMessage
     let bridge: AgentBridge?
+    var presentation: NativeChatPresentationConfig = .default
     let isToolbarOpen: Bool
+    var isPinned: Bool = false
     let onToggleToolbar: () -> Void
 
     @NativeRowState("note.isExpanded") private var isExpanded = false
@@ -3842,6 +4496,9 @@ private struct NativeUserNoteRowView: View {
         let showsRightRoomAvatar = message.isRoom
         let showsLeftGroupAvatar = !message.isRoom && message.isGroupChat && !message.isOwnMessage
         let alignRight = message.isRoom || (message.isGroupChat && message.isOwnMessage)
+        let noteLabel = (message.senderLabel ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+        let tabTitle = noteLabel.isEmpty ? "Note" : noteLabel
+        let tabAlignment: Alignment = alignRight ? .topTrailing : .topLeading
         return HStack(alignment: .bottom, spacing: 8) {
             if alignRight {
                 Spacer(minLength: 44)
@@ -3855,69 +4512,89 @@ private struct NativeUserNoteRowView: View {
                 )
                 .frame(width: 30, height: 30)
             }
-            VStack(alignment: .leading, spacing: 4) {
-                HStack(spacing: 0) {
-                    if !message.isRoom {
-                        Rectangle()
-                            .fill(noteAccent)
-                            .frame(width: 3)
-                    }
+            VStack(alignment: .leading, spacing: 6) {
+                Text(message.content)
+                    .font(.ripul(.callout))
+                    .foregroundStyle(.ripul(.text))
+                    .lineLimit(isExpanded ? nil : 3)
+                    .fixedSize(horizontal: false, vertical: true)
 
-                    VStack(alignment: .leading, spacing: 4) {
-                        HStack(spacing: 6) {
-                            Image(systemName: "note.text")
-                                .font(.ripulIcon(size: 11))
-                                .foregroundStyle(noteAccent)
-                            Text(message.senderLabel ?? "Note")
-                                .font(.ripul(.caption, weight: .semibold))
-                                .foregroundStyle(noteAccent)
-                            Spacer()
-                            if message.content.count > 140 {
-                                Button(isExpanded ? "Show less" : "Show more") {
-                                    withAnimation(.easeInOut(duration: 0.18)) { isExpanded.toggle() }
-                                }
-                                .font(.ripul(.caption2, weight: .medium))
-                                .foregroundStyle(noteAccent)
-                                .buttonStyle(.plain)
-                            }
+                if message.content.count > 140 {
+                    HStack {
+                        Spacer(minLength: 0)
+                        Button(isExpanded ? "Show less" : "Show more") {
+                            withAnimation(.easeInOut(duration: 0.18)) { isExpanded.toggle() }
                         }
-
-                        Text(message.content)
-                            .font(.ripul(.callout))
-                            .foregroundStyle(.ripul(.text))
-                            .lineLimit(isExpanded ? nil : 3)
-                            .fixedSize(horizontal: false, vertical: true)
+                        .font(.ripul(.caption2, weight: .medium))
+                        .foregroundStyle(noteAccent)
+                        .buttonStyle(.plain)
                     }
-                    .padding(.horizontal, 10)
-                    .padding(.vertical, 8)
                 }
-                .background(
-                    RoundedRectangle(cornerRadius: 8, style: .continuous)
-                        .fill(noteAccent.opacity(0.08))
-                )
-                .overlay(
-                    RoundedRectangle(cornerRadius: 8, style: .continuous)
-                        .strokeBorder(noteAccent.opacity(0.25), lineWidth: 1)
-                )
-                // What a tap reveals, cut into the note's top edge at its right as the
-                // web chat's note has it: over the note, so it never moves. Only the
-                // pills come and go, so they grow about their own span.
-                .overlay(alignment: .topTrailing) {
-                    ZStack {
-                        if pills.mounted {
-                            notePills
-                                .fixedSize()
-                                .edgePillsReveal(pills)
-                        }
+            }
+            .padding(.horizontal, 12)
+            .padding(.top, 14)
+            .padding(.bottom, 10)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .background(
+                RoundedRectangle(cornerRadius: 10, style: .continuous)
+                    .fill(noteAccent.opacity(0.08))
+            )
+            .overlay(
+                RoundedRectangle(cornerRadius: 10, style: .continuous)
+                    .strokeBorder(noteAccent.opacity(0.25), lineWidth: 1)
+            )
+            .overlay(alignment: tabAlignment) {
+                NativeEdgeCutIn(
+                    edge: .top,
+                    ground: Color.ripul(.canvas),
+                    tint: noteAccent.opacity(0.08),
+                    outline: noteAccent.opacity(0.25)
+                ) {
+                    HStack(spacing: 4) {
+                        Image(systemName: "note.text")
+                            .font(.ripulIcon(size: 10, weight: .semibold))
+                            .foregroundStyle(noteAccent)
+                        Text(tabTitle)
+                            .font(.ripul(size: 11, weight: .medium))
+                            .tracking(0.11)
+                            .foregroundStyle(noteAccent)
+                            .lineLimit(1)
                     }
-                    .padding(.trailing, 10)
-                    .offset(y: -NativeEdgeMetrics.pillHeight / 2)
                 }
-                .contentShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
-                .nativeRowTap { location in
-                    pills.set(!isToolbarOpen, from: location.x)
-                    onToggleToolbar()
+                .opacity(pills.shown ? 0 : 1)
+                .animation(pills.shown ? NativeEdgeMetrics.revealSpring : NativeEdgeMetrics.dismissSpring, value: pills.shown)
+                .allowsHitTesting(false)
+                .padding(alignRight ? .trailing : .leading, 10)
+                .offset(y: -NativeEdgeMetrics.cutInHeight / 2)
+                .accessibilityElement(children: .combine)
+                .accessibilityIdentifier("NativeChat.senderTab.\(message.id)")
+            }
+            // What a tap reveals, cut into the note's top edge at its right as the
+            // web chat's note has it: over the note, so it never moves. Only the
+            // pills come and go, so they grow about their own span.
+            .overlay(alignment: .topTrailing) {
+                ZStack {
+                    if pills.mounted {
+                        notePills
+                            .fixedSize()
+                            .edgePillsReveal(pills)
+                    }
                 }
+                .padding(.trailing, 10)
+                .offset(y: -NativeEdgeMetrics.pillHeight / 2)
+            }
+            .overlay(alignment: alignRight ? .topLeading : .topTrailing) {
+                if isPinned && !pills.shown {
+                    NativePinnedBubbleBadge()
+                        .padding(alignRight ? .leading : .trailing, 10)
+                        .offset(y: -NativeEdgeMetrics.cutInHeight / 2)
+                }
+            }
+            .padding(.top, NativeEdgeMetrics.pillHeight / 2)
+            .contentShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
+            .nativeRowTap { location in
+                pills.set(!isToolbarOpen, from: location.x)
+                onToggleToolbar()
             }
             if showsRightRoomAvatar {
                 NativeParticipantAvatarView(
@@ -3930,6 +4607,7 @@ private struct NativeUserNoteRowView: View {
             }
         }
         .edgePills(pills, follow: isToolbarOpen)
+        .accessibilityElement(children: .contain)
         .accessibilityIdentifier("NativeChat.userNote.\(message.id)")
     }
 
@@ -3954,6 +4632,9 @@ private struct NativeUserNoteRowView: View {
                     copiedFeedback = false
                 }
             }
+            if presentation.allowsBubbleAction("pin"), let bridge {
+                NativePinActionLozenge(message: message.wholeMessage, bridge: bridge)
+            }
         }
     }
 }
@@ -3962,9 +4643,14 @@ private struct NativeUserNoteRowView: View {
 
 @available(iOS 16.0, macOS 14.0, *)
 @MainActor
-private final class NativeArtefactSessionCache {
+final class NativeArtefactSessionCache {
     static let shared = NativeArtefactSessionCache()
+    /// Maximum live inline artefact `WKWebView` instances kept across chats so
+    /// each embedded widget's `WebKit.WebContent` process does not accumulate
+    /// indefinitely in RAM.
+    static let maxLiveInlineWebViews = 2
     private var models: [String: NativeArtefactCardModel] = [:]
+    private var inlineWebViewOrder: [String] = []
 
     func model(for artefact: NativeArtefactReference, chatId: String?) -> NativeArtefactCardModel {
         let key = "\(artefact.artefactId):\(artefact.revision):\(artefact.presentationId)"
@@ -3978,10 +4664,36 @@ private final class NativeArtefactSessionCache {
         models[key] = created
         return created
     }
+
+    func noteInlineWebViewAttached(for model: NativeArtefactCardModel) {
+        let key = model.cacheKey
+        inlineWebViewOrder.removeAll { $0 == key }
+        inlineWebViewOrder.append(key)
+        while inlineWebViewOrder.count > Self.maxLiveInlineWebViews {
+            let evictedKey = inlineWebViewOrder.removeFirst()
+            if evictedKey != key, let evicted = models[evictedKey] {
+                evicted.releaseInlineWebView()
+            }
+        }
+    }
+
+    /// Retires all cached inline artefact `WKWebView`s (for app backgrounding or
+    /// memory pressure). Cards still on screen or scrolled back to recreate
+    /// their web view from `widgetDocument` on demand.
+    func purgeInlineWebViews() {
+        for model in models.values {
+            model.releaseInlineWebView()
+        }
+        inlineWebViewOrder.removeAll(keepingCapacity: false)
+    }
+
+    var liveInlineWebViewCount: Int {
+        models.values.reduce(0) { $0 + ($1.inlineWebView == nil ? 0 : 1) }
+    }
 }
 
 @available(iOS 16.0, macOS 14.0, *)
-private struct NativeDeclarativeInputSpec: Equatable, Identifiable {
+struct NativeDeclarativeInputSpec: Equatable, Identifiable {
     let key: String
     let label: String
     let type: String
@@ -3989,21 +4701,73 @@ private struct NativeDeclarativeInputSpec: Equatable, Identifiable {
 }
 
 @available(iOS 16.0, macOS 14.0, *)
-private struct NativeArtefactOutputRow: Equatable, Identifiable {
+struct NativeArtefactOutputRow: Equatable, Identifiable {
     let id: Int
     let label: String
     let value: String
 }
 
+private enum NativeCmsCardFetcher {
+    static var apiBaseURL: URL { URL(string: RipulDomain.llmProxyURL)! }
+
+    static func fetchDetailAndState(
+        artefactId: String,
+        revision: Int,
+        token: String,
+        baseURL: URL
+    ) async -> (detail: CmsArtefactDetailCardEnvelope, state: CmsArtefactStateEnvelope?)? {
+        await Task.detached(priority: .userInitiated) {
+            guard let encoded = artefactId.addingPercentEncoding(withAllowedCharacters: .urlPathAllowed),
+                  let detailURL = URL(string: "\(baseURL.absoluteString.trimmingCharacters(in: CharacterSet(charactersIn: "/")))/v1/artefacts/\(encoded)?revision=\(revision)")
+            else { return nil }
+            var req = URLRequest(url: detailURL, cachePolicy: .reloadIgnoringLocalCacheData, timeoutInterval: 20)
+            req.httpMethod = "GET"
+            req.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization")
+            req.setValue("application/json", forHTTPHeaderField: "Accept")
+            guard let (data, resp) = try? await URLSession.shared.data(for: req),
+                  let http = resp as? HTTPURLResponse,
+                  (200..<300).contains(http.statusCode),
+                  let decoded = try? JSONDecoder().decode(CmsArtefactDetailCardEnvelope.self, from: data),
+                  decoded.revision.definition.runtime == "cms/v1"
+            else { return nil }
+            let liveState = await fetchState(artefactId: artefactId, token: token, baseURL: baseURL)
+            return (decoded, liveState)
+        }.value
+    }
+
+    static func fetchState(
+        artefactId: String,
+        token: String,
+        baseURL: URL
+    ) async -> CmsArtefactStateEnvelope? {
+        await Task.detached(priority: .userInitiated) {
+            guard let encoded = artefactId.addingPercentEncoding(withAllowedCharacters: .urlPathAllowed),
+                  let stateURL = URL(string: "\(baseURL.absoluteString.trimmingCharacters(in: CharacterSet(charactersIn: "/")))/v1/artefacts/\(encoded)/state")
+            else { return nil }
+            var req = URLRequest(url: stateURL, cachePolicy: .reloadIgnoringLocalCacheData, timeoutInterval: 15)
+            req.httpMethod = "GET"
+            req.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization")
+            req.setValue("application/json", forHTTPHeaderField: "Accept")
+            guard let (data, resp) = try? await URLSession.shared.data(for: req),
+                  let http = resp as? HTTPURLResponse,
+                  (200..<300).contains(http.statusCode)
+            else { return nil }
+            return try? JSONDecoder().decode(CmsArtefactStateEnvelope.self, from: data)
+        }.value
+    }
+}
+
 @available(iOS 16.0, macOS 14.0, *)
 @MainActor
-private final class NativeArtefactCardModel: ObservableObject {
+final class NativeArtefactCardModel: ObservableObject {
     let artefactId: String
     let revision: Int
     let presentationId: String
     let surface: String
     let initialRunId: String?
     var chatId: String?
+
+    var cacheKey: String { "\(artefactId):\(revision):\(presentationId)" }
 
     @Published var isLoading = false
     @Published var hasLoaded = false
@@ -4033,12 +4797,33 @@ private final class NativeArtefactCardModel: ObservableObject {
     @Published var inputValues: [String: String] = [:]
     @Published var outputRows: [NativeArtefactOutputRow] = []
 
+    // CMS/v1 fields (direct native fetch, zero WebView dependency)
+    @Published var cmsDefinition: CmsArtefactDefinitionData? = nil
+    @Published var cmsProject: CmsArtefactProjectRefData? = nil
+    @Published var cmsLiveState: CmsArtefactStateEnvelope? = nil
+    @Published var cmsLatestRevision: Int = 1
+
     @Published var acceptedSelection: NativeArtefactAcceptedSelection? = nil
     @Published var isBusy = false
     @Published var isSubmitting = false
 
     fileprivate var inlineWebView: WKWebView?
     fileprivate var inlineCoordinator: NativeWebArtefactCoordinator?
+
+    func releaseInlineWebView() {
+        guard let webView = inlineWebView else {
+            inlineCoordinator = nil
+            return
+        }
+        webView.stopLoading()
+        webView.navigationDelegate = nil
+        webView.configuration.userContentController.removeScriptMessageHandler(forName: "ripulArtefactHost")
+        webView.removeFromSuperview()
+        inlineWebView = nil
+        inlineCoordinator?.webView = nil
+        inlineCoordinator?.loadedChannel = ""
+        inlineCoordinator = nil
+    }
 
     init(artefact: NativeArtefactReference, chatId: String?) {
         self.artefactId = artefact.artefactId
@@ -4051,15 +4836,53 @@ private final class NativeArtefactCardModel: ObservableObject {
     }
 
     func loadIfNeeded(bridge: AgentBridge?) async {
-        guard !hasLoaded, !isLoading, let bridge else { return }
+        guard !hasLoaded, !isLoading else { return }
         await reload(bridge: bridge)
     }
 
+    func refreshCmsState() async {
+        guard runtime == "cms/v1", let token = PendingQuestionStore.shared.historyToken(), !token.isEmpty else { return }
+        let id = artefactId
+        let baseURL = NativeCmsCardFetcher.apiBaseURL
+        let nextState = await Task.detached(priority: .userInitiated) {
+            await NativeCmsCardFetcher.fetchState(artefactId: id, token: token, baseURL: baseURL)
+        }.value
+        if let nextState {
+            cmsLiveState = nextState
+            cmsLatestRevision = max(cmsLatestRevision, nextState.latestRevision)
+        }
+    }
+
     func reload(bridge: AgentBridge?) async {
-        guard let bridge else { return }
         isLoading = true
         errorMessage = nil
         defer { isLoading = false }
+
+        // Fast direct native load for cms/v1 (works even when the hidden chat WebView has not hydrated).
+        if let token = PendingQuestionStore.shared.historyToken(), !token.isEmpty {
+            let id = artefactId
+            let rev = revision
+            let baseURL = NativeCmsCardFetcher.apiBaseURL
+            let direct = await Task.detached(priority: .userInitiated) {
+                await NativeCmsCardFetcher.fetchDetailAndState(artefactId: id, revision: rev, token: token, baseURL: baseURL)
+            }.value
+            if let direct {
+                let def = direct.detail.revision.definition
+                runtime = "cms/v1"
+                title = def.widget?.headline?.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty == false
+                    ? (def.widget?.headline ?? def.title)
+                    : def.title
+                canRun = direct.detail.access.run
+                cmsDefinition = def
+                cmsProject = direct.detail.project ?? direct.state?.project
+                cmsLiveState = direct.state
+                cmsLatestRevision = direct.state?.latestRevision ?? direct.detail.artefact.latestRevision
+                hasLoaded = true
+                return
+            }
+        }
+
+        guard let bridge else { return }
 
         do {
             var input: [String: Any] = [
@@ -4115,6 +4938,17 @@ private final class NativeArtefactCardModel: ObservableObject {
                         guard let l = r["label"] as? String, let v = r["value"] as? String else { return nil }
                         return NativeArtefactOutputRow(id: idx, label: l, value: v)
                     }
+                }
+            } else if runtime == "cms/v1" {
+                cmsLatestRevision = (dict["latestRevision"] as? NSNumber)?.intValue ?? revision
+                if let p = dict["project"] as? [String: Any],
+                   let pid = p["id"] as? String,
+                   let pname = p["name"] as? String {
+                    cmsProject = CmsArtefactProjectRefData(
+                        id: pid,
+                        name: pname,
+                        coordinatorChatId: p["coordinatorChatId"] as? String
+                    )
                 }
             }
             hasLoaded = true
@@ -4629,6 +5463,7 @@ private struct NativeWebArtefactFrameView: UIViewRepresentable {
             coordinator.webView = created
             if surface == "widget" {
                 model.inlineWebView = created
+                NativeArtefactSessionCache.shared.noteInlineWebViewAttached(for: model)
             }
             wv = created
         }
@@ -4770,12 +5605,25 @@ private struct NativeArtefactCardContentView: View {
 
                 Spacer(minLength: 6)
 
-                Text("Revision \(artefact.revision)")
+                if model.runtime == "cms/v1", let projName = model.cmsProject?.name, !projName.isEmpty {
+                    Text(projName)
+                        .font(.ripul(.caption2, weight: .semibold))
+                        .foregroundStyle(.ripul(.accent))
+                        .padding(.horizontal, 8)
+                        .padding(.vertical, 3)
+                        .background(Color.ripul(.accent).opacity(0.12), in: Capsule())
+                }
+
+                let hasNewerCms = model.runtime == "cms/v1" && model.cmsLatestRevision > artefact.revision
+                Text(hasNewerCms ? "r\(artefact.revision) → r\(model.cmsLatestRevision)" : "Revision \(artefact.revision)")
                     .font(.ripul(.caption2, weight: .medium))
-                    .foregroundStyle(.ripul(.textSecondary))
+                    .foregroundStyle(hasNewerCms ? Color.ripul(.accent) : Color.ripul(.textSecondary))
                     .padding(.horizontal, 8)
                     .padding(.vertical, 3)
-                    .background(Color.ripul(.text).opacity(0.08), in: Capsule())
+                    .background(
+                        hasNewerCms ? Color.ripul(.accent).opacity(0.12) : Color.ripul(.text).opacity(0.08),
+                        in: Capsule()
+                    )
             }
             .padding(.horizontal, 12)
             .padding(.top, 12)
@@ -4822,6 +5670,9 @@ private struct NativeArtefactCardContentView: View {
                 EmptyView()
             } else if model.runtime == "declarative/v1" {
                 declarativeControls
+                    .padding(.horizontal, 12)
+            } else if model.runtime == "cms/v1" {
+                cmsCardControls
                     .padding(.horizontal, 12)
             } else if model.runtime == "web/v1" {
                 if !model.canRun {
@@ -4879,17 +5730,32 @@ private struct NativeArtefactCardContentView: View {
                         }
                     }
 
-                    Button {
-                        isFullPagePresented = true
-                    } label: {
-                        Text(artefact.kind == "artefact_reference/v1" && artefact.surface == "page" ? "Open artefact" : "Open full page")
-                            .font(.ripul(.footnote, weight: .semibold))
-                            .foregroundStyle(Color.accentColor)
+                    if model.runtime == "cms/v1" {
+                        let openLabel = model.cmsDefinition?.widget?.openLabel?.trimmingCharacters(in: .whitespacesAndNewlines)
+                        Button {
+                            isFullPagePresented = true
+                        } label: {
+                            Label(
+                                (openLabel?.isEmpty == false ? openLabel! : "Open"),
+                                systemImage: "arrow.up.right.square"
+                            )
                             .frame(maxWidth: .infinity)
-                            .padding(.vertical, 6)
+                        }
+                        .ripulProminentButtonStyle()
+                        .accessibilityIdentifier("ArtefactWidget.openPage")
+                    } else {
+                        Button {
+                            isFullPagePresented = true
+                        } label: {
+                            Text(artefact.kind == "artefact_reference/v1" && artefact.surface == "page" ? "Open artefact" : "Open full page")
+                                .font(.ripul(.footnote, weight: .semibold))
+                                .foregroundStyle(.ripul(.accent))
+                                .frame(maxWidth: .infinity)
+                                .padding(.vertical, 6)
+                        }
+                        .buttonStyle(.plain)
+                        .accessibilityIdentifier("ArtefactWidget.openPage")
                     }
-                    .buttonStyle(.plain)
-                    .accessibilityIdentifier("ArtefactWidget.openPage")
                 }
                 .padding(.horizontal, 12)
                 .padding(.bottom, 12)
@@ -4968,10 +5834,123 @@ private struct NativeArtefactCardContentView: View {
         }
     }
 
+    private var cmsCardControls: some View {
+        let def = model.cmsDefinition
+        let subtitle = def?.widget?.subtitle?.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty == false
+            ? (def?.widget?.subtitle ?? "")
+            : (def?.description ?? "")
+        let summary = model.cmsLiveState?.summary
+        let pills = cmsCardPills(summary: summary, highlights: def?.widget?.highlights ?? [])
+        return VStack(alignment: .leading, spacing: 10) {
+            if !subtitle.isEmpty {
+                Text(subtitle)
+                    .font(.ripul(.footnote))
+                    .foregroundStyle(.ripul(.textSecondary))
+                    .lineLimit(2)
+            }
+            if let summary, summary.totalQuestions > 0 {
+                let pct = Int(round((Double(summary.decidedQuestions) / Double(max(1, summary.totalQuestions))) * 100))
+                VStack(alignment: .leading, spacing: 5) {
+                    HStack {
+                        Text(
+                            summary.openQuestions == 0
+                                ? "\(summary.decidedQuestions) of \(summary.totalQuestions) decided · All settled"
+                                : "\(summary.decidedQuestions) of \(summary.totalQuestions) decided · \(summary.openQuestions) open"
+                        )
+                        .font(.ripul(.caption, weight: .semibold))
+                        .foregroundStyle(summary.openQuestions == 0 ? Color.ripul(.success) : Color.ripul(.text))
+                        Spacer()
+                        Text("\(pct)%")
+                            .font(.ripul(.caption2))
+                            .foregroundStyle(.ripul(.textSecondary))
+                    }
+                    ProgressView(value: Double(summary.decidedQuestions), total: Double(max(1, summary.totalQuestions)))
+                        .tint(summary.openQuestions == 0 ? .ripul(.success) : .ripul(.accent))
+                }
+            }
+            if pills.count == 1, let only = pills.first {
+                Text(only.text)
+                    .font(.ripul(.caption2, weight: .semibold))
+                    .foregroundStyle(only.color)
+                    .padding(.horizontal, 8)
+                    .padding(.vertical, 4)
+                    .background(only.color.opacity(0.12), in: Capsule())
+            } else if pills.count > 1 {
+                ScrollView(.horizontal, showsIndicators: false) {
+                    HStack(spacing: 6) {
+                        ForEach(pills) { pill in
+                            Text(pill.text)
+                                .font(.ripul(.caption2, weight: .semibold))
+                                .foregroundStyle(pill.color)
+                                .padding(.horizontal, 8)
+                                .padding(.vertical, 4)
+                                .background(pill.color.opacity(0.12), in: Capsule())
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    private struct CmsCardPill: Identifiable {
+        let id: String
+        let text: String
+        let color: Color
+    }
+
+    private func cmsCardPills(
+        summary: CmsArtefactLiveSummary?,
+        highlights: [CmsArtefactWidgetHighlightData]
+    ) -> [CmsCardPill] {
+        var out: [CmsCardPill] = []
+        if let summary, summary.checklistTotal > 0 {
+            let done = summary.checklistDone == summary.checklistTotal
+            out.append(CmsCardPill(
+                id: "checklist",
+                text: "Checklist: \(summary.checklistDone)/\(summary.checklistTotal)",
+                color: done ? .ripul(.success) : .ripul(.accent)
+            ))
+        }
+        if let openBugs = summary?.openBugs, openBugs > 0 {
+            out.append(CmsCardPill(
+                id: "bugs",
+                text: "\(openBugs) active \(openBugs == 1 ? "bug" : "bugs")",
+                color: .ripul(.warning)
+            ))
+        }
+        for h in highlights {
+            let color: Color = {
+                switch h.tone {
+                case "success": return .ripul(.success)
+                case "warning": return .ripul(.warning)
+                case "danger": return .ripul(.danger)
+                case "info": return .ripul(.accent)
+                default: return .ripul(.textSecondary)
+                }
+            }()
+            out.append(CmsCardPill(id: "hl-\(h.id)", text: "\(h.label): \(h.value)", color: color))
+        }
+        return out
+    }
+
     private var fullPageSheet: some View {
         NavigationStack {
             Group {
-                if model.runtime == "declarative/v1" {
+                if model.runtime == "cms/v1", let cmsDef = model.cmsDefinition {
+                    CmsArtefactView(
+                        artefactId: model.artefactId,
+                        revision: model.revision,
+                        definition: cmsDef,
+                        project: model.cmsProject,
+                        canRun: model.canRun,
+                        baseURL: URL(string: RipulDomain.llmProxyURL)!,
+                        getToken: { PendingQuestionStore.shared.historyToken() },
+                        bridge: bridge
+                    )
+                    .onDisappear {
+                        Task { await model.refreshCmsState() }
+                    }
+                } else if model.runtime == "declarative/v1" {
                     ScrollView {
                         declarativeControls
                             .padding(16)
@@ -4984,6 +5963,29 @@ private struct NativeArtefactCardContentView: View {
                         isScrollable: true
                     )
                     .ignoresSafeArea(edges: .bottom)
+                } else if model.runtime == "cms/v1" {
+                    VStack(spacing: 12) {
+                        if model.isLoading {
+                            ProgressView()
+                            Text("Loading artefact…")
+                                .font(.ripul(.subheadline))
+                                .foregroundStyle(.ripul(.textSecondary))
+                        } else {
+                            Text("Could not load this artefact directly in chat.")
+                                .font(.ripul(.subheadline))
+                                .foregroundStyle(.ripul(.textSecondary))
+                            Button("Retry") {
+                                Task { await model.reload(bridge: bridge) }
+                            }
+                            .ripulProminentButtonStyle()
+                        }
+                    }
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+                    .task {
+                        if model.cmsDefinition == nil && !model.isLoading {
+                            await model.reload(bridge: bridge)
+                        }
+                    }
                 } else {
                     VStack(spacing: 12) {
                         ProgressView()
@@ -5461,7 +6463,12 @@ struct NativeAdaptiveBubbleChromeView: View {
 struct NativeRoomTabBubbleLayout: Layout {
     var alignment: HorizontalAlignment
     var showsSideAvatar: Bool
+    var showAvatar: Bool = true
     var hasTab: Bool
+    /// Split room messages (`splitTallMessages`) force part 0 to span `maxBubbleWidth`
+    /// with `bottomPad = 0` so part 0 aligns flush with `partRoomBubble` (part 1..N).
+    var forceFullWidth: Bool = false
+    var bottomPad: CGFloat = 10
 
     private let sideAvatarSize: CGFloat = 30
     private let avatarGap: CGFloat = 8
@@ -5469,7 +6476,6 @@ struct NativeRoomTabBubbleLayout: Layout {
     private let topClearance: CGFloat = NativeEdgeMetrics.pillHeight / 2
     private let padX: CGFloat = 12
     private let padTop: CGFloat = 14
-    private let padBottom: CGFloat = 10
     private let tabEdgeInset: CGFloat = 10
 
     /// Drops the redundant "(sent a message)" suffix everywhere, and all
@@ -5498,7 +6504,10 @@ struct NativeRoomTabBubbleLayout: Layout {
         var width: CGFloat?
         var alignment: HorizontalAlignment?
         var showsSideAvatar: Bool?
+        var showAvatar: Bool?
         var hasTab: Bool?
+        var forceFullWidth: Bool?
+        var bottomPad: CGFloat?
         var metrics: Metrics?
     }
 
@@ -5514,7 +6523,7 @@ struct NativeRoomTabBubbleLayout: Layout {
         let tabView = subviews[3]
         let maxBubbleWidth = showsSideAvatar
             ? max(140, totalWidth - sideAvatarSize - avatarGap - oppositeMargin)
-            : totalWidth
+            : (alignment == .trailing ? max(140, totalWidth - oppositeMargin) : totalWidth)
         let maxTabWidth = max(60, maxBubbleWidth - tabEdgeInset * 2)
         let tabSize = hasTab
             ? tabView.sizeThatFits(ProposedViewSize(width: maxTabWidth, height: NativeEdgeMetrics.cutInHeight))
@@ -5522,9 +6531,11 @@ struct NativeRoomTabBubbleLayout: Layout {
         let maxContentWidth = max(80, maxBubbleWidth - padX * 2)
         let contentSize = contentView.sizeThatFits(ProposedViewSize(width: maxContentWidth, height: nil))
         let minTabBubbleWidth = hasTab ? (tabSize.width + tabEdgeInset * 2 + 8) : 0
-        let bubbleWidth = min(maxBubbleWidth, max(contentSize.width + padX * 2, minTabBubbleWidth))
-        let bubbleHeight = padTop + contentSize.height + padBottom
-        let bodyHeight = max(showsSideAvatar ? sideAvatarSize : 0, bubbleHeight)
+        let bubbleWidth = forceFullWidth
+            ? maxBubbleWidth
+            : min(maxBubbleWidth, max(contentSize.width + padX * 2, minTabBubbleWidth))
+        let bubbleHeight = padTop + contentSize.height + bottomPad
+        let bodyHeight = max((showsSideAvatar && showAvatar) ? sideAvatarSize : 0, bubbleHeight)
         return Metrics(
             totalWidth: totalWidth,
             totalHeight: topClearance + bodyHeight,
@@ -5542,12 +6553,24 @@ struct NativeRoomTabBubbleLayout: Layout {
         if cache.width == width,
            cache.alignment == alignment,
            cache.showsSideAvatar == showsSideAvatar,
+           cache.showAvatar == showAvatar,
            cache.hasTab == hasTab,
+           cache.forceFullWidth == forceFullWidth,
+           cache.bottomPad == bottomPad,
            let kept = cache.metrics {
             return kept
         }
         let measured = computeMetrics(proposal: proposal, subviews: subviews)
-        cache = Cache(width: width, alignment: alignment, showsSideAvatar: showsSideAvatar, hasTab: hasTab, metrics: measured)
+        cache = Cache(
+            width: width,
+            alignment: alignment,
+            showsSideAvatar: showsSideAvatar,
+            showAvatar: showAvatar,
+            hasTab: hasTab,
+            forceFullWidth: forceFullWidth,
+            bottomPad: bottomPad,
+            metrics: measured
+        )
         return measured
     }
 
@@ -5570,11 +6593,15 @@ struct NativeRoomTabBubbleLayout: Layout {
             if showsSideAvatar {
                 let avatarX = bounds.maxX - sideAvatarSize
                 let avatarY = bounds.maxY - sideAvatarSize
-                avatarView.place(
-                    at: CGPoint(x: avatarX, y: avatarY),
-                    anchor: .topLeading,
-                    proposal: ProposedViewSize(width: sideAvatarSize, height: sideAvatarSize)
-                )
+                if showAvatar {
+                    avatarView.place(
+                        at: CGPoint(x: avatarX, y: avatarY),
+                        anchor: .topLeading,
+                        proposal: ProposedViewSize(width: sideAvatarSize, height: sideAvatarSize)
+                    )
+                } else {
+                    avatarView.place(at: bounds.origin, anchor: .topLeading, proposal: ProposedViewSize(width: 0, height: 0))
+                }
                 bubbleX = avatarX - avatarGap - m.bubbleSize.width
             } else {
                 avatarView.place(at: bounds.origin, anchor: .topLeading, proposal: ProposedViewSize(width: 0, height: 0))
@@ -5583,11 +6610,15 @@ struct NativeRoomTabBubbleLayout: Layout {
         } else {
             if showsSideAvatar {
                 let avatarY = bounds.maxY - sideAvatarSize
-                avatarView.place(
-                    at: CGPoint(x: bounds.minX, y: avatarY),
-                    anchor: .topLeading,
-                    proposal: ProposedViewSize(width: sideAvatarSize, height: sideAvatarSize)
-                )
+                if showAvatar {
+                    avatarView.place(
+                        at: CGPoint(x: bounds.minX, y: avatarY),
+                        anchor: .topLeading,
+                        proposal: ProposedViewSize(width: sideAvatarSize, height: sideAvatarSize)
+                    )
+                } else {
+                    avatarView.place(at: bounds.origin, anchor: .topLeading, proposal: ProposedViewSize(width: 0, height: 0))
+                }
                 bubbleX = bounds.minX + sideAvatarSize + avatarGap
             } else {
                 avatarView.place(at: bounds.origin, anchor: .topLeading, proposal: ProposedViewSize(width: 0, height: 0))
@@ -5635,6 +6666,11 @@ struct NativeAdaptiveGroupBubbleLayout: Layout {
     var alignment: HorizontalAlignment = .leading
     var hasSender: Bool
     var showsStripe: Bool = true
+    /// Split messages (`splitTallMessages`) always lay out part 0 underneath the `[Avatar + Sender]`
+    /// header at full `totalWidth` so part 0 aligns flush with `partAdaptiveBubble` (part 1..N)
+    /// and the avatar never drops to the first join.
+    var forceUnderneath: Bool = false
+    var bottomPad: CGFloat = 10
 
     /// Text taller than this underneath is laid out underneath without measuring it beside the
     /// avatar (`groupBubbleMeasuresOnce`): a fifth narrower adds at least this much over the
@@ -5690,16 +6726,15 @@ struct NativeAdaptiveGroupBubbleLayout: Layout {
         let senderSize = hasSender
             ? senderView.sizeThatFits(ProposedViewSize(width: maxSideContentWidth, height: nil))
             : .zero
-        // Tall text always lays out shorter underneath its sender, so it is measured only there
-        // (`groupBubbleMeasuresOnce`): beside the avatar the text is about a fifth narrower and
-        // so taller by far more than the header's line. On the 17 Pro Max a relayed agent
-        // message's row cost 8-16 ms against 3-5 ms for its text alone (22 November 2026).
-        if NativeChatPerformance.isEnabled(.groupBubbleMeasuresOnce) {
+        // Split messages (`forceUnderneath`) and tall messages (`groupBubbleMeasuresOnce`)
+        // always lay out underneath the `[Avatar + Sender]` header, measuring only once.
+        if forceUnderneath || NativeChatPerformance.isEnabled(.groupBubbleMeasuresOnce) {
             let maxUnderContentWidth = max(120, totalWidth - stripe - padX * 2)
             let under = contentView.sizeThatFits(ProposedViewSize(width: maxUnderContentWidth, height: nil))
-            if under.height > Self.measuresOnceAbove {
+            if forceUnderneath || under.height > Self.measuresOnceAbove {
                 let headerHeight = max(headerAvatarSize, senderSize.height)
-                let bubble = CGSize(width: min(totalWidth, under.width + stripe + padX * 2), height: padY * 2 + under.height)
+                let bubbleWidth = forceUnderneath ? totalWidth : min(totalWidth, under.width + stripe + padX * 2)
+                let bubble = CGSize(width: bubbleWidth, height: padY + bottomPad + under.height)
                 return Metrics(useUnderneath: true, totalWidth: totalWidth,
                                totalHeight: headerHeight + headerBottomGap + bubble.height,
                                sideBubbleSize: .zero, sideContentSize: .zero,
@@ -5743,6 +6778,8 @@ struct NativeAdaptiveGroupBubbleLayout: Layout {
         var width: CGFloat?
         var alignment: HorizontalAlignment?
         var showsStripe: Bool?
+        var forceUnderneath: Bool?
+        var bottomPad: CGFloat?
         var metrics: Metrics?
     }
 
@@ -5757,11 +6794,13 @@ struct NativeAdaptiveGroupBubbleLayout: Layout {
             return computeMetrics(proposal: proposal, subviews: subviews)
         }
         let width = max(200, proposal.width ?? 340)
-        if cache.width == width, cache.alignment == alignment, cache.showsStripe == showsStripe, let kept = cache.metrics {
+        if cache.width == width, cache.alignment == alignment, cache.showsStripe == showsStripe,
+           cache.forceUnderneath == forceUnderneath, cache.bottomPad == bottomPad, let kept = cache.metrics {
             return kept
         }
         let measured = computeMetrics(proposal: proposal, subviews: subviews)
-        cache = Cache(width: width, alignment: alignment, showsStripe: showsStripe, metrics: measured)
+        cache = Cache(width: width, alignment: alignment, showsStripe: showsStripe,
+                      forceUnderneath: forceUnderneath, bottomPad: bottomPad, metrics: measured)
         return measured
     }
 
@@ -6093,29 +7132,47 @@ private struct NativeEdgeActions<Leading: View, Actions: View>: View {
     let mounted: Bool
     let shown: Bool
     let tapX: CGFloat?
+    let fullLabelHeadroom: CGFloat
     let leading: Leading
-    let actions: Actions
+    let actions: (_ compact: Bool) -> Actions
 
-    init(mounted: Bool, shown: Bool, tapX: CGFloat?, @ViewBuilder leading: () -> Leading, @ViewBuilder actions: () -> Actions) {
+    init(
+        mounted: Bool,
+        shown: Bool,
+        tapX: CGFloat?,
+        fullLabelHeadroom: CGFloat = 0,
+        @ViewBuilder leading: () -> Leading,
+        @ViewBuilder actions: @escaping (_ compact: Bool) -> Actions
+    ) {
         self.mounted = mounted
         self.shown = shown
         self.tapX = tapX
+        self.fullLabelHeadroom = fullLabelHeadroom
         self.leading = leading()
-        self.actions = actions()
+        self.actions = actions
     }
 
     var body: some View {
         HStack(spacing: 8) {
             leading
+                .layoutPriority(1)
             // The frame stays when the pills go, so they grow and shrink inside it
-            // about their own span, not the row's.
+            // about their own span, not the row's. When full labels don't fit beside
+            // a long model pill (e.g. "Gemini 4 Neon Xhigh" + Reply/Copy/Pinned),
+            // step cleanly down to compact icon-only glass pills before scrolling.
             ZStack(alignment: .trailing) {
                 if mounted {
                     ViewThatFits(in: .horizontal) {
-                        HStack(spacing: 6) { actions }
+                        HStack(spacing: 6) { actions(false) }
+                            .fixedSize(horizontal: true, vertical: false)
+                            .padding(.leading, fullLabelHeadroom)
+                        HStack(spacing: 5) { actions(true) }
+                            .fixedSize(horizontal: true, vertical: false)
                         ScrollView(.horizontal, showsIndicators: false) {
-                            HStack(spacing: 6) { actions }
+                            HStack(spacing: 5) { actions(true) }
+                                .fixedSize(horizontal: true, vertical: false)
                         }
+                        .ripulHideScrollEdgeEffects()
                     }
                     .modifier(NativeEdgePillRevealEffect(shown: shown, tapX: tapX))
                 }
@@ -6194,33 +7251,53 @@ private struct NativeMessageActions: View {
     let message: NativeChatMessage
     let bridge: AgentBridge?
     let includesSpeech: Bool
+    var compact: Bool = false
+    var copiedFeedback: Binding<Bool>? = nil
     var presentation: NativeChatPresentationConfig = .default
     let onReply: (() -> Void)?
-    @State private var copiedFeedback = false
+    @State private var localCopiedFeedback = false
+
+    private var isCopied: Bool {
+        copiedFeedback?.wrappedValue ?? localCopiedFeedback
+    }
+
+    private func setCopied(_ value: Bool) {
+        if let copiedFeedback {
+            copiedFeedback.wrappedValue = value
+        } else {
+            localCopiedFeedback = value
+        }
+    }
 
     var body: some View {
         let copyText = message.askUser?.question.isEmpty == false ? (message.askUser?.question ?? "") : message.content
         if let onReply, presentation.allowsBubbleAction("reply") {
             NativeBubbleActionLozenge(
-                title: "Reply",
+                title: compact ? nil : "Reply",
                 systemImage: "arrowshape.turn.up.left",
+                accessibilityLabel: "Reply",
                 action: onReply
             )
         }
 
         if presentation.allowsBubbleAction("copy") {
             NativeBubbleActionLozenge(
-                title: copiedFeedback ? "Copied" : "Copy",
-                systemImage: copiedFeedback ? "checkmark" : "doc.on.doc",
-                isActive: copiedFeedback
+                title: compact ? nil : (isCopied ? "Copied" : "Copy"),
+                systemImage: isCopied ? "checkmark" : "doc.on.doc",
+                isActive: isCopied,
+                accessibilityLabel: isCopied ? "Copied" : "Copy"
             ) {
                 copyToClipboard(copyText)
-                copiedFeedback = true
+                setCopied(true)
                 Task { @MainActor in
                     try? await Task.sleep(nanoseconds: 1_200_000_000)
-                    copiedFeedback = false
+                    setCopied(false)
                 }
             }
+        }
+
+        if presentation.allowsBubbleAction("pin"), let bridge {
+            NativePinActionLozenge(message: message.wholeMessage, bridge: bridge, compact: compact)
         }
 
         if includesSpeech,
@@ -6230,8 +7307,71 @@ private struct NativeMessageActions: View {
             NativeMessageSpeakLozenge(
                 message: message,
                 bridge: bridge,
+                compact: compact,
                 readAloudMode: presentation.readAloudMode
             )
+        }
+    }
+}
+
+/// Subtle badge on a pinned message/text panel's top edge while its action bar is closed.
+@available(iOS 16.0, macOS 14.0, *)
+private struct NativePinnedBubbleBadge: View {
+    var body: some View {
+        HStack(spacing: 3) {
+            Image(systemName: "pin.fill")
+                .font(.ripulIcon(size: 9, weight: .semibold))
+                .rotationEffect(.degrees(25))
+            Text("Pinned")
+                .font(.ripul(size: 10, weight: .semibold))
+        }
+        .foregroundStyle(.ripul(.accent))
+        .padding(.horizontal, 7)
+        .frame(height: NativeEdgeMetrics.cutInHeight)
+        .background(Color.ripul(.canvas), in: Capsule())
+        .overlay(Capsule().strokeBorder(Color.ripul(.accent).opacity(0.35), lineWidth: 1))
+        .allowsHitTesting(false)
+        .accessibilityLabel("Pinned message")
+        .accessibilityIdentifier("NativeChat.pinnedBadge")
+    }
+}
+
+/// Pin / Pinned toggle inside a chat bubble's tap-revealed action bar.
+/// Observes `bridge.chatPins` only while the toolbar is mounted.
+@available(iOS 16.0, macOS 14.0, *)
+private struct NativePinActionLozenge: View {
+    let message: NativeChatMessage
+    let bridge: AgentBridge
+    let compact: Bool
+    @ObservedObject private var pins: ChatPinsStore
+
+    init(message: NativeChatMessage, bridge: AgentBridge, compact: Bool = false) {
+        self.message = message
+        self.bridge = bridge
+        self.compact = compact
+        self._pins = ObservedObject(wrappedValue: bridge.chatPins)
+    }
+
+    var body: some View {
+        let chatId = message.chatId ?? bridge.currentSourceChatId ?? ""
+        let text = ChatPinsStore.messageBodyText(for: message).trimmingCharacters(in: .whitespacesAndNewlines)
+        if !chatId.isEmpty && !message.id.isEmpty && !text.isEmpty {
+            let existing = pins.shortcut(forMessageId: message.id, chatId: chatId)
+            let isPinned = existing != nil
+            let busy = pins.pendingMessageIds.contains(message.id)
+            let canToggle = !busy && (existing == nil || pins.canUnpin(existing!))
+            NativeBubbleActionLozenge(
+                title: compact ? nil : (isPinned ? "Pinned" : "Pin"),
+                systemImage: isPinned ? "pin.fill" : "pin",
+                isActive: isPinned,
+                accessibilityLabel: isPinned ? "Unpin from chat" : "Pin to chat"
+            ) {
+                guard canToggle else { return }
+                Task { await pins.toggleMessagePin(message: message, chatId: chatId, using: bridge) }
+            }
+            .disabled(!canToggle)
+            .opacity(busy ? 0.6 : 1)
+            .accessibilityIdentifier("NativeChat.bubbleActions.pin")
         }
     }
 }
@@ -6240,6 +7380,7 @@ private struct NativeMessageActions: View {
 private struct NativeMessageSpeakLozenge: View {
     let message: NativeChatMessage
     let bridge: AgentBridge?
+    var compact: Bool = false
     var readAloudMode: NativeReadAloudMode = .menu
     @ObservedObject private var readAloud = NativeChatReadAloudController.shared
 
@@ -6249,15 +7390,17 @@ private struct NativeMessageSpeakLozenge: View {
             switch readAloudMode {
             case .quick:
                 NativeBubbleActionLozenge(
-                    title: "Speak",
-                    systemImage: "speaker.wave.2"
+                    title: compact ? nil : "Speak",
+                    systemImage: "speaker.wave.2",
+                    accessibilityLabel: "Speak"
                 ) {
                     readAloud.play(message: message, mode: .quick, bridge: bridge)
                 }
             case .detailed:
                 NativeBubbleActionLozenge(
-                    title: "Speak",
-                    systemImage: "speaker.wave.2"
+                    title: compact ? nil : "Speak",
+                    systemImage: "speaker.wave.2",
+                    accessibilityLabel: "Speak"
                 ) {
                     readAloud.play(message: message, mode: .detailed, bridge: bridge)
                 }
@@ -6275,7 +7418,7 @@ private struct NativeMessageSpeakLozenge: View {
                     }
                 } label: {
                     NativeBubbleActionLozengeLabel(
-                        title: "Speak",
+                        title: compact ? nil : "Speak",
                         systemImage: "speaker.wave.2",
                         isActive: false
                     )
@@ -6285,7 +7428,7 @@ private struct NativeMessageSpeakLozenge: View {
             }
         } else {
             NativeBubbleActionLozenge(
-                title: phase == .loading ? "…" : "Stop",
+                title: compact ? nil : (phase == .loading ? "…" : "Stop"),
                 systemImage: phase == .loading ? "waveform" : "stop.fill",
                 isActive: true,
                 accessibilityLabel: "Stop speaking"
@@ -6331,11 +7474,17 @@ private struct NativeBubbleActionLozengeLabel: View {
                 Text(title)
                     .font(.ripul(size: 11, weight: .semibold))
                     .tracking(0.22)
+                    .lineLimit(1)
+                    .fixedSize(horizontal: true, vertical: false)
             }
         }
         .foregroundStyle(wordsStyle)
-        .padding(.horizontal, title != nil ? 8 : 7)
-        .frame(height: NativeEdgeMetrics.pillHeight)
+        .padding(.horizontal, title != nil ? 8 : 6)
+        .frame(
+            minWidth: title == nil ? 28 : nil,
+            minHeight: NativeEdgeMetrics.pillHeight,
+            maxHeight: NativeEdgeMetrics.pillHeight
+        )
         .modifier(NativeEdgePillSurface(
             outline: isActive ? Color.ripul(.success).opacity(0.5) : Color.ripul(.separator) // theme-mapping: the outline it had, moved into NativeEdgePillSurface
         ))
@@ -6503,6 +7652,12 @@ final class NativeChatImagePreloader {
 
     private static let dimensionsDefaultsKey = "ripul.nativeChat.imageDimensions.v1"
     private static let maxPersistedDimensions = 500
+    /// Decoded RGBA bitmap cap (32 MB). Without a byte cap, 256 full-res
+    /// phone screenshots prepared for display can exceed 400 MB uncompressed.
+    static let maxCacheBytes = 32 * 1024 * 1024
+    /// Only eagerly preload images from the tail of the chat; older images
+    /// decode on demand when scrolled into view.
+    static let maxPreloadTailMessages = 10
     private static let persistQueue = DispatchQueue(label: "io.ripul.chatImageDimensions", qos: .utility)
     private let cache = NSCache<NSString, PlatformImage>()
     private var knownSizes: [String: CGSize] = [:]
@@ -6512,7 +7667,8 @@ final class NativeChatImagePreloader {
     let keyLoaded = PassthroughSubject<String, Never>()
 
     private init() {
-        cache.countLimit = 256
+        cache.countLimit = 48
+        cache.totalCostLimit = Self.maxCacheBytes
         if let saved = UserDefaults.standard.dictionary(forKey: Self.dimensionsDefaultsKey) {
             for (k, v) in saved {
                 if let arr = v as? [Double], arr.count == 2, arr[0] > 0, arr[1] > 0 {
@@ -6580,12 +7736,35 @@ final class NativeChatImagePreloader {
         return nil
     }
 
+    static func decodedByteCost(of image: PlatformImage) -> Int {
+        #if os(iOS)
+        let scale = max(1, image.scale)
+        let widthPx = ceil(image.size.width * scale)
+        let heightPx = ceil(image.size.height * scale)
+        return max(1, Int(widthPx * heightPx * 4))
+        #else
+        let widthPx = ceil(image.size.width * 2)
+        let heightPx = ceil(image.size.height * 2)
+        return max(1, Int(widthPx * heightPx * 4))
+        #endif
+    }
+
+    func purgeImageCache() {
+        cache.removeAllObjects()
+    }
+
     func preload(messages: [NativeChatMessage]) {
         for msg in messages {
             for att in msg.imageAttachments {
                 if let w = att.width, let h = att.height, w > 0, h > 0 {
                     recordKnownSize(CGSize(width: w, height: h), forKey: cacheKey(for: att))
                 }
+            }
+        }
+        // Only eagerly decode/fetch images from the tail of the chat so opening
+        // a long history full of screenshots does not fill RAM off-screen.
+        for msg in messages.suffix(Self.maxPreloadTailMessages) {
+            for att in msg.imageAttachments {
                 _ = cachedImage(for: att)
             }
         }
@@ -6620,7 +7799,7 @@ final class NativeChatImagePreloader {
                 let loader = NativeChatImagePreloader.shared
                 loader.inFlightKeys.remove(key)
                 if let decoded {
-                    loader.cache.setObject(decoded, forKey: key as NSString)
+                    loader.cache.setObject(decoded, forKey: key as NSString, cost: Self.decodedByteCost(of: decoded))
                     loader.recordKnownSize(decoded.size, forKey: key)
                     loader.keyLoaded.send(key)
                 }
@@ -6649,7 +7828,7 @@ final class NativeChatImagePreloader {
                 let loader = NativeChatImagePreloader.shared
                 loader.inFlightKeys.remove(key)
                 if let decoded {
-                    loader.cache.setObject(decoded, forKey: key as NSString)
+                    loader.cache.setObject(decoded, forKey: key as NSString, cost: Self.decodedByteCost(of: decoded))
                     loader.recordKnownSize(decoded.size, forKey: key)
                     loader.keyLoaded.send(key)
                 }
@@ -6659,7 +7838,7 @@ final class NativeChatImagePreloader {
 
     func notifyLoadedForTesting(image: PlatformImage, for attachment: NativeChatImageAttachment) {
         let key = cacheKey(for: attachment)
-        cache.setObject(image, forKey: key as NSString)
+        cache.setObject(image, forKey: key as NSString, cost: Self.decodedByteCost(of: image))
         recordKnownSize(image.size, forKey: key)
         keyLoaded.send(key)
     }
@@ -6708,6 +7887,47 @@ private struct NativeChatAttachmentImage: View {
 
 // MARK: - Helpers
 
+/// Shared helpers used by the iOS owned list (`NativeChatList`) and the macOS SwiftUI scroller.
+enum NativeChatScrollSupport {
+    static func makeWindowDescriptor(for row: NativeChatRow, revision: UInt64) -> NativeChatWindowModel.Descriptor {
+        let kind: String
+        switch row {
+        case .gap: kind = "gap"
+        case .toolGroup: kind = "tools"
+        case .thinking: kind = "thinking"
+        case .user: kind = "user"
+        case .note: kind = "note"
+        case .assistant: kind = "assistant"
+        case .taskNotification: kind = "task"
+        case .systemStatus: kind = "status"
+        case .error: kind = "error"
+        case .cliEvent: kind = "cli"
+        }
+        return NativeChatWindowModel.Descriptor(
+            id: row.id,
+            revision: revision,
+            kind: kind,
+            estimate: kind == "gap" || kind == "status" ? 32 : kind == "tools" ? 64 : 100
+        )
+    }
+
+    /// The page's message for where the reader is.
+    static func syncPayload(_ snapshot: NativeChatScrollPosition) -> [String: Any] {
+        var payload: [String: Any] = [
+            "type": "agent-framework:nativeChat:action",
+            "op": "syncScrollPosition",
+            "chatId": snapshot.chatId,
+            "offset": Double(snapshot.offset),
+            "following": snapshot.following,
+        ]
+        if let rowId = snapshot.webRowId {
+            payload["rowId"] = rowId
+        }
+        return payload
+    }
+}
+
+#if !os(iOS)
 private struct NativeChatFramesKey: PreferenceKey {
     static var defaultValue: [String: CGRect] { [:] }
     static func reduce(value: inout [String: CGRect], nextValue: () -> [String: CGRect]) {
@@ -6718,12 +7938,12 @@ private struct NativeChatFramesKey: PreferenceKey {
 /// Only the button observes this state: starting a flick must not redraw the
 /// chat. Tracking, dragging, deceleration and animated jumps all hide it until
 /// SwiftUI reports idle, including the coast after the finger has lifted.
-@available(iOS 16.0, macOS 14.0, *)
+@available(macOS 14.0, *)
 private struct NativeChatScrollActivity: ViewModifier {
     let model: ScrollButtonModel?
 
     func body(content: Content) -> some View {
-        if #available(iOS 18.0, macOS 15.0, *) {
+        if #available(macOS 15.0, *) {
             content
                 .onScrollPhaseChange { _, phase in
                     let moving = phase != .idle
@@ -6740,136 +7960,21 @@ private struct NativeChatScrollActivity: ViewModifier {
     }
 }
 
-@available(iOS 16.0, macOS 14.0, *)
+@available(macOS 14.0, *)
 private struct NativeDefaultBottomScrollAnchor: ViewModifier {
     var shouldAnchorBottom: Bool = true
 
     func body(content: Content) -> some View {
-        #if os(iOS)
-        // On iOS, NativeChatScrollCoordinator owns bottom-following and smooth
-        // glide via CADisplayLink (mirroring V2ChatScroller's `overflowAnchor: 'none'`
-        // + useAutoFollow.ts). Using `.defaultScrollAnchor(.bottom)` causes SwiftUI
-        // to teleport contentOffset.y in a single layout pass when contentSize grows,
-        // bypassing the smooth follow glide.
-        if #available(iOS 17.0, *) {
-            content.defaultScrollAnchor(.top)
-        } else {
-            content
-        }
-        #else
         content.defaultScrollAnchor(shouldAnchorBottom ? .bottom : .top)
-        #endif
     }
 }
 
-@available(iOS 16.0, macOS 14.0, *)
+@available(macOS 14.0, *)
 @MainActor
 final class NativeChatScrollCoordinator: NSObject {
-    #if os(iOS)
-    private struct WeakMarker {
-        weak var value: UIView?
-    }
-    weak var scrollView: UIScrollView?
-    weak var vstackAnchorView: UIView?
-    private var offsetObservation: NSKeyValueObservation?
-    private var contentSizeObservation: NSKeyValueObservation?
-    private var boundsObservation: NSKeyValueObservation?
-    private var followDisplayLink: CADisplayLink?
-    private var decelerationWaitDisplayLink: CADisplayLink?
-    private var lastFollowFrameTimestamp: CFTimeInterval = 0
-    /// The follow glide's speed, in points a second toward the end.
-    private var followVelocity: CGFloat = 0
-    private var isWritingOffset: Bool = false
-    private var lastObservedOffsetY: CGFloat = 0
-    private var pendingFollowAfterDeceleration: Bool = false
-    private var pendingForceInstantFollow: Bool = false
-    private var hasHeldRowPublication: Bool = false
-    private var awaitingGeometry: Bool = false
-    private var pendingGeometry: [String: CGRect]? = nil
-    private var pendingFilteredFrames: [String: CGRect]? = nil
-    private var pendingCandidates: [(key: String, value: CGRect)] = []
-    private var geometryBaseOffset: CGFloat? = nil
-    private var geometryOrigin: CGFloat? = nil
-    private var rowMarkers: [String: WeakMarker] = [:]
-    #if DEBUG
-    private var scrollPerfDisplayLink: CADisplayLink?
-    private var perfLastFrameTimestamp: CFTimeInterval = 0
-    private var perfFrames: Int = 0
-    private var perfHitches: Int = 0
-    // What the hitches cost: time past each late frame's deadline, and the longest gap.
-    private var perfLostMs: Double = 0
-    private var perfWorstGapMs: Double = 0
-    private var perfIdleFrames: Int = 0
-    // Frames counted while settling with no finger or fling. Phone and Catalyst
-    // builds are Debug, so this link runs on the devices people use: geometry that
-    // cannot settle (a chat hidden behind another screen) kept it waking the main
-    // thread at 120 Hz with nothing scrolling.
-    private var perfSettlingFrames: Int = 0
-    private var perfOffsetHandlerCalls: Int = 0
-    private var perfOffsetHandlerMs: Double = 0
-    private var perfGeometryCalls: Int = 0
-    private var perfGeometryMs: Double = 0
-    private var perfPrepGens: Int = 0
-    private var perfPrepMs: Double = 0
-    // The nod, measured: the reading row's on-screen move each frame, less what the
-    // user's scrolling explains (the offset change without our own corrections).
-    private var perfDriftRowId: String?
-    private var perfDriftLastScreenY: CGFloat = 0
-    private var perfDriftLastOffsetY: CGFloat = 0
-    private var perfCorrectionSinceFrame: CGFloat = 0
-    private var perfDriftMax: CGFloat = 0
-    private var perfDriftFrames: Int = 0
-    private var perfDriftSamples: Int = 0
-    // Row publications (updateWindowRows) and their main-thread time, and
-    // store changes held below the screen, while tracking.
-    private var perfRowPublications: Int = 0
-    private var perfRowPublicationMs: Double = 0
-    private var perfTailHolds: Int = 0
-    // A page landing at rest, which the scroll line never sees (it counts only
-    // while scrolling): the wait for the next frame, then the worst frame after.
-    private var landingProbeLink: CADisplayLink?
-    private var landingProbeStart: CFTimeInterval = 0
-    private var landingProbeLast: CFTimeInterval = 0
-    private var landingProbeFirstMs: Double = -1
-    private var landingProbeWorstMs: Double = 0
-    private var landingProbeLostMs: Double = 0
-    private var landingProbeFrames = 0
-    private var landingProbeRows = (from: 0, to: 0)
-    /// Offset writes that moved a following chat at once rather than gliding, as
-    /// "reason:points", for the follow harness (`NativeChatFollowUITests`). Kept
-    /// to the last 200.
-    static var debugInstantFollows: [String] = []
-    static func noteInstantFollow(_ reason: String, points: CGFloat) {
-        guard abs(points) >= 1 else { return }
-        if debugInstantFollows.count >= 200 { debugInstantFollows.removeFirst() }
-        debugInstantFollows.append("\(reason):\(Int(points.rounded()))")
-    }
-    #endif
-    private lazy var tapAwayRecognizer: UITapGestureRecognizer = {
-        let tap = UITapGestureRecognizer(target: self, action: #selector(handleScrollViewTapped))
-        tap.cancelsTouchesInView = false
-        tap.delaysTouchesBegan = false
-        tap.delaysTouchesEnded = false
-        tap.delegate = self
-        return tap
-    }()
-    #endif
     private weak var windowPublication: NativeChatWindowBand?
-    #if os(iOS) && DEBUG
-    /// This scroller's `[LISTPERF]` lines, to set beside the owned list's.
-    private lazy var listFrames: NativeChatScrollFrames = {
-        let frames = NativeChatScrollFrames(path: "old")
-        frames.log = { [weak self] line in self?.bridge?.handleConsoleLog(line) }
-        frames.extra = { [weak self] in
-            "mounted=\(self?.windowPublication?.snapshot.rows.count ?? -1) rows=\(self?.store?.rows.count ?? 0)"
-        }
-        return frames
-    }()
-    #endif
     var windowEnabled = false
     var useMarkerFrames: Bool = PerfSwitch.isOn("markerFrames")
-    private var lastContainerFrames: [String: CGRect] = [:]
-    private var markerDeltaCheckScheduled: Bool = false
     private var windowRows: [NativeChatRow] = []
     private(set) var windowModel = NativeChatWindowModel(layout: .init(width: 320))
     private var windowRevisions = NativeChatRowRevisionTracker<NativeChatRow>()
@@ -6884,211 +7989,17 @@ final class NativeChatScrollCoordinator: NSObject {
     private var windowDirtyStateRows = Set<String>()
     private var windowStateUpdateScheduled = false
     private var windowPlan: NativeChatWindowModel.Plan?
-    private var windowRowsOrigin: CGFloat = 0
-    private var windowOffsetPlanScheduled = false
-    private var windowOffsetPlanPending = false
-    private var windowMeasurementScheduled = false
-    private var windowMeasurementJob: (() -> Void)?
-    private var windowPlanningTopOverride: CGFloat?
     private var windowDescriptorByID: [String: NativeChatWindowModel.Descriptor] = [:]
     private var windowPublishedDescriptors: [String: NativeChatWindowModel.Descriptor] = [:]
     private var windowIndexByID: [String: Int] = [:]
-    #if os(iOS)
-    private struct WindowAnchorBaseline {
-        let id: String
-        let contentY: CGFloat
-    }
-    private var windowAnchorBaseline: WindowAnchorBaseline?
-    private var windowWaitStarted: CFTimeInterval?
-    private var windowWaitTicks = 0
-    private var windowWaitReason = "layout"
-    private var windowRecovery = false
-    private var windowLastExpectedHeight: CGFloat = 0
-    private var windowLastActualHeight: CGFloat = 0
-    private struct WindowLayoutAnchor {
-        let id: String
-        var screenOffset: CGFloat
-        var offsetAtCapture: CGFloat
-    }
-    private var windowLayoutAnchor: WindowLayoutAnchor?
-    private var windowLayoutTarget: NativeChatWindowModel.LayoutKey?
-    private var windowPublishedLayout: NativeChatWindowModel.LayoutKey?
-    #endif
     private var windowNeedsDataPublication = false
-    private var windowWaitSize = 0
-    private var windowWaitMarker = 0
-    private var windowWaitSerial = 0
-    private var windowMissingAnchor = 0
-    private var windowNavigationCount = 0
-    private var windowStuckCount = 0
-    private var windowCommittedSerial: UInt64 = 0
-    private var windowLayoutChanges = 0
     private var windowTargetID: String?
     private var windowTargetIsRestoration = false
-    private var windowNavigationCompletion: (() -> Void)?
-    private var windowMissingSerial: UInt64 = 0
-    private var windowMissingPasses: [String: Int] = [:]
-    private var windowConfirmedMissing: [NativeChatWindowModel.HeightKey] = []
-    private var windowMoves = 0
-    private var windowCorrections = 0
-    private var windowCorrectionPoints: CGFloat = 0
-    /// The way the view last travelled: toward older rows (`.up`) or newer, read from
-    /// the offset's own motion, which a coast keeps (the pan recognizer reads zero
-    /// once the finger lifts).
-    private var windowTravel: NativeChatWindowModel.Direction = .stationary
-    /// When the offset last moved other than by our own writes: an animated scroll
-    /// (a status-bar tap) moves it with no tracking or deceleration flag set.
-    private var windowLastOffsetMotion: CFTimeInterval = 0
-    /// When rows were last published: growth waits for streaming or a landing to settle.
-    private var windowLastRowsPublication: CFTimeInterval = 0
-    private var windowLastGrowthPublication: CFTimeInterval = 0
-    private var windowQuietWorkItem: DispatchWorkItem?
-    private var windowGrowthScheduled = false
-    private var windowGrowthWaits = 0
-    private var windowGrowthStepsThisRest = 0
-    private var windowGrowthSteps = 0
-    /// A turn of the phone cut the band to the rows near the screen
-    /// (`beginSizeTransition`). Until it has grown back to every row, a chat of 80
-    /// rows or fewer keeps a band and grows it at rest, as a long chat does, rather
-    /// than mounting every row again in one pass.
-    private var windowTurnBand = false
-    /// Growth waits until the turn has been laid out and animated.
-    private var windowTurnUntil: CFTimeInterval = 0
-    var windowTextMetrics = "default" {
-        didSet {
-            #if os(iOS)
-            if oldValue != windowTextMetrics { captureWindowLayoutAnchor() }
-            #endif
-        }
-    }
+    var windowTextMetrics = "default"
 
-    /// Returns true when navigation is staged; mounted targets retain proxy animation.
     func stageWindowNavigation(id: String, completion: @escaping () -> Void) -> Bool {
-        #if os(iOS)
-        guard windowEnabled else { return false }
-        let nativeID = windowIndexByID[id] != nil ? id : store?.resolveNativeRowId(forWebRowId: id)
-        guard let nativeID, windowIndexByID[nativeID] != nil else { return false }
-        if isWindowTargetMounted(nativeID) { return false }
-        stageWindowTarget(id: nativeID, restoration: false, completion: completion)
-        return true
-        #else
-        return false
-        #endif
+        false
     }
-
-    #if os(iOS)
-    private func beginWindowWait(_ reason: String) {
-        if windowWaitStarted == nil {
-            windowWaitStarted = CACurrentMediaTime()
-            windowWaitTicks = 0
-        }
-        windowWaitReason = reason
-        scheduleWaitForDecelerationEnd()
-    }
-
-    private func recoverStuckWindowIfNeeded() -> Bool {
-        guard windowEnabled, let started = windowWaitStarted else { return false }
-        windowWaitTicks += 1
-        guard windowWaitTicks >= 30 || CACurrentMediaTime() - started >= 0.5 else { return false }
-        windowStuckCount += 1
-        #if DEBUG
-        bridge?.handleConsoleLog("LOG: [SCROLLPERF] stuck=\(windowWaitReason) ticks=\(windowWaitTicks) sizeGap=\(windowLastActualHeight)/\(windowLastExpectedHeight)")
-        #endif
-        windowWaitStarted = nil
-        windowWaitTicks = 0
-        windowAnchorBaseline = nil
-        windowLayoutAnchor = nil
-        windowLayoutTarget = nil
-        windowTargetID = nil
-        windowTargetIsRestoration = false
-        windowNavigationCompletion = nil
-        endRestoration()
-        pendingGeometry = nil
-        pendingFilteredFrames = nil
-        pendingCandidates = []
-        geometryBaseOffset = nil
-        awaitingGeometry = false
-        windowPlan = nil
-        windowRecovery = true
-        checkWindowBand(forceData: true)
-        windowRecovery = false
-        // The view does not stay where the wait left it. Following, it goes to
-        // the end: at once while held there on entry, otherwise gliding, as a
-        // following chat always does. Reading, an offset past a shortened end (a
-        // shorter chat entered, estimates replaced) came back only at the next
-        // touch: blank.
-        if let sv = scrollView, !sv.isTracking, !sv.isDragging, !sv.isDecelerating {
-            if isPinnedToBottom {
-                requestFollow(forceInstant: isHoldingEntryAtEnd || !followGlidesThroughLayout)
-            } else if sv.contentOffset.y > maxOffsetY(for: sv) + 0.5 {
-                writeContentOffsetY(maxOffsetY(for: sv), in: sv)
-            }
-        }
-        return true
-    }
-
-    private func isWindowTargetMounted(_ id: String) -> Bool {
-        guard let publication = windowPublication else { return false }
-        return windowCommittedSerial == publication.snapshot.serial && rowFrames[id] != nil
-            && rowMarkers[id]?.value?.window != nil && publication.snapshot.rows.contains(where: { $0.id == id })
-    }
-
-    private func stageWindowTarget(id: String, restoration: Bool, completion: (() -> Void)? = nil) {
-        guard windowIndexByID[id] != nil else { return }
-        windowAnchorBaseline = nil // Intentional navigation supersedes reading compensation.
-        windowLayoutAnchor = nil
-        windowLayoutTarget = nil
-        windowTargetID = id
-        windowTargetIsRestoration = restoration
-        windowNavigationCompletion = completion
-        windowNavigationCount += 1
-        checkWindowBand(forceData: true)
-        beginWindowWait("navigation")
-        guard let index = windowIndexByID[id], let sv = scrollView else { return }
-        let origin = vstackAnchorView?.convert(.zero, to: sv).y ?? 0
-        let estimatedCenter = origin + windowRowsOrigin + windowModel.prefix[index] + windowModel.heights[index] / 2
-        writeContentOffsetY(min(maxOffsetY(for: sv), max(-sv.adjustedContentInset.top,
-            estimatedCenter - sv.bounds.height / 2)), in: sv)
-    }
-
-    private func captureWindowLayoutAnchor() {
-        guard windowEnabled, windowTargetID == nil, activeRestoration == nil,
-              !isPinnedToBottom, let sv = scrollView, let origin = geometryOrigin else { return }
-        if windowLayoutAnchor == nil {
-            guard let row = firstRowIntersecting(thresholdMaxY: sv.contentOffset.y - origin + topInset + 4) else { return }
-            let contentY = origin + row.frame.minY
-            windowLayoutAnchor = .init(id: row.id, screenOffset: contentY - sv.contentOffset.y, offsetAtCapture: sv.contentOffset.y)
-            if windowAnchorBaseline == nil { windowAnchorBaseline = .init(id: row.id, contentY: contentY) }
-        }
-        beginWindowWait("resize")
-    }
-
-    private func finishWindowNavigation(in sv: UIScrollView, origin: CGFloat, frames: [String: CGRect]) -> Bool {
-        guard let id = windowTargetID else { return false }
-        let rowY: CGFloat
-        let centerY: CGFloat
-        if let frame = frames[id], let marker = rowMarkers[id]?.value, marker.window != nil,
-           abs(marker.convert(.zero, to: sv).y - (origin + frame.minY)) < 0.5 {
-            guard !windowTargetIsRestoration else { return false } // Existing measured restoration path.
-            rowY = origin + frame.minY
-            centerY = origin + frame.midY
-        } else if let index = windowIndexByID[id], !windowModel.hasSlot(at: index) {
-            // A confirmed EmptyView has no marker to await; its destination is the
-            // zero-height logical boundary, not an absent/unloaded message.
-            rowY = origin + windowRowsOrigin + windowModel.prefix[index]
-            centerY = rowY
-        } else { return false }
-        let desired = windowTargetIsRestoration ? rowY - (activeRestoration?.offset ?? 0)
-            : centerY - sv.bounds.height / 2
-        writeContentOffsetY(min(maxOffsetY(for: sv), max(-sv.adjustedContentInset.top, desired)), in: sv)
-        let completion = windowNavigationCompletion
-        windowNavigationCompletion = nil
-        windowWaitStarted = nil
-        if windowTargetIsRestoration { endRestoration() } else { windowTargetID = nil }
-        DispatchQueue.main.async { completion?() }
-        return true
-    }
-    #endif
 
     func bindRowStateRegistry(_ registry: NativeChatRowStateRegistry) {
         windowRowStateRegistry = registry
@@ -7141,37 +8052,12 @@ final class NativeChatScrollCoordinator: NSObject {
 
     fileprivate func configureWindow(rows: [NativeChatRow], publication: NativeChatWindowBand) {
         windowPublication = publication
-        #if os(iOS)
-        // On by default since step 2's acceptance on the Duo simulator (26 Oct 2026).
-        // The key stays as a kill switch: `defaults write io.ripul.app
-        // ripul.nativeChat.windowing -bool NO` brings back the eager stack.
-        windowEnabled = UserDefaults.standard.object(forKey: "ripul.nativeChat.windowing") as? Bool ?? true
-        #else
         windowEnabled = false
-        #endif
         updateWindowRows(rows)
     }
 
     static func makeWindowDescriptor(for row: NativeChatRow, revision: UInt64) -> NativeChatWindowModel.Descriptor {
-        let kind: String
-        switch row {
-        case .gap: kind = "gap"
-        case .toolGroup: kind = "tools"
-        case .thinking: kind = "thinking"
-        case .user: kind = "user"
-        case .note: kind = "note"
-        case .assistant: kind = "assistant"
-        case .taskNotification: kind = "task"
-        case .systemStatus: kind = "status"
-        case .error: kind = "error"
-        case .cliEvent: kind = "cli"
-        }
-        return NativeChatWindowModel.Descriptor(
-            id: row.id,
-            revision: revision,
-            kind: kind,
-            estimate: kind == "gap" || kind == "status" ? 32 : kind == "tools" ? 64 : 100
-        )
+        NativeChatScrollSupport.makeWindowDescriptor(for: row, revision: revision)
     }
 
     func updateWindowRows(_ rows: [NativeChatRow], dirtyRowIDs: Set<String>? = nil) {
@@ -7179,22 +8065,6 @@ final class NativeChatScrollCoordinator: NSObject {
             if windowPublication?.snapshot.enabled == true { windowPublication?.snapshot = .init() }
             return
         }
-        #if os(iOS) && DEBUG
-        let perfStart = CACurrentMediaTime()
-        defer {
-            perfRowPublications += 1
-            perfRowPublicationMs += (CACurrentMediaTime() - perfStart) * 1000.0
-            ChatSlideProbe.mark(String(format: "nativeChat.rows %d %.1fms", rows.count, (CACurrentMediaTime() - perfStart) * 1000.0))
-        }
-        #endif
-        #if os(iOS)
-        let oldAnchor: (id: String, relativeTop: CGFloat)? = {
-            guard !isPinnedToBottom, let sv = scrollView, let anchor = vstackAnchorView else { return nil }
-            let localTop = sv.contentOffset.y - anchor.convert(.zero, to: sv).y
-            guard let row = firstRowIntersecting(thresholdMaxY: localTop + topInset + 4) else { return nil }
-            return (row.id, localTop - row.frame.minY)
-        }()
-        #endif
         var uniqueRows = rows
         var seenRowIDs = Set<String>(minimumCapacity: rows.count)
         var droppedDuplicateIDs: [String] = []
@@ -7219,20 +8089,6 @@ final class NativeChatScrollCoordinator: NSObject {
         }
         let sameRowIDs = windowModel.descriptors.count == uniqueRows.count
             && zip(windowModel.descriptors, uniqueRows).allSatisfy { $0.id == $1.id }
-        // New rows (a page landing) are new ground for the rest band to grow over.
-        if !sameRowIDs { windowGrowthStepsThisRest = 0 }
-        #if os(iOS)
-        windowLastRowsPublication = CACurrentMediaTime()
-        // Once the rows have been still for 3 s the chat counts as quiet: grow then,
-        // whether or not anything else happens (a chat left at its tail included).
-        windowQuietWorkItem?.cancel()
-        let quiet = DispatchWorkItem { [weak self] in
-            self?.windowGrowthStepsThisRest = 0
-            self?.scheduleWindowGrowth(after: 0)
-        }
-        windowQuietWorkItem = quiet
-        DispatchQueue.main.asyncAfter(deadline: .now() + 3.05, execute: quiet)
-        #endif
         windowRows = uniqueRows
         let descriptors: [NativeChatWindowModel.Descriptor]
         if incremental, sameRowIDs, let dirty {
@@ -7263,301 +8119,15 @@ final class NativeChatScrollCoordinator: NSObject {
                 uniquingKeysWith: { first, _ in first }
             )
         }
-        #if os(iOS)
-        if let oldAnchor, let index = windowIndexByID[oldAnchor.id] {
-            windowPlanningTopOverride = windowModel.prefix[index] + oldAnchor.relativeTop
-        }
-        #endif
-        #if os(iOS)
-        if let restoration = activeRestoration, let webID = restoration.webRowId,
-           let id = store?.resolveNativeRowId(forWebRowId: webID), windowIndexByID[id] != nil,
-           windowTargetID != id, !isWindowTargetMounted(id) {
-            stageWindowTarget(id: id, restoration: true)
-            windowPlanningTopOverride = nil
-            return
-        }
-        #endif
         checkWindowBand(forceData: true)
-        windowPlanningTopOverride = nil
     }
-
-    #if os(iOS)
-    /// The screen in ledger coordinates: its top placed from the row it shows,
-    /// else from the scroll offset; at the tail while following.
-    private func windowViewport() -> Range<CGFloat> {
-        let screen = max(1, scrollView?.bounds.height ?? 800)
-        let origin = vstackAnchorView.flatMap { anchor in scrollView.map { anchor.convert(.zero, to: $0).y } } ?? 0
-        let localTop = (scrollView?.contentOffset.y ?? 0) - origin
-        let projectedTop: CGFloat? = {
-            guard !windowRecovery, let row = firstRowIntersecting(thresholdMaxY: localTop + topInset + 4),
-                  let index = windowIndexByID[row.id] else { return nil }
-            return windowModel.prefix[index] + localTop - row.frame.minY
-        }()
-        let top = isPinnedToBottom ? max(0, windowModel.totalHeight - screen)
-            : max(0, windowPlanningTopOverride ?? projectedTop ?? (localTop - windowRowsOrigin))
-        return top..<(top + screen)
-    }
-
-    /// A finger, a coast or an animated scroll is moving the view.
-    private var windowMoving: Bool {
-        guard let sv = scrollView else { return false }
-        return sv.isTracking || sv.isDragging || sv.isDecelerating || CACurrentMediaTime() - windowLastOffsetMotion < 0.1
-    }
-
-    /// A turn is running, or rows changed in the last 3 s (a page just landed). A
-    /// tool-heavy turn pauses for seconds between rows: it must not count as quiet,
-    /// or the band would grow and shrink again around every tool call.
-    private var windowChatActive: Bool {
-        CACurrentMediaTime() - windowLastRowsPublication < 3 || bridge?.isAgentRunning == true
-    }
-
-    /// How many rows the band may hold. A chat at rest grows toward every row it has
-    /// loaded: with every row mounted a scroll back through history moved nothing but
-    /// the offset (27 Oct 2026, Duo: fast flings at 112 rows 8 hitches, against 23 for
-    /// the moving band). While rows change it keeps few: a streamed change then costs
-    /// far less (main thread 75% against 100% with 83 rows mounted).
-    private var windowRestCap: Int { windowChatActive ? 64 : 160 }
-
-    /// The band holds still through a fling and grows at rest (`steadyBand`), unless
-    /// something else places it: navigation, restoration or recovery, and the follow
-    /// of a chat whose rows are changing. A coast that pins near the tail still holds
-    /// it until it stops; a quiet chat at the tail grows its band above the screen.
-    private func windowBandHoldsStill(moving: Bool) -> Bool {
-        NativeChatPerformance.isEnabled(.steadyBand) && windowTargetID == nil && !windowRecovery
-            && activeRestoration == nil && !isRestoring && (moving || !isPinnedToBottom || !windowChatActive)
-    }
-
-    /// The band as mounted, in the current row order. After rows land above or below
-    /// it the same rows by id: a page landing above shifts every index.
-    private func retainedWindowPlan() -> NativeChatWindowModel.Plan? {
-        guard let current = windowPlan else { return nil }
-        if current.structureGeneration == windowModel.structureGeneration { return current }
-        guard let publication = windowPublication, publication.snapshot.enabled,
-              let first = publication.snapshot.rows.first?.id, let last = publication.snapshot.rows.last?.id,
-              let lower = windowIndexByID[first], let upper = windowIndexByID[last], lower <= upper else { return nil }
-        return windowModel.geometry(for: lower..<(upper + 1))
-    }
-
-    private func scheduleWindowGrowth(after delay: TimeInterval = 0.03) {
-        guard windowEnabled, !windowGrowthScheduled else { return }
-        windowGrowthScheduled = true
-        DispatchQueue.main.asyncAfter(deadline: .now() + delay) { [weak self] in
-            guard let self else { return }
-            self.windowGrowthScheduled = false
-            self.stepWindowGrowth()
-        }
-    }
-
-    /// A turn of the phone is about to lay the chat out at a new width
-    /// (`SizeTransitionReader`, before the system lays the turn out). Every mounted
-    /// row is laid out again at that width inside the turn, and a chat of up to 80
-    /// rows has all of them mounted: on the open Duo a turn of the Agents screen took
-    /// 0.92 to 0.95 s of main thread against 0.25 to 0.3 s on Home (7 November 2026).
-    /// So for the turn only the rows on screen and a screen either side stay mounted;
-    /// the rest wait as filler on their measured heights and come back at rest a few
-    /// rows a step, as a long chat's band grows. Only at the tail, where the chat
-    /// stays pinned to its end through any change of height: reading further back,
-    /// the turn keeps every row, as before.
-    func beginSizeTransition() {
-        guard windowEnabled, NativeChatPerformance.isEnabled(.steadyBand), isPinnedToBottom,
-              let publication = windowPublication, publication.snapshot.enabled,
-              windowTargetID == nil, !windowRecovery, activeRestoration == nil, !isRestoring,
-              windowAnchorBaseline == nil, windowLayoutAnchor == nil,
-              let current = windowPlan, !windowRows.isEmpty else { return }
-        windowTurnUntil = CACurrentMediaTime() + 0.6
-        let plan = windowModel.restPlan(viewport: windowViewport(), direction: .stationary,
-                                        ahead: 1, behind: 1, cap: 24)
-        guard plan.range.count < current.range.count else { return }
-        windowTurnBand = true
-        windowGrowthStepsThisRest = 0
-        ChatSlideProbe.mark("turn: chat band \(plan.range.lowerBound)..\(plan.range.upperBound) of \(windowRows.count)")
-        checkWindowBand(publishing: plan)
-        // Not published (a correction was pending): nothing was cut.
-        if windowPlan?.range != plan.range { windowTurnBand = false }
-        scheduleWindowGrowth(after: 0.6)
-    }
-
-    /// A chat's first band, opened at its end (`openTailBand`): the rows on screen and
-    /// one screen either side, at most 24, as a turn of the phone keeps. The rest come
-    /// in at rest a few rows a step. Every row of a chat up to 80 rows used to mount in
-    /// the frame its history landed: 44 rows cost a 244 ms stall on Peter's Duo, 198 ms
-    /// of it the commit (19 November 2026). Nil mounts every row, as before.
-    private func openTailPlan() -> NativeChatWindowModel.Plan? {
-        // First rows since the switch: a cold chat's first history comes empty and its
-        // rows in the next one.
-        guard windowPlan?.range.isEmpty ?? true, !windowRows.isEmpty else { return nil }
-        let on = NativeChatPerformance.isEnabled(.openTailBand)
-        guard on, NativeChatPerformance.isEnabled(.steadyBand), windowRows.count > 24, isPinnedToBottom,
-              windowTargetID == nil, !windowRecovery, activeRestoration == nil, !isRestoring else {
-            #if DEBUG
-            // Each open says what it mounted, so an A/B can tell which opens took the band.
-            PerfJournal.appendMeasurement("[OPENBAND] \(on ? "on" : "off"): all \(windowRows.count) rows"
-                + (on ? " (pinned=\(isPinnedToBottom) restoring=\(activeRestoration != nil || isRestoring))" : ""))
-            #endif
-            return nil
-        }
-        let plan = windowModel.restPlan(viewport: windowViewport(), direction: .stationary,
-                                        ahead: 1, behind: 1, cap: 24)
-        #if DEBUG
-        PerfJournal.appendMeasurement("[OPENBAND] on: rows \(plan.range.lowerBound)..\(plan.range.upperBound) of \(windowRows.count)")
-        #endif
-        guard plan.range.count < windowRows.count else { return nil }
-        windowTurnBand = true
-        windowGrowthStepsThisRest = 0
-        ChatSlideProbe.mark("open: chat band \(plan.range.lowerBound)..\(plan.range.upperBound) of \(windowRows.count)")
-        scheduleWindowGrowth(after: 0.6)
-        return plan
-    }
-
-    /// At rest, grow the band toward the rest band a few rows at a time, nearest the
-    /// screen first, so the next fling finds its rows mounted and measured, and their
-    /// height corrections land while nothing moves. A touch stops it; the band then
-    /// holds still, and the next rest resumes it.
-    private func stepWindowGrowth() {
-        // The turn is still being laid out or animated: grow once it has finished.
-        let turnLeft = windowTurnUntil - CACurrentMediaTime()
-        if turnLeft > 0 {
-            scheduleWindowGrowth(after: turnLeft)
-            return
-        }
-        // An open opened at its tail (`openTailBand`) grows once its slide has ended.
-        if NativeChatPerformance.isEnabled(.openTailBand), RipulChatLayerState.openingChat {
-            scheduleWindowGrowth(after: 0.15)
-            return
-        }
-        // Following a chat whose rows change, a band grown while it was quiet shrinks
-        // here a few rows a step; nothing grows.
-        let following = isPinnedToBottom && windowChatActive
-        guard windowEnabled, windowRows.count > 80 || windowTurnBand, windowGrowthStepsThisRest < 48,
-              following || windowBandHoldsStill(moving: false),
-              NativeChatPerformance.isEnabled(.steadyBand), windowTargetID == nil, !windowRecovery,
-              activeRestoration == nil, !isRestoring,
-              let sv = scrollView, !sv.isTracking, !sv.isDragging, !sv.isDecelerating,
-              let publication = windowPublication, let current = retainedWindowPlan() else { return }
-        // UIKit has stopped but the offset moved a moment ago (the grace that covers an
-        // animated scroll): try again when it lapses, since nothing else may.
-        if windowMoving {
-            scheduleWindowGrowth(after: 0.12)
-            return
-        }
-        // The bottom inset is moving with the keyboard: the chat is laid out again every
-        // frame of it, and a step's correction waits until it stops, so rows just mounted
-        // above pushed the chat down 500-600 pt for half a second as a message was sent.
-        // Grow once it has settled.
-        // Not while the keyboard is up; its going down plans the band again, which
-        // schedules growth.
-        if smoothFollow, keyboardIsUp { return }
-        if smoothFollow, CACurrentMediaTime() < followsKeyboardUntil + 0.15 {
-            scheduleWindowGrowth(after: followsKeyboardUntil + 0.15 - CACurrentMediaTime())
-            return
-        }
-        // The last step's layout and its correction land first: one step per laid-out
-        // band, so steps never pile into one commit (a timer alone does not ensure it).
-        // (Not `awaitingGeometry`: a content-size change can leave it set with nothing pending.)
-        if windowCommittedSerial != publication.snapshot.serial
-            || windowAnchorBaseline != nil || windowLayoutAnchor != nil || pendingGeometry != nil
-            || windowMeasurementScheduled || windowWaitStarted != nil {
-            // About a second of waiting, then the next rest, landing or band check
-            // tries again: a layout that never reports must not wake the phone at rest.
-            windowGrowthWaits += 1
-            if windowGrowthWaits <= 20 { scheduleWindowGrowth(after: 0.05) }
-            return
-        }
-        windowGrowthWaits = 0
-        // Quiet: toward every loaded row (up to the cap), nearest the screen first.
-        // Rows changing: 3 screens ahead and 2 behind; following them, the follow band.
-        let reach: CGFloat = windowChatActive ? 3 : 1000
-        let target = following ? windowModel.plan(viewport: windowViewport())
-            : windowModel.restPlan(viewport: windowViewport(), direction: windowTravel,
-                                   ahead: reach, behind: windowChatActive ? 2 : reach, cap: windowRestCap)
-        guard let next = windowModel.growthStep(current: current.range, target: target, direction: windowTravel, step: 6),
-              next.range != current.range, !following || next.range.count < current.range.count else { return }
-        // Rows streaming in, or a page just landed: grow once they have been quiet a
-        // moment, so growth never interleaves with a reply's own publications. A band
-        // grown while the chat was quiet shrinks at once: that is what keeps a stream cheap.
-        if next.range.count >= current.range.count, CACurrentMediaTime() - windowLastRowsPublication < 0.5 {
-            scheduleWindowGrowth(after: 0.6)
-            return
-        }
-        // Small differences at the far edges are left alone, within the band's size:
-        // dropping and adding a row as corrections nudge the screen would never settle.
-        if next.range.count < current.range.count, current.range.count <= windowRestCap,
-           current.range.count - target.range.count <= 4 { return }
-        windowGrowthStepsThisRest += 1
-        windowGrowthSteps += 1
-        windowLastGrowthPublication = CACurrentMediaTime()
-        checkWindowBand(publishing: next)
-        scheduleWindowGrowth()
-    }
-    #endif
 
     private func checkWindowBand(forceData: Bool = false, publishing chosen: NativeChatWindowModel.Plan? = nil) {
         guard windowEnabled, let publication = windowPublication else { return }
-        #if os(iOS)
-        if windowAnchorBaseline != nil || windowLayoutAnchor != nil {
-            windowNeedsDataPublication = windowNeedsDataPublication || forceData
-            return
-        }
-        #endif
         let publishData = forceData || windowNeedsDataPublication
-        let plan: NativeChatWindowModel.Plan
-        if let chosen {
-            plan = chosen
-        } else if windowRows.count <= 80 && !windowTurnBand {
-            #if os(iOS)
-            if let tail = openTailPlan() {
-                plan = tail
-            } else {
-                plan = windowModel.geometry(for: 0..<windowRows.count)
-            }
-            #else
-            plan = windowModel.geometry(for: 0..<windowRows.count)
-            #endif
-        } else {
-            #if os(iOS)
-            let viewport = windowViewport()
-            let moving = windowMoving
-            // Rows just landed or left: this pass keeps the same rows mounted (the landed
-            // ones enter as filler) and nothing grows or goes until the next.
-            let landed = windowPlan.map { $0.structureGeneration != windowModel.structureGeneration } ?? false
-            if windowBandHoldsStill(moving: moving), let current = retainedWindowPlan() {
-                // Moving: keep the band, growing its leading edge only as the screen
-                // nears it. At rest: keep it while it covers the screen, and grow it
-                // toward the rest band in steps.
-                // Mid-fling growth waits until the screen is half a screen from the edge,
-                // then reaches two screens ahead in one change: each band change costs
-                // about a frame, so fewer, larger ones lose less.
-                plan = moving && !landed
-                    ? windowModel.motionPlan(viewport: viewport, current: current, direction: windowTravel,
-                                             cap: windowRestCap)
-                    : windowModel.motionPlan(viewport: viewport, current: current, direction: .stationary,
-                                             margin: 0, step: 0, cap: .max)
-                if !moving { scheduleWindowGrowth() }
-            } else if isPinnedToBottom, windowChatActive, NativeChatPerformance.isEnabled(.steadyBand),
-                      windowTargetID == nil, !windowRecovery, activeRestoration == nil, !isRestoring,
-                      let current = retainedWindowPlan(), current.range.count > 48 {
-                // Following a changing chat with a band grown while it was quiet: keep
-                // its rows and add the tail. It shrinks to the follow band a few rows a
-                // step (stepWindowGrowth), never all at once in the frame a message is sent.
-                plan = windowModel.motionPlan(viewport: viewport, current: current, direction: .stationary,
-                                              margin: 0, step: 0, cap: .max)
-                if !moving { scheduleWindowGrowth() }
-            } else {
-                let velocity = scrollView?.panGestureRecognizer.velocity(in: scrollView).y ?? 0
-                plan = windowModel.plan(viewport: viewport, current: windowPlan,
-                    direction: velocity > 0 ? .up : velocity < 0 ? .down : .stationary, fast: abs(velocity) > 1000,
-                    targetID: windowTargetID)
-            }
-            #else
-            plan = windowModel.geometry(for: 0..<windowRows.count)
-            #endif
-        }
+        let plan = chosen ?? windowModel.geometry(for: 0..<windowRows.count)
         let changed = windowPlan?.range != plan.range || windowPlan?.top != plan.top || windowPlan?.bottom != plan.bottom
         windowPlan = plan
-        // Grown back to every row after a turn: a short chat mounts them all again.
-        if windowTurnBand, plan.range.lowerBound == 0, plan.range.upperBound >= windowRows.count {
-            windowTurnBand = false
-        }
         windowNeedsDataPublication = false
         guard changed || publishData || !publication.snapshot.enabled else { return }
         let mountedRows = Array(windowRows[plan.range])
@@ -7591,8 +8161,6 @@ final class NativeChatScrollCoordinator: NSObject {
             || !sameMountedIDs
             || plan.top != current.top
             || plan.bottom != current.bottom
-        // Growth at rest is counted on its own (`grow=`), not as a move.
-        if changed && chosen == nil { windowMoves += 1 }
         var snapshot = NativeChatWindowBand.Snapshot()
         snapshot.enabled = true
         snapshot.rows = mountedRows
@@ -7603,107 +8171,21 @@ final class NativeChatScrollCoordinator: NSObject {
         } else {
             snapshot.serial = publication.snapshot.serial &+ 1
         }
-        #if os(iOS)
-        // Capture UIKit's actual committed position BEFORE publishing the next band.
-        // Preference callbacks may otherwise replace rowFrames with an intermediate
-        // band pass, losing the old geometry before a coherent pass is ready.
-        if (!useMarkerFrames || bandStructureChanged),
-           !windowRecovery, activeRestoration == nil, windowTargetID == nil, let sv = scrollView, let anchor = vstackAnchorView {
-            let localTop = sv.contentOffset.y - anchor.convert(.zero, to: sv).y
-            let ids = Set(snapshot.rows.map(\.id))
-            let common = orderedRowFrames.filter { ids.contains($0.id) }
-            let pinned = windowLayoutAnchor.flatMap { layoutAnchor in common.first(where: { $0.id == layoutAnchor.id }) }
-            let choice = pinned ?? (isPinnedToBottom ? common.last
-                : common.first(where: { $0.frame.maxY > localTop + topInset + 4 })
-                    ?? common.first(where: { $0.frame.maxY > localTop }))
-            if let choice, let marker = rowMarkers[choice.id]?.value, marker.window != nil {
-                let referenceY: CGFloat
-                if let layoutAnchor = windowLayoutAnchor, layoutAnchor.id == choice.id {
-                    referenceY = layoutAnchor.screenOffset + layoutAnchor.offsetAtCapture
-                } else { referenceY = marker.convert(.zero, to: sv).y }
-                windowAnchorBaseline = .init(id: choice.id, contentY: referenceY)
-            } else if !rowFrames.isEmpty { windowMissingAnchor += 1 }
-        }
-        #endif
         windowPublishedDescriptors = windowDescriptorByID
-        #if os(iOS)
-        windowPublishedLayout = windowModel.layout
-        #endif
         var transaction = Transaction()
         transaction.disablesAnimations = true
         ChatSlideProbe.mark("nativeChat.band \(plan.range.lowerBound)..\(plan.range.upperBound) of \(windowRows.count)")
         withTransaction(transaction) { publication.snapshot = snapshot }
-        #if os(iOS)
-        if useMarkerFrames && !bandStructureChanged {
-            scheduleMarkerDataDeltaCheck()
-        } else if windowAnchorBaseline != nil {
-            beginWindowWait("band")
-        }
-        #endif
     }
-
-    #if os(iOS)
-    private func scheduleWindowMeasurements(_ allFrames: [String: CGRect]) {
-        guard windowEnabled, let publication = windowPublication,
-              allFrames["__window:\(publication.snapshot.serial)"] != nil,
-              let section = allFrames["__rows"], section.width > 0 else { return }
-        let scale = scrollView?.window?.screen.scale ?? 2
-        let layout = NativeChatWindowModel.LayoutKey(width: (section.width * scale).rounded() / scale,
-            scale: scale, textMetrics: windowTextMetrics)
-        let serial = publication.snapshot.serial
-        let captured = publication.snapshot.rows.compactMap { row -> (NativeChatWindowModel.HeightKey, CGFloat)? in
-            guard let frame = allFrames[row.id], let descriptor = windowPublishedDescriptors[row.id] else { return nil }
-            return (.init(id: descriptor.id, revision: descriptor.revision, layout: layout), frame.height)
-        }
-        windowRowsOrigin = section.minY
-        windowMeasurementJob = { [weak self, weak publication] in
-            guard let self, let publication, publication.snapshot.serial == serial else { return }
-            let layoutChanged = self.windowModel.layout != layout
-            if layoutChanged {
-                self.windowModel.changeLayoutPreservingEstimates(layout)
-                self.windowLayoutTarget = nil
-            }
-            self.windowModel.measure(captured)
-            ChatSlideProbe.mark("nativeChat.measure \(captured.count)")
-            let missing = self.windowConfirmedMissing
-            self.windowConfirmedMissing = []
-            self.windowModel.setNoSlot(missing)
-            self.checkWindowBand(forceData: layoutChanged || !missing.isEmpty)
-        }
-        guard !windowMeasurementScheduled else { return }
-        windowMeasurementScheduled = true
-        DispatchQueue.main.async { [weak self] in
-            guard let self else { return }
-            self.windowMeasurementScheduled = false
-            let job = self.windowMeasurementJob
-            self.windowMeasurementJob = nil
-            job?()
-        }
-    }
-    #endif
 
     var rowFrames: [String: CGRect] = [:] {
-        didSet {
-            #if os(iOS) && DEBUG
-            let prepStart = CACurrentMediaTime()
-            #endif
-            rebuildOrderedRowFrames()
-            #if os(iOS) && DEBUG
-            perfPrepMs += (CACurrentMediaTime() - prepStart) * 1000.0
-            #endif
-        }
+        didSet { rebuildOrderedRowFrames() }
     }
     private(set) var orderedRowFrames: [(id: String, frame: CGRect)] = []
     var activeRestoration: NativeChatScrollPosition? = nil
-    var pendingLoadMoreSnapshot: NativeChatScrollPosition? = nil
     var isRestoring: Bool = false
     var isPinnedToBottom: Bool = true
     var shownAt: Date = Date()
-    #if os(iOS)
-    /// Until when a chat that was just entered is held at its end (`pinEntryToEnd`).
-    private var entryPinUntil: CFTimeInterval = 0
-    private static let entryPinSeconds: CFTimeInterval = 3
-    #endif
     var topInset: CGFloat = 0
     weak var store: NativeChatMessageStore?
     weak var bridge: AgentBridge?
@@ -7711,15 +8193,8 @@ final class NativeChatScrollCoordinator: NSObject {
     var onNearTopLoadMore: ((Bool) -> Void)?
     var onFlushHeldRows: (() -> Void)?
     var onReleaseHeldTailRows: (() -> Void)?
-    // Rows below the screen that changed while the reader was away from the
-    // tail of a live chat, not yet published (see holdsTailChange).
     private var tailRowsHeld = false
     private var heldTailFirstIndex = Int.max
-    private var syncWorkItem: DispatchWorkItem?
-    private var autoLoadWorkItem: DispatchWorkItem?
-    private var restorationGeneration: Int = 0
-    private var probedUntruncatedChatId: String? = nil
-    private var wasPullingPastTop: Bool = false
 
     func configure(
         store: NativeChatMessageStore,
@@ -7739,64 +8214,8 @@ final class NativeChatScrollCoordinator: NSObject {
         self.onReleaseHeldTailRows = onReleaseHeldTailRows
     }
 
-    // MARK: Tail rows held while reading away from the bottom
-    //
-    // While an agent works, rows at the tail change several times a second.
-    // Publishing each change re-ran the window model over every row and
-    // SwiftUI's row diff on the main thread, mid-drag, for rows nobody could
-    // see (Peter, 26 Oct 2026). While the reader is away from the tail, a
-    // change that touches only rows below the screen is held; the store keeps
-    // the data. Held rows publish on return to the bottom, when a scroll comes
-    // to rest with a held row on screen, or before a jump.
-
-    private var tailHoldEnabled: Bool {
-        // On by default since the streaming-chat measurement (26 Oct 2026); the
-        // key is a kill switch, read live.
-        UserDefaults.standard.object(forKey: "ripul.nativeChat.holdTailWhileAway") as? Bool ?? true
-    }
-
-    /// Whether to hold `incoming` back: true when it differs from `published`
-    /// only in rows below the screen while the reader is away from the tail.
     func holdsTailChange(from published: [NativeChatRow], to incoming: [NativeChatRow]) -> Bool {
-        #if os(iOS)
-        guard windowEnabled, tailHoldEnabled, !isPinnedToBottom, !isRestoring,
-              activeRestoration == nil, windowTargetID == nil, store?.pendingScrollRestoration == nil,
-              !published.isEmpty, let lastVisible = lastVisibleRowIndex() else {
-            tailRowsHeld = false
-            heldTailFirstIndex = .max
-            return false
-        }
-        let shared = min(published.count, incoming.count)
-        var firstChange = shared
-        for index in 0..<shared where published[index] != incoming[index] {
-            firstChange = index
-            break
-        }
-        // The reader's own new message always shows: sending one re-engages
-        // follow (handleDisplayedRowsChanged).
-        let sendsOwnMessage = incoming.count > shared && incoming[shared...].contains { row in
-            if case .user(let message) = row { return message.isOwnMessage }
-            return false
-        }
-        guard firstChange > lastVisible, !sendsOwnMessage else {
-            tailRowsHeld = false
-            heldTailFirstIndex = .max
-            return false
-        }
-        if firstChange == shared && published.count == incoming.count {
-            tailRowsHeld = false
-            heldTailFirstIndex = .max
-            return false
-        }
-        tailRowsHeld = true
-        heldTailFirstIndex = min(heldTailFirstIndex, firstChange)
-        #if DEBUG
-        perfTailHolds += 1
-        #endif
-        return true
-        #else
-        return false
-        #endif
+        false
     }
 
     func releaseHeldTailRows() {
@@ -7806,40 +8225,11 @@ final class NativeChatScrollCoordinator: NSObject {
         onReleaseHeldTailRows?()
     }
 
-    #if os(iOS)
-    /// At rest: publish held rows once one of them is on screen.
-    private func releaseHeldTailRowsIfOnScreen() {
-        guard tailRowsHeld else { return }
-        if isPinnedToBottom || !tailHoldEnabled || (lastVisibleRowIndex().map { heldTailFirstIndex <= $0 } ?? true) {
-            releaseHeldTailRows()
-        }
-    }
-
-    /// Index in the published rows of the last row whose top is above the
-    /// bottom of the screen.
-    private func lastVisibleRowIndex() -> Int? {
-        guard let sv = scrollView, let anchor = vstackAnchorView, !orderedRowFrames.isEmpty else { return nil }
-        let screenBottom = sv.contentOffset.y - anchor.convert(.zero, to: sv).y + sv.bounds.height
-        let frames = orderedRowFrames
-        var low = 0
-        var high = frames.count
-        while low < high {
-            let mid = (low + high) / 2
-            if frames[mid].frame.minY < screenBottom { low = mid + 1 } else { high = mid }
-        }
-        guard low > 0 else { return nil }
-        return windowIndexByID[frames[low - 1].id]
-    }
-    #endif
-
     func endRestoration() {
         if windowTargetIsRestoration {
             windowTargetID = nil
             windowTargetIsRestoration = false
         }
-        #if os(iOS)
-        if windowTargetID == nil && windowAnchorBaseline == nil && pendingGeometry == nil { windowWaitStarted = nil }
-        #endif
         activeRestoration = nil
         isRestoring = false
     }
@@ -7847,362 +8237,43 @@ final class NativeChatScrollCoordinator: NSObject {
     func resetForChatSwitch() {
         shownAt = Date()
         if windowEnabled {
-            #if os(iOS)
-            windowAnchorBaseline = nil
-            windowLayoutAnchor = nil
-            windowLayoutTarget = nil
-            windowPublishedLayout = nil
-            windowWaitStarted = nil
-            windowWaitTicks = 0
-            #endif
             windowNeedsDataPublication = false
-            windowTurnBand = false
-            windowTurnUntil = 0
             windowTargetID = nil
-            windowNavigationCompletion = nil
             windowTargetIsRestoration = false
-            windowMissingPasses = [:]
-            windowConfirmedMissing = []
-            windowCommittedSerial = 0
             windowPlan = nil
             windowDescriptorByID = [:]
-            windowRowsOrigin = 0
-            lastContainerFrames = [:]
-            markerDeltaCheckScheduled = false
-            windowTravel = .stationary
-            windowGrowthStepsThisRest = 0
-            windowGrowthWaits = 0
-            windowQuietWorkItem?.cancel()
-            windowQuietWorkItem = nil
-            windowLastRowsPublication = 0
         }
-        pendingLoadMoreSnapshot = nil
-        probedUntruncatedChatId = nil
-        wasPullingPastTop = false
-        autoLoadWorkItem?.cancel()
-        autoLoadWorkItem = nil
-        // Row frames, their origin and the marker registry are kept: the chat id can
-        // change (nil → the real id) while the same rows stay on screen, and no new
-        // geometry batch arrives until a row moves, so clearing them left the next
-        // growth with nothing to anchor. The next layout commit replaces them.
         endRestoration()
         stopFollowAnimation()
-        // The chat switched to opens at its end unless the web chat's place is
-        // waiting (the web/native switch): the window then plans that end with
-        // the new rows, not where the last chat was being read.
         if store?.pendingScrollRestoration == nil { isPinnedToBottom = true }
-        #if os(iOS)
-        // Entering the new chat holds it at its end again (`pinEntryToEnd`).
-        entryPinUntil = 0
-        stopWaitForDecelerationEnd()
-        #if DEBUG
-        stopScrollPerfTracking(log: false)
-        #endif
-        hasHeldRowPublication = false
-        pendingFollowAfterDeceleration = false
-        pendingForceInstantFollow = false
-        awaitingGeometry = false
-        pendingGeometry = nil
-        pendingFilteredFrames = nil
-        pendingCandidates = []
-        geometryBaseOffset = nil
-        #endif
     }
 
-    var shouldHoldRowPublication: Bool {
-        #if os(iOS)
-        guard !isRestoring,
-              activeRestoration == nil,
-              store?.pendingScrollRestoration == nil,
-              let sv = scrollView,
-              sv.isDecelerating || isKeyboardDropping else {
-            return false
-        }
-        return true
-        #else
-        return false
-        #endif
-    }
-
-    func scheduleFlushHeldRowsAtRest() {
-        #if os(iOS)
-        hasHeldRowPublication = true
-        if isKeyboardDropping, scrollView?.isDecelerating != true {
-            // Published once the keyboard is down (the deceleration wait would publish
-            // them at once, with nothing decelerating).
-            flushHeldRowsOnceKeyboardIsDown()
-            return
-        }
-        scheduleWaitForDecelerationEnd()
-        #endif
-    }
-
-    #if os(iOS)
-    /// Publishes held rows when the inset has stopped dropping. A message of more than
-    /// one line drops it twice: the keyboard, then the composer shrinking as its text
-    /// clears, which waits again. The first wait used to find the second running and
-    /// give up, so the message stayed held until the reply's first row (Peter,
-    /// 5 November 2026: "anything over 1 line just appears").
-    private func flushHeldRowsOnceKeyboardIsDown() {
-        DispatchQueue.main.asyncAfter(deadline: .now() + max(0, holdRowsUntil - CACurrentMediaTime()) + 0.01) { [weak self] in
-            guard let self, self.hasHeldRowPublication, self.scrollView?.isDecelerating != true else { return }
-            if self.isKeyboardDropping {
-                self.flushHeldRowsOnceKeyboardIsDown()
-                return
-            }
-            self.hasHeldRowPublication = false
-            self.onFlushHeldRows?()
-        }
-    }
-    #endif
+    var shouldHoldRowPublication: Bool { false }
+    func scheduleFlushHeldRowsAtRest() {}
 
     func setFollowing(_ following: Bool) {
         if following {
-            #if os(iOS)
-            windowLayoutAnchor = nil
-            windowLayoutTarget = nil
-            #endif
             endRestoration()
             releaseHeldTailRows()
         } else {
             stopFollowAnimation()
-            #if os(iOS)
-            pendingFollowAfterDeceleration = false
-            pendingForceInstantFollow = false
-            #endif
         }
         if isPinnedToBottom != following {
             isPinnedToBottom = following
-            #if os(iOS)
-            if following && windowEnabled {
-                // Explicit follow supersedes the old reading position. Mount the
-                // destination before moving through its estimated filler.
-                windowAnchorBaseline = nil
-                checkWindowBand()
-            }
-            #endif
         }
         onPinnedChange?(following)
     }
 
-    /// A chat that is entered opens at its end (Peter, 27 Oct 2026: it opened
-    /// blank until a scroll, or partway up). For a few seconds after, while
-    /// estimates are replaced by measured rows and a catch-up rewrites the tail,
-    /// each change of the content's height follows to the end at once, without
-    /// waiting for a layout pass to agree. The first touch ends it.
     func pinEntryToEnd() {
-        #if os(iOS)
-        entryPinUntil = CACurrentMediaTime() + Self.entryPinSeconds
-        #if DEBUG
-        entryTraceStart = CACurrentMediaTime()
-        entryTrace("pin rows=\(windowRows.count)" + (scrollView.map { " " + Self.geometry($0) } ?? ""))
-        #endif
-        #endif
         shownAt = Date()
         setFollowing(true)
         requestFollow(forceInstant: true)
     }
 
-    #if os(iOS) && DEBUG
-    /// When the last entry pinned the chat to its end: for 3 s after, `[ENTRYNOD]` logs
-    /// every offset write, every move of the offset by anyone else, and every change of
-    /// the content's size, the scroll view's height and the chat's insets, each with the
-    /// animation it was made in. What moves a chat as it slides in (the nod, 8 November
-    /// 2026).
-    private var entryTraceStart: CFTimeInterval = 0
-
-    func entryTrace(_ message: @autoclosure () -> String) {
-        let now = CACurrentMediaTime()
-        guard entryTraceStart > 0, now - entryTraceStart < 3 else { return }
-        bridge?.handleConsoleLog("LOG: [ENTRYNOD] +\(Int((now - entryTraceStart) * 1000))ms \(message())")
-    }
-
-    private static func geometry(_ sv: UIScrollView) -> String {
-        let inset = sv.adjustedContentInset
-        return String(format: "size=%.0f h=%.0f inset=%.0f/%.0f end=%.0f", sv.contentSize.height, sv.bounds.height,
-                      inset.top, inset.bottom, sv.contentSize.height - sv.bounds.height + inset.bottom)
-    }
-    #else
     func entryTrace(_ message: @autoclosure () -> String) {}
-    #endif
-
-    #if os(iOS)
-    private var isHoldingEntryAtEnd: Bool {
-        isPinnedToBottom && CACurrentMediaTime() < entryPinUntil
-    }
-
-    /// The follow may glide while a layout pass is pending: nothing else places the
-    /// offset (a jump, a restoration, a resize's anchor) and no instant follow waits
-    /// for that pass.
-    private var followGlidesThroughLayout: Bool {
-        smoothFollow && windowEnabled && isPinnedToBottom && windowTargetID == nil && activeRestoration == nil
-            && !isRestoring && windowLayoutAnchor == nil && !pendingForceInstantFollow
-    }
-
-    /// Settings > Debug > Native Chat Performance > Smooth follow (on unless turned off).
-    private var smoothFollow: Bool { NativeChatPerformance.isEnabled(.smoothFollow) }
-
-    /// Until when the follow keeps up with the keyboard, on the stiffer spring.
-    private var followsKeyboardUntil: CFTimeInterval = 0
-    /// Until when new rows wait while the keyboard goes down (`followTheKeyboard`).
-    private var holdRowsUntil: CFTimeInterval = 0
-    private var isKeyboardDropping: Bool { smoothFollow && CACurrentMediaTime() < holdRowsUntil }
-    /// The system keyboard is up. The band does not grow meanwhile: a send lowers it, and a
-    /// growth step whose correction lands under the keyboard's animated inset pushed the
-    /// chat down 665 pt as the message went in. Someone typing is not scrolling back, and
-    /// the band grows once the keyboard is down and the chat is quiet again.
-    private var keyboardIsUp = false
-    private var watchesTheKeyboard = false
-
-    /// Hears the keyboard from the system as it starts to move, a turn before the chat's
-    /// bottom inset follows it (the inset comes through `KeyboardObserver` and a SwiftUI
-    /// update), so nothing grows or lands in between. Selector observers, which go when
-    /// the coordinator does.
-    private func watchTheKeyboard() {
-        guard !watchesTheKeyboard else { return }
-        watchesTheKeyboard = true
-        let center = NotificationCenter.default
-        center.addObserver(self, selector: #selector(keyboardWillShow), name: UIResponder.keyboardWillShowNotification, object: nil)
-        center.addObserver(self, selector: #selector(keyboardWillHide), name: UIResponder.keyboardWillHideNotification, object: nil)
-    }
-
-    @objc private func keyboardWillShow(_ note: Notification) {
-        keyboardIsUp = true
-        followsKeyboardUntil = max(followsKeyboardUntil, CACurrentMediaTime() + 0.45)
-    }
-
-    @objc private func keyboardWillHide(_ note: Notification) {
-        keyboardIsUp = false
-        followsKeyboardUntil = max(followsKeyboardUntil, CACurrentMediaTime() + 0.45)
-        if smoothFollow, isPinnedToBottom {
-            holdRowsUntil = max(holdRowsUntil, CACurrentMediaTime() + 0.45)
-        }
-    }
-    #endif
-
-    /// The chat's bottom inset changed (the keyboard or the composer): for a moment the
-    /// follow moves on the stiffer spring, in either direction, to keep the last message
-    /// on the composer as it moves. Going down, new rows wait until it has: the sent
-    /// message, published 80 ms into the keyboard's 0.45 s, ended the inset's animation
-    /// at once (a band publication runs without animation), and the chat dropped the
-    /// rest of the keyboard's height in one frame.
-    func followTheKeyboard(dropping: Bool) {
-        #if os(iOS)
-        followsKeyboardUntil = CACurrentMediaTime() + 0.45
-        if dropping, isPinnedToBottom { holdRowsUntil = CACurrentMediaTime() + 0.4 }
-        #endif
-    }
-
-    func stopFollowAnimation() {
-        #if os(iOS)
-        followDisplayLink?.invalidate()
-        followDisplayLink = nil
-        lastFollowFrameTimestamp = 0
-        followVelocity = 0
-        if !hasHeldRowPublication && !pendingFollowAfterDeceleration && activeRestoration == nil
-            && (!windowEnabled || (windowAnchorBaseline == nil && windowTargetID == nil && windowWaitStarted == nil)) {
-            stopWaitForDecelerationEnd()
-        }
-        #endif
-    }
-
-    /// - Parameter checkingBand: false only to start a glide from a content-size change,
-    ///   mid-layout, where planning the band again would publish one against frames
-    ///   the pass has not reported yet.
-    func requestFollow(forceInstant: Bool = false, checkingBand: Bool = true) {
-        #if os(iOS)
-        if checkingBand && windowEnabled && isPinnedToBottom { checkWindowBand() }
-        // Held at the end on entry, the end is the reader's place: nothing above
-        // it needs the pending layout's correction before the offset moves. A glide
-        // need not wait either: windowed corrections land on the live offset, so
-        // they move with it. It waited out every band change, and a band grown while
-        // the chat sat quiet shrinks in steps as a message is sent: the message sat
-        // under the composer for over half a second, then the chat leapt to it.
-        if awaitingGeometry && !isHoldingEntryAtEnd && (forceInstant || !followGlidesThroughLayout) {
-            if forceInstant {
-                pendingForceInstantFollow = true
-            }
-            return
-        }
-        guard isPinnedToBottom, !isRestoring, let sv = scrollView, sv.bounds.height > 0 else { return }
-        // Held at the end on entry: settle to the tail at once. Smooth follow glides
-        // after a band step too, since windowed corrections land on the live offset
-        // and move with a glide. Without it, rows just mounted above the screen by
-        // growth sent the follow to the tail at once, and a quiet chat grows its band
-        // just when the keyboard comes up or a message is sent: a jump of the
-        // keyboard's height, or of the message's.
-        let useInstant = forceInstant || pendingForceInstantFollow || isHoldingEntryAtEnd
-            || (!smoothFollow && CACurrentMediaTime() - windowLastGrowthPublication < 0.6)
-        if sv.isTracking || sv.isDragging {
-            stopFollowAnimation()
-            if sv.isDecelerating {
-                pendingFollowAfterDeceleration = true
-                pendingForceInstantFollow = useInstant
-                scheduleWaitForDecelerationEnd()
-            }
-            return
-        }
-        if sv.isDecelerating {
-            stopFollowAnimation()
-            pendingFollowAfterDeceleration = true
-            pendingForceInstantFollow = useInstant
-            scheduleWaitForDecelerationEnd()
-            return
-        }
-        #if DEBUG
-        let instantReason = forceInstant ? "forced" : pendingForceInstantFollow ? "forcedEarlier"
-            : isHoldingEntryAtEnd ? "entry" : useInstant ? "bandChange" : "-"
-        #endif
-        pendingForceInstantFollow = false
-        let target = maxOffsetY(for: sv)
-        let gap = target - sv.contentOffset.y
-        if abs(gap) <= 1.0 {
-            stopFollowAnimation()
-            if abs(gap) > 0.1 {
-                writeContentOffsetY(target, in: sv)
-            }
-            return
-        }
-        // The end came up: the keyboard going down (a tapped Send lowers it) or the
-        // composer shrinking. The glide brings the chat down with them; set at once,
-        // it dropped the keyboard's height in one frame while the keyboard was still
-        // sliding down, the jump in every send. Far past the end, it goes at once.
-        if gap < 0, !smoothFollow || -gap > sv.bounds.height * 1.25 {
-            stopFollowAnimation()
-            #if DEBUG
-            Self.noteInstantFollow("shrank", points: gap)
-            #endif
-            writeContentOffsetY(target, in: sv)
-            return
-        }
-        let recentlyShown = Date().timeIntervalSince(shownAt) < 0.6
-        if useInstant || recentlyShown || gap > sv.bounds.height * 1.25 {
-            stopFollowAnimation()
-            #if DEBUG
-            Self.noteInstantFollow(useInstant ? instantReason : recentlyShown ? "shown" : "farBehind", points: gap)
-            #endif
-            writeContentOffsetY(target, in: sv)
-            return
-        }
-        guard followDisplayLink == nil else { return }
-        lastFollowFrameTimestamp = 0
-        let link = CADisplayLink(target: self, selector: #selector(stepFollowAnimation(_:)))
-        // The follow runs for most of a streaming turn, and each frame moves
-        // the content under the glass composer, so the render server blurs the
-        // screen again. Sixty frames a second keeps the glide smooth (each step
-        // is sized by the time since the last, so it is rate-independent) and
-        // halves that on a 120 Hz display; it may still rise to the display's
-        // rate. Independent of the working-animation limit.
-        // Settings > Debug > Native Chat Performance > Follow at 60 fps; off,
-        // the link asks for nothing and runs at the display's rate, as before.
-        if NativeChatPerformance.isEnabled(.followRate) || PerfSwitch.followFramesPerSecond != nil {
-            let followRate = PerfSwitch.followFramesPerSecond ?? 60
-            link.preferredFrameRateRange = CAFrameRateRange(minimum: min(60, followRate), maximum: 120, preferred: followRate)
-        }
-        link.add(to: .main, forMode: .common)
-        followDisplayLink = link
-        #endif
-    }
+    func followTheKeyboard(dropping: Bool) {}
+    func stopFollowAnimation() {}
+    func requestFollow(forceInstant: Bool = false, checkingBand: Bool = true) {}
 
     func areMarkerFramesCoherent(frames: [String: CGRect], allFrames: [String: CGRect]) -> Bool {
         guard windowEnabled, let publication = windowPublication, publication.snapshot.enabled else {
@@ -8246,1010 +8317,22 @@ final class NativeChatScrollCoordinator: NSObject {
         return true
     }
 
-    #if os(iOS)
-    func registerRowMarker(_ view: UIView, for id: String) {
-        rowMarkers[id] = WeakMarker(value: view)
-    }
-
-    func unregisterRowMarker(_ view: UIView, for id: String) {
-        if rowMarkers[id]?.value === view {
-            rowMarkers.removeValue(forKey: id)
-        }
-    }
-
-    func collectMarkerRowFrames() -> [String: CGRect] {
-        guard let anchor = vstackAnchorView, anchor.window != nil else { return [:] }
-        var result: [String: CGRect] = [:]
-        if windowEnabled, let publication = windowPublication, publication.snapshot.enabled {
-            result.reserveCapacity(publication.snapshot.rows.count)
-            for row in publication.snapshot.rows {
-                guard let marker = rowMarkers[row.id]?.value,
-                      marker.window != nil,
-                      !marker.isHidden,
-                      marker.bounds.width > 0,
-                      marker.bounds.height > 0 else { continue }
-                result[row.id] = marker.convert(marker.bounds, to: anchor)
-            }
-        } else {
-            result.reserveCapacity(rowMarkers.count)
-            for (id, weakMarker) in rowMarkers {
-                guard let marker = weakMarker.value,
-                      marker.window != nil,
-                      !marker.isHidden,
-                      marker.bounds.width > 0,
-                      marker.bounds.height > 0 else { continue }
-                result[id] = marker.convert(marker.bounds, to: anchor)
-            }
-        }
-        return result
-    }
-
-    private func hasMarkerFrameDelta(_ markerFrames: [String: CGRect]) -> Bool {
-        guard markerFrames.count == rowFrames.count else { return true }
-        for (id, frame) in markerFrames {
-            guard let old = rowFrames[id] else { return true }
-            if abs(frame.minY - old.minY) > 0.1
-                || abs(frame.height - old.height) > 0.1
-                || abs(frame.width - old.width) > 0.1 {
-                return true
-            }
-        }
-        return false
-    }
-
-    private func recordConfirmedMissingMarkers(_ frames: [String: CGRect]) {
-        guard windowEnabled, let publication = windowPublication, publication.snapshot.enabled else { return }
-        let serial = publication.snapshot.serial
-        if windowMissingSerial != serial {
-            windowMissingSerial = serial
-            windowMissingPasses = [:]
-            windowConfirmedMissing = []
-        }
-        for row in publication.snapshot.rows {
-            if frames[row.id] != nil {
-                windowMissingPasses[row.id] = 0
-                windowConfirmedMissing.removeAll { $0.id == row.id }
-            } else if let descriptor = windowPublishedDescriptors[row.id] {
-                let key = windowModel.key(for: descriptor)
-                if !windowConfirmedMissing.contains(key) {
-                    windowConfirmedMissing.append(key)
-                }
-            }
-        }
-    }
-
-    private func scheduleMarkerDataDeltaCheck() {
-        guard useMarkerFrames, !markerDeltaCheckScheduled else { return }
-        markerDeltaCheckScheduled = true
-        DispatchQueue.main.async { [weak self] in
-            guard let self else { return }
-            self.markerDeltaCheckScheduled = false
-            guard self.useMarkerFrames,
-                  self.pendingGeometry == nil,
-                  !self.lastContainerFrames.isEmpty else { return }
-            let markerFrames = self.collectMarkerRowFrames()
-            guard self.areMarkerFramesCoherent(frames: markerFrames, allFrames: self.lastContainerFrames) else {
-                return
-            }
-            if self.hasMarkerFrameDelta(markerFrames) {
-                self.reconcileFrames(self.lastContainerFrames)
-            } else {
-                self.recordConfirmedMissingMarkers(markerFrames)
-                let merged = self.lastContainerFrames.merging(markerFrames) { _, new in new }
-                self.scheduleWindowMeasurements(merged)
-            }
-        }
-    }
-
-    func notifyMarkerLayoutChanged() {
-        if pendingGeometry != nil {
-            applyPendingGeometry()
-        } else if useMarkerFrames && !lastContainerFrames.isEmpty {
-            scheduleMarkerDataDeltaCheck()
-        }
-    }
-
-    private func maxOffsetY(for sv: UIScrollView) -> CGFloat {
-        max(-sv.adjustedContentInset.top, sv.contentSize.height - sv.bounds.height + sv.adjustedContentInset.bottom)
-    }
-
-    private func distanceFromBottom(in sv: UIScrollView) -> CGFloat {
-        maxOffsetY(for: sv) - sv.contentOffset.y
-    }
-
-    private func writeContentOffsetY(_ y: CGFloat, in sv: UIScrollView) {
-        guard windowEnabled || !sv.isDecelerating else {
-            if isPinnedToBottom {
-                pendingFollowAfterDeceleration = true
-            }
-            scheduleWaitForDecelerationEnd()
-            return
-        }
-        isWritingOffset = true
-        let point = CGPoint(x: sv.contentOffset.x, y: y)
-        #if DEBUG
-        if abs(sv.contentOffset.y - y) > 0.5 {
-            entryTrace(String(format: "write %.0f->%.0f %@ anim=%.2f", sv.contentOffset.y, y,
-                              Self.geometry(sv), UIView.inheritedAnimationDuration))
-        }
-        #endif
-        let write = {
-            if self.windowEnabled && (sv.isTracking || sv.isDragging || sv.isDecelerating) {
-                // Unlike setContentOffset(_:animated:false), this preserves momentum.
-                sv.contentOffset = point
-            } else {
-                sv.setContentOffset(point, animated: false)
-            }
-        }
-        // Every write here places the chat at once; glides step on our own display link.
-        // Made inside someone else's animation (a layout pass of the slide that brings a
-        // chat in), UIKit would carry the change on that animation's curve. On Peter's Duo
-        // a cold chat's rows, landing as its slide began, drifted about 70 pt down along
-        // the slide's curve (8 November 2026, the nod): `[ENTRYNOD]` logs each write's
-        // `anim`. `-perfOff unanimatedOffsets` (Debug) brings back the old write, for an A/B.
-        if PerfSwitch.isOff("unanimatedOffsets") {
-            write()
-        } else {
-            UIView.performWithoutAnimation(write)
-        }
-        lastObservedOffsetY = sv.contentOffset.y
-        isWritingOffset = false
-        scheduleWindowBandAfterOffsetWrite()
-    }
-
-    private func scheduleWindowBandAfterOffsetWrite() {
-        guard windowEnabled else { return }
-        windowOffsetPlanPending = true
-        guard !windowOffsetPlanScheduled else { return }
-        windowOffsetPlanScheduled = true
-        // Offset writes also happen inside geometry reconciliation. Defer until
-        // its baseline/target bookkeeping has finished, avoiding reentrant publication.
-        DispatchQueue.main.async { [weak self] in
-            guard let self else { return }
-            self.windowOffsetPlanScheduled = false
-            self.flushWindowBandAfterOffsetWrite()
-        }
-    }
-
-    private func flushWindowBandAfterOffsetWrite() {
-        guard windowEnabled, windowOffsetPlanPending else { return }
-        guard pendingGeometry == nil && windowAnchorBaseline == nil && windowLayoutAnchor == nil else {
-            beginWindowWait("offset")
-            scheduleWaitForDecelerationEnd()
-            return
-        }
-        windowOffsetPlanPending = false
-        checkWindowBand()
-    }
-
-    private func scheduleWaitForDecelerationEnd() {
-        guard decelerationWaitDisplayLink == nil else { return }
-        let link = CADisplayLink(target: self, selector: #selector(stepWaitForDecelerationEnd(_:)))
-        link.add(to: .main, forMode: .common)
-        decelerationWaitDisplayLink = link
-    }
-
-    private func stopWaitForDecelerationEnd() {
-        decelerationWaitDisplayLink?.invalidate()
-        decelerationWaitDisplayLink = nil
-    }
-
-    #if DEBUG
-    /// `-perfOn scrollPerf`: time a page of rows landing, at rest or not. Logs one
-    /// `[SCROLLPERF] landing` line 0.6 s later.
-    func probeLanding(from old: Int, to new: Int) {
-        guard PerfSwitch.isOn("scrollPerf"), landingProbeLink == nil else { return }
-        landingProbeRows = (old, new)
-        landingProbeStart = CACurrentMediaTime()
-        landingProbeLast = 0
-        landingProbeFirstMs = -1
-        landingProbeWorstMs = 0
-        landingProbeLostMs = 0
-        landingProbeFrames = 0
-        let link = CADisplayLink(target: self, selector: #selector(stepLandingProbe(_:)))
-        link.preferredFrameRateRange = CAFrameRateRange(minimum: 60, maximum: 120, preferred: 120)
-        link.add(to: .main, forMode: .common)
-        landingProbeLink = link
-    }
-
-    @objc private func stepLandingProbe(_ link: CADisplayLink) {
-        let now = link.timestamp
-        let frame = link.duration > 0 ? link.duration : 1.0 / 60.0
-        if landingProbeFirstMs < 0 {
-            landingProbeFirstMs = (CACurrentMediaTime() - landingProbeStart) * 1000
-        } else if landingProbeLast > 0 {
-            let gap = now - landingProbeLast
-            landingProbeWorstMs = max(landingProbeWorstMs, gap * 1000)
-            if gap > frame * 1.5 { landingProbeLostMs += (gap - frame) * 1000 }
-        }
-        landingProbeLast = now
-        landingProbeFrames += 1
-        guard CACurrentMediaTime() - landingProbeStart > 0.6 else { return }
-        link.invalidate()
-        landingProbeLink = nil
-        bridge?.handleConsoleLog(String(format: "LOG: [SCROLLPERF] landing rows=%d->%d firstFrame=%.0fms worst=%.0fms lost=%.0fms frames=%d mounted=%d",
-            landingProbeRows.from, landingProbeRows.to, landingProbeFirstMs, landingProbeWorstMs, landingProbeLostMs,
-            landingProbeFrames, windowEnabled ? (windowPublication?.snapshot.rows.count ?? 0) : landingProbeRows.to))
-    }
-
-    private func startScrollPerfTrackingIfNeeded() {
-        // A 120 Hz link on the main thread for every streaming change: phone
-        // and Catalyst builds are DEBUG, so it ran for everyone. Measuring
-        // asks for it (`-perfOn scrollPerf`).
-        guard scrollPerfDisplayLink == nil, PerfSwitch.isOn("scrollPerf") else { return }
-        perfLastFrameTimestamp = 0
-        perfIdleFrames = 0
-        perfSettlingFrames = 0
-        let link = CADisplayLink(target: self, selector: #selector(stepScrollPerfDisplayLink(_:)))
-        link.preferredFrameRateRange = CAFrameRateRange(minimum: 60, maximum: 120, preferred: 120)
-        link.add(to: .main, forMode: .common)
-        scrollPerfDisplayLink = link
-    }
-
-    private func stopScrollPerfTracking(log: Bool) {
-        scrollPerfDisplayLink?.invalidate()
-        scrollPerfDisplayLink = nil
-        perfLastFrameTimestamp = 0
-        perfIdleFrames = 0
-        perfSettlingFrames = 0
-        if log && (perfFrames > 0 || perfOffsetHandlerCalls > 0 || perfGeometryCalls > 0 || perfPrepGens > 0) {
-            let rowsCount = store?.rows.count ?? rowFrames.count
-            let line = String(
-                format: "LOG: [SCROLLPERF] rows=%d frames=%d hitches=%d lost=%.0fms worst=%.0fms offsetHandler=%.2fms/%dcalls geometry=%.2fms/%dcalls prep=%.2fms/%dgens drift=%.1fpt/%dover/%dsampled mounted=%d band=%d..%d moves=%d corr=%d/%.1fpt wait=%dsize/%dmarker/%dserial/%dnoanchor nav=%d layoutKeyChange=%d stuck=%d root=%.1f/%.1f rowsPub=%d/%.2fms held=%d grow=%d",
-                rowsCount,
-                perfFrames,
-                perfHitches,
-                perfLostMs,
-                perfWorstGapMs,
-                perfOffsetHandlerMs,
-                perfOffsetHandlerCalls,
-                perfGeometryMs,
-                perfGeometryCalls,
-                perfPrepMs,
-                perfPrepGens,
-                perfDriftMax,
-                perfDriftFrames,
-                perfDriftSamples,
-                windowEnabled ? (windowPublication?.snapshot.rows.count ?? 0) : rowsCount,
-                windowPlan?.range.lowerBound ?? 0,
-                windowPlan?.range.upperBound ?? rowsCount,
-                windowMoves, windowCorrections, windowCorrectionPoints,
-                windowWaitSize, windowWaitMarker, windowWaitSerial, windowMissingAnchor, windowNavigationCount, windowLayoutChanges, windowStuckCount, windowLastActualHeight, windowLastExpectedHeight,
-                perfRowPublications, perfRowPublicationMs, perfTailHolds, windowGrowthSteps
-            )
-            bridge?.handleConsoleLog(line)
-        }
-        windowGrowthSteps = 0
-        perfRowPublications = 0
-        perfRowPublicationMs = 0
-        perfTailHolds = 0
-        windowStuckCount = 0
-        windowNavigationCount = 0
-        windowLayoutChanges = 0
-        windowWaitSize = 0
-        windowWaitMarker = 0
-        windowWaitSerial = 0
-        windowMissingAnchor = 0
-        windowMoves = 0
-        windowCorrections = 0
-        windowCorrectionPoints = 0
-        perfDriftRowId = nil
-        perfCorrectionSinceFrame = 0
-        perfDriftMax = 0
-        perfDriftFrames = 0
-        perfDriftSamples = 0
-        perfFrames = 0
-        perfHitches = 0
-        perfLostMs = 0
-        perfWorstGapMs = 0
-        perfOffsetHandlerCalls = 0
-        perfOffsetHandlerMs = 0
-        perfGeometryCalls = 0
-        perfGeometryMs = 0
-        perfPrepGens = 0
-        perfPrepMs = 0
-    }
-
-    @objc private func stepScrollPerfDisplayLink(_ link: CADisplayLink) {
-        guard let sv = scrollView, sv.window != nil else {
-            stopScrollPerfTracking(log: true)
-            return
-        }
-        let isScrolling = sv.isTracking || sv.isDragging || sv.isDecelerating
-        let isSettling = hasHeldRowPublication || awaitingGeometry || pendingGeometry != nil
-        if isScrolling {
-            perfSettlingFrames = 0
-        } else if isSettling {
-            perfSettlingFrames += 1
-        }
-        // About a second at 120 Hz: long enough to time a page landing's geometry.
-        let isActive = isScrolling || (isSettling && perfSettlingFrames <= 120)
-        sampleReadingRowDrift(in: sv)
-        if isActive {
-            perfIdleFrames = 0
-            perfFrames += 1
-            let now = link.timestamp
-            if perfLastFrameTimestamp > 0 {
-                let targetDuration = max(
-                    0.004,
-                    link.targetTimestamp > link.timestamp
-                        ? (link.targetTimestamp - link.timestamp)
-                        : (link.duration > 0 ? link.duration : (1.0 / 60.0))
-                )
-                let gap = now - perfLastFrameTimestamp
-                if gap > targetDuration * 1.5 {
-                    perfHitches += 1
-                    perfLostMs += (gap - targetDuration) * 1000
-                    perfWorstGapMs = max(perfWorstGapMs, gap * 1000)
-                }
-            }
-            perfLastFrameTimestamp = now
-        } else {
-            perfIdleFrames += 1
-            if perfIdleFrames >= 3 {
-                stopScrollPerfTracking(log: true)
-            }
-        }
-    }
-
-    /// A layout change found the view at rest: take the reading row's position from the
-    /// geometry last applied (what was on screen), so the first frame after the change
-    /// is measured against it.
-    private func seedReadingRowDriftBaseline() {
-        guard perfDriftRowId == nil, !isPinnedToBottom, activeRestoration == nil,
-              let sv = scrollView, let oldOrigin = geometryOrigin else { return }
-        let offsetY = sv.contentOffset.y
-        guard let row = firstRowIntersecting(thresholdMaxY: offsetY - oldOrigin + topInset + 4) else { return }
-        perfDriftRowId = row.id
-        perfDriftLastScreenY = oldOrigin + row.frame.minY - offsetY
-        perfDriftLastOffsetY = offsetY
-        perfCorrectionSinceFrame = 0
-    }
-
-    private func sampleReadingRowDrift(in sv: UIScrollView) {
-        guard !isPinnedToBottom, activeRestoration == nil,
-              let anchor = vstackAnchorView, anchor.window != nil else {
-            perfDriftRowId = nil
-            perfCorrectionSinceFrame = 0
-            return
-        }
-        // Keep following the same row while it stays mounted: a jump big enough to
-        // change which row is first visible must still be measured.
-        let rowId: String
-        let marker: UIView
-        if let tracked = perfDriftRowId, let trackedMarker = rowMarkers[tracked]?.value, trackedMarker.window != nil {
-            rowId = tracked
-            marker = trackedMarker
-        } else {
-            let origin = anchor.convert(CGPoint.zero, to: sv).y
-            guard let row = firstRowIntersecting(thresholdMaxY: sv.contentOffset.y - origin + topInset + 4),
-                  let rowMarker = rowMarkers[row.id]?.value, rowMarker.window != nil else {
-                perfDriftRowId = nil
-                perfCorrectionSinceFrame = 0
-                return
-            }
-            rowId = row.id
-            marker = rowMarker
-        }
-        let offsetY = sv.contentOffset.y
-        let screenY = marker.convert(CGPoint.zero, to: sv).y - offsetY
-        if perfDriftRowId == rowId {
-            let drift = abs((screenY - perfDriftLastScreenY) + (offsetY - perfDriftLastOffsetY) - perfCorrectionSinceFrame)
-            perfDriftSamples += 1
-            if drift > 0.5 {
-                perfDriftFrames += 1
-            }
-            perfDriftMax = max(perfDriftMax, drift)
-        }
-        perfDriftRowId = rowId
-        perfDriftLastScreenY = screenY
-        perfDriftLastOffsetY = offsetY
-        perfCorrectionSinceFrame = 0
-    }
-    #endif
-
-    @objc private func stepWaitForDecelerationEnd(_ link: CADisplayLink) {
-        guard let sv = scrollView else {
-            stopWaitForDecelerationEnd()
-            return
-        }
-        if recoverStuckWindowIfNeeded() { return }
-        if windowEnabled && (pendingGeometry != nil || windowAnchorBaseline != nil || windowTargetID != nil) {
-            applyPendingGeometry()
-            // Do not consume the baseline or stop retrying because UIKit came to
-            // rest: a final layout/marker batch may still be pending.
-            if pendingGeometry != nil || windowAnchorBaseline != nil || windowTargetID != nil { return }
-        }
-        flushWindowBandAfterOffsetWrite()
-        if windowEnabled && (windowAnchorBaseline != nil || pendingGeometry != nil) { return }
-        if sv.isTracking || sv.isDragging || sv.isDecelerating {
-            return
-        }
-        stopWaitForDecelerationEnd()
-        if let snap = captureSnapshot() {
-            store?.lastScrollSnapshot = snap
-            sendSyncToWeb(snap)
-        }
-        // Rows held while the inset drops wait for it (`flushHeldRowsOnceKeyboardIsDown`):
-        // this wait also runs for band layout passes, and with nothing decelerating it
-        // published a sent message of several lines while the composer was still
-        // collapsing, which hid its glide (Peter, 5 November 2026).
-        if hasHeldRowPublication, !isKeyboardDropping {
-            hasHeldRowPublication = false
-            onFlushHeldRows?()
-        }
-        releaseHeldTailRowsIfOnScreen()
-        if activeRestoration != nil {
-            applyActiveRestorationStep()
-            return
-        }
-        if pendingFollowAfterDeceleration || isPinnedToBottom {
-            let forceInstant = pendingForceInstantFollow
-            pendingFollowAfterDeceleration = false
-            pendingForceInstantFollow = false
-            requestFollow(forceInstant: forceInstant)
-        }
-        scheduleAutoLoadCheck(delay: 0.05)
-        scheduleWindowGrowth()
-    }
-
-    @objc private func stepFollowAnimation(_ link: CADisplayLink) {
-        guard isPinnedToBottom, !isRestoring, let sv = scrollView, !sv.isTracking, !sv.isDragging, !sv.isDecelerating else {
-            if let sv = scrollView, sv.isDecelerating, isPinnedToBottom {
-                pendingFollowAfterDeceleration = true
-                scheduleWaitForDecelerationEnd()
-            }
-            stopFollowAnimation()
-            return
-        }
-        let target = maxOffsetY(for: sv)
-        let distance = target - sv.contentOffset.y
-        let smooth = smoothFollow
-        if smooth ? abs(distance) <= 1.0 : distance <= 1.0 {
-            if abs(distance) > 0.1 {
-                writeContentOffsetY(target, in: sv)
-            }
-            stopFollowAnimation()
-            return
-        }
-        let now = link.timestamp
-        guard smooth else {
-            // Smooth follow off: the step it replaced.
-            let elapsedMs = lastFollowFrameTimestamp > 0
-                ? min(32.0, max(1.0, (now - lastFollowFrameTimestamp) * 1000.0))
-                : 16.0
-            lastFollowFrameTimestamp = now
-            let step = max(1.0, distance * (1.0 - exp(-elapsedMs / 85.0)))
-            writeContentOffsetY(min(target, sv.contentOffset.y + step), in: sv)
-            return
-        }
-        let dt = lastFollowFrameTimestamp > 0 ? min(1.0 / 30.0, max(1.0 / 240.0, now - lastFollowFrameTimestamp)) : 1.0 / 60.0
-        lastFollowFrameTimestamp = now
-        // A critically damped spring toward the end, which keeps its speed as the end
-        // moves: each new line draws the glide on rather than starting it again, and a
-        // sent message eases up off the composer and settles. The step it replaces
-        // (a fixed share of the distance each frame) set off at full speed every time
-        // the end moved, so a streaming reply surged and stalled line by line (Peter,
-        // 5 November 2026: "I'd like to make that scrolling buttery smooth"). An end
-        // above the chat (the keyboard going down) is met on a stiffer spring, which
-        // keeps the last message on the composer as the keyboard's fast curve lowers it.
-        let omega = distance < 0 || now < followsKeyboardUntil ? Self.followSpringDown : Self.followSpring
-        let away = -distance
-        let decay = CGFloat(exp(-omega * dt))
-        let nextAway = (away + (followVelocity + CGFloat(omega) * away) * CGFloat(dt)) * decay
-        followVelocity = (followVelocity - CGFloat(omega) * (followVelocity + CGFloat(omega) * away) * CGFloat(dt)) * decay
-        // Stop at the end rather than pass it, from either side.
-        let arrived = abs(nextAway) <= 0.5 || (away < 0) != (nextAway < 0)
-        writeContentOffsetY(arrived ? target : target + nextAway, in: sv)
-        if arrived {
-            stopFollowAnimation()
-        }
-    }
-
-    /// How quickly the follow's spring closes on the end, in radians a second: a sent
-    /// message settles in about a third of a second.
-    private static let followSpring: Double = 16
-    /// The same, coming down to an end above it: about 0.2 s, the keyboard's own.
-    private static let followSpringDown: Double = 30
-
-    func attach(scrollView sv: UIScrollView, anchorView: UIView) {
-        self.vstackAnchorView = anchorView
-        watchTheKeyboard()
-        if self.scrollView !== sv {
-            if let old = self.scrollView {
-                old.removeGestureRecognizer(tapAwayRecognizer)
-                old.panGestureRecognizer.removeTarget(self, action: #selector(handlePanGesture(_:)))
-            }
-            self.scrollView = sv
-            self.lastObservedOffsetY = sv.contentOffset.y
-            sv.addGestureRecognizer(tapAwayRecognizer)
-            sv.panGestureRecognizer.addTarget(self, action: #selector(handlePanGesture(_:)))
-            self.offsetObservation = sv.observe(\.contentOffset, options: [.new]) { [weak self] _, _ in
-                MainActor.assumeIsolated {
-                    self?.handleScrollOffsetChanged()
-                }
-            }
-            self.contentSizeObservation = sv.observe(\.contentSize, options: [.old, .new]) { [weak self] _, change in
-                guard change.oldValue != change.newValue else { return }
-                let oldHeight = change.oldValue?.height ?? 0
-                let newHeight = change.newValue?.height ?? 0
-                MainActor.assumeIsolated {
-                    self?.handleContentSizeChanged(oldHeight: oldHeight, newHeight: newHeight)
-                }
-            }
-            self.boundsObservation = sv.observe(\.bounds, options: [.old, .new]) { [weak self] _, change in
-                guard change.oldValue?.size != change.newValue?.size else { return }
-                MainActor.assumeIsolated {
-                    #if DEBUG
-                    self?.entryTrace(String(format: "bounds %.0fx%.0f->%.0fx%.0f anim=%.2f",
-                                            change.oldValue?.width ?? 0, change.oldValue?.height ?? 0,
-                                            change.newValue?.width ?? 0, change.newValue?.height ?? 0,
-                                            UIView.inheritedAnimationDuration))
-                    #endif
-                    if change.oldValue?.width != change.newValue?.width { self?.captureWindowLayoutAnchor() }
-                    self?.handleBoundsChanged()
-                }
-            }
-        }
-        if pendingGeometry != nil {
-            applyPendingGeometry()
-        } else if activeRestoration != nil {
-            applyActiveRestorationStep()
-        } else if isPinnedToBottom {
-            requestFollow()
-        }
-    }
-
-    func applyPendingGeometry() {
-        #if DEBUG
-        let perfStart = CACurrentMediaTime()
-        defer {
-            perfGeometryCalls += 1
-            perfGeometryMs += (CACurrentMediaTime() - perfStart) * 1000.0
-        }
-        #endif
-        guard let allFrames = pendingGeometry, let sv = scrollView else { return }
-        if windowEnabled, let publication = windowPublication,
-           allFrames["__window:\(publication.snapshot.serial)"] == nil {
-            windowWaitSerial += 1
-            windowWaitReason = "serial"
-            if windowAnchorBaseline != nil { scheduleWaitForDecelerationEnd() }
-            return
-        }
-        let expected = allFrames["__content"]?.height ?? sv.contentSize.height
-        windowLastExpectedHeight = expected
-        windowLastActualHeight = sv.contentSize.height
-        // A HostingScrollView's contentSize and the SwiftUI root preference can
-        // diverge after resize. Windowed commits use serial + real marker coherence
-        // below; waiting on root-height equality can otherwise deadlock forever.
-        guard windowEnabled || abs(sv.contentSize.height - expected) < 0.5 else {
-            if windowEnabled {
-                windowWaitSize += 1
-                windowWaitReason = "size"
-                if windowAnchorBaseline != nil { scheduleWaitForDecelerationEnd() }
-            }
-            return
-        }
-        let baseOffset = geometryBaseOffset ?? sv.contentOffset.y
-        let frames: [String: CGRect]
-        if useMarkerFrames {
-            let liveMarkers = collectMarkerRowFrames()
-            frames = !liveMarkers.isEmpty || vstackAnchorView?.window != nil
-                ? liveMarkers
-                : (pendingFilteredFrames ?? [:])
-            pendingFilteredFrames = frames
-            guard areMarkerFramesCoherent(frames: frames, allFrames: allFrames) else {
-                if windowEnabled {
-                    windowWaitMarker += 1
-                    windowWaitReason = "marker"
-                    if windowAnchorBaseline != nil { scheduleWaitForDecelerationEnd() }
-                }
-                return
-            }
-            recordConfirmedMissingMarkers(frames)
-        } else if let cachedFrames = pendingFilteredFrames {
-            frames = cachedFrames
-        } else {
-            let computed = allFrames.filter { (windowEnabled ? !$0.key.hasPrefix("__") : $0.key != "__content") }
-            pendingFilteredFrames = computed
-            frames = computed
-        }
-        let origin = vstackAnchorView.map { $0.window != nil ? $0.convert(CGPoint.zero, to: sv).y : 0 } ?? 0
-        let oldOrigin = geometryOrigin ?? origin
-        let candidates = pendingCandidates
-        let choice: (key: String, value: CGRect)?
-        if windowEnabled, let target = windowTargetID {
-            if let frame = frames[target] {
-                choice = (key: target, value: frame)
-            } else if let index = windowIndexByID[target], !windowModel.hasSlot(at: index) {
-                choice = nil // Confirmed no-slot navigation completes at the ledger boundary.
-            } else {
-                windowWaitMarker += 1
-                return
-            }
-        } else if windowEnabled, let baseline = windowAnchorBaseline {
-            guard let frame = frames[baseline.id] else {
-                windowWaitMarker += 1
-                windowWaitReason = "marker"
-                scheduleWaitForDecelerationEnd()
-                return
-            }
-            choice = (key: baseline.id, value: frame)
-        } else if isPinnedToBottom {
-            choice = candidates.last
-        } else {
-            let visibleContentTop = baseOffset - oldOrigin + topInset
-            choice = Self.firstCandidateIntersecting(in: candidates, thresholdMaxY: visibleContentTop + 4)
-                ?? Self.firstCandidateIntersecting(in: candidates, thresholdMaxY: baseOffset - oldOrigin)
-        }
-        if let choice, let current = frames[choice.key] {
-            guard let marker = rowMarkers[choice.key]?.value, marker.window != nil else {
-                if windowEnabled { windowWaitMarker += 1; windowWaitReason = "marker"; scheduleWaitForDecelerationEnd() }
-                return
-            }
-            let mountedY = marker.convert(CGPoint.zero, to: sv).y
-            let expectedY = origin + current.minY
-            guard abs(mountedY - expectedY) < 0.5 else {
-                if windowEnabled { windowWaitMarker += 1; windowWaitReason = "marker"; scheduleWaitForDecelerationEnd() }
-                return
-            }
-        }
-        if let target = activeRestoration,
-           !target.following,
-           let webRowId = target.webRowId,
-           let nativeRowId = store?.resolveNativeRowId(forWebRowId: webRowId),
-           let current = frames[nativeRowId] {
-            guard let marker = rowMarkers[nativeRowId]?.value, marker.window != nil else { return }
-            let mountedY = marker.convert(CGPoint.zero, to: sv).y
-            let expectedY = origin + current.minY
-            guard abs(mountedY - expectedY) < 0.5 else { return }
-        }
-        let measurementFrames = useMarkerFrames
-            ? allFrames.merging(frames) { _, new in new }
-            : allFrames
-        pendingGeometry = nil
-        pendingFilteredFrames = nil
-        pendingCandidates = []
-        geometryBaseOffset = nil
-        rowFrames = frames
-        if windowEnabled { windowCommittedSerial = windowPublication?.snapshot.serial ?? 0 }
-        scheduleWindowMeasurements(measurementFrames)
-        geometryOrigin = origin
-        awaitingGeometry = false
-        if windowEnabled, finishWindowNavigation(in: sv, origin: origin, frames: frames) { return }
-        if let target = activeRestoration,
-           !target.following,
-           let webRowId = target.webRowId {
-            if (sv.isTracking || sv.isDragging) && !sv.isDecelerating {
-                endRestoration()
-            } else if sv.isDecelerating {
-                scheduleWaitForDecelerationEnd()
-                return
-            } else if let nativeRowId = store?.resolveNativeRowId(forWebRowId: webRowId),
-                      let current = frames[nativeRowId] {
-                let rowMinY = origin + current.minY
-                let desiredOffsetY = rowMinY - target.offset
-                let maxOff = maxOffsetY(for: sv)
-                let minOffsetY = -sv.adjustedContentInset.top
-                let nextOffsetY = min(maxOff, max(minOffsetY, desiredOffsetY))
-                if abs(nextOffsetY - sv.contentOffset.y) > 0.1 {
-                    writeContentOffsetY(nextOffsetY, in: sv)
-                }
-                endRestoration()
-                if desiredOffsetY >= maxOff - 0.5 {
-                    setFollowing(true)
-                    requestFollow(forceInstant: true)
-                }
-                return
-            } else if let store, !store.rows.isEmpty, store.resolveNativeRowId(forWebRowId: webRowId) == nil {
-                endRestoration()
-                setFollowing(true)
-            }
-        }
-        if let choice, let current = frames[choice.key] {
-            let baseline = windowEnabled ? windowAnchorBaseline : nil
-            let delta: CGFloat
-            if let layoutAnchor = windowLayoutAnchor, layoutAnchor.id == choice.key,
-               !sv.isTracking && !sv.isDragging && !sv.isDecelerating {
-                // A resize can also clamp/reset UIKit's offset. At rest restore
-                // the saved screen position, not that incidental offset change.
-                delta = origin + current.minY - sv.contentOffset.y - layoutAnchor.screenOffset
-            } else {
-                delta = baseline.map { (origin + current.minY) - $0.contentY }
-                    ?? ((current.minY - choice.value.minY) + (origin - oldOrigin))
-            }
-            if abs(delta) > 0.1 {
-                // All windowed geometry (including images/streaming without a
-                // publication baseline) preserves motion since reconcileFrames.
-                let correctionBase = windowEnabled ? sv.contentOffset.y : baseOffset
-                // Following, the correction is not cut at the end: when the end came up in
-                // the same pass (the keyboard going down as a Send lands), the cut dropped
-                // the chat by the keyboard's height in one frame. Past the end, the
-                // follow glides it down with the keyboard.
-                let upperBound = smoothFollow && isPinnedToBottom && windowEnabled
-                    ? CGFloat.greatestFiniteMagnitude : maxOffsetY(for: sv)
-                let next = min(upperBound, max(-sv.adjustedContentInset.top, correctionBase + delta))
-                #if DEBUG
-                let beforeCorrection = sv.contentOffset.y
-                #endif
-                writeContentOffsetY(next, in: sv)
-                if var layoutAnchor = windowLayoutAnchor {
-                    layoutAnchor.offsetAtCapture = origin + current.minY - layoutAnchor.screenOffset
-                    windowLayoutAnchor = layoutAnchor
-                }
-                #if DEBUG
-                if abs(sv.contentOffset.y - beforeCorrection) > 0.1 {
-                    windowCorrections += 1
-                    windowCorrectionPoints += abs(sv.contentOffset.y - beforeCorrection)
-                }
-                perfCorrectionSinceFrame += sv.contentOffset.y - beforeCorrection
-                if isPinnedToBottom { Self.noteInstantFollow("anchor", points: sv.contentOffset.y - beforeCorrection) }
-                #endif
-                if windowEnabled && !isPinnedToBottom && abs(next - (correctionBase + delta)) > 0.5 {
-                    // contentSize may lag the coherent mounted markers during resize.
-                    // Retain only the unapplied displacement until size catches up;
-                    // the common 30-frame/0.5-second budget bounds this retry too.
-                    let applied = sv.contentOffset.y - correctionBase
-                    let oldPoint = baseline?.contentY ?? (origin + current.minY - delta)
-                    windowAnchorBaseline = .init(id: choice.key, contentY: oldPoint + applied)
-                    pendingGeometry = allFrames
-                    pendingFilteredFrames = frames
-                    pendingCandidates = []
-                    awaitingGeometry = true
-                    beginWindowWait("clamp")
-                    return
-                }
-            }
-        }
-        if windowEnabled, windowAnchorBaseline != nil {
-            windowAnchorBaseline = nil
-            // Keep the same band/fillers through the physical resize. Once its
-            // real marker is corrected, measure at the new width and resume planning.
-            windowLayoutAnchor = nil
-            windowWaitStarted = nil
-            // The latest deferred data or measurements get a fresh actual baseline.
-            DispatchQueue.main.async { [weak self] in self?.checkWindowBand() }
-        }
-        if windowEnabled && windowAnchorBaseline == nil && windowTargetID == nil { windowWaitStarted = nil }
-        if isPinnedToBottom {
-            requestFollow()
-        }
-    }
-
-    private func handleContentSizeChanged(oldHeight: CGFloat, newHeight: CGFloat) {
-        #if DEBUG
-        if let sv = scrollView {
-            entryTrace(String(format: "size %.0f->%.0f offset=%.0f %@ anim=%.2f", oldHeight, newHeight,
-                              sv.contentOffset.y, Self.geometry(sv), UIView.inheritedAnimationDuration))
-        }
-        #endif
-        // The inset is still moving with the keyboard (the content changes every frame of
-        // its animation, and the keyboard coming up rides a spring longer than 0.45 s):
-        // the window it opened lasts until the content has been still for a few frames,
-        // shorter than the gap between a streaming reply's changes.
-        if smoothFollow, CACurrentMediaTime() < followsKeyboardUntil {
-            followsKeyboardUntil = max(followsKeyboardUntil, CACurrentMediaTime() + 0.05)
-        }
-        awaitingGeometry = true
-        applyPendingGeometry()
-        // Just entered: the end moved (rows measured, a catch-up). Follow it now.
-        if isHoldingEntryAtEnd {
-            requestFollow(forceInstant: true)
-        } else if newHeight > oldHeight, followGlidesThroughLayout {
-            // Following, the end moved down: glide toward it now, not once a layout
-            // pass the band holds open settles.
-            requestFollow(checkingBand: false)
-        }
-    }
-
-    private func handleBoundsChanged() {
-        if pendingGeometry != nil {
-            applyPendingGeometry()
-            return
-        }
-        if activeRestoration != nil {
-            applyActiveRestorationStep()
-            return
-        }
-        if windowEnabled { checkWindowBand() }
-        if isPinnedToBottom {
-            requestFollow()
-        }
-    }
-
-    @objc private func handlePanGesture(_ pan: UIPanGestureRecognizer) {
-        guard let sv = scrollView else { return }
-        switch pan.state {
-        case .began, .changed:
-            if pan.state == .began && windowTargetID != nil && !windowTargetIsRestoration {
-                windowTargetID = nil
-                windowNavigationCompletion = nil
-            }
-            if pan.state == .began {
-                windowGrowthStepsThisRest = 0
-                windowGrowthWaits = 0
-            }
-            // A touch takes the chat over from the entry's hold at its end.
-            entryPinUntil = 0
-            #if DEBUG
-            startScrollPerfTrackingIfNeeded()
-            #endif
-            endRestoration()
-            stopFollowAnimation()
-            if hasHeldRowPublication && !sv.isDecelerating {
-                hasHeldRowPublication = false
-                onFlushHeldRows?()
-            }
-            let velocityY = pan.velocity(in: sv).y
-            let dist = distanceFromBottom(in: sv)
-            if velocityY > 25 && dist > 8 {
-                setFollowing(false)
-            } else if velocityY < -25 && dist <= 48 && (!windowEnabled || windowLayoutAnchor == nil) {
-                setFollowing(true)
-            }
-        case .ended, .cancelled, .failed:
-            // A finger lifting while it moves toward older rows is a flick away
-            // from the tail, however little the drag itself covered: a quick
-            // flick from rest leaves most of its travel to the coast, and the
-            // pan's start threshold takes part of the rest. Pinning it because
-            // the drag ended within 32 pt glided it back to the bottom once the
-            // coast stopped, which reads as an ignored flick (26 Oct 2026).
-            let releaseVelocityY = pan.state == .ended ? pan.velocity(in: sv).y : 0
-            if releaseVelocityY > 25 {
-                setFollowing(false)
-            } else if distanceFromBottom(in: sv) <= 32 && (!windowEnabled || windowLayoutAnchor == nil) {
-                setFollowing(true)
-            }
-            if isPinnedToBottom {
-                requestFollow()
-            } else if sv.isDecelerating {
-                scheduleWaitForDecelerationEnd()
-            } else {
-                if let snap = captureSnapshot() {
-                    store?.lastScrollSnapshot = snap
-                    sendSyncToWeb(snap)
-                }
-                releaseHeldTailRowsIfOnScreen()
-                scheduleAutoLoadCheck(delay: 0.05)
-                scheduleWindowGrowth()
-            }
-        default:
-            break
-        }
-    }
-
-    @objc private func handleScrollViewTapped() {
-        scrollView?.window?.endEditing(true)
-    }
-    #endif
-
     func reconcileFrames(_ allFrames: [String: CGRect]) {
-        #if os(iOS)
-        #if DEBUG
-        if !isRestoring && activeRestoration == nil && Date().timeIntervalSince(shownAt) > 0.6 {
-            startScrollPerfTrackingIfNeeded()
-            seedReadingRowDriftBaseline()
-        }
-        let prepStart = CACurrentMediaTime()
-        #endif
-        if useMarkerFrames {
-            let containerOnly = allFrames.filter { $0.key.hasPrefix("__") }
-            if !containerOnly.isEmpty {
-                lastContainerFrames = containerOnly
-            }
-            if windowEnabled, let publication = windowPublication,
-               allFrames["__window:\(publication.snapshot.serial)"] != nil,
-               let section = allFrames["__rows"] {
-                let scale = scrollView?.window?.screen.scale ?? 2
-                let width = (section.width * scale).rounded() / scale
-                let targetLayout = NativeChatWindowModel.LayoutKey(width: width, scale: scale, textMetrics: windowTextMetrics)
-                if targetLayout != windowModel.layout {
-                    if windowLayoutTarget != targetLayout { windowLayoutChanges += 1 }
-                    captureWindowLayoutAnchor()
-                    windowLayoutTarget = targetLayout
-                }
-            }
-            if pendingGeometry == nil {
-                geometryBaseOffset = scrollView?.contentOffset.y
-            }
-            let markerFrames = collectMarkerRowFrames()
-            let explicitRowFrames = allFrames.filter { (windowEnabled ? !$0.key.hasPrefix("__") : $0.key != "__content") }
-            let filtered = !markerFrames.isEmpty || vstackAnchorView?.window != nil
-                ? markerFrames
-                : explicitRowFrames
-            pendingGeometry = containerOnly.isEmpty ? allFrames : containerOnly.merging(filtered) { _, new in new }
-            pendingFilteredFrames = filtered
-            if windowEnabled, let publication = windowPublication, publication.snapshot.enabled {
-                let mountedIDs = Set(publication.snapshot.rows.map(\.id))
-                pendingCandidates = rowFrames
-                    .filter { mountedIDs.contains($0.key) }
-                    .sorted { $0.value.minY < $1.value.minY }
-            } else {
-                pendingCandidates = rowFrames
-                    .filter { filtered[$0.key] != nil }
-                    .sorted { $0.value.minY < $1.value.minY }
-            }
-            awaitingGeometry = true
-            if windowEnabled { beginWindowWait("geometry") }
-            #if DEBUG
-            perfPrepGens += 1
-            perfPrepMs += (CACurrentMediaTime() - prepStart) * 1000.0
-            #endif
-            applyPendingGeometry()
-            return
-        }
-        if windowEnabled, let publication = windowPublication,
-           allFrames["__window:\(publication.snapshot.serial)"] != nil {
-            let serial = publication.snapshot.serial
-            if windowMissingSerial != serial {
-                windowMissingSerial = serial
-                windowMissingPasses = [:]
-                windowConfirmedMissing = []
-            }
-            for row in publication.snapshot.rows {
-                if allFrames[row.id] != nil {
-                    windowMissingPasses[row.id] = 0
-                    windowConfirmedMissing.removeAll { $0.id == row.id }
-                }
-                else {
-                    let count = (windowMissingPasses[row.id] ?? 0) + 1
-                    windowMissingPasses[row.id] = count
-                    if count == 2, let descriptor = windowPublishedDescriptors[row.id] {
-                        windowConfirmedMissing.append(windowModel.key(for: descriptor))
-                    }
-                }
-            }
-            if let section = allFrames["__rows"] {
-                let scale = scrollView?.window?.screen.scale ?? 2
-                let width = (section.width * scale).rounded() / scale
-                let targetLayout = NativeChatWindowModel.LayoutKey(width: width, scale: scale, textMetrics: windowTextMetrics)
-                if targetLayout != windowModel.layout {
-                    if windowLayoutTarget != targetLayout { windowLayoutChanges += 1 }
-                    captureWindowLayoutAnchor()
-                    windowLayoutTarget = targetLayout
-                }
-            }
-            if !windowConfirmedMissing.isEmpty { scheduleWindowMeasurements(allFrames) }
-        }
-        if pendingGeometry == nil {
-            geometryBaseOffset = scrollView?.contentOffset.y
-        }
-        var filtered = allFrames
-        filtered = filtered.filter { (windowEnabled ? !$0.key.hasPrefix("__") : $0.key != "__content") }
-        pendingGeometry = allFrames
-        pendingFilteredFrames = filtered
-        pendingCandidates = rowFrames
-            .filter { filtered[$0.key] != nil }
-            .sorted { $0.value.minY < $1.value.minY }
-        awaitingGeometry = true
-        if windowEnabled { beginWindowWait("geometry") }
-        #if DEBUG
-        perfPrepGens += 1
-        perfPrepMs += (CACurrentMediaTime() - prepStart) * 1000.0
-        #endif
-        applyPendingGeometry()
-        #else
         rowFrames = allFrames.filter { (windowEnabled ? !$0.key.hasPrefix("__") : $0.key != "__content") }
         if activeRestoration != nil {
             applyActiveRestorationStep()
         }
-        #endif
     }
 
     func startRestoration(_ position: NativeChatScrollPosition, proxy: ScrollViewProxy) {
-        restorationGeneration += 1
         if position.following || position.webRowId == nil {
             endRestoration()
             setFollowing(true)
             store?.lastScrollSnapshot = position
-            #if !os(iOS)
             proxy.scrollTo("native-chat-bottom-anchor", anchor: .bottom)
-            #endif
             requestFollow(forceInstant: true)
             DispatchQueue.main.async { [weak self] in
-                #if !os(iOS)
                 proxy.scrollTo("native-chat-bottom-anchor", anchor: .bottom)
-                #endif
                 self?.requestFollow(forceInstant: true)
             }
             return
@@ -9260,209 +8343,22 @@ final class NativeChatScrollCoordinator: NSObject {
         isRestoring = true
         setFollowing(false)
         store?.lastScrollSnapshot = position
-        #if os(iOS)
-        if windowEnabled, let webID = position.webRowId,
-           let id = store?.resolveNativeRowId(forWebRowId: webID), !isWindowTargetMounted(id) {
-            stageWindowTarget(id: id, restoration: true)
-        }
-        #endif
-
-        #if !os(iOS)
         if let webRowId = position.webRowId,
            let nativeRowId = store?.resolveNativeRowId(forWebRowId: webRowId) {
             proxy.scrollTo(nativeRowId, anchor: .top)
         }
-        #endif
         applyActiveRestorationStep()
     }
 
     func applyActiveRestorationStep() {
         guard let target = activeRestoration,
               !target.following,
-              let webRowId = target.webRowId,
-              let store else { return }
-        #if os(iOS)
-        if awaitingGeometry { return }
-        guard let nativeRowId = store.resolveNativeRowId(forWebRowId: webRowId) else {
-            if !store.rows.isEmpty {
-                endRestoration()
-                setFollowing(true)
-                requestFollow(forceInstant: true)
-            }
-            return
-        }
-        if windowEnabled, !isWindowTargetMounted(nativeRowId) {
-            if windowTargetID != nativeRowId { stageWindowTarget(id: nativeRowId, restoration: true) }
-            return
-        }
-        guard let rowFrame = rowFrames[nativeRowId],
-              let sv = scrollView,
-              let anchor = vstackAnchorView,
-              anchor.window != nil,
-              sv.bounds.height > 0 else { return }
-        if sv.isTracking || sv.isDragging {
-            if sv.isDecelerating {
-                scheduleWaitForDecelerationEnd()
-                return
-            }
-            endRestoration()
-            return
-        }
-        if sv.isDecelerating {
-            scheduleWaitForDecelerationEnd()
-            return
-        }
-        let origin = anchor.convert(CGPoint.zero, to: sv).y
-        guard let marker = rowMarkers[nativeRowId]?.value,
-              marker.window != nil,
-              abs(marker.convert(CGPoint.zero, to: sv).y - (origin + rowFrame.minY)) < 0.5 else {
-            return
-        }
-        let rowMinY = origin + rowFrame.minY
-        let desiredOffsetY = rowMinY - target.offset
-        let maxOff = maxOffsetY(for: sv)
-        let minOffsetY = -sv.adjustedContentInset.top
-        let nextOffsetY = min(maxOff, max(minOffsetY, desiredOffsetY))
-        if abs(nextOffsetY - sv.contentOffset.y) > 0.1 {
-            writeContentOffsetY(nextOffsetY, in: sv)
-        }
+              target.webRowId != nil,
+              store != nil else { return }
         endRestoration()
-        if desiredOffsetY >= maxOff - 0.5 {
-            setFollowing(true)
-            requestFollow(forceInstant: true)
-        }
-        #else
-        endRestoration()
-        #endif
     }
 
-    private func handleScrollOffsetChanged() {
-        guard !isRestoring else { return }
-        #if os(iOS)
-        guard !isWritingOffset, let sv = scrollView, sv.bounds.height > 0 else { return }
-        #if DEBUG
-        if sv.isTracking || sv.isDragging || sv.isDecelerating {
-            startScrollPerfTrackingIfNeeded()
-            listFrames.begin(sv)
-        }
-        // Moved by someone else: UIKit clamping it, SwiftUI, or a finger.
-        if abs(sv.contentOffset.y - lastObservedOffsetY) > 0.5 {
-            entryTrace(String(format: "moved %.0f->%.0f (not ours) %@ anim=%.2f", lastObservedOffsetY,
-                              sv.contentOffset.y, Self.geometry(sv), UIView.inheritedAnimationDuration))
-        }
-        let perfStart = CACurrentMediaTime()
-        defer {
-            perfOffsetHandlerCalls += 1
-            perfOffsetHandlerMs += (CACurrentMediaTime() - perfStart) * 1000.0
-        }
-        #endif
-        if var layoutAnchor = windowLayoutAnchor, sv.isTracking || sv.isDragging || sv.isDecelerating {
-            let motion = sv.contentOffset.y - lastObservedOffsetY
-            layoutAnchor.screenOffset -= motion
-            layoutAnchor.offsetAtCapture += motion
-            windowLayoutAnchor = layoutAnchor
-        }
-        let dist = distanceFromBottom(in: sv)
-        let allowEdgeFollow = !windowEnabled || windowLayoutAnchor == nil
-        // A coast pins on its way to the tail, or at it (a bounce back from
-        // past the bottom). One leaving it, a flick toward older rows from the
-        // bottom, is still within 24 pt in its first frames.
-        let coastPins = !isPinnedToBottom && allowEdgeFollow && dist <= 24
-            && (dist <= 1 || sv.contentOffset.y > lastObservedOffsetY)
-        if sv.isTracking || sv.isDragging {
-            if sv.isDecelerating {
-                if coastPins {
-                    setFollowing(true)
-                    pendingFollowAfterDeceleration = true
-                    scheduleWaitForDecelerationEnd()
-                }
-            } else if sv.contentOffset.y < lastObservedOffsetY - 2 && dist > 16 {
-                setFollowing(false)
-            } else if allowEdgeFollow && dist <= 24 {
-                setFollowing(true)
-            }
-        } else if sv.isDecelerating {
-            if coastPins {
-                setFollowing(true)
-                pendingFollowAfterDeceleration = true
-                scheduleWaitForDecelerationEnd()
-            }
-        } else if pendingFollowAfterDeceleration {
-            let forceInstant = pendingForceInstantFollow
-            pendingFollowAfterDeceleration = false
-            pendingForceInstantFollow = false
-            requestFollow(forceInstant: forceInstant)
-        }
-        let travel = sv.contentOffset.y - lastObservedOffsetY
-        if abs(travel) > 0.5 {
-            windowTravel = travel < 0 ? .up : .down
-            windowLastOffsetMotion = CACurrentMediaTime()
-        }
-        lastObservedOffsetY = sv.contentOffset.y
-        if pendingGeometry == nil { checkWindowBand() }
-        scheduleWebSync()
-        // Pull-to-refresh / overscroll past top forces an immediate loadMore request.
-        let pullThreshold = -sv.adjustedContentInset.top - 36
-        if sv.isDragging && sv.contentOffset.y < pullThreshold {
-            if !wasPullingPastTop {
-                wasPullingPastTop = true
-                onNearTopLoadMore?(true)
-            }
-        } else if sv.contentOffset.y >= -sv.adjustedContentInset.top - 8 {
-            wasPullingPastTop = false
-        }
-        // Auto-load older messages when within 2 screens of the top (mirrors olderHistoryAutoLoad.ts).
-        let autoLoadZone = max(240, sv.bounds.height * 2)
-        if sv.contentOffset.y <= autoLoadZone {
-            if autoLoadWorkItem == nil || (!sv.isDragging && !sv.isTracking) {
-                scheduleAutoLoadCheck(delay: 0.14)
-            }
-        } else if autoLoadWorkItem != nil {
-            autoLoadWorkItem?.cancel()
-            autoLoadWorkItem = nil
-        }
-        #endif
-    }
-
-    func scheduleAutoLoadCheck(delay: TimeInterval = 0.14) {
-        #if os(iOS)
-        autoLoadWorkItem?.cancel()
-        autoLoadWorkItem = nil
-        guard let sv = scrollView, sv.bounds.height > 0, !isRestoring, activeRestoration == nil else { return }
-        let autoLoadZone = max(240, sv.bounds.height * 2)
-        guard sv.contentOffset.y <= autoLoadZone else { return }
-        let item = DispatchWorkItem { [weak self] in
-            guard let self else { return }
-            self.autoLoadWorkItem = nil
-            self.evaluateNearTopAutoLoad()
-        }
-        autoLoadWorkItem = item
-        DispatchQueue.main.asyncAfter(deadline: .now() + delay, execute: item)
-        #endif
-    }
-
-    #if os(iOS)
-    private func evaluateNearTopAutoLoad() {
-        guard let sv = scrollView, sv.bounds.height > 0, !isRestoring, activeRestoration == nil else { return }
-        let autoLoadZone = max(240, sv.bounds.height * 2)
-        guard sv.contentOffset.y <= autoLoadZone else { return }
-        if sv.isDragging || sv.isTracking || sv.isDecelerating {
-            scheduleAutoLoadCheck(delay: 0.14)
-            return
-        }
-        guard let store, !store.rows.isEmpty, store.rows.count < 600 else { return }
-        if store.truncatedCount > 0 {
-            ChatSlideProbe.mark("nativeChat.autoLoad truncated=\(store.truncatedCount)")
-            onNearTopLoadMore?(false)
-        } else if !isPinnedToBottom {
-            let chatId = store.currentChatId ?? bridge?.currentSourceChatId ?? ""
-            if !chatId.isEmpty, probedUntruncatedChatId != chatId {
-                probedUntruncatedChatId = chatId
-                onNearTopLoadMore?(true)
-            }
-        }
-    }
-    #endif
+    func scheduleAutoLoadCheck(delay: TimeInterval = 0.14) {}
 
     private func rebuildOrderedRowFrames() {
         guard !rowFrames.isEmpty else {
@@ -9550,41 +8446,7 @@ final class NativeChatScrollCoordinator: NSObject {
         if !forceReadingAnchor && isPinnedToBottom {
             return NativeChatScrollPosition(chatId: chatId, webRowId: nil, offset: 0, following: true)
         }
-        #if os(iOS)
-        guard let sv = scrollView, let anchor = vstackAnchorView, anchor.window != nil else {
-            return store.lastScrollSnapshot
-        }
-        if !forceReadingAnchor && distanceFromBottom(in: sv) <= 24 {
-            return NativeChatScrollPosition(chatId: chatId, webRowId: nil, offset: 0, following: true)
-        }
-        if orderedRowFrames.isEmpty && !rowFrames.isEmpty {
-            rebuildOrderedRowFrames()
-        }
-        let origin = anchor.convert(CGPoint.zero, to: sv).y
-        let baseThreshold = sv.contentOffset.y - origin
-        let visibleTop = topInset
-        let match = firstRowIntersecting(thresholdMaxY: baseThreshold + visibleTop + 4, in: store)
-            ?? firstRowIntersecting(thresholdMaxY: baseThreshold, in: store)
-        guard let chosen = match else {
-            return store.lastScrollSnapshot
-        }
-        let chosenScrollerMinY = origin + chosen.frame.minY - sv.contentOffset.y
-        let webRowId = store.resolveWebRowId(forNativeRowId: chosen.id)
-        return NativeChatScrollPosition(chatId: chatId, webRowId: webRowId, offset: chosenScrollerMinY, following: false)
-        #else
         return store.lastScrollSnapshot
-        #endif
-    }
-
-    private func scheduleWebSync() {
-        syncWorkItem?.cancel()
-        let item = DispatchWorkItem { [weak self] in
-            guard let self, let snap = self.captureSnapshot() else { return }
-            self.store?.lastScrollSnapshot = snap
-            self.sendSyncToWeb(snap)
-        }
-        syncWorkItem = item
-        DispatchQueue.main.asyncAfter(deadline: .now() + 0.15, execute: item)
     }
 
     func sendSyncToWeb(_ snapshot: NativeChatScrollPosition) {
@@ -9593,279 +8455,23 @@ final class NativeChatScrollCoordinator: NSObject {
 
     /// The page's message for where the reader is.
     static func syncPayload(_ snapshot: NativeChatScrollPosition) -> [String: Any] {
-        var payload: [String: Any] = [
-            "type": "agent-framework:nativeChat:action",
-            "op": "syncScrollPosition",
-            "chatId": snapshot.chatId,
-            "offset": Double(snapshot.offset),
-            "following": snapshot.following,
-        ]
-        if let rowId = snapshot.webRowId {
-            payload["rowId"] = rowId
-        }
-        return payload
+        NativeChatScrollSupport.syncPayload(snapshot)
     }
 }
 
-#if os(iOS)
-@available(iOS 16.0, *)
-extension NativeChatScrollCoordinator: UIGestureRecognizerDelegate {
-    nonisolated func gestureRecognizer(_ gestureRecognizer: UIGestureRecognizer, shouldReceive touch: UITouch) -> Bool {
-        MainActor.assumeIsolated {
-            var current = touch.view
-            while let view = current {
-                if view is UITextField || view is UITextView || view is WKWebView {
-                    return false
-                }
-                current = view.superview
-            }
-            return true
-        }
-    }
-
-    nonisolated func gestureRecognizer(
-        _ gestureRecognizer: UIGestureRecognizer,
-        shouldRecognizeSimultaneouslyWith otherGestureRecognizer: UIGestureRecognizer
-    ) -> Bool {
-        true
-    }
-}
-#endif
-
-@available(iOS 16.0, macOS 14.0, *)
+@available(macOS 14.0, *)
 private struct NativeScrollViewIntrospector: View {
     let coordinator: NativeChatScrollCoordinator
-
-    var body: some View {
-        #if os(iOS)
-        NativeScrollViewIntrospectorRepresentable(coordinator: coordinator)
-            .allowsHitTesting(false)
-        #else
-        Color.clear
-        #endif
-    }
+    var body: some View { Color.clear }
 }
 
-#if os(iOS)
-@available(iOS 16.0, *)
-private struct NativeScrollViewIntrospectorRepresentable: UIViewRepresentable {
-    let coordinator: NativeChatScrollCoordinator
-
-    final class ProbeView: UIView {
-        weak var coordinator: NativeChatScrollCoordinator?
-
-        override func didMoveToWindow() {
-            super.didMoveToWindow()
-            attachIfPossible()
-        }
-
-        override func layoutSubviews() {
-            super.layoutSubviews()
-            attachIfPossible()
-        }
-
-        func attachIfPossible() {
-            guard window != nil, let coordinator else { return }
-            var current: UIView? = superview
-            while let view = current {
-                if let sv = view as? UIScrollView {
-                    coordinator.attach(scrollView: sv, anchorView: self)
-                    return
-                }
-                current = view.superview
-            }
-        }
-    }
-
-    func makeUIView(context: Context) -> ProbeView {
-        let view = ProbeView()
-        view.backgroundColor = .clear
-        view.isUserInteractionEnabled = false
-        view.coordinator = coordinator
-        return view
-    }
-
-    func updateUIView(_ uiView: ProbeView, context: Context) {
-        uiView.coordinator = coordinator
-        uiView.attachIfPossible()
-    }
-}
-#endif
-
-@available(iOS 16.0, macOS 14.0, *)
+@available(macOS 14.0, *)
 private struct NativeChatRowMarker: View {
     let id: String
     let coordinator: NativeChatScrollCoordinator
-
-    var body: some View {
-        #if os(iOS)
-        NativeChatRowMarkerRepresentable(id: id, coordinator: coordinator)
-            .allowsHitTesting(false)
-        #else
-        Color.clear
-        #endif
-    }
-}
-
-#if os(iOS)
-@available(iOS 16.0, *)
-private struct NativeChatRowMarkerRepresentable: UIViewRepresentable {
-    let id: String
-    let coordinator: NativeChatScrollCoordinator
-
-    final class MarkerView: UIView {
-        var rowId: String = ""
-        weak var coordinator: NativeChatScrollCoordinator?
-
-        override var frame: CGRect {
-            didSet { coordinator?.notifyMarkerLayoutChanged() }
-        }
-
-        override var center: CGPoint {
-            didSet { coordinator?.notifyMarkerLayoutChanged() }
-        }
-
-        override var bounds: CGRect {
-            didSet { coordinator?.notifyMarkerLayoutChanged() }
-        }
-
-        override func didMoveToWindow() {
-            super.didMoveToWindow()
-            coordinator?.registerRowMarker(self, for: rowId)
-            coordinator?.notifyMarkerLayoutChanged()
-        }
-
-        override func layoutSubviews() {
-            super.layoutSubviews()
-            coordinator?.notifyMarkerLayoutChanged()
-        }
-    }
-
-    func makeUIView(context: Context) -> MarkerView {
-        let view = MarkerView()
-        view.backgroundColor = .clear
-        view.isUserInteractionEnabled = false
-        view.rowId = id
-        view.coordinator = coordinator
-        coordinator.registerRowMarker(view, for: id)
-        return view
-    }
-
-    func updateUIView(_ uiView: MarkerView, context: Context) {
-        if uiView.rowId != id {
-            coordinator.unregisterRowMarker(uiView, for: uiView.rowId)
-            uiView.rowId = id
-        }
-        uiView.coordinator = coordinator
-        coordinator.registerRowMarker(uiView, for: id)
-        coordinator.notifyMarkerLayoutChanged()
-    }
-
-    static func dismantleUIView(_ uiView: MarkerView, coordinator: ()) {
-        uiView.coordinator?.unregisterRowMarker(uiView, for: uiView.rowId)
-    }
+    var body: some View { Color.clear }
 }
 #endif
-
-@available(iOS 16.0, macOS 14.0, *)
-private struct NativeAssistantImagesView: View {
-    let attachments: [NativeChatImageAttachment]
-    let onZoomImage: ([NativeChatImageAttachment], Int) -> Void
-
-    var body: some View {
-        VStack(alignment: .leading, spacing: 8) {
-            ForEach(Array(attachments.enumerated()), id: \.element.id) { index, img in
-                Button {
-                    onZoomImage(attachments, index)
-                } label: {
-                    NativeChatProportionalImage(attachment: img)
-                }
-                .buttonStyle(.plain)
-                .accessibilityLabel(img.name ?? "Attached image")
-            }
-        }
-        .frame(maxWidth: .infinity, alignment: .leading)
-    }
-}
-
-@available(iOS 16.0, macOS 14.0, *)
-private struct NativeChatProportionalImage: View {
-    let attachment: NativeChatImageAttachment
-    private let preloader = NativeChatImagePreloader.shared
-    @State private var loadedRevision: Int = 0
-
-    private static let maxDisplayWidth: CGFloat = 340
-    private static let maxDisplayHeight: CGFloat = 420
-
-    var body: some View {
-        let _ = loadedRevision
-        let key = preloader.cacheKey(for: attachment)
-        imageContent
-            // scroll-ok: single attachment image frame
-            .clipShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
-            .overlay(
-                RoundedRectangle(cornerRadius: 8, style: .continuous)
-                    .strokeBorder(Color.ripul(.separator), lineWidth: 1)
-            )
-            .onAppear {
-                if preloader.cachedImage(for: attachment) != nil {
-                    loadedRevision &+= 1
-                }
-            }
-            .onReceive(preloader.keyLoaded) { loadedKey in
-                if loadedKey == key {
-                    loadedRevision &+= 1
-                }
-            }
-    }
-
-    private var reservedDimensions: CGSize? {
-        if let w = attachment.width, let h = attachment.height, w > 0, h > 0 {
-            return Self.fitSize(width: CGFloat(w), height: CGFloat(h))
-        }
-        if let known = preloader.knownSize(for: attachment), known.width > 0, known.height > 0 {
-            return Self.fitSize(width: known.width, height: known.height)
-        }
-        if let img = preloader.cachedImage(for: attachment), img.size.width > 0, img.size.height > 0 {
-            return Self.fitSize(width: img.size.width, height: img.size.height)
-        }
-        return nil
-    }
-
-    private static func fitSize(width: CGFloat, height: CGFloat) -> CGSize {
-        let scale = min(1.0, min(maxDisplayWidth / width, maxDisplayHeight / height))
-        return CGSize(width: round(width * scale), height: round(height * scale))
-    }
-
-    @ViewBuilder
-    private var imageContent: some View {
-        if let img = preloader.cachedImage(for: attachment) {
-            let size = reservedDimensions ?? Self.fitSize(width: max(1, img.size.width), height: max(1, img.size.height))
-            #if os(iOS)
-            Image(uiImage: img)
-                .resizable()
-                .scaledToFit()
-                .frame(width: size.width, height: size.height)
-            #elseif os(macOS)
-            Image(nsImage: img)
-                .resizable()
-                .scaledToFit()
-                .frame(width: size.width, height: size.height)
-            #endif
-        } else {
-            placeholder
-        }
-    }
-
-    private var placeholder: some View {
-        let size = reservedDimensions ?? CGSize(width: 193, height: 420)
-        return ZStack {
-            Color.ripul(.text).opacity(0.06)
-            RenderServerSpinner(size: 20)
-        }
-        .frame(width: size.width, height: size.height)
-    }
-}
 
 private func formatTimestamp(_ ms: Double) -> String {
     let date = Date(timeIntervalSince1970: ms / 1000)

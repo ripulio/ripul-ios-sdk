@@ -34,19 +34,33 @@ struct CmsBugFormView: View {
 
     @State private var projects: [ProjectSummary] = []
     @State private var areas: [ProjectArea] = []
+    @State private var releaseSuggestions: [String] = []
+    @State private var platformSuggestions: [String] = BugPlatformPresets.standard
+    @State private var componentSuggestions: [String] = []
+    @State private var reporterSuggestions: [String] = []
+    @State private var labelSuggestions: [String] = []
     @State private var loadedBug: ProjectBug?
     @State private var existingAttachments: [BugAttachment] = []
     @State private var loadingInitial: Bool
 
     @State private var bugTitle: String
     @State private var description: String
+    @State private var kind: BugKind
     @State private var severity: BugSeverity
+    @State private var priority: BugPriority?
     @State private var status: BugStatus
     @State private var projectId: String?
     @State private var areaId: String?
-    @State private var labelsText: String
+    @State private var targetRelease: String
+    @State private var platform: String
+    @State private var component: String
+    @State private var reportedBy: String
+    @State private var repoKey: String
+    @State private var labels: [String]
+    @State private var files: [String]
     @State private var fixedIn: String
     @State private var resolution: String
+    @State private var showMoreOptions = false
 
     @State private var pickedPhotos: [PhotosPickerItem] = []
     @State private var pickingFiles = false
@@ -71,11 +85,34 @@ struct CmsBugFormView: View {
         _loadingInitial = State(initialValue: form.bugId != nil && cachedSaved == nil)
         _bugTitle = State(initialValue: form.bugTitle ?? "")
         _description = State(initialValue: form.description ?? "")
+        _kind = State(initialValue: form.kind.flatMap(BugKind.init(rawValue:)) ?? .bug)
         _severity = State(initialValue: form.severity.flatMap(BugSeverity.init(rawValue:)) ?? .medium)
+        _priority = State(initialValue: form.priority.flatMap(BugPriority.init(rawValue:)))
         _status = State(initialValue: form.status.flatMap(BugStatus.init(rawValue:)) ?? .open)
-        _labelsText = State(initialValue: (form.labels ?? []).joined(separator: ", "))
+        _targetRelease = State(initialValue: form.targetRelease ?? "")
+        _platform = State(initialValue: form.platform ?? "")
+        _component = State(initialValue: form.component ?? "")
+        _reportedBy = State(initialValue: form.reportedBy ?? "")
+        _repoKey = State(initialValue: form.repoKey ?? "")
+        _labels = State(initialValue: form.labels ?? [])
+        _files = State(initialValue: form.files ?? [])
         _fixedIn = State(initialValue: form.fixedIn ?? "")
         _resolution = State(initialValue: form.resolution ?? "")
+        let hasMore = !(form.targetRelease ?? "").isEmpty
+            || !(form.platform ?? "").isEmpty
+            || !(form.component ?? "").isEmpty
+            || !(form.reportedBy ?? "").isEmpty
+            || !(form.repoKey ?? "").isEmpty
+            || !(form.labels ?? []).isEmpty
+            || !(form.files ?? []).isEmpty
+            || !(form.fixedIn ?? "").isEmpty
+            || !(form.resolution ?? "").isEmpty
+        _showMoreOptions = State(initialValue: hasMore || form.bugId != nil)
+    }
+
+    private var allowedStatuses: [BugStatus] {
+        guard let loadedBug else { return BugStatus.allCases }
+        return BugStatus.allowedTransitions(for: loadedBug)
     }
 
     private var isEditing: Bool {
@@ -97,9 +134,14 @@ struct CmsBugFormView: View {
         .task(id: form.bugId ?? "new") {
             await loadInitialData()
         }
-        .onChange(of: projectId) { _, nextId in
-            areaId = nil
-            Task { await loadAreas(for: nextId) }
+        .onChange(of: projectId) { oldId, nextId in
+            if oldId != nextId, loadedBug?.projectId != nextId {
+                areaId = nil
+            }
+            Task {
+                await loadAreas(for: nextId)
+                await loadMetadataSuggestions(for: nextId)
+            }
         }
         .onChange(of: pickedPhotos) { _, items in
             guard !items.isEmpty else { return }
@@ -132,7 +174,7 @@ struct CmsBugFormView: View {
         }
         .ripulSheet(item: $openedBug) { bug in
             NavigationStack {
-                BugDetailView(bugId: bug.id)
+                RipulCmsBugDetailView(bugId: bug.id)
                     .toolbar {
                         ToolbarItem(placement: .cancellationAction) {
                             Button("Done") { openedBug = nil }
@@ -166,104 +208,240 @@ struct CmsBugFormView: View {
                 }
                 .padding(.vertical, 6)
             } else {
-                TextField("Bug summary / title", text: $bugTitle)
-                    .font(.ripul(.body))
-                    .disabled(saving || isDesignMode)
-                    .padding(.horizontal, 10)
-                    .padding(.vertical, 8)
-                    .background(.ripul(.surfaceSunken), in: RoundedRectangle(cornerRadius: 10, style: .continuous))
-                    .uiKitIdentifier("CmsBugForm.title")
+                BugKindSegmentedPicker(selection: $kind, disabled: saving || isDesignMode)
 
-                TextField("Steps to reproduce or details (Markdown)", text: $description, axis: .vertical)
-                    .font(.ripul(.subheadline))
-                    .lineLimit(2...6)
-                    .disabled(saving || isDesignMode)
-                    .padding(.horizontal, 10)
-                    .padding(.vertical, 8)
-                    .background(.ripul(.surfaceSunken), in: RoundedRectangle(cornerRadius: 10, style: .continuous))
-                    .uiKitIdentifier("CmsBugForm.description")
+                VStack(alignment: .leading, spacing: 4) {
+                    Text("Title")
+                        .font(.ripul(.caption2, weight: .semibold))
+                        .foregroundStyle(.ripul(.textSecondary))
+                    TextField("Summarize the issue…", text: $bugTitle, axis: .vertical)
+                        .font(.ripul(.headline, weight: .semibold))
+                        .lineLimit(1...3)
+                        .disabled(saving || isDesignMode)
+                        .padding(.horizontal, 10)
+                        .padding(.vertical, 8)
+                        .background(.ripul(.surfaceSunken), in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+                        .uiKitIdentifier("CmsBugForm.title")
+                }
 
-                HStack(spacing: 8) {
-                    RipulMenu {
-                        RipulPicker("Severity", selection: $severity) {
-                            ForEach(BugSeverity.allCases, id: \.self) { sev in
-                                Text(sev.label).tag(sev)
+                VStack(alignment: .leading, spacing: 4) {
+                    Text("Description")
+                        .font(.ripul(.caption2, weight: .semibold))
+                        .foregroundStyle(.ripul(.textSecondary))
+                    RipulMarkdownEditor(
+                        text: $description,
+                        placeholder: "Steps to reproduce, expected vs actual…",
+                        minHeight: 110,
+                        maxHeight: 260,
+                        maxCharacters: 8000,
+                        compact: true,
+                        showTemplates: false,
+                        isDisabled: saving || isDesignMode,
+                        identifier: "CmsBugForm.description"
+                    )
+                }
+
+                ScrollView(.horizontal, showsIndicators: false) {
+                    HStack(spacing: 8) {
+                        if isEditing, allowedStatuses.count > 1 {
+                            RipulMenu {
+                                RipulPicker("Status", selection: $status) {
+                                    ForEach(allowedStatuses, id: \.self) { st in
+                                        Label(st.label, systemImage: st.icon).tag(st)
+                                    }
+                                }
+                            } label: {
+                                pickerPill(title: "Status", value: status.label, tint: status.color)
                             }
+                            .disabled(saving || isDesignMode)
                         }
-                    } label: {
-                        pickerPill(title: "Severity", value: severity.label, tint: severity.color)
-                    }
-                    .disabled(saving || isDesignMode)
 
-                    if isEditing, loadedBug?.canTriage != false || loadedBug?.canVerify == true {
                         RipulMenu {
-                            RipulPicker("Status", selection: $status) {
-                                ForEach(BugStatus.allCases, id: \.self) { st in
-                                    Text(st.label).tag(st)
+                            RipulPicker("Severity", selection: $severity) {
+                                ForEach(BugSeverity.allCases, id: \.self) { sev in
+                                    Text(sev.label).tag(sev)
                                 }
                             }
                         } label: {
-                            pickerPill(title: "Status", value: status.label, tint: status.color)
+                            pickerPill(title: "Severity", value: severity.label, tint: severity.color)
                         }
                         .disabled(saving || isDesignMode)
-                    }
 
-                    if !isEditing, !projects.isEmpty {
                         RipulMenu {
-                            RipulPicker("Project", selection: $projectId) {
-                                Text("Standalone").tag(String?.none)
-                                ForEach(projects) { p in
-                                    Text(p.name).tag(String?.some(p.id))
+                            RipulPicker("Priority", selection: $priority) {
+                                Text("No Priority").tag(BugPriority?.none)
+                                ForEach(BugPriority.allCases, id: \.self) { prio in
+                                    Text(prio.label).tag(BugPriority?.some(prio))
                                 }
                             }
                         } label: {
-                            let name = projects.first(where: { $0.id == projectId })?.name ?? "Standalone"
-                            pickerPill(title: "Project", value: name, tint: .ripul(.info))
+                            pickerPill(
+                                title: "Priority",
+                                value: priority?.label ?? "Priority",
+                                tint: priority?.color ?? .ripul(.textSecondary)
+                            )
                         }
                         .disabled(saving || isDesignMode)
-                    }
 
-                    if !areas.isEmpty {
-                        RipulMenu {
-                            RipulPicker("Area", selection: $areaId) {
-                                Text("None").tag(String?.none)
-                                ForEach(areas) { a in
-                                    Text(a.name).tag(String?.some(a.id))
+                        if (!isEditing || loadedBug?.canTriage == true), !projects.isEmpty {
+                            RipulMenu {
+                                RipulPicker("Project", selection: $projectId) {
+                                    Text("Standalone").tag(String?.none)
+                                    ForEach(projects) { p in
+                                        Text(p.name).tag(String?.some(p.id))
+                                    }
                                 }
+                            } label: {
+                                let name = projects.first(where: { $0.id == projectId })?.name ?? "Standalone"
+                                pickerPill(title: "Project", value: name, tint: .ripul(.info))
                             }
-                        } label: {
-                            let areaName = areas.first(where: { $0.id == areaId })?.name ?? "None"
-                            pickerPill(title: "Area", value: areaName, tint: .ripul(.textSecondary))
+                            .disabled(saving || isDesignMode)
                         }
-                        .disabled(saving || isDesignMode)
+
+                        if !areas.isEmpty {
+                            RipulMenu {
+                                RipulPicker("Area", selection: $areaId) {
+                                    Text("None").tag(String?.none)
+                                    ForEach(areas) { a in
+                                        Text(a.name).tag(String?.some(a.id))
+                                    }
+                                }
+                            } label: {
+                                let areaName = areas.first(where: { $0.id == areaId })?.name ?? "None"
+                                pickerPill(title: "Area", value: areaName, tint: .ripul(.textSecondary))
+                            }
+                            .disabled(saving || isDesignMode)
+                        }
                     }
                 }
-                .fixedSize(horizontal: false, vertical: true)
 
-                TextField("Labels (comma separated)", text: $labelsText)
-                    .font(.ripul(.caption))
-                    .textInputAutocapitalization(.never)
-                    .autocorrectionDisabled()
-                    .disabled(saving || isDesignMode)
-                    .padding(.horizontal, 10)
-                    .padding(.vertical, 7)
-                    .background(.ripul(.surfaceSunken), in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+                Button {
+                    showMoreOptions.toggle()
+                } label: {
+                    HStack(spacing: 6) {
+                        Text(showMoreOptions ? "Hide Details" : "Reported By, Release, Platform & Labels")
+                            .font(.ripul(.caption, weight: .semibold))
+                            .foregroundStyle(.ripul(.textSecondary))
+                        Image(systemName: showMoreOptions ? "chevron.up" : "chevron.down")
+                            .font(.ripulIcon(size: 10, weight: .semibold))
+                            .foregroundStyle(.ripul(.textTertiary))
+                        Spacer()
+                    }
+                    .padding(.vertical, 2)
+                }
+                .buttonStyle(.plain)
 
-                if isEditing {
-                    HStack(spacing: 8) {
-                        TextField("Fixed in (commit/PR)", text: $fixedIn)
-                            .font(.ripul(.caption))
-                            .disabled(saving || isDesignMode)
-                            .padding(.horizontal, 10)
-                            .padding(.vertical, 7)
-                            .background(.ripul(.surfaceSunken), in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+                if showMoreOptions {
+                    VStack(alignment: .leading, spacing: 10) {
+                        BugLabeledTextField(
+                            label: "Reported By",
+                            placeholder: "e.g. George, Peter, Eden, customer",
+                            text: $reportedBy,
+                            icon: "person",
+                            disabled: saving || isDesignMode,
+                            suggestions: reporterSuggestions,
+                            suggestionTint: Color.ripul(.textSecondary),
+                            identifier: "CmsBugForm.reportedBy"
+                        )
 
-                        TextField("Resolution", text: $resolution)
-                            .font(.ripul(.caption))
-                            .disabled(saving || isDesignMode)
-                            .padding(.horizontal, 10)
-                            .padding(.vertical, 7)
-                            .background(.ripul(.surfaceSunken), in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+                        BugLabeledTextField(
+                            label: "Target Release",
+                            placeholder: "e.g. 3.1, 3.2",
+                            text: $targetRelease,
+                            icon: "shippingbox",
+                            autocapitalization: .never,
+                            disableAutocorrection: true,
+                            disabled: saving || isDesignMode,
+                            suggestions: releaseSuggestions,
+                            suggestionTint: Color.accentColor,
+                            identifier: "CmsBugForm.targetRelease"
+                        )
+
+                        BugLabeledTextField(
+                            label: "Platform",
+                            placeholder: "e.g. iOS, Android, Web",
+                            text: $platform,
+                            icon: "desktopcomputer",
+                            disableAutocorrection: true,
+                            disabled: saving || isDesignMode,
+                            suggestions: platformSuggestions,
+                            suggestionTint: Color.ripul(.info),
+                            identifier: "CmsBugForm.platform"
+                        )
+
+                        BugLabeledTextField(
+                            label: "Component",
+                            placeholder: "e.g. Payroll, Calendar",
+                            text: $component,
+                            icon: "puzzlepiece",
+                            disabled: saving || isDesignMode,
+                            suggestions: componentSuggestions,
+                            suggestionTint: Color.ripul(.textSecondary),
+                            identifier: "CmsBugForm.component"
+                        )
+
+                        if !isEditing || loadedBug?.canTriage == true {
+                            BugTagChipEditor(
+                                label: "Labels",
+                                placeholder: "Add label…",
+                                items: $labels,
+                                suggestions: labelSuggestions,
+                                maxItems: 10,
+                                maxLength: 40,
+                                lowercase: true,
+                                monospace: false,
+                                icon: "tag",
+                                disabled: saving || isDesignMode,
+                                identifier: "CmsBugForm.labels"
+                            )
+
+                            BugLabeledTextField(
+                                label: "Repository",
+                                placeholder: "e.g. github.com/ripulio/ripul",
+                                text: $repoKey,
+                                icon: "chevron.left.forwardslash.chevron.right",
+                                monospace: true,
+                                autocapitalization: .never,
+                                disableAutocorrection: true,
+                                disabled: saving || isDesignMode,
+                                identifier: "CmsBugForm.repoKey"
+                            )
+
+                            BugTagChipEditor(
+                                label: "Linked Files",
+                                placeholder: "Add file path…",
+                                items: $files,
+                                maxItems: 10,
+                                maxLength: 300,
+                                lowercase: false,
+                                monospace: true,
+                                icon: "doc.text",
+                                disabled: saving || isDesignMode,
+                                identifier: "CmsBugForm.files"
+                            )
+                        }
+
+                        if isEditing, loadedBug?.canTriage == true {
+                            BugLabeledTextField(
+                                label: "Fixed In",
+                                placeholder: "Commit SHA, PR, or build",
+                                text: $fixedIn,
+                                icon: "number",
+                                monospace: true,
+                                autocapitalization: .never,
+                                disableAutocorrection: true,
+                                disabled: saving || isDesignMode,
+                                identifier: "CmsBugForm.fixedIn"
+                            )
+                            BugLabeledTextField(
+                                label: "Resolution",
+                                placeholder: "Short root cause & fix summary",
+                                text: $resolution,
+                                icon: "checkmark.circle",
+                                disabled: saving || isDesignMode,
+                                identifier: "CmsBugForm.resolution"
+                            )
+                        }
                     }
                 }
 
@@ -364,28 +542,54 @@ struct CmsBugFormView: View {
                     .foregroundStyle(.ripul(.text))
                 Spacer()
             }
-            HStack(spacing: 6) {
-                Text(bug.status.label)
-                    .font(.ripul(.caption, weight: .semibold))
-                    .padding(.horizontal, 8)
-                    .padding(.vertical, 3)
-                    .background(bug.status.color.opacity(0.14), in: Capsule())
-                    .foregroundStyle(bug.status.color)
-                Text(bug.severity.label)
-                    .font(.ripul(.caption, weight: .semibold))
-                    .padding(.horizontal, 8)
-                    .padding(.vertical, 3)
-                    .background(bug.severity.color.opacity(0.14), in: Capsule())
-                    .foregroundStyle(bug.severity.color)
-                if let projectName = bug.projectName {
-                    Text(projectName)
-                        .font(.ripul(.caption))
-                        .foregroundStyle(.ripul(.textSecondary))
-                }
-                if attCount > 0 {
-                    Text("· \(attCount) \(attCount == 1 ? "attachment" : "attachments")")
-                        .font(.ripul(.caption))
-                        .foregroundStyle(.ripul(.textSecondary))
+            ScrollView(.horizontal, showsIndicators: false) {
+                HStack(spacing: 6) {
+                    Text(bug.resolvedKind.shortLabel)
+                        .font(.ripul(.caption, weight: .semibold))
+                        .padding(.horizontal, 8)
+                        .padding(.vertical, 3)
+                        .background(bug.resolvedKind.color.opacity(0.14), in: Capsule())
+                        .foregroundStyle(bug.resolvedKind.color)
+                    Text(bug.status.label)
+                        .font(.ripul(.caption, weight: .semibold))
+                        .padding(.horizontal, 8)
+                        .padding(.vertical, 3)
+                        .background(bug.status.color.opacity(0.14), in: Capsule())
+                        .foregroundStyle(bug.status.color)
+                    Text(bug.severity.label)
+                        .font(.ripul(.caption, weight: .semibold))
+                        .padding(.horizontal, 8)
+                        .padding(.vertical, 3)
+                        .background(bug.severity.color.opacity(0.14), in: Capsule())
+                        .foregroundStyle(bug.severity.color)
+                    if let rel = bug.targetRelease {
+                        Text(rel)
+                            .font(.ripul(.caption, weight: .semibold))
+                            .padding(.horizontal, 8)
+                            .padding(.vertical, 3)
+                            .background(.ripul(.surface), in: Capsule())
+                            .foregroundStyle(.ripul(.textSecondary))
+                    }
+                    if let plat = bug.platform {
+                        Text(plat)
+                            .font(.ripul(.caption))
+                            .foregroundStyle(.ripul(.textSecondary))
+                    }
+                    if let reporter = bug.reportedBy, !reporter.isEmpty {
+                        Text("Reported by \(reporter)")
+                            .font(.ripul(.caption))
+                            .foregroundStyle(.ripul(.textSecondary))
+                    }
+                    if let projectName = bug.projectName {
+                        Text(projectName)
+                            .font(.ripul(.caption))
+                            .foregroundStyle(.ripul(.textSecondary))
+                    }
+                    if attCount > 0 {
+                        Text("· \(attCount) \(attCount == 1 ? "attachment" : "attachments")")
+                            .font(.ripul(.caption))
+                            .foregroundStyle(.ripul(.textSecondary))
+                    }
                 }
             }
             HStack(spacing: 12) {
@@ -446,6 +650,7 @@ struct CmsBugFormView: View {
             }
         }
         await loadAreas(for: projectId)
+        await loadMetadataSuggestions(for: projectId)
 
         guard let targetRef = form.bugId, savedBug == nil else {
             loadingInitial = false
@@ -469,17 +674,34 @@ struct CmsBugFormView: View {
             existingAttachments = detail.attachments
             if form.bugTitle == nil { bugTitle = existing.title }
             if form.description == nil { description = existing.description }
+            if form.kind == nil { kind = existing.resolvedKind }
             if form.severity == nil { severity = existing.severity }
+            if form.priority == nil { priority = existing.priority }
             if form.status == nil { status = existing.status }
             projectId = existing.projectId
             areaId = existing.areaId
-            if form.labels == nil { labelsText = (existing.labels ?? []).joined(separator: ", ") }
+            if form.targetRelease == nil { targetRelease = existing.targetRelease ?? "" }
+            if form.platform == nil { platform = existing.platform ?? "" }
+            if form.component == nil { component = existing.component ?? "" }
+            if form.reportedBy == nil { reportedBy = existing.reportedBy ?? "" }
+            if form.repoKey == nil { repoKey = existing.repoKey ?? "" }
+            if form.labels == nil { labels = existing.labels ?? [] }
+            if form.files == nil { files = existing.files ?? [] }
             if form.fixedIn == nil { fixedIn = existing.fixedIn ?? "" }
             if form.resolution == nil { resolution = existing.resolution ?? "" }
         } else if loadedBug == nil {
             failure = "Could not load \(targetRef)."
         }
         loadingInitial = false
+    }
+
+    private func loadMetadataSuggestions(for id: String?) async {
+        let meta = await PendingQuestionStore.shared.bugMetadataSuggestions(projectId: id)
+        releaseSuggestions = meta.releases
+        platformSuggestions = meta.platforms
+        componentSuggestions = meta.components
+        reporterSuggestions = meta.reporters
+        labelSuggestions = meta.labels
     }
 
     private func loadAreas(for id: String?) async {
@@ -509,20 +731,31 @@ struct CmsBugFormView: View {
         uploadProgress = nil
 
         let cleanDesc = description.trimmingCharacters(in: .whitespacesAndNewlines)
-        let labels = labelsText
-            .split(separator: ",")
-            .map { $0.trimmingCharacters(in: .whitespacesAndNewlines).lowercased() }
-            .filter { !$0.isEmpty }
+        let cleanRelease = targetRelease.trimmingCharacters(in: .whitespacesAndNewlines)
+        let cleanPlatform = platform.trimmingCharacters(in: .whitespacesAndNewlines)
+        let cleanComponent = component.trimmingCharacters(in: .whitespacesAndNewlines)
+        let cleanReportedBy = reportedBy.trimmingCharacters(in: .whitespacesAndNewlines)
+        let cleanRepo = repoKey.trimmingCharacters(in: .whitespacesAndNewlines)
 
         var targetBug: ProjectBug?
         if let existing = loadedBug {
-            let canStatus = existing.canTriage || existing.canVerify
+            let statusChanged = status != existing.status && allowedStatuses.contains(status)
+            let projectChanged = existing.canTriage && projectId != existing.projectId
             let patch = BugPatch(
+                projectId: projectChanged ? (projectId ?? "") : nil,
                 title: cleanTitle,
                 description: cleanDesc,
-                status: canStatus ? status : nil,
+                kind: kind,
+                status: statusChanged ? status : nil,
                 severity: severity,
+                priority: priority?.rawValue ?? "",
+                targetRelease: cleanRelease,
+                platform: cleanPlatform,
+                component: cleanComponent,
+                reportedBy: cleanReportedBy,
+                repoKey: existing.canTriage ? cleanRepo : nil,
                 areaId: existing.canTriage ? (areaId ?? "") : nil,
+                files: existing.canTriage ? files : nil,
                 labels: existing.canTriage ? labels : nil,
                 fixedIn: existing.canTriage && !fixedIn.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
                     ? fixedIn.trimmingCharacters(in: .whitespacesAndNewlines) : nil,
@@ -543,9 +776,17 @@ struct CmsBugFormView: View {
             let input = BugCreateInput(
                 title: cleanTitle,
                 description: cleanDesc.isEmpty ? nil : cleanDesc,
+                kind: kind,
                 severity: severity,
+                priority: priority,
+                targetRelease: cleanRelease.isEmpty ? nil : cleanRelease,
+                platform: cleanPlatform.isEmpty ? nil : cleanPlatform,
+                component: cleanComponent.isEmpty ? nil : cleanComponent,
+                reportedBy: cleanReportedBy.isEmpty ? nil : cleanReportedBy,
+                repoKey: cleanRepo.isEmpty ? nil : cleanRepo,
                 projectId: projectId,
                 areaId: areaId,
+                files: files.isEmpty ? nil : files,
                 labels: labels.isEmpty ? nil : labels,
                 force: force ? true : nil
             )
@@ -602,7 +843,8 @@ struct CmsBugFormView: View {
         savedBug = nil
         bugTitle = ""
         description = ""
-        labelsText = ""
+        labels = []
+        files = []
         fixedIn = ""
         resolution = ""
         failure = nil
@@ -626,10 +868,17 @@ struct CmsBugFormBlockView: View {
             bugId: nonEmpty(p.string("bugId")),
             bugTitle: nonEmpty(p.string("bugTitle")),
             description: nonEmpty(p.string("description")),
+            kind: nonEmpty(p.string("kind")),
             severity: nonEmpty(p.string("severity")),
+            priority: nonEmpty(p.string("priority")),
             status: nonEmpty(p.string("status")),
             project: nonEmpty(p.string("project")),
             area: nonEmpty(p.string("area")),
+            targetRelease: nonEmpty(p.string("targetRelease")),
+            platform: nonEmpty(p.string("platform")),
+            component: nonEmpty(p.string("component")),
+            reportedBy: nonEmpty(p.string("reportedBy")),
+            repoKey: nonEmpty(p.string("repoKey")),
             labels: rawLabels?.isEmpty == false ? rawLabels : nil,
             files: nil,
             fixedIn: nonEmpty(p.string("fixedIn")),

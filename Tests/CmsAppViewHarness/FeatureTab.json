@@ -1,0 +1,61 @@
+{
+  "id":"museum", "landingPageId":"home", "shellPageId":"shell",
+  "queries":[{"slug":"visit"}],
+  "mutations":[{"slug":"leave","confirmMessage":"End this visit?","invalidateQueries":["visit"]}],
+  "pages":[
+    {"id":"shell","slug":"shell","bodyType":"blocks","title":"Museum","blocks":{"layout":"list","items":[
+      {"id":"tabs","type":"tabBar","props":{
+        "hideOnPush":true,"minimizeOnScroll":false,
+        "featureButton":{
+          "slot":"center","label":"Tour","icon":"star","size":55,"fill":"gradient","targetPageSlug":"tour",
+          "open":{"page":"fallback"},"query":"visit",
+          "hold":{"run":"leave","seconds":0.7,"label":"Finish visit","ring":"primary"},
+          "variants":[{"name":"returned","when":{"column":"departures","equals":1},"icon":"checkmark","label":"Returned"}]
+        },
+        "items":[
+          {"label":"Visit","icon":"home","targetPageSlug":"exhibit"},
+          {"label":"Collection","icon":"list","targetPageSlug":"collection"},
+          {"label":"Shop","icon":"bag","targetPageSlug":"shop"},
+          {"label":"About","icon":"info","targetPageSlug":"about"}
+        ]
+      }},
+      {"id":"outlet","type":"pageOutlet","props":{}}
+    ]}},
+    {"id":"home","slug":"exhibit","title":"Visit","bodyType":"blocks","blocks":{"layout":"list","items":[
+      {"id":"link","type":"layout","props":{"root":{"kind":"text","text":"Open tour","height":54,"tap":{"open":{"page":"tour"}}}}},
+      {"id":"at-home","type":"layout","props":{"query":"visit","root":{"kind":"text","text":"Visit count {departures}"}}}
+    ]}},
+    {"id":"collection","slug":"collection","title":"Collection","bodyType":"blocks","blocks":{"layout":"list","items":[
+      {"id":"at-collection","type":"layout","props":{"query":"visit","root":{"kind":"text","text":"Collection count {departures}"}}}
+    ]}},
+    {"id":"tour","slug":"tour","title":"Guided tour","bodyType":"blocks","blocks":{"layout":"list","items":[
+      {"id":"at-tour","type":"layout","props":{"query":"visit","root":{"kind":"stack","gap":"md","children":[
+        {"kind":"text","text":"Tour count {departures}","height":40},
+        {"kind":"text","text":"See stop","height":52,"tap":{"open":{"page":"stop"}}},
+        {"kind":"text","text":"View map","height":52,"tap":{"open":{"page":"map"}}}
+      ]}}},
+      {"id":"display","type":"layout","frame":{"background":"#67357F","overlap":125},"props":{"root":{"kind":"text","text":"Visit time","color":"onFill"}}},
+      {"id":"elapsed","type":"elapsedTimer","props":{"querySlug":"visit","start":"opened","format":"hms","foreground":"onFill","surface":"transparent","fontSize":96,"fontWeight":"book"}},
+      {"id":"itinerary","type":"layout","props":{"query":"visit","root":{"kind":"stack","children":[
+        {"kind":"text","text":"Atrium","height":160},{"kind":"text","text":"Print room","height":160},
+        {"kind":"text","text":"Sculpture garden","height":160},{"kind":"text","text":"Library","height":160},
+        {"kind":"text","text":"Exit","height":160}
+      ]}}}
+    ]}},
+    {"id":"stop","slug":"stop","title":"Tour stop","keepTabBarVisible":true,"bodyType":"blocks","blocks":{"layout":"list","items":[
+      {"id":"room","type":"text","props":{"text":"First room"}}
+    ]}},
+    {"id":"map","slug":"map","title":"Floor plan","bodyType":"blocks","blocks":{"layout":"list","items":[
+      {"id":"location","type":"text","props":{"text":"West wing"}}
+    ]}},
+    {"id":"fallback","slug":"fallback","title":"Fallback action","bodyType":"blocks","blocks":{"layout":"list","items":[
+      {"id":"warning","type":"text","props":{"text":"Legacy tap ran"}}
+    ]}},
+    {"id":"shop","slug":"shop","title":"Shop","bodyType":"blocks","blocks":{"layout":"list","items":[
+      {"id":"at-shop","type":"layout","props":{"query":"visit","root":{"kind":"text","text":"Shop count {departures}"}}}
+    ]}},
+    {"id":"about","slug":"about","title":"About","bodyType":"blocks","blocks":{"layout":"list","items":[
+      {"id":"at-about","type":"layout","props":{"query":"visit","root":{"kind":"text","text":"About count {departures}"}}}
+    ]}}
+  ]
+}

@@ -45,34 +45,58 @@ enum NativeToolNarrative {
 /// bridge supplies the web normalizer's canonical name; aliases here also cover
 /// CLI-native tools that intentionally keep their own names in the web stream.
 enum NativeToolRendererKind: String {
-    case terminal, read, write, edit, patch, grep, glob, logs, evaluate, todos, web, agent, agentComms, agentList, chatSearch, chatPresent, http, tools, host, image, secureConnection, fields
+    case terminal, read, write, edit, patch, grep, glob, logs, evaluate, todos, web, agent, agentComms, agentList, chatSearch, chatPresent, http, tools, host, image, secureConnection
+    case deviceAction, screenInspect, milestone, observation, schedule, bug, question, readChat, roomPost, guide, decision
+    case fields
+
+    static func normalizedName(_ toolName: String) -> String {
+        toolName.replacingOccurrences(of: "^functions[._]+", with: "", options: .regularExpression)
+            .replacingOccurrences(of: "^mcp_+ripul_(?:tools|permissions)_+", with: "", options: .regularExpression)
+            .replacingOccurrences(of: "^[0-9a-f]{8}_", with: "", options: .regularExpression)
+            .components(separatedBy: ":")[0].lowercased()
+    }
 
     static func resolve(_ toolName: String) -> Self {
-        let name = toolName.replacingOccurrences(of: "^functions[._]+", with: "", options: .regularExpression)
-            .replacingOccurrences(of: "^mcp_+ripul_tools_+", with: "", options: .regularExpression)
-            .components(separatedBy: ":")[0].lowercased()
+        let name = normalizedName(toolName)
         switch name {
         case "bash", "exec_command", "shell_command", "shell", "run_command", "host_run_command", "write_stdin": return .terminal
         case "read", "read_file", "view_file": return .read
         case "write", "write_file", "write_to_file": return .write
-        case "edit", "multiedit", "replace_file_content", "multi_replace_file_content": return .edit
+        case "edit", "edit_file", "multiedit", "replace_file_content", "multi_replace_file_content": return .edit
         case "apply_patch": return .patch
         case "grep", "grep_search", "searchfiles": return .grep
         case "glob", "list_dir", "list_directory": return .glob
         case "host_console_logs", "device_console_logs", "console_logs", "searchconsolelogs": return .logs
         case "device_evaluate", "browser_run_js", "executecode", "runcode", "exec": return .evaluate
-        case "todowrite", "update_plan": return .todos
-        case "websearch", "webfetch", "web_search", "web_fetch", "search", "getpagesummary": return .web
-        case "agent", "task", "runagent", "parallelagents": return .agent
+        case "todowrite", "update_plan", "update_steps": return .todos
+        case "websearch", "webfetch", "web_search", "web_fetch", "search_web", "search", "getpagesummary": return .web
+        case "agent", "task", "runagent", "parallelagents", "invoke_subagent": return .agent
         case "send_to_agent", "spawn_agent", "await_agent", "archive_agent": return .agentComms
         case "list_agents": return .agentList
         case "search_chats": return .chatSearch
         case "present_chats", "presentchats": return .chatPresent
         case "httprequest", "http_request": return .http
-        case "iphone_inspect", "agentdiscovery", "device_list_targets": return .tools
-        case "host_get_host_status": return .host
+        case "iphone_inspect", "agentdiscovery", "device_list_targets", "browser_list_targets", "find_tools", "toolsearch", "discover_artefacts": return .tools
+        case "host_get_host_status", "device_get_host_status", "host_get_host_diagnostics", "device_get_host_diagnostics", "host_bridge_status": return .host
         case "request_integration", "request_integration_key", "request_integration_access": return .secureConnection
-        case "capturepagescreenshot", "queryscreenshot", "take_screenshot", "screenshot": return .image
+        case "capturepagescreenshot", "queryscreenshot", "take_screenshot", "screenshot",
+             "device_screenshot", "device_screen_frame", "host_bridge_screenshot", "presentimages", "present_images": return .image
+        case "device_tap_element", "device_touch", "device_wait_for_element", "device_open_app_url", "device_open_url",
+             "device_type_text", "device_scroll_element", "device_set_value", "device_swipe",
+             "device_tap", "device_long_press", "device_press_button", "device_alert",
+             "device_open_screen", "device_scroll", "device_scroll_to_element",
+             "device_set_working_device", "device_connect_simulator_app", "device_launch_app", "device_terminate_app",
+             "host_bridge_launch", "host_bridge_install": return .deviceAction
+        case "device_inspect_screen", "inspect_screen", "device_screen_audit", "device_query_elements": return .screenInspect
+        case "milestone", "read_milestones": return .milestone
+        case "observation", "read_observations": return .observation
+        case "ripul_schedule", "schedule", "schedule_report": return .schedule
+        case "bug": return .bug
+        case "ask_user", "askuserquestion", "question_card": return .question
+        case "read_chat": return .readChat
+        case "post_to_room", "post_to_thread", "room_topic": return .roomPost
+        case "ripul_guide": return .guide
+        case "decision": return .decision
         default: return .fields
         }
     }
@@ -144,7 +168,7 @@ struct NativeToolSummary {
             symbol = "globe"
         case .evaluate:
             heading = description ?? "Evaluate code"
-            detail = first("expression", "code", "script")
+            detail = first("expression", "code", "script", "input")
             symbol = "chevron.left.forwardslash.chevron.right"
         case .agent:
             heading = description ?? "Run agent"
@@ -173,10 +197,10 @@ struct NativeToolSummary {
             detail = nil
             symbol = "bubble.left.and.bubble.right"
         case .todos:
-            let tasks = args["todos"]?.toolArray ?? args["plan"]?.toolArray ?? []
+            let tasks = args["todos"]?.toolArray ?? args["plan"]?.toolArray ?? args["steps"]?.toolArray ?? []
             let active = tasks.first { $0.objectValue?.string("status") == "in_progress" }?.objectValue
-            heading = active?.string("content") ?? active?.string("step") ?? description ?? "Update task plan"
-            let completed = tasks.filter { $0.objectValue?.string("status") == "completed" }.count
+            heading = active?.string("content") ?? active?.string("step") ?? active?.string("title") ?? description ?? "Update task plan"
+            let completed = tasks.filter { ["completed", "done"].contains($0.objectValue?.string("status") ?? "") }.count
             detail = tasks.isEmpty ? nil : "\(completed) of \(tasks.count) tasks complete"
             symbol = "checklist"
         case .logs:
@@ -184,25 +208,194 @@ struct NativeToolSummary {
             detail = first("query", "filter") ?? args["limit"].map { "Latest \($0.displayString) entries" }
             symbol = "text.alignleft"
         case .tools:
-            heading = description ?? "Discover available tools"
-            detail = first("query", "category")
+            let bare = NativeToolRendererKind.normalizedName(call.toolName)
+            heading = description ?? (bare == "find_tools" ? "Find tools" : bare == "toolsearch" ? "Search tools" : "Discover available tools")
+            let names = args["names"]?.toolArray?.compactMap(\.stringValue)
+            detail = first("query", "category", "search") ?? (names.flatMap { $0.isEmpty ? nil : $0.joined(separator: ", ") })
             symbol = "wrench.and.screwdriver"
         case .host:
             heading = "Check host status"
-            detail = first("machineName", "machineId")
+            detail = first("machineName", "machineId", "device", "phone")
             symbol = "desktopcomputer"
         case .image:
-            heading = description ?? "Capture screenshot"
-            detail = path
+            let bare = NativeToolRendererKind.normalizedName(call.toolName)
+            heading = description ?? (bare == "presentimages" || bare == "present_images" ? "Present images" : "Capture screenshot")
+            detail = path ?? first("device", "phone")
             symbol = "camera"
         case .secureConnection:
             heading = first("name") ?? "Connect securely"
             detail = "Private API key entry"
             symbol = "lock.shield"
+        case .deviceAction:
+            let bare = NativeToolRendererKind.normalizedName(call.toolName)
+            let target = first("id", "handle", "text", "url", "button", "bundleId", "screens")
+            switch bare {
+            case "device_tap_element":
+                heading = target.map { "Tap \($0)" } ?? "Tap element"
+                symbol = "hand.tap"
+            case "device_touch":
+                let act = first("action")?.capitalized ?? "Touch"
+                heading = "\(act) screen"
+                if let x = args["x"]?.displayString, let y = args["y"]?.displayString {
+                    if let tx = args["toX"]?.displayString, let ty = args["toY"]?.displayString {
+                        detail = "(\(x), \(y)) → (\(tx), \(ty))"
+                    } else {
+                        detail = "(\(x), \(y))"
+                    }
+                } else {
+                    detail = first("device")
+                }
+                symbol = "hand.point.up.left"
+            case "device_wait_for_element":
+                heading = target.map { "Wait for \($0)" } ?? "Wait for element"
+                symbol = "clock.badge.checkmark"
+            case "device_type_text":
+                heading = first("text").map { "Type \"\($0)\"" } ?? "Type text"
+                detail = first("id", "handle", "device")
+                symbol = "keyboard"
+            case "device_set_value":
+                heading = first("value").map { "Set value to \($0)" } ?? "Set control value"
+                detail = first("id", "handle", "device")
+                symbol = "slider.horizontal.3"
+            case "device_open_app_url":
+                heading = "Open app URL"
+                detail = first("url")
+                symbol = "link"
+            case "device_scroll_element", "device_scroll", "device_swipe", "device_scroll_to_element":
+                let dir = first("direction")
+                heading = dir.map { "Scroll \($0)" } ?? "Scroll element"
+                detail = first("id", "handle", "device")
+                symbol = "arrow.up.and.down"
+            case "device_connect_simulator_app":
+                heading = first("bundleId").map { "Connect \($0)" } ?? "Connect simulator app"
+                detail = first("simulator", "device")
+                symbol = "iphone.radiowaves.left.and.right"
+            case "device_set_working_device":
+                heading = args.bool("release") == true ? "Release device" : "Select working device"
+                detail = first("device")
+                symbol = "iphone"
+            case "device_alert":
+                heading = first("button").map { "Alert: \($0)" } ?? "Handle alert"
+                detail = first("device")
+                symbol = "exclamationmark.bubble"
+            default:
+                heading = description ?? ToolDisplayName.format(call.toolName)
+                detail = target ?? first("device")
+                symbol = "iphone"
+            }
+            if detail == nil { detail = first("device") }
+        case .screenInspect:
+            heading = "Inspect screen"
+            detail = [first("filter", "identifier", "query"), first("device")].compactMap { $0 }.joined(separator: " · ")
+            symbol = "rectangle.3.group.bubble"
+        case .milestone:
+            if let t = first("title") {
+                heading = t
+                detail = first("kind").map { $0.capitalized } ?? first("composerGoal")
+            } else if let g = first("goal") {
+                heading = "Update goal"
+                detail = first("composerGoal") ?? g
+            } else {
+                heading = "Milestones"
+                detail = first("agentId")
+            }
+            symbol = "flag.checkered"
+        case .observation:
+            let bare = NativeToolRendererKind.normalizedName(call.toolName)
+            if bare == "read_observations" {
+                heading = "Search observations"
+                detail = first("query", "category", "severity")
+            } else if let t = first("title") {
+                heading = t
+                detail = [first("severity")?.capitalized, first("category"), first("kind")].compactMap { $0 }.joined(separator: " · ")
+            } else if let status = first("status") {
+                heading = "Observation · \(status.capitalized)"
+                detail = first("resolution", "id")
+            } else {
+                heading = "List observations"
+                detail = first("category", "severity")
+            }
+            symbol = "eye"
+        case .schedule:
+            let bare = NativeToolRendererKind.normalizedName(call.toolName)
+            if bare == "schedule_report" {
+                let outcome = first("outcome")?.capitalized ?? "Report"
+                heading = "Schedule report · \(outcome)"
+                detail = first("summary")
+                symbol = "bell.badge"
+            } else {
+                heading = first("title") ?? (first("in", "at", "cron", "CronExpression", "DurationSeconds") != nil ? "Schedule follow-up" : "Schedules")
+                let timing = first("in").map { "In \($0)" } ?? first("at").map { "At \($0)" } ?? first("cron", "CronExpression")
+                detail = [timing, first("message", "Prompt")].compactMap { $0 }.joined(separator: " · ")
+                symbol = "clock.arrow.2.circlepath"
+            }
+        case .bug:
+            let action = first("action")
+            let bugId = first("id")
+            if let bugId, let action {
+                heading = "\(bugId) · \(action.capitalized)"
+            } else if let t = first("title") {
+                heading = t
+            } else if let action {
+                heading = "Bugs · \(action.capitalized)"
+            } else {
+                heading = "Bugs"
+            }
+            detail = first("title", "comment", "description", "status")
+            symbol = "ladybug"
+        case .question:
+            let bare = NativeToolRendererKind.normalizedName(call.toolName)
+            if bare == "question_card" {
+                heading = args.bool("withdraw") == true ? "Withdraw question" : "Update question card"
+                detail = first("reason", "question")
+            } else {
+                let qs = args["questions"]?.toolArray ?? []
+                let firstQ = qs.first?.objectValue
+                heading = firstQ?.string("header").map { "Ask · \($0)" } ?? "Ask user"
+                detail = firstQ?.string("question").map { Self.plain(String($0.prefix(240))) }
+            }
+            symbol = "questionmark.bubble"
+        case .readChat:
+            heading = "Read chat"
+            if let q = first("query") {
+                detail = "Query: \(q)"
+            } else if args.bool("tail") == true {
+                detail = "Latest messages"
+            } else if let line = args["line"]?.displayString {
+                detail = "From line \(line)"
+            } else {
+                detail = first("agentId")
+            }
+            symbol = "text.bubble"
+        case .roomPost:
+            let bare = NativeToolRendererKind.normalizedName(call.toolName)
+            heading = bare == "post_to_thread" ? "Post to thread" : bare == "room_topic" ? "Room topics" : "Post to room"
+            detail = first("text", "title", "action").map { Self.plain(String($0.prefix(240))) }
+            symbol = "bubble.left.and.text.bubble.right"
+        case .guide:
+            let topic = first("topic")
+            let section = first("section")
+            let path = [topic, section].compactMap { $0 }.joined(separator: "/")
+            heading = path.isEmpty ? "Read Ripul guide" : "Guide · \(path)"
+            detail = nil
+            symbol = "book.pages"
+        case .decision:
+            if let t = first("title") {
+                heading = t
+                detail = first("chosen")
+            } else if let s = first("search") {
+                heading = "Search decisions"
+                detail = s
+            } else {
+                heading = "Record decision"
+                detail = first("chosen")
+            }
+            symbol = "checkmark.seal"
         case .fields:
             heading = description ?? ToolDisplayName.format(call.toolName)
             detail = args.keys.sorted().lazy.compactMap { key -> String? in
-                guard !["description", "Description", "reason", "title"].contains(key),
+                guard !["description", "Description", "reason", "title", "toolSummary"].contains(key),
+                      !key.hasPrefix("_"),
                       let text = args[key]?.displayString, let value = Self.compact(text) else { return nil }
                 return "\(ToolValue.title(key)): \(value)"
             }.prefix(2).joined(separator: " · ")
@@ -261,11 +454,35 @@ enum ToolValue {
         return .string(string)
     }
 
-    private static func stripAgyWrapper(_ content: String) -> String {
+    private static let agyDurationLineRegex = try? NSRegularExpression(
+        pattern: #"^Duration:\s+\d+(?:\.\d+)?(?:ns|us|µs|μs|ms|s|m|h)(?:\s*\d+(?:\.\d+)?(?:ns|us|µs|μs|ms|s|m|h))*$"#
+    )
+    private static let agyTruncatedPreambleRegex = try? NSRegularExpression(
+        pattern: #"^The tool's output was truncated due to being too long\.[\s\S]*?Here is a preview with the middle of the output truncated:\r?\n"#
+    )
+    private static let agyTruncatedMiddleRegex = try? NSRegularExpression(
+        pattern: #"\r?\n<truncated (\d+) bytes>\r?\n"#
+    )
+    private static let agyUnicodeCutRegex = try? NSRegularExpression(
+        pattern: #"\\u[0-9a-fA-F]{0,3}$"#
+    )
+
+    private static func isAgyDurationLine(_ line: String) -> Bool {
+        guard line.hasPrefix("Duration:"), let regex = agyDurationLineRegex else { return false }
+        let range = NSRange(line.startIndex..<line.endIndex, in: line)
+        return regex.firstMatch(in: line, range: range) != nil
+    }
+
+    private static func stripAgyHeaderLines(_ content: String) -> String {
         var lines = content.split(separator: "\n", omittingEmptySubsequences: false).map(String.init)
-        while let first = lines.first,
-              first.hasPrefix("Created At: ") || first.hasPrefix("Completed At: ") {
-            lines.removeFirst()
+        while let first = lines.first {
+            let trimmed = first.hasSuffix("\r") ? String(first.dropLast()) : first
+            if trimmed.hasPrefix("Created At: ") || trimmed.hasPrefix("Completed At: ")
+                || (lines.count > 1 && isAgyDurationLine(trimmed)) {
+                lines.removeFirst()
+            } else {
+                break
+            }
         }
         while lines.last == "" { lines.removeLast() }
         while let last = lines.last,
@@ -274,6 +491,56 @@ enum ToolValue {
             lines.removeLast()
         }
         return lines.joined(separator: "\n")
+    }
+
+    private static func trimDanglingJsonEscape(_ prefix: String) -> (trimmed: String, droppedSingleBackslash: Bool) {
+        if let regex = agyUnicodeCutRegex,
+           let match = regex.firstMatch(in: prefix, range: NSRange(prefix.startIndex..<prefix.endIndex, in: prefix)),
+           let range = Range(match.range, in: prefix) {
+            var slashes = 0
+            var idx = range.lowerBound
+            while idx > prefix.startIndex {
+                let prev = prefix.index(before: idx)
+                if prefix[prev] == "\\" { slashes += 1; idx = prev } else { break }
+            }
+            if slashes % 2 == 0 { return (String(prefix[..<range.lowerBound]), false) }
+        }
+        var trailingSlashes = 0
+        var idx = prefix.endIndex
+        while idx > prefix.startIndex {
+            let prev = prefix.index(before: idx)
+            if prefix[prev] == "\\" { trailingSlashes += 1; idx = prev } else { break }
+        }
+        if trailingSlashes % 2 == 1 {
+            return (String(prefix.dropLast()), true)
+        }
+        return (prefix, false)
+    }
+
+    private static func stripAgyWrapper(_ content: String) -> String {
+        var cleaned = stripAgyHeaderLines(content)
+        if let regex = agyTruncatedPreambleRegex {
+            let range = NSRange(cleaned.startIndex..<cleaned.endIndex, in: cleaned)
+            if let match = regex.firstMatch(in: cleaned, range: range),
+               let swiftRange = Range(match.range, in: cleaned) {
+                cleaned = stripAgyHeaderLines(String(cleaned[swiftRange.upperBound...]))
+            }
+        }
+        let trimmed = cleaned.trimmingCharacters(in: .whitespacesAndNewlines)
+        if trimmed.hasPrefix("{"), let regex = agyTruncatedMiddleRegex {
+            let range = NSRange(trimmed.startIndex..<trimmed.endIndex, in: trimmed)
+            if let match = regex.firstMatch(in: trimmed, range: range),
+               let fullRange = Range(match.range, in: trimmed),
+               let bytesRange = Range(match.range(at: 1), in: trimmed) {
+                let rawPrefix = String(trimmed[..<fullRange.lowerBound])
+                let (prefix, droppedSlash) = trimDanglingJsonEscape(rawPrefix)
+                let rawSuffix = String(trimmed[fullRange.upperBound...])
+                let suffix = (droppedSlash && rawSuffix.hasPrefix("\"")) ? "\\" + rawSuffix : rawSuffix
+                let bytes = String(trimmed[bytesRange])
+                return "\(prefix)\\n\\n[…\(bytes) bytes truncated…]\\n\\n\(suffix)"
+            }
+        }
+        return cleaned
     }
 
     /// MCP text envelopes and JSON-encoded result envelopes are transport,

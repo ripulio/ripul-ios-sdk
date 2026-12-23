@@ -6,6 +6,22 @@ import SwiftUI
 /// them in the system popover anchored to the day (`CmsCalendarDayDetailsView`).
 /// docs/plans/cms-calendar-day-popover.md.
 enum CmsCalendarDayDetails {
+    /// Keep the row and column offset even when the pager has no window
+    /// during presentation or the grid is an unpaged custom date range.
+    static func panelAnchor(cell: CGRect, pager: CGRect?, gridOrigin: CGPoint) -> CGRect {
+        let origin = pager?.origin ?? gridOrigin
+        return cell.offsetBy(dx: origin.x, dy: origin.y)
+    }
+
+    static func panelFrame(cell: CGRect, available: CGSize) -> CGRect {
+        let width = max(0, min(available.width - 32, 360))
+        let height = min(available.height, 152)
+        let below = cell.maxY + 8
+        let y = below + height + 8 <= available.height ? below : cell.minY - 8 - height
+        return CGRect(x: (available.width - width) / 2, y: max(0, min(max(8, y), available.height - height)),
+                      width: width, height: height)
+    }
+
     /// `select` the day (as before) · `details` open its details · `both`.
     enum TapAction: String { case select, details, both }
     /// A day with no rows: nothing opens, or just the add button.
@@ -19,14 +35,57 @@ enum CmsCalendarDayDetails {
         case page(String, params: [String: String])
     }
 
+    /// A compact, horizontally scrolling alternative for day details. Each
+    /// tile always represents one source row, even when markers share a key.
+    struct Tiles {
+        let image: [CmsCalendarDecorations.ImageEntry]
+        let imageBackground: String?
+        let iconColumn: String
+        let titleColumn: String
+        let subtitleColumn: String?
+        let accessibilityLabelColumn: String?
+
+        init?(_ object: [String: CmsJSON]?) {
+            guard let object, let title = object.string("titleColumn"), !title.isEmpty else { return nil }
+            image = CmsCalendarDecorations.imageChain(object["image"])
+            imageBackground = object.string("imageBackground")
+            iconColumn = object.string("iconColumn") ?? ""
+            guard !iconColumn.isEmpty || !image.isEmpty else { return nil }
+            titleColumn = title
+            subtitleColumn = object.string("subtitleColumn")
+            accessibilityLabelColumn = object.string("accessibilityLabelColumn")
+        }
+
+        /// A short visual caption can rely on an icon to distinguish rows.
+        /// Only rows with a supplied spoken label override the usual description.
+        func accessibilityLabel(for row: [String: CmsJSON], label: String, title: String, detail: String) -> String {
+            if let key = accessibilityLabelColumn, !key.isEmpty,
+               let text = row.string(key)?.trimmingCharacters(in: .whitespacesAndNewlines), !text.isEmpty {
+                return text
+            }
+            return [label == title ? "" : label, title, detail].filter { !$0.isEmpty }.joined(separator: ", ")
+        }
+    }
+
     struct Config {
         var title: String
+        var tiles: Tiles?
+        var popover: CmsPopoverOptions
         var row: CmsListRowLayout
         /// The columns' looks by key, as a cards block's `columns`.
         var columns: [String: [String: CmsJSON]]
         var max: Int
         var listStyle: String?
         var rowTap: RowTap?
+        func canOpen(_ row: [String: CmsJSON]) -> Bool {
+            if row["_offline_queue_id"]?.stringValue != nil, case .form? = rowTap {
+                return true
+            }
+            if case .form(let spec)? = rowTap {
+                return spec.applies(to: row) || spec.unavailableMessage(for: row) != nil
+            }
+            return rowTap != nil
+        }
         var add: (label: String, form: CmsRowFormSpec)?
         var empty: Empty
         var querySlug: String?
@@ -41,6 +100,8 @@ enum CmsCalendarDayDetails {
         init?(_ json: CmsJSON?) {
             guard let o = json?.objectValue, let row = CmsListRowLayout(o["row"]) else { return nil }
             self.row = row
+            popover = CmsPopoverOptions(o["popover"])
+            tiles = Tiles(o.object("tiles"))
             if let written = o.string("title"), !written.trimmingCharacters(in: .whitespaces).isEmpty {
                 title = written
             } else {
@@ -143,6 +204,7 @@ enum CmsCalendarDayDetails {
 /// the list style (a row's tap opens what `rowTap` says), "and n more", and
 /// the add button. Its size is its content's, as a popover's is.
 struct CmsCalendarDayDetailsView: View {
+    @Environment(\.cmsBadgeImages) private var badgeImages
     let title: String
     let rows: [[String: CmsJSON]]
     let config: CmsCalendarDayDetails.Config
@@ -156,26 +218,120 @@ struct CmsCalendarDayDetailsView: View {
     @EnvironmentObject private var runtime: CmsRuntime
 
     var body: some View {
-        ScrollView {
-            content
-                .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { contentHeight = $0 }
+        if let tiles = config.tiles {
+            tilesContent(tiles)
+        } else {
+            ScrollView {
+                content
+                    .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { contentHeight = $0 }
+            }
+            .scrollBounceBehavior(.basedOnSize)
+            // As wide as a phone allows a popover (370 points), narrower where it must.
+            .frame(minWidth: 300, idealWidth: 370, maxWidth: 370, idealHeight: contentHeight > 0 ? contentHeight : nil)
         }
-        .scrollBounceBehavior(.basedOnSize)
-        // As wide as a phone allows a popover (370 points), narrower where it must.
-        .frame(minWidth: 300, idealWidth: 370, maxWidth: 370, idealHeight: contentHeight > 0 ? contentHeight : nil)
+    }
+
+    private func tilesContent(_ tiles: CmsCalendarDayDetails.Tiles) -> some View {
+        let accent = runtime.theme.accent
+        return VStack(spacing: 10) {
+            Text(title)
+                .font(runtime.theme.font(exactly: 13, weight: .semibold))
+                .foregroundStyle(.secondary)
+                .accessibilityAddTraits(.isHeader)
+            // scroll-ok: a day's own small panel, centring its few tiles
+            GeometryReader { space in
+                ScrollView(.horizontal, showsIndicators: false) {
+                    HStack(alignment: .top, spacing: 16) {
+                        ForEach(rows.indices, id: \.self) { index in
+                            let row = rows[index]
+                            if let onRow, config.canOpen(row) {
+                                Button { onRow(row) } label: { tile(row, tiles) }
+                                    .cmsInspectorID("Cms.simpleCalendar.dayDetails.row")
+                            } else {
+                                tile(row, tiles).cmsInspectorID("Cms.simpleCalendar.dayDetails.row")
+                            }
+                        }
+                        if let onAdd, let add = config.add {
+                            Button(action: onAdd) {
+                                VStack(spacing: 6) {
+                                    let shape = RoundedRectangle(cornerRadius: 10, style: .continuous)
+                                    Image(systemName: "plus")
+                                        .font(.system(size: 22, weight: .semibold))
+                                        .frame(width: 54, height: 54)
+                                        .background(shape.fill(accent.opacity(0.12)))
+                                        .overlay(shape.strokeBorder(accent.opacity(0.5),
+                                                                    style: StrokeStyle(lineWidth: 1.5, dash: [4])))
+                                    Text(add.label).font(runtime.theme.font(exactly: 12, weight: .semibold)).lineLimit(1)
+                                }
+                                .foregroundStyle(accent)
+                                .frame(width: 76).contentShape(Rectangle())
+                            }
+                            .accessibilityLabel(add.label)
+                            .cmsInspectorID("Cms.simpleCalendar.dayDetails.add")
+                        }
+                    }
+                    .buttonStyle(.plain)
+                    .padding(.horizontal, 4)
+                    .frame(minWidth: space.size.width)
+                }
+                .scrollBounceBehavior(.basedOnSize, axes: .horizontal)
+            }
+            .frame(height: 94)
+        }
+        .padding(.horizontal, 16)
+    }
+
+    private func tile(_ row: [String: CmsJSON], _ tiles: CmsCalendarDayDetails.Tiles) -> some View {
+        let label = CmsListRowLayout.fill(config.row.title.text, row: row, column: presentation) ?? ""
+        let title = row.string(tiles.titleColumn) ?? label
+        let detail = tiles.subtitleColumn.flatMap { row.string($0) } ?? ""
+        let color = config.colorColumn.flatMap { row.string($0) }.flatMap { runtime.color($0) ?? CmsCss.color($0) } ?? tint
+        let name = row.string(tiles.iconColumn)
+        let local = name.flatMap { badgeImages[$0] }
+        return VStack(spacing: 5) {
+            RoundedRectangle(cornerRadius: 10, style: .continuous)
+                .fill(local == nil ? color : Color.white)
+                .frame(width: 54, height: 54)
+                .overlay {
+                    RoundedRectangle(cornerRadius: 10, style: .continuous)
+                        .strokeBorder(.white.opacity(0.55), lineWidth: 1)
+                }
+                .overlay {
+                    if let local {
+                        local.resizable().scaledToFit().padding(6)
+                    } else if let name, !name.isEmpty {
+                        Image(systemName: CmsNavIcon.symbol(for: name) ?? name)
+                            .resizable().scaledToFit().fontWeight(.semibold).frame(width: 25, height: 25)
+                    } else {
+                        Text(CmsCalendarDecorations.markerInitial(label)).font(runtime.theme.font(.title3, weight: .bold))
+                    }
+                }
+                .foregroundStyle(CmsDayLook.autoText(on: color))
+                .overlay {
+                    CmsBadgePicture(row: row, chain: tiles.image, background: tiles.imageBackground, size: 54, radius: 10)
+                }
+            Text(title).font(runtime.theme.font(exactly: 12, weight: .semibold)).lineLimit(1).minimumScaleFactor(0.82)
+            if !detail.isEmpty {
+                Text(detail).font(runtime.theme.font(exactly: 11, weight: .regular)).foregroundStyle(.secondary).lineLimit(1).minimumScaleFactor(0.85)
+            }
+        }
+        .frame(width: 76)
+        .contentShape(Rectangle())
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel(tiles.accessibilityLabel(for: row, label: label, title: title, detail: detail))
     }
 
     private var content: some View {
         let shown = Array(rows.prefix(config.max))
         return VStack(alignment: .leading, spacing: 10) {
             Text(title)
-                .font(.ripul(.subheadline, weight: .semibold))
+                .font(runtime.theme.words(.subheadline, weight: .semibold))
                 .foregroundStyle(.ripul(.textSecondary))
                 .accessibilityAddTraits(.isHeader)
             if !shown.isEmpty {
                 CmsStyledRows(style: style, items: shown) { row in
                     // A row that opens nothing is drawn as it is, not as a dimmed, disabled button.
-                    if let onRow {
+                    if let onRow, config.canOpen(row) {
                         Button {
                             onRow(row)
                         } label: {
@@ -191,7 +347,7 @@ struct CmsCalendarDayDetailsView: View {
             }
             if let more = CmsCalendarDayDetails.moreText(total: rows.count, max: config.max) {
                 Text(more)
-                    .font(.ripul(.footnote))
+                    .font(runtime.theme.words(.footnote))
                     .foregroundStyle(.ripul(.textSecondary))
             }
             if let onAdd, let add = config.add {

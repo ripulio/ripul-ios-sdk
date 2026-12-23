@@ -1,19 +1,33 @@
-#if targetEnvironment(simulator) && (DEBUG || RIPUL_DEVELOPER_TOOLS || RIPUL_DEVELOPER_BUILD)
+#if os(iOS) && (DEBUG || RIPUL_DEVELOPER_TOOLS || RIPUL_DEVELOPER_BUILD)
 import Foundation
 import UIKit
 
-/// Developer-only local transport. No web view, Clerk session or app login is
-/// needed. Only the simulator launcher can supply the single-use launch ticket.
+/// Developer-only local/tailnet transport for simulators and registered test phones.
+/// No web view, Clerk session or app login is needed. Only the Mac host launcher can
+/// supply the single-use 64-hex launch ticket (via SIMCTL_CHILD_ or DEVICECTL_CHILD_).
 @MainActor
 public enum RipulSimulatorTools {
     private static var client: SimulatorToolClient?
+
+    /// Allows only Mac loopback (simulators), Tailscale CGNAT (100.64.0.0/10, WireGuard-encrypted
+    /// for physical test phones), or private RFC1918 LAN IPv4 addresses. Never public hosts.
+    internal static func isAllowedHost(_ host: String) -> Bool {
+        if host == "127.0.0.1" { return true }
+        let parts = host.split(separator: ".", omittingEmptySubsequences: false).compactMap { UInt8($0) }
+        guard parts.count == 4 else { return false }
+        if parts[0] == 100 && parts[1] >= 64 && parts[1] <= 127 { return true } // Tailscale CGNAT
+        if parts[0] == 10 { return true }
+        if parts[0] == 172 && parts[1] >= 16 && parts[1] <= 31 { return true }
+        if parts[0] == 192 && parts[1] == 168 { return true }
+        return false
+    }
 
     public static func start(registry: RipulToolRegistry) {
         guard client == nil,
               let endpoint = ProcessInfo.processInfo.environment["RIPUL_SIMULATOR_TOOLS_URL"],
               let ticket = ProcessInfo.processInfo.environment["RIPUL_SIMULATOR_TOOLS_TICKET"],
               let url = URL(string: endpoint), url.scheme == "http",
-              url.host == "127.0.0.1", url.port != nil,
+              let host = url.host, isAllowedHost(host), url.port != nil,
               url.path == "/simulator-tools", url.user == nil, url.password == nil,
               url.query == nil, url.fragment == nil, ticket.count == 64 else { return }
         let bridge = AgentBridge(registry: registry, audience: .developer)
@@ -47,11 +61,12 @@ private final class SimulatorToolClient {
         task = Task { [weak self] in
             guard let self else { return }
             do {
+                let env = ProcessInfo.processInfo.environment
                 let reply = try await post("connect", body: [
                     "bundleId": Bundle.main.bundleIdentifier ?? "",
-                    "simulatorUdid": ProcessInfo.processInfo.environment["SIMULATOR_UDID"] ?? "",
+                    "simulatorUdid": env["SIMULATOR_UDID"] ?? env["RIPUL_DEVICE_UDID"] ?? "",
                     "label": Bundle.main.object(forInfoDictionaryKey: "CFBundleDisplayName") as? String ?? "App",
-                    "model": ProcessInfo.processInfo.environment["SIMULATOR_MODEL_IDENTIFIER"] ?? UIDevice.current.model,
+                    "model": env["SIMULATOR_MODEL_IDENTIFIER"] ?? UIDevice.current.model,
                     "version": Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "",
                     "build": Bundle.main.object(forInfoDictionaryKey: "CFBundleVersion") as? String ?? "",
                     "tools": bridge.nativeToolDefinitions,

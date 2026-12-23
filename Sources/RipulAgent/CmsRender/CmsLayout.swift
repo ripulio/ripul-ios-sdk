@@ -7,7 +7,7 @@ import AppKit
 
 /// Swift twin of resolveLayout.ts — maps the CMS layout vocabulary
 /// (hug / fill / fixed, container frames, CSS-ish size values) onto SwiftUI.
-enum CmsCss {
+package enum CmsCss {
     /// SPACING_SCALE in spacingTokens.ts.
     static let spacingScale: [String: CGFloat] = [
         "spacing.xs": 0.5, "spacing.sm": 1, "spacing.md": 2, "spacing.lg": 3, "spacing.xl": 6,
@@ -61,7 +61,7 @@ enum CmsCss {
     /// Parse #rgb/#rrggbb/#rrggbbaa hex and rgb()/rgba() colours. Theme
     /// tokens (`color.*`) resolve through `CmsPortalTheme`; named CSS colours
     /// are not resolved natively yet — nil means "no paint".
-    static func color(_ value: String?) -> Color? {
+    package static func color(_ value: String?) -> Color? {
         rgba(value)?.color
     }
 
@@ -138,10 +138,20 @@ struct CmsBlockFrameModifier: ViewModifier {
     /// A bleeding block: its corners at the screen's edges square, and its
     /// surface runs under the status bar with the content kept below it.
     @Environment(\.cmsBleed) private var bleed
+    @Environment(\.cmsViewportWidth) private var viewportWidth
     /// `overlap`: the frame's own fill grows at the bottom when it has one.
     @Environment(\.cmsOverlap) private var overlap
 
+    @ViewBuilder
     func body(content: Content) -> some View {
+        if frame == nil && bleed == nil && overlap == 0 {
+            content
+        } else {
+            framedBody(content)
+        }
+    }
+
+    private func framedBody(_ content: Content) -> some View {
         var fixedLength: CGFloat? = nil
         if frame?.size == "fixed" {
             fixedLength = CmsCss.points(frame?.fixedValue)
@@ -159,12 +169,13 @@ struct CmsBlockFrameModifier: ViewModifier {
         // Under the status bar, the room goes to whichever surface draws: the
         // frame's own fill when it has one, else the block's (a card, a calendar).
         let framePaints = frame?.background != nil
+        let layeredBackground = CmsCssBackground(frame?.background)
         var inner = bleed
         if framePaints { inner?.underTop = 0 }
         return content
             .environment(\.cmsBleed, inner)
             .environment(\.cmsOverlap, framePaints ? 0 : overlap)
-            .padding(CmsCss.insets(frame?.padding, width: CmsSiteText.viewportWidth) ?? EdgeInsets())
+            .padding(CmsCss.insets(frame?.padding, width: viewportWidth) ?? EdgeInsets())
             .padding(.top, framePaints ? bleed?.underTop ?? 0 : 0)
             .padding(.bottom, framePaints ? overlap : 0)
             .frame(
@@ -176,18 +187,30 @@ struct CmsBlockFrameModifier: ViewModifier {
                 maxHeight: (fill && axis == .vertical) ? .infinity : nil
             )
             .frame(minHeight: CmsCss.points(frame?.minHeight)
-                   ?? CmsCssLength.points(frame?.minHeight, viewport: CmsSiteText.viewportWidth))
-            .background(background)
+                   ?? CmsCssLength.points(frame?.minHeight, viewport: viewportWidth))
             .background {
-                // A gradient over a picture (the web's `linear-gradient(…), url(…) center / cover`).
-                if let layered = CmsCssBackground(frame?.background) { CmsCssBackgroundView(background: layered, resolve: resolve) }
+                // Non-clipping rounded surface when painting a solid/gradient fill so tall
+                // blocks never force Core Animation offscreen `roundedClip` passes.
+                if framePaints {
+                    if let layered = layeredBackground {
+                        CmsCssBackgroundView(background: layered, resolve: resolve)
+                            .clipShape(shape)
+                    } else if radius > 0 || bleed != nil {
+                        shape.fill(background)
+                    } else {
+                        Rectangle().fill(background)
+                    }
+                }
             }
-            .clipShape(shape)
-            .overlay(shape.stroke(borderColor ?? Color.clear, lineWidth: borderWidth))
+            .overlay {
+                if borderWidth > 0, let borderColor {
+                    shape.stroke(borderColor, lineWidth: borderWidth)
+                }
+            }
             // `align`: a block narrower than its column sits at its centre or end (the web's align-self).
             .frame(maxWidth: Self.alignment(frame?.align) == nil ? nil : .infinity,
                    alignment: Self.alignment(frame?.align) ?? .leading)
-            .padding(CmsCss.insets(frame?.margin, width: CmsSiteText.viewportWidth) ?? EdgeInsets())
+            .padding(CmsCss.insets(frame?.margin, width: viewportWidth) ?? EdgeInsets())
     }
 
     static func alignment(_ align: String?) -> Alignment? {
@@ -206,16 +229,46 @@ struct CmsFlowLayout: Layout {
     var spacing: CGFloat = 8
     var lineSpacing: CGFloat = 6
 
-    func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
-        let rows = arrange(width: proposal.width ?? .infinity, subviews: subviews)
+    struct Cache {
+        var width: CGFloat = -1
+        var rows: [Row] = []
+    }
+
+    func makeCache(subviews: Subviews) -> Cache {
+        Cache()
+    }
+
+    func updateCache(_ cache: inout Cache, subviews: Subviews) {
+        cache.width = -1
+        cache.rows.removeAll(keepingCapacity: true)
+    }
+
+    func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout Cache) -> CGSize {
+        let targetWidth = proposal.width ?? .infinity
+        let rows: [Row]
+        if cache.width == targetWidth, !cache.rows.isEmpty || subviews.isEmpty {
+            rows = cache.rows
+        } else {
+            rows = arrange(width: targetWidth, subviews: subviews)
+            cache.width = targetWidth
+            cache.rows = rows
+        }
         let width = rows.map { $0.width }.max() ?? 0
         let height = rows.reduce(0) { $0 + $1.height } + lineSpacing * CGFloat(max(0, rows.count - 1))
         return CGSize(width: proposal.width ?? width, height: height)
     }
 
-    func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
+    func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout Cache) {
+        let rows: [Row]
+        if abs(cache.width - bounds.width) <= 0.5, !cache.rows.isEmpty || subviews.isEmpty {
+            rows = cache.rows
+        } else {
+            rows = arrange(width: bounds.width, subviews: subviews)
+            cache.width = bounds.width
+            cache.rows = rows
+        }
         var y = bounds.minY
-        for row in arrange(width: bounds.width, subviews: subviews) {
+        for row in rows {
             var x = bounds.minX
             for (index, size) in row.items {
                 subviews[index].place(at: CGPoint(x: x, y: y + (row.height - size.height) / 2), proposal: ProposedViewSize(size))
@@ -225,7 +278,7 @@ struct CmsFlowLayout: Layout {
         }
     }
 
-    private struct Row { var items: [(Int, CGSize)] = []; var width: CGFloat = 0; var height: CGFloat = 0 }
+    struct Row { var items: [(Int, CGSize)] = []; var width: CGFloat = 0; var height: CGFloat = 0 }
 
     private func arrange(width: CGFloat, subviews: Subviews) -> [Row] {
         var rows: [Row] = [], row = Row()
@@ -256,6 +309,9 @@ struct CmsContainerFrameModifier: ViewModifier {
     var fill: ((String?) -> AnyShapeStyle?)? = nil
     /// Radius resolver (`radius.*` tokens + CSS lengths). Defaults to CSS-only.
     var radius: (String?) -> CGFloat? = { CmsCss.points($0) }
+    /// Optional padding override (used by embedded host views whose parent container already pads them).
+    var paddingOverride: EdgeInsets? = nil
+    @Environment(\.cmsViewportWidth) private var viewportWidth
 
     func body(content: Content) -> some View {
         let radius = self.radius(frame?.borderRadius) ?? 0
@@ -265,7 +321,7 @@ struct CmsContainerFrameModifier: ViewModifier {
             ?? AnyShapeStyle(Color.clear)
 
         return content
-            .padding(CmsCss.insets(frame?.padding, width: CmsSiteText.viewportWidth) ?? EdgeInsets())
+            .padding(paddingOverride ?? CmsCss.insets(frame?.padding, width: viewportWidth) ?? EdgeInsets())
             .frame(maxWidth: CmsCss.points(frame?.maxWidth))
             .frame(minHeight: CmsCss.points(frame?.minHeight))
             .background(background)

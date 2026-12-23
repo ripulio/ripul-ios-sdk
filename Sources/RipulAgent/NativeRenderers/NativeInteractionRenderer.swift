@@ -198,7 +198,8 @@ private struct NativeInteractionPanel: View {
             .lineLimit(1)
             .accessibilityIdentifier("NativeInteraction.recipients")
         }
-        Markdown(snapshot.question).textSelection(.enabled)
+        NativeChatMarkdownBody(content: snapshot.question, selectable: true)
+          .equatable()
           .accessibilityIdentifier("NativeInteraction.question")
         tabContent(snapshot)
         tableContent(snapshot)
@@ -212,7 +213,7 @@ private struct NativeInteractionPanel: View {
                     : (snapshot.multiSelect ? "square" : "circle"))
                   VStack(alignment: .leading, spacing: 4) {
                     Text(option.label).fontWeight(.medium)
-                    if !option.description.isEmpty { Text(option.description).font(.ripul(.caption)).foregroundStyle(.ripul(.textSecondary)) }
+                    if !option.description.isEmpty { Text(QuestionCardMarkdown.inlineAttributed(option.description)).font(.ripul(.caption)).foregroundStyle(.ripul(.textSecondary)) }
                   }
                   Spacer(minLength: 0)
                 }.frame(maxWidth: .infinity, alignment: .leading).padding(.vertical, 5)
@@ -310,6 +311,18 @@ private struct NativeInteractionPanel: View {
     }
     .onChange(of: focused) { _, value in state.editing = value; state.sizeChanged?() }
     .onChange(of: state.snapshot?.disabled) { _, value in if value == true { focused = false } }
+    .environment(\.openURL, OpenURLAction { url in
+      if let chatLink = RipulChatLink.parse(url) {
+        NotificationCenter.default.post(name: .ripulOpenAppURL, object: chatLink.openChatURL)
+        return .handled
+      }
+      if RipulSecureConnection.open(url) { return .handled }
+      if let scheme = url.scheme?.lowercased(), ["http", "https", "mailto", "tel"].contains(scheme) {
+        UIApplication.shared.open(url)
+        return .handled
+      }
+      return .discarded
+    })
     .keyboardDoneButton(when: focused) { focused = false }
   }
 
@@ -365,7 +378,8 @@ private struct NativeInteractionPanel: View {
       }.pickerStyle(.menu).accessibilityIdentifier("NativeInteraction.tabs")
     }
     if !snapshot.tabs.isEmpty {
-      Markdown(snapshot.tabs[min(activeTab, snapshot.tabs.count - 1)].content).textSelection(.enabled)
+      NativeChatMarkdownBody(content: snapshot.tabs[min(activeTab, snapshot.tabs.count - 1)].content, selectable: true)
+        .equatable()
     }
   }
 

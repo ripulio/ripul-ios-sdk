@@ -108,4 +108,60 @@ final class NativeChatJumpTests: XCTestCase {
         ], truncatedCount: 5, chatId: "c")
         XCTAssertEqual(commands, [.message(id: "target", highlight: true)])
     }
+
+    func testJumpWithExpectedChatIdsWaitsForTargetChatInsteadOfCancellingOnPreviousChat() {
+        let store = chat(truncatedCount: 0) // Currently viewing chat "c" (fully loaded)
+        store.jump(toMessageId: "reply_msg", ts: 2_000, expectedChatIds: ["cli_busy", "remote_tab"])
+        // Must not ask old chat "c" for pages and must not cancel when "c" is fully loaded.
+        XCTAssertEqual(pagesAsked, [])
+        XCTAssertEqual(commands, [])
+
+        // Target chat "busy" (canonical match for "cli_busy") backfills its recent tail.
+        let busyTail = (0..<5).map { [
+            "messageId": "recent\($0)", "chatId": "busy", "role": "assistant",
+            "content": "Recent \($0)", "timestamp": 20_000 + Double($0) * 100,
+        ] as [String: Any] }
+        store.applyBackfill(busyTail, truncatedCount: 40, chatId: "busy")
+        XCTAssertEqual(pagesAsked, ["busy"])
+        XCTAssertEqual(commands, [])
+
+        // Older page brings the exact target reply message.
+        store.applyPatch([
+            ["messageId": "reply_msg", "chatId": "busy", "role": "assistant", "content": "Which option?", "timestamp": 2_000],
+        ], truncatedCount: 20, chatId: "busy")
+        XCTAssertEqual(commands, [.message(id: "reply_msg", highlight: true)])
+        XCTAssertEqual(store.pendingScrollToMessage?.rowId, "reply_msg")
+        XCTAssertEqual(store.pendingScrollToMessage?.chatId, "busy")
+    }
+
+    func testJumpWakesWhenLoadingStateTransitionsToReady() {
+        let store = NativeChatMessageStore()
+        store.scrollCommands.sink { [weak self] in self?.commands.append($0) }.store(in: &bag)
+        store.requestOlderPage = { [weak self] in self?.pagesAsked.append($0) }
+        store.applyBackfill([message("m1", at: 10_000)], truncatedCount: 30, chatId: "c", loadingState: .loading)
+
+        store.jump(toMessageId: "old_q", ts: 1_000)
+        XCTAssertEqual(pagesAsked, [], "waits while initial backfill is still loading")
+
+        store.applyLoadingState(.ready, chatId: "c")
+        XCTAssertEqual(pagesAsked, ["c"], "immediately pages older history once loading finishes")
+    }
+
+    func testJumpWithIdAndTimestampPagesPastNearBoundaryBeforeTimestampFallback() {
+        let store = chat(truncatedCount: 15)
+        // Loaded tail starts at 10_000; target id sits at 9_000 while ts is 10_500 (within 5s skew).
+        store.jump(toMessageId: "exact_reply", ts: 10_500)
+        // Because earliestTs (10_000) > ts - 5_000 (5_500) and truncatedCount > 0, it pages for exact_reply first.
+        XCTAssertEqual(pagesAsked, ["c"])
+        XCTAssertEqual(commands, [])
+
+        store.applyPatch([message("exact_reply", at: 9_000)], truncatedCount: 5, chatId: "c")
+        XCTAssertEqual(commands, [.message(id: "exact_reply", highlight: true)])
+    }
+
+    func testTimestampJumpFallsBackToFirstRowWhenChatFullyLoadedNewerThanTarget() {
+        let store = chat(truncatedCount: 0) // Earliest message is m0 at 10_000
+        store.jump(toMessageId: nil, ts: 1_000)
+        XCTAssertEqual(commands, [.message(id: "m0", highlight: true)])
+    }
 }

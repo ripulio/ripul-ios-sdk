@@ -1,0 +1,344 @@
+#if os(iOS)
+import Combine
+import Foundation
+import SwiftUI
+import UIKit
+import RipulAgent
+
+/// A phone on the desk: which page it shows, at what size.
+@MainActor
+public final class SitePhone: ObservableObject, Identifiable {
+    public nonisolated let id = UUID()
+    @Published public var setup: RipulPhoneSetup
+    /// Nil follows the app.
+    @Published public var isDark: Bool?
+    /// The site in another theme on this phone alone, as raw JSON; nil draws the draft's.
+    @Published public var theme: CmsJSON?
+    /// Its top left corner on the desk, in points at full size.
+    @Published public var origin = CGPoint.zero
+    /// The page on screen now. It starts as the one asked for and follows taps in the phone.
+    @Published public fileprivate(set) var pageId: String
+    let firstPageSlug: String
+    let places: CmsBlockPlaces
+    let controller: CmsAppController
+    /// Holds the phone's screen at its full size, and a view over the page that takes no touches:
+    /// lines and rings go on it, in the phone's own points. Both nil until it is on screen.
+    weak var glass: UIView?
+    weak var overlay: UIView?
+
+    init(pageId: String, slug: String, setup: RipulPhoneSetup, isDark: Bool? = nil) {
+        self.pageId = pageId
+        firstPageSlug = slug
+        self.setup = setup
+        self.isDark = isDark
+        places = CmsBlockPlaces()
+        controller = CmsAppController()
+    }
+
+    /// The app this is running in, on the page it is showing: no phone of the desk's, but the same to work on.
+    init(app: CmsSiteOverlay, pageId: String) {
+        self.pageId = pageId
+        firstPageSlug = ""
+        setup = RipulPhoneSetup()
+        places = app.places
+        controller = app.controller ?? CmsAppController()
+    }
+}
+
+/// A site open for work: the draft, the phones showing it, and which one is in hand.
+@MainActor
+public final class SiteWorkspace: ObservableObject {
+    public let editor: SiteEditor
+    public let catalogue: SiteBlockCatalogue
+    let feed: CmsSiteFeed
+    let clientConfig: CmsClientConfig
+    /// The app the site is edited in, when that is the app running it (`SiteAppEditing`). It draws the draft itself.
+    let app: CmsSiteOverlay?
+
+    @Published public private(set) var phones: [SitePhone] = []
+    @Published public var activeID: SitePhone.ID?
+    /// The ways of working on a site, in the switch's order.
+    let tools: [any SiteTool] = [SiteBlocksTool()]
+    /// The one in hand. Nil: the phones work as the app does.
+    @Published private(set) var tool: (any SiteTool)?
+    /// Its panel is up, on an iPhone. A tool raises it when something is picked.
+    @Published var showsPanel = false
+    /// Where on the screen what covers the page's foot begins: that panel, or a keyboard. Nil with neither.
+    @Published var panelTop: CGFloat?
+    /// What was seen of the picked thing on the page (`SitePicking.swift`).
+    @Published var seen: SiteSeen?
+    /// Words to put the keyboard in: a tap on those already picked.
+    @Published var types: [SiteKey]?
+    /// The keyboard is up, so words tapped next are to be typed over too.
+    var isTyping = false
+    /// A block is being chosen, to go here.
+    @Published var adds: SiteAddition?
+
+    /// Take a tool in hand by its id, or none.
+    func use(_ id: String?) {
+        let next = borrowsFrom == nil ? tools.first { $0.id == id } : nil
+        guard next?.id != tool?.id else { return }
+        tool?.ended(self)
+        showsPanel = false
+        tool = next
+        next?.began(self)
+        phones.filter { $0.overlay != nil }.forEach { next?.appeared($0, in: self) }
+    }
+
+    /// The site these pages belong to, when this one only shows them (a wrapper). They are looked
+    /// at here and changed there.
+    public let borrowsFrom: SiteSummary?
+
+    public var active: SitePhone? { phones.first { $0.id == activeID } ?? phones.first }
+
+    private let snapshots = SiteSnapshots()
+    /// The site as it was last drawn.
+    private(set) var drawnSite: CmsSiteSnapshot?
+    private var watching: [AnyCancellable] = []
+    private var drawing: Task<Void, Never>?
+    private var isWaiting = false
+
+    init(editor: SiteEditor, catalogue: SiteBlockCatalogue, clientConfig: CmsClientConfig, siteKey: CmsSiteKeySummary? = nil,
+         membership: CmsPortalMembership? = nil, borrowsFrom: SiteSummary? = nil, app: CmsSiteOverlay? = nil) {
+        self.editor = editor
+        self.app = app
+        self.borrowsFrom = borrowsFrom
+        tool = borrowsFrom == nil ? tools.first : nil
+        self.catalogue = catalogue
+        var config = clientConfig
+        // The rows a phone shows are the ones this site key's rules allow, as on the site itself.
+        config.siteKeyId = siteKey?.id
+        self.clientConfig = config
+        feed = CmsSiteFeed(cmsId: editor.readsFrom)
+        feed.publishableKey = siteKey?.publishableKey
+        feed.membership = membership
+        editor.$document.removeDuplicates().sink { [weak self] site in self?.draw(site) }.store(in: &watching)
+        editor.objectWillChange.sink { [weak self] _ in self?.objectWillChange.send() }.store(in: &watching)
+        editor.$document.map(\.pageIds).removeDuplicates().receive(on: RunLoop.main).sink { [weak self] in self?.leavePages(notIn: $0) }.store(in: &watching)
+    }
+
+    /// A page that was deleted, or a new one undone, takes its phones with it. The last phone goes home.
+    private func leavePages(notIn ids: [String]) {
+        for phone in phones where !ids.contains(phone.pageId) {
+            if phones.count > 1 { close(phone) }
+            else if let home = pages.first(where: \.isHome) ?? pages.first { phone.controller.open(pageSlug: home.slug) }
+        }
+    }
+
+    /// Put the site on every phone. Changes faster than it can be drawn skip to the latest.
+    private func draw(_ site: SiteDocument) {
+        guard drawing == nil else { isWaiting = true; return }
+        drawing = Task { [weak self, snapshots] in
+            let snapshot = await snapshots.snapshot(of: site)
+            guard let self else { return }
+            drawnSite = snapshot
+            if let app { app.draw(snapshot) } else { feed.show(snapshot) }
+            drawing = nil
+            if isWaiting { isWaiting = false; draw(editor.document) }
+        }
+    }
+
+    /// Once the phones show the site as it is now.
+    func drawn() async {
+        while let drawing { await drawing.value }
+        await Task.yield()
+    }
+
+    // MARK: - Pages
+
+    /// A page as the lists show it.
+    public struct Page: Identifiable, Equatable, Sendable {
+        public let id: String
+        public let slug: String
+        public let title: String
+        /// The tab that opens it.
+        public let symbol: String?
+        public let isHome: Bool
+        /// The frame around the other pages: its tab bar and menus.
+        public let isShell: Bool
+        public let needsSignIn: Bool
+    }
+
+    /// The tabs' pages first, in their order, then the rest as the site keeps them.
+    public var pages: [Page] {
+        let site = editor.document
+        let tabs = site.tabs
+        let home = site.json.string("landingPageId"), shell = site.json.string("shellPageId")
+        let all = site.rawPages.compactMap(\.objectValue).compactMap { page -> Page? in
+            guard let id = page.string("id"), let slug = page.string("slug") else { return nil }
+            let title = page.string("title") ?? ""
+            return Page(id: id, slug: slug, title: title.isEmpty ? slug : title, symbol: tabs.first { $0.pageSlug == slug }.flatMap { CmsNavIcon.symbol(for: $0.symbol) },
+                        isHome: id == home, isShell: id == shell, needsSignIn: page.bool("requiresAuth") != false && page["requiredRoles"] == nil)
+        }
+        let order = Dictionary(tabs.enumerated().compactMap { index, tab in tab.pageSlug.map { ($0, index) } }, uniquingKeysWith: { first, _ in first })
+        return all.enumerated().sorted { a, b in
+            let x = order[a.element.slug] ?? Int.max, y = order[b.element.slug] ?? Int.max
+            return x == y ? a.offset < b.offset : x < y
+        }.map(\.element)
+    }
+
+    public func page(_ id: String?) -> Page? { id.flatMap { id in pages.first { $0.id == id } } }
+
+    // MARK: - Phones
+
+    /// Put a page on a phone of its own, beside the others, and take it in hand.
+    @discardableResult
+    public func open(_ page: Page, on setup: RipulPhoneSetup? = nil) -> SitePhone {
+        let phone = SitePhone(pageId: page.id, slug: page.slug, setup: setup ?? active?.setup ?? RipulPhoneSetup(), isDark: active?.isDark)
+        phone.origin = SiteDeskLayout.spot(beside: phones.map(\.frame), for: phone.setup.size)
+        take(phone)
+        return phone
+    }
+
+    /// The app this is running in, as the one phone there is.
+    func openApp(_ app: CmsSiteOverlay) -> SitePhone {
+        let home = pages.first(where: \.isHome) ?? pages.first
+        let phone = SitePhone(app: app, pageId: app.places.page ?? home?.id ?? "")
+        take(phone)
+        return phone
+    }
+
+    private func take(_ phone: SitePhone) {
+        phone.places.onPage = { [weak self, weak phone] slug in
+            guard let phone, let id = self?.editor.document.page(slug: slug)?.string("id"), phone.pageId != id else { return }
+            phone.pageId = id
+        }
+        phones.append(phone)
+        activeID = phone.id
+        phone.$pageId.dropFirst().receive(on: RunLoop.main).sink { [weak self, weak phone] _ in
+            if let phone { self?.turnedPage(on: phone) }
+        }.store(in: &watching)
+    }
+
+    /// A tap in a phone moved it to another page: the lists follow, and what was picked on the page before is let go.
+    private func turnedPage(on phone: SitePhone) {
+        objectWillChange.send()
+        guard phone.id == active?.id, let selection = editor.selection, selection.pageId != phone.pageId,
+              page(selection.pageId)?.isShell != true else { return }
+        editor.selection = nil
+    }
+
+    /// Show a page in the phone in hand, or on a new one when there is none.
+    public func show(_ page: Page) {
+        guard let active else { open(page); return }
+        if active.pageId != page.id { active.controller.open(pageSlug: page.slug) }
+        activeID = active.id
+    }
+
+    /// The same page on every model, side by side.
+    public func openEverySize(of page: Page) {
+        let missing = RipulPhone.all.filter { model in !phones.contains { $0.pageId == page.id && $0.setup.phone == model && $0.setup.custom == nil && !$0.setup.isTurned } }
+        for model in missing { open(page, on: RipulPhoneSetup(phone: model)) }
+    }
+
+    public func close(_ phone: SitePhone) {
+        phones.removeAll { $0.id == phone.id }
+        if activeID == phone.id { activeID = phones.last?.id }
+    }
+
+    /// Line the phones up in the order they stand.
+    public func tidy() {
+        var x: CGFloat = 0
+        for phone in phones.sorted(by: { ($0.origin.x, $0.origin.y) < ($1.origin.x, $1.origin.y) }) {
+            phone.origin = CGPoint(x: x, y: 0)
+            x += phone.setup.size.width + SiteDeskLayout.gap
+        }
+    }
+
+    // MARK: - What the settings offer
+
+    public struct Colour { let name: String, label: String, colour: Color }
+
+    /// The theme's colours by the names a page uses, as the phone in hand resolves them.
+    var colours: [Colour] {
+        guard let runtime = active?.places.runtime else { return [] }
+        let roles = [("color.primary", "Primary"), ("color.secondary", "Secondary"), ("color.text.primary", "Text"), ("color.text.secondary", "Muted text"),
+                     ("color.background", "Background"), ("color.paper", "Paper"), ("color.divider", "Divider")]
+        let own = runtime.theme.ownColourNames.map { ($0, SiteFieldShape.words(String($0.dropFirst($0.hasPrefix("color.") ? 6 : 0)))) }
+        return (roles + own).compactMap { name, label in runtime.color(name).map { Colour(name: name, label: label, colour: $0) } }
+    }
+
+    /// The columns of a query, from the rows any phone has loaded.
+    func columns(of query: String) -> [String] {
+        for runtime in phones.compactMap(\.places.runtime) {
+            if case .ok(let result) = runtime.queries[query], let row = result.rows.first { return row.keys.sorted() }
+        }
+        return []
+    }
+
+    func title(of ref: SiteBlockRef) -> String {
+        guard let block = editor.document.block(ref) else { return "" }
+        return SiteDocument.title(block, type: catalogue[block.string("type") ?? ""])
+    }
+
+}
+
+extension SitePhone {
+    var frame: CGRect { CGRect(origin: origin, size: setup.size) }
+
+    /// The innermost block at a point of the phone's screen.
+    func block(at point: CGPoint) -> SiteBlockRef? {
+        glass.flatMap { places.block(at: point, in: $0) }.map { SiteBlockRef(pageId: $0.pageId, blockId: $0.blockId) }
+    }
+
+    /// The block there, and which of its items.
+    func item(at point: CGPoint) -> (block: SiteBlockRef, item: CmsBlockItem?)? {
+        glass.flatMap { places.item(at: point, in: $0) }.map { (SiteBlockRef(pageId: $0.key.pageId, blockId: $0.key.blockId), $0.item) }
+    }
+
+    /// The same, for a tap: of several cards one template draws, the one touched is the one outlined.
+    func pick(at point: CGPoint) -> (block: SiteBlockRef, item: CmsBlockItem?)? {
+        if let glass { places.touch(point, in: glass) }
+        return item(at: point)
+    }
+
+    /// Where a block, or one of its items, is on the phone's screen, or would be if it weren't scrolled off it.
+    func frame(of ref: SiteBlockRef, item: Int? = nil) -> CGRect? {
+        glass.flatMap { places.frame(of: .init(pageId: ref.pageId, blockId: ref.blockId, item: item), in: $0) }
+    }
+
+    /// Everything written on the screen, but for what a tool wrote over it.
+    func words() -> [SiteSight.Seen] {
+        guard let glass else { return [] }
+        let wasHidden = overlay?.isHidden ?? false
+        overlay?.isHidden = true
+        defer { overlay?.isHidden = wasHidden }
+        return SiteInk.words(on: glass)
+    }
+
+    /// iOS's own bar, with the page's title in it.
+    private var bar: UINavigationBar? {
+        func find(_ view: UIView) -> UINavigationBar? {
+            if view.isHidden || view.alpha < 0.01 { return nil }
+            if let bar = view as? UINavigationBar { return bar }
+            // The last is the one in front.
+            return view.subviews.reversed().lazy.compactMap(find).first
+        }
+        return glass.flatMap(find)
+    }
+
+    var barFrame: CGRect? { bar.flatMap { bar in glass.map { bar.convert(bar.bounds, to: $0) } } }
+
+    /// On that bar, and not on a button of it.
+    func isOnBar(_ point: CGPoint) -> Bool {
+        var view = glass?.hitTest(point, with: nil)
+        while let here = view {
+            if here is UINavigationBar { return true }
+            view = here.superview
+        }
+        return false
+    }
+
+    /// The phone's screen as it is now, without what a tool drew over it. Nil when it isn't on screen.
+    func picture(scale: CGFloat = 2) -> UIImage? {
+        // On a Mac the glass is the phone's own window, and a window is in no other.
+        guard let glass, (glass as? UIWindow ?? glass.window) != nil else { return nil }
+        let format = UIGraphicsImageRendererFormat()
+        format.scale = scale
+        let wasHidden = overlay?.isHidden ?? false
+        overlay?.isHidden = true
+        defer { overlay?.isHidden = wasHidden }
+        return UIGraphicsImageRenderer(bounds: glass.bounds, format: format).image { _ in glass.drawHierarchy(in: glass.bounds, afterScreenUpdates: true) }
+    }
+}
+#endif

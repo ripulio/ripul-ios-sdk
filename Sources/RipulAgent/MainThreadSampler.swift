@@ -40,6 +40,9 @@ public final class MainThreadSampler: @unchecked Sendable {
     private var timings: [String: (runs: Int, totalMs: Double, maxMs: Double)] = [:]
     private var windowStart: CFTimeInterval = 0
     private var cpuAtWindowStart: Double = 0
+    private var reportTimer: Timer?
+    private var reportInterval: TimeInterval = 60
+    private var windowGeneration: Int = 0
 
     // Sampler-thread only.
     private var stallSamples: [[UInt]] = []
@@ -184,11 +187,27 @@ public final class MainThreadSampler: @unchecked Sendable {
 
         // Every 20 s under a frame-budget test, whose runs last about a minute,
         // so each has its own lines; once a minute otherwise.
-        let interval: TimeInterval = UserDefaults.standard.bool(forKey: "ripul.debug.frameBudget") ? 20 : 60
-        let timer = Timer(timeInterval: interval, repeats: true) { [unowned self] _ in
-            MainActor.assumeIsolated { self.reportMinute() }
+        reportInterval = UserDefaults.standard.bool(forKey: "ripul.debug.frameBudget") ? 20 : 60
+        scheduleReportTimer()
+    }
+
+    @MainActor private func scheduleReportTimer() {
+        reportTimer?.invalidate()
+        let timer = Timer(timeInterval: reportInterval, repeats: true) { [unowned self] _ in
+            MainActor.assumeIsolated {
+                let gen = self.windowGeneration
+                if ChatSlideProbe.isHolding {
+                    ChatSlideProbe.afterSlide("sampler.reportMinute") { [weak self] in
+                        guard let self, self.windowGeneration == gen else { return }
+                        self.reportMinute()
+                    }
+                } else {
+                    self.reportMinute()
+                }
+            }
         }
         RunLoop.main.add(timer, forMode: .common)
+        reportTimer = timer
     }
 
     // MARK: Sampler thread
@@ -319,13 +338,51 @@ public final class MainThreadSampler: @unchecked Sendable {
 
     // MARK: Minute report (main)
 
-    @MainActor private func reportMinute() {
+    private struct WindowSnapshot: Sendable {
+        let wall: CFTimeInterval
+        let header: String
+        let samples: [[UInt]]
+        let capturedAt: Date
+    }
+
+    /// Close the active `[PERFMIN]` bucket before appending a `[MARK]` line, then start a
+    /// fresh window from `now`. Keeps pre-mark activity (cold boot, setup, previous screen)
+    /// out of the marked screen's `[PERFMIN]` bucket and guarantees every marked window emits
+    /// its own pure counts when the closing mark arrives.
+    @MainActor public static func flushWindowForMark(thenAppend markLine: String) {
+        shared.flushWindowForMarkOnMain(thenAppend: markLine)
+    }
+
+    @MainActor private func flushWindowForMarkOnMain(thenAppend markLine: String) {
+        guard started, !DebugProbes.off else {
+            PerfJournal.append(markLine)
+            return
+        }
+        let snap = snapshotAndResetWindow()
+        scheduleReportTimer()
+        if snap.wall >= 1.5 {
+            // Enqueue the completed window's [PERFMIN] ahead of [MARK] on PerfJournal's
+            // serial queue (skipping off-main stack symbolication so [MARK] never races
+            // subsequent [OFFSCREEN]/[LAYERS]/[LISTPERF] lines).
+            let line = "\(snap.header) | main: -"
+            PerfJournal.append([
+                PerfJournal.Entry(time: snap.capturedAt, line: line),
+                PerfJournal.Entry(time: snap.capturedAt, line: markLine),
+            ])
+            DispatchQueue.global(qos: .utility).async { NSLog("%@", line) }
+        } else {
+            PerfJournal.append(markLine)
+        }
+    }
+
+    @MainActor private func snapshotAndResetWindow() -> WindowSnapshot {
         let now = CACurrentMediaTime()
         let wall = now - windowStart
         let cpu = Self.processCPUSeconds()
         let cpuUsed = cpu - cpuAtWindowStart
         windowStart = now
         cpuAtWindowStart = cpu
+        windowGeneration &+= 1
         let busy = busyMs
         busyMs = 0
         let snapshot = counts.sorted { $0.value > $1.value }.map { "\($0.key)=\($0.value)" }.joined(separator: " ")
@@ -348,16 +405,22 @@ public final class MainThreadSampler: @unchecked Sendable {
         minuteStalls = 0
         minuteWorstStallMs = 0
         profileLock.unlock()
-        // Symbolicating ~1,800 samples took 234ms on the main thread — the
-        // instrument's own stall. Do it off main; only the counts are taken here.
         let header = String(format: "[PERFMIN] %.0fs cpu=%.1fs(%.0f%%) main-awake=%.0f%% stalls=%d worst=%.0fms thermal=%@ samples=%d | counts: %@ | timed: %@ | defaults: %@",
                             wall, cpuUsed, cpuUsed / max(wall, 1) * 100, busy / max(wall * 1000, 1) * 100,
                             stalls, worstStall, thermal, samples.count, snapshot, timed.isEmpty ? "-" : timed,
                             writes.isEmpty ? "-" : writes)
+        return WindowSnapshot(wall: wall, header: header, samples: samples, capturedAt: Date())
+    }
+
+    @MainActor private func reportMinute() {
+        let snap = snapshotAndResetWindow()
+        // Symbolicating ~1,800 samples took 234ms on the main thread — the
+        // instrument's own stall. Do it off main; only the counts are taken here.
         DispatchQueue.global(qos: .utility).async {
-            let hot = Self.summarize(samples, top: 12, minShare: 0.03)
-            NSLog("%@", "\(header) | main: \(hot)")
-            PerfJournal.append("\(header) | main: \(hot)")
+            let hot = Self.summarize(snap.samples, top: 12, minShare: 0.03)
+            let line = "\(snap.header) | main: \(hot)"
+            NSLog("%@", line)
+            PerfJournal.append([PerfJournal.Entry(time: snap.capturedAt, line: line)])
         }
     }
 
@@ -370,6 +433,9 @@ public final class MainThreadSampler: @unchecked Sendable {
     @MainActor private func startThermalLog() {
         guard !thermalLogStarted else { return }
         thermalLogStarted = true
+        #if DEBUG
+        ScrollPerfContext.launchedAt = CACurrentMediaTime()
+        #endif
         PerfJournal.append("[THERMAL] launched, state \(Self.thermalName(ProcessInfo.processInfo.thermalState))\(DebugProbes.off ? " (probes off)" : "")")
         NotificationCenter.default.addObserver(forName: ProcessInfo.thermalStateDidChangeNotification, object: nil, queue: nil) { _ in
             PerfJournal.append("[THERMAL] now \(Self.thermalName(ProcessInfo.processInfo.thermalState))")
@@ -473,5 +539,8 @@ public enum MainThreadSampler {
     public static func record(_ name: @autoclosure () -> String, ms: @autoclosure () -> Double) {}
     @discardableResult
     public static func time<T>(_ name: @autoclosure () -> String, _ work: () throws -> T) rethrows -> T { try work() }
+    @MainActor public static func flushWindowForMark(thenAppend markLine: String) {
+        PerfJournal.append(markLine)
+    }
 }
 #endif

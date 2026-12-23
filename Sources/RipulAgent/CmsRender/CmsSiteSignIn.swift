@@ -2,7 +2,7 @@ import Foundation
 import Security
 
 // A site's own sign-in by an emailed code (the site key's `portalAuth`
-// provider 'email', as Sandsend Retreats'), for a native app. The twin of the
+// provider 'email', as AlderBay Retreats'), for a native app. The twin of the
 // web's `src/auth/siteSignIn.ts` and `EmailCodeAdapter.tsx`, over the same
 // worker routes (packages/api/src/siteKeys/emailSignIn.ts):
 //

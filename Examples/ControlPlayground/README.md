@@ -16,7 +16,7 @@ xcodegen generate
 # Simulator: build outside the repo (no DerivedData folder is sanctioned for this app).
 xcodebuild build -project ControlPlayground.xcodeproj -scheme ControlPlayground \
   -destination 'platform=iOS Simulator,id=<borrowed udid>' -derivedDataPath /tmp/<yours>
-# Device (Debug, team C7AA358R56, automatic signing):
+# Device (Debug, team DEMO123456, automatic signing):
 xcodebuild build -project ControlPlayground.xcodeproj -scheme ControlPlayground \
   -destination 'generic/platform=iOS' -derivedDataPath /tmp/<yours> -allowProvisioningUpdates
 ```

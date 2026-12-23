@@ -107,6 +107,9 @@ public struct GlassSwipeList<Data: RandomAccessCollection, ID: Hashable, Row: Vi
     var separators: Bool
     var separatorColor: Color?
     var separatorInset: CGFloat
+    var separatorTrailingInset: CGFloat
+    /// False for rows that are cards of their own: their shadows, and a card sliding aside, show past the list's edges.
+    var clips: Bool
     var swipe: (Data.Element) -> GlassSwipeSet
     let row: (Data.Element) -> Row
 
@@ -119,15 +122,19 @@ public struct GlassSwipeList<Data: RandomAccessCollection, ID: Hashable, Row: Vi
         separators: Bool = false,
         separatorColor: Color? = nil,
         separatorInset: CGFloat = 0,
+        separatorTrailingInset: CGFloat = 0,
+        clips: Bool = true,
         swipe: @escaping (Data.Element) -> GlassSwipeSet,
         @ViewBuilder row: @escaping (Data.Element) -> Row
     ) {
         self.data = data
         self.id = id
         self.spacing = spacing
+        self.clips = clips
         self.separators = separators
         self.separatorColor = separatorColor
         self.separatorInset = separatorInset
+        self.separatorTrailingInset = separatorTrailingInset
         self.swipe = swipe
         self.row = row
     }
@@ -142,24 +149,34 @@ public struct GlassSwipeList<Data: RandomAccessCollection, ID: Hashable, Row: Vi
     }
 
     public var body: some View {
+        let lastKey = data.last?[keyPath: id]
         List {
             ForEach(data, id: id) { item in
                 let key = item[keyPath: id]
+                let isLast = key == lastKey
                 row(item)
                     .frame(maxWidth: .infinity, alignment: .leading)
+                    .overlay(alignment: .bottom) {
+                        if separators && !isLast {
+                            Rectangle()
+                                .fill(separatorColor ?? Color.ripul(.separator))
+                                .frame(height: 1 / CmsListMetrics.displayScale)
+                                .padding(.leading, separatorInset)
+                                .padding(.trailing, separatorTrailingInset)
+                        }
+                    }
                     .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { height in
                         if abs((heights[key] ?? -1) - height) > 0.5 { heights[key] = height }
                     }
                     .listRowInsets(EdgeInsets())
                     .listRowBackground(Color.clear)
-                    .listRowSeparator(separators ? .visible : .hidden)
-                    .listRowSeparatorTint(separatorColor)
-                    .alignmentGuide(.listRowSeparatorLeading) { _ in separatorInset }
+                    .listRowSeparator(.hidden)
                     .glassSwipeActions(swipe(item))
             }
         }
         .ripulThemedList(.customChrome)
         .scrollDisabled(true)
+        .scrollClipDisabled(!clips)
         .contentMargins(.vertical, 0, for: .scrollContent)
         .environment(\.defaultMinListRowHeight, 0)
         #if os(iOS)

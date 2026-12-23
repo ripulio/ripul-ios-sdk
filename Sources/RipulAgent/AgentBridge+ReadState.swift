@@ -7,7 +7,7 @@ import Foundation
 /// session cache. That is how Siri's "what's waiting" reads it without the app.
 extension AgentBridge {
     /// A session whose turn has ended and which is now waiting on the user.
-    public struct WaitingSession: Codable, Identifiable {
+    public struct WaitingSession: Codable, Identifiable, Equatable {
         public let chatId: String
         public let title: String
         public let at: Date
@@ -188,6 +188,34 @@ extension AgentBridge {
     }
 
     // MARK: - What the agent last said
+
+    /// Read only the requested chat. Never focus a tab, mark it read or use
+    /// the unread ledger's shortened (and possibly already cleared) preview.
+    public func lastSpokenReply(chatId: String) async -> String? {
+        let key = Self.canonicalChatKey(chatId)
+        guard !key.isEmpty else { return nil }
+        let text: String
+        if let displayed = nativeChat.currentChatId, Self.canonicalChatKey(displayed) == key,
+           let message = nativeChat.messages.last(where: { row in
+               row.role == .assistant && !row.hiddenInChat && !row.isToolRow && !row.isNote
+                   && row.askUser == nil && row.taskNotification == nil && row.systemStatus == nil
+                   && row.errorInfo == nil && row.senderNotice == nil && row.trainyardJob == nil && row.trainyardNotice == nil
+                   && row.speech == nil && row.cliEvent == nil
+                   && row.mergedIntoQuestionId == nil && row.sidebarThreadId == nil
+                   && !row.isThinkingStreaming && !row.id.hasPrefix("cli_thinking_")
+                   && Self.canonicalChatKey(row.chatId ?? displayed) == key
+                   && !row.content.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+           }) {
+            text = message.wholeMessage.content
+        } else {
+            let result = await callPage("__ripulGetLastAssistantText", [chatId, "readBack"], .ifMissing("null"), log: .none)
+            guard let reply = result.dictionary, reply["success"] as? Bool == true,
+                  let matched = reply["matchedId"] as? String, Self.canonicalChatKey(matched) == key,
+                  let raw = reply["text"] as? String else { return nil }
+            text = raw
+        }
+        return VoiceModeController.replyForReadBack(text)
+    }
 
     /// Fills in replies for waiting entries that have none.
     ///

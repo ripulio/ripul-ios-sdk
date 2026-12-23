@@ -49,21 +49,21 @@ final class QuestionListTests: XCTestCase {
     func testAQuestionAskedOfOthersSaysWhoItWaitsOn() throws {
         let json = """
         {"questions":[
-          {"chatId":"c","questionId":"one","title":"B2B","question":"Holiday first?","state":"open","askedAt":1,"waitingOn":["George Fairhall"],"recipients":["George Fairhall"]},
-          {"chatId":"c","questionId":"two","title":"B2B","question":"Ship it?","state":"open","askedAt":2,"waitingOn":["George Fairhall","Eden Heath"],"recipients":["George Fairhall","Eden Heath"]},
-          {"chatId":"c","questionId":"shared","title":"B2B","question":"Agree?","state":"open","askedAt":3,"recipients":["Peter Maude","George Fairhall"]},
-          {"chatId":"c","questionId":"three","title":"B2B","question":"Done?","state":"answered","askedAt":4,"recipients":["George Fairhall"],"answeredBy":"Peter Maude"}],
+          {"chatId":"c","questionId":"one","title":"B2B","question":"Holiday first?","state":"open","askedAt":1,"waitingOn":["Sam Rivers"],"recipients":["Sam Rivers"]},
+          {"chatId":"c","questionId":"two","title":"B2B","question":"Ship it?","state":"open","askedAt":2,"waitingOn":["Sam Rivers","Eden Heath"],"recipients":["Sam Rivers","Eden Heath"]},
+          {"chatId":"c","questionId":"shared","title":"B2B","question":"Agree?","state":"open","askedAt":3,"recipients":["Peter Maude","Sam Rivers"]},
+          {"chatId":"c","questionId":"three","title":"B2B","question":"Done?","state":"answered","askedAt":4,"recipients":["Sam Rivers"],"answeredBy":"Peter Maude"}],
          "projects":[]}
         """
         let page = try JSONDecoder().decode(QuestionHistoryPage.self, from: Data(json.utf8))
-        XCTAssertEqual(page.questions[0].stateLabel, "Waiting on George Fairhall")
-        XCTAssertTrue(page.questions[1].stateLabel.hasPrefix("Waiting on George Fairhall"))
+        XCTAssertEqual(page.questions[0].stateLabel, "Waiting on Sam Rivers")
+        XCTAssertTrue(page.questions[1].stateLabel.hasPrefix("Waiting on Sam Rivers"))
         XCTAssertTrue(page.questions[1].stateLabel.hasSuffix("Eden Heath"))
         XCTAssertTrue(page.questions[0].isOpen, "still waiting, so the Waiting filter keeps it")
         XCTAssertTrue(page.questions[2].stateLabel.hasPrefix("Waiting on Peter Maude"))
-        XCTAssertTrue(page.questions[2].stateLabel.hasSuffix("George Fairhall"))
+        XCTAssertTrue(page.questions[2].stateLabel.hasSuffix("Sam Rivers"))
         XCTAssertEqual(page.questions[3].stateLabel, "Answered")
-        XCTAssertEqual(page.questions[3].recipients, ["George Fairhall"])
+        XCTAssertEqual(page.questions[3].recipients, ["Sam Rivers"])
     }
 
     /// Peter, 23 November 2026: "an answer becomes a decision". Only an answered question in the account's own chat,

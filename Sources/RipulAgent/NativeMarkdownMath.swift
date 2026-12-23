@@ -230,6 +230,10 @@ enum NativeMarkdownMathRaster {
         return cache
     }()
 
+    static func purgeCache() {
+        cache.removeAllObjects()
+    }
+
     static func image(_ expression: NativeMarkdownMathExpression, fontSize: CGFloat, color: NativeMathColor) -> NativeMathImage? {
         // Keep malformed or deeply nested streamed expressions readable.
         var depth = 0

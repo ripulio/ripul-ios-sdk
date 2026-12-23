@@ -31,6 +31,7 @@ struct CmsActionButtonBlockView: View {
     var chrome: CmsActionChrome = .block
     @EnvironmentObject var runtime: CmsRuntime
     @Environment(\.openURL) private var openURL
+    @Environment(\.cmsFilterScope) private var filterScope
 
     @State private var running = false
     @State private var confirming = false
@@ -55,16 +56,24 @@ struct CmsActionButtonBlockView: View {
     private var act: [String: CmsJSON] { acting ?? props }
     private var actionType: String { act.string("actionType") ?? "mutation" }
     private var mutationSlug: String { act.string("mutationSlug") ?? "" }
-    private var menu: CmsButtonMenu? { CmsButtonMenu(props["menu"]) }
+    private var menu: CmsButtonMenu? {
+        CmsButtonMenu(props["menu"]) { runtime.conditionHolds($0) }
+    }
 
     /// True where the page draws its floating button (CmsLevers).
     @Environment(\.cmsFloatingHost) private var floatingHost
 
     private var floating: Bool { props.string("placement") == "floating" }
+    private var toolbar: Bool { props.string("placement") == "toolbar" }
 
     var body: some View {
-        if chrome != .block {
+        if conditionHidden {
+            EmptyView()
+        } else if chrome != .block {
             presented(chromeButton)
+        } else if toolbar {
+            // Toolbar buttons are drawn by the page's navigation toolbar host.
+            EmptyView()
         } else if floating {
             // Floating: the page draws it in its overlay; its own place in the
             // page stays empty. The action is the same, input sheet included.
@@ -73,7 +82,7 @@ struct CmsActionButtonBlockView: View {
             }
         } else if let empty = emptyMessage {
             Label(empty, systemImage: "info.circle")
-                .font(.system(size: 13))
+                .font(runtime.theme.font(exactly: 13, weight: .regular))
                 .foregroundColor(runtime.theme.textSecondary)
                 .frame(maxWidth: .infinity, alignment: .leading)
                 .padding(10)
@@ -81,6 +90,31 @@ struct CmsActionButtonBlockView: View {
         } else if !autoHidden {
             content
         }
+    }
+
+    private var conditionHidden: Bool {
+        if let dragGroup = props.string("hideWhenDragGroup"), !dragGroup.isEmpty,
+           runtime.dragChannel.isDragging(group: dragGroup) {
+            return true
+        }
+        guard let cond = props.object("visibleWhen") else { return false }
+        return !runtime.conditionHolds(cond)
+    }
+
+    private var stateRow: [String: CmsJSON]? {
+        guard let sq = props.string("stateQuery"), !sq.isEmpty,
+              case .ok(let res) = runtime.state(for: sq) else { return nil }
+        return res.rows.first
+    }
+
+    private var isStateActive: Bool {
+        guard let col = props.string("activeColumn"), !col.isEmpty, let stateRow else { return false }
+        return CmsRichListRow.bool(stateRow, col)
+    }
+
+    private var isStateDisabled: Bool {
+        guard let col = props.string("disabledColumn"), !col.isEmpty, let stateRow else { return false }
+        return CmsRichListRow.bool(stateRow, col)
     }
 
     // MARK: - Semantics
@@ -105,6 +139,10 @@ struct CmsActionButtonBlockView: View {
                 ? "Set the Grid ID of the grid whose lookup column this button computes." : nil
         case "clearSelection":
             return (props.string("clearSelectionSlug") ?? "").isEmpty ? "Pick a query to clear in the block editor." : nil
+        case "hostAction":
+            return (props.string("hostAction") ?? "").isEmpty ? "Set a hostAction in the block editor." : nil
+        case "editSections":
+            return nil
         case "mutation":
             return mutationSlug.isEmpty ? "No mutation selected. Pick one in the block editor." : nil
         default:
@@ -166,6 +204,10 @@ struct CmsActionButtonBlockView: View {
     /// A menu row chosen (nil: `primary`, the button's own action). A
     /// placeholder only says it is coming soon.
     private func runMenuItem(_ item: CmsButtonMenu.Item?) {
+        guard runtime.conditionHolds(item?.accessRule) else {
+            Task { await showNote("Options changed. Please choose again.") }
+            return
+        }
         if let item, item.placeholder {
             Task { await showNote(item.comingSoon) }
             return
@@ -180,9 +222,25 @@ struct CmsActionButtonBlockView: View {
         withAnimation { if note == message { note = nil } }
     }
 
+    private func formPresetValues() -> [String: CmsJSON] {
+        guard let fv = act.object("formValues"),
+              let querySlug = fv.string("querySlug"), !querySlug.isEmpty,
+              let rawTemplates = fv.object("values"),
+              let row = runtime.recordRow(for: querySlug, fallback: fv.string("fallbackQuery")) else { return [:] }
+        var templates: [String: String] = [:]
+        for (k, v) in rawTemplates {
+            if case .string(let s) = v { templates[k] = s }
+        }
+        return CmsRecordFormRequest.values(templates: templates, row: row)
+    }
+
     private func perform() {
+        if runtime.navigateFromRow(act) { return }
         if let spec = CmsRowFormSpec(act["form"]) {
-            rowForm = CmsRecordFormRequest(spec: spec, row: act.object("_formRow") ?? [:])
+            let row = act.object("_formRow")
+                ?? act.string("sourceQuerySlug").flatMap { runtime.selectedRow($0) }
+                ?? [:]
+            rowForm = CmsRecordFormRequest(spec: spec, row: row)
             return
         }
         switch actionType {
@@ -198,12 +256,27 @@ struct CmsActionButtonBlockView: View {
             if let slug = act.string("clearSelectionSlug") { runtime.setSelectedRows(slug, rows: []) }
         case "openSidebar":
             runtime.openSidebar(edge: act.string("edge"))
+        case "hostAction":
+            if let name = act.string("hostAction"), !name.isEmpty {
+                var hostParams = act.object("hostParams") ?? [:]
+                if props.bool("toggleActiveParam") == true {
+                    hostParams["active"] = .string(isStateActive ? "false" : "true")
+                }
+                runtime.invokeHostAction(name, params: hostParams)
+            }
+        case "editSections":
+            runtime.invokeHostAction("cms.editSections")
         case "mutation":
             let confirm = runtime.mutationDefs[mutationSlug]?.confirmMessage ?? ""
             // A mutation with a record form (`action.form`) always opens it.
             // As the site sets, a sheet or a page (CmsRecordFormPresenter); a plain input list stays a sheet.
             if runtime.mutationDefs[mutationSlug]?.opensRecordForm == true {
-                rowForm = CmsRecordFormRequest(mutationSlug: mutationSlug, inputs: askedInputs, onSave: executeWithInputs)
+                rowForm = CmsRecordFormRequest(
+                    mutationSlug: mutationSlug,
+                    inputs: askedInputs,
+                    values: formPresetValues(),
+                    onSave: executeWithInputs
+                )
             } else if !askedInputs.isEmpty { asking = true }
             else if confirm.isEmpty { execute() } else { confirming = true }
         default:
@@ -224,6 +297,9 @@ struct CmsActionButtonBlockView: View {
             running = false
             switch outcome {
             case .done(_, let message):
+                if let next = act.string("afterNavigatePage"), !next.isEmpty {
+                    runtime.navigate(toPage: next)
+                }
                 await showResult(message)
             case .failed(let message):
                 failure = message
@@ -249,6 +325,9 @@ struct CmsActionButtonBlockView: View {
             // floating button has no line of its own.
             if runtime.mutationDefs[mutationSlug]?.opensRecordForm == true { runtime.showNotice(message) }
             else { Task { await showResult(message) } }
+            if let next = act.string("afterNavigatePage"), !next.isEmpty {
+                runtime.navigate(toPage: next)
+            }
             return nil
         case .failed(let message):
             return message
@@ -272,6 +351,7 @@ struct CmsActionButtonBlockView: View {
         case "warning": return theme.warning
         case "info": return theme.info
         case "success": return theme.success
+        case "muted", "neutral": return theme.textSecondary
         default: return theme.primary
         }
     }
@@ -298,7 +378,16 @@ struct CmsActionButtonBlockView: View {
     private var title: String {
         if running { return "Running…" }
         if waiting { return "Waiting for selection…" }
+        if isStateActive, let activeLabel = props.string("activeLabel"), !activeLabel.isEmpty {
+            return activeLabel
+        }
         return props.string("label") ?? "Submit"
+    }
+
+    private var resolvedSymbol: String? {
+        let rawIcon = (isStateActive ? props.string("activeIcon").flatMap { $0.isEmpty ? nil : $0 } : nil)
+            ?? props.string("icon")
+        return CmsButtonMenu.symbolName(rawIcon) ?? rawIcon.flatMap { $0.isEmpty ? nil : $0 }
     }
 
     /// Round, 56 points, the accent fill, the icon (a nav icon key, else +)
@@ -315,7 +404,7 @@ struct CmsActionButtonBlockView: View {
                 }
             }
             .frame(width: 56, height: 56)
-            .background(Circle().fill(runtime.theme.accent))
+            .background { CmsCapsuleSurface(color: runtime.theme.accent) }
             .shadow(color: runtime.theme.rgba(role: .text).withAlpha(0.2).color, radius: 8, y: 3)
             .contentShape(Circle())
         }
@@ -362,18 +451,57 @@ struct CmsActionButtonBlockView: View {
                 Button(action: trigger) {
                     HStack(spacing: 6) {
                         if !label.isEmpty {
-                            Text(label).font(runtime.theme.font(size: 15, weight: .semibold))
+                            Text(label)
+                                .font(pill
+                                      ? runtime.theme.font(size: 15, weight: .semibold)
+                                      : (runtime.themeSource == .host ? .ripul(.subheadline) : runtime.theme.font(size: 15, weight: .semibold)))
                         }
                         CmsActionChromeIcon(symbol: symbol, image: image, size: 15)
                     }
-                    .foregroundStyle(pill ? runtime.theme.color(role: .paper) : accent)
+                    .foregroundStyle(pill ? Color.white : accent) // theme-exempt: white ink on filled pill
                     .padding(.horizontal, pill ? 14 : 0)
                     .padding(.vertical, pill ? 7 : 0)
-                    .background { if pill { Capsule().fill(accent) } }
+                    .background { if pill { CmsCapsuleSurface(color: accent) } }
                     .contentShape(Capsule())
                 }
                 .buttonStyle(.plain)
                 .accessibilityLabel(label)
+            case .toolbar:
+                if let menu {
+                    let visibleItems = menu.items.filter { runtime.conditionHolds($0.visibleWhen) }
+                    RipulMenu {
+                        ForEach(visibleItems) { item in
+                            if item.dividerBefore {
+                                Divider()
+                            }
+                            Button(role: item.destructive ? .destructive : nil) {
+                                runMenuItem(item)
+                            } label: {
+                                if let itemSymbol = CmsButtonMenu.symbolName(item.badgeSymbol ?? item.symbol) {
+                                    Label(item.label, systemImage: itemSymbol)
+                                } else {
+                                    Text(item.label)
+                                }
+                            }
+                            .accessibilityLabel(item.accessibilityName)
+                        }
+                    } label: {
+                        Image(systemName: symbol ?? "ellipsis.circle")
+                    }
+                    .accessibilityLabel(label.isEmpty ? "Actions" : label)
+                    .cmsInspectorID("Cms.actionButton.toolbarMenu")
+                } else {
+                    Button(action: trigger) {
+                        if let symbol {
+                            Label(label.isEmpty ? "Action" : label, systemImage: symbol)
+                        } else {
+                            Text(label)
+                        }
+                    }
+                    .disabled(running || waiting || webOnly)
+                    .accessibilityLabel(label.isEmpty ? "Action" : label)
+                    .cmsInspectorID("Cms.actionButton.toolbar")
+                }
             case .row:
                 Button(action: trigger) {
                     HStack(spacing: 12) {
@@ -416,22 +544,168 @@ struct CmsActionButtonBlockView: View {
     }
 
     private var inlineContent: some View {
-        VStack(alignment: fullWidth ? .center : .leading, spacing: 6) {
-            styled(
-                Button(action: trigger) {
-                    HStack(spacing: 6) {
-                        if running { ProgressView().controlSize(.small) }
+        let variant = props.string("variant") ?? "contained"
+        let isPill = variant == "pill"
+        let isGlassPill = variant == "glassPill"
+        let isChip = variant == "chip"
+        let symbol = resolvedSymbol
+        let customTestId = props.string("testId").flatMap { $0.isEmpty ? nil : $0 }
+        return VStack(alignment: fullWidth ? .center : .leading, spacing: 6) {
+            if let menu, runtime.themeSource == .host, menu.primary == nil {
+                let visibleItems = menu.items.filter { runtime.conditionHolds($0.visibleWhen) }
+                RipulMenu {
+                    ForEach(visibleItems) { item in
+                        if item.dividerBefore { Divider() }
+                        Button(role: item.destructive ? .destructive : nil) {
+                            runMenuItem(item)
+                        } label: {
+                            if let itemSymbol = CmsButtonMenu.symbolName(item.badgeSymbol ?? item.symbol) {
+                                Label(item.label, systemImage: itemSymbol)
+                            } else {
+                                Text(item.label)
+                            }
+                        }
+                        .accessibilityLabel(item.accessibilityName)
+                    }
+                } label: {
+                    if let symbol {
+                        Label(title, systemImage: symbol)
+                    } else {
                         Text(title)
-                            .foregroundColor(labelColor)
-                            .frame(maxWidth: fullWidth ? .infinity : nil)
                     }
                 }
-            )
-            .tint(tint)
-            .controlSize(controlSize)
-            .disabled(menu == nil && (running || waiting || webOnly))
-            .accessibilityHint(menu == nil ? "" : "Opens a menu")
-            .cmsInspectorID("Cms.actionButton.button")
+                .buttonStyle(.bordered)
+                .buttonBorderShape(.capsule)
+                .font(runtime.theme.words(.subheadline))
+                .cmsInspectorID(customTestId ?? "Cms.actionButton.menu")
+            } else if isGlassPill {
+                let matchedHeight = filterScope?.matchedHeight
+                let matched = matchedHeight != nil
+                let syncWidth = props.bool("syncTrailingWidth") == true
+                let canCompact = syncWidth && symbol != nil
+                let isCompact = canCompact && (filterScope?.prefersCompactTrailing == true)
+                Button(action: trigger) {
+                    if isCompact {
+                        let side = matchedHeight ?? 28
+                        Group {
+                            if running {
+                                ProgressView().controlSize(.mini)
+                            } else if let symbol {
+                                Image(systemName: symbol)
+                                    .font(.ripulIcon(matched ? .footnote : .caption2, weight: .semibold))
+                            }
+                        }
+                        .frame(width: side, height: side)
+                        .modifier(GlassCapsuleBackground())
+                        .contentShape(Capsule())
+                    } else {
+                        HStack(spacing: matched ? 5 : 4) {
+                            if running {
+                                ProgressView().controlSize(.mini)
+                            } else if let symbol {
+                                Image(systemName: symbol)
+                                    .font(.ripulIcon(matched ? .footnote : .caption2, weight: .semibold))
+                            }
+                            Text(title).ripulText()
+                                .font(.ripul(matched ? .footnote : .caption, weight: .medium))
+                                .lineLimit(1)
+                        }
+                        .textCase(nil)
+                        .fixedSize(horizontal: true, vertical: false)
+                        .padding(.horizontal, matched ? 12 : 8)
+                        .padding(.vertical, matched ? 0 : 4)
+                        .frame(height: matchedHeight)
+                        .modifier(GlassCapsuleBackground())
+                        .contentShape(Capsule())
+                    }
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel(title)
+                .fixedSize(horizontal: true, vertical: false)
+                .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { width in
+                    if syncWidth {
+                        filterScope?.setTrailingWidth(width, canCompact: canCompact)
+                    }
+                }
+                .opacity(isStateDisabled ? 0 : 1)
+                .disabled(isStateDisabled || (menu == nil && (running || waiting || webOnly)))
+                .uiKitIdentifier(customTestId ?? "Cms.actionButton.glassPill")
+                .cmsInspectorID(customTestId ?? "Cms.actionButton.glassPill")
+            } else if isChip {
+                Button(action: trigger) {
+                    HStack(spacing: 4) {
+                        if running {
+                            ProgressView().controlSize(.mini)
+                        } else if let symbol {
+                            Image(systemName: symbol)
+                                .font(.ripulIcon(.caption2))
+                        }
+                        Text(title)
+                            .font(.ripul(.caption))
+                            .lineLimit(1)
+                    }
+                    .foregroundStyle(isStateActive ? Color.accentColor : Color.ripul(.textSecondary))
+                    .padding(.horizontal, 10)
+                    .padding(.vertical, 4)
+                    .background {
+                        CmsCapsuleSurface(color: isStateActive
+                                          ? Color.accentColor.opacity(0.14)
+                                          : Color.ripul(.textSecondary).opacity(0.12))
+                    }
+                }
+                .buttonStyle(.plain)
+                .disabled(isStateDisabled || (menu == nil && (running || waiting || webOnly)))
+                .uiKitIdentifier(customTestId ?? "Cms.actionButton.chip")
+                .cmsInspectorID(customTestId ?? "Cms.actionButton.chip")
+            } else if isPill {
+                Button(action: trigger) {
+                    HStack(spacing: 6) {
+                        if running {
+                            ProgressView().controlSize(.small)
+                        } else if let symbol {
+                            Image(systemName: symbol)
+                                .font(.system(size: 13, weight: .semibold))
+                        }
+                        Text(title)
+                            .font(runtime.theme.font(size: 15, weight: .semibold))
+                            .lineLimit(1)
+                    }
+                    .padding(.horizontal, 12)
+                    .padding(.vertical, 8)
+                    .background { CmsCapsuleSurface(color: tint.opacity(0.14)) }
+                    .foregroundStyle(tint)
+                }
+                .buttonStyle(.plain)
+                .disabled(isStateDisabled || (menu == nil && (running || waiting || webOnly)))
+                .cmsInspectorID(customTestId ?? "Cms.actionButton.pill")
+            } else {
+                let isTextVariant = props.string("variant") == "text"
+                let isCompactText = isTextVariant && (props.string("size") == "small")
+                styled(
+                    Button(action: trigger) {
+                        HStack(spacing: isCompactText ? 4 : 6) {
+                            if running {
+                                ProgressView().controlSize(.small)
+                            } else if let symbol {
+                                Image(systemName: symbol)
+                                    .font(.system(size: isCompactText ? 12 : 14, weight: .semibold))
+                            }
+                            Text(title)
+                                .font(isCompactText
+                                      ? runtime.theme.font(size: 12, weight: .semibold)
+                                      : (isTextVariant && runtime.themeSource == .host ? .ripul(.subheadline) : nil))
+                                .foregroundColor(labelColor)
+                        }
+                        .frame(maxWidth: fullWidth ? .infinity : nil)
+                        .frame(minHeight: (isTextVariant && !isCompactText) ? 44 : nil)
+                    }
+                )
+                .tint(tint)
+                .controlSize(controlSize)
+                .disabled(isStateDisabled || (menu == nil && (running || waiting || webOnly)))
+                .accessibilityHint(menu == nil ? "" : "Opens a menu")
+                .cmsInspectorID(customTestId ?? "Cms.actionButton.button")
+            }
             if let note {
                 Label(note, systemImage: "clock")
                     .font(runtime.theme.font(size: 13, weight: .regular))
@@ -440,33 +714,38 @@ struct CmsActionButtonBlockView: View {
             }
             if webOnly {
                 Text(actionType == "exportSheet" ? "Export is available on the web." : "Computing lookups is available on the web.")
-                    .font(.system(size: 12))
+                    .font(runtime.theme.font(exactly: 12, weight: .regular))
                     .foregroundColor(runtime.theme.textSecondary)
             }
             if let result {
                 Label(result, systemImage: "checkmark.circle.fill")
-                    .font(.system(size: 13))
+                    .font(runtime.theme.font(exactly: 13, weight: .regular))
                     .foregroundColor(runtime.theme.success)
                     .transition(.opacity)
             }
         }
         .frame(maxWidth: fullWidth ? .infinity : nil, alignment: .leading)
+        .onAppear {
+            if let sq = props.string("stateQuery"), !sq.isEmpty {
+                runtime.ensureLoaded(sq)
+            }
+        }
     }
 
     /// The button's confirmation, input sheet and failure alert.
+    @ViewBuilder
     private func presented<V: View>(_ view: V) -> some View {
+        let menuSpec = menu
         view
         #if os(iOS)
-        // Where the button is, in window points, read as the menu opens
-        // (setMenu): the menu draws in a full-screen cover. A SwiftUI `.global`
-        // frame is its hosting view's, and the page's floating button measured
-        // (128, 0) there for (330, 719) in the window on WAC Next's Records
-        // (30 October 2026), so its menu opened at the top of the screen.
-        .background(CmsWindowFrameProbe(reader: anchorReader))
+        // Only mount the UIKit window-frame probe & fullScreenCover menu presenter
+        // when this action button actually defines a `menu` — avoids 6+ idle
+        // UIViewRepresentables (`RootTransform` + `_updateSafeAreaInsets`) on Home.
+        .modifier(CmsOptionalWindowFrameProbe(enabled: menuSpec != nil, reader: anchorReader))
         #endif
-        .modifier(CmsButtonMenuPresenter(
+        .modifier(CmsOptionalButtonMenuPresenter(
             open: Binding(get: { menuOpen }, set: { setMenu($0) }),
-            menu: menu, anchor: anchor, floating: floating,
+            menu: menuSpec, anchor: anchor, floating: floating,
             icon: CmsNavIcon.symbol(for: props.string("icon")) ?? "plus",
             primaryLabel: props.string("label") ?? "Add",
             run: runMenuItem))
@@ -480,7 +759,7 @@ struct CmsActionButtonBlockView: View {
         .ripulSheet(isPresented: $asking) {
             let def = runtime.mutationDefs[mutationSlug]
             if let def, def.opensRecordForm {
-                CmsRecordFormSheet(runtime: runtime, mutation: def, inputs: askedInputs, values: [:],
+                CmsRecordFormSheet(runtime: runtime, mutation: def, inputs: askedInputs, values: formPresetValues(),
                                    onSave: executeWithInputs)
             } else {
             CmsActionInputSheet(
@@ -512,6 +791,43 @@ struct CmsActionButtonBlockView: View {
         }
     }
 }
+
+/// Conditionally attaches `CmsButtonMenuPresenter` only when `menu != nil`.
+private struct CmsOptionalButtonMenuPresenter: ViewModifier {
+    @Binding var open: Bool
+    let menu: CmsButtonMenu?
+    let anchor: CGRect
+    let floating: Bool
+    let icon: String
+    let primaryLabel: String
+    let run: (CmsButtonMenu.Item?) -> Void
+
+    func body(content: Content) -> some View {
+        if menu != nil {
+            content.modifier(CmsButtonMenuPresenter(
+                open: $open, menu: menu, anchor: anchor, floating: floating,
+                icon: icon, primaryLabel: primaryLabel, run: run
+            ))
+        } else {
+            content
+        }
+    }
+}
+
+#if os(iOS)
+private struct CmsOptionalWindowFrameProbe: ViewModifier {
+    let enabled: Bool
+    let reader: CmsWindowFrameReader
+
+    func body(content: Content) -> some View {
+        if enabled {
+            content.background(CmsWindowFrameProbe(reader: reader))
+        } else {
+            content
+        }
+    }
+}
+#endif
 
 /// Presents an open menu in a clear full-screen cover over everything, the
 /// way WAC presents its own, so the backdrop covers the page and tab bar.
@@ -553,7 +869,7 @@ final class CmsWindowFrameReader {
 }
 
 /// An empty UIKit view behind a SwiftUI view, for `CmsWindowFrameReader`.
-private struct CmsWindowFrameProbe: UIViewRepresentable {
+struct CmsWindowFrameProbe: UIViewRepresentable {
     let reader: CmsWindowFrameReader
 
     func makeUIView(context: Context) -> UIView {
@@ -574,6 +890,8 @@ enum CmsActionChrome: Equatable {
     case block
     /// An icon button (a row's trailing action, a calendar's ☰).
     case icon
+    /// A native iOS navigation bar toolbar item (icon button or native overflow menu).
+    case toolbar
     /// A filled capsule, or plain words in the accent (a section's header button).
     case pill, plain
     /// A list row with a leading icon (a choice list's add row).
@@ -593,6 +911,20 @@ struct CmsActionChromeIcon: View {
         } else if let symbol {
             Image(systemName: symbol).font(.system(size: size, weight: .semibold))
         }
+    }
+}
+
+extension CmsRuntime {
+    /// A row's detail page can read a different selection from the list's
+    /// filter output. Older builds can still use the action's inline form.
+    func navigateFromRow(_ action: [String: CmsJSON]) -> Bool {
+        guard action.string("actionType") == "navigatePage",
+              let query = action.string("selectRowForQuery"), !query.isEmpty,
+              let page = action.string("targetPageSlug"), !page.isEmpty,
+              let row = action.object("_formRow") else { return false }
+        setSelectedRows(query, rows: [row])
+        navigate(toPage: page)
+        return true
     }
 }
 

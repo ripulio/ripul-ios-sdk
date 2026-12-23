@@ -52,11 +52,12 @@ extension AgentBridge {
         return reply.dictionary?["participants"] as? [[String: Any]] ?? []
     }
 
-    /// Invite a teammate into the active chat by email — the same owner-issued
-    /// invitation the share sheet's "Invite by Email" sends. Returns a
-    /// user-facing error message, or nil on success.
-    public func inviteTeammate(email: String) async -> String? {
-        let reply = await callPage("__ripulInviteToSession", [email], .orElse("{ success: false, error: 'Invitations unavailable' }"))
+    /// Invite a teammate into the active (or named) chat by email — the same
+    /// owner-issued invitation the share sheet's "Invite by Email" sends.
+    /// Returns a user-facing error message, or nil on success.
+    public func inviteTeammate(email: String, chatId: String? = nil) async -> String? {
+        let args: [Any] = chatId.map { [email, $0] } ?? [email]
+        let reply = await callPage("__ripulInviteToSession", args, .orElse("{ success: false, error: 'Invitations unavailable' }"))
         if let reason = reply.failure(detached: "The chat isn't ready yet") { return reason }
         guard let dict = reply.dictionary else { return "Unexpected response" }
         if dict["success"] as? Bool == true {
@@ -102,10 +103,12 @@ extension AgentBridge {
     }
 
     /// Query the web view for autocomplete suggestions for a given category and query string.
-    /// Used by the native @ picker in NativeChatInput.
+    /// Used by the native @ picker in NativeChatInput. Names `chatId` when the composer belongs
+    /// to a specific chat or room topic (e.g. opened as a sheet over another chat).
     /// Returns an array of dictionaries representing standard suggestions.
-    public func queryAutocomplete(category: String, query: String) async -> [[String: Any]] {
-        let reply = await callPage("__ripulQueryAutocomplete", [category, query], .orElse("{ suggestions: [] }"))
+    public func queryAutocomplete(category: String, query: String, chatId: String? = nil) async -> [[String: Any]] {
+        let args: [Any] = chatId.map { [category, query, $0] } ?? [category, query]
+        let reply = await callPage("__ripulQueryAutocomplete", args, .orElse("{ suggestions: [] }"))
         return reply.dictionary?["suggestions"] as? [[String: Any]] ?? []
     }
 }

@@ -1,4 +1,5 @@
 import XCTest
+import RipulTestSupport
 @testable import RipulAgent
 
 /// The three general pieces WAC's sick days and holidays are built from
@@ -7,11 +8,8 @@ import XCTest
 /// a set of days (`cmsDateSets.cases.json`) and a row form by the row
 /// (`cmsFormSteps.cases.json`, `rowFormFor`).
 final class CmsSickHolidayPiecesTests: XCTestCase {
-    private static func table(_ file: String) -> [String: Any] {
-        let url = URL(fileURLWithPath: #filePath)
-            .deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
-            .appendingPathComponent("chrome-extension/packages/shared-types/src/\(file)")
-        return try! JSONSerialization.jsonObject(with: Data(contentsOf: url)) as! [String: Any]
+    private static func table(_ file: String) throws -> [String: Any] {
+        try RepositoryFixtures.sharedTable(file, from: #filePath)
     }
 
     private func json(_ any: Any?) -> CmsJSON? {
@@ -58,8 +56,8 @@ final class CmsSickHolidayPiecesTests: XCTestCase {
             })
     }
 
-    func testComputedValuesFromTheSharedTable() {
-        let t = Self.table("cmsFormExpr.cases.json")
+    func testComputedValuesFromTheSharedTable() throws {
+        let t = try Self.table("cmsFormExpr.cases.json")
         for c in cases(t, "eval") {
             let name = c["name"] as! String
             let values = json(c["values"])?.objectValue ?? [:]
@@ -77,8 +75,8 @@ final class CmsSickHolidayPiecesTests: XCTestCase {
         }
     }
 
-    func testFunctionsWhoseResultVaries() {
-        let t = Self.table("cmsFormExpr.cases.json")
+    func testFunctionsWhoseResultVaries() throws {
+        let t = try Self.table("cmsFormExpr.cases.json")
         for c in cases(t, "patterns") {
             let name = c["name"] as! String
             let values = json(c["values"])?.objectValue ?? [:]
@@ -129,8 +127,8 @@ final class CmsSickHolidayPiecesTests: XCTestCase {
 
     // MARK: A set of days
 
-    func testDateSetsFromTheSharedTable() {
-        let t = Self.table("cmsDateSets.cases.json")
+    func testDateSetsFromTheSharedTable() throws {
+        let t = try Self.table("cmsDateSets.cases.json")
         for c in cases(t, "between") {
             XCTAssertEqual(CmsDateSets.daysBetween(json(c["from"]), json(c["to"])), c["days"] as! [String], "between: \(c["name"] as! String)")
         }
@@ -200,8 +198,8 @@ final class CmsSickHolidayPiecesTests: XCTestCase {
 
     // MARK: A row form by the row
 
-    func testRowFormForFromTheSharedTable() {
-        let t = Self.table("cmsFormSteps.cases.json")
+    func testRowFormForFromTheSharedTable() throws {
+        let t = try Self.table("cmsFormSteps.cases.json")
         for c in cases(t, "rowFormFor") {
             let spec = CmsRowFormSpec(json(c["rowForm"]))!
             let row = json(c["row"])?.objectValue ?? [:]

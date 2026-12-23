@@ -1,5 +1,15 @@
 import XCTest
 
+/// The scratch site's publishable key, which the public copy of this repository doesn't carry (run.sh).
+/// Built in, because a simulator on another Mac is given none of this one's environment.
+enum ScratchSite {
+    private final class Here {}
+    static var key: String? {
+        ProcessInfo.processInfo.environment["PLAYGROUND_SITE_KEY"]
+            ?? Bundle(for: Here.self).object(forInfoDictionaryKey: "PLAYGROUND_SITE_KEY") as? String
+    }
+}
+
 /// Drives CmsAppView's tab bar on an iPhone simulator, against the scratch
 /// site `tab-bar-iphone-scratch`: six site tabs (so More), a badge on Inbox,
 /// an accessory, a long Home page, links that push and one that selects a tab,
@@ -11,6 +21,7 @@ final class CmsAppViewUITests: XCTestCase {
         continueAfterFailure = false
         app = XCUIApplication()
         app.launchArguments = ["--fresh"]
+        app.launchEnvironment["PLAYGROUND_SITE_KEY"] = ScratchSite.key
         if name.contains("SiteIsNotLoaded") || name.contains("ImageChains") { return }  // these launch themselves
         app.launch()
         XCTAssertTrue(tab("home").waitForExistence(timeout: 30), "the site loads and its tab bar appears")
@@ -111,6 +122,25 @@ final class CmsAppViewUITests: XCTestCase {
         shot("4-kept-place")
     }
 
+    /// What iOS goes back with listens over the page, so a touch on a page at rest has to reach it, the first
+    /// one after each page comes up too. A shortcut past SwiftUI's own search for what was touched can leave it
+    /// out (`CoastScrollTouchFastPath.joinUp`). Asking the app what is on its screen hides that, so nothing is
+    /// asked between a page's coming up and the swipe but that it is there.
+    func testAPushedPageGoesBackByASwipeFromItsMiddle() throws {
+        guard #available(iOS 26.0, *) else { throw XCTSkip("goes back from the edge only") }
+        tapTab("shifts", "to a page with a link")
+        for turn in 1...6 {
+            link("Open shift detail").tap()
+            XCTAssertTrue(text("One shift").waitForExistence(timeout: 5))
+            let screen = app.windows.firstMatch
+            // Far and fast enough for iOS to go back on any width: a short one is followed, and then let go.
+            screen.coordinate(withNormalizedOffset: CGVector(dx: 0.2, dy: 0.6))
+                .press(forDuration: 0.02, thenDragTo: screen.coordinate(withNormalizedOffset: CGVector(dx: 0.95, dy: 0.6)),
+                       withVelocity: XCUIGestureVelocity(rawValue: 2000), thenHoldForDuration: 0)
+            XCTAssertTrue(text("Your shifts").waitForExistence(timeout: 3), "swipe \(turn) of 6 went back")
+        }
+    }
+
     func testRetapPopsThenScrollsToTop() {
         tapTab("shifts", "step 4")
         link("Open shift detail").tap()
@@ -122,13 +152,14 @@ final class CmsAppViewUITests: XCTestCase {
         XCTAssertFalse(text("A second page deep").exists)
 
         tapTab("home", "step 6")
-        let first = text("Home row 1")
-        XCTAssertTrue(first.waitForExistence(timeout: 5))
-        let homeBar = app.navigationBars["Home"]
-        let largeTitleHeight = homeBar.frame.height
+        XCTAssertTrue(text("Home row 1:").waitForExistence(timeout: 5))
+        // Judged by the bar, which is UIKit's. A row's own frame can't be: a page scrolls by moving its
+        // layer, and a row that was asked where it is before that goes on answering the same.
+        let homeBar = app.navigationBars["Home"], title = homeBar.staticTexts["Home"]
+        let largeTitleHeight = homeBar.frame.height, restingPlace = title.frame.minY
         app.swipeUp()
         app.swipeUp()
-        XCTAssertFalse(first.isHittable, "Home has scrolled")
+        XCTAssertLessThan(homeBar.frame.height, largeTitleHeight - 1, "Home has scrolled, and its title closed")
         shot("5-home-scrolled")
         if !tab("home").exists {
             // iOS 26 shrank the bar while scrolling down (minimizeOnScroll): the
@@ -139,16 +170,12 @@ final class CmsAppViewUITests: XCTestCase {
             shot("5b-bar-back")
         }
         tapTab("home", "step 7")
-        let back = expectation(for: NSPredicate(format: "isHittable == true"), evaluatedWith: first)
-        wait(for: [back], timeout: 5)
         // As in Apple's apps, the very top: the large title open again, not
         // the first row tucked under an inline title.
-        var height = homeBar.frame.height
-        for _ in 0..<20 where height < largeTitleHeight - 1 {
-            usleep(150_000)
-            height = homeBar.frame.height
-        }
-        XCTAssertGreaterThanOrEqual(height, largeTitleHeight - 1, "the large title shows again after the re-tap")
+        for _ in 0..<30 where homeBar.frame.height < largeTitleHeight - 1 { usleep(150_000) }
+        sleep(1)
+        XCTAssertGreaterThanOrEqual(homeBar.frame.height, largeTitleHeight - 1, "the large title shows again after the re-tap")
+        XCTAssertEqual(title.frame.minY, restingPlace, accuracy: 1, "and the page rests where it did")
         shot("6-home-scrolled-to-top")
     }
 

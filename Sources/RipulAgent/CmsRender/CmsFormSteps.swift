@@ -12,12 +12,15 @@ public struct CmsShowWhen: Codable, Equatable {
     public var input: String
     public var `in`: [String]?
     public var filled: Bool?
+    /// Compare an ISO timestamp to the current instant. Missing or invalid dates match neither case.
+    public var future: Bool?
 
-    public init(input: String, in values: [String]? = nil, filled: Bool? = nil) {
+    public init(input: String, in values: [String]? = nil, filled: Bool? = nil, future: Bool? = nil) {
         self.input = input; self.in = values; self.filled = filled
+        self.future = future
     }
 
-    private enum CodingKeys: String, CodingKey { case input, `in`, filled }
+    private enum CodingKeys: String, CodingKey { case input, `in`, filled, future }
 
     public init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
@@ -27,6 +30,7 @@ public struct CmsShowWhen: Codable, Equatable {
             self.in = raw.map { CmsFormSteps.text($0) }
         }
         filled = try? c.decodeIfPresent(Bool.self, forKey: .filled)
+        future = try c.decodeIfPresent(Bool.self, forKey: .future)
     }
 }
 
@@ -52,6 +56,22 @@ public struct CmsFormStep: Equatable {
     /// The step's button; "Continue" when unset.
     public var nextLabel: String?
     public var showWhen: CmsShowWhen?
+    /// A tap on a required choice can open the next step. Never submits the form.
+    public var advanceOnChoice = false
+    /// Optional summary of the preceding step and a link back to it in the same stack.
+    public var previousSummary: String?
+    public var previousLabel: String?
+    public var disableUntilValid = false
+
+    public init(title: String? = nil, question: String? = nil, description: String? = nil,
+                sections: [CmsFormDef.Section], nextLabel: String? = nil, showWhen: CmsShowWhen? = nil) {
+        self.title = title
+        self.question = question
+        self.description = description
+        self.sections = sections
+        self.nextLabel = nextLabel
+        self.showWhen = showWhen
+    }
 }
 
 public enum CmsFormSteps {
@@ -71,11 +91,38 @@ public enum CmsFormSteps {
         case rows([[String: CmsJSON]])
     }
 
-    public static func whenOne(_ query: CmsActionOptionsQuery?, _ rows: ChoiceRows) -> WhenOne {
+    public static func whenOne(_ query: CmsActionOptionsQuery?, _ rows: ChoiceRows,
+                               optional: Bool = false, offline: Bool = false) -> WhenOne {
+        if let query, query.whenOne != "pick", let mode = query.defaultChoice {
+            guard case .rows(let list) = rows, !list.isEmpty else { return WhenOne(hide: false, value: nil) }
+            let first = list[0][query.valueColumn].flatMap { $0 == .null ? nil : CmsCards.text($0) }
+            if mode == "first" {
+                guard let first, !first.isEmpty else { return WhenOne(hide: false, value: nil) }
+                return WhenOne(hide: false, value: .some(first))
+            }
+            if mode == "singleGroup" {
+                if list.count == 1 {
+                    guard let first, !first.isEmpty else { return WhenOne(hide: false, value: nil) }
+                    return WhenOne(hide: false, value: .some(first))
+                }
+                if let groupCol = query.groupBy, !groupCol.isEmpty {
+                    let keys = Set(list.map { text($0[groupCol]) })
+                    if keys.count == 1, !keys.contains(""), let first, !first.isEmpty {
+                        return WhenOne(hide: false, value: .some(first))
+                    }
+                }
+                return WhenOne(hide: false, value: nil)
+            }
+        }
+        if let query, query.whenOne == "select" {
+            guard case .rows(let list) = rows, list.count == 1, let id = list[0][query.valueColumn],
+                  !text(id).isEmpty else { return WhenOne(hide: false, value: nil) }
+            return WhenOne(hide: false, value: .some(CmsCards.text(id)))
+        }
         if query?.whenOne != "pick", query?.whenNone == "hide" {
             switch rows {
             case .loading: return WhenOne(hide: true, value: nil)
-            case .error: return WhenOne(hide: false, value: nil)
+            case .error: return (optional && offline) ? WhenOne(hide: true, value: .some(nil)) : WhenOne(hide: false, value: nil)
             case .rows(let list): return list.isEmpty ? WhenOne(hide: true, value: .some(nil)) : WhenOne(hide: false, value: nil)
             }
         }
@@ -116,12 +163,15 @@ public enum CmsFormSteps {
     }
 
     /// Whether a rule holds for a value of the input it names.
-    public static func holds(_ rule: CmsShowWhen?, _ value: CmsJSON?) -> Bool {
+    public static func holds(_ rule: CmsShowWhen?, _ value: CmsJSON?, now: Date = Date()) -> Bool {
         guard let rule else { return true }
         let t = text(value)
         if let values = rule.in, !values.contains(t) { return false }
         if rule.filled == true, t.isEmpty { return false }
         if rule.filled == false, !t.isEmpty { return false }
+        if let future = rule.future {
+            guard let date = CmsActionForm.parseTimestamp(t), (date > now) == future else { return false }
+        }
         return true
     }
 
@@ -160,6 +210,7 @@ public enum CmsFormSteps {
                 case .input(let n): add(n)
                 case .row(let names): names.forEach(add)
                 case .summary(let lines, _): lines.forEach { add($0.input) }
+                case .message, .link: break
                 }
             }
         }
@@ -172,6 +223,21 @@ public enum CmsFormSteps {
         public var step: CmsFormStep
         /// The inputs it asks for now.
         public var inputs: [String]
+
+        /// Restrict one-tap navigation to one self-contained set of choices.
+        /// Other layouts still expose each field and the usual Next or Save button.
+        func advancingChoice(in fields: [CmsActionInputDef], hasNext: Bool) -> CmsActionInputDef? {
+            guard step.advanceOnChoice, hasNext, inputs.count == 1,
+                  step.sections.count == 1, step.sections[0].items == [.input(inputs[0])],
+                  let input = fields.first(where: { $0.name == inputs[0] }),
+                  input.type == "string", input.isRequired, input.optionsQuery == nil,
+                  input.conditional == nil, input.validation == nil, input.after == nil,
+                  let options = input.options?.choices, !options.isEmpty,
+                  Set(options.map(\.value)).count == options.count,
+                  options.allSatisfy({ !$0.value.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty })
+            else { return nil }
+            return input
+        }
     }
 
     /// The steps to show for these values, each with the inputs it asks for:

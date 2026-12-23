@@ -4,8 +4,9 @@ import SwiftUI
 ///
 /// A config is `{ leading?: [action], trailing?: [action], fullSwipe?: leading|trailing|both }`.
 /// An action is a label, an icon, a palette role colour, `role: destructive`,
-/// a `confirm` text, a `when` row condition, and a `run` (with `inputs`) or an
-/// `open` (page, form or https link): the cards buttons' action shapes.
+/// a `confirm` question (a text, or `{ title, message, label }`), a `when` row
+/// condition, and a `run` (with `inputs`) or an `open` (page, form or https
+/// link): the cards buttons' action shapes.
 /// Resolved by the rules held to `cmsSwipe.cases.json`, then drawn by the
 /// shared list (`GlassSwipeList`, `glassSwipeActions`) as the system's swipe
 /// actions and VoiceOver actions.
@@ -19,8 +20,14 @@ enum CmsSwipe {
         var icon: String?
         var color: CmsPaletteRole
         var destructive: Bool
+        /// What it asks first, and that question's own title and button when it names them.
         var confirm: String?
+        var confirmTitle: String? = nil
+        var confirmLabel: String? = nil
         var action: CmsCardAction
+
+        /// The question's button is red for a destructive action, and for one drawn in the error colour.
+        var confirmsInRed: Bool { destructive || color == .error }
     }
 
     struct Resolved: Equatable {
@@ -38,7 +45,7 @@ enum CmsSwipe {
         }
         guard let open = o.object("open") else { return nil }
         if let page = open.string("page"), !page.trimmingCharacters(in: .whitespaces).isEmpty {
-            return .openPage(page, params: open.object("params") ?? [:])
+            return .openPage(page, params: open.object("params") ?? [:], query: open.string("query").flatMap { $0.isEmpty ? nil : $0 })
         }
         if let form = CmsRowFormSpec(open["form"]) { return .openForm(form) }
         if let url = open.string("url"), url.trimmingCharacters(in: .whitespaces).lowercased().hasPrefix("https://")
@@ -50,7 +57,29 @@ enum CmsSwipe {
            web.lowercased().hasPrefix("https://") || web.hasPrefix("{") {
             return .openWeb(web, title: open.string("title"))
         }
+        if let host = open.string("host")?.trimmingCharacters(in: .whitespaces), !host.isEmpty {
+            return .openHost(host, params: open.object("params") ?? [:])
+        }
         return nil
+    }
+
+    private struct Question { var title: String?; var message: String; var label: String? }
+
+    /// What an action asks before it runs, with the row's values in its slots. A question
+    /// whose slots are all empty is still asked, in the action's own words.
+    private static func question(_ json: CmsJSON?, action: String, row: [String: CmsJSON]) -> Question? {
+        let words = json?.objectValue ?? ["message": json ?? .null]
+        func written(_ key: String) -> String? {
+            let text = (words.string(key) ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+            return text.isEmpty ? nil : text
+        }
+        func filled(_ text: String) -> String? {
+            let out = CmsPrimitives.fill(text) { column, _ in CmsCards.text(row[column]) }
+            return out?.trimmingCharacters(in: .whitespacesAndNewlines)
+        }
+        guard let message = written("message") else { return nil }
+        return Question(title: written("title").flatMap(filled), message: filled(message) ?? "\(action)?",
+                        label: written("label").flatMap(filled))
     }
 
     private static func set(_ json: CmsJSON?, row: [String: CmsJSON]) -> [Action] {
@@ -65,12 +94,12 @@ enum CmsSwipe {
             }
             let destructive = o.string("role") == "destructive"
             let own = o.string("color").flatMap(CmsPaletteRole.init(rawValue:))
-            let confirm = o.string("confirm")?.trimmingCharacters(in: .whitespacesAndNewlines)
+            let question = question(o["confirm"], action: label, row: row)
             out.append(Action(index: index, label: label,
                               icon: o.string("icon").flatMap { $0.isEmpty ? nil : $0 },
                               color: own ?? (destructive ? .error : .primary),
                               destructive: destructive,
-                              confirm: (confirm?.isEmpty ?? true) ? nil : confirm,
+                              confirm: question?.message, confirmTitle: question?.title, confirmLabel: question?.label,
                               action: action))
         }
         return out

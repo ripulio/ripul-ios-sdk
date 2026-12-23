@@ -1,4 +1,5 @@
 import XCTest
+import RipulTestSupport
 @testable import RipulAgent
 
 /// Reads the web's fixture file, so the two classifiers can't drift.
@@ -6,10 +7,7 @@ final class CmsQueryErrorTextTests: XCTestCase {
     private struct Case: Decodable { let error: String; let kind: String }
 
     func testSharedFixtures() throws {
-        let url = URL(fileURLWithPath: #filePath)
-            .deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
-            .deletingLastPathComponent()
-            .appendingPathComponent("chrome-extension/src/cms/blocks/queryErrorText.fixtures.json")
+        let url = try RepositoryFixtures.web("src/cms/blocks/queryErrorText.fixtures.json", from: #filePath)
         let cases = try JSONDecoder().decode([Case].self, from: Data(contentsOf: url))
         XCTAssertFalse(cases.isEmpty)
         for c in cases {

@@ -120,24 +120,78 @@ extension AgentBridge {
                 arguments: ["machineId": machineId, "actionId": actionId, "paramsJson": paramsJson],
                 contentWorld: .page
             )
-            if let dict = result as? [String: Any] {
-                // Web bridge returns an envelope {success, output?, error?}.
-                // Unwrap so callers receive the provider's own result dict
-                // (which carries status/outputSchema/fields for native rendering).
-                if let success = dict["success"] as? Bool {
-                    if success, let output = dict["output"] as? [String: Any] {
-                        return output
-                    }
-                    let errorMsg = dict["error"] as? String ?? "Action failed"
-                    return ["status": "error", "error": errorMsg]
-                }
-                return dict
-            }
-            return ["status": "error", "error": "Unexpected result type"]
+            return Self.remoteActionOutput(result)
         } catch {
             handleConsoleLog("[AgentBridge] executeRemoteAction error: \(error.localizedDescription)")
             return ["status": "error", "error": error.localizedDescription]
         }
+    }
+
+    /// Web bridge returns an envelope {success, output?, error?}. Unwrapped so
+    /// callers receive the provider's own result dict (which carries
+    /// status/outputSchema/fields for native rendering).
+    nonisolated static func remoteActionOutput(_ result: Any?) -> [String: Any] {
+        guard let dict = result as? [String: Any] else { return ["status": "error", "error": "Unexpected result type"] }
+        guard let success = dict["success"] as? Bool else { return dict }
+        if success, let output = dict["output"] as? [String: Any] { return output }
+        return ["status": "error", "error": dict["error"] as? String ?? "Action failed"]
+    }
+
+    /// `executeRemoteAction` for a check nobody is waiting on: only the parts of
+    /// the answer it reads, and nothing of it under a moving finger.
+    ///
+    /// `executeRemoteAction` hands its answer over as objects, which WebKit
+    /// builds one by one on the main thread whenever the Mac happens to reply:
+    /// `trainyard:overview` is 6,660 values, of which Home reads one key, and it
+    /// can land seconds after Home opens, mid-scroll (December 2026). Here the
+    /// page keeps `keys` (with `status` and `error`) and answers in one string,
+    /// decoded off the main thread.
+    ///
+    /// With `atRest`, it is asked once no slide or scroll is running, and
+    /// returns once none is. A task cancelled before asking asks nothing.
+    public func executeRemoteActionQuietly(
+        machineId: String, actionId: String, params: [String: Any] = [:],
+        keys: [String], atRest: Bool = true
+    ) async -> [String: Any] {
+        if atRest {
+            await Self.scrollRest()
+            if Task.isCancelled { return ["status": "error", "error": "Cancelled"] }
+        }
+        let reply = await runPage(Self.quietRemoteActionScript, arguments: [
+            "machineId": machineId, "actionId": actionId, "params": params, "keys": keys,
+        ], log: .console)
+        if let failure = reply.failure() { return ["status": "error", "error": failure] }
+        let text = reply.value as? String
+        let answer = await Task.detached(priority: .utility) { RemoteActionAnswer(text) }.value
+        if atRest { await Self.scrollRest() }
+        return answer.output
+    }
+
+    /// Runs the action in the page, keeps the parts asked for, and answers in text.
+    static let quietRemoteActionScript = """
+        const reply = await window.__ripulExecuteRemoteAction?.(machineId, actionId, params) ?? {success:false, error:'not ready'};
+        const output = reply.output;
+        if (!output || typeof output !== 'object') return JSON.stringify(reply);
+        const kept = {};
+        for (const key of ['status', 'error', ...keys]) if (key in output) kept[key] = output[key];
+        return JSON.stringify({...reply, output: kept});
+        """
+
+    /// An answer decoded away from the main thread and handed to it whole:
+    /// nothing keeps or changes it on the way.
+    private struct RemoteActionAnswer: @unchecked Sendable {
+        let output: [String: Any]
+        nonisolated init(_ text: String?) {
+            let value = text.flatMap { try? JSONSerialization.jsonObject(with: Data($0.utf8), options: .fragmentsAllowed) }
+            output = AgentBridge.remoteActionOutput(value)
+        }
+    }
+
+    /// Until no slide or scroll is running. Another may have begun by the time this resumes.
+    private static func scrollRest() async {
+        #if canImport(UIKit)
+        while ChatSlideProbe.isHolding { await ChatSlideProbe.waitForScrollRest() }
+        #endif
     }
 
     /// What is in a Mac's relay room: every connection, whose it is, and what
@@ -288,6 +342,21 @@ extension AgentBridge {
     /// when something else made the list refresh.
     public static let remoteSessionsChangedNotification = Notification.Name("ripulRemoteSessionsChanged")
 
+    /// Outcome of scanning one Mac's remote sessions over the relay bridge.
+    public struct RemoteSessionsScanAnswer: Sendable, Equatable {
+        public let sessions: [RemoteSessionInfo]
+        public let answered: Bool
+        /// CLI providers whose local bridge errored or timed out on the host
+        /// during this scan (empty on a clean scan or older host).
+        public let failedProviders: Set<String>
+
+        public init(sessions: [RemoteSessionInfo], answered: Bool, failedProviders: Set<String> = []) {
+            self.sessions = sessions
+            self.answered = answered
+            self.failedProviders = failedProviders
+        }
+    }
+
     public func listRemoteSessions(machineId: String) async -> [RemoteSessionInfo] {
         await listRemoteSessionsAnswer(machineId: machineId).sessions
     }
@@ -298,6 +367,13 @@ extension AgentBridge {
     /// that couldn't be asked. The host lists every session it has, so an
     /// answered scan is authoritative about what exists there.
     public func listRemoteSessionsAnswer(machineId: String, include: [String] = []) async -> (sessions: [RemoteSessionInfo], answered: Bool) {
+        let result = await listRemoteSessionsResult(machineId: machineId, include: include)
+        return (result.sessions, result.answered)
+    }
+
+    /// Full scan result including any `failedProviders` reported by the host on
+    /// a partial scan so clients preserve cached rows for degraded providers.
+    public func listRemoteSessionsResult(machineId: String, include: [String] = []) async -> RemoteSessionsScanAnswer {
         // The phone and Catalyst lists end with Older Chats, so a Mac may leave
         // out the chats quiet for two weeks. The Mac host's own window has no
         // such row and is sent every chat.
@@ -307,9 +383,12 @@ extension AgentBridge {
         let olderPages = false
         #endif
         let boundedInclude = Array(include.prefix(200))
+        // Return a single JSON string instead of a raw JS dictionary graph so WebKit
+        // doesn't allocate thousands of ObjC NSDictionary/NSString objects on MainActor
+        // when a Mac returns 300+ sessions (11–13 ms mid-scroll spikes on Duo, 21 Dec 2026).
         let reply = await runPage(
             """
-            if (!window.__ripulListRemoteSessions) return {sessions:[], error:'not ready'};
+            if (!window.__ripulListRemoteSessions) return JSON.stringify({sessions:[], error:'not ready'});
             const opts = (olderPages || includeIds.length > 0)
                 ? { ...(olderPages ? { olderPages: true } : {}), ...(includeIds.length > 0 ? { include: includeIds } : {}) }
                 : undefined;
@@ -318,28 +397,74 @@ extension AgentBridge {
                 console.log('[listRemoteSessions] empty for ' + machineId +
                     ', error=' + (result.error || 'none'));
             }
-            return result;
+            return JSON.stringify(result);
             """,
             arguments: ["machineId": machineId, "olderPages": olderPages, "includeIds": boundedInclude], caller: "listRemoteSessions")
         if reply.isDetached { NSLog("[AgentBridge] listRemoteSessions: webView is nil") }
-        guard reply.failure() == nil else { return ([], false) }
-        guard let dict = reply.dictionary, let rawSessions = dict["sessions"] as? [[String: Any]] else {
+        guard reply.failure() == nil else { return RemoteSessionsScanAnswer(sessions: [], answered: false) }
+        let decoded: DecodedRemoteSessionsReply?
+        if let jsonString = reply.value as? String {
+            decoded = await Task.detached(priority: .utility) {
+                Self.decodeRemoteSessionsJSON(jsonString, defaultMachineId: machineId)
+            }.value
+        } else if let dict = reply.dictionary {
+            decoded = Self.decodeRemoteSessionsDict(dict, defaultMachineId: machineId)
+        } else {
             NSLog("[AgentBridge] listRemoteSessions: unexpected result type: %@", String(describing: reply.value))
-            return ([], false)
+            return RemoteSessionsScanAnswer(sessions: [], answered: false)
         }
-        let errorText = dict["error"] as? String
+        guard let decoded else {
+            NSLog("[AgentBridge] listRemoteSessions: malformed payload for %@", machineId)
+            return RemoteSessionsScanAnswer(sessions: [], answered: false)
+        }
         // Log relay timeline from JS side
-        if let timeline = dict["timeline"] as? [String] {
+        if let timeline = decoded.timeline {
             let joined = timeline.joined(separator: " | ")
             handleConsoleLog("LOG: [relay] debug_timeline listRemoteSessions(\(machineId)): \(joined)")
         }
-        if let error = dict["error"] as? String, !error.isEmpty {
+        if let error = decoded.errorText, !error.isEmpty {
             NSLog("[AgentBridge] listRemoteSessions error from JS: %@", error)
             handleConsoleLog("LOG: [AgentBridge] listRemoteSessions(\(machineId)) JS error: \(error)")
         }
-        let parsed = Self.remoteSessions(from: rawSessions, defaultMachineId: machineId)
-        NSLog("[AgentBridge] listRemoteSessions: %d sessions on %@", parsed.count, machineId)
-        return (parsed, errorText?.isEmpty ?? true)
+        NSLog("[AgentBridge] listRemoteSessions: %d sessions on %@", decoded.sessions.count, machineId)
+        return RemoteSessionsScanAnswer(
+            sessions: decoded.sessions,
+            answered: decoded.errorText?.isEmpty ?? true,
+            failedProviders: decoded.failedProviders
+        )
+    }
+
+    internal struct DecodedRemoteSessionsReply: Sendable {
+        let sessions: [RemoteSessionInfo]
+        let errorText: String?
+        let timeline: [String]?
+        let failedProviders: Set<String>
+    }
+
+    nonisolated internal static func decodeRemoteSessionsJSON(_ jsonString: String, defaultMachineId: String) -> DecodedRemoteSessionsReply? {
+        guard let data = jsonString.data(using: .utf8),
+              let dict = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any] else {
+            return nil
+        }
+        return decodeRemoteSessionsDict(dict, defaultMachineId: defaultMachineId)
+    }
+
+    nonisolated private static func decodeRemoteSessionsDict(_ dict: [String: Any], defaultMachineId: String) -> DecodedRemoteSessionsReply? {
+        guard let rawSessions = dict["sessions"] as? [[String: Any]] else { return nil }
+        let errorText = dict["error"] as? String
+        let timeline = dict["timeline"] as? [String]
+        let failedProviders = Set(
+            (dict["failedProviders"] as? [Any])?
+                .compactMap { $0 as? String }
+                .filter { !$0.isEmpty } ?? []
+        )
+        let parsed = remoteSessions(from: rawSessions, defaultMachineId: defaultMachineId)
+        return DecodedRemoteSessionsReply(
+            sessions: parsed,
+            errorText: errorText,
+            timeline: timeline,
+            failedProviders: failedProviders
+        )
     }
 
     /// Result of searching one Mac's `HostChatSearch` SQLite FTS5 index.
@@ -352,18 +477,23 @@ extension AgentBridge {
         public let error: String?
     }
 
-    /// Search a Mac host's incremental SQLite FTS5 index across titles, repos,
-    /// branches, and full message text, or run a fast metadata-only lookup by
-    /// `projectName` or `ids`.
+    /// Search a Mac host's incremental SQLite index across titles, repos,
+    /// branches, and (when `includeMessages` is true) full message text, or run
+    /// a fast metadata-only lookup by `projectName` or `ids`.
     public func searchRemoteSessions(
         machineId: String,
         query: String? = nil,
         projectName: String? = nil,
         ids: [String]? = nil,
         includeArchived: Bool = false,
-        limit: Int = 40
+        includeMessages: Bool = false,
+        limit: Int = 50
     ) async -> RemoteSearchResult {
-        var opts: [String: Any] = ["includeArchived": includeArchived, "limit": limit]
+        var opts: [String: Any] = [
+            "includeArchived": includeArchived,
+            "includeMessages": includeMessages,
+            "limit": limit,
+        ]
         if let query, !query.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
             opts["query"] = query.trimmingCharacters(in: .whitespacesAndNewlines)
         }
@@ -498,7 +628,7 @@ extension AgentBridge {
         return OlderSessionsPage(sessions: Self.remoteSessions(from: rawSessions, defaultMachineId: machineId), next: next, error: nil)
     }
 
-    private static func remoteSessions(from rawSessions: [[String: Any]], defaultMachineId: String?) -> [RemoteSessionInfo] {
+    nonisolated private static func remoteSessions(from rawSessions: [[String: Any]], defaultMachineId: String?) -> [RemoteSessionInfo] {
         rawSessions.compactMap { item -> RemoteSessionInfo? in
             guard let id = item["id"] as? String,
                   let sourceChatId = item["sourceChatId"] as? String,

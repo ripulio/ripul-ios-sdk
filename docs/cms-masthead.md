@@ -16,6 +16,20 @@ This is the iPhone half of `docs/plans/cms-masthead-and-form-presentation.md`. T
 - **Buttons** are `ToolbarItemGroup(placement: .primaryAction)`: the system's own bar buttons, not drawn on the band.
 - **The band** fills with a palette role or the theme's brand gradient (`runtime.theme.gradient`). Its title is `.system(size:weight:)` at the style's size, two lines at most, shrinking to fit.
 
+## Title beside Back on iOS
+
+Set `masthead.titlePlacement` on a page or `action.form.titlePlacement` on a form to `"navigationBar"` to place the title and subtitle alongside Back on a pushed screen. The band still supplies the colour and overlap. The system bar owns the buttons and the stack. A pushed form passes the placement to its steps and choice pages. Root pages, embedded pages and accessibility text sizes keep the full band. Sheets and forms with `masthead: false` retain their own controls.
+
+The iOS sample preview also exercises three optional style properties. `barTitleLeading: true` puts the navigation title next to Back. `lightStatusBar: true` asks for light controls over a dark masthead, including the status bar on iOS 27. A full-bleed custom header uses the default masthead’s contrast. `navigationOverlap` lets a centred form total use up to 44 points between the navigation controls. Accessibility sizes keep a separate row. All three options default to off. The preview supplies these values through its local theme callback.
+
+Check long titles, unsaved changes, the presentation menu and a scrolled return before enabling it on a site.
+
+### Choosing a Back button on iPhone
+
+An iOS host can supply its own arrow with `.cmsBackArrow(Image("BackArrow"))` on `CmsAppView`. Put a `deviceSetting` block in Settings with `setting` set to `backButtonStyle`. Its optional `label`, `nativeLabel` and `arrowLabel` name the control and its two choices. The control appears only when the host supplies artwork.
+
+The iOS button is the default. Each site stores its choice on this device separately from the form presentation preference. The choice applies to pushed pages, forms and nested choices. It leaves sheet dismissal and the confirmation for unsaved changes in place. Keep the visible arrow inside a 44-point touch target and centre the leading title and optional subtitle together against that row.
+
 ## A record form as a page
 
 `CmsRecordFormPresenter` sends every opener here: a row's `openRowForm`, a card's `open.form`, a calendar day's add, and an action button's own form, which now goes through the presenter as `CmsRecordFormRequest(mutationSlug:inputs:onSave:)`.
@@ -29,11 +43,14 @@ This is the iPhone half of `docs/plans/cms-masthead-and-form-presentation.md`. T
   - With nothing changed it is the system's back button, and swiping back works.
   - With changes it is a Back button that asks "Discard your changes?", as a sheet can't be swiped away while it has changes.
   - Saving or deleting pops the form and its steps (`closeFormPage`).
+  - On iOS, `form.dismissParentOnSave` can name a chooser page by slug. A successful save closes that page too when it immediately precedes the pushed form. Back, Discard, Delete and changing the presentation keep the chooser. A sheet ignores this setting. A form that reloads in place stays open.
+  - A record form's iOS list choice can set `choicePresentation` to `fullScreen`. This uses the same options, search and create logic as a pushed list. Its title uses the input placeholder or label, with the current step title below it. The search field is visible immediately. Back leaves the choice untouched. Ordinary lists continue to push.
+  - The iOS `cards` block accepts `dismissAfter` with the slug of a direct card mutation. Use this on a pushed detail page when an action such as archiving retires the current item. A successful match dismisses that presentation. A refusal or cancellation leaves the detail open.
 - **Steps** are pushed on the same stack, each step presenting the next (`navigationDestination(isPresented:)`).
   - Only a step that exists builds the next one. The first build built destinations without end and crashed WAC Next.
   - On a page-form, a step's question is the band's title and its progress and title ("Step 2 of 3 · Dates") are the band's subtitle, so nothing straddles the band's edge.
 - **The runtime:** what a page-form pushes (the next step, a `list` choice's screen) is given the runtime as an environment object. A destination takes the tab stack's environment, not the form's, and a pushed room list crashed the Playground without it.
-- **The quick flip:** with `viewerChoice` on, the bar's overflow menu (`.secondaryAction`) has "Open as page" or "Open as sheet". It closes the form, stores the choice and opens it the other way, after the close has finished, with what was typed (`CmsRecordFormRequest.draft`).
+- **The quick flip** adds “Open as page” or “Open as sheet” to the toolbar when `viewerChoice` is on. It keeps the draft and remembers the choice. Use `formPresentation.quickFlip: false` to offer this preference only in Settings.
 
 ## A host app's own screen: `cmsSiteMasthead`
 

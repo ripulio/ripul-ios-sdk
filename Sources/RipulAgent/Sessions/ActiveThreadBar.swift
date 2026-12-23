@@ -99,7 +99,12 @@ struct ActiveThreadBar: View {
     @State private var showingPicker = false
 
     private var rawChatId: String? { bridge.currentSourceChatId }
-    private var resolvedChatId: String? { bridge.canonicalHostChatId(for: rawChatId) }
+    private var resolvedChatId: String? {
+        guard let canonical = bridge.canonicalHostChatId(for: rawChatId) else { return nil }
+        // Room topics are surfaced by RoomTopicsOverlayView rather than the single bottom bar.
+        if canonical.hasPrefix("room_") { return nil }
+        return canonical
+    }
 
     var body: some View {
         let threads = store.activeThreads

@@ -7,9 +7,12 @@ import RipulAgent
 @main
 struct CmsAppViewHost: App {
     static let cmsId = "cms_yiqxgp66pbjs"
-    static let siteKey = "pk_live_dag96obwwcp3kqsa0mfkj26p"
+    static let siteKey = ProcessInfo.processInfo.environment["PLAYGROUND_SITE_KEY"] ?? "pk_test_configure_me"
 
     init() {
+        #if DEBUG
+        TouchDispatchProbe.setLogsEveryTouch(true)  // [TOUCHCUT]: a touch that what is over the page never heard
+        #endif
         if CommandLine.arguments.contains("--fresh") {
             UserDefaults.standard.removeObject(forKey: "io.ripul.cms.app.tab.\(Self.cmsId)")
         }
@@ -17,7 +20,7 @@ struct CmsAppViewHost: App {
 
     /// `--refused`: a key the server turns away, so the site never loads.
     static var key: String {
-        CommandLine.arguments.contains("--refused") ? "pk_live_not_a_real_key" : siteKey
+        CommandLine.arguments.contains("--refused") ? "pk_test_not_a_real_key" : siteKey
     }
 
     /// `--page <slug>`: open that page once the site has loaded.
@@ -29,21 +32,33 @@ struct CmsAppViewHost: App {
 
     var body: some Scene {
         WindowGroup {
-            CmsAppView(
-                cmsId: Self.cmsId,
-                clientConfig: CmsClientConfig(getToken: { nil }),
-                visitorSiteKey: Self.key,
-                hostTabs: [
-                    CmsAppHostTab(id: "account", title: "Account", systemImage: "person.crop.circle") {
-                        List {
-                            Text("Signed in as a visitor")
-                            Button("Sign out", role: .destructive) {}
-                        }
-                        .navigationTitle("Account")
-                    }
-                ],
-                initialPageSlug: Self.page
-            )
+            if CommandLine.arguments.contains("--dev-tools") {
+                DevToolsFixture()
+            } else if CommandLine.arguments.contains("--launch-museum") {
+                MuseumLaunchFixture()
+            } else if CommandLine.arguments.contains("--presentations") {
+                PresentationFixture()
+            } else {
+                visitorView
+            }
         }
+    }
+
+    private var visitorView: some View {
+        CmsAppView(
+            cmsId: Self.cmsId,
+            clientConfig: CmsClientConfig(getToken: { nil }),
+            visitorSiteKey: Self.key,
+            hostTabs: [
+                CmsAppHostTab(id: "account", title: "Account", systemImage: "person.crop.circle") {
+                    List {
+                        Text("Signed in as a visitor")
+                        Button("Sign out", role: .destructive) {}
+                    }
+                    .navigationTitle("Account")
+                }
+            ],
+            initialPageSlug: Self.page
+        )
     }
 }

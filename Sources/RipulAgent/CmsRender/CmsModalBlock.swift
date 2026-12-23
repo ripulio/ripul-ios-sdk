@@ -23,8 +23,20 @@ struct CmsModalBlockView: View {
     @State private var sheetPresented = false
 
     private var watchSlug: String { block.props.string("watchQuerySlug") ?? "" }
-    private var hasSelection: Bool { !(runtime.selections[watchSlug] ?? []).isEmpty }
-    private var title: String { block.props.string("title") ?? "Edit record" }
+    private var openKey: String { CmsCardAction.modalOpenKey(block.slug ?? "") }
+    private var activeRow: [String: CmsJSON]? {
+        if !watchSlug.isEmpty, let row = runtime.selections[watchSlug]?.first { return row }
+        if !openKey.isEmpty, let row = runtime.selections[openKey]?.first { return row }
+        return nil
+    }
+    private var hasSelection: Bool { activeRow != nil }
+    private var title: String {
+        let raw = block.props.string("title") ?? "Edit record"
+        guard raw.contains("{"), let row = activeRow else { return raw }
+        let filled = (CmsListRowLayout.fill(raw, row: row) { CmsColumnPresentation(key: $0, json: [:]) } ?? "")
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+        return filled.isEmpty ? raw : filled
+    }
     private var backdropCloses: Bool { block.props.bool("backdropCloses") ?? true }
     private var children: CmsPageBlocks {
         block.children ?? .list(items: [], frame: nil)
@@ -47,7 +59,7 @@ struct CmsModalBlockView: View {
     }
 
     private func sync(_ has: Bool) {
-        guard !watchSlug.isEmpty else { return }
+        guard !watchSlug.isEmpty || !openKey.isEmpty else { return }
         if usesSheet {
             if sheetPresented != has { sheetPresented = has }
         } else if has {
@@ -73,9 +85,11 @@ struct CmsModalBlockView: View {
     }
 
     private func clearSelection() {
-        guard !watchSlug.isEmpty else { return }
-        if !(runtime.selections[watchSlug] ?? []).isEmpty {
+        if !watchSlug.isEmpty, !(runtime.selections[watchSlug] ?? []).isEmpty {
             runtime.setSelectedRows(watchSlug, rows: [])
+        }
+        if !openKey.isEmpty, !(runtime.selections[openKey] ?? []).isEmpty {
+            runtime.setSelectedRows(openKey, rows: [])
         }
     }
 
@@ -83,7 +97,8 @@ struct CmsModalBlockView: View {
         VStack(spacing: 0) {
             HStack {
                 Text(title)
-                    .font(.headline)
+                    .font(runtime.theme.font(.headline, weight: .semibold))
+                    .foregroundStyle(runtime.theme.textPrimary)
                     .lineLimit(1)
                 Spacer()
                 Button {
@@ -92,13 +107,15 @@ struct CmsModalBlockView: View {
                 } label: {
                     Image(systemName: "xmark")
                         .font(.footnote.weight(.semibold))
+                        .foregroundStyle(runtime.theme.textSecondary)
                         .padding(8)
-                        .background(Circle().fill(Color.secondary.opacity(0.12)))
+                        .background(Circle().fill(runtime.theme.surfaceMuted))
                 }
                 .buttonStyle(.plain)
             }
             .padding(.horizontal, 16)
             .padding(.vertical, 12)
+            .background(runtime.theme.paper)
             Divider()
             if CmsDrawerOverlay.containsFill(children) {
                 CmsBlockContainerView(container: children)
@@ -111,7 +128,7 @@ struct CmsModalBlockView: View {
                 }
             }
         }
-        .background(runtime.theme.paper.ignoresSafeArea())
+        .background(runtime.theme.background.ignoresSafeArea())
         .environmentObject(runtime)
         .modifier(CmsModalSheetChrome(backdropCloses: backdropCloses))
     }

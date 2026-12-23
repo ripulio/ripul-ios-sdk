@@ -55,6 +55,8 @@ final class CmsRotaBuilderModel: ObservableObject {
 
     // MARK: - Props and data
 
+    var copy: CmsReconciliationCopy { CmsReconciliationCopy(runtime?.words ?? CmsSiteWords()) }
+
     func text(_ key: String, _ fallback: String = "") -> String {
         block?.props.string(key).flatMap { $0.isEmpty ? nil : $0 } ?? fallback
     }
@@ -133,7 +135,7 @@ final class CmsRotaBuilderModel: ObservableObject {
         if let l = localPlan, l.key == planKey { return planSaving ? "Saving…" : "Saved." }
         if let saved = savedPlanRow {
             let at = Impact.date(Rota.str(saved["updated_at"])).map { $0.formatted(.dateTime.day().month(.abbreviated).locale(Locale(identifier: "en_GB"))) } ?? ""
-            return "Saved \(at)\(Rota.str(saved["updated_by"]) == "ask wac" ? " by ask wac" : "")."
+            return "Saved \(at)\(Rota.str(saved["updated_by"]) == copy.assistant ? " by \(copy.assistant)" : "")."
         }
         if let e = earlierPlanRow {
             let label = Rota.str(e["mode"]) == "month" ? Rota.periodFor(Rota.str(e["period_start"]), mode: "month").label
@@ -420,7 +422,7 @@ final class CmsRotaBuilderModel: ObservableObject {
                         if let t = types.first(where: { $0.start == s.start && $0.end == s.end }) { x.typeId = t.id }
                         return x
                     }
-                    from = "what was worked last \(word) (wac in to wac out)"
+                    from = "what was worked last \(word) (\(copy.clockIn) to \(copy.clockOut))"
                 }
                 guard !source.isEmpty else {
                     notice = Notice(tone: "info", text: "Nothing to copy: there's no rota and nothing worked for \(prev.label). Build the \(word) instead.")
@@ -448,7 +450,7 @@ final class CmsRotaBuilderModel: ObservableObject {
                     let types = inputs.types, siteList = sites, names = Dictionary(people.map { ($0.code, $0.name) }, uniquingKeysWith: { a, _ in a })
                     let csv = Rota.csv(own, nameOf: { names[$0] ?? $0 }, typeName: { id in types.first { $0.id == id }?.name ?? "" },
                                        siteName: { id in siteList.first { $0.id == id }?.name ?? "" })
-                    let filename = "Rota \(CmsRotaTeamBlockView.rangeLabel(r.start, r.last)) \(r.start.prefix(4)) (wac Scheduling).csv"
+                    let filename = "Rota \(CmsRotaTeamBlockView.rangeLabel(r.start, r.last)) \(r.start.prefix(4)) (\(copy.configuredBrand.map { $0 + " " } ?? "")Scheduling).csv"
                     let store = text("reconcileStoreSlug")
                     let res = try await runtime.client.raw(filePath(store, query: ["filename": filename, "partition": account]),
                                                            method: "POST", data: Data(csv.utf8), contentType: "text/csv")
@@ -524,7 +526,7 @@ final class CmsRotaBuilderModel: ObservableObject {
         saveShift(next)
     }
 
-    // MARK: - The plan's sources and ask wac
+    // MARK: - The plan's sources and the assistant
 
     private func ask(_ prompt: String) { runtime?.ask(chat: text("askChat"), prompt: prompt) }
 
@@ -538,7 +540,7 @@ final class CmsRotaBuilderModel: ObservableObject {
         let extra = p.mode == "week" ? "0, since the day's numbers already cover it" : "people to add to each shift that day, negative for fewer"
         return [
             intro, "", "```steps",
-            "In wac, \"wac in\" means clocking in and \"wac out\" means clocking out: always use those words.",
+            "Use \(j(copy.clockIn)) for clocking in and \(j(copy.clockOut)) for clocking out.",
             "The plan is for \(p.mode == "week" ? "the week of \(p.label)" : p.label): \(p.mode) from \(p.start) to \(last). Its id is \"\(planKey)\", company_id \"\(account)\", mode \"\(p.mode)\", period_start \(p.start), period_end \(last).",
             "1. Read the plan with read_query \"rota_plans_for_selected_company\" (the row with that id). Its plan column is JSON: shifts [{id, name, start, end, breakMinutes, people: {mon..sun}, skill, skillPeople, siteId, suggested}], special days [{id, date, label, extra, shiftId, suggested}], sources, and suggestion {from, at, cells, note}.",
             "2. \(readStep)",
@@ -546,7 +548,7 @@ final class CmsRotaBuilderModel: ObservableObject {
             "4. Work out what is on each day from \(p.start) to \(last): bookings, events, parties, functions, closures, and how big each is. Keep no customer names, emails or phone numbers.",
             "5. Make step 2 your smart suggestion for this \(unit). Keep the shifts already in the plan (and their ids) unless they plainly don't fit; if there are none, add the usual shifts from step 3, or from the document's opening hours, each {\"id\": \"<a new short id>\", \"name\": \"<Early, Late…>\", \"start\": \"HH:MM\", \"end\": \"HH:MM\", \"breakMinutes\": 30, \"people\": {\"mon\": 0, …}, \"skill\": \"\", \"skillPeople\": 0, \"siteId\": \"\", \"suggested\": true}. \(five) Add a special day {\"id\": \"<a new short id>\", \"date\": \"YYYY-MM-DD\", \"label\": \"<what is on, in a few words, like 3 parties · 90 guests>\", \"extra\": <\(extra)>, \"shiftId\": \"<the one shift it affects, or \"\">\", \"suggested\": true} for each busy or unusual date, so it shows over the rota.",
             "6. Set \"suggestion\": {\"from\": [<what you used, like \"your last 4 weeks\", \(j(name))>], \"at\": \"<now, ISO>\", \"cells\": [<\"<shift id>|<mon, tue, wed, thu, fri, sat or sun>\" for every number you set or changed>], \"note\": \"<the main reason in at most six words, like Saturday busier: 3 parties>\"}.",
-            "7. Save it with the rota_plan_save action: the same id, company_id, mode, period_start and period_end; plan = the whole plan as JSON, with {\"kind\": \"\(kind)\", \"name\": \(j(name)), \"at\": \"<now, ISO>\"} added to its sources; budget_gbp \(plan.budgetGbp.map(Rota.fmt) ?? "null") and budget_hours \(plan.budgetHours.map(Rota.fmt) ?? "null") as they are; updated_by \"ask wac\".",
+            "7. Save it with the rota_plan_save action: the same id, company_id, mode, period_start and period_end; plan = the whole plan as JSON, with {\"kind\": \"\(kind)\", \"name\": \(j(name)), \"at\": \"<now, ISO>\"} added to its sources; budget_gbp \(plan.budgetGbp.map(Rota.fmt) ?? "null") and budget_hours \(plan.budgetHours.map(Rota.fmt) ?? "null") as they are; updated_by \(j(copy.assistant)).",
             "8. Tell me in two short lines what you suggested and why, and that it is ready to check in step 2 before \"Build this \(unit)\".",
             "```",
         ].joined(separator: "\n")
@@ -588,7 +590,7 @@ final class CmsRotaBuilderModel: ObservableObject {
     }
 
     func tell(_ note: String) {
-        withBusy("Sending to ask wac…") { [self] in
+        withBusy("Sending to \(copy.assistant)…") { [self] in
             await askIntoPlan(name: "your note", kind: "note", intro: "For \(period.mode == "week" ? "the week of \(period.label)" : period.label): \(note)",
                               readStep: "What is on is in my message above. Ask me only if a date or a number is unclear.")
         }

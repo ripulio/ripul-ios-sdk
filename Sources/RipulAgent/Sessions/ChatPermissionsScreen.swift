@@ -99,6 +99,7 @@ struct ChatPermissionsScreen: View {
                 }
             }.ripulThemedList()
             .navigationTitle("Permissions")
+            .toolbar { ScreenHelpToolbar(key: "chatPermissions") }
             #if os(iOS)
             .navigationBarTitleDisplayMode(.inline)
             #endif

@@ -88,10 +88,3 @@ public enum CmsParameterKinds {
         }
     }
 }
-
-extension CmsJSON {
-    var arrayValue: [CmsJSON]? {
-        if case .array(let a) = self { return a }
-        return nil
-    }
-}

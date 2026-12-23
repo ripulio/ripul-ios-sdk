@@ -121,11 +121,16 @@ struct NativeToolCodeBlock: View {
                                 .accessibilityIdentifier("\(identifier).divider.\(index)")
                             }
                             let end = index + 1 < sectionStarts.count ? sectionStarts[index + 1] : colouredLines.count
+                            let partAttributed = colouredLines[(start + 1)..<end].reduce(colouredLines[start]) { $0 + AttributedString("\n") + $1 }
+                            let partPlain = String(partAttributed.characters)
                             wrapping {
-                                Text(colouredLines[(start + 1)..<end].reduce(colouredLines[start]) { $0 + AttributedString("\n") + $1 })
+                                Text(partAttributed)
                                     .font(.ripul(.callout, family: .code)).textSelection(.enabled)
                                     .fixedSize(horizontal: !currentWraps, vertical: true)
-                                    .accessibilityIdentifier("\(identifier).part.\(index)")
+                                    .accessibilityRepresentation {
+                                        Text(partPlain)
+                                            .accessibilityIdentifier("\(identifier).part.\(index)")
+                                    }
                             }
                         }
                     }
@@ -297,6 +302,7 @@ struct NativeToolCodeBlock: View {
             ScrollView(.horizontal) {
                 content().fixedSize(horizontal: true, vertical: true)
             }
+            .fixedSize(horizontal: false, vertical: true)
         }
     }
 }
@@ -587,12 +593,33 @@ struct NativeToolImage: View {
     let source: String
     @State private var zoomed = false
     static func source(_ object: [String: CmsJSON]) -> String? {
-        if let source = object.string("imageData") { return source }
-        if object.string("type") == "image", let data = object.string("data") {
-            return data.hasPrefix("data:") ? data : "data:\(object.string("mimeType") ?? object.string("mediaType") ?? "image/png");base64,\(data)"
+        allSources(object).first
+    }
+
+    static func allSources(_ object: [String: CmsJSON]) -> [String] {
+        var out: [String] = []
+        func validDataOrUrl(_ raw: String?, defaultMime: String = "image/jpeg") -> String? {
+            guard let raw, !raw.isEmpty, !raw.hasPrefix("[attached as image") else { return nil }
+            if raw.hasPrefix("data:") || raw.hasPrefix("https://") || raw.hasPrefix("http://") { return raw }
+            if raw.count > 64 { return "data:\(defaultMime);base64,\(raw)" }
+            return nil
         }
-        if let blob = object["blobs"]?.toolArray?.first?.objectValue { return source(blob) }
-        return nil
+        if let s = validDataOrUrl(object.string("imageData")) { out.append(s) }
+        if object.string("type") == "image", let data = object.string("data"),
+           let s = validDataOrUrl(data, defaultMime: object.string("mimeType") ?? object.string("mediaType") ?? "image/png") {
+            out.append(s)
+        }
+        for (key, mime) in [("jpeg", "image/jpeg"), ("screenshotJpegBase64", "image/jpeg"), ("png", "image/png")] {
+            if let s = validDataOrUrl(object.string(key), defaultMime: mime) { out.append(s) }
+        }
+        if let blobs = object["blobs"]?.toolArray {
+            for blob in blobs {
+                if let bo = blob.objectValue {
+                    out.append(contentsOf: allSources(bo))
+                }
+            }
+        }
+        return out
     }
     @ViewBuilder private var picture: some View {
         if source.hasPrefix("data:"), let encoded = source.components(separatedBy: ",").last, let data = Data(base64Encoded: encoded) {

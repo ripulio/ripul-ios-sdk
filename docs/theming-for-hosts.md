@@ -393,7 +393,7 @@ extension RipulColorRole {
     static let cream = RipulColorRole("cream", default: "#F4EBDD", dark: "#2A2418")
 }
 
-Text("Sandsend").foregroundStyle(.ripul(.navy))
+Text("Harborview").foregroundStyle(.ripul(.navy))
 Rectangle().fill(Color.ripul(.cream))
 view.backgroundColor = .ripul(.navy)
 RipulTheme.isDefault(.navy)        // true until a theme names it

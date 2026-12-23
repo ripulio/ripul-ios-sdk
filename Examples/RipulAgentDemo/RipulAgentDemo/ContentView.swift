@@ -10,7 +10,7 @@ struct ContentView: View {
     @State private var agentReady = false
     @State private var permissionDenied = false
     @AppStorage("agentBaseURL") private var baseURLString = AgentConfiguration.defaultBaseURL.absoluteString
-    @AppStorage("agentSiteKey") private var siteKey = "pk_live_2pakky4z3s9674wu9zvvgzze"
+    @AppStorage("agentSiteKey") private var siteKey = ""
 
     private var agentConfiguration: AgentConfiguration {
         AgentConfiguration(

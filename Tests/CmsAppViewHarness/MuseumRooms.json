@@ -1,0 +1,34 @@
+{
+  "id": "museum", "landingPageId": "exhibit",
+  "queries": [{"slug":"rooms"}, {"slug":"map"}],
+  "recordEditSessions":[{"schemaVersion":1,"slug":"admission","mutationSlug":"visit_options","privateReceipt":{
+    "originId":"museum","path":"/members/current","method":"PATCH","sessionBound":true,"successPath":"success",
+    "identity":[{"field":"member","readPath":"member.id","bindRow":false}],
+    "fields":[
+      {"field":"code","type":"text","label":"Member code","readPath":"member.details.code","writePath":"member.details.code"},
+      {"field":"audio","type":"boolean","label":"Audio guide","readPath":"member.details.audio","writePath":"member.details.audio"}
+    ]
+  }}],
+  "mutations": [
+    {"slug":"visit_options","action":{"enabled":true,"form":{"editSessionSlug":"admission","title":"Guide settings","sections":[]}}},
+    {"slug":"fold", "invalidateQueries":["rooms"]},
+    {"slug":"reveal", "invalidateQueries":["rooms"]}
+  ],
+  "pages": [
+    {"id":"exhibit", "slug":"exhibit", "bodyType":"blocks", "title":"Galleries", "blocks":{"layout":"list","items":[
+      {"id":"floor","type":"layout","props":{"query":"map","root":{"kind":"row","gap":"md","children":[
+        {"kind":"overlay","height":40,"width":40,"children":[
+          {"kind":"icon","sf":"building.columns.fill","color":"primary","size":30},
+          {"kind":"image","chain":[{"source":"crests","column":"room"}],"fit":"fit","width":40,"height":40,"placeholder":"transparent"}
+        ]},
+        {"kind":"text","text":"Gallery guide","style":"headline","tap":{"open":{"form":{"mutationSlug":"visit_options"}}}}
+      ]}}},
+      {"id":"art","type":"richList","props":{
+        "querySlug":"rooms","rowKey":"id","surface":"cards","scroll":"page",
+        "grouping":{"rowKindColumn":"kind","disclosure":{"column":"parent","expandedColumn":"open","action":{"run":"reveal"},"accessibilityLabelColumn":"action"}},
+        "row":{"leading":{"iconColumn":"symbol"},"title":{"textColumn":"name"},"subtitle":{"textColumn":"caption"},"fold":{"style":"section","detailColumn":"period","chevronPlacement":"trailing","labelColumn":"name","iconColumn":"arrow","accessibilityLabelColumn":"action"}},
+        "interactions":{"foldTap":{"run":"fold"}}
+      }}
+    ]}}
+  ]
+}

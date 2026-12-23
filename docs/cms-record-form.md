@@ -1,5 +1,44 @@
 # A record's form, on iPhone
 
+## Date choices from the selected record
+
+Put a date input in its own section in a `cards` form. Set `dateChoicesFrom` to the name of a record value containing the choices. Bind that object in the row form's `values`. Only declare the date and record keys in the action inputs to keep presentation data out of the submission.
+
+The object provides `min` and `max` as inclusive ISO dates, an `options` array with a `date` and `label` per option and an `otherLabel` for the inline calendar. It can also supply a `message`, a shorter `summary` shown while the calendar is open and a `notice` below the choices. The calendar starts with the current selection or the first option. Invalid options and duplicate dates are skipped. Check the range and record again when saving.
+
+Use `startEmpty: true` on a required date to wait for an explicit selection. A single-screen `cards` form with `presentation: "sheet"` and `stepButtonPlacement: "inline"` puts Cancel and Save below the fields. A form that only offers Save after changes keeps its toolbar so Cancel is always reachable.
+
+For mixed lists and calendar details, `unavailableMessageColumn` on a row form can explain why a read-only row has no form. A nonempty message on a row excluded by `onlyWhen` shows a notice when tapped. Editable rows still open their own forms.
+
+## Staged iOS step options
+
+In a pushed form, `stepButtonPlacement: "inline"` puts each step's action after the fields. It scrolls with the content. Other forms keep their bottom action. An underlined number can put a short hint below its field using `detail`.
+
+Set `advanceOnChoice: true` on a step with a single required string input and a fixed list of distinct choices to move forward when an option is tapped. This also works when reselecting the current choice after Back. A later step's `showWhen` can skip that step. Choosing a value never submits a mutation. A final step or a step with other inputs retains the explicit button.
+
+On a step with a predecessor, `previousSummary` displays a template filled from the current draft. `previousLabel` names the button that returns to the preceding visible step without saving. It also enables the summary. Set `disableUntilValid` to keep a step's button disabled until that step's required values and validation rules pass. By default tapping the button flags outstanding issues beside the fields.
+
+An underlined field can show a `prefix` and `suffix` around the editable value. They stay out of the saved value. Use `suggestionStyle` of `list` for rows below the field or `menu` for presets next to a free-text or numeric field. `suggestionsTitle` labels the list or provides the VoiceOver label for the menu.
+
+### Native list editors
+
+For a list saved as a whole, set `listEditor` to a name registered on the host view with `.cmsListField`. The supplied SwiftUI view receives a binding to that input's array of CMS objects and the site theme. It can hold a separate draft in a sheet and update the binding on confirmation. The enclosing form owns submission, validation and discard. An unavailable editor leaves the array untouched. Lists with `removedItems` continue to use the built-in editor.
+
+A site can hold its editors itself, in its functions (`cmsListEditors(siteID:)`, `CmsListEditorLibrary.swift`). A list of pay rules (a collection) and a list of extra amounts are two examples.
+
+- **A collection's `summary`** may answer `readOnly`, `deleteTitle`, `deleteLabel` and `deleteMessage`. Its `state` action answers `{ notice, canAdd, canEdit, canDelete }` for the whole list.
+- **An item's own form** is laid out as any form is. Its feedback shows where `{ "message": true }` stands (or `"error"` and `"note"`, each in its place), else above Save. An answer of `{ "error": "" }` keeps Save off without a word.
+- **An amounts list** can also:
+  - take its currency sign from an input (`symbolFrom`);
+  - draw the form's own lines among its items (`linesFrom`: inputs or computed values that hold `{ name, detail, amount, start? }`). Everything with a time comes first, in order of time, then the person's own items, then the other lines;
+  - give an option a `detail`, shown under each of its items;
+  - answer `detail` with `{ detail, accent }`, where `accent` is the end of the detail that a tap changes.
+- **Reading computed values:** `reading` and `linesFrom` may name computed values. While a function works one out, the last settled answer stands.
+
+Site functions have 50 ms of the thread's own processor time, 4 MiB, and no `Date` or `Intl`. A text over 2,730 characters that holds any character past U+00FF is refused, so a function writes such characters as `\uXXXX`.
+
+## Record form model
+
 The iPhone half of `docs/plans/cms-record-form.md` (Peter, 29 October 2026: "Can you now look at the add/edit shift flows and port them across to CMS? Again lean away from specific WAC components"). One form adds and edits a record. It is described once on the mutation (`action.form`) and opened the same way from a button, a list row or a card. WAC's shift editor (`WACAddNewRecordVC`) is one configuration of it.
 
 The shapes and the expression language are the web's, settled in the plan ("Settled while building (web)"): `chrome-extension/packages/shared-types/src/cmsActions.ts` and `cmsFormExpr.ts`. The iPhone follows them to the same rules.
@@ -18,7 +57,9 @@ The shapes and the expression language are the web's, settled in the plan ("Sett
 - **Sections:**
   - `items` are input names and `{ row: [...] }`, with an optional `heading`.
   - `collapsible` sections start closed and open from their heading.
+  - On a single page with `style: "singleCard"` and `stepButtonPlacement: "inline"`, `revertOnCancel: true` disables Save until the draft changes. Cancel appears beside Save and restores the last saved values in place. Back still follows the form’s discard settings.
   - A section's `summary: { lines, total }` holds label, detail and amount lines, then the total. A line with `input` can be tapped to edit that input in a small sheet.
+  - On iOS, a summary input with `look: "amountPrompt"` opens a decimal alert. Its label, description, placeholder and optional currency prefix supply the prompt. Save writes a nonnegative amount with two fractional digits to the draft. Cancel preserves the previous value. When the input's `showWhen` condition fails, the summary stays readable without an edit action. A choice can use `optionsQuery.fills` to reset the amount on selection. Use a separate input for the original value when the receiving action needs to validate it.
   - Inputs no section names follow in a last section. Inputs that `values` bound but no section names (the key) are sent but never shown. Without a layout, only `id` is kept back.
 - **Tiles in a row:**
   - A timestamp shows its time big over a short date, and a tap opens its picker (see below). An empty one reads "Add".
@@ -42,6 +83,27 @@ The shapes and the expression language are the web's, settled in the plan ("Sett
 - **A summary line's detail is hidden** while any of its slots fills blank (before a job is chosen, "1 h ×" doesn't show), as on the web. The amount is blank then too.
 - **Closing with changes** asks "Discard your changes?", with Discard and Keep editing; the sheet can't be swiped away while it has changes.
 - **Delete** (with `deleteMutationSlug`) runs after that mutation's confirm message ("Delete this?" by default), with the same values (the row's key). `deleteLabel` ("Archive") names the row and the alert's button, as on the web; without it they read "Delete".
+- **A refusal the host words** (`CmsApiOperationRunner.Refusal`) shows in an alert with those words, and the draft stays as it was.
+
+## Raised cards
+
+`style: "cards"` with `sectionStyle: "raised"` gives each section a shadowed card, its heading above it in grey (`headingPlacement: "inside"` puts it on the card), and Cancel beside Save under the last one. In a sheet the headings are semibold, the cards' inset is 16 rather than 20, and the title takes the site's typeface.
+
+- **Sections:** `dividers: true` draws a line between rows. `{ "link": { icon, title, detail, open: { page, query, params } } }` is a row that closes the form, unsaved, and opens a page; `params` becomes the selected row of `query`.
+- **A summary line's `when`** (`{ input, in?, filled? }`, an input or a computed value) shows the line only while it holds. Older builds show every line.
+- **`start: "<list input>"`** opens that list's Add with the form. Closing it without an item closes the form, and adding one saves.
+- **`delete: { label, title, message, confirmLabel }`** words the delete button and its question, with the form's values in their slots.
+
+Inputs gain these, which older builds ignore:
+
+- **`toggle: { input, label }`** is a second mode for a number: a small button that flips a boolean input and clears what was typed, such as "£/hr" beside a multiplier.
+- **`prefixFrom`** names the input or computed value that holds a number's prefix.
+- **A conditional case's `placeholder`, `prefix` and `suffix`** change with its choices.
+- **`look: "track"`** on a segmented choice is a white segment on a grey track. It isn't drawn while one choice is left. `look: "system"` is the system's segmented control, in the site's typeface.
+- **`look: "stepper"`** on an integer changes it one at a time, between `validation` and `minFrom`/`maxFrom`, whichever is tighter. A blank takes the least once that is known.
+- **`dayRange: { from, until, legend? }`** on `choiceStyle: "dayOfMonthGrid"` shows the dates from one input's day to another's in place of 1 to 31, shaded up to the one chosen. The last is the day they lead to and can't be chosen. Choices that aren't a day are full-width buttons under the grid. The dates are the web's, held to `cmsDateSets.cases.json` (`grid`).
+
+A length list (`listEditor` of durations) can ask about an item that has a length and no times, with `question: { field, text, onLabel, offLabel, when, limit, limitMessage }`. It asks as the list closes, once for each new item, and keeps the answer on the item. A yes that takes the total past `limit` minutes becomes a no, and `limitMessage` says so. Lengths are kept to the second.
 
 ## How a date picker opens
 
@@ -113,6 +175,39 @@ This is the iPhone half of `docs/plans/cms-add-job.md` (Peter, 30 October 2026: 
   - Each is drawn into a rounded tile on white, `alwaysOriginal` so the menu keeps its colours: what WAC's `JobMenuFactory.avatarImage` does.
   - An option with no picture, or one that fails, is drawn as the same tile with its initials on its palette colour (`initialsTile`), so the rows line up. The rule is the web's, held to the `choiceTile` cases.
 - **Why not a custom popover like WAC's `GlassMorphMenu`?** The system menu already does what WAC's did with the native menu: glass, the morph, the picture, the subtitle and the tick. A custom one would only add control of the direction, which is WAC's reason in commit `6441c0b7e`. Native-first wins.
+
+## Icon and colour grids
+
+`choiceStyle: "iconGrid"` and `"colorGrid"` (the web's names) show every choice at once, eight to a line: an icon grid each option's `icon`, a colour grid its `color` as a swatch. The chosen one has the accent. On raised cards:
+
+- **`labelColor`** gives an input's label a palette role in place of plain ink.
+- **`tile: { icon, color }`** on a text input draws a tile beside it from what two other choices hold now, so a name shows with the icon and colour picked for it.
+
+## Copies of a form, kept by name
+
+`form.presets` lets a person keep what is on a form and start the next one from it (`CmsFormPresets.swift`). The site supplies all of it: one query, and one mutation with a form of its own.
+
+| Key | What it is |
+|---|---|
+| `querySlug`, `params` | The copies: `id`, `name`, `icon`, `color`, and a column for each input a copy fills in, named and shaped as that input's. `params` are templates over the form, as a choice list's. |
+| `beside`, `label` | The input the picker stands beside, and its words until one is picked. Without `beside` a form only keeps copies. |
+| `description` | The line under each name, a template over the row. |
+| `day`, `dayLabel` | The time a copy puts on the chosen day, at its own hour. Every other time, those inside lists too, keeps its distance from it, so a copy is as long as it was on the night the clocks change. |
+| `fills` | The inputs a copy fills in. One it says nothing of is emptied. A choice is made as a person would make it, only while it is still on offer, and stays as it is when the copy names none. |
+| `privateFills` | Those of them the host gives itself, through its `readPrivate`, so they are in no column. |
+| `save` | `{ mutationSlug, label, icon, showWhen }`: the row that keeps a copy. It opens that mutation's own form over this one, given the values it has inputs for. `showWhen` can read a computed value. |
+
+A picked copy is the form's until one of the values it gave changes. While it is, the row that keeps a copy is away. A page that finishes a record (a review) offers no copies. A copy that doesn't fit the form any more says so and fills nothing in.
+
+## Photos and files
+
+`attachments` on a compact, multiline text input puts a paperclip beside it and the record's files under it (`CmsFormAttachments.swift`): `{ querySlug, params, add, remove, title, removeMessage }`.
+
+- **The query** gives `id`, `name` with its extension, the `url` a file opens from and a small `thumb`.
+- **`add`** is sent `params` and `file`; **`remove`** is sent `params` and `file_id`. They can be one mutation.
+- **`file` is a name, not the file.** Declare it `private` in the operation and put it in the body with `localFields`: no function sees it. The host's transport calls `CmsUploads.form(body)`, which gives a form with the file in it, or nil for any other body.
+- **A record that isn't saved yet** can't fill in `params`, so its files wait on the phone. They follow once it is saved, named by what saving answered. If one fails, a note says so and the record stays saved.
+- **The camera** is offered where there is one and the app has an `NSCameraUsageDescription`. A picture goes as its pixels alone, as a JPEG of at most 4096 points a side: nothing of where or when it was taken goes with it. The most a file can be is 20 MB.
 
 ## Computed values
 
@@ -187,5 +282,5 @@ This is the iPhone half of `docs/plans/cms-add-job.md` (Peter, 30 October 2026: 
 ## Limits
 
 - **Endpoint follow-ups:** a follow-up call after an endpoint mutation (`endpoint.then`, in the plan) is the server's, not the form's.
-- **Saved entries, attachments, overtime and other rates:** the plan leaves them out.
+- **Copies and attachments** are iPhone only so far. The web's form leaves both out.
 - **The duration field** steps minutes by 5.

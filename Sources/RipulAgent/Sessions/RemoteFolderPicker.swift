@@ -206,6 +206,7 @@ public struct RemoteFolderBrowseSheet: View {
                 dismiss()
             }
             .navigationTitle("Choose Folder")
+            .toolbar { ScreenHelpToolbar(key: "newChat") }
             #if os(iOS)
             .navigationBarTitleDisplayMode(.inline)
             #endif

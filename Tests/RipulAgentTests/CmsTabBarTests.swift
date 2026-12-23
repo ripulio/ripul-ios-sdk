@@ -77,7 +77,7 @@ final class CmsTabBarTests: XCTestCase {
             {"label": "Jobs", "icon": "work", "targetPageSlug": "jobs", "targetViewRef": "grid:open"}
         ],
          "accessory": {"type": "actionButton", "props": {"label": "Clock in"}},
-         "minimizeOnScroll": false}
+         "minimizeOnScroll": false, "hideOnPush": true}
         """)
         let config = try XCTUnwrap(CmsTabBarConfig.find(shell: shell))
         XCTAssertEqual(config.items.map(\.label), ["Shifts", "Jobs"])
@@ -87,12 +87,14 @@ final class CmsTabBarTests: XCTestCase {
         XCTAssertEqual(config.accessory?.type, "actionButton")
         XCTAssertEqual(config.accessory?.props.string("label"), "Clock in")
         XCTAssertFalse(config.minimizeOnScroll)
+        XCTAssertTrue(config.hideOnPush)
     }
 
     func testDefaultsWhenPropsAreAbsent() throws {
         let config = try XCTUnwrap(CmsTabBarConfig.find(shell: try shell(tabBarProps: "{}")))
         XCTAssertTrue(config.items.isEmpty)
         XCTAssertNil(config.accessory)
+        XCTAssertFalse(config.hideOnPush)
         XCTAssertTrue(config.minimizeOnScroll, "minimizeOnScroll defaults on")
         XCTAssertTrue(config.toolbar.isEmpty)
     }

@@ -28,18 +28,18 @@ struct CmsSelectionMenuBlockView: View {
         switch runtime.state(for: querySlug) {
         case .idle, .loading:
             Text("Loading…")
-                .font(.caption)
+                .font(runtime.theme.font(.caption))
                 .foregroundColor(.secondary)
         case .waiting(let reason):
             Text(reason)
-                .font(.caption)
+                .font(runtime.theme.font(.caption))
                 .foregroundColor(.secondary)
         case .error(let message):
             CmsQueryErrorView(message: message, querySlug: querySlug)
         case .ok(let result):
             if result.rows.isEmpty {
                 Text(emptyLabel)
-                    .font(.caption)
+                    .font(runtime.theme.font(.caption))
                     .foregroundColor(.secondary)
             } else {
                 options(rows: result.rows)
@@ -69,7 +69,7 @@ struct CmsSelectionMenuBlockView: View {
         } label: {
             HStack {
                 Text(label)
-                    .font(.subheadline)
+                    .font(runtime.theme.font(.subheadline))
                     .foregroundColor(.primary)
                     .multilineTextAlignment(.leading)
                 Spacer(minLength: 8)

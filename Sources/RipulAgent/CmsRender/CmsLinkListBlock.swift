@@ -14,7 +14,7 @@ struct CmsLinkListBlockView: View {
     @EnvironmentObject var runtime: CmsRuntime
     @Environment(\.openURL) private var openURL
     /// Runs a row's swipe actions (an item's `swipe`, CmsSwipe).
-    @StateObject private var swipeRunner = CmsRowActionRunner()
+    @StateObject private var swipeRunner = CmsItemActionRunner()
 
     var body: some View {
         let style = runtime.listStyle(for: block)
@@ -38,7 +38,7 @@ struct CmsLinkListBlockView: View {
                 }
             }
         }
-        .modifier(CmsRowActionRunnerPresenter(runner: swipeRunner, runtime: runtime))
+        .modifier(CmsItemActionRunnerPresenter(runner: swipeRunner, runtime: runtime))
         .cmsInspectorID("Cms.linkList")
     }
 
@@ -78,6 +78,9 @@ struct CmsLinkListBlockView: View {
             }
         }
         .buttonStyle(.plain)
+        .modifier(CmsBlockItemPlaceModifier(blockId: block.id) {
+            block.props["items"]?.arrayValue?.firstIndex { $0.objectValue == item.fields }.map { CmsBlockItem(index: $0) }
+        })
         .accessibilityIdentifier("cms.linkList.\(item.targetPageSlug ?? item.label)")
         .cmsInspectorID("Cms.linkList.row")
     }

@@ -246,4 +246,61 @@ final class CmsPortalThemeTests: XCTestCase {
         XCTAssertEqual(items.map(\.title), ["A", ""])
         XCTAssertEqual(items.last?.detail, "Only detail")
     }
+
+    func testHostThemeSourceInheritsRipulThemeLive() throws {
+        let docJSON = """
+        {
+          "schema": 1,
+          "name": "Test Warm",
+          "palette": {
+            "teal": { "light": "#1f6f70", "dark": "#62b9b4" },
+            "paper": { "light": "#f8f4ec", "dark": "#1b1d2e" },
+            "card": { "light": "#fffdf9", "dark": "#262940" },
+            "ink": { "light": "#23253a", "dark": "#f8f4ec" }
+          },
+          "roles": {
+            "ripul.accent": "teal",
+            "ripul.surfaceSunken": "paper",
+            "ripul.surface": "card",
+            "ripul.text": "ink"
+          }
+        }
+        """
+        let previous = RipulTheme.adoptedDocumentData
+        defer { try? RipulTheme.adopt(documentData: previous ?? Data("{}".utf8)) }
+        try RipulTheme.adopt(documentData: Data(docJSON.utf8))
+
+        // Site has a completely different blue palette + forced light mode, plus cardRadius 14.
+        let siteConfig = CmsPortalThemeConfig(
+            mode: "light",
+            palette: .init(primary: "#2563EB", background: "#F4F6FA", paper: "#FFFFFF"),
+            shape: .init(borderRadius: 12, cardRadius: 14)
+        )
+        let hostLight = CmsPortalTheme(config: siteConfig, effectiveDark: false, source: .host)
+        XCTAssertEqual(hostLight.primaryRGBA, CmsRGBA(css: "#1f6f70"))
+        XCTAssertEqual(hostLight.roleRGBA[.background], CmsRGBA(css: "#f8f4ec"))
+        XCTAssertEqual(hostLight.roleRGBA[.paper], CmsRGBA(css: "#fffdf9"))
+        XCTAssertEqual(hostLight.roleRGBA[.text], CmsRGBA(css: "#23253a"))
+        XCTAssertFalse(hostLight.setsPageBackground, "host screen owns page background")
+        XCTAssertEqual(hostLight.cardRadius, 14, "structural site radii are preserved")
+
+        let hostDark = CmsPortalTheme(config: siteConfig, effectiveDark: true, source: .host)
+        XCTAssertTrue(hostDark.isDark, "host source follows OS/host appearance, ignoring site mode: light")
+        XCTAssertEqual(hostDark.primaryRGBA, CmsRGBA(css: "#62b9b4"))
+        XCTAssertEqual(hostDark.roleRGBA[.background], CmsRGBA(css: "#1b1d2e"))
+        XCTAssertEqual(hostDark.roleRGBA[.paper], CmsRGBA(css: "#262940"))
+    }
+
+    func testFaceNameResolvesWeightedPostScriptFaces() {
+        // Multi-face families like Avenir Next ignore `.weight(...)` when constructed
+        // from the family name alone; resolving the installed PostScript face ensures
+        // every requested weight renders with its true glyph thickness.
+        XCTAssertEqual(CmsPortalTheme.faceName(family: "Avenir Next", weight: .regular), "AvenirNext-Regular")
+        XCTAssertEqual(CmsPortalTheme.faceName(family: "Avenir Next", weight: .medium), "AvenirNext-Medium")
+        XCTAssertEqual(CmsPortalTheme.faceName(family: "Avenir Next", weight: .semibold), "AvenirNext-DemiBold")
+        XCTAssertEqual(CmsPortalTheme.faceName(family: "Avenir Next", weight: .bold), "AvenirNext-Bold")
+        XCTAssertEqual(CmsPortalTheme.faceName(family: "Avenir Next", weight: .heavy), "AvenirNext-Heavy")
+        // Unknown families fall back cleanly to the requested family string.
+        XCTAssertEqual(CmsPortalTheme.faceName(family: "Nonexistent Font Family XYZ", weight: .bold), "Nonexistent Font Family XYZ")
+    }
 }

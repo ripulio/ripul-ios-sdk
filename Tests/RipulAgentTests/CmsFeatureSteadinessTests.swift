@@ -4,6 +4,30 @@ import XCTest
 final class CmsFeatureSteadinessTests: XCTestCase {
     private let home = CGPoint(x: 201, y: 822)
 
+    func testWideLabelKeepsTheRealCentreButtonWithoutAccessibilityLabels() {
+        // Five buttons on a 390 pt iPhone, the fourth with a label wider than its share.
+        let row: [CmsFeatureTabRow.Button] = [
+            (65, 80, 1), (125, 80, 1), (185, 80, 1), (251.5, 93, 1), (321.5, 87, 1)
+        ]
+        let indices = CmsFeatureTabRow.indices(row, tabCount: 5)
+        XCTAssertEqual(indices.map { row[$0].position }, [65, 125, 185, 251.5, 321.5])
+    }
+
+    func testCompactAndLensCopiesStayOutOfTheFullRow() {
+        let row: [CmsFeatureTabRow.Button] = [
+            (70, 85, 0.2), (140, 85, 1), (280, 104, 1), (350, 85, 1),
+            (210, 85, 1), (71, 85, 1), (30, 48, 1)
+        ]
+        XCTAssertEqual(CmsFeatureTabRow.indices(row, tabCount: 5), [5, 1, 4, 2, 3])
+    }
+
+    func testARealGapRetainsTheNeighbourFallbackEvenWithAnUnrelatedWideControl() {
+        let row: [CmsFeatureTabRow.Button] = [(65, 80, 1), (125, 80, 1), (245, 80, 1), (305, 80, 1)]
+        XCTAssertEqual(CmsFeatureTabRow.indices(row, tabCount: 5), [0, 1, 2, 3])
+        XCTAssertEqual(CmsFeatureTabRow.indices(row + [(86, 145, 1)], tabCount: 5), [0, 1, 2, 3])
+        XCTAssertEqual(CmsFeatureTabRow.indices([], tabCount: 5), [])
+    }
+
     func testSmallMovesPassAtOnce() {
         var s = CmsFeatureSteadiness()
         XCTAssertTrue(s.next(CGPoint(x: 201, y: 818), shown: home, now: 0).accept)

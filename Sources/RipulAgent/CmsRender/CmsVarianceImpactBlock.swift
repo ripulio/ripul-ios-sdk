@@ -1,9 +1,9 @@
 import SwiftUI
 
 /// Native twin of `varianceImpact` (VarianceImpactBlock.tsx +
-/// varianceImpact.ts): wac's impact, all time — every confirmed variance
+/// varianceImpact.ts): shift impact, all time — every confirmed variance
 /// (hours and £ in the worker's and the company's favour), what kinds, how
-/// they were found, the last 12 months, and the shifts wac has tracked. Reads
+/// they were found, the last 12 months, and the shifts the app has tracked. Reads
 /// two queries and changes nothing.
 ///
 /// Semantics: `summarise`, `shiftTotals`, `hoursLabel` and the kind/found
@@ -12,7 +12,7 @@ import SwiftUI
 /// bar chart for the months.
 ///
 /// The months are drawn with SwiftUI shapes, not Swift Charts: a host app with
-/// a CocoaPod named `Charts` (wac has danielgindi/Charts 3.6) links that pod's
+/// a CocoaPod named `Charts` (such as danielgindi/Charts 3.6) links that pod's
 /// Charts.framework in place of Apple's, and every Swift Charts symbol the SDK
 /// uses is then undefined at the host's link.
 struct CmsVarianceImpactBlockView: View {
@@ -33,12 +33,13 @@ struct CmsVarianceImpactBlockView: View {
         let vRows = rows(varianceSlug)
         let loading = !varianceSlug.isEmpty && vRows == nil
         let shifts = Impact.shiftTotals(rows(shiftsSlug) ?? [])
-        let impact = Impact.summarise(vRows ?? [], shifts: shifts)
+        let copy = CmsReconciliationCopy(runtime.words, props)
+        let impact = Impact.summarise(vRows ?? [], shifts: shifts, copy: copy)
         let since = impact.since ?? shifts.flatMap { Impact.date($0.firstDay) }
         let onBrand = runtime.theme.primaryContrast
 
         VStack(alignment: .leading, spacing: 16) {
-            let heading = props.string("heading") ?? "wac’s impact"
+            let heading = props.string("heading") ?? "Impact dashboard"
             if !heading.isEmpty {
                 Text(heading).font(.system(size: 22, weight: .bold)).tracking(-0.4)
             }
@@ -52,14 +53,14 @@ struct CmsVarianceImpactBlockView: View {
                 if loading {
                     ProgressView().tint(onBrand).padding(.vertical, 12)
                 } else if impact.count == 0 {
-                    Text("Every variance wac finds will add up here").font(.system(size: 24, weight: .bold))
-                    Text("A wac out or wac in corrected on the shifts is counted automatically. Anything else ticked off on Reconcile asks whether pay changed, either way, and only a yes is counted.")
+                    Text(props.string("emptyStateTitle") ?? "Every variance \(copy.brand) finds will add up here").font(.system(size: 24, weight: .bold))
+                    Text(props.string("emptyStateBody") ?? "A \(copy.clockOut) or \(copy.clockIn) corrected on the shifts is counted automatically. Anything else ticked off on Reconcile asks whether pay changed, either way, and only a yes is counted.")
                         .font(.system(size: 13.5)).opacity(0.9)
                 } else {
                     Text(impact.amount > 0 ? money(impact.amount) : Impact.hoursLabel(impact.hours))
                         .font(.system(size: 40, weight: .bold))
                     Text("of variance found and put right").font(.system(size: 14)).opacity(0.92)
-                    // For an employer wac's job is to find them money: that leads.
+                    // For an employer the goal is to find them money: that leads.
                     VStack(alignment: .leading, spacing: 8) {
                         pill("\(money(impact.company.amount)) found for your business", side: impact.company)
                         pill("\(money(impact.worker.amount)) put right for your team", side: impact.worker)
@@ -80,11 +81,11 @@ struct CmsVarianceImpactBlockView: View {
                 tile("Time to put right", impact.avgDaysToFix.map { $0 < 1 ? "Same day" : String(format: "%.1f days", $0) } ?? "–",
                      "From found to fixed, on average")
                 if let shifts {
-                    tile("Shifts tracked on wac", count(Int(shifts.shifts)), "\(Impact.hoursLabel(shifts.hours)) · \(count(Int(shifts.people))) people")
+                    tile(copy.configuredBrand.map { "Shifts tracked on \($0)" } ?? "Shifts tracked", count(Int(shifts.shifts)), "\(Impact.hoursLabel(shifts.hours)) · \(count(Int(shifts.people))) people")
                 }
             }
 
-            card(title: "What wac found") { bars(impact.byKind) }
+            card(title: "What \(copy.brand) found") { bars(impact.byKind) }
             card(title: "How it was found") { bars(impact.byFound) }
             card(title: "The last 12 months") { months(impact.byMonth) }
         }
@@ -219,7 +220,7 @@ struct Impact {
     var byMonth: [Bar] = []
 
     static let kindLabels = [
-        "wac_out": "No wac out", "wac_in": "No wac in", "hours": "Hours against the rota", "break": "Breaks",
+        "hours": "Hours against the rota", "break": "Breaks",
         "not_on_rota": "Not on the rota", "location_in": "Away from site", "location_out": "Away from site",
         "rule": "Rules", "other": "Other",
     ]
@@ -258,7 +259,7 @@ struct Impact {
 
     private static func round2(_ x: Double) -> Double { (x * 100).rounded() / 100 }
 
-    static func summarise(_ rows: [[String: CmsJSON]], shifts: ShiftTotals?, now: Date = Date()) -> Impact {
+    static func summarise(_ rows: [[String: CmsJSON]], shifts: ShiftTotals?, now: Date = Date(), copy: CmsReconciliationCopy = .init()) -> Impact {
         var out = Impact()
         var kinds: [String: Bar] = [:], found: [String: Bar] = [:]
         var kindOrder: [String] = [], foundOrder: [String] = []
@@ -286,7 +287,10 @@ struct Impact {
                 out.worker.count += 1; out.worker.amount += amount; out.worker.hours += hrs
             }
             out.count += 1
-            add(&kinds, &kindOrder, kindLabels[kind] ?? kindLabels["other"]!, amount, hrs)
+            let canonical = copy.kind(kind)
+            let label = canonical == "clock_in" ? "No \(copy.clockIn)" :
+                canonical == "clock_out" ? "No \(copy.clockOut)" : kindLabels[canonical] ?? kindLabels["other"]!
+            add(&kinds, &kindOrder, label, amount, hrs)
             add(&found, &foundOrder, foundByLabel(str(r["found_by"])), amount, hrs)
             if str(r["fixed_how"]) == "grid" { out.fixedOnShifts += 1 }
             if let when = fixedAt ?? foundAt {

@@ -22,4 +22,21 @@ public extension View {
         }
     }
 }
+
+extension View {
+    /// `keyboardType`, with a Done above a number pad, which has no return key to finish with.
+    func numberPad(_ type: UIKeyboardType) -> some View { modifier(NumberPad(type: type)) }
+}
+
+private struct NumberPad: ViewModifier {
+    let type: UIKeyboardType
+    @FocusState private var focused: Bool
+
+    func body(content: Content) -> some View {
+        content
+            .keyboardType(type)
+            .focused($focused)
+            .keyboardDoneButton(when: focused && (type == .numberPad || type == .decimalPad)) { focused = false }
+    }
+}
 #endif

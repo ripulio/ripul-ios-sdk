@@ -19,7 +19,7 @@ public enum NativeChatFixture {
     private static var streamTimer: Timer?
     private static var streamed = 0
 
-    /// Fills `store` with the named fixture (`bubbles`, `splits`) for `chatId` and holds it.
+    /// Fills `store` with the named fixture (`bubbles`, `splits`, `tools`) for `chatId` and holds it.
     /// `repeat`: the set that many times over (fresh ids, later times), for a chat longer than the
     /// list's steady band (160 rows) so a sweep mounts and measures rows as a real long chat does.
     public static func load(_ name: String, into store: NativeChatMessageStore, chatId: String?, stream: TimeInterval?,
@@ -27,18 +27,9 @@ public enum NativeChatFixture {
         stop()
         #if DEBUG
         let chat = chatId ?? store.currentChatId ?? "fixture"
-        guard name == "bubbles" || name == "splits" else { return }
+        guard name == "bubbles" || name == "splits" || name == "tools" else { return }
         isActive = true
-        let set = name == "splits" ? splits(chatId: chat) : bubbles(chatId: chat)
-        var rows: [[String: Any]] = []
-        for copy in 0..<max(1, min(count, 20)) {
-            rows += copy == 0 ? set : set.map { row in
-                var row = row
-                row["messageId"] = "\(row["messageId"] as? String ?? "fx")_r\(copy)"
-                row["timestamp"] = (row["timestamp"] as? Double ?? start) + Double(copy) * 86_400_000
-                return row
-            }
-        }
+        let rows = messages(name, chatId: chat, repeat: count)
         store.applyBackfill(rows, chatId: chat)
         PerfJournal.append("[FIXTURE] \(name) rows=\(store.rows.count) chat=\(chat)\(stream.map { " stream=\($0)s" } ?? "")")
         if let stream, stream > 0 {
@@ -55,6 +46,24 @@ public enum NativeChatFixture {
         #endif
     }
 
+    /// Shared input for the full app and the isolated scroll rig. Building it does
+    /// not set the global fixture flag or start a timer.
+    static func messages(_ name: String, chatId: String, repeat count: Int) -> [[String: Any]] {
+        guard ["tools", "splits", "bubbles"].contains(name) else { return [] }
+        let set = name == "tools" ? toolHistory(chatId: chatId)
+            : name == "splits" ? splits(chatId: chatId) : bubbles(chatId: chatId)
+        return (0..<max(1, min(count, 20))).flatMap { copy in
+            set.map { original in
+                var row = original
+                if copy > 0 {
+                    row["messageId"] = "\(row["messageId"] as? String ?? "fx")_r\(copy)"
+                    row["timestamp"] = (row["timestamp"] as? Double ?? start) + Double(copy) * 86_400_000
+                }
+                return row
+            }
+        }
+    }
+
     /// The page's messages apply again; any stream stops.
     public static func stop() {
         streamTimer?.invalidate()
@@ -67,6 +76,19 @@ public enum NativeChatFixture {
 
     /// Fixed timestamps a minute apart from a fixed start, so every run builds the same rows.
     private static let start: Double = 1_795_000_000_000
+
+    /// Many short text/tool pairs, rather than bubbles' very tall relayed messages:
+    /// a long sweep crosses enough rows to exercise host creation and eviction.
+    private static func toolHistory(chatId: String) -> [[String: Any]] {
+        var rows: [[String: Any]] = []
+        for index in 0..<16 {
+            let time = start + Double(index) * 120_000
+            rows += tools("fx_history_tools_\(index)", 1 + index % 3, chatId, time)
+            rows.append(assistant("fx_history_reply_\(index)", paragraphs(1 + index % 3), chatId, time + 60_000))
+        }
+        rows.append(note("fx_tool_history_end", "End of the tool history fixture.", chatId, start + 2_000_000))
+        return rows
+    }
 
     private static func bubbles(chatId: String) -> [[String: Any]] {
         var rows: [[String: Any]] = []

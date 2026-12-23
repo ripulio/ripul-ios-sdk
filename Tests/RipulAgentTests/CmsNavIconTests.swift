@@ -14,8 +14,8 @@ final class CmsNavIconTests: XCTestCase {
         #endif
     }
 
-    /// Every icon name the live sandsend site uses (pages, sidebars, tabs; 3 November 2026).
-    func testTheSandsendSitesIconsAllMap() {
+    /// Every icon name the live alderbay site uses (pages, sidebars, tabs; 3 November 2026).
+    func testTheAlderBaySitesIconsAllMap() {
         for key in ["business", "calendar", "calendar_month", "contacts", "dashboard", "document", "event", "favorite",
                     "forum", "group", "holiday", "home", "hotel", "info", "institution", "key", "lock", "login",
                     "loyalty", "mail", "map", "menu", "place", "receipt", "sparkles", "store"] {

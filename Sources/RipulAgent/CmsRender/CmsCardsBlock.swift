@@ -12,11 +12,15 @@ import UIKit
 struct CmsCardsBlockView: View {
     let block: CmsBlock
     @EnvironmentObject var runtime: CmsRuntime
+    @Environment(\.dismiss) private var dismissPage
+    @Environment(\.cmsCardSheets) private var cardSheets
+    @State private var hostSheet: CmsCardSheet.Request?
+    @State private var refreshOnDismiss: [String] = []
     @Environment(\.openURL) private var openURL
 
     /// Cards closed on this device (and this session's closes, before they save).
     @State private var closed: Set<String> = []
-    /// A card's `open: { form }`: the record form it opened.
+    /// A record form opened by a card directly or through a mutation.
     @State private var recordForm: CmsRecordFormRequest?
     /// Cards hidden while their closing mutation runs.
     @State private var closing: Set<String> = []
@@ -24,9 +28,15 @@ struct CmsCardsBlockView: View {
     @State private var requested: [String: (variant: String, row: [String: CmsJSON]?)] = [:]
     /// A variant shown while a button's mutation runs (`pending`).
     @State private var running: [String: String] = [:]
+    /// Cards currently executing a tap mutation (guards against rapid double-taps).
+    /// The mutation each card's press started, until it is answered.
+    @State private var inFlightCards: [String: String] = [:]
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var confirm: Confirm?
     @State private var asking: Ask?
     @State private var failure: String?
+    @State private var note: String?
+    @State private var safariLink: CmsInAppBrowserLink?
 
     private var props: CmsCardsProps { CmsCardsProps(runtime.resolvedProps(for: block)) }
     @Environment(\.cmsBleed) private var bleed
@@ -42,11 +52,16 @@ struct CmsCardsBlockView: View {
         let props = self.props
         let style = self.style
         let places = arrangedPlaces(props)
+        let coordinated = runtime.client.launchSession != nil
+        let pending = coordinated && props.initialQueries.contains { isLoading($0) }
+        let preview = pending && props.initialQueries.contains { runtime.previewRows($0) != nil }
         Group {
             switch props.display {
             case "carousel":
                 let cards = places.flatMap(\.cards)
-                if !cards.isEmpty {
+                if cards.isEmpty && pending {
+                    CmsCardsLoadingCard(style: style)
+                } else if !cards.isEmpty {
                     CmsPagedCarousel(ids: cards.map(\.id), options: props.carousel, style: style) { id in
                         if let card = cards.first(where: { $0.id == id }) { cardView(card, style: style) }
                     }
@@ -55,10 +70,14 @@ struct CmsCardsBlockView: View {
                 // The first place that isn't an error; a query still loading
                 // holds it as a loading card.
                 if let first = places.first {
-                    if case .loading = first {
-                        CmsCardsLoadingCard(style: style)
+                    if case .loading(_, let template) = first {
+                        if let template {
+                            cardView(template, style: style)
+                        } else {
+                            CmsCardsLoadingCard(style: style)
+                        }
                     } else if case .card = first, !swipeSet(for: first).isEmpty {
-                        GlassSwipeList([first], id: \.id, swipe: { swipeSet(for: $0) }) { place in
+                        GlassSwipeList([first], id: \.id, clips: false, swipe: { swipeSet(for: $0) }) { place in
                             placeView(place, props: props, style: style)
                         }
                     } else if let card = first.cards.first {
@@ -66,60 +85,62 @@ struct CmsCardsBlockView: View {
                     }
                 }
             default:
-                let shown = places.filter { if case .loading = $0 { return false }; return true }
+                let shown = coordinated ? places : places.filter {
+                    if case .loading(_, let template) = $0 { return template != nil }
+                    return true
+                }
                 if shown.contains(where: { !swipeSet(for: $0).isEmpty }) {
                     // Cards that swipe: the stack is a real List (the shared
                     // GlassSwipeList) with each card a row, for the system's
                     // swipe actions; it is as tall as its cards and doesn't scroll.
-                    GlassSwipeList(shown, id: \.id, spacing: style.number("surface", "gap"),
+                    GlassSwipeList(shown, id: \.id, spacing: style.number("surface", "gap"), clips: false,
                                    swipe: { swipeSet(for: $0) }) { place in
                         placeView(place, props: props, style: style)
                             .environment(\.cmsBleed, place.id == shown.first?.id ? bleed : bleed.map { _ in .sideways })
                             .environment(\.cmsOverlap, place.id == shown.last?.id ? overlap : 0)
                     }
                 } else {
-                VStack(alignment: .leading, spacing: style.number("surface", "gap")) {
-                    ForEach(shown) { place in
-                        placeView(place, props: props, style: style)
-                            // A bleeding block: only its first card runs under the status bar.
-                            .environment(\.cmsBleed, place.id == shown.first?.id ? bleed : bleed.map { _ in .sideways })
-                            // `overlap` grows only the last card's surface.
-                            .environment(\.cmsOverlap, place.id == shown.last?.id ? overlap : 0)
-                            .transition(.asymmetric(insertion: .opacity, removal: .move(edge: .leading).combined(with: .opacity)))
+                    // A query can remove an invisible loading place while a sibling
+                    // replaces its placeholders. Animate explicit actions in close()
+                    // and run(), so loading never animates the entire stack.
+                    VStack(alignment: .leading, spacing: style.number("surface", "gap")) {
+                        ForEach(shown) { place in
+                            placeView(place, props: props, style: style)
+                                // A bleeding block: only its first card runs under the status bar.
+                                .environment(\.cmsBleed, place.id == shown.first?.id ? bleed : bleed.map { _ in .sideways })
+                                // `overlap` grows only the last card's surface.
+                                .environment(\.cmsOverlap, place.id == shown.last?.id ? overlap : 0)
+                                .transition(.asymmetric(insertion: .opacity, removal: .move(edge: .leading).combined(with: .opacity)))
+                        }
                     }
-                }
-                .animation(.snappy, value: places.map(\.id))
                 }
             }
         }
-        .onAppear { loadQueries(props) }
-        .onAppear { closed = CmsCardsClosedStore.closed(cmsId: runtime.cmsId, blockId: blockKey) }
-        .ripulAlert("Confirm", isPresented: Binding(get: { confirm != nil }, set: { if !$0 { confirm = nil } })) {
+        .disabled(preview)
+        .allowsHitTesting(!preview)
+        .contentTransition(.opacity)
+        .animation(coordinated && !reduceMotion ? .easeOut(duration: 0.14) : nil, value: pending)
+        .onAppear {
+            loadQueries(props)
+            if !coordinated { closed = CmsCardsClosedStore.closed(cmsId: runtime.cmsId, blockId: blockKey) }
+        }
+        .ripulAlert(confirm?.title ?? "Confirm", isPresented: Binding(get: { confirm != nil }, set: { if !$0 { confirm = nil } })) {
             Button("Cancel", role: .cancel) {}
-            Button(confirm?.label ?? "Run") { if let c = confirm { execute(c.slug, params: c.params, card: c.card, pending: c.pending) } }
+            Button(confirm?.label ?? "Run", role: confirm?.destructive == true ? .destructive : nil) { if let c = confirm { execute(c.slug, params: c.params, card: c.card, pending: c.pending) } }
         } message: {
             Text(confirm?.message ?? "")
         }
         .ripulSheet(isPresented: Binding(get: { asking != nil }, set: { if !$0 { asking = nil } })) {
             if let ask = asking {
                 let def = runtime.mutationDefs[ask.slug]
-                let save: ([String: CmsJSON]) async -> String? = { form in
-                    var merged = ask.params
-                    merged.merge(form) { _, new in new }
-                    return await run(ask.slug, params: merged, card: ask.card, pending: ask.pending)
-                }
-                if let def, def.opensRecordForm {
-                    CmsRecordFormSheet(runtime: runtime, mutation: def, inputs: ask.inputs, values: ask.params, onSave: save)
-                } else {
-                    CmsActionInputSheet(
-                        runtime: runtime,
-                        title: def?.name.flatMap { $0.isEmpty ? nil : $0 } ?? ask.label,
-                        inputs: ask.inputs,
-                        confirmMessage: def?.confirmMessage,
-                        confirmLabel: ask.label,
-                        onSave: save
-                    )
-                }
+                CmsActionInputSheet(
+                    runtime: runtime,
+                    title: def?.name.flatMap { $0.isEmpty ? nil : $0 } ?? ask.label,
+                    inputs: ask.inputs,
+                    confirmMessage: def?.confirmMessage,
+                    confirmLabel: ask.label,
+                    onSave: ask.onSave
+                )
             }
         }
         .ripulAlert("Couldn't run that", isPresented: Binding(get: { failure != nil }, set: { if !$0 { failure = nil } })) {
@@ -127,24 +148,35 @@ struct CmsCardsBlockView: View {
         } message: {
             Text(failure ?? "")
         }
+        .ripulSheet(item: $hostSheet, onDismiss: {
+            for slug in refreshOnDismiss { runtime.invalidate(slug) }
+            refreshOnDismiss = []
+        }) { request in
+            cardSheets[request.name]?.content(request.params, runtime.theme)
+        }
         .modifier(CmsRecordFormPresenter(runtime: runtime, request: $recordForm))
+        #if canImport(SafariServices) && os(iOS)
+        .ripulSheet(item: $safariLink) { link in
+            CmsSafariSheetView(url: link.url).ignoresSafeArea()
+        }
+        #endif
+        .overlay(alignment: .bottom) {
+            if let note {
+                Text(note)
+                    .font(runtime.theme.words(.subheadline))
+                    .padding(.horizontal, 16).padding(.vertical, 10)
+                    .background(.regularMaterial, in: Capsule())
+                    .padding(.bottom, 8)
+                    .transition(.move(edge: .bottom).combined(with: .opacity))
+            }
+        }
         .cmsInspectorID("Cms.cards")
     }
 
     // MARK: Places
 
     private func loadQueries(_ props: CmsCardsProps) {
-        var slugs: Set<String> = []
-        for item in props.items {
-            switch item {
-            case .card(let card):
-                if let q = card.query { slugs.insert(q) }
-                for c in [card.when] + card.variants.map(\.when) { if case .rows(let q, _)? = c { slugs.insert(q) } }
-            case .rows(let rows):
-                slugs.insert(rows.query)
-            }
-        }
-        for slug in slugs { runtime.ensureLoaded(slug) }
+        for slug in props.initialQueries { runtime.ensureLoaded(slug) }
     }
 
     private func rows(_ slug: String) -> [[String: CmsJSON]]? {
@@ -169,13 +201,16 @@ struct CmsCardsBlockView: View {
         return nil
     }
 
-    /// A written card's `when` (or a variant's) reads its query's row, still loading.
+    /// A written card's top-level `when` reads its query's row, still loading.
+    /// Variant-only `when` conditions keep the base layout rendered crisply with
+    /// granular inline slot placeholders rather than redacting the whole card.
     private func waitsOnQuery(_ card: CmsCardInstance) -> Bool {
-        card.queryWaiting && ([card.card.when] + card.card.variants.map(\.when)).contains { $0?.column != nil }
+        card.queryWaiting && card.card.when?.column != nil
     }
 
     private func arrangedPlaces(_ props: CmsCardsProps) -> [CmsCardsPlace] {
-        CmsCards.places(items: props.items, rows: rows, loading: isLoading, failure: queryFailure,
+        CmsCards.places(items: props.items, rows: { rows($0) ?? runtime.previewRows($0) },
+                        loading: isLoading, failure: queryFailure,
                         visible: isVisible) { spec, value, groupRows in
             guard let header = spec.group?.header else { return nil }
             return CmsCards.headerText(header, groupColumn: spec.group?.by, value: value,
@@ -201,8 +236,12 @@ struct CmsCardsBlockView: View {
         switch place {
         case .card(let card):
             cardView(card, style: style)
-        case .loading:
-            CmsCardsLoadingCard(style: style)
+        case .loading(_, let template):
+            if let template {
+                cardView(template, style: style)
+            } else {
+                CmsCardsLoadingCard(style: style)
+            }
         case .group(_, let header, let display, let cards):
             VStack(alignment: .leading, spacing: 8) {
                 if let header {
@@ -242,6 +281,12 @@ struct CmsCardsBlockView: View {
         // Failed: only the sources the drawn parts read.
         let aliases = CmsCards.aliases(of: resolved.parts, card: instance.card, view: view, conditions: false)
         let statuses = aliases.map { status(instance, alias: $0) }
+        let pendingAliasSet = Set(aliases.filter { alias in
+            switch status(instance, alias: alias) {
+            case .pending, .later: return true
+            default: return false
+            }
+        })
         // Waiting: a condition reads a source still coming, or a `rows` condition's query still loads.
         let rowsLoading = ([instance.card.when] + instance.card.variants.map(\.when)).contains { c in
             if case .rows(let q, _)? = c { return isLoading(q) }
@@ -251,17 +296,16 @@ struct CmsCardsBlockView: View {
             || waitsOnSource(instance, columns: instance.card.conditionColumns)
         let failed = instance.queryFailed
             ?? statuses.compactMap { s -> String? in if case .failed(let m) = s { return m }; return nil }.first
+        let working = inFlightCards[instance.id], cardBusy = working != nil
+        // The control that was pressed says so where there is one; else the whole card does.
+        let shownOnControl = working.map { slug in resolved.parts.layout?.runs(slug) == true } ?? false
         return CmsCardFace(
             instance: instance,
             parts: resolved.parts,
             style: style,
             column: { presentation($0, instance: instance) },
-            pendingAlias: { alias in
-                switch status(instance, alias: alias) {
-                case .pending, .later: return true
-                default: return false
-                }
-            },
+            pendingAlias: { pendingAliasSet.contains($0) },
+            pendingAliases: pendingAliasSet,
             placeholder: waitingCard,
             queryWaiting: instance.queryWaiting,
             failed: failed,
@@ -273,18 +317,26 @@ struct CmsCardsBlockView: View {
                 }
             },
             perform: { action in
-                // A button's own label names its confirm, not "Run".
-                let label = (resolved.parts.buttons ?? []).first { $0.action == action }?.label ?? "OK"
+                // What was pressed names its confirm, not "Run".
+                let accessory = resolved.parts.accessory.flatMap { $0.action == action ? $0.label : nil }
+                let label = (resolved.parts.buttons ?? []).first { $0.action == action }?.label ?? accessory ?? "OK"
                 perform(action, card: instance, parts: resolved.parts, label: label)
             },
             closeCard: { close(instance, parts: resolved.parts) },
-            performOnRow: { action, row in
+            performOnRow: { action, row, label, held in
                 // A node in the card's layout acts on the row it reads (a repeated row's own).
                 var acting = instance
                 acting.row = row ?? instance.row
-                perform(action, card: acting, parts: resolved.parts, label: "OK")
+                perform(action, card: acting, parts: resolved.parts, label: label, held: held)
             }
         )
+        .modifier(CmsBlockItemPlaceModifier(blockId: block.id, reads: { text in
+            CmsListRowLayout.fill(text, row: instance.row ?? [:], column: { presentation($0, instance: instance) })
+                .map { runtime.resolveTemplate($0, rowContext: instance.row) }
+        }) { CmsCards.item(of: instance, look: resolved.variant, in: block.props["items"]?.arrayValue ?? []) })
+        .environment(\.cmsPrimitiveWorking, working)
+        .opacity(cardBusy && !shownOnControl ? 0.65 : 1)
+        .allowsHitTesting(!cardBusy)
         .onAppear { askForLaterRows(instance) }
     }
 
@@ -303,15 +355,16 @@ struct CmsCardsBlockView: View {
         }
     }
 
-    /// A swipe action: its own confirm text first, else the action as a button runs it.
+    /// A swipe action: its own question first, else the action as a button runs it.
     private func performSwipe(_ swipe: CmsSwipe.Action, card: CmsCardInstance, parts: CmsCardParts) {
         if case .run(let slug, let inputs, _) = swipe.action, let message = swipe.confirm,
            CmsActionForm.askedInputs(runtime.mutationDefs[slug], paramMap: inputs).isEmpty {
-            confirm = Confirm(slug: slug, params: CmsCards.inputs(inputs, row: card.row), card: card,
-                              pending: nil, label: swipe.label, message: message)
+            confirm = Confirm(slug: slug, params: CmsCards.inputs(inputs, row: card.row), card: card, pending: nil,
+                              title: swipe.confirmTitle, label: swipe.confirmLabel ?? swipe.label, message: message,
+                              destructive: swipe.confirmsInRed)
             return
         }
-        perform(swipe.action, card: card, parts: parts, label: swipe.label)
+        perform(swipe.action, card: card, parts: parts, label: swipe.label, destructive: swipe.confirmsInRed)
     }
 
     private func viewDef(_ instance: CmsCardInstance) -> CmsViewDef? {
@@ -350,13 +403,7 @@ struct CmsCardsBlockView: View {
     /// A slot's column: the rows item's column definition (format, rules,
     /// chip, picture), with a slot's own format (`{pay|£#,##0.00}`) over it.
     private func presentation(_ slot: String, instance: CmsCardInstance) -> CmsColumnPresentation {
-        let (column, format) = CmsCards.splitSlot(slot)
-        var json = (instance.columns ?? []).compactMap(\.objectValue).first {
-            $0.string("key") == column || $0.string("valueFrom") == column
-        } ?? [:]
-        if json["valueFrom"] == nil { json["valueFrom"] = .string(column) }
-        if let format { json["format"] = .string(format) }
-        return CmsColumnPresentation(key: column, json: json)
+        CmsCards.presentation(slot, columns: instance.columns)
     }
 
     // MARK: Actions
@@ -366,25 +413,26 @@ struct CmsCardsBlockView: View {
         var params: [String: CmsJSON]
         var card: CmsCardInstance
         var pending: String?
+        var title: String? = nil
         var label: String
         var message: String
+        var destructive = false
     }
 
     private struct Ask {
         var slug: String
-        var params: [String: CmsJSON]
         var inputs: [CmsActionInputDef]
-        var card: CmsCardInstance
-        var pending: String?
         var label: String
+        var onSave: ([String: CmsJSON]) async -> String?
     }
 
-    private func perform(_ action: CmsCardAction, card: CmsCardInstance, parts: CmsCardParts, label: String = "Run") {
+    private func perform(_ action: CmsCardAction, card: CmsCardInstance, parts: CmsCardParts, label: String = "Run",
+                         destructive: Bool = false, held: Bool = false) {
         switch action {
-        case .openPage(let page, let params):
+        case .openPage(let page, let params, let other):
             // No page parameters: the card's row, with the filled params over
-            // it, becomes its query's selection (as a grid's drill), then the page opens.
-            if let source = card.source, var row = card.row {
+            // it, becomes its query's selection (as a grid's drill), or the one named, then the page opens.
+            if let source = other ?? card.source, var row = card.row {
                 for (name, raw) in params {
                     let typed = CmsCards.inputs([name: raw], row: card.row)[name]?.objectValue?["value"] ?? raw
                     row[name] = typed
@@ -392,17 +440,66 @@ struct CmsCardsBlockView: View {
                 runtime.setSelectedRows(source, rows: [row])
             }
             runtime.navigate(toPage: page)
-        case .openURL(let address):
-            let filled = card.row.flatMap { CmsListRowLayout.fill(address, row: $0) { presentation($0, instance: card) } } ?? address
-            if let url = URL(string: filled) { openURL(url) }
+        case .openURL(let address, let inApp, let copy, let copyMessage):
+            let fill: (String) -> String = { template in
+                guard let row = card.row else { return template.contains("{") ? "" : template }
+                return CmsListRowLayout.fill(template, row: row) { presentation($0, instance: card) } ?? ""
+            }
+            if let copy {
+                let value = fill(copy).trimmingCharacters(in: .whitespacesAndNewlines)
+                if !value.isEmpty {
+                    CmsClipboardHelper.copy(value)
+                    let msg = copyMessage.map(fill).flatMap { $0.isEmpty ? nil : $0 } ?? "Copied"
+                    showNote(msg)
+                }
+            }
+            let filled = fill(address).trimmingCharacters(in: .whitespacesAndNewlines)
+            if let url = URL(string: filled) {
+                #if canImport(SafariServices) && os(iOS)
+                if inApp, let scheme = url.scheme?.lowercased(), scheme == "http" || scheme == "https" {
+                    safariLink = CmsInAppBrowserLink(url: url)
+                    return
+                }
+                #endif
+                openURL(url)
+            }
+        case .openCopy(let template, let message):
+            let fill: (String) -> String = { text in
+                guard let row = card.row else { return text.contains("{") ? "" : text }
+                return CmsListRowLayout.fill(text, row: row) { presentation($0, instance: card) } ?? ""
+            }
+            let value = fill(template).trimmingCharacters(in: .whitespacesAndNewlines)
+            if !value.isEmpty {
+                CmsClipboardHelper.copy(value)
+                let msg = message.map(fill).flatMap { $0.isEmpty ? nil : $0 } ?? "Copied"
+                showNote(msg)
+            }
+        case .openModal(let slug):
+            let hasRow = card.row.map { !$0.isEmpty } ?? false
+            if let source = card.source, let row = card.row, hasRow {
+                runtime.setSelectedRows(source, rows: [row])
+            }
+            let key = CmsCardAction.modalOpenKey(slug)
+            if !key.isEmpty {
+                runtime.setSelectedRows(key, rows: [hasRow ? (card.row ?? [:]) : ["open": .bool(true)]])
+            }
         case .openTab(let tab):
             runtime.navigate(toPage: tab)
         case .openSidebar(let edge):
             runtime.openSidebar(edge: edge)
         case .openForm(let spec):
-            recordForm = CmsRecordFormRequest(spec: spec, row: card.row ?? [:])
-        case .openHost(let name):
-            runtime.hostActions[name]?()
+            if let row = card.row, let offline = CmsRecordFormRequest.offlineQueuedItem(from: row, runtime: runtime) {
+                recordForm = offline
+            } else {
+                recordForm = CmsRecordFormRequest(spec: spec, row: card.row ?? [:])
+            }
+        case .openHost(let name, let params):
+            if let sheet = cardSheets[name] {
+                refreshOnDismiss = sheet.refreshing
+                hostSheet = .init(name: name, params: params, row: card.row)
+            } else {
+                runtime.invokeCardHostAction(name, params: params, row: card.row)
+            }
         case .openWeb(let address, let title):
             CmsWebPage.open(address, title: title, row: card.row, runtime: runtime)
         case .show(let variant):
@@ -415,17 +512,39 @@ struct CmsCardsBlockView: View {
             let def = runtime.mutationDefs[slug]
             let asked = CmsActionForm.askedInputs(def, paramMap: inputs)
             if !asked.isEmpty {
-                asking = Ask(slug: slug, params: params, inputs: asked, card: card, pending: pending, label: label)
-            } else if let message = def?.confirmMessage, !message.isEmpty {
-                confirm = Confirm(slug: slug, params: params, card: card, pending: pending, label: label, message: message)
+                let save: ([String: CmsJSON]) async -> String? = { form in
+                    let merged = params.merging(form) { _, new in new }
+                    return await run(slug, params: merged, card: card, pending: pending)
+                }
+                // Like an Action Button, let the shared presenter respect the site's
+                // page/sheet choice. Only a plain input prompt always needs a sheet.
+                if def?.opensRecordForm == true {
+                    recordForm = CmsRecordFormRequest(mutationSlug: slug, inputs: asked, values: params, onSave: save)
+                } else {
+                    asking = Ask(slug: slug, inputs: asked, label: label, onSave: save)
+                }
+            } else if !held, let message = def?.confirmMessage, !message.isEmpty {
+                confirm = Confirm(slug: slug, params: params, card: card, pending: pending, label: label, message: message,
+                                  destructive: destructive)
             } else {
                 execute(slug, params: params, card: card, pending: pending)
             }
         }
     }
 
-    private func execute(_ slug: String, params: [String: CmsJSON], card: CmsCardInstance, pending: String?) {
+    private func showNote(_ message: String) {
+        withAnimation { note = message }
         Task {
+            try? await Task.sleep(nanoseconds: 2_500_000_000)
+            withAnimation { if note == message { note = nil } }
+        }
+    }
+
+    private func execute(_ slug: String, params: [String: CmsJSON], card: CmsCardInstance, pending: String?) {
+        guard inFlightCards[card.id] == nil else { return }
+        inFlightCards[card.id] = slug
+        Task {
+            defer { inFlightCards[card.id] = nil }
             if let message = await run(slug, params: params, card: card, pending: pending) { failure = message }
         }
     }
@@ -437,22 +556,27 @@ struct CmsCardsBlockView: View {
         let outcome = await runtime.runMutation(slug, params: params)
         withAnimation { running[card.id] = nil }
         if case .failed(let message) = outcome { return message }
+        // A destructive action can retire the record this page represents.
+        // Dismiss only this card's own presentation and only after a successful write.
+        if block.props.string("dismissAfter") == slug { dismissPage() }
         return nil
     }
 
     private func close(_ card: CmsCardInstance, parts: CmsCardParts) {
         switch parts.close {
         case .run(let slug, let inputs)?:
-            withAnimation { _ = closing.insert(card.id) }
+            withAnimation(.snappy) { _ = closing.insert(card.id) }
             Task {
                 let outcome = await runtime.runMutation(slug, params: CmsCards.inputs(inputs, row: card.row))
                 // The refetched rows decide what shows; a failure brings the card back.
-                withAnimation { _ = closing.remove(card.id) }
+                withAnimation(.snappy) { _ = closing.remove(card.id) }
                 if case .failed(let message) = outcome { failure = message }
             }
         default:
-            CmsCardsClosedStore.close(card.closeKey, cmsId: runtime.cmsId, blockId: blockKey)
-            withAnimation { _ = closed.insert(card.closeKey) }
+            if runtime.client.launchSession == nil {
+                CmsCardsClosedStore.close(card.closeKey, cmsId: runtime.cmsId, blockId: blockKey)
+            }
+            withAnimation(.snappy) { _ = closed.insert(card.closeKey) }
         }
     }
 }
@@ -465,6 +589,7 @@ struct CmsCardFace: View {
     let style: CmsResolvedCardStyle
     let column: (String) -> CmsColumnPresentation
     let pendingAlias: (String) -> Bool
+    var pendingAliases: Set<String> = []
     /// The card's `when` waits on a source still coming: drawn as a placeholder.
     let placeholder: Bool
     /// A written card's `query` still loading: its slots draw as placeholders.
@@ -474,19 +599,21 @@ struct CmsCardFace: View {
     let perform: (CmsCardAction) -> Void
     let closeCard: () -> Void
     /// A `layout` node's tap: the action, and the row that node reads.
-    var performOnRow: ((CmsCardAction, [String: CmsJSON]?) -> Void)? = nil
+    var performOnRow: ((CmsCardAction, [String: CmsJSON]?, String, Bool) -> Void)? = nil
     @EnvironmentObject private var runtime: CmsRuntime
     @Environment(\.cmsBleed) private var bleed
     @Environment(\.cmsOverlap) private var cardOverlap
 
     /// The host actions this app handles; a part naming another is left out.
-    private var hostActions: Set<String> { Set(runtime.hostActions.keys) }
+    @Environment(\.cmsCardSheets) private var cardSheets
+    private var hostActions: Set<String> { Set(runtime.hostActions.keys).union(cardSheets.keys) }
+    private var hasCatchAllHostAction: Bool { runtime.onHostAction != nil }
 
-    private var tap: CmsCardAction? { parts.tap.flatMap { $0.available(hostActions: hostActions) ? $0 : nil } }
+    private var tap: CmsCardAction? { parts.tap.flatMap { $0.available(hostActions: hostActions, hasCatchAll: hasCatchAllHostAction) ? $0 : nil } }
     private var accessory: CmsCardAccessory? {
-        parts.accessory.flatMap { $0.action.available(hostActions: hostActions) ? $0 : nil }
+        parts.accessory.flatMap { $0.action.available(hostActions: hostActions, hasCatchAll: hasCatchAllHostAction) ? $0 : nil }
     }
-    private var buttons: [CmsCardButton] { (parts.buttons ?? []).filter { $0.action.available(hostActions: hostActions) } }
+    private var buttons: [CmsCardButton] { (parts.buttons ?? []).filter { $0.action.available(hostActions: hostActions, hasCatchAll: hasCatchAllHostAction) } }
 
     /// `text.align: center`: the text and the buttons centred.
     private var centred: Bool { style.string("text", "align") == "center" }
@@ -513,9 +640,11 @@ struct CmsCardFace: View {
             HStack(alignment: style.number("media", "size") > 0 && style.string("media", "shape") == "none" ? .center : .top,
                    spacing: style.number("media", "gap")) {
                 if let layout = parts.layout {
-                    CmsPrimitiveTree(tree: layout, row: instance.row, column: column) { action, row in
-                        if let performOnRow { performOnRow(action, row) } else { perform(action) }
+                    CmsPrimitiveTree(tree: layout, row: instance.row, column: column,
+                                     queryWaiting: queryWaiting, pendingAliases: pendingAliases) { action, row in
+                        if let performOnRow { performOnRow(action, row, "OK", false) } else { perform(action) }
                     }
+                    .environment(\.cmsPrimitiveDispatch, performOnRow.map(CmsPrimitiveDispatch.init(perform:)))
                     .frame(maxWidth: .infinity, alignment: .leading)
                 } else {
                     if parts.mediaPlacement != "top", let media = parts.media {
@@ -536,8 +665,22 @@ struct CmsCardFace: View {
                     .buttonStyle(.plain)
                     .accessibilityLabel("Close")
                 }
-                if let accessory, !placeholder {
-                    accessoryView(accessory, tone: tone)
+                if let accessory, !placeholder, !queryWaiting {
+                    HStack(spacing: 8) {
+                        if bleed != nil {
+                            let tint = tone?.text ?? style.color("title", "color")
+                            CmsOfflineStatusButton(
+                                runtime: runtime,
+                                connectivity: runtime.connectivity,
+                                outbox: runtime.outbox,
+                                size: accessory.size,
+                                foreground: tint,
+                                surfaceFill: tint.opacity(0.18)
+                            )
+                        }
+                        accessoryView(accessory, tone: tone)
+                            .accessibilityIdentifier("Cms.cards.card.accessory")
+                    }
                 }
             }
             if let failed {
@@ -551,8 +694,18 @@ struct CmsCardFace: View {
                         .tint(tone?.accent ?? style.color("buttons", "color"))
                 }
             }
-            if !buttons.isEmpty {
-                buttonsRow(buttons, tone: tone)
+            if !buttons.isEmpty, !queryWaiting {
+                if parts.buttonLayout == .rows {
+                    VStack(spacing: 0) {
+                        Divider().padding(.horizontal, 32)
+                        ForEach(buttons.indices, id: \.self) { i in
+                            buttonsRow([buttons[i]], tone: tone, fullWidth: true)
+                        }
+                    }
+                    .disabled(queryWaiting || failed != nil)
+                } else {
+                    buttonsRow(buttons, tone: tone)
+                }
             }
             }
             .padding(style.number("surface", "padding"))
@@ -576,12 +729,18 @@ struct CmsCardFace: View {
         .redacted(reason: placeholder ? .placeholder : [])
 
         Group {
-            if let tap, !placeholder {
+            if let tap, !placeholder, !queryWaiting, failed == nil, parts.hasSingleTextAction {
+                Button { perform(tap) } label: { content }
+                    .buttonStyle(.plain)
+            } else if let tap, !placeholder, !queryWaiting {
                 content.onTapGesture { perform(tap) }.accessibilityAddTraits(.isButton)
             } else {
                 content
             }
         }
+        // An image or label arriving mid-move belongs at the card's current
+        // position, even when its parent is still travelling to the final frame.
+        .geometryGroup()
         .cmsInspectorID("Cms.cards.card")
     }
 
@@ -596,7 +755,9 @@ struct CmsCardFace: View {
         if let title = parts.title { line(title, look: "title", color: tone?.text, relativeTo: .headline) }
         if let body = parts.body { line(body, look: "body", color: tone?.text, relativeTo: .body) }
         if let value = parts.value { line(value, look: "value", color: tone?.text, relativeTo: .largeTitle) }
-        if let figures = parts.figures, !figures.isEmpty {
+        if let figures = parts.figures, let summaries = breakdowns(for: figures) {
+            CmsCardBreakdowns(values: summaries, foreground: tone?.text ?? style.color("figures", "valueColor"), theme: runtime.theme)
+        } else if let figures = parts.figures, !figures.isEmpty {
             HStack(alignment: .top, spacing: style.number("figures", "gap")) {
                 ForEach(figures.indices, id: \.self) { i in
                     VStack(alignment: .leading, spacing: 2) {
@@ -684,13 +845,23 @@ struct CmsCardFace: View {
         for segment in segments {
             if segment.placeholder {
                 var mark = AttributedString("\u{2007}\u{2007}\u{2007}\u{2007}\u{2007}\u{2007}")
-                mark.backgroundColor = Color.ripul(system: .systemFill)
+                if !placeholder { mark.backgroundColor = Color.ripul(system: .systemFill) }
                 out += mark
             } else {
                 out += AttributedString(cased(segment.text))
             }
         }
         return out
+    }
+
+    private func breakdowns(for figures: [CmsCardParts.Figure]) -> [CmsCardBreakdown]? {
+        guard !placeholder, !queryWaiting, let row = instance.row, !figures.isEmpty,
+              figures.allSatisfy({ $0.breakdownColumn != nil }) else { return nil }
+        let results = figures.compactMap { figure in
+            CmsCardBreakdown(figure, row: row, value: filledText(figure.value.text),
+                             parameter: figure.periodParameter.flatMap { runtime.parameters[$0] })
+        }
+        return results.count == figures.count ? results : nil
     }
 
     private func filledText(_ text: String) -> String? {
@@ -708,6 +879,13 @@ struct CmsCardFace: View {
         let radius: CGFloat = shapeName == "circle" ? size / 2 : shapeName == "square" || shapeName == "none" ? 0 : size * 0.25
         let glyphColour = tone?.text ?? style.color("media", "tint")
         switch media {
+        case .badge(let iconColumn, let colorColumn):
+            if let row = instance.row, let name = row.string(iconColumn), !name.isEmpty {
+                let fill = colorColumn.flatMap { row.string($0) }.flatMap { runtime.color($0) ?? CmsCss.color($0) }
+                CmsMarkerView(candidates: [], color: fill ?? runtime.theme.primary, size: size, request: 0,
+                              cache: nil, fallback: .icon(name), rounded: shapeName != "circle")
+                    .accessibilityHidden(true)
+            }
         case .symbol(let name) where shapeName == "none":
             // No tile: the symbol fills the size, as an app's own glyph does.
             Image(systemName: CmsNavIcon.symbol(for: name) ?? name)
@@ -759,44 +937,69 @@ struct CmsCardFace: View {
 
     // MARK: The accessory
 
+    @ViewBuilder
+    private func accessoryView(_ accessory: CmsCardAccessory, tone: CmsResolvedCardStyle.Tone?) -> some View {
+        if let look = accessory.textLook {
+            Button(accessory.label) { perform(accessory.action) }
+                .buttonStyle(CmsCardButtonStyle(look: look, style: style, accent: tone?.accent))
+        } else {
+            roundAccessory(accessory, tone: tone)
+        }
+    }
+
     /// A round button at the top trailing corner: the picture when there is one,
     /// else the initials of its name, else its symbol; the tone's text on 18% of it,
-    /// as a toned card's symbol badge.
-    private func accessoryView(_ accessory: CmsCardAccessory, tone: CmsResolvedCardStyle.Tone?) -> some View {
+    /// as a toned card's symbol badge. Passing the badge as `CmsColumnPicture`'s
+    /// fallback (rather than stacking it behind in a `ZStack`) ensures images with
+    /// transparent cutouts (such as icon silhouettes) show the card surface cleanly
+    /// without a fallback glyph bleeding through.
+    private func roundAccessory(_ accessory: CmsCardAccessory, tone: CmsResolvedCardStyle.Tone?) -> some View {
         let size = accessory.size
         let text = tone?.text ?? style.color("title", "color")
         let name = accessory.initials.flatMap(filledText)
         let initials = CmsCardAccessory.initials(name)
         let candidates = accessory.image.map { CmsCards.mediaCandidates($0, chain: [], row: instance.row, column: column) } ?? []
+        let fallbackBadge = ZStack {
+            Circle().fill(text.opacity(0.18))
+            if initials.isEmpty {
+                Image(systemName: CmsNavIcon.symbol(for: accessory.symbol ?? "person") ?? "person.fill")
+                    .font(.system(size: size * 0.45, weight: .semibold))
+            } else {
+                Text(initials)
+                    .font(style.theme.font(size: size * 0.4, weight: .bold))
+                    .minimumScaleFactor(0.6)
+            }
+        }
+        .foregroundStyle(text)
+        .frame(width: size, height: size)
+
         return Button { perform(accessory.action) } label: {
-            ZStack {
-                Circle().fill(text.opacity(0.18))
-                if initials.isEmpty {
-                    Image(systemName: CmsNavIcon.symbol(for: accessory.symbol ?? "person") ?? "person.fill")
-                        .font(.system(size: size * 0.45, weight: .semibold))
-                } else {
-                    Text(initials)
-                        .font(style.theme.font(size: size * 0.4, weight: .bold))
-                        .minimumScaleFactor(0.6)
-                }
+            Group {
                 if !candidates.isEmpty {
-                    CmsColumnPicture(candidates: candidates, size: size, cornerRadius: size / 2)
+                    CmsColumnPicture(
+                        candidates: candidates,
+                        size: size,
+                        cornerRadius: size / 2,
+                        fallback: AnyView(fallbackBadge)
+                    )
+                } else {
+                    fallbackBadge
                 }
             }
-            .foregroundStyle(text)
             .frame(width: size, height: size)
             .clipShape(Circle())
             .contentShape(Circle())
         }
         .buttonStyle(.plain)
         .accessibilityLabel(accessory.label)
-        .accessibilityIdentifier("Cms.cards.card.accessory")
     }
 
     // MARK: Buttons
 
-    private func buttonsRow(_ buttons: [CmsCardButton], tone: CmsResolvedCardStyle.Tone?) -> some View {
-        let colour = tone?.accent ?? style.color("buttons", "color")
+    private func buttonsRow(_ buttons: [CmsCardButton], tone: CmsResolvedCardStyle.Tone?,
+                            fullWidth: Bool = false) -> some View {
+        let accent = tone?.accent ?? (fullWidth ? style.theme.color(role: .accent) : nil)
+        let colour = accent ?? style.color("buttons", "color")
         let iconSize = style.number("buttons", "iconSize")
         return HStack(spacing: style.number("buttons", "gap")) {
             ForEach(buttons.indices, id: \.self) { i in
@@ -821,8 +1024,10 @@ struct CmsCardFace: View {
                             else if let symbol = CmsNavIcon.symbol(for: b.icon) { Image(systemName: symbol) }
                             Text(b.label)
                         }
+                        .frame(maxWidth: fullWidth ? .infinity : nil,
+                               minHeight: fullWidth ? max(0, 44 - 2 * style.number("buttons", "paddingVertical")) : nil)
                     }
-                    .buttonStyle(CmsCardButtonStyle(look: b.look, style: style, accent: tone?.accent))
+                    .buttonStyle(CmsCardButtonStyle(look: b.look, style: style, accent: accent))
                     .disabled(placeholder)
                 }
             }

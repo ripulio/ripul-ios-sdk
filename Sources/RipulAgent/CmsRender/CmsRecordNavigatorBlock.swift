@@ -18,6 +18,7 @@ import SwiftUI
 struct CmsRecordNavigatorBlockView: View {
     let block: CmsBlock
     @EnvironmentObject var runtime: CmsRuntime
+    @ScaledMetric(relativeTo: .subheadline) private var defaultFontSize: CGFloat = 14
 
     // MARK: - Props
 
@@ -105,49 +106,39 @@ struct CmsRecordNavigatorBlockView: View {
         let idx = currentIndex(rows: rows, selection: selection)
         let typo = block.props.object("typography")
         let navFont = Font.system(
-            size: CmsTypography.size(typo) ?? 14,
+            size: CmsTypography.size(typo) ?? defaultFontSize,
             weight: CmsTypography.weight(typo) ?? .regular
         )
         let showStepper = presentation == "stepper" || presentation == "both"
         let showDropdown = presentation == "dropdown" || presentation == "both"
         let lc = effectiveLabelColumn(rows: rows)
 
-        HStack(spacing: 4) {
+        let caption = Group {
             if !labelProp.isEmpty {
-                Text(labelProp)
-                    .font(navFont)
-                    .foregroundColor(.secondary)
+                Text(labelProp).font(navFont).foregroundColor(.secondary)
             }
-
+        }
+        let backward = Group {
             if showStepper {
-                if showEdges {
-                    Button { goTo(index: 0, rows: rows) } label: {
-                        Image(systemName: "chevron.backward.to.line")
+                HStack(spacing: 4) {
+                    if showEdges {
+                        step("First record", "chevron.backward.to.line", disabled: !wrap && idx == 0) {
+                            goTo(index: 0, rows: rows)
+                        }
                     }
-                    .buttonStyle(.borderless)
-                    .disabled(!wrap && idx == 0)
+                    step("Previous record", "chevron.backward", disabled: !wrap && idx == 0) {
+                        goTo(index: idx - 1, rows: rows)
+                    }
                 }
-                Button { goTo(index: idx - 1, rows: rows) } label: {
-                    Image(systemName: "chevron.backward")
-                }
-                .buttonStyle(.borderless)
-                .disabled(!wrap && idx == 0)
             }
-
+        }
+        let picker = Group {
             if showDropdown {
-                RipulPicker("", selection: Binding(
-                    get: { idx >= 0 ? idx : 0 },
-                    set: { goTo(index: $0, rows: rows) }
-                )) {
-                    ForEach(Array(rows.enumerated()), id: \.offset) { i, row in
-                        let v = lc.isEmpty ? "" : (row[lc]?.displayString ?? "")
-                        Text(v.isEmpty ? "Record \(i + 1)" : v).tag(i)
-                    }
-                }
-                .pickerStyle(.menu)
-                .font(navFont)
+                menu(rows: rows, column: lc, index: max(0, idx))
+                    .font(typo == nil ? .body : navFont)
             }
-
+        }
+        let count = Group {
             if showCount {
                 Text(idx >= 0 ? "\(idx + 1) / \(total)" : "— / \(total)")
                     .font(navFont)
@@ -155,24 +146,91 @@ struct CmsRecordNavigatorBlockView: View {
                     .foregroundColor(.secondary)
                     .fixedSize()
             }
-
+        }
+        let forward = Group {
             if showStepper {
-                Button { goTo(index: idx + 1, rows: rows) } label: {
-                    Image(systemName: "chevron.forward")
-                }
-                .buttonStyle(.borderless)
-                .disabled(!wrap && idx == total - 1)
-
-                if showEdges {
-                    Button { goTo(index: total - 1, rows: rows) } label: {
-                        Image(systemName: "chevron.forward.to.line")
+                HStack(spacing: 4) {
+                    step("Next record", "chevron.forward", disabled: !wrap && idx == total - 1) {
+                        goTo(index: idx + 1, rows: rows)
                     }
-                    .buttonStyle(.borderless)
-                    .disabled(!wrap && idx == total - 1)
+                    if showEdges {
+                        step("Last record", "chevron.forward.to.line", disabled: !wrap && idx == total - 1) {
+                            goTo(index: total - 1, rows: rows)
+                        }
+                    }
                 }
             }
         }
+
+        // Give the menu its ideal width before attempting to fit it between
+        // controls. On narrow screens keep the direction buttons in pairs.
+        ViewThatFits(in: .horizontal) {
+            HStack(spacing: 4) {
+                caption
+                backward
+                picker
+                count
+                forward
+            }
+            .fixedSize()
+
+            VStack(alignment: .leading, spacing: 4) {
+                caption
+                picker
+                if showStepper || showCount {
+                    CmsFlowLayout(spacing: 4, lineSpacing: 4) {
+                        backward
+                        count
+                        forward
+                    }
+                }
+            }
+            .fixedSize(horizontal: false, vertical: true)
+        }
         .frame(maxWidth: .infinity, alignment: .leading)
+    }
+
+    // A frame outside a menu-style Picker leaves the actual button at its
+    // intrinsic height. Size the native menu's label, keeping picker selection.
+    private func menu(rows: [[String: CmsJSON]], column: String, index: Int) -> some View {
+        let label = labelProp.isEmpty ? "Choose record" : labelProp
+        func title(_ i: Int) -> String {
+            let value = column.isEmpty ? "" : (rows[i][column]?.displayString ?? "")
+            return value.isEmpty ? "Record \(i + 1)" : value
+        }
+        return RipulMenu {
+            RipulMenuPicker(label, selection: Binding(
+                get: { index },
+                set: { goTo(index: $0, rows: rows) }
+            )) {
+                ForEach(rows.indices, id: \.self) { i in
+                    Text(title(i)).tag(i)
+                }
+            }
+            .labelsHidden()
+        } label: {
+            HStack(spacing: 4) {
+                Text(title(index))
+                Image(systemName: "chevron.up.chevron.down").font(.caption2.weight(.semibold))
+            }
+            .padding(.horizontal, 8)
+            .frame(minWidth: 44, minHeight: 44)
+            .contentShape(Rectangle())
+        }
+        .accessibilityLabel(Text(label))
+        .accessibilityValue(Text(title(index)))
+    }
+
+    private func step(_ label: LocalizedStringKey, _ symbol: String, disabled: Bool,
+                      action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            Image(systemName: symbol)
+                .frame(minWidth: 44, minHeight: 44)
+                .contentShape(Rectangle())
+        }
+        .buttonStyle(.borderless)
+        .accessibilityLabel(Text(label))
+        .disabled(disabled)
     }
 
     // MARK: - Navigation

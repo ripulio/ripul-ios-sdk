@@ -513,12 +513,42 @@ public struct UnifiedSession: Identifiable, Codable {
         return deduplicatingById(decoded)
     }
 
+    private static let cacheEncoder: JSONEncoder = {
+        let encoder = JSONEncoder()
+        encoder.outputFormatting = [.sortedKeys]
+        return encoder
+    }()
+    private static let lastWrittenLock = NSLock()
+    nonisolated(unsafe) private static var lastWrittenByCache: [ObjectIdentifier: Data] = [:]
+    nonisolated(unsafe) private static var purgeGenerationByCache: [ObjectIdentifier: Int] = [:]
+
     public static func saveToCache(_ sessions: [UnifiedSession], cache: RipulSessionCache) {
-        guard let data = try? JSONEncoder().encode(deduplicatingById(sessions)) else { return }
-        cache.set(data, forKey: cacheKey)
+        guard let data = try? cacheEncoder.encode(deduplicatingById(sessions)) else { return }
+        let id = ObjectIdentifier(cache)
+        let (unchanged, gen) = lastWrittenLock.withLock { () -> (Bool, Int) in
+            let currentGen = purgeGenerationByCache[id] ?? 0
+            if lastWrittenByCache[id] == data { return (true, currentGen) }
+            lastWrittenByCache[id] = data
+            return (false, currentGen)
+        }
+        guard !unchanged else { return }
+        ScrollDeferredDefaults.writeEncodedDataWhenIdle(
+            data,
+            forKey: cacheKey,
+            in: cache,
+            deferKey: "unifiedSessions.saveCache",
+            shouldCommit: {
+                lastWrittenLock.withLock { (purgeGenerationByCache[id] ?? 0) == gen }
+            }
+        )
     }
 
     public static func clearCache(cache: RipulSessionCache) {
+        let id = ObjectIdentifier(cache)
+        lastWrittenLock.withLock {
+            _ = lastWrittenByCache.removeValue(forKey: id)
+            purgeGenerationByCache[id, default: 0] &+= 1
+        }
         cache.removeObject(forKey: cacheKey)
     }
 
@@ -893,50 +923,148 @@ extension UnifiedSession: Equatable {
 /// this is what surfaces Claude-Code-only (on-disk) sessions in the list, since the
 /// scan returns every session a host knows about, not just open Ripul tabs.
 public enum RemoteSessionScan {
+    private static let macBucketsCacheKey = "ripulMacRemoteSessionsByMachineIdV1"
+    private static let cacheWriteQueue = DispatchQueue(label: "io.ripul.macSessionScan.cacheWrite", qos: .utility)
+
+    public struct BucketedScanResult: Sendable {
+        public let buckets: [String: [RemoteSessionInfo]]
+        public let answeredMachineIds: Set<String>
+        public let failedMachineIds: Set<String>
+        public let pendingShrinkMachineIds: Set<String>
+        public let sessions: [RemoteSessionInfo]
+        public let machineNames: [String: String]
+    }
+
+    public nonisolated static func loadCachedBuckets(cache: RipulSessionCache) -> [String: [RemoteSessionInfo]] {
+        guard let data = cache.data(forKey: macBucketsCacheKey),
+              let decoded = try? JSONDecoder().decode([String: [RemoteSessionInfo]].self, from: data) else {
+            return [:]
+        }
+        return decoded
+    }
+
+    public nonisolated static func saveCachedBuckets(_ buckets: [String: [RemoteSessionInfo]], cache: RipulSessionCache) {
+        cacheWriteQueue.async {
+            if let data = try? JSONEncoder().encode(buckets) {
+                cache.set(data, forKey: macBucketsCacheKey)
+            }
+        }
+    }
+
+    /// Flatten per-machine buckets deterministically, collapsing cross-machine
+    /// duplicates in favour of the owning machine and real CLI scan metadata.
+    public static func flattenBuckets(
+        _ buckets: [String: [RemoteSessionInfo]],
+        machines: [RemoteMachine]
+    ) -> (sessions: [RemoteSessionInfo], machineNames: [String: String]) {
+        let nameByMachineId = Dictionary(machines.map { ($0.machineId, $0.displayName) }, uniquingKeysWith: { first, _ in first })
+        func rank(_ s: RemoteSessionInfo, bucketMachineId: String) -> (Int, Int, Date) {
+            let score = (s.machineId == bucketMachineId ? 4 : 0)
+                + (s.provider != nil ? 2 : 0)
+                + (s.lastModified != nil ? 1 : 0)
+            return (score, s.isRunning ? 1 : 0, s.lastModified ?? s.createdAt)
+        }
+        var sessions: [RemoteSessionInfo] = []
+        var names: [String: String] = [:]
+        var indexById: [String: (index: Int, bucketMachineId: String)] = [:]
+        for (machineId, list) in buckets.sorted(by: { $0.key < $1.key }) {
+            for s in list {
+                let displayName = s.machineId.flatMap { nameByMachineId[$0] } ?? nameByMachineId[machineId]
+                if let existing = indexById[s.id] {
+                    if rank(s, bucketMachineId: machineId) > rank(sessions[existing.index], bucketMachineId: existing.bucketMachineId) {
+                        sessions[existing.index] = s
+                        indexById[s.id] = (existing.index, machineId)
+                        if let displayName { names[s.id] = displayName }
+                    }
+                } else {
+                    indexById[s.id] = (sessions.count, machineId)
+                    sessions.append(s)
+                    if let displayName { names[s.id] = displayName }
+                }
+            }
+        }
+        return (sessions, names)
+    }
+
+    /// Per-machine bucket-preserving scan: only replaces a machine's bucket
+    /// when that machine actually answers cleanly, preserving cached rows across
+    /// comms dropouts, partial provider failures, and single-pass sudden shrinks.
+    @MainActor
+    public static func fetchBuckets(
+        machines: [RemoteMachine],
+        bridge: AgentBridge,
+        cache: RipulSessionCache,
+        existing: [String: [RemoteSessionInfo]],
+        pendingShrinkMachineIds: Set<String> = [],
+        targetMachineIds: Set<String>? = nil
+    ) async -> BucketedScanResult {
+        var buckets = existing
+        if !machines.isEmpty {
+            let visibleIds = Set(machines.filter { !$0.isDisabled(cache: cache) }.map(\.machineId))
+            buckets = buckets.filter { visibleIds.contains($0.key) }
+        }
+        var online = machines.filter { $0.isOnline && !$0.isDisabled(cache: cache) }
+        if let targetMachineIds {
+            online = online.filter { targetMachineIds.contains($0.machineId) }
+        }
+
+        var answeredIds: Set<String> = []
+        var failedIds: Set<String> = []
+        var nextPendingShrink = pendingShrinkMachineIds
+
+        if !online.isEmpty {
+            await withTaskGroup(of: (String, AgentBridge.RemoteSessionsScanAnswer).self) { group in
+                for machine in online {
+                    group.addTask {
+                        (machine.machineId, await bridge.listRemoteSessionsResult(machineId: machine.machineId))
+                    }
+                }
+                for await (machineId, answer) in group {
+                    let previous = buckets[machineId] ?? []
+                    let reconciliation = RipulSessionListModel.reconcileMachineBucket(
+                        previous: previous,
+                        answer: answer,
+                        recentlyArchivedIds: [],
+                        hasPendingShrink: nextPendingShrink.contains(machineId)
+                    )
+                    switch reconciliation.outcome {
+                    case .keepPrevious:
+                        failedIds.insert(machineId)
+                    case .replacePartial(let merged):
+                        buckets[machineId] = merged
+                        failedIds.insert(machineId)
+                    case .holdPendingShrink(let merged):
+                        buckets[machineId] = merged
+                        nextPendingShrink.insert(machineId)
+                        failedIds.insert(machineId)
+                    case .replaceClean(let fresh):
+                        buckets[machineId] = fresh
+                        nextPendingShrink.remove(machineId)
+                        answeredIds.insert(machineId)
+                    }
+                }
+            }
+        }
+
+        let flattened = flattenBuckets(buckets, machines: machines)
+        return BucketedScanResult(
+            buckets: buckets,
+            answeredMachineIds: answeredIds,
+            failedMachineIds: failedIds,
+            pendingShrinkMachineIds: nextPendingShrink,
+            sessions: flattened.sessions,
+            machineNames: flattened.machineNames
+        )
+    }
+
+    @MainActor
     public static func fetch(
         machines: [RemoteMachine],
         bridge: AgentBridge,
         cache: RipulSessionCache
     ) async -> (sessions: [RemoteSessionInfo], machineNames: [String: String]) {
-        let online = machines.filter { $0.isOnline && !$0.isDisabled(cache: cache) }
-        guard !online.isEmpty else { return ([], [:]) }
-
-        var collected: [(String, [RemoteSessionInfo])] = []
-        await withTaskGroup(of: (String, [RemoteSessionInfo]).self) { group in
-            for machine in online {
-                group.addTask {
-                    (machine.displayName, await bridge.listRemoteSessions(machineId: machine.machineId))
-                }
-            }
-            for await pair in group { collected.append(pair) }
-        }
-
-        // Collapse cross-machine duplicates of one session id instead of
-        // last-writer-wins (task-group completion order is nondeterministic,
-        // so the winning machine flipped between refreshes). Prefer the row
-        // backed by a real CLI scan (provider/lastModified present) over a
-        // tab-fallback echo from a machine that merely has the chat open.
-        var sessions: [RemoteSessionInfo] = []
-        var names: [String: String] = [:]
-        var indexById: [String: Int] = [:]
-        func scanScore(_ s: RemoteSessionInfo) -> Int {
-            (s.provider != nil ? 2 : 0) + (s.lastModified != nil ? 1 : 0)
-        }
-        for (name, list) in collected {
-            for s in list {
-                if let i = indexById[s.id] {
-                    if scanScore(s) > scanScore(sessions[i]) {
-                        sessions[i] = s
-                        names[s.id] = name
-                    }
-                } else {
-                    indexById[s.id] = sessions.count
-                    sessions.append(s)
-                    names[s.id] = name
-                }
-            }
-        }
-        return (sessions, names)
+        let result = await fetchBuckets(machines: machines, bridge: bridge, cache: cache, existing: [:])
+        return (result.sessions, result.machineNames)
     }
 }
 

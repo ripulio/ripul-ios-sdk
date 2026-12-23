@@ -56,6 +56,20 @@ import Network
         } catch let error as NSError {
             check(error.domain == NSURLErrorDomain && error.code == NSURLErrorNotConnectedToInternet && error.localizedDescription.contains("standalone"), "external native HTTP rejected before connecting")
         }
+        // Tailscale installer routes allowed only when explicitly authorized.
+        func makeTailscaleReq(_ urlString: String, method: String = "GET", authorize: Bool = true) -> URLRequest {
+            let req = NSMutableURLRequest(url: URL(string: urlString)!)
+            req.httpMethod = method
+            if authorize { StandaloneNetworkPolicy.authorizeTailscaleInstaller(req) }
+            return req as URLRequest
+        }
+        check(StandaloneNetworkPolicy.isTailscaleInstallerRequest(makeTailscaleReq("https://pkgs.tailscale.com/stable/?mode=json")), "allows Tailscale package list JSON")
+        check(StandaloneNetworkPolicy.isTailscaleInstallerRequest(makeTailscaleReq("https://pkgs.tailscale.com/stable/Tailscale-1.106.4-macos.pkg")), "allows Tailscale macOS pkg")
+        check(!StandaloneNetworkPolicy.isTailscaleInstallerRequest(makeTailscaleReq("https://pkgs.tailscale.com/stable/?mode=json", authorize: false)), "rejects unmarked Tailscale request")
+        check(!StandaloneNetworkPolicy.isTailscaleInstallerRequest(makeTailscaleReq("https://pkgs.tailscale.com/stable/?mode=json", method: "POST")), "rejects POST to Tailscale")
+        check(!StandaloneNetworkPolicy.isTailscaleInstallerRequest(makeTailscaleReq("https://evil.example/stable/Tailscale-1.106.4-macos.pkg")), "rejects non-Tailscale host")
+        check(!StandaloneNetworkPolicy.isTailscaleInstallerRequest(makeTailscaleReq("https://pkgs.tailscale.com/stable/../other.pkg")), "rejects path traversal")
+        check(!StandaloneNetworkPolicy.isTailscaleInstallerRequest(makeTailscaleReq("https://pkgs.tailscale.com/stable/evil.zip")), "rejects non-pkg path")
         print("\(count) bundled runtime checks passed")
     }
 }

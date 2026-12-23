@@ -32,7 +32,7 @@ struct HelpScreen: View {
     var body: some View {
         Button("Get Help") { gettingHelp = true }
             .ripulSupportSheet(isPresented: $gettingHelp,
-                               configuration: RipulSupportConfiguration(siteKey: "pk_live_…"))
+                               configuration: RipulSupportConfiguration(siteKey: "pk_test_…"))
     }
 }
 ```
@@ -40,7 +40,7 @@ struct HelpScreen: View {
 UIKit:
 
 ```swift
-RipulSupport.shared.present(from: self, configuration: RipulSupportConfiguration(siteKey: "pk_live_…"))
+RipulSupport.shared.present(from: self, configuration: RipulSupportConfiguration(siteKey: "pk_test_…"))
 ```
 
 `RipulSupportConfiguration` takes the same publishable site key as `AgentConfiguration`. If your

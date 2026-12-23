@@ -1,0 +1,36 @@
+{
+  "id":"museum", "landingPageId":"exhibit",
+  "theme":{"defaultPageMasthead":"banner","mastheads":{"banner":{"titlePlacement":"navigationBar","height":80,"overlap":0}}},
+  "queries":[{"slug":"orders"}],
+  "components":[
+    {"id":"caption","slug":"caption","name":"Caption","properties":[{"key":"title","defaultValue":"Collection"}],
+     "body":{"layout":"list","items":[{"id":"text","type":"text","props":{"element":"h2"},"propBindings":{"content":"title"}}]}},
+    {"id":"gallery","slug":"gallery","name":"Gallery","properties":[{"key":"name"}],"slots":[{"name":"after"},{"name":"footer"}],
+     "body":{"layout":"list","items":[
+        {"id":"header","type":"component","props":{"componentId":"caption"},"propBindings":{"title":"name"}},
+        {"id":"loop","type":"component","props":{"componentSlug":"gallery"}},
+        {"id":"actions","type":"slot","props":{"name":"after"}},
+        {"id":"credit","type":"slot","props":{"name":"footer"},"children":{"layout":"list","items":[
+          {"id":"creditText","type":"text","props":{"content":"Curated by North Gallery"}}
+        ]}}
+     ]}}
+  ],
+  "pages":[{"id":"exhibit","slug":"exhibit","title":"Museum","bodyType":"blocks",
+    "masthead":{"style":"banner","trailing":{"kind":"badge","color":"onFill","text":"Open"},"body":{"kind":"text","color":"onFill","text":"West hall"}},
+    "blocks":{"layout":"list","items":[
+      {"id":"display","type":"component","props":{"componentSlug":"gallery","name":"Print orders","slots":{"after":[
+        {"id":"pick","type":"listSelector","props":{"optionsSource":"query","querySlug":"orders","valueColumn":"id","labelColumn":"name","iconColumn":"symbol","iconStyle":"badge","image":[{"source":"prints","column":"key"}],"imageBackground":"#FFFFFF"}}
+      ]}}},
+      {"id":"preview","type":"layout","props":{"query":"orders","root":{"kind":"row","align":"center","gap":"md","children":[
+        {"kind":"overlay","width":48,"height":48,"children":[
+          {"kind":"icon","sf":"star.fill","size":40},{"kind":"image","width":48,"height":48,"loadedBackground":"paper","chain":[{"source":"prints","column":"key"}]}]},
+        {"kind":"text","text":"Print"},
+        {"kind":"overlay","width":48,"height":48,"children":[
+          {"kind":"icon","sf":"star.fill","size":40},{"kind":"image","width":48,"height":48,"loadedBackground":"paper","chain":[{"source":"prints","column":"missing"}]}]},
+        {"kind":"text","text":"Fallback"}
+      ]}}},
+      {"id":"dates","type":"simpleCalendar","props":{"view":"week","querySlug":"orders","dateColumn":"date","onDayTap":"details","markers":{"keyColumn":"id","labelColumn":"name","iconColumn":"symbol"},
+        "headerSelection":{"querySlug":"orders","labelColumn":"name","iconColumn":"symbol","image":[{"source":"prints","column":"key"}],"imageBackground":"paper","allLabel":"All {count} prints","action":{"actionType":"openSidebar","edge":"left"}},
+        "dayDetails":{"title":"Order details","row":{"title":"{name}"},"tiles":{"titleColumn":"name","iconColumn":"symbol","image":[{"source":"prints","column":"key"}],"imageBackground":"#FFFFFF"}}}}
+    ]}}]
+}

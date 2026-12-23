@@ -512,23 +512,24 @@ public struct UnifiedSessionRow: View, Equatable {
                 // bold title. The top-bar pill is the chat being read.
                 // One slot: unread outranks pinned, because it asks for
                 // action and a pin is already shown by the row's position.
+                // Drawn directly with solid/palette glyphs and no opaque
+                // rectangular backing so badges stay clean over glass, solid,
+                // grouped, and highlighted row surfaces alike.
                 if !presentation.isLozenge {
                     if let pending {
-                        Image(systemName: pending.isMention ? "at.circle.fill" : "questionmark.bubble.fill")
+                        Image(systemName: pending.isMention ? "at.circle.fill" : pending.isReplyCta ? "text.bubble.fill" : "questionmark.bubble.fill")
                             .font(.ripulIcon(size: 12 * metric, weight: .medium))
-                            .foregroundStyle(.tint)
-                            .modifier(RowBadgeBacking(shape: RoundedRectangle(cornerRadius: 2)))
+                            .symbolRenderingMode(.palette)
+                            .foregroundStyle(Color.ripul(.onAccent), Color.accentColor)
                             .offset(x: 4 * metric, y: 4 * metric)
                             .accessibilityLabel(pending.isMention
-                                ? "\(pending.fromName ?? "Someone") mentioned you" : "Needs your answer")
+                                ? "\(pending.fromName ?? "Someone") mentioned you"
+                                : pending.isReplyCta ? "Reply in chat" : "Needs your answer")
                             .uiKitIdentifier("UnifiedSessionRow.questionIndicator")
                     } else if isUnread {
-                        Image(systemName: "envelope")
+                        Image(systemName: "envelope.fill")
                             .font(.ripulIcon(size: 11 * metric, weight: .medium))
-                            // .primary, not .white: the backing is
-                            // .background, which is white in light mode.
                             .foregroundStyle(.ripul(.text))
-                            .modifier(RowBadgeBacking(shape: RoundedRectangle(cornerRadius: 2)))
                             .offset(x: 4 * metric, y: 4 * metric)
                             .accessibilityLabel("Unread reply")
                             .uiKitIdentifier("UnifiedSessionRow.unreadIndicatorEnvelope")
@@ -536,7 +537,6 @@ public struct UnifiedSessionRow: View, Equatable {
                         Image(systemName: "pin.fill")
                             .font(.ripulIcon(size: 10 * metric, weight: .medium))
                             .foregroundStyle(.ripul(.text))
-                            .modifier(RowBadgeBacking(shape: RoundedRectangle(cornerRadius: 2)))
                             .offset(x: 4 * metric, y: 4 * metric)
                             .accessibilityLabel("Pinned")
                             .uiKitIdentifier("UnifiedSessionRow.pinnedIndicator")
@@ -561,6 +561,7 @@ public struct UnifiedSessionRow: View, Equatable {
                             .font(titleFont(isUnread: isUnread))
                             .lineLimit(titleLineLimit)
                             .truncationMode(.tail)
+                            .layoutPriority(presentation.isLozenge ? 2 : 0)
                             .uiKitIdentifier("UnifiedSessionRow.title")
                         // Started chats that are put away: how many, so the row
                         // does not look like a chat by itself. Tinted when one of
@@ -586,7 +587,10 @@ public struct UnifiedSessionRow: View, Equatable {
                         let typingNames = session.ripulSession?.typingNames ?? []
                         let isTyping = !typingNames.isEmpty
                         let personName = isTyping ? typingNames.joined(separator: ", ") : session.ripulSession?.latestReplyAuthorName
-                        if let author = personName, !author.isEmpty {
+                        // Inside the chat top-bar pill (`.lozenge`), static "latest reply from X"
+                        // duplicates the messages right below the header and crushes narrow titles
+                        // down to a sliver. Keep live typing indicators only.
+                        if (!presentation.isLozenge || isTyping), let author = personName, !author.isEmpty {
                             Spacer(minLength: 0)
                             SessionReplyAuthorLayout {
                                 HStack(spacing: 2) {
@@ -837,12 +841,16 @@ private struct LeadingSessionIconHost: View {
     let iconWidth: CGFloat
     let animation: Animation?
 
+    @State private var debouncedTool: AgentActivityEvent?
+    @State private var hasSyncedInitialTool = false
+
     var body: some View {
         let observesLive = listVisibility?.observesLiveCells(for: session.id) ?? true
         let ownTool = UnifiedSessionRow.liveToolActivity(of: session, in: sessionStore, observed: observesLive)
-        let activeTool = ownTool ?? startedChatsPutAway.lazy.compactMap {
+        let rawTool = ownTool ?? startedChatsPutAway.lazy.compactMap {
             UnifiedSessionRow.liveToolActivity(of: $0, in: sessionStore, observed: observesLive)
         }.first
+        let activeTool = hasSyncedInitialTool ? debouncedTool : rawTool
         let customIcon = sessionStore.customIcon(for: session, observed: observesLive)
         LeadingSessionIcon(
             toolActivity: activeTool,
@@ -855,6 +863,11 @@ private struct LeadingSessionIconHost: View {
             animation: animation,
             canAnimate: listVisibility?.isSeen ?? true
         )
+        .modifier(UnifiedRowToolActivityDebounce(
+            raw: rawTool,
+            displayed: $debouncedTool,
+            hasSyncedInitial: $hasSyncedInitialTool
+        ))
     }
 }
 
@@ -877,6 +890,9 @@ private struct SessionRowSubtitleSlot: View {
     let hideBranch: Bool
     let toolChangeAnimation: Animation?
 
+    @State private var debouncedTool: AgentActivityEvent?
+    @State private var hasSyncedInitialTool = false
+
     var body: some View {
         let observesLive = listVisibility?.observesLiveCells(for: session.id) ?? true
         let activePlan: TodoState? = {
@@ -889,7 +905,8 @@ private struct SessionRowSubtitleSlot: View {
             if let byTab = sessionStore.visibleTodoStateForList(for: ripul.id, observed: observesLive) { return byTab }
             return sessionStore.visibleTodoStateForList(for: ripul.sourceChatId, observed: observesLive)
         }()
-        let latestToolActivity = UnifiedSessionRow.liveToolActivity(of: session, in: sessionStore, observed: observesLive)
+        let rawToolActivity = UnifiedSessionRow.liveToolActivity(of: session, in: sessionStore, observed: observesLive)
+        let latestToolActivity = hasSyncedInitialTool ? debouncedTool : rawToolActivity
         let subtitleState = SessionSubtitleState.resolve(
             activePlan: activePlan,
             listPlan: listPlan,
@@ -994,6 +1011,11 @@ private struct SessionRowSubtitleSlot: View {
             fillsProposedWidth: !presentation.isLozenge
         )
         .animationWhileSessionListSeen(toolChangeAnimation, value: subtitleKey)
+        .modifier(UnifiedRowToolActivityDebounce(
+            raw: rawToolActivity,
+            displayed: $debouncedTool,
+            hasSyncedInitial: $hasSyncedInitialTool
+        ))
 
         if let inlineToolActivity, !presentation.isLozenge, !keepsOneHeight {
             HStack(spacing: 6) {
@@ -1116,6 +1138,8 @@ private struct RunningIndicatorSlot: View {
     let isTeamShared: Bool
     let toolChangeAnimation: Animation?
     @ScaledMetric(relativeTo: .caption2) private var symbolPointSize: CGFloat = 11
+    @State private var debouncedTool: AgentActivityEvent?
+    @State private var hasSyncedInitialTool = false
 
     var body: some View {
         let observesLive = listVisibility?.observesLiveCells(for: session.id) ?? true
@@ -1126,9 +1150,10 @@ private struct RunningIndicatorSlot: View {
         let isRunning = ownRunning || startedRunning > 0
         let count = pendingMentionCount
         let ownTool = UnifiedSessionRow.liveToolActivity(of: session, in: sessionStore, observed: observesLive)
-        let activeToolActivity = ownTool ?? startedChatsPutAway.lazy.compactMap {
+        let rawToolActivity = ownTool ?? startedChatsPutAway.lazy.compactMap {
             UnifiedSessionRow.liveToolActivity(of: $0, in: sessionStore, observed: observesLive)
         }.first
+        let activeToolActivity = hasSyncedInitialTool ? debouncedTool : rawToolActivity
         let toolIcon: String? = activeToolActivity != nil
             ? ToolIconMap.symbol(for: activeToolActivity?.toolNameForIcon)
             : nil
@@ -1217,6 +1242,82 @@ private struct RunningIndicatorSlot: View {
         }
         .animationWhileSessionListSeen(.easeInOut(duration: 0.175), value: isRunning)
         .animationWhileSessionListSeen(toolChangeAnimation, value: toolIcon)
+        .modifier(UnifiedRowToolActivityDebounce(
+            raw: rawToolActivity,
+            displayed: $debouncedTool,
+            hasSyncedInitial: $hasSyncedInitialTool
+        ))
+    }
+}
+
+/// Minimum-dwell debouncer for native `UnifiedSessionRow` leaves (matching
+/// `SessionToolActivityCoalescer`'s 750ms dwell so native list fallback and the
+/// chat title-bar lozenge also stay calm during rapid tool bursts).
+private struct UnifiedRowToolActivityDebounce: ViewModifier {
+    let raw: AgentActivityEvent?
+    @Binding var displayed: AgentActivityEvent?
+    @Binding var hasSyncedInitial: Bool
+
+    @State private var lastCommitUptime: TimeInterval = 0
+    @State private var pendingTask: Task<Void, Never>?
+
+    func body(content: Content) -> some View {
+        content
+            .onAppear {
+                if !hasSyncedInitial {
+                    displayed = raw
+                    hasSyncedInitial = true
+                    lastCommitUptime = raw != nil ? ProcessInfo.processInfo.systemUptime : 0
+                }
+            }
+            .onChange(of: raw) { _, next in
+                let dwell = SessionToolActivityCoalescer.defaultDwellInterval
+                guard let next, next.toolDisplayKey != nil else {
+                    pendingTask?.cancel()
+                    pendingTask = nil
+                    displayed = nil
+                    hasSyncedInitial = true
+                    lastCommitUptime = 0
+                    return
+                }
+                let current = hasSyncedInitial ? displayed : nil
+                guard let current else {
+                    pendingTask?.cancel()
+                    pendingTask = nil
+                    displayed = next
+                    hasSyncedInitial = true
+                    lastCommitUptime = ProcessInfo.processInfo.systemUptime
+                    return
+                }
+                if current.toolDisplayKey == next.toolDisplayKey {
+                    pendingTask?.cancel()
+                    pendingTask = nil
+                    displayed = next
+                    return
+                }
+                let now = ProcessInfo.processInfo.systemUptime
+                let elapsed = now - lastCommitUptime
+                if elapsed >= dwell {
+                    pendingTask?.cancel()
+                    pendingTask = nil
+                    displayed = next
+                    lastCommitUptime = now
+                    return
+                }
+                let remainingMs = max(1, Int(((dwell - elapsed) * 1000.0).rounded()))
+                pendingTask?.cancel()
+                pendingTask = Task { @MainActor in
+                    try? await Task.sleep(for: .milliseconds(remainingMs))
+                    guard !Task.isCancelled else { return }
+                    displayed = next
+                    lastCommitUptime = ProcessInfo.processInfo.systemUptime
+                    pendingTask = nil
+                }
+            }
+            .onDisappear {
+                pendingTask?.cancel()
+                pendingTask = nil
+            }
     }
 }
 

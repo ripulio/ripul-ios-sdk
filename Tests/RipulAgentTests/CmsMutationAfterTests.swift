@@ -1,15 +1,13 @@
 import XCTest
+import RipulTestSupport
 @testable import RipulAgent
 
 /// `action.after` against the table both renderers share:
 /// `chrome-extension/packages/shared-types/src/cmsMutationAfter.cases.json`.
 final class CmsMutationAfterTests: XCTestCase {
-    private static let table: [String: Any] = {
-        let url = URL(fileURLWithPath: #filePath)
-            .deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
-            .appendingPathComponent("chrome-extension/packages/shared-types/src/cmsMutationAfter.cases.json")
-        return try! JSONSerialization.jsonObject(with: Data(contentsOf: url)) as! [String: Any]
-    }()
+    private static let table = Result {
+        try RepositoryFixtures.sharedTable("cmsMutationAfter.cases.json", from: #filePath)
+    }
 
     private func json(_ any: Any?) -> CmsJSON? {
         guard let any, !(any is NSNull) else { return nil }
@@ -17,8 +15,8 @@ final class CmsMutationAfterTests: XCTestCase {
         return try? JSONDecoder().decode(CmsJSON.self, from: data)
     }
 
-    func testResolve() {
-        for c in Self.table["resolve"] as! [[String: Any]] {
+    func testResolve() throws {
+        for c in try Self.table.get()["resolve"] as! [[String: Any]] {
             let name = c["name"] as! String
             let got = CmsMutationAfter(json(c["after"]))
             guard let expect = c["expect"] as? [String: Any] else { XCTAssertNil(got, name); continue }
@@ -31,11 +29,31 @@ final class CmsMutationAfterTests: XCTestCase {
             } else {
                 XCTAssertNil(got?.summary, name)
             }
+            if let r = expect["round"] as? [String: Any] {
+                XCTAssertEqual(got?.round?.title, r["title"] as? String, name)
+                XCTAssertEqual(got?.round?.setting, r["setting"] as? String, name)
+                XCTAssertEqual(got?.round?.granularityMinutes, r["granularityMinutes"] as? Int, name)
+                XCTAssertEqual(got?.round?.applyRun, (r["apply"] as? [String: Any])?["run"] as? String, name)
+                let off = r["off"] as? [String: Any]
+                XCTAssertEqual(got?.round?.offLabel, off?["label"] as? String ?? "Turn off", name)
+                XCTAssertEqual(got?.round?.offPage, (off?["open"] as? [String: Any])?["page"] as? String, name)
+            } else {
+                XCTAssertNil(got?.round, name)
+            }
         }
     }
 
-    func testFill() {
-        for c in Self.table["fill"] as! [[String: Any]] {
+    /// A record that opens by itself for review waits for what is shown first, and for nothing else.
+    func testOnlyWhatIsShownHoldsTheReviewBack() {
+        XCTAssertEqual(CmsMutationAfter(json(["open": ["page": "p"]]))?.hasSteps, false)
+        XCTAssertEqual(CmsMutationAfter(json(["countdown": 3]))?.hasSteps, true)
+        XCTAssertEqual(CmsMutationAfter(json(["summary": ["title": "Done", "lines": []]]))?.hasSteps, true)
+        XCTAssertEqual(CmsMutationAfter(json(["round": ["start": "{result.a}", "end": "{result.b}",
+                                                        "apply": ["run": "set_times", "inputs": [:]]]]))?.hasSteps, true)
+    }
+
+    func testFill() throws {
+        for c in try Self.table.get()["fill"] as! [[String: Any]] {
             let name = c["name"] as! String
             let got = CmsMutationAfter.fill(c["template"] as! String, run: json(c["run"]) ?? .object([:]), offsetMinutes: c["offset"] as! Int)
             let expect = c["expect"] as! [String: Any]
@@ -44,10 +62,10 @@ final class CmsMutationAfterTests: XCTestCase {
         }
     }
 
-    func testQuantise() {
+    func testQuantise() throws {
         let iso = ISO8601DateFormatter()
         func d(_ v: Any?) -> Date? { (v as? String).flatMap(iso.date(from:)) }
-        for c in Self.table["quantise"] as! [[String: Any]] {
+        for c in try Self.table.get()["quantise"] as! [[String: Any]] {
             let name = c["name"] as! String
             let got = CmsMutationAfter.quantise(start: d(c["start"])!, end: d(c["end"])!, plannedStart: d(c["plannedStart"]),
                                                 plannedEnd: d(c["plannedEnd"]), windowMinutes: c["window"] as! Int)

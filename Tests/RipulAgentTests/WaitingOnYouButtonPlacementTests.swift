@@ -48,4 +48,45 @@ final class WaitingOnYouButtonPlacementTests: XCTestCase {
         XCTAssertEqual(WaitingOnYouButtonPlacement.position(of: frame, in: tiny), .zero)
         XCTAssertTrue(WaitingOnYouButtonPlacement.frame(position: nil, in: CGRect(x: 0, y: 0, width: 40, height: 40)).isNull)
     }
+
+    @MainActor
+    func testWaitingOnYouCentreShowsButtonTracksOfferAndPresentation() {
+        let centre = WaitingOnYouCentre.shared
+        let store = PendingQuestionStore.shared
+        let originalQuestions = store.questions
+        defer {
+            centre.close()
+            centre.clearButton()
+            store.replace(originalQuestions)
+        }
+
+        centre.close()
+        centre.clearButton()
+        store.replace([])
+        XCTAssertFalse(centre.showsButton)
+
+        centre.offer(asButton: true)
+        XCTAssertFalse(centre.showsButton, "Zero waiting items must keep showsButton false")
+
+        let sample = PendingAgentQuestion(
+            chatId: "cli_test",
+            questionId: "q_1",
+            title: "Test Chat",
+            question: "Proceed?",
+            blocking: 1,
+            createdAt: 1_700_000_000_000,
+            expiresAt: nil
+        )
+        store.replace([sample])
+        XCTAssertTrue(centre.showsButton)
+
+        centre.open()
+        XCTAssertFalse(centre.showsButton, "Presented centre must hide the toolbar/floating button")
+
+        centre.close()
+        XCTAssertTrue(centre.showsButton)
+
+        centre.clearButton()
+        XCTAssertFalse(centre.showsButton)
+    }
 }

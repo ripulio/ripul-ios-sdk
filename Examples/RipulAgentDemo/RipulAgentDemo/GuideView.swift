@@ -155,7 +155,7 @@ struct GuideView: View {
                     Text("The site key identifies your app to the Ripul AI Agent platform. It connects your embedded agent to your account's configuration — system prompt, model settings, and usage tracking.")
                         .font(.subheadline)
 
-                    Text("Format: pk_live_... (production) or pk_test_... (development)")
+                    Text("Use a publishable site key from your site settings")
                         .font(.subheadline)
                         .foregroundStyle(.secondary)
                 }

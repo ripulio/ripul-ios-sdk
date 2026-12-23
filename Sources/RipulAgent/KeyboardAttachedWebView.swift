@@ -30,6 +30,10 @@ final class KeyboardAttachedWebViewController: UIViewController {
         super.viewDidLoad()
         view.backgroundColor = .clear
         content.webView.suppressScrollEdgeEffects = suppressScrollEdgeEffects
+        // Hide the WKWebView when NativeChatHost completely covers it so WebKit
+        // drops full-screen compositor backing tiles while keeping JS and relay
+        // WebSockets live (`inactiveSchedulingPolicy = .none`).
+        content.webView.isHidden = suppressScrollEdgeEffects
         addChild(content)
         view.addSubview(content.view)
         content.view.translatesAutoresizingMaskIntoConstraints = false
@@ -57,6 +61,7 @@ final class KeyboardAttachedWebViewController: UIViewController {
         if self.suppressScrollEdgeEffects != suppressScrollEdgeEffects {
             self.suppressScrollEdgeEffects = suppressScrollEdgeEffects
             content.webView.suppressScrollEdgeEffects = suppressScrollEdgeEffects
+            content.webView.isHidden = suppressScrollEdgeEffects
             updateScrollEdgeSuppression()
         }
         guard self.navigationInset != navigationInset || self.restingDrop != restingDrop else { return }

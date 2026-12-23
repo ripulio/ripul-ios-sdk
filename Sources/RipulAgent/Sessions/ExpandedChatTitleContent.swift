@@ -2,22 +2,8 @@ import SwiftUI
 
 // MARK: - Expanded chat title content
 
-/// The disclosed part of the agent screen's title lozenge: the metadata block
-/// and chat controls that appear BELOW the lozenge's permanent header row when
-/// the pill is expanded.
-///
-/// This view is only the revealed content — it deliberately carries no title,
-/// no glass and no background. The lozenge's header (a `UnifiedSessionRow`)
-/// stays mounted across both states and the bar's pill supplies the glass, so
-/// expanding is one view growing taller, not two views swapping. That is the
-/// difference between a morph and a snap, and it is why there is no
-/// `.transition` here: the reveal is the container's height growth alone.
-///
-/// The "previous user message" control exists ONLY here — the contracted bar
-/// has no scroll-up accessory, which is the width this expansion grows into.
-///
-/// Opened by the lozenge's Shortcuts button instead of its title, it shows
-/// the chat's key shortcuts alone (`shortcutsOnly`).
+/// Chat details and navigation in the title's system popover. The Shortcuts
+/// button presents just the chat's key shortcuts using the same source.
 @available(iOS 15.0, macOS 13.0, *)
 public struct ExpandedChatTitleContent: View {
     /// One metadata line — small icon + secondary text, leading-aligned.

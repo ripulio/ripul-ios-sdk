@@ -53,6 +53,7 @@ struct CmsActionListBlockView: View {
         var doneAt: String
     }
 
+    private var copy: CmsReconciliationCopy { CmsReconciliationCopy(runtime.words, props) }
     private var props: [String: CmsJSON] { block.props }
     private func text(_ key: String, _ fallback: String = "") -> String {
         props.string(key).flatMap { $0.isEmpty ? nil : $0 } ?? fallback
@@ -96,7 +97,7 @@ struct CmsActionListBlockView: View {
         )
     }
 
-    static let gridCheckedKinds: Set<String> = ["wac_out", "wac_in", "hours"]
+    static let gridCheckedKinds: Set<String> = ["clock_out", "clock_in", "hours"]
 
     private static func norm(_ s: String) -> String {
         s.trimmingCharacters(in: .whitespaces).lowercased().replacingOccurrences(of: #"\s+"#, with: " ", options: .regularExpression)
@@ -113,11 +114,11 @@ struct CmsActionListBlockView: View {
         return name == who || (!who.contains(" ") && name.split(separator: " ").first.map(String.init) == who)
     }
 
-    static func gridShowsDone(_ a: Action, _ shifts: [[String: CmsJSON]]) -> Bool? {
-        guard gridCheckedKinds.contains(a.kind), !a.date.isEmpty, !(a.employeeCode.isEmpty && a.person.isEmpty) else { return nil }
+    static func gridShowsDone(_ a: Action, _ shifts: [[String: CmsJSON]], copy: CmsReconciliationCopy = .init()) -> Bool? {
+        guard gridCheckedKinds.contains(copy.kind(a.kind)), !a.date.isEmpty, !(a.employeeCode.isEmpty && a.person.isEmpty) else { return nil }
         if a.kind == "hours" && a.plannedHours == nil { return nil }
         let theirs = shifts.filter { shiftDay($0) == a.date && isThisPerson(a, $0) }
-        if a.kind == "wac_in" { return theirs.contains { !str($0["clocked_in_at"]).isEmpty } }
+        if copy.kind(a.kind) == "clock_in" { return theirs.contains { !str($0["clocked_in_at"]).isEmpty } }
         if a.kind == "hours" {
             guard !theirs.isEmpty, theirs.allSatisfy({ !str($0["clocked_out_at"]).isEmpty }) else { return false }
             let worked = theirs.reduce(0) { $0 + (num($1["hours_worked"]) ?? 0) }
@@ -139,12 +140,12 @@ struct CmsActionListBlockView: View {
     }
     private static func utcDate(_ v: CmsJSON?) -> Date? { utcDate(str(v)) }
 
-    /// When a shift was last saved: its last edit, else when its wac out was saved, else its first save.
+    /// When a shift was last saved: its last edit, else when its clock out was saved, else its first save.
     static func shiftSavedAt(_ s: [String: CmsJSON]) -> Date? {
-        utcDate(s["shift_saved_at"]) ?? utcDate(s["wac_out_saved_at"]) ?? utcDate(s["shift_created_at"])
+        utcDate(s["shift_saved_at"]) ?? utcDate(s["clock_out_saved_at"]) ?? utcDate(s[CmsReconciliationCopy.legacyClockOutSavedAt]) ?? utcDate(s["shift_created_at"])
     }
 
-    /// How long a shift saved in wac can take to reach the portal (`SHIFT_DATA_LAG_MS`).
+    /// How long a shift saved in the app can take to reach the portal (`SHIFT_DATA_LAG_MS`).
     static let shiftDataLag: TimeInterval = 3600
 
     /// `changedSinceAdded`: whether the person's shifts that day were saved since the to-do was
@@ -160,13 +161,13 @@ struct CmsActionListBlockView: View {
     }
 
     /// `gridPutRight`: done on the shifts, and changed since the to-do was added.
-    static func gridPutRight(_ a: Action, _ shifts: [[String: CmsJSON]]) -> Bool {
-        gridShowsDone(a, shifts) == true && changedSinceAdded(a, shifts) != false
+    static func gridPutRight(_ a: Action, _ shifts: [[String: CmsJSON]], copy: CmsReconciliationCopy = .init()) -> Bool {
+        gridShowsDone(a, shifts, copy: copy) == true && changedSinceAdded(a, shifts) != false
     }
 
-    /// `reportedTimes`: the wac in and wac out a reconcile saw, read from the to-do's detail. A time
+    /// `reportedTimes`: the clock in and clock out a reconcile saw, read from the to-do's detail. A time
     /// it doesn't give is left out, and so is one it gives twice (two shifts that day).
-    static func reportedTimes(_ detail: String) -> (in: String?, out: String?, noIn: Bool, noOut: Bool) {
+    static func reportedTimes(_ detail: String, copy: CmsReconciliationCopy = .init()) -> (in: String?, out: String?, noIn: Bool, noOut: Bool) {
         let d = detail.lowercased()
         func groups(_ m: NSTextCheckingResult, in s: String) -> [String] {
             (1..<m.numberOfRanges).compactMap { Range(m.range(at: $0), in: s).map { String(s[$0]) } }
@@ -177,9 +178,9 @@ struct CmsActionListBlockView: View {
             return all.count == 1 ? groups(all[0], in: d) : nil
         }
         func hhmm(_ t: String) -> String { t.count == 4 ? "0" + t : t }
-        // "wac 09:30–15:00", but not "wac 09:02–13:57 and 17:30–19:30" (two shifts).
+        // "worked 09:30–15:00", but not "worked 09:02–13:57 and 17:30–19:30" (two shifts).
         var span: [String]?
-        if let clauseRe = try? NSRegularExpression(pattern: #"\bwac (\d{1,2}:\d{2}[^·]*)"#),
+        if let clauseRe = try? NSRegularExpression(pattern: #"\b\#(copy.rangePattern) (\d{1,2}:\d{2}[^·]*)"#),
            let m = clauseRe.firstMatch(in: d, range: NSRange(d.startIndex..., in: d)),
            let r = Range(m.range(at: 1), in: d),
            let rangeRe = try? NSRegularExpression(pattern: #"(\d{1,2}:\d{2}) ?[–-] ?(\d{1,2}:\d{2})"#) {
@@ -187,12 +188,12 @@ struct CmsActionListBlockView: View {
             let ranges = rangeRe.matches(in: clause, range: NSRange(clause.startIndex..., in: clause))
             if ranges.count == 1 { span = groups(ranges[0], in: clause) }
         }
-        let wacIn = one(#"\bwac in (?:at )?(\d{1,2}:\d{2})"#)?.first ?? span?.first
-        let wacOut = one(#"\bwac out (?:at )?(\d{1,2}:\d{2})"#)?.first ?? (span?.count == 2 ? span?[1] : nil)
+        let clockIn = one(#"\b\#(copy.inPattern) (?:at )?(\d{1,2}:\d{2})"#)?.first ?? span?.first
+        let clockOut = one(#"\b\#(copy.outPattern) (?:at )?(\d{1,2}:\d{2})"#)?.first ?? (span?.count == 2 ? span?[1] : nil)
         return (
-            wacIn.map(hhmm), wacOut.map(hhmm),
-            d.range(of: #"\bno wac in\b"#, options: .regularExpression) != nil,
-            d.range(of: #"\bno wac out\b"#, options: .regularExpression) != nil
+            clockIn.map(hhmm), clockOut.map(hhmm),
+            d.range(of: #"\bno \#(copy.inPattern)\b"#, options: .regularExpression) != nil,
+            d.range(of: #"\bno \#(copy.outPattern)\b"#, options: .regularExpression) != nil
         )
     }
 
@@ -212,17 +213,17 @@ struct CmsActionListBlockView: View {
         return "\(minutes / 60)h" + (minutes % 60 != 0 ? " \(minutes % 60)m" : "")
     }
 
-    /// `gridFixNote`: what changed, from what the reconcile saw (none for a missing wac out or wac
+    /// `gridFixNote`: what changed, from what the reconcile saw (none for a missing clock out or clock
     /// in, else the times in the to-do's detail) to what the shift says now; the shift now; and when
     /// the change was saved, which the activity entry is dated by.
-    static func gridFixNote(_ a: Action, _ shifts: [[String: CmsJSON]]) -> (text: String, detail: String, at: String) {
+    static func gridFixNote(_ a: Action, _ shifts: [[String: CmsJSON]], copy: CmsReconciliationCopy = .init()) -> (text: String, detail: String, at: String) {
         let theirs = shifts.filter { shiftDay($0) == a.date && isThisPerson(a, $0) }
         let day = shortDay(a.date)
         let who = a.person.isEmpty ? (a.employeeCode.isEmpty ? "Their" : a.employeeCode) : a.person
         let at = theirs.compactMap(shiftSavedAt).max().map { ISO8601DateFormatter().string(from: $0) } ?? ""
         let now = theirs.compactMap { s -> String? in
             let i = localTime(s["clocked_in_at"]), o = localTime(s["clocked_out_at"])
-            return !i.isEmpty && !o.isEmpty ? "\(i)–\(o)" : (i.isEmpty ? nil : "\(i), no wac out yet")
+            return !i.isEmpty && !o.isEmpty ? "\(i)–\(o)" : (i.isEmpty ? nil : "\(i), no \(copy.clockOut) yet")
         }.joined(separator: " and ")
         // A shift first saved after the reconcile looked was added afterwards, as a whole.
         let created = theirs.compactMap { utcDate($0["shift_created_at"]) }
@@ -235,11 +236,11 @@ struct CmsActionListBlockView: View {
         let single = theirs.count == 1 ? theirs[0] : nil
         let nowIn = single.map { localTime($0["clocked_in_at"]) } ?? ""
         let nowOut = single.map { localTime($0["clocked_out_at"]) } ?? ""
-        let seen = reportedTimes(a.detail)
+        let seen = reportedTimes(a.detail, copy: copy)
         var changes: [(what: String, from: String, to: String)] = []
         func change(_ what: String, _ from: String, _ to: String) { if !to.isEmpty && from != to { changes.append((what, from, to)) } }
-        if a.kind == "wac_in" || seen.noIn { change("wac in", "none", nowIn) } else if let i = seen.in { change("wac in", i, nowIn) }
-        if a.kind == "wac_out" || seen.noOut { change("wac out", "none", nowOut) } else if let o = seen.out { change("wac out", o, nowOut) }
+        if copy.kind(a.kind) == "clock_in" || seen.noIn { change(copy.clockIn, "none", nowIn) } else if let i = seen.in { change(copy.clockIn, i, nowIn) }
+        if copy.kind(a.kind) == "clock_out" || seen.noOut { change(copy.clockOut, "none", nowOut) } else if let o = seen.out { change(copy.clockOut, o, nowOut) }
         if let first = changes.first {
             let more = changes.dropFirst().map { ", and \($0.what) from \($0.from) to \($0.to)" }.joined()
             return ("\(who)'s \(first.what) for \(day) changed from \(first.from) to \(first.to)\(more)", detail, at)
@@ -251,8 +252,8 @@ struct CmsActionListBlockView: View {
         return ("\(who)'s shift for \(day) changed", detail, at)
     }
 
-    static func gridRange(_ actions: [Action]) -> (from: String, to: String)? {
-        let days = actions.filter { $0.status == "open" && gridCheckedKinds.contains($0.kind) && !$0.date.isEmpty }.map(\.date).sorted()
+    static func gridRange(_ actions: [Action], copy: CmsReconciliationCopy = .init()) -> (from: String, to: String)? {
+        let days = actions.filter { $0.status == "open" && gridCheckedKinds.contains(copy.kind($0.kind)) && !$0.date.isEmpty }.map(\.date).sorted()
         guard let first = days.first, let last = days.last else { return nil }
         return (first, CmsFileWeeks.iso(CmsFileWeeks.addDays(CmsFileWeeks.parse(last), 1)))
     }
@@ -278,32 +279,32 @@ struct CmsActionListBlockView: View {
         return CmsFileWeeks.parse(date).formatted(.dateTime.weekday(.abbreviated).day().month(.abbreviated).locale(Locale(identifier: "en_GB")))
     }
 
-    static func suggestedMessage(_ a: Action) -> String {
+    static func suggestedMessage(_ a: Action, copy: CmsReconciliationCopy = .init()) -> String {
         let first = a.person.split(whereSeparator: \.isWhitespace).first.map(String.init) ?? ""
         let name = first.isEmpty ? "" : first.prefix(1).uppercased() + first.dropFirst()
         let hi = name.isEmpty ? "Hi" : "Hi \(name)"
         let day = shortDay(a.date)
         let on = day.isEmpty ? "" : " on \(day)"
-        switch a.kind {
-        case "wac_out": return "\(hi), there's no wac out for your shift\(on). Could you add it in wac when you get a moment? Thanks!"
-        case "wac_in": return "\(hi), I can't see a wac in for your shift\(on). Could you add it in wac? Thanks!"
+        switch copy.kind(a.kind) {
+        case "clock_out": return "\(hi), there's no \(copy.clockOut) for your shift\(on). Could you add it in \(copy.brand) when you get a moment? Thanks!"
+        case "clock_in": return "\(hi), I can't see a \(copy.clockIn) for your shift\(on). Could you add it in \(copy.brand)? Thanks!"
         case "location_out", "location_in":
             let how = a.detail.range(of: #"was ([\d.,]+ k?m) from site"#, options: .regularExpression)
                 .map { String(a.detail[$0]).replacingOccurrences(of: "was ", with: "").replacingOccurrences(of: " from site", with: "") }
             let away = how.map { " (about \($0) from work)" } ?? ""
             return a.kind == "location_in"
-                ? "\(hi), it looks like your wac in\(on) happened before you got to work\(away). No worries, it's easily done! Could you check your wac in time and update it if it's not right? Thanks!"
-                : "\(hi), it looks like you might have forgotten to wac out before leaving work\(on)\(away). No worries, it's easily done! Could you check your wac out time and update it if it's not right? Thanks!"
-        case "break": return "\(hi), could you check the break on your shift\(on) in wac? Thanks!"
-        case "hours": return "\(hi), your hours\(on) are different from the rota. If you stayed on later, that's fine and we'll make sure you're paid for it. If you forgot to wac out, could you update your wac out time? Thanks!"
-        default: return "\(hi), could you check your shift\(on) in wac? \(a.title). Thanks!"
+                ? "\(hi), it looks like your \(copy.clockIn)\(on) happened before you got to work\(away). No worries, it's easily done! Could you check your \(copy.clockIn) time and update it if it's not right? Thanks!"
+                : "\(hi), it looks like you might have forgotten to \(copy.clockOut) before leaving work\(on)\(away). No worries, it's easily done! Could you check your \(copy.clockOut) time and update it if it's not right? Thanks!"
+        case "break": return "\(hi), could you check the break on your shift\(on) in \(copy.brand)? Thanks!"
+        case "hours": return "\(hi), your hours\(on) are different from the rota. If you stayed on later, that's fine and we'll make sure you're paid for it. If you forgot to \(copy.clockOut), could you update your \(copy.clockOut) time? Thanks!"
+        default: return "\(hi), could you check your shift\(on) in \(copy.brand)? \(a.title). Thanks!"
         }
     }
 
     struct Variance { var direction: String; var hours: Double?; var amount: Double? }
     private static func round2(_ x: Double) -> Double { (x * 100).rounded() / 100 }
 
-    static func varianceFromGrid(_ a: Action, _ shifts: [[String: CmsJSON]]) -> Variance? {
+    static func varianceFromGrid(_ a: Action, _ shifts: [[String: CmsJSON]], copy: CmsReconciliationCopy = .init()) -> Variance? {
         if a.kind == "hours", let before = a.workedHours {
             let day = shifts.filter { shiftDay($0) == a.date && isThisPerson(a, $0) && !str($0["clocked_out_at"]).isEmpty }
             guard !day.isEmpty else { return nil }
@@ -313,7 +314,7 @@ struct CmsActionListBlockView: View {
             let amount = rate > 0 ? abs(delta) * rate : a.value
             return Variance(direction: delta > 0 ? "worker" : "company", hours: round2(abs(delta)), amount: amount.map(round2))
         }
-        guard a.kind == "wac_out" || a.kind == "wac_in" else { return nil }
+        guard copy.kind(a.kind) == "clock_out" || copy.kind(a.kind) == "clock_in" else { return nil }
         let theirs = shifts.filter { shiftDay($0) == a.date && isThisPerson(a, $0) && !str($0["clocked_out_at"]).isEmpty }
         let hours = theirs.reduce(0) { $0 + (num($1["hours_worked"]) ?? 0) }
         guard !theirs.isEmpty, hours > 0 else { return nil }
@@ -322,17 +323,17 @@ struct CmsActionListBlockView: View {
         return Variance(direction: "worker", hours: round2(hours), amount: priced.map(round2))
     }
 
-    static func varianceOnDone(_ a: Action, how: String, shifts: [[String: CmsJSON]] = []) -> Variance? {
-        let reconcileKinds: Set<String> = ["wac_out", "wac_in", "hours", "break", "not_on_rota", "rule", "other"]
-        guard reconcileKinds.contains(a.kind), a.source != "location" else { return nil }
-        if how == "grid", let seen = varianceFromGrid(a, shifts) { return seen }
+    static func varianceOnDone(_ a: Action, how: String, shifts: [[String: CmsJSON]] = [], copy: CmsReconciliationCopy = .init()) -> Variance? {
+        let reconcileKinds: Set<String> = ["clock_out", "clock_in", "hours", "break", "not_on_rota", "rule", "other"]
+        guard reconcileKinds.contains(copy.kind(a.kind)), a.source != "location" else { return nil }
+        if how == "grid", let seen = varianceFromGrid(a, shifts, copy: copy) { return seen }
         var direction = a.favour
         var hours: Double?
         if a.kind == "hours", let p = a.plannedHours, let w = a.workedHours, abs(w - p) > 1e-9 {
             hours = round2(abs(w - p))
             direction = direction ?? (w > p ? "worker" : "company")
         }
-        if direction == nil, ["wac_out", "wac_in", "not_on_rota"].contains(a.kind) { direction = "worker" }
+        if direction == nil, ["clock_out", "clock_in", "not_on_rota"].contains(copy.kind(a.kind)) { direction = "worker" }
         guard let direction, a.value != nil || hours != nil else { return nil }
         return Variance(direction: direction, hours: hours, amount: a.value.map { round2(abs($0)) })
     }
@@ -389,7 +390,7 @@ struct CmsActionListBlockView: View {
         let toDone = a.status != "done"
         Task {
             await setStatus(a, toDone ? "done" : "open", how: toDone ? "you" : (a.doneHow == "grid" ? "reopened" : "you"))
-            if toDone, let v = Self.varianceOnDone(a, how: "you") { await recordVariance(a, v, how: "manager") }
+            if toDone, let v = Self.varianceOnDone(a, how: "you", copy: copy) { await recordVariance(a, v, how: "manager") }
             if !toDone { _ = await mutate("varianceClearMutationSlug", ["action_id": typed(a.id), "company_id": typed(account)]) }
         }
         withAnimation { undo = toDone ? a : nil }
@@ -413,10 +414,10 @@ struct CmsActionListBlockView: View {
         }
     }
 
-    /// The grid check: a missing wac out or wac in (or hours) since put right.
+    /// The grid check: a missing clock out or clock in (or hours) since put right.
     private func checkGrid(_ list: [Action]) async {
         let shiftsSlug = text("shiftsQuerySlug")
-        guard !shiftsSlug.isEmpty, !runtime.isDesignMode, !gridChecking, let range = Self.gridRange(list) else { return }
+        guard !shiftsSlug.isEmpty, !runtime.isDesignMode, !gridChecking, let range = Self.gridRange(list, copy: copy) else { return }
         gridChecking = true
         defer { gridChecking = false }
         guard let result = try? await runtime.client.runSavedQuery(cmsId: runtime.cmsId, querySlug: shiftsSlug, params: [
@@ -425,11 +426,11 @@ struct CmsActionListBlockView: View {
             "company_id": typed(account), "company_prefix": typed(accountPrefix),
         ]) else { return }
         let shifts = result.rows
-        for a in list where a.status == "open" && a.doneHow != "reopened" && Self.gridPutRight(a, shifts) {
+        for a in list where a.status == "open" && a.doneHow != "reopened" && Self.gridPutRight(a, shifts, copy: copy) {
             await setStatus(a, "done", how: "grid")
-            let note = Self.gridFixNote(a, shifts)
+            let note = Self.gridFixNote(a, shifts, copy: copy)
             await log(a, kind: "shift_changed", text: note.text, detail: note.detail, by: "Seen on the shifts", at: note.at)
-            if let v = Self.varianceOnDone(a, how: "grid", shifts: shifts) { await recordVariance(a, v, how: "grid") }
+            if let v = Self.varianceOnDone(a, how: "grid", shifts: shifts, copy: copy) { await recordVariance(a, v, how: "grid") }
         }
     }
 
@@ -453,7 +454,6 @@ struct CmsActionListBlockView: View {
     // MARK: - View
 
     private static let kinds: [String: (String, String)] = [
-        "wac_out": ("No wac out", "rectangle.portrait.and.arrow.right"), "wac_in": ("No wac in", "rectangle.portrait.and.arrow.forward"),
         "break": ("Break", "cup.and.saucer"), "hours": ("Hours", "clock"), "not_on_rota": ("Not on the rota", "calendar.badge.exclamationmark"),
         "rule": ("Rule", "building.columns"), "other": ("To check", "flag"),
         "location_in": ("Away from site", "location.slash"), "location_out": ("Away from site", "location.slash"),
@@ -475,7 +475,7 @@ struct CmsActionListBlockView: View {
             if let i = days.firstIndex(where: { $0.0 == a.date }) { days[i].1.append(a) } else { days.append((a.date, [a])) }
         }
         days.sort { a, b in a.0.isEmpty ? false : b.0.isEmpty ? true : a.0 > b.0 }
-        let checkable = open.filter { Self.gridCheckedKinds.contains($0.kind) }.map(\.id).sorted().joined(separator: ",")
+        let checkable = open.filter { Self.gridCheckedKinds.contains(copy.kind($0.kind)) }.map(\.id).sorted().joined(separator: ",")
 
         return VStack(alignment: .leading, spacing: 14) {
             if !text("heading", "To-do list").isEmpty { Text(text("heading", "To-do list")).font(.system(size: 22, weight: .heavy)) }
@@ -501,7 +501,7 @@ struct CmsActionListBlockView: View {
                         .background(Circle().fill(runtime.theme.success.opacity(0.14)))
                     Text(view == "open" ? "All clear" : "Nothing done yet").font(.system(size: 17, weight: .heavy))
                     if view == "open" {
-                        Text("Nothing to sort. Everything ask wac finds lands here, so it is put right before payday.")
+                        Text(text("emptyStateBody", "Nothing to sort. Everything \(copy.assistant) finds lands here, so it is put right before payday."))
                             .font(.system(size: 13.5)).foregroundColor(runtime.theme.textSecondary).multilineTextAlignment(.center)
                     }
                 }
@@ -549,7 +549,7 @@ struct CmsActionListBlockView: View {
             }
         }
         .ripulSheet(item: $messageFor, size: .form) { a in
-            CmsActionMessageSheet(action: a, message: Self.suggestedMessage(a)) { message in
+            CmsActionMessageSheet(action: a, message: Self.suggestedMessage(a, copy: copy)) { message in
                 let first = a.person.split(whereSeparator: \.isWhitespace).first.map(String.init) ?? "them"
                 let company = resolved("companyName")
                 Task { await log(a, kind: "message_sent", text: "\(company.isEmpty ? "You" : company) messaged \(first)", detail: message, by: email) }
@@ -595,7 +595,11 @@ struct CmsActionListBlockView: View {
 
     private func row(_ a: Action) -> some View {
         let isDone = a.status == "done"
-        let kind = Self.kinds[a.kind] ?? Self.kinds["other"]!
+        let kind: (String, String) = switch copy.kind(a.kind) {
+        case "clock_in": ("No \(copy.clockIn)", "rectangle.portrait.and.arrow.forward")
+        case "clock_out": ("No \(copy.clockOut)", "rectangle.portrait.and.arrow.right")
+        default: Self.kinds[a.kind] ?? Self.kinds["other"]!
+        }
         return HStack(alignment: .top, spacing: 12) {
             Button { tick(a) } label: {
                 Image(systemName: isDone ? "checkmark.circle.fill" : "circle")

@@ -63,10 +63,17 @@ public struct CmsChatBugFormBlock: Equatable {
     public let bugId: String?
     public let bugTitle: String?
     public let description: String?
+    public let kind: String?
     public let severity: String?
+    public let priority: String?
     public let status: String?
     public let project: String?
     public let area: String?
+    public let targetRelease: String?
+    public let platform: String?
+    public let component: String?
+    public let reportedBy: String?
+    public let repoKey: String?
     public let labels: [String]?
     public let files: [String]?
     public let fixedIn: String?
@@ -75,11 +82,23 @@ public struct CmsChatBugFormBlock: Equatable {
     public let allowAttachments: Bool?
 }
 
+public struct CmsChatFindingBlock: Equatable {
+    public let headline: String
+    public let summary: String
+    public let detail: String
+    public let severity: String?
+    public let category: String?
+    public let files: [String]?
+    public let nextStep: String?
+    public let defaultExpanded: Bool?
+}
+
 public enum CmsChatBlock: Equatable {
     case chart(CmsChatChartBlock)
     case kpiStrip(CmsChatKpiStripBlock)
     case layout(CmsChatLayoutBlock)
     case bugForm(CmsChatBugFormBlock)
+    case finding(CmsChatFindingBlock)
 
     /// JSON dictionary representation matching `cmsChatBlocks.cases.json` expectations.
     public var caseJSON: [String: Any] {
@@ -140,16 +159,36 @@ public enum CmsChatBlock: Equatable {
             if let v = b.bugId { out["bugId"] = v }
             if let v = b.bugTitle { out["bugTitle"] = v }
             if let v = b.description { out["description"] = v }
+            if let v = b.kind { out["kind"] = v }
             if let v = b.severity { out["severity"] = v }
+            if let v = b.priority { out["priority"] = v }
             if let v = b.status { out["status"] = v }
             if let v = b.project { out["project"] = v }
             if let v = b.area { out["area"] = v }
+            if let v = b.targetRelease { out["targetRelease"] = v }
+            if let v = b.platform { out["platform"] = v }
+            if let v = b.component { out["component"] = v }
+            if let v = b.reportedBy { out["reportedBy"] = v }
+            if let v = b.repoKey { out["repoKey"] = v }
             if let v = b.labels { out["labels"] = v }
             if let v = b.files { out["files"] = v }
             if let v = b.fixedIn { out["fixedIn"] = v }
             if let v = b.resolution { out["resolution"] = v }
             if let v = b.submitLabel { out["submitLabel"] = v }
             if let v = b.allowAttachments { out["allowAttachments"] = v }
+            return out
+        case .finding(let f):
+            var out: [String: Any] = [
+                "type": "finding",
+                "headline": f.headline,
+                "summary": f.summary,
+                "detail": f.detail,
+            ]
+            if let v = f.severity { out["severity"] = v }
+            if let v = f.category { out["category"] = v }
+            if let v = f.files { out["files"] = v }
+            if let v = f.nextStep { out["nextStep"] = v }
+            if let v = f.defaultExpanded { out["defaultExpanded"] = v }
             return out
         }
     }
@@ -184,6 +223,7 @@ public enum CmsChatBlocks {
     public static let defaultChartHeight: Double = 220
     public static let maxKpiItems = 12
     public static let maxLayoutRows = 50
+    public static let maxFindingFiles = 20
 
     private static let paletteNames: Set<String> = Set(CmsPaletteRole.allCases.map(\.rawValue))
     private static let hexRegex = try! NSRegularExpression(pattern: #"^#(?:[0-9a-fA-F]{3}|[0-9a-fA-F]{6})$"#)
@@ -223,6 +263,8 @@ public enum CmsChatBlocks {
             return parseLayout(raw)
         case "bugForm":
             return parseBugForm(raw)
+        case "finding":
+            return parseFinding(raw)
         default:
             return .invalid("Unsupported block type: \(raw.string("type") ?? "")")
         }
@@ -412,8 +454,15 @@ public enum CmsChatBlocks {
         )))
     }
 
+    private static let allowedBugKinds: Set<String> = ["bug", "feature", "improvement"]
     private static let allowedBugSeverities: Set<String> = ["critical", "high", "medium", "low"]
+    private static let allowedBugPriorities: Set<String> = ["urgent", "high", "normal", "low"]
     private static let allowedBugStatuses: Set<String> = ["open", "in_progress", "fixed", "verified", "wont_fix", "duplicate"]
+    private static let allowedFindingSeverities: Set<String> = ["critical", "high", "medium", "low", "info"]
+    private static let allowedFindingCategories: Set<String> = [
+        "bug", "performance", "security", "enhancement", "tech-debt",
+        "ux", "docs", "tests", "architecture", "analysis",
+    ]
 
     private static func cleanStringList(_ raw: CmsJSON?, maxItems: Int = 20) -> [String]? {
         guard case .array(let list)? = raw else { return nil }
@@ -422,12 +471,28 @@ public enum CmsChatBlocks {
     }
 
     private static func parseBugForm(_ raw: [String: CmsJSON]) -> CmsChatBlockParseResult {
+        var kind: String?
+        if let rawKind = raw["kind"], rawKind != .null {
+            guard case .string(let s) = rawKind, allowedBugKinds.contains(s) else {
+                return .invalid("kind must be bug, feature, or improvement")
+            }
+            kind = s
+        }
+
         var severity: String?
         if let rawSeverity = raw["severity"], rawSeverity != .null {
             guard case .string(let s) = rawSeverity, allowedBugSeverities.contains(s) else {
                 return .invalid("severity must be critical, high, medium, or low")
             }
             severity = s
+        }
+
+        var priority: String?
+        if let rawPriority = raw["priority"], rawPriority != .null {
+            guard case .string(let s) = rawPriority, allowedBugPriorities.contains(s) else {
+                return .invalid("priority must be urgent, high, normal, or low")
+            }
+            priority = s
         }
 
         var status: String?
@@ -444,16 +509,62 @@ public enum CmsChatBlocks {
             bugId: nonEmpty(raw["bugId"]),
             bugTitle: nonEmpty(raw["bugTitle"]),
             description: nonEmpty(raw["description"]),
+            kind: kind,
             severity: severity,
+            priority: priority,
             status: status,
             project: nonEmpty(raw["project"]),
             area: nonEmpty(raw["area"]),
+            targetRelease: nonEmpty(raw["targetRelease"]),
+            platform: nonEmpty(raw["platform"]),
+            component: nonEmpty(raw["component"]),
+            reportedBy: nonEmpty(raw["reportedBy"]),
+            repoKey: nonEmpty(raw["repoKey"]),
             labels: cleanStringList(raw["labels"]),
             files: cleanStringList(raw["files"]),
             fixedIn: nonEmpty(raw["fixedIn"]),
             resolution: nonEmpty(raw["resolution"]),
             submitLabel: nonEmpty(raw["submitLabel"]),
             allowAttachments: raw.bool("allowAttachments")
+        )))
+    }
+
+    private static func parseFinding(_ raw: [String: CmsJSON]) -> CmsChatBlockParseResult {
+        guard let headline = nonEmpty(raw["headline"]) else {
+            return .invalid("headline is required")
+        }
+        guard let summary = nonEmpty(raw["summary"]) else {
+            return .invalid("summary is required")
+        }
+        guard let detail = nonEmpty(raw["detail"]) else {
+            return .invalid("detail is required")
+        }
+
+        var severity: String?
+        if let rawSeverity = raw["severity"], rawSeverity != .null {
+            guard case .string(let s) = rawSeverity, allowedFindingSeverities.contains(s) else {
+                return .invalid("severity must be critical, high, medium, low, or info")
+            }
+            severity = s
+        }
+
+        var category: String?
+        if let rawCategory = raw["category"], rawCategory != .null {
+            guard case .string(let s) = rawCategory, allowedFindingCategories.contains(s) else {
+                return .invalid("category must be bug, performance, security, enhancement, tech-debt, ux, docs, tests, architecture, or analysis")
+            }
+            category = s
+        }
+
+        return .ok(.finding(CmsChatFindingBlock(
+            headline: headline,
+            summary: summary,
+            detail: detail,
+            severity: severity,
+            category: category,
+            files: cleanStringList(raw["files"], maxItems: maxFindingFiles),
+            nextStep: nonEmpty(raw["nextStep"]),
+            defaultExpanded: raw.bool("defaultExpanded")
         )))
     }
 }

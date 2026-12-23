@@ -1,16 +1,13 @@
 import XCTest
+import RipulTestSupport
 @testable import RipulAgent
 
 /// Swipe actions against the table both renderers share:
 /// `chrome-extension/packages/shared-types/src/cmsSwipe.cases.json` (the web runs it in cmsSwipe.test.ts).
 final class CmsSwipeTests: XCTestCase {
-    private static let table: [String: Any] = {
-        let url = URL(fileURLWithPath: #filePath)
-            .deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
-            .appendingPathComponent("chrome-extension/packages/shared-types/src/cmsSwipe.cases.json")
-        let data = try! Data(contentsOf: url)
-        return try! JSONSerialization.jsonObject(with: data) as! [String: Any]
-    }()
+    private static let table = Result {
+        try RepositoryFixtures.sharedTable("cmsSwipe.cases.json", from: #filePath)
+    }
 
     private func json(_ any: Any?) -> CmsJSON? {
         guard let any, !(any is NSNull) else { return nil }
@@ -24,11 +21,13 @@ final class CmsSwipeTests: XCTestCase {
             "kind": { if case .run = a.action { return "run" }; return "open" }(),
         ]
         if let confirm = a.confirm { out["confirm"] = confirm }
+        if let title = a.confirmTitle { out["confirmTitle"] = title }
+        if let label = a.confirmLabel { out["confirmLabel"] = label }
         return out
     }
 
-    func testSharedTable() {
-        let cases = Self.table["cases"] as! [[String: Any]]
+    func testSharedTable() throws {
+        let cases = try Self.table.get()["cases"] as! [[String: Any]]
         XCTAssertFalse(cases.isEmpty)
         for c in cases {
             let name = c["name"] as! String

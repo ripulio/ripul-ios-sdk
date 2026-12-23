@@ -7,6 +7,21 @@ public enum DeviceSpeechCredentials {
     public static var profileScope = "default"
     public static let changed = Notification.Name("RipulDeviceSpeechCredentialsChanged")
 
+    // Keep the real Keychain attributes and status handling under test without
+    // accessing the signed app's data-protection keychain from unsigned XCTest.
+    struct KeychainOperations {
+        var copyMatching: (CFDictionary, UnsafeMutablePointer<CFTypeRef?>?) -> OSStatus
+        var update: (CFDictionary, CFDictionary) -> OSStatus
+        var add: (CFDictionary) -> OSStatus
+        var delete: (CFDictionary) -> OSStatus
+    }
+    static var keychain = KeychainOperations(
+        copyMatching: SecItemCopyMatching,
+        update: SecItemUpdate,
+        add: { SecItemAdd($0, nil) },
+        delete: SecItemDelete
+    )
+
     private static var query: [String: Any] {
         [kSecClass as String: kSecClassGenericPassword,
          kSecAttrService as String: (Bundle.main.bundleIdentifier ?? "RipulAgent") + ".device-speech",
@@ -28,7 +43,7 @@ public enum DeviceSpeechCredentials {
         q[kSecReturnData as String] = true
         q[kSecMatchLimit as String] = kSecMatchLimitOne
         var result: CFTypeRef?
-        let status = SecItemCopyMatching(q as CFDictionary, &result)
+        let status = keychain.copyMatching(q as CFDictionary, &result)
         if status == errSecItemNotFound { return nil }
         guard status == errSecSuccess, let data = result as? Data,
               let value = String(data: data, encoding: .utf8) else { throw CredentialError.keychain(status) }
@@ -44,18 +59,18 @@ public enum DeviceSpeechCredentials {
     public static func save(_ value: String) throws {
         let key = try validate(value)
         let update = [kSecValueData as String: Data(key.utf8)]
-        var status = SecItemUpdate(query as CFDictionary, update as CFDictionary)
+        var status = keychain.update(query as CFDictionary, update as CFDictionary)
         if status == errSecItemNotFound {
             var q = query
             q[kSecValueData as String] = Data(key.utf8)
             q[kSecAttrAccessible as String] = kSecAttrAccessibleAfterFirstUnlockThisDeviceOnly
-            status = SecItemAdd(q as CFDictionary, nil)
+            status = keychain.add(q as CFDictionary)
         }
         guard status == errSecSuccess else { throw CredentialError.keychain(status) }
         didChange()
     }
     public static func remove() throws {
-        let status = SecItemDelete(query as CFDictionary)
+        let status = keychain.delete(query as CFDictionary)
         guard status == errSecSuccess || status == errSecItemNotFound else { throw CredentialError.keychain(status) }
         didChange()
     }

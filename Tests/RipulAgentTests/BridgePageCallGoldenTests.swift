@@ -313,6 +313,13 @@ final class BridgePageCallGoldenTests: XCTestCase {
         Probe(name: "executeRemoteAction") {
             await $0.executeRemoteAction(machineId: "mac-1", actionId: "a1", params: ["k": awkward, "n": 2])
         },
+        Probe(name: "executeRemoteActionQuietly") {
+            await $0.executeRemoteActionQuietly(machineId: "mac-1", actionId: "a1", params: ["k": awkward, "n": 2], keys: ["fields"])
+        },
+        // The page keeps what was asked for; the rest never crosses. The action's own error always does.
+        Probe(name: "executeRemoteActionQuietly.missingKey", states: [.answered]) {
+            await $0.executeRemoteActionQuietly(machineId: "mac-1", actionId: "a1", keys: ["elsewhere"])
+        },
         Probe(name: "execRemoteCommand") { await $0.execRemoteCommand(machineId: "mac-1", command: "ls") },
         Probe(name: "execRemoteCommand.full") {
             await $0.execRemoteCommand(machineId: "mac-1", command: awkward, cwd: "/w", timeoutMs: 500, background: true)
@@ -486,6 +493,11 @@ final class BridgePageCallGoldenTests: XCTestCase {
         AgentBridge.submissionPagePatience = 0
         AgentBridge.submissionPendingPatience = 0
         defer { (AgentBridge.makeSubmissionId, AgentBridge.submissionPagePatience, AgentBridge.submissionPendingPatience) = submission }
+        // A call that finds its callable missing waits for a starting page.
+        // Here it gives up at once; SessionOpenFailureTests covers the waiting.
+        let startingPagePatience = AgentBridge.startingPagePatience
+        AgentBridge.startingPagePatience = 0
+        defer { AgentBridge.startingPagePatience = startingPagePatience }
 
         let environment = ProcessInfo.processInfo.environment
         let wanted = environment["RIPUL_BRIDGE_PROBES"]?.split(separator: ",").map(String.init) ?? []
@@ -574,7 +586,8 @@ final class BridgePageCallGoldenTests: XCTestCase {
         }
         let after = Self.snapshot(bridge)
 
-        var lines = ["result: \(Self.describe(result))"]
+        // Scrubbed like the logs: a classified failure carries the page's age.
+        var lines = ["result: \(Self.scrub(Self.describe(result)))"]
         if let web, let calls = try? await web.evaluateJavaScript("JSON.stringify(window.__stable(window.__calls))") as? String {
             lines.append("page saw: \(calls)")
         }
@@ -643,7 +656,18 @@ final class BridgePageCallGoldenTests: XCTestCase {
         var out = LabelledText()
         for child in Mirror(reflecting: bridge).children {
             guard let label = child.label, !label.hasPrefix("_$") else { continue }
-            var text = describe(child.value, state: true)
+            // Keep the user-facing values in the golden when the implementation
+            // switches between a published dictionary and per-chat reference cells.
+            var text: String
+            if let actions = child.value as? RipulComposerActionStore {
+                text = describe(["chat-1", "chat-9"].map {
+                    RipulComposerState(actions: actions.actions(for: $0), runningSendLabel: actions.runningSendLabel(for: $0))
+                }, state: true)
+            } else if let goals = child.value as? RipulComposerGoalStore {
+                text = describe(["chat-1", "chat-9"].map { goals.goal(for: $0) }, state: true)
+            } else {
+                text = describe(child.value, state: true)
+            }
             if text.count > 600 { text = String(text.prefix(600)) + "…(\(text.count) characters)" }
             out.append(label, text)
         }

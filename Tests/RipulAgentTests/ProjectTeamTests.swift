@@ -21,7 +21,7 @@ final class ProjectTeamTests: XCTestCase {
         {"id":"prj","name":"Wac 3.1","rules":[],"createdAt":1,"updatedAt":2,"areas":[],"chats":[],"decisions":0,"questions":0,
          "teamId":"team_wac","teamName":"Wac team","role":"member","people":[
           {"userId":"user_peter","name":"Peter Maude","role":"owner"},
-          {"userId":"user_g","name":"George Fairhall","role":"member","teamRole":"admin"},
+          {"userId":"user_g","name":"Sam Rivers","role":"member","teamRole":"admin"},
           {"userId":"user_e","name":"Eden Heath","role":"member","teamRole":"member"},
           {"userId":"user_x","name":"Someone","role":"member","teamRole":"owner"}]}
         """.utf8))

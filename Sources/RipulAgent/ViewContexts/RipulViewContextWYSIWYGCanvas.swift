@@ -635,7 +635,7 @@ struct RipulViewContextWYSIWYGCanvas: View {
                             target: .composerButton(.history)
                         )
                         composerCircleButton(
-                            systemImage: "paperclip",
+                            systemImage: "text.badge.plus",
                             visible: contextVisible,
                             size: 36,
                             target: .composerButton(.context)
@@ -686,7 +686,7 @@ struct RipulViewContextWYSIWYGCanvas: View {
                     HStack(spacing: 4) {
                         composerTextFieldTrigger
                         composerCircleButton(
-                            systemImage: "paperclip",
+                            systemImage: "text.badge.plus",
                             visible: contextVisible,
                             size: 32,
                             target: .composerButton(.context)

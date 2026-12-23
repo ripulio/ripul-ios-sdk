@@ -779,8 +779,8 @@ final class NativeChatMarkdownParityTests: XCTestCase {
     func testPass6BulletListStreamingAndIdleConvergence() async {
         _ = await NativeSourceHighlighting.shared.attributed(.init(
             source: """
-            cd /Users/petermaude/repos/batch-acceptance-20261111
-            /Users/petermaude/.ripul/bin/ripul-train batch \\
+            cd /Users/dev/repos/batch-acceptance-20261111
+            /Users/dev/.ripul/bin/ripul-train batch \\
               --label "acceptance-distributed" \\
               --each 'inbox/*.raw' \\
               -- /usr/bin/python3 transcribe_sim.py {} config/vocab.bin {out}
@@ -801,17 +801,17 @@ final class NativeChatMarkdownParityTests: XCTestCase {
 
         let msg15886 = """
         [Agent reply · from "Trainyard as a job runner (Mac mini)" (machine-2B451796DFEA4A2D91EBE09D2DCBA8B5/cli_270a2248-8700-428b-88f6-0c147a03c426) · Antigravity · antigravity-cli-raw-default · hop 4/8]
-        The acceptance fixture is staged and pre-checked on the mini at `/Users/petermaude/repos/batch-acceptance-20261111` (no batch started yet).
+        The acceptance fixture is staged and pre-checked on the mini at `/Users/dev/repos/batch-acceptance-20261111` (no batch started yet).
 
-        ### 1. Prepared Fixture (`/Users/petermaude/repos/batch-acceptance-20261111`)
-        - **Outside any git repository:** `/Users/petermaude/repos` has no `.git` above it, is not a container root, and is outside macOS privacy-guarded folders (`~/Documents`, `~/Desktop`, `~/Downloads`).
+        ### 1. Prepared Fixture (`/Users/dev/repos/batch-acceptance-20261111`)
+        - **Outside any git repository:** `/Users/dev/repos` has no `.git` above it, is not a container root, and is outside macOS privacy-guarded folders (`~/Documents`, `~/Desktop`, `~/Downloads`).
         - **Script (`transcribe_sim.py`, 922 B, invoked via `/usr/bin/python3`):**
-          - Probing Studio + mini showed differing login-shell `node`/`python3` versions (`node` 23.6 vs 24.x; `python3` 3.9 vs 3.14), whereas `/usr/bin/python3` (Xcode 27.1 CLT) matches on both and Studio already answers `eligible: true, batchJobs: true`. (MacBook is on `Trainyard c83d32c62`, so [`Batches`](file:///Users/petermaude/repos/ripul-batch-jobs/ripul-native-app/macOS/trainyard/batches.mjs#L765-L768) automatically leaves it untouched.)
+          - Probing Studio + mini showed differing login-shell `node`/`python3` versions (`node` 23.6 vs 24.x; `python3` 3.9 vs 3.14), whereas `/usr/bin/python3` (Xcode 27.1 CLT) matches on both and Studio already answers `eligible: true, batchJobs: true`. (MacBook is on `Trainyard c83d32c62`, so [`Batches`](file:///Users/dev/repos/ripul-batch-jobs/ripul-native-app/macOS/trainyard/batches.mjs#L765-L768) automatically leaves it untouched.)
           - Runs `115,000,000` PBKDF2-HMAC-SHA256 iterations (~22 s of deterministic single-core CPU work per item) and writes `{ input, host, digest, bytes, cpuSeconds, finishedAt }` to `{out}`.
         - **Inputs omitted from snapshot (~10.8 MB total):**
           - `inbox/item-01.raw` … `inbox/item-42.raw`: **42 files × 256 KB** (passed via `--each 'inbox/*.raw'`), with **`inbox/item-17.raw`** prefixed by `CORRUPT_FRAME\\n`.
           - `config/vocab.bin`: **64 KB** shared input passed via `--in config/vocab.bin`.
-          - Pre-checked with [`takeSnapshot`](file:///Users/petermaude/repos/ripul-batch-jobs/ripul-native-app/macOS/trainyard/fleet-snapshot.mjs#L365): `git ls-tree -r` lists **only `transcribe_sim.py`**.
+          - Pre-checked with [`takeSnapshot`](file:///Users/dev/repos/ripul-batch-jobs/ripul-native-app/macOS/trainyard/fleet-snapshot.mjs#L365): `git ls-tree -r` lists **only `transcribe_sim.py`**.
 
         ---
 
@@ -819,8 +819,8 @@ final class NativeChatMarkdownParityTests: XCTestCase {
 
         1. **Distributed batch across Studio + Mac mini (41 good + 1 bad input):**
            ```bash
-           cd /Users/petermaude/repos/batch-acceptance-20261111
-           /Users/petermaude/.ripul/bin/ripul-train batch \\
+           cd /Users/dev/repos/batch-acceptance-20261111
+           /Users/dev/.ripul/bin/ripul-train batch \\
              --label "acceptance-distributed" \\
              --each 'inbox/*.raw' \\
              -- /usr/bin/python3 transcribe_sim.py {} config/vocab.bin {out}
@@ -841,11 +841,11 @@ final class NativeChatMarkdownParityTests: XCTestCase {
         ### 4. Proving `"A Mac in use takes no new items"` Without Touching Peter's MacBook
 
         1. **What is already proven today without live changes:**
-           - [`xcode-signin.test.mjs`](file:///Users/petermaude/repos/ripul-batch-jobs/ripul-native-app/macOS/trainyard/xcode-signin.test.mjs) verifies [`macInUse`](file:///Users/petermaude/repos/ripul-batch-jobs/ripul-native-app/macOS/trainyard/xcode-signin.mjs#L112-L120).
-           - [`batches.test.mjs`](file:///Users/petermaude/repos/ripul-batch-jobs/ripul-native-app/macOS/trainyard/batches.test.mjs#L292-L385) proves end-to-end that `inUse: true` starts 0 items.
+           - [`xcode-signin.test.mjs`](file:///Users/dev/repos/ripul-batch-jobs/ripul-native-app/macOS/trainyard/xcode-signin.test.mjs) verifies [`macInUse`](file:///Users/dev/repos/ripul-batch-jobs/ripul-native-app/macOS/trainyard/xcode-signin.mjs#L112-L120).
+           - [`batches.test.mjs`](file:///Users/dev/repos/ripul-batch-jobs/ripul-native-app/macOS/trainyard/batches.test.mjs#L292-L385) proves end-to-end that `inUse: true` starts 0 items.
         2. **If we also want a live multi-Mac daemon proof across Studio + mini:**
            - Add a **batch-scoped** `pretendInUse` list (`--pretend-in-use <machine>`) stored **on that batch record only**.
-           - In [`probeJob`](file:///Users/petermaude/repos/ripul-batch-jobs/ripul-native-app/macOS/trainyard/fleet-worker.mjs#L550) and [`schedulePass`](file:///Users/petermaude/repos/ripul-batch-jobs/ripul-native-app/macOS/trainyard/batches.mjs#L818), treat `inUse` as `true` **for that batch alone**.
+           - In [`probeJob`](file:///Users/dev/repos/ripul-batch-jobs/ripul-native-app/macOS/trainyard/fleet-worker.mjs#L550) and [`schedulePass`](file:///Users/dev/repos/ripul-batch-jobs/ripul-native-app/macOS/trainyard/batches.mjs#L818), treat `inUse` as `true` **for that batch alone**.
            - Live proof with that flag:
              - Start a 12-item batch across Studio + mini; once wave 1 is running on both, mark `Studio` in `pretendInUse` on that batch;
              - Mark both `Studio` and `Mac mini` in `pretendInUse` -> batch pauses at `running: 0, waitingForIdle: true`.

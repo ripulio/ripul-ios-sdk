@@ -322,6 +322,75 @@ final class HostScreenPreviewTests: XCTestCase {
         XCTAssertTrue(panel.isUserInteractionEnabled)
     }
 
+    /// A host that lets go of the minimised panel's button while the chat stays
+    /// (the drawer opening, the Duo turning) leaves the panel to float its own
+    /// round button. It goes straight from one button to the other: opened on
+    /// the way, it showed the whole simulator for a moment (Peter, 15 December
+    /// 2026). Taken back, it goes into the host's button unseen.
+    @available(iOS 26.0, *)
+    func testAMinimisedPanelMovesBetweenItsHostsButtonAndItsOwnWithoutOpening() async throws {
+        let host = try window(color: .white)
+        let bridge = AgentBridge()
+        bridge.openSimulatorPreviewFixture()
+        bridge.setSimulatorPreviewButtonHost("testToolbar", holds: true)
+        let root = UIHostingController(rootView: ZStack {
+            Button("Simulator") { bridge.toggleSimulatorPreview() }
+                .frame(width: 56, height: 56)
+                .simulatorPreviewButtonAnchor(bridge, place: "testToolbar")
+                .position(x: 270, y: 550)
+            SimulatorPreviewPanel(state: bridge.simulatorPreview, storageKey: UUID().uuidString)
+        })
+        host.rootViewController = root
+        try await Task.sleep(for: .milliseconds(200))
+        func panelRoot(in view: UIView) -> RipulFloatingPanelRootView? {
+            if let root = view as? RipulFloatingPanelRootView { return root }
+            return view.subviews.lazy.compactMap { panelRoot(in: $0) }.first
+        }
+        let floatingRoot = try XCTUnwrap(panelRoot(in: root.view))
+        let panel = try XCTUnwrap(floatingRoot.panelView)
+        let picture = try XCTUnwrap(panel.subviews.first)
+        let expanded = panel.frame
+        XCTAssertGreaterThan(expanded.width, 100)
+        bridge.toggleSimulatorPreview()
+        try await Task.sleep(for: .milliseconds(650))
+        XCTAssertTrue(picture.isHidden, "Minimised into the host's button")
+
+        /// Samples the panel for half a second: any moment its picture shows larger than a button.
+        func opened(_ phase: String) async throws -> [String] {
+            var seen: [String] = []
+            for frame in 0..<30 {
+                try await Task.sleep(for: .milliseconds(16))
+                host.layoutIfNeeded()
+                if !picture.isHidden, picture.alpha > 0.01, panel.bounds.width > 57 || panel.bounds.height > 57 {
+                    seen.append("\(phase) \(frame): \(panel.bounds.size)")
+                }
+            }
+            return seen
+        }
+
+        bridge.setSimulatorPreviewButtonHost("testToolbar", holds: false)
+        let letGo = try await opened("let go")
+        XCTAssertEqual(letGo, [], "The panel opened between the host's button and its own")
+        XCTAssertFalse(picture.isHidden, "Its own button shows")
+        XCTAssertEqual(picture.alpha, 1)
+        XCTAssertEqual(panel.bounds.size, CGSize(width: 56, height: 56))
+        XCTAssertEqual(panel.frame.maxX, expanded.maxX, accuracy: 0.5, "Its own button is at the panel's top right")
+        XCTAssertEqual(panel.frame.minY, expanded.minY, accuracy: 0.5)
+        XCTAssertNotNil(floatingRoot.hitTest(CGPoint(x: panel.frame.midX, y: panel.frame.midY), with: nil))
+
+        bridge.setSimulatorPreviewButtonHost("testToolbar", holds: true)
+        let takenBack = try await opened("taken back")
+        XCTAssertEqual(takenBack, [], "The panel opened on its way into the host's button")
+        XCTAssertTrue(picture.isHidden, "Back in the host's button")
+
+        // And it still opens out of the host's button at its whole size.
+        bridge.toggleSimulatorPreview()
+        try await Task.sleep(for: .milliseconds(700))
+        XCTAssertFalse(picture.isHidden)
+        XCTAssertEqual(picture.transform, .identity)
+        XCTAssertEqual(panel.frame, expanded)
+    }
+
     @available(iOS 26.0, *)
     func testMorphCarrierMatchesRegisteredGlyphAndCrossMorphsInFlight() async throws {
         let host = try window(color: .black)

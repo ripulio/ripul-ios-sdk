@@ -51,6 +51,7 @@ public struct GlassSectionPanel<Content: View, Trailing: View, TitleAccessory: V
     var collapsible: Bool = true
     var followsContainerTopCorners: Bool = false
     var followsContainerBottomCorners: Bool = false
+    var headerBottomPadding: CGFloat = 10
 
     public init(
         title: String,
@@ -59,6 +60,7 @@ public struct GlassSectionPanel<Content: View, Trailing: View, TitleAccessory: V
         collapsible: Bool = true,
         followsContainerTopCorners: Bool = false,
         followsContainerBottomCorners: Bool = false,
+        headerBottomPadding: CGFloat = 10,
         @ViewBuilder titleAccessory: () -> TitleAccessory = { EmptyView() },
         @ViewBuilder compactSubtitle: () -> CompactSubtitle = { EmptyView() },
         @ViewBuilder trailing: () -> Trailing = { EmptyView() },
@@ -71,6 +73,7 @@ public struct GlassSectionPanel<Content: View, Trailing: View, TitleAccessory: V
         self.collapsible = collapsible
         self.followsContainerTopCorners = followsContainerTopCorners
         self.followsContainerBottomCorners = followsContainerBottomCorners
+        self.headerBottomPadding = headerBottomPadding
         self.titleAccessory = titleAccessory()
         self.compactSubtitle = compactSubtitle()
         self.trailing = trailing()
@@ -113,9 +116,10 @@ public struct GlassSectionPanel<Content: View, Trailing: View, TitleAccessory: V
     /// left out rather than shown as an ellipsis.
     private static var subtitleReserve: CGFloat { 48 }
 
+    @ViewBuilder
     private func header(accessory: CollapsedAccessory?, compactActions: Bool = false,
                         showsCompactSubtitle: Bool = false) -> some View {
-        HStack(spacing: 8) {
+        let row = HStack(spacing: 8) {
             if collapsible {
                 Image(systemName: "chevron.right")
                     .font(.ripulIcon(.caption2, weight: .semibold)) // theme-mapping: unchanged, moved into header()
@@ -123,15 +127,17 @@ public struct GlassSectionPanel<Content: View, Trailing: View, TitleAccessory: V
                     .rotationEffect(.degrees(isExpanded ? 90 : 0))
                     .animation(.easeInOut(duration: 0.2), value: isExpanded)
             }
-            Text(title)
-                .font(.ripul(.subheadline, weight: .semibold)) // theme-mapping: unchanged, moved into header()
-                .foregroundStyle(.ripul(.textSecondary)) // theme-mapping: unchanged, moved into header()
-                .textCase(.uppercase)
-                .lineLimit(1)
-                .fixedSize(horizontal: true, vertical: false)
+            if !title.isEmpty {
+                Text(title)
+                    .font(.ripul(.subheadline, weight: .semibold)) // theme-mapping: unchanged, moved into header()
+                    .foregroundStyle(.ripul(.textSecondary)) // theme-mapping: unchanged, moved into header()
+                    .textCase(.uppercase)
+                    .lineLimit(1)
+                    .fixedSize(horizontal: true, vertical: false)
+            }
             if TitleAccessory.self != EmptyView.self, subtitle == nil, !showsCompactSubtitle {
                 // Let the title accessory use the full strip between the title and trailing
-                // controls (e.g. Sessions' questions lozenge + quick-filter tag chips)
+                // controls (e.g. native tag filter tabs)
                 // without an extra Spacer gap stealing horizontal room.
                 titleAccessory
                     .frame(maxWidth: .infinity, alignment: .leading)
@@ -172,14 +178,31 @@ public struct GlassSectionPanel<Content: View, Trailing: View, TitleAccessory: V
             }
         }
         .padding(.horizontal, 16)
-        .padding(.vertical, 10)
-        .contentShape(Rectangle())
-        .onTapGesture {
-            #if os(iOS)
-            UIApplication.shared.sendAction(#selector(UIResponder.resignFirstResponder), to: nil, from: nil, for: nil)
-            #endif
-            guard collapsible else { return }
-            withAnimation(.easeInOut(duration: 0.2)) { isExpanded.toggle() }
+        .padding(.top, 10)
+        .padding(.bottom, headerBottomPadding)
+
+        if collapsible {
+            row
+                .contentShape(Rectangle())
+                .onTapGesture {
+                    #if os(iOS)
+                    UIApplication.shared.sendAction(#selector(UIResponder.resignFirstResponder), to: nil, from: nil, for: nil)
+                    #endif
+                    withAnimation(.easeInOut(duration: 0.2)) { isExpanded.toggle() }
+                }
+        } else {
+            // Keep tap-to-dismiss on the empty background only so native UIControls
+            // (such as segmented tag tabs) inside `titleAccessory` receive taps and
+            // thumb drags without an ancestor SwiftUI tap gesture competing with them.
+            row.background {
+                Color.clear
+                    .contentShape(Rectangle())
+                    .onTapGesture {
+                        #if os(iOS)
+                        UIApplication.shared.sendAction(#selector(UIResponder.resignFirstResponder), to: nil, from: nil, for: nil)
+                        #endif
+                    }
+            }
         }
     }
 }
@@ -191,6 +214,7 @@ public struct GlassSectionPanel<Content: View, Trailing: View, TitleAccessory: V
 public struct GlassSearchField: View {
     let placeholder: String
     @Binding var text: String
+    var minHeight: CGFloat? = nil
     @FocusState private var isFocused: Bool
 
     /// Trailing clear hit-zone width inside the search pill. Keeping the text
@@ -211,9 +235,10 @@ public struct GlassSearchField: View {
     static let clearTapTrailingOverflow: CGFloat = 0
     #endif
 
-    public init(_ placeholder: String = "Search", text: Binding<String>) {
+    public init(_ placeholder: String = "Search", text: Binding<String>, minHeight: CGFloat? = nil) {
         self.placeholder = placeholder
         self._text = text
+        self.minHeight = minHeight
     }
 
     public var body: some View {
@@ -237,7 +262,8 @@ public struct GlassSearchField: View {
         .frame(maxWidth: .infinity, minHeight: 22, alignment: .leading)
         .padding(.leading, 10)
         .padding(.trailing, text.isEmpty ? 10 : 0)
-        .padding(.vertical, 6)
+        .padding(.vertical, minHeight != nil ? 4 : 6)
+        .frame(minHeight: minHeight)
         .contentShape(Rectangle())
         .onTapGesture { isFocused = true }
         .padding(.trailing, text.isEmpty ? 0 : Self.clearTapWidth)
@@ -398,32 +424,57 @@ private struct SearchFieldTapAwayInstaller: UIViewRepresentable {
 
 // MARK: - Glass Select Button
 
-/// Small pill button for toggling selection mode.
+/// Small pill button for toggling selection mode. Collapses to an icon-only
+/// circular glass button under horizontal width pressure (`iconOnly: true`).
 public struct GlassSelectButton: View {
     let isSelecting: Bool
+    var height: CGFloat? = nil
+    var iconOnly: Bool = false
     let action: () -> Void
 
-    public init(isSelecting: Bool, action: @escaping () -> Void) {
+    public init(
+        isSelecting: Bool,
+        height: CGFloat? = nil,
+        iconOnly: Bool = false,
+        action: @escaping () -> Void
+    ) {
         self.isSelecting = isSelecting
+        self.height = height
+        self.iconOnly = iconOnly
         self.action = action
     }
 
     public var body: some View {
+        let matched = height != nil
+        let label = isSelecting ? "Cancel" : "Select"
+        let iconName = isSelecting ? "xmark" : "checkmark.circle"
         Button(action: action) {
-            HStack(spacing: 4) {
-                Image(systemName: isSelecting ? "xmark" : "checkmark.circle")
-                    .font(.ripulIcon(.caption2, weight: .semibold))
-                Text(isSelecting ? "Cancel" : "Select").ripulText()
-                    .font(.ripul(.caption, weight: .medium))
-                    .lineLimit(1)
+            if iconOnly {
+                let side = height ?? 28
+                Image(systemName: iconName)
+                    .font(.ripulIcon(matched ? .footnote : .caption2, weight: .semibold))
+                    .frame(width: side, height: side)
+                    .modifier(GlassCapsuleBackground())
+                    .contentShape(Capsule())
+            } else {
+                HStack(spacing: matched ? 5 : 4) {
+                    Image(systemName: iconName)
+                        .font(.ripulIcon(matched ? .footnote : .caption2, weight: .semibold))
+                    Text(label).ripulText()
+                        .font(.ripul(matched ? .footnote : .caption, weight: .medium))
+                        .lineLimit(1)
+                }
+                .textCase(nil)
+                .fixedSize(horizontal: true, vertical: false)
+                .padding(.horizontal, matched ? 12 : 8)
+                .padding(.vertical, matched ? 0 : 4)
+                .frame(height: height)
+                .modifier(GlassCapsuleBackground())
+                .contentShape(Capsule())
             }
-            .textCase(nil)
-            .fixedSize(horizontal: true, vertical: false)
-            .padding(.horizontal, 8)
-            .padding(.vertical, 4)
-            .modifier(GlassCapsuleBackground())
         }
         .buttonStyle(.plain)
+        .accessibilityLabel(label)
         .fixedSize(horizontal: true, vertical: false)
     }
 }
@@ -579,8 +630,7 @@ public struct GlassPanelBackground: ViewModifier {
     /// offscreen passes on screen against 57), and on the 15 Pro Max a block of flicks had
     /// 77 late frames on average against 40.5 behind (8 interleaved blocks). Behind, those
     /// draw in plain colours, so the panel tells its content (`onGlassPanelBehind`), and the
-    /// badges and separators take the colours glass gave them (`rowBadgeBacking`,
-    /// `rowSeparator`).
+    /// list's separators take the colour glass gave them (`rowSeparator`).
     @available(iOS 26.0, macOS 26.0, *)
     @ViewBuilder
     private static func glass<V: View, S: Shape>(_ glass: Glass, in shape: S, around content: V, behind: Bool) -> some View {
@@ -836,7 +886,7 @@ extension EnvironmentValues {
 
     /// This view sits in a glass panel that draws its glass behind its content
     /// (`GlassPanelBackground`), so a colour glass used to treat for it is drawn plain and
-    /// takes the colour glass gave it instead (`RipulColorRole.rowBadgeBacking`, `.rowSeparator`).
+    /// takes the colour glass gave it instead (`RipulColorRole.rowSeparator`).
     var onGlassPanelBehind: Bool {
         get { self[OnGlassPanelBehindKey.self] }
         set { self[OnGlassPanelBehindKey.self] = newValue }
@@ -844,29 +894,9 @@ extension EnvironmentValues {
 }
 
 extension RipulColorRole {
-    /// The small backing behind the glyph on a session row's icon (unread, pinned, waiting on
-    /// you) in a panel whose glass is behind it. Measured as glass drew `.background` there
-    /// until 16 November 2026: white in light, #3B3D4D in dark under the shipped theme.
-    static let rowBadgeBacking = RipulColorRole("rowBadgeBacking", default: "system:systemBackground", dark: "#3B3D4D",
-                                                label: "Row badge backing")
     /// A list's row separators in a panel whose glass is behind it: the system separator in
     /// light, as glass drew it, and in dark the lighter #40414F glass made of it over the
     /// shipped theme's panel (measured on the 17 Pro Max; plain, the list drew #383943).
     static let rowSeparator = RipulColorRole("rowSeparator", default: "system:separator", dark: "#40414F",
                                              label: "Row separator")
-}
-
-/// The backing behind a row icon's badge: `.background`, as always, or in a panel whose glass
-/// is behind it, the colour glass gave that (`RipulColorRole.rowBadgeBacking`).
-struct RowBadgeBacking<S: Shape>: ViewModifier {
-    let shape: S
-    @Environment(\.onGlassPanelBehind) private var onGlassPanelBehind
-
-    func body(content: Content) -> some View {
-        if onGlassPanelBehind {
-            content.background(Color.ripul(.rowBadgeBacking), in: shape) // theme-mapping: the colour glass gave `.background` here, as a role of its own
-        } else {
-            content.background(.background, in: shape)
-        }
-    }
 }

@@ -32,6 +32,7 @@
     static func standard() -> NativeEmbedRegistry {
       let registry = NativeEmbedRegistry()
       registry.register("artefact.declarative/v1") { NativeDeclarativeArtefactRenderer() }
+      registry.register("artefact.cms/v1") { NativeCmsArtefactRenderer() }
       registry.register("user-interaction/v1") { NativeInteractionRenderer() }
       registry.register("map/v1") { NativeMapRenderer() }
       registry.register("trainyard.train/v1") { NativeTrainRenderer() }

@@ -8,7 +8,7 @@ import SwiftUI
 ///
 /// Semantics: `buildPeople` (match by employee code, else a unique first
 /// name; unmatched entries still get a row; most recent first), `isActive`,
-/// `isFromWac`, `groupByDay`, `shortWhen`, `senderName`, `shiftLabel`.
+/// `isFromSite`, `groupByDay`, `shortWhen`, `senderName`, `shiftLabel`.
 /// Presentation: the Messages pattern — a people list with search and a
 /// "Not active" disclosure, the conversation in a sheet starting at the
 /// latest entry (the web's phone layout also takes turns).
@@ -30,7 +30,8 @@ struct CmsActivityThreadsBlockView: View {
         var text: String
         var detail: String
         var by: String
-        var fromWac: Bool
+        /// Made by the site itself, not by someone on the team.
+        var fromSite: Bool
     }
 
     struct Person: Identifiable, Equatable {
@@ -57,12 +58,14 @@ struct CmsActivityThreadsBlockView: View {
         return v.displayString.trimmingCharacters(in: .whitespaces)
     }
 
-    static func isFromWac(_ by: String) -> Bool {
+    /// Entries the site makes by itself are signed with its own name.
+    static func isFromSite(_ by: String, _ words: CmsSiteWords) -> Bool {
         let b = by.lowercased()
-        return b.isEmpty || b.hasPrefix("wac") || b.hasPrefix("seen on the") || b == "location check"
+        let named = words.brandName.map { b.hasPrefix($0.lowercased()) } ?? false
+        return b.isEmpty || named || b.hasPrefix("seen on the") || b == "location check"
     }
 
-    static func entry(_ r: [String: CmsJSON]) -> Entry? {
+    static func entry(_ r: [String: CmsJSON], _ words: CmsSiteWords) -> Entry? {
         guard let at = Impact.date(str(r["at"])) else { return nil }
         let by = str(r["by"])
         return Entry(
@@ -70,7 +73,7 @@ struct CmsActivityThreadsBlockView: View {
             at: at, kind: str(r["kind"]),
             kindLabel: str(r["kind_label"]).isEmpty ? str(r["kind"]) : str(r["kind_label"]),
             person: str(r["person"]), employeeCode: str(r["employee_code"]), shiftDate: str(r["shift_date"]),
-            text: str(r["text"]), detail: str(r["detail"]), by: by, fromWac: isFromWac(by)
+            text: str(r["text"]), detail: str(r["detail"]), by: by, fromSite: isFromSite(by, words)
         )
     }
 
@@ -79,7 +82,7 @@ struct CmsActivityThreadsBlockView: View {
         return s.isEmpty || s == "active"
     }
 
-    static func buildPeople(_ employees: [[String: CmsJSON]], _ log: [[String: CmsJSON]]) -> [Person] {
+    static func buildPeople(_ employees: [[String: CmsJSON]], _ log: [[String: CmsJSON]], _ words: CmsSiteWords = CmsSiteWords()) -> [Person] {
         var people: [Person] = []
         var byCode: [String: Int] = [:]
         var byFirst: [String: [Int]] = [:]
@@ -95,7 +98,7 @@ struct CmsActivityThreadsBlockView: View {
             byFirst[first.lowercased(), default: []].append(i)
         }
         for r in log {
-            guard let entry = entry(r) else { continue }
+            guard let entry = entry(r, words) else { continue }
             var index = entry.employeeCode.isEmpty ? nil : byCode[entry.employeeCode]
             if index == nil, !entry.person.isEmpty {
                 let first = String(entry.person.split(whereSeparator: \.isWhitespace).first ?? "").lowercased()
@@ -137,8 +140,8 @@ struct CmsActivityThreadsBlockView: View {
         return d.formatted(.dateTime.day().month(.abbreviated).locale(Locale(identifier: "en_GB")))
     }
 
-    static func senderName(_ by: String, viewer: String) -> String {
-        if by.isEmpty { return "wac" }
+    static func senderName(_ by: String, viewer: String, words: CmsSiteWords) -> String {
+        if by.isEmpty { return words.brandFirst }
         if !viewer.isEmpty, by.lowercased() == viewer.lowercased() { return "You" }
         if by.contains("@") {
             let local = (by.split(separator: "@").first.map(String.init) ?? "").split(separator: "+").first.map(String.init) ?? ""
@@ -165,7 +168,7 @@ struct CmsActivityThreadsBlockView: View {
     var body: some View {
         let peopleRows = rows(peopleSlug), logRows = rows(logSlug)
         let loading = peopleRows == nil || logRows == nil
-        let people = Self.buildPeople(peopleRows ?? [], logRows ?? [])
+        let people = Self.buildPeople(peopleRows ?? [], logRows ?? [], runtime.words)
         let q = search.trimmingCharacters(in: .whitespaces).lowercased()
         let matches = { (p: Person) in q.isEmpty || p.name.lowercased().contains(q) || p.job.lowercased().contains(q) }
         let active = people.filter { $0.active && matches($0) }
@@ -352,11 +355,11 @@ private struct CmsActivityConversation: View {
     }
 
     private func bubble(_ e: CmsActivityThreadsBlockView.Entry) -> some View {
-        let mine = !e.fromWac
+        let mine = !e.fromSite
         let color = tone(e.kind)
         let shift = CmsActivityThreadsBlockView.shiftLabel(e.shiftDate)
         return VStack(alignment: mine ? .trailing : .leading, spacing: 3) {
-            Text("\(CmsActivityThreadsBlockView.senderName(e.by, viewer: viewer)) · \(e.at.formatted(.dateTime.hour(.twoDigits(amPM: .omitted)).minute(.twoDigits).locale(Locale(identifier: "en_GB"))))")
+            Text("\(CmsActivityThreadsBlockView.senderName(e.by, viewer: viewer, words: runtime.words)) · \(e.at.formatted(.dateTime.hour(.twoDigits(amPM: .omitted)).minute(.twoDigits).locale(Locale(identifier: "en_GB"))))")
                 .font(.system(size: 11)).foregroundColor(runtime.theme.textSecondary)
             VStack(alignment: .leading, spacing: 4) {
                 HStack(spacing: 6) {

@@ -65,6 +65,8 @@ public enum RipulAccountScopedCache {
     /// and the stamp with it. Safe to call when nothing is cached.
     public static func purge(cache: RipulSessionCache) {
         RemoteMachine.discardUnwritten(cache: cache)
+        UnifiedSession.clearCache(cache: cache)
+        RipulSessionListModel.discardWrittenCaches(cache: cache)
         for key in keys { cache.removeObject(forKey: key) }
         cache.removeObject(forKey: accountIdKey)
     }

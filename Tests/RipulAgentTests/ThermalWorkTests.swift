@@ -77,38 +77,66 @@ final class ThermalWorkTests: XCTestCase {
 
     private final class Cache: RipulSessionCache {
         let userDefaults = UserDefaults(suiteName: "io.ripul.thermal-tests.\(UUID())")!
-        var values: [String: Any] = [:]
-        var writes: [String] = []
-        func data(forKey key: String) -> Data? { values[key] as? Data }
-        func stringArray(forKey key: String) -> [String]? { values[key] as? [String] }
-        func dictionary(forKey key: String) -> [String: Any]? { values[key] as? [String: Any] }
-        func bool(forKey key: String) -> Bool { values[key] as? Bool ?? false }
-        func object(forKey key: String) -> Any? { values[key] }
-        func set(_ value: Any?, forKey key: String) { values[key] = value; writes.append(key) }
-        func removeObject(forKey key: String) { values.removeValue(forKey: key) }
+        private let lock = NSLock()
+        private var values: [String: Any] = [:]
+        private var activeWrites: [[String: Date]] = []
+        private let didWriteLastActive: (Int) -> Void
+
+        init(didWriteLastActive: @escaping (Int) -> Void) {
+            self.didWriteLastActive = didWriteLastActive
+        }
+
+        var lastActiveWrites: [[String: Date]] { lock.withLock { activeWrites } }
+        func data(forKey key: String) -> Data? { object(forKey: key) as? Data }
+        func stringArray(forKey key: String) -> [String]? { object(forKey: key) as? [String] }
+        func dictionary(forKey key: String) -> [String: Any]? { object(forKey: key) as? [String: Any] }
+        func bool(forKey key: String) -> Bool { object(forKey: key) as? Bool ?? false }
+        func object(forKey key: String) -> Any? { lock.withLock { values[key] } }
+        func set(_ value: Any?, forKey key: String) {
+            let count = lock.withLock { () -> Int? in
+                values[key] = value
+                guard key == "ripulLastActiveTimeByChatId", let data = value as? Data,
+                      let times = try? JSONDecoder().decode([String: Date].self, from: data) else { return nil }
+                activeWrites.append(times)
+                return activeWrites.count
+            }
+            if let count { didWriteLastActive(count) }
+        }
+        func removeObject(forKey key: String) { lock.withLock { values[key] = nil } }
     }
 
     func testDuplicateWireActivityDoesNotPersistAndOlderCorrectionStillLands() async throws {
         let bridge = AgentBridge()
-        let cache = Cache()
+        let initialWrite = expectation(description: "Initial last-active time persisted")
+        let correctedWrite = expectation(description: "Corrected older last-active time persisted")
+        let cache = Cache { count in
+            if count == 1 { initialWrite.fulfill() }
+            if count == 2 { correctedWrite.fulfill() }
+        }
         let model = RipulSessionListModel(bridge: bridge, tokenProvider: { nil }, cache: cache)
         var activities = 0
-        let sink = bridge.latestActivitySubject.sink { _ in activities += 1 }
-        defer { sink.cancel(); withExtendedLifetime(model) {} }
-        let timestamp = Date().timeIntervalSince1970 * 1000
+        var emittedTimes: [[String: Date]] = []
+        let activitySink = bridge.latestActivitySubject.sink { _ in activities += 1 }
+        let persistenceSink = bridge.sessionList.lastActiveTimeSubject.sink { emittedTimes.append($0) }
+        defer { activitySink.cancel(); persistenceSink.cancel(); withExtendedLifetime(model) {} }
+
+        let timestamp = 1_780_000_000_000.0
+        let initial = Date(timeIntervalSince1970: timestamp / 1000)
+        let corrected = Date(timeIntervalSince1970: (timestamp - 1000) / 1000)
         func activity(_ time: Double) {
             bridge.handleMessage(["type": "agent-framework:agent:activity", "chatId": "chat", "timestamp": time, "event": ["kind": "thinking"]])
         }
         activity(timestamp)
-        try await Task.sleep(for: .milliseconds(100))
-        XCTAssertTrue(cache.writes.contains("ripulLastActiveTimeByChatId"))
-        cache.writes.removeAll()
         for _ in 0..<100 { activity(timestamp) }
-        try await Task.sleep(for: .milliseconds(2100))
-        XCTAssertTrue(cache.writes.isEmpty)
+        XCTAssertEqual(emittedTimes, [["chat": initial]], "Duplicate events must not enqueue writes")
         XCTAssertEqual(activities, 1)
+        // Observe the real debounce and off-main cache write, not a guessed sleep.
+        await fulfillment(of: [initialWrite], timeout: 25)
         activity(timestamp - 1000)
-        XCTAssertEqual(bridge.sessionList.lastActiveTimeByChatId["chat"], Date(timeIntervalSince1970: (timestamp - 1000) / 1000))
+        XCTAssertEqual(bridge.sessionList.lastActiveTimeByChatId["chat"], corrected)
+        XCTAssertEqual(emittedTimes, [["chat": initial], ["chat": corrected]])
+        await fulfillment(of: [correctedWrite], timeout: 25)
+        XCTAssertEqual(cache.lastActiveWrites, [["chat": initial], ["chat": corrected]])
     }
 
     func testEqualTimestampsAndActivityDoNotPublishButCorrectionsDo() async throws {
@@ -873,7 +901,9 @@ final class ThermalWorkTests: XCTestCase {
         XCTAssertEqual(store.resolveWebRowId(forNativeRowId: "gap:u2"), "gap_u2")
         XCTAssertEqual(store.resolveWebRowId(forNativeRowId: "u2"), "u2")
 
-        // Verify binary search in NativeChatScrollCoordinator.firstRowIntersecting
+        #if !os(iOS)
+        // The SwiftUI scroll coordinator is not compiled into the UIKit chat list.
+        // Verify binary search in NativeChatScrollCoordinator.firstRowIntersecting.
         let coordinator = NativeChatScrollCoordinator()
         coordinator.store = store
         var frames: [String: CGRect] = [:]
@@ -902,6 +932,7 @@ final class ThermalWorkTests: XCTestCase {
         XCTAssertFalse(store.containsNativeRowId("standalone-think"))
         let hitAfterRemoval = coordinator.firstRowIntersecting(thresholdMaxY: 290, in: store)
         XCTAssertEqual(hitAfterRemoval?.id, "gap:u2", "Stale removed row in orderedRowFrames must be skipped in O(1) via store membership")
+        #endif
     }
 
     @MainActor
@@ -1113,8 +1144,8 @@ final class ThermalWorkTests: XCTestCase {
         XCTAssertTrue(invalidatedRows.contains("stream-row"), "Evicting a height-affecting state entry must fire onRowStateChanged for that row")
         XCTAssertGreaterThan(registry.revision(forRow: "stream-row"), streamRowMeasuredRev, "Evicting an expanded row must advance its revision so stale measured height is invalidated")
 
-        // 4. Updating a tool group while unmounted must synchronize the reused NativeToolStripStore
-        //    before pass-1 layout of remount.
+        // 4. A changed, detached tool group must seed its replacement before pass-1
+        // layout without invalidating an observer still attached to the old store.
         let messageStore = NativeChatMessageStore()
         messageStore.applyBackfill([
             [
@@ -1180,10 +1211,21 @@ final class ThermalWorkTests: XCTestCase {
         guard case .toolGroup(let updatedGroup) = messageStore.rows.first else {
             return XCTFail("Expected updated .toolGroup")
         }
+        XCTAssertEqual(updatedGroup.id, initialGroup.id)
+        var detachedUpdates = 0
+        let detachedObserver = stripStore.objectWillChange.sink { detachedUpdates += 1 }
+        defer { detachedObserver.cancel() }
         let remountedStore = registry.toolStripStore(forRow: updatedGroup.id, group: updatedGroup)
-        XCTAssertTrue(remountedStore === stripStore, "Remount must reuse the cached NativeToolStripStore")
-        XCTAssertEqual(remountedStore.display?.tools.count, 2, "Reused store must synchronously reflect the updated group on pass 1 before onAppear")
-        XCTAssertEqual(remountedStore.display?.tools.first?.status, "completed")
+        XCTAssertFalse(remountedStore === stripStore, "A stale detached store must not publish during row body evaluation")
+        XCTAssertEqual(detachedUpdates, 0)
+        XCTAssertEqual(stripStore.display?.tools.first?.status, "running")
+        XCTAssertEqual(Set(updatedGroup.tools.map(\.id)), ["c1", "c2"])
+        XCTAssertEqual(remountedStore.display?.tools, updatedGroup.tools,
+                       "Replacement must have the latest tools in the supplied order before onAppear")
+        XCTAssertEqual(remountedStore.latestGroup?.tools, updatedGroup.tools)
+        XCTAssertNil(remountedStore.display?.tools.first?.status, "Completed ordinary calls no longer show a status lozenge")
+        XCTAssertTrue(registry.toolStripStore(forRow: updatedGroup.id, group: updatedGroup) === remountedStore,
+                      "An unchanged remount must reuse the seeded store")
 
         // 5. Visiting many rows must bound stripStores, stripSubscriptions, entries, and rowRevisions to maxEntries (3)
         for i in 0..<10 {
@@ -1263,6 +1305,8 @@ final class ThermalWorkTests: XCTestCase {
         XCTAssertEqual(store.consumeDirtyRowIds(), ["m3"])
     }
 
+    // These tests exercise the SwiftUI window band, which is not built on iOS.
+    #if !os(iOS)
     @MainActor
     func testMarkerFramesSentinelStabilityAndCoherenceValidation() {
         let store = NativeChatMessageStore()
@@ -1598,4 +1642,5 @@ final class ThermalWorkTests: XCTestCase {
             XCTAssertEqual(incResult.stepPrefixes[idx], fullResult.stepPrefixes[idx], "windowModel.prefix mismatch at step \(idx)")
         }
     }
+    #endif
 }

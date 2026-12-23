@@ -97,7 +97,7 @@ public struct RipulSessionsView: View {
     /// unified bar. Pass `false` only where no floating bar covers the list.
     /// The shared agent workspace has a list header even with docked metadata.
     private let reservesTopBarSpace: Bool
-    /// Header title for the sessions panel ("Sessions" by default; "Agents"
+    /// Header title for the agents panel (empty by default; "Agents"
     /// when the closed Duo portrait rail absorbs the Agents top bar).
     private let sessionsPanelTitle: String
     /// The open chat is on screen beside this list, so its row is marked as
@@ -116,6 +116,8 @@ public struct RipulSessionsView: View {
     /// following them at its next render.
     @State private var shownBox = ScreenShownBox()
     @State private var shownRenders = 0
+    @StoredDefault(RipulCmsAgents.pocDefaultsKey) private var useCmsAgentsList = true
+    @ObservedObject private var cmsConfig = RipulFirstPartyCms.shared
     private var screenIsShown: Bool { shownBox.shown }
     @Environment(\.ripulSessionListCanBeSeen) private var listCanBeSeen
 
@@ -204,7 +206,7 @@ public struct RipulSessionsView: View {
         quickActionsEnabled: Bool = false,
         showsMachinesPanel: Bool = true,
         reservesTopBarSpace: Bool = true,
-        sessionsPanelTitle: String = "Sessions",
+        sessionsPanelTitle: String = "",
         highlightsActiveSession: Bool = false,
         onListedSessionsChanged: (([RipulListedSession]) -> Void)? = nil,
         onPickUnifiedSession: ((UnifiedSession) -> Void)? = nil,
@@ -244,7 +246,7 @@ public struct RipulSessionsView: View {
         quickActionsEnabled: Bool = false,
         showsMachinesPanel: Bool = true,
         reservesTopBarSpace: Bool = true,
-        sessionsPanelTitle: String = "Sessions",
+        sessionsPanelTitle: String = "",
         highlightsActiveSession: Bool = false,
         presentation: RipulSessionsPresentation = .full
     ) {
@@ -302,6 +304,7 @@ public struct RipulSessionsView: View {
                 Task {
                     bridge.logSessionStartMarker("ios.tap", extra: "source=GlassSessionsList.quickApi")
                     if let chatId = await bridge.createNewChat(modelOverride: modelId, machineId: machine?.machineId) {
+                        await model.applyActiveTagFilterIfNeeded(to: chatId)
                         await bridge.focusSession(id: chatId)
                         bridge.scrollToBottom()
                     }
@@ -553,10 +556,14 @@ public struct RipulSessionsView: View {
             archivedIds: model.remoteSearchArchivedIds,
             isSearching: model.isSearchingRemote,
             includesArchived: model.searchIncludesArchived,
+            includesMessages: model.searchIncludesMessages,
             allKnownTags: model.allKnownTags,
             isLoadingFilterMatches: model.isLoadingFilterMatches,
             onToggleArchived: { include in
                 model.updateRemoteSearch(query: currentQuery, includeArchived: include)
+            },
+            onToggleMessages: { include in
+                model.updateRemoteSearch(query: currentQuery, includeMessages: include)
             },
             onOpenArchived: { session in
                 if let onPickUnifiedSession {
@@ -796,10 +803,10 @@ public struct RipulSessionsView: View {
             hasher.combine(model.hasLoadedAllOlderSessions)
             hasher.combine(model.olderSessionsNote)
             hasher.combine(model.remoteSearchRevision)
-            hasher.combine(model.isLoadingFilterMatches)
             hasher.combine(model.allKnownTags)
             hasher.combine(sessionsPanelTitle)
             hasher.combine(reservesTopBarSpace)
+            hasher.combine(useCmsAgentsList && cmsConfig.isConfigured)
             revision = hasher.finalize()
         } else {
             revision = visibility.renderedRevision ?? 0
@@ -810,94 +817,139 @@ public struct RipulSessionsView: View {
         return ListWhileHidden(isShown: seen, frozen: frozen, chatCount: rows.count, revision: revision, visibility: visibility) {
         // Only this subtree follows the ~2s last-active ticks of a running agent.
         LastActiveReader(model.lastActive) { lastActiveBySessionId in
-        GlassSessionsList(
-            bridge: bridge,
-            sessionStore: bridge.sessionList,
-            navigationStore: bridge.navigationStore,
-            cache: cache,
-            machines: model.machines,
-            connectingMachineId: model.connectingMachineId,
-            callbacks: callbacks,
-            unifiedSessions: rows,
-            isLoadingRemoteSessions: model.isLoadingRemoteSessions,
-            hasResolvedMachines: model.hasSuccessfulMachinesResponse,
-            openingUnifiedSessionId: model.openingUnifiedSessionId,
-            archivingUnifiedSessionId: model.archivingUnifiedSessionId,
-            deletingUnifiedSessionId: model.deletingUnifiedSessionId,
-            leavingUnifiedSessionId: model.leavingUnifiedSessionId,
-            deletingFromHost: model.deletingFromHost,
-            lastActiveBySessionId: lastActiveBySessionId,
-            onOpenUnifiedSession: { session in
-                if let onPickUnifiedSession {
-                    onPickUnifiedSession(session)
-                } else {
-                    model.openSession(session, onSelect: onSelectSession, onDismiss: onDismiss)
-                }
-            },
-            onArchiveUnifiedSession: { session in model.archiveSession(session) },
-            onDeleteUnifiedSession: { session in model.deleteSession(session) },
-            onRemoveFromRipulUnifiedSession: { session in model.deleteSession(session, keepRemote: true) },
-            onRemoveInvitedUnifiedSession: { session in model.removeInvitedSession(session) },
-            onLeaveInvitedUnifiedSession: { session in model.leaveInvitedSession(session) },
-            onMoveUnifiedSession: { session, target in model.moveSession(session, to: target) },
-            onBatchArchive: { sessions in model.batchArchiveSessions(sessions) },
-            onBatchDelete: { sessions in model.batchDeleteSessions(sessions) },
-            placements: model.sessionPlacements,
-            onPlaceSession: { session, parent, byItself in model.placeSession(session, under: parent, byItself: byItself) },
-            onPlaceSessions: { sessions, parent, byItself in model.placeSessions(sessions, under: parent, byItself: byItself) },
-            teamSharedKeys: model.teamSharedKeys,
-            teamSharing: { session in model.teamSharing(for: session) },
-            onSetTeamShared: { session, shared in model.setTeamShared(shared, session: session) },
-            onDismissSheet: onDismiss,
-            machineIcons: machineIcons,
-            restartingMachineId: model.restartingMachineId,
-            restartSucceededId: model.restartSucceededId,
-            // Not read at all without a chat beside the list, so a change of
-            // chat does not redraw it.
-            selectedSessionId: highlightsActiveSession ? bridge.activeSessionId : nil,
-            onRefresh: {
-                // The inbox is on this screen too, and `model.refresh()` leaves it
-                // to its manager. Not awaited: neither read should wait on the other.
-                Task { await inviteManager?.fetchInvites() }
-                // Which chats are running is pushed by each Mac. A pull is the
-                // one time every chat is asked about.
-                Task { await bridge.refreshRunStates() }
-                await model.refresh()
-            },
-            allowRipulAgents: allowRipulAgents,
-            showsMachinesPanel: showsMachinesPanel,
-            onDiscoverActions: quickActionsEnabled ? { machine in
-                Task {
-                    let raw = await bridge.discoverRemoteActions(machineId: machine.machineId)
-                    let descriptors = raw.compactMap { RemoteActionDescriptor(from: $0) }
-                    if !descriptors.isEmpty {
-                        remoteActionsByMachine[machine.machineId] = descriptors
-                        RemoteActionDescriptor.saveToCache(machineId: machine.machineId, actions: descriptors, cache: cache)
-                    }
-                }
-            } : nil,
-            remoteActionsByMachine: quickActionsEnabled ? remoteActionsByMachine : [:],
-            onExecuteAction: quickActionsEnabled ? { machine, action, params in
-                await bridge.executeRemoteAction(machineId: machine.machineId, actionId: action.id, params: params)
-            } : nil,
-            invitesSection: invitesSection,
-            // A picker lists sessions to choose from; invites aren't choices.
-            inviteManager: onPickUnifiedSession == nil ? inviteManager : nil,
-            emptyStateOverride: emptyStateOverride,
-            onListedSessionsChanged: onListedSessionsChanged,
-            onPickedSessionsChanged: onPickedSessionsChanged,
-            olderChats: seen ? olderChatsRow : nil,
-            remoteSearch: seen ? remoteSearchState : nil,
-            presentation: presentation,
-            // Read through `actions` when a menu opens, so the host's newest item is the one drawn.
-            rowMenuAction: { [actions] session in actions.rowMenuAction?(session) },
-            visibility: visibility,
-            sessionsPanelTitle: sessionsPanelTitle,
-            followsContainerTopCorners: !reservesTopBarSpace && !showsTitleLozenge,
-            searchText: $searchText,
-            renamingSession: $renamingSession,
-            renameText: $renameText
-        )
+        Group {
+            if presentation == .full, onPickUnifiedSession == nil, !showsMachinesPanel,
+               useCmsAgentsList, cmsConfig.isConfigured {
+                RipulCmsAgentsView(
+                    bridge: bridge,
+                    model: model,
+                    cache: cache,
+                    sessions: rows,
+                    lastActiveBySessionId: lastActiveBySessionId,
+                    machineIcons: machineIcons,
+                    selectedSessionId: highlightsActiveSession ? bridge.activeSessionId : nil,
+                    olderChats: seen ? olderChatsRow : nil,
+                    remoteSearch: seen ? remoteSearchState : nil,
+                    inviteManager: onPickUnifiedSession == nil ? inviteManager : nil,
+                    invitesSection: invitesSection,
+                    emptyStateOverride: emptyStateOverride,
+                    showsMachinesPanel: showsMachinesPanel,
+                    sessionsPanelTitle: sessionsPanelTitle,
+                    followsContainerTopCorners: !reservesTopBarSpace && !showsTitleLozenge,
+                    visibility: visibility,
+                    callbacks: callbacks,
+                    onOpenUnifiedSession: { session in
+                        model.openSession(session, onSelect: onSelectSession, onDismiss: onDismiss)
+                    },
+                    onDismissSheet: onDismiss,
+                    onRefresh: {
+                        Task { await inviteManager?.fetchInvites() }
+                        Task { await bridge.refreshRunStates() }
+                        await model.refresh()
+                    },
+                    onListedSessionsChanged: onListedSessionsChanged,
+                    onActiveTagFilterChanged: { [model] tag in
+                        model.activeTagFilter = tag
+                    },
+                    rowMenuAction: { [actions] session in actions.rowMenuAction?(session) },
+                    searchText: $searchText,
+                    sessionsRevision: model.unifiedSessionsRevision,
+                    isSeen: seen
+                )
+            } else {
+                GlassSessionsList(
+                    bridge: bridge,
+                    sessionStore: bridge.sessionList,
+                    navigationStore: bridge.navigationStore,
+                    cache: cache,
+                    machines: model.machines,
+                    connectingMachineId: model.connectingMachineId,
+                    callbacks: callbacks,
+                    unifiedSessions: rows,
+                    isLoadingRemoteSessions: model.isLoadingRemoteSessions,
+                    hasResolvedMachines: model.hasSuccessfulMachinesResponse,
+                    openingUnifiedSessionId: model.openingUnifiedSessionId,
+                    archivingUnifiedSessionId: model.archivingUnifiedSessionId,
+                    deletingUnifiedSessionId: model.deletingUnifiedSessionId,
+                    leavingUnifiedSessionId: model.leavingUnifiedSessionId,
+                    deletingFromHost: model.deletingFromHost,
+                    lastActiveBySessionId: lastActiveBySessionId,
+                    onOpenUnifiedSession: { session in
+                        if let onPickUnifiedSession {
+                            onPickUnifiedSession(session)
+                        } else {
+                            model.openSession(session, onSelect: onSelectSession, onDismiss: onDismiss)
+                        }
+                    },
+                    onArchiveUnifiedSession: { session in model.archiveSession(session) },
+                    onDeleteUnifiedSession: { session in model.deleteSession(session) },
+                    onRemoveFromRipulUnifiedSession: { session in model.deleteSession(session, keepRemote: true) },
+                    onRemoveInvitedUnifiedSession: { session in model.removeInvitedSession(session) },
+                    onLeaveInvitedUnifiedSession: { session in model.leaveInvitedSession(session) },
+                    onMoveUnifiedSession: { session, target in model.moveSession(session, to: target) },
+                    onBatchArchive: { sessions in model.batchArchiveSessions(sessions) },
+                    onBatchDelete: { sessions in model.batchDeleteSessions(sessions) },
+                    placements: model.sessionPlacements,
+                    onPlaceSession: { session, parent, byItself in model.placeSession(session, under: parent, byItself: byItself) },
+                    onPlaceSessions: { sessions, parent, byItself in model.placeSessions(sessions, under: parent, byItself: byItself) },
+                    teamSharedKeys: model.teamSharedKeys,
+                    teamSharing: { session in model.teamSharing(for: session) },
+                    onSetTeamShared: { session, shared in model.setTeamShared(shared, session: session) },
+                    onDismissSheet: onDismiss,
+                    machineIcons: machineIcons,
+                    restartingMachineId: model.restartingMachineId,
+                    restartSucceededId: model.restartSucceededId,
+                    // Not read at all without a chat beside the list, so a change of
+                    // chat does not redraw it.
+                    selectedSessionId: highlightsActiveSession ? bridge.activeSessionId : nil,
+                    onRefresh: {
+                        // The inbox is on this screen too, and `model.refresh()` leaves it
+                        // to its manager. Not awaited: neither read should wait on the other.
+                        Task { await inviteManager?.fetchInvites() }
+                        // Which chats are running is pushed by each Mac. A pull is the
+                        // one time every chat is asked about.
+                        Task { await bridge.refreshRunStates() }
+                        await model.refresh()
+                    },
+                    allowRipulAgents: allowRipulAgents,
+                    showsMachinesPanel: showsMachinesPanel,
+                    onDiscoverActions: quickActionsEnabled ? { machine in
+                        Task {
+                            let raw = await bridge.discoverRemoteActions(machineId: machine.machineId)
+                            let descriptors = raw.compactMap { RemoteActionDescriptor(from: $0) }
+                            if !descriptors.isEmpty {
+                                remoteActionsByMachine[machine.machineId] = descriptors
+                                RemoteActionDescriptor.saveToCache(machineId: machine.machineId, actions: descriptors, cache: cache)
+                            }
+                        }
+                    } : nil,
+                    remoteActionsByMachine: quickActionsEnabled ? remoteActionsByMachine : [:],
+                    onExecuteAction: quickActionsEnabled ? { machine, action, params in
+                        await bridge.executeRemoteAction(machineId: machine.machineId, actionId: action.id, params: params)
+                    } : nil,
+                    invitesSection: invitesSection,
+                    // A picker lists sessions to choose from; invites aren't choices.
+                    inviteManager: onPickUnifiedSession == nil ? inviteManager : nil,
+                    emptyStateOverride: emptyStateOverride,
+                    onListedSessionsChanged: onListedSessionsChanged,
+                    onActiveTagFilterChanged: presentation == .full ? { [model] tag in
+                        model.activeTagFilter = tag
+                    } : nil,
+                    onPickedSessionsChanged: onPickedSessionsChanged,
+                    olderChats: seen ? olderChatsRow : nil,
+                    remoteSearch: seen ? remoteSearchState : nil,
+                    presentation: presentation,
+                    // Read through `actions` when a menu opens, so the host's newest item is the one drawn.
+                    rowMenuAction: { [actions] session in actions.rowMenuAction?(session) },
+                    visibility: visibility,
+                    sessionsPanelTitle: sessionsPanelTitle,
+                    followsContainerTopCorners: !reservesTopBarSpace && !showsTitleLozenge,
+                    searchText: $searchText,
+                    renamingSession: $renamingSession,
+                    renameText: $renameText
+                )
+            }
+        }
         }
         }
         .equatable()
@@ -1093,11 +1145,27 @@ extension RipulSessionsView: Equatable {
 public final class SessionListVisibility {
     @MainActor
     @Observable
+    public final class SeenGate {
+        public var isSeen = true
+        public init() {}
+    }
+
+    @MainActor
+    @Observable
     final class ParkedRowGate {
         var revision = 0
     }
 
-    public var isSeen = true
+    /// Lightweight `@Observable` gate mirroring `isSeen`, so live background
+    /// watchers inside `ListWhileHidden` (such as `AgentsCmsLiveWatcher`) turn
+    /// off immediately when the list is hidden even though `ListWhileHidden.==`
+    /// skips re-evaluating its body.
+    public let seenGate = SeenGate()
+    public var isSeen = true {
+        didSet {
+            if seenGate.isSeen != isSeen { seenGate.isSeen = isSeen }
+        }
+    }
     public var sessionsRevision = 0
     public var renderedRevision: Int?
     private var rowGates: [String: ParkedRowGate] = [:]

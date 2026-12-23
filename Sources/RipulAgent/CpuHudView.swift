@@ -18,12 +18,12 @@ import AppKit
 public struct CpuHudView: View {
     @ObservedObject var sampler: CpuSampler
 
-    // Persisted position + size (UserDefaults.standard via @AppStorage).
-    @AppStorage("ripul.cpuHud.x") private var savedX = 0.0
-    @AppStorage("ripul.cpuHud.y") private var savedY = 0.0
-    @AppStorage("ripul.cpuHud.w") private var savedW = 260.0
-    @AppStorage("ripul.cpuHud.h") private var savedH = 320.0
-    @AppStorage("ripul.cpuHud.threadsExpanded") private var threadsExpanded = false
+    // Persisted position + size (UserDefaults.standard via @StoredDefault).
+    @StoredDefault("ripul.cpuHud.x") private var savedX = 0.0
+    @StoredDefault("ripul.cpuHud.y") private var savedY = 0.0
+    @StoredDefault("ripul.cpuHud.w") private var savedW = 260.0
+    @StoredDefault("ripul.cpuHud.h") private var savedH = 320.0
+    @StoredDefault("ripul.cpuHud.threadsExpanded") private var threadsExpanded = false
 
     @State private var offset = CGSize.zero
     @State private var dragStart = CGSize.zero

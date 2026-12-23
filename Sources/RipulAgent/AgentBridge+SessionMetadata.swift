@@ -103,44 +103,100 @@ extension AgentBridge {
         public let ts: Double?
     }
 
-    /// A link the chat keeps to hand: an artefact it made, a page it deployed,
-    /// or a message someone pinned. The agent keeps links with the `shortcut`
-    /// tool; anyone in the chat pins a message from its bubble. A `key` one
-    /// also shows in the chat's header lozenge.
+    /// A pinned item the chat keeps to hand: an artefact it made, a page it
+    /// deployed, a pinned text note, or a message someone pinned from chat.
     public struct ChatShortcut: Hashable, Identifiable {
         public let id: String
         public let title: String
-        /// A link's address. A pinned message has none: its `url` is
-        /// `ripul-message:<correlationId>` (`messageAnchor(from:)` reads it back),
-        /// so places that only carry a URL can still jump to it.
+        /// A link's address. A pinned message carries `ripul-message:<correlationId>`,
+        /// and a pinned note carries `ripul-note:<id>`.
         public let url: URL
         public let kind: String
         public let key: Bool
         /// A person added or changed it.
         public let persons: Bool
-        /// A pinned message: where it is, who wrote it and who pinned it.
+        /// A pinned message: where it is in the chat.
         public var anchor: MessageAnchor? = nil
+        /// A pinned message or note: readable preview / body text kept to hand.
+        public var excerpt: String? = nil
         public var sender: String? = nil
         public var pinnedBy: String? = nil
         public var pinnedById: String? = nil
+        public var createdAt: String? = nil
 
         public var isArtefact: Bool { kind == "artefact" }
         public var isMessage: Bool { anchor != nil }
-        /// The address's host, for a second line under the title.
+        public var isNote: Bool { kind == "note" }
+        public var isTextPin: Bool { isMessage || isNote }
+
+        /// True when `excerpt` adds meaningful readable text beyond `title`.
+        public var hasReadableExcerpt: Bool {
+            let trimmed = excerpt?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+            guard !trimmed.isEmpty else { return false }
+            if isNote { return true }
+            if trimmed.contains("\n") { return true }
+            let flatExcerpt = trimmed.split(whereSeparator: { $0.isWhitespace }).joined(separator: " ")
+            let flatTitle = title.split(whereSeparator: { $0.isWhitespace }).joined(separator: " ")
+                .trimmingCharacters(in: CharacterSet(charactersIn: "…"))
+            return flatExcerpt.count > flatTitle.count + 4
+        }
+
+        /// Extracts the Ripul artefact ID from `/popup#/artefacts/<id>` when this is a Ripul artefact shortcut.
+        public var artefactId: String? {
+            guard isArtefact,
+                  let fragment = URLComponents(url: url, resolvingAgainstBaseURL: false)?.fragment,
+                  fragment.hasPrefix("/artefacts/") else { return nil }
+            let raw = String(fragment.dropFirst("/artefacts/".count))
+            let idPart = raw.split(separator: "?").first.map(String.init) ?? raw
+            let decoded = idPart.removingPercentEncoding ?? idPart
+            return decoded.isEmpty ? nil : decoded
+        }
+
+        /// The address's host, for a second line under its title.
         public var host: String {
             let host = url.host ?? url.absoluteString
             return host.hasPrefix("www.") ? String(host.dropFirst(4)) : host
         }
-        /// The second line under the title: a link's host, or who wrote and who pinned a message.
+        /// The second line under the title: a link's host, or who wrote and who pinned a message/note.
         public var subtitle: String {
-            guard isMessage else { return host }
-            return [sender, pinnedBy.map { "pinned by \($0)" } ?? "pinned message"].compactMap { $0 }.joined(separator: " · ")
+            if isNote {
+                return pinnedBy.map { "Pinned note · \($0)" } ?? "Pinned note"
+            }
+            if isMessage {
+                return [sender, pinnedBy.map { "pinned by \($0)" } ?? "pinned message"].compactMap { $0 }.joined(separator: " · ")
+            }
+            if isArtefact { return "Ripul Artefact" }
+            return host
         }
-        public var symbol: String { isMessage ? "quote.bubble" : isArtefact ? "square.grid.2x2" : "link" }
+        public var symbol: String {
+            if isNote { return "note.text" }
+            if isMessage { return "text.quote" }
+            if isArtefact { return "square.grid.2x2" }
+            return "link"
+        }
+
+        /// Compact relative age from `createdAt`, e.g. "just now", "12m ago", "3h ago".
+        public var relativeAge: String? {
+            guard let createdAt, !createdAt.isEmpty else { return nil }
+            let date = (try? Date(createdAt, strategy: .iso8601))
+                ?? (try? Date(createdAt, strategy: Date.ISO8601FormatStyle(includingFractionalSeconds: true)))
+            guard let date else { return nil }
+            let seconds = max(0, Int(Date().timeIntervalSince(date)))
+            if seconds < 60 { return "just now" }
+            let minutes = seconds / 60
+            if minutes < 60 { return "\(minutes)m ago" }
+            let hours = minutes / 60
+            if hours < 24 { return "\(hours)h ago" }
+            let days = hours / 24
+            if days < 7 { return "\(days)d ago" }
+            return date.formatted(.dateTime.month(.abbreviated).day())
+        }
     }
 
     /// The scheme a pinned message's `url` carries.
     static let messageShortcutScheme = "ripul-message"
+    /// The scheme a standalone pinned note's `url` carries.
+    static let noteShortcutScheme = "ripul-note"
 
     /// The message a pinned message's `url` points at, or nil for a link.
     public static func messageAnchor(from url: URL) -> MessageAnchor? {
@@ -381,8 +437,8 @@ extension AgentBridge {
     /// there, and says so in the chat if that part is gone. While Native Chat
     /// draws, the page's own chat is stopped, so the native list jumps to the
     /// message itself (`nativeJump`), falling back to `ts` once loaded history reaches it.
-    public func scrollToChatAnchor(correlationId: String?, ts: Double?) {
-        if correlationId != nil || ts != nil { nativeJump(to: correlationId, ts: ts) }
+    public func scrollToChatAnchor(correlationId: String?, ts: Double?, expectedChatIds: Set<String>? = nil) {
+        if correlationId != nil || ts != nil { nativeJump(to: correlationId, ts: ts, expectedChatIds: expectedChatIds) }
         let id: Any = correlationId ?? NSNull()
         let time: Any = ts ?? NSNull()
         Task { _ = await callPage("__ripulScrollToChatMessage", [id, time]) }
@@ -390,12 +446,12 @@ extension AgentBridge {
 
     /// The native list shows the message, asking the page for older pages of the chat until it is loaded
     /// (`NativeChatMessageStore.jump`; Peter, 25 November 2026: a project's question opened its chat far from it).
-    private func nativeJump(to correlationId: String?, ts: Double? = nil) {
+    private func nativeJump(to correlationId: String?, ts: Double? = nil, expectedChatIds: Set<String>? = nil) {
         guard nativeChatScrollerEnabled else { return }
         nativeChat.requestOlderPage = { [weak self] chatId in
             self?.send(["type": "agent-framework:nativeChat:action", "op": "loadMore", "chatId": chatId])
         }
-        nativeChat.jump(toMessageId: correlationId, ts: ts)
+        nativeChat.jump(toMessageId: correlationId, ts: ts, expectedChatIds: expectedChatIds)
     }
 
     /// Scroll the chat to where a milestone was reached.
@@ -478,11 +534,14 @@ extension AgentBridge {
         return RipulToolInventory.parse(dict)
     }
 
-    /// Patch session metadata (description, notes, etc.) via the API.
+    /// Patch session metadata (description, notes, pins, etc.) via the API.
     public func patchSessionMetadata(sessionId: String, patch: [String: Any]) async -> SessionMetadata? {
         let reply = await callPage("__ripulPatchSessionMetadata", [sessionId, patch], .ifMissing("{ error: 'not ready' }"))
         guard let raw = reply.dictionary?["metadata"] as? [String: Any] else { return nil }
-        return Self.parseSessionMetadata(raw, story: reply.dictionary?["story"] as? [String: Any])
+        var metadata = Self.parseSessionMetadata(raw, story: reply.dictionary?["story"] as? [String: Any])
+        metadata.isChatMember = reply.dictionary?["chatRole"] as? String == "member"
+        metadata.viewerId = reply.dictionary?["viewerId"] as? String
+        return metadata
     }
 
     private static func parseAnchor(_ raw: Any?) -> MilestoneAnchor? {
@@ -535,11 +594,12 @@ extension AgentBridge {
         return ChatStory(goal: goal, composerGoal: composerGoal, openSummary: open?["summary"] as? String ?? "", milestones: milestones)
     }
 
-    /// Parse the chat's shortcuts, key ones first, then the newest first:
-    /// the order `shortcutsInOrder` gives on the page.
+    /// Parse the chat's pinned items, newest first so a newly pinned message,
+    /// note or link appears at the top immediately.
     static func parseShortcuts(_ raw: Any?) -> [ChatShortcut] {
         let parsed = (raw as? [[String: Any]] ?? []).compactMap { entry -> ChatShortcut? in
             if entry["kind"] as? String == "message" { return parseMessageShortcut(entry) }
+            if entry["kind"] as? String == "note" { return parseNoteShortcut(entry) }
             guard let id = entry["id"] as? String, let title = entry["title"] as? String,
                   let address = entry["url"] as? String, let url = URL(string: address),
                   let scheme = url.scheme?.lowercased(), scheme == "http" || scheme == "https" else { return nil }
@@ -549,10 +609,34 @@ extension AgentBridge {
                 url: url,
                 kind: entry["kind"] as? String ?? "url",
                 key: entry["key"] as? Bool ?? false,
-                persons: entry["author"] as? String == "person" || entry["editedByPerson"] as? Bool == true
+                persons: entry["author"] as? String == "person" || entry["editedByPerson"] as? Bool == true,
+                createdAt: entry["createdAt"] as? String
             )
         }
-        return parsed.reversed().filter(\.key) + parsed.reversed().filter { !$0.key }
+        return Array(parsed.reversed())
+    }
+
+    /// A standalone pinned text note: no address or message anchor.
+    private static func parseNoteShortcut(_ entry: [String: Any]) -> ChatShortcut? {
+        guard let id = entry["id"] as? String, !id.isEmpty,
+              let title = entry["title"] as? String, !title.isEmpty,
+              let excerpt = entry["excerpt"] as? String, !excerpt.isEmpty else { return nil }
+        var components = URLComponents()
+        components.scheme = noteShortcutScheme
+        components.path = id
+        guard let url = components.url else { return nil }
+        return ChatShortcut(
+            id: id,
+            title: title,
+            url: url,
+            kind: "note",
+            key: entry["key"] as? Bool ?? true,
+            persons: entry["author"] as? String != "agent" || entry["editedByPerson"] as? Bool == true,
+            excerpt: excerpt,
+            pinnedBy: entry["pinnedBy"] as? String,
+            pinnedById: entry["pinnedById"] as? String,
+            createdAt: entry["createdAt"] as? String
+        )
     }
 
     /// A pinned message: an anchor in place of an address.
@@ -574,9 +658,11 @@ extension AgentBridge {
             key: entry["key"] as? Bool ?? false,
             persons: entry["author"] as? String != "agent" || entry["editedByPerson"] as? Bool == true,
             anchor: MessageAnchor(correlationId: correlationId, ts: ts),
+            excerpt: entry["excerpt"] as? String,
             sender: entry["sender"] as? String,
             pinnedBy: entry["pinnedBy"] as? String,
-            pinnedById: entry["pinnedById"] as? String
+            pinnedById: entry["pinnedById"] as? String,
+            createdAt: entry["createdAt"] as? String
         )
     }
 

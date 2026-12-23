@@ -8,7 +8,7 @@ import XCTest
 final class DirectoryPathDisplayTests: XCTestCase {
 
     func testSplitsRepoFromItsParentPath() {
-        let display = DirectoryPathDisplay.parse("/Users/petermaude/Documents/repos/ripul")
+        let display = DirectoryPathDisplay.parse("/Users/dev/Documents/repos/ripul")
         XCTAssertEqual(display.name, "ripul")
         XCTAssertEqual(display.prefix, "~/Documents/repos")
     }
@@ -22,7 +22,7 @@ final class DirectoryPathDisplayTests: XCTestCase {
     }
 
     func testHomeDirectoryItselfHasNoPrefix() {
-        let display = DirectoryPathDisplay.parse("/Users/petermaude")
+        let display = DirectoryPathDisplay.parse("/Users/dev")
         XCTAssertEqual(display.name, "~")
         XCTAssertNil(display.prefix)
     }
@@ -40,7 +40,7 @@ final class DirectoryPathDisplayTests: XCTestCase {
     }
 
     func testTrailingSlashesDoNotSwallowTheName() {
-        let display = DirectoryPathDisplay.parse("/Users/petermaude/repos/ripul//")
+        let display = DirectoryPathDisplay.parse("/Users/dev/repos/ripul//")
         XCTAssertEqual(display.name, "ripul")
         XCTAssertEqual(display.prefix, "~/repos")
     }
@@ -55,7 +55,7 @@ final class DirectoryPathDisplayTests: XCTestCase {
     /// `joined` is what VoiceOver reads, so it has to describe the same place
     /// the two visual lines do.
     func testJoinedRebuildsTheDisplayedPath() {
-        XCTAssertEqual(DirectoryPathDisplay.parse("/Users/petermaude/repos/ripul").joined, "~/repos/ripul")
+        XCTAssertEqual(DirectoryPathDisplay.parse("/Users/dev/repos/ripul").joined, "~/repos/ripul")
         XCTAssertEqual(DirectoryPathDisplay.parse("/opt/worker").joined, "/opt/worker")
         XCTAssertEqual(DirectoryPathDisplay.parse("/").joined, "/")
     }

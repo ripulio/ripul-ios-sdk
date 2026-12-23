@@ -1,5 +1,8 @@
 import SwiftUI
 import UniformTypeIdentifiers
+#if canImport(UIKit)
+import UIKit
+#endif
 #if targetEnvironment(macCatalyst)
 import CoreGraphics
 #endif
@@ -237,12 +240,23 @@ public struct GlassRichList<Item: Identifiable, Row: View, Swipe: View, RowMenu:
     private var joinsNext: ((Item) -> Bool)?
     /// Set by `revealsRowChanges`: moves when the owner opens or closes rows.
     private var revealToken: AnyHashable?
+    /// Set by `onDoubleTapRow`: rows that support double-tap without adding extra
+    /// per-row gesture modifiers (which would force SwiftUI `List` to eagerly build rows).
+    private var doubleTap: RowDoubleTap?
 
     /// The rows the list last drew. A class, so that keeping it up to date
     /// from the body redraws nothing.
     @State private var revealMemory = RevealMemory()
     /// Draws rows opening and closing (`revealsRowChanges`).
     @State private var drawer = RowDrawer()
+    /// Reference-backed tap disambiguator so arming/cancelling a double-tap window
+    /// never invalidates `GlassRichList.body`.
+    @State private var pendingTap = GlassRichListPendingTap<Item.ID>()
+
+    private struct RowDoubleTap {
+        let canDoubleTap: (Item) -> Bool
+        let perform: (Item) -> Void
+    }
 
     private final class RevealMemory {
         /// The rows' ids as the list last drew them: a change of the owner's
@@ -450,6 +464,18 @@ public struct GlassRichList<Item: Identifiable, Row: View, Swipe: View, RowMenu:
         return list
     }
 
+    /// Runs `perform` when a qualifying row (`canDoubleTap`) is double-tapped,
+    /// without firing the single-tap `onTap` action. Non-qualifying rows keep
+    /// zero-delay single taps and the `List` row view tree stays unchanged.
+    public func onDoubleTapRow(
+        canDoubleTap: @escaping (Item) -> Bool,
+        perform: @escaping (Item) -> Void
+    ) -> GlassRichList {
+        var list = self
+        list.doubleTap = RowDoubleTap(canDoubleTap: canDoubleTap, perform: perform)
+        return list
+    }
+
     private var isControlClickActive: Bool {
         #if targetEnvironment(macCatalyst)
         if CGEventSource.flagsState(.combinedSessionState).contains(.maskControl) { return true }
@@ -460,14 +486,28 @@ public struct GlassRichList<Item: Identifiable, Row: View, Swipe: View, RowMenu:
         return false
     }
 
+    private func dispatchSingleTap(_ item: Item) {
+        if isActive != nil, leavesUnhighlighted?(item) != true { optimisticActiveId = item.id }
+        onTap(item)
+    }
+
     private func tapped(_ item: Item) {
         if isControlClickActive {
+            pendingTap.cancel()
             onToggleSelect(item)
         } else if isSelecting {
+            pendingTap.cancel()
             onToggleSelect(item)
+        } else if let doubleTap, doubleTap.canDoubleTap(item) {
+            pendingTap.handleTap(
+                itemId: item.id,
+                canDoubleTap: true,
+                onSingleTap: { dispatchSingleTap(item) },
+                onDoubleTap: { doubleTap.perform(item) }
+            )
         } else {
-            if isActive != nil, leavesUnhighlighted?(item) != true { optimisticActiveId = item.id }
-            onTap(item)
+            pendingTap.cancel()
+            dispatchSingleTap(item)
         }
     }
 
@@ -687,7 +727,9 @@ public struct GlassRichList<Item: Identifiable, Row: View, Swipe: View, RowMenu:
         // drawn a frame at a time by the main thread.
         .transaction { if drawer.isRunning { $0.disablesAnimations = true } }
         .ripulThemedList(.customChrome)
-        .modifier(ScrollHold(key: "list.\(identifierPrefix)"))
+        .modifier(ScrollHold(key: "list.\(identifierPrefix)", onScrollStart: { pendingTap.cancel() }))
+        .onDisappear { pendingTap.cancel() }
+        .onChange(of: isSelecting) { _, selecting in if selecting { pendingTap.cancel() } }
         .onChange(of: activeToken) { _, _ in
             // The owner confirmed (or something else moved the active row);
             // drop the override so the highlight follows the real value.
@@ -809,6 +851,8 @@ public struct GlassRichList<Item: Identifiable, Row: View, Swipe: View, RowMenu:
         }
         .animationWhileSessionListSeen(reorderAnimation(rowsOpenOrClose: opensOrCloses), value: itemIds)
         .onChange(of: activeToken) { _, _ in optimisticActiveId = nil }
+        .onDisappear { pendingTap.cancel() }
+        .onChange(of: isSelecting) { _, selecting in if selecting { pendingTap.cancel() } }
     }
 
     /// Selection beats activity beats rest — a row being archived while
@@ -854,6 +898,13 @@ public struct GlassRowGroupBackground: View {
 
     public var body: some View {
         if let slice {
+            #if canImport(UIKit)
+            GlassRowGroupSurfaceRepresentable(
+                slice: slice,
+                rowTint: rowTint,
+                identifier: "GlassRichList.groupSlice.\(Self.sliceName(slice))"
+            )
+            #else
             let fillShape = GroupSliceFillShape(slice: slice)
             fillShape
                 .fill(Color.ripul(.text).opacity(0.03))
@@ -867,6 +918,7 @@ public struct GlassRowGroupBackground: View {
                         .stroke(Color.ripul(.text).opacity(0.16), lineWidth: 1)
                 }
                 .accessibilityIdentifier("GlassRichList.groupSlice.\(Self.sliceName(slice))")
+            #endif
         } else {
             rowTint
         }
@@ -884,6 +936,109 @@ public struct GlassRowGroupBackground: View {
         }
     }
 }
+
+#if canImport(UIKit)
+/// Zero-VRAM, zero-`ColorShapeLayer`, zero-`roundedClip` `CALayer` renderer for
+/// `GlassRowGroupBackground` (`.top`, `.middle`, `.bottom`). Uses a rectangular
+/// hardware scissor clip (`cornerRadius == 0`) on the outer view to hide the
+/// joined horizontal border edge of an inner `maskedCorners` rounded `CALayer`
+/// (`masksToBounds == false`), eliminating `400×55` `CA::OGL::PathFiller` shapes
+/// on Home Resume and Agents family rows with 0 bytes of backing-store memory.
+private struct GlassRowGroupSurfaceRepresentable: UIViewRepresentable {
+    let slice: GlassRowGroupSlice
+    let rowTint: Color
+    let identifier: String
+
+    func makeUIView(context: Context) -> SliceSurfaceView {
+        let view = SliceSurfaceView()
+        view.isUserInteractionEnabled = false
+        view.isAccessibilityElement = false
+        view.insetsLayoutMarginsFromSafeArea = false
+        return view
+    }
+
+    func updateUIView(_ view: SliceSurfaceView, context: Context) {
+        view.accessibilityIdentifier = identifier
+        view.apply(slice: slice, rowTint: rowTint == .clear ? nil : UIColor(rowTint))
+    }
+
+    final class SliceSurfaceView: UIView {
+        private let boxLayer = CALayer()
+        private let tintLayer = CALayer()
+        private var slice: GlassRowGroupSlice = .middle
+        private var dynamicTint: UIColor?
+        private let dynamicBaseFill = UIColor(Color.ripul(.text).opacity(0.03))
+        private let dynamicStroke = UIColor(Color.ripul(.text).opacity(0.16))
+
+        override init(frame: CGRect) {
+            super.init(frame: frame)
+            backgroundColor = .clear
+            clipsToBounds = true
+            layer.cornerRadius = 0
+            boxLayer.masksToBounds = false
+            boxLayer.borderWidth = 1
+            boxLayer.cornerCurve = .circular
+            tintLayer.masksToBounds = false
+            tintLayer.cornerCurve = .circular
+            tintLayer.isHidden = true
+            boxLayer.addSublayer(tintLayer)
+            layer.addSublayer(boxLayer)
+            registerForTraitChanges([UITraitUserInterfaceStyle.self]) { (self: Self, _) in
+                self.refreshColors()
+            }
+        }
+
+        @available(*, unavailable)
+        required init?(coder: NSCoder) { fatalError("init(coder:) is not used") }
+
+        func apply(slice: GlassRowGroupSlice, rowTint: UIColor?) {
+            let sliceChanged = self.slice != slice
+            self.slice = slice
+            self.dynamicTint = rowTint
+            refreshColors()
+            if sliceChanged { setNeedsLayout() }
+        }
+
+        override func layoutSubviews() {
+            super.layoutSubviews()
+            let layout = GroupSliceGeometry.clippedLayerLayout(in: bounds, for: slice)
+            let maskedCorners: CACornerMask
+            switch slice {
+            case .top:
+                maskedCorners = [.layerMinXMinYCorner, .layerMaxXMinYCorner]
+            case .middle:
+                maskedCorners = []
+            case .bottom:
+                maskedCorners = [.layerMinXMaxYCorner, .layerMaxXMaxYCorner]
+            }
+            CATransaction.begin()
+            CATransaction.setDisableActions(true)
+            boxLayer.cornerRadius = layout.cornerRadius
+            boxLayer.maskedCorners = maskedCorners
+            boxLayer.frame = layout.frame
+            tintLayer.cornerRadius = layout.cornerRadius
+            tintLayer.maskedCorners = maskedCorners
+            tintLayer.frame = CGRect(origin: .zero, size: layout.frame.size)
+            CATransaction.commit()
+        }
+
+        private func refreshColors() {
+            CATransaction.begin()
+            CATransaction.setDisableActions(true)
+            boxLayer.backgroundColor = dynamicBaseFill.resolvedColor(with: traitCollection).cgColor
+            boxLayer.borderColor = dynamicStroke.resolvedColor(with: traitCollection).cgColor
+            if let dynamicTint {
+                tintLayer.backgroundColor = dynamicTint.resolvedColor(with: traitCollection).cgColor
+                tintLayer.isHidden = false
+            } else {
+                tintLayer.backgroundColor = nil
+                tintLayer.isHidden = true
+            }
+            CATransaction.commit()
+        }
+    }
+}
+#endif
 
 @available(iOS 17.0, macOS 14.0, *)
 public extension View {
@@ -904,7 +1059,8 @@ public extension View {
     func glassRowGroupDivider(_ shows: Bool,
                               footInset: CGFloat = GlassRowGroupBackground.listRowInsets(for: nil).bottom,
                               separatorReach: CGFloat? = nil) -> some View {
-        GroupFootDividerLayout(footInset: footInset, separatorReach: separatorReach) {
+        GroupFootDividerLayout(footInset: footInset, separatorReach: separatorReach,
+                               cacheMeasurements: NativeChatPerformance.isEnabled(.sessionRowLayoutCache)) {
             self
             Rectangle()
                 .fill(Color.ripul(.text).opacity(0.08)) // theme-mapping: GlassRowGroupBackground's divider, moved here unchanged
@@ -919,37 +1075,70 @@ public extension View {
 /// `listRowSeparatorLeading` guide to its trailing edge. Only the row has a
 /// size and guides, so the list still finds the row's separator and baselines.
 @available(iOS 17.0, macOS 14.0, *)
-private struct GroupFootDividerLayout: Layout {
+struct GroupFootDividerLayout: Layout {
     let footInset: CGFloat
     /// The list's separator ends this far past the row's trailing edge (`listRowSeparatorTrailing`).
     var separatorReach: CGFloat?
 
-    func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
-        subviews.first?.sizeThatFits(proposal) ?? .zero
+    var cacheMeasurements: Bool
+
+    struct Cache {
+        var sizes: [(proposal: ProposedViewSize, size: CGSize)] = []
+        var dimensions: (proposal: ProposedViewSize, value: ViewDimensions)?
     }
 
-    func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
+    func makeCache(subviews: Subviews) -> Cache { Cache() }
+
+    func updateCache(_ cache: inout Cache, subviews: Subviews) {
+        // Row/layout changes invalidate both sizes and alignment guides.
+        cache.sizes.removeAll(keepingCapacity: true)
+        cache.dimensions = nil
+    }
+
+    func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout Cache) -> CGSize {
+        guard cacheMeasurements else { return subviews.first?.sizeThatFits(proposal) ?? .zero }
+        if let known = cache.sizes.first(where: { $0.proposal == proposal }) { return known.size }
+        let size = subviews.first?.sizeThatFits(proposal) ?? .zero
+        // Keep minimum, ideal and constrained proposals without growing a cache
+        // for every intermediate width during a resize.
+        if cache.sizes.count == 4 { cache.sizes.removeFirst() }
+        cache.sizes.append((proposal, size))
+        return size
+    }
+
+    private func dimensions(proposal: ProposedViewSize, subviews: Subviews, cache: inout Cache) -> ViewDimensions? {
+        guard let row = subviews.first else { return nil }
+        guard cacheMeasurements else { return row.dimensions(in: proposal) }
+        if let known = cache.dimensions, known.proposal == proposal { return known.value }
+        let value = row.dimensions(in: proposal)
+        cache.dimensions = (proposal, value)
+        return value
+    }
+
+    func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout Cache) {
         guard let row = subviews.first else { return }
         let rowProposal = ProposedViewSize(bounds.size)
         row.place(at: bounds.origin, proposal: rowProposal)
         guard subviews.count > 1 else { return }
-        let leading = min(bounds.width, max(0, row.dimensions(in: rowProposal)[HorizontalAlignment.listRowSeparatorLeading]))
+        let start = dimensions(proposal: rowProposal, subviews: subviews, cache: &cache)?[HorizontalAlignment.listRowSeparatorLeading] ?? 0
+        let leading = min(bounds.width, max(0, start))
         subviews[1].place(at: CGPoint(x: bounds.minX + leading, y: bounds.maxY + footInset), anchor: .bottomLeading,
                           proposal: ProposedViewSize(width: bounds.width - leading, height: 0.5))
     }
 
     func explicitAlignment(of guide: HorizontalAlignment, in bounds: CGRect, proposal: ProposedViewSize,
-                           subviews: Subviews, cache: inout ()) -> CGFloat? {
+                           subviews: Subviews, cache: inout Cache) -> CGFloat? {
         if guide == .listRowSeparatorTrailing, let separatorReach { return bounds.width + separatorReach }
-        return subviews.first?.dimensions(in: ProposedViewSize(bounds.size))[explicit: guide]
+        return dimensions(proposal: ProposedViewSize(bounds.size), subviews: subviews, cache: &cache)?[explicit: guide]
     }
 
     func explicitAlignment(of guide: VerticalAlignment, in bounds: CGRect, proposal: ProposedViewSize,
-                           subviews: Subviews, cache: inout ()) -> CGFloat? {
-        subviews.first?.dimensions(in: ProposedViewSize(bounds.size))[explicit: guide]
+                           subviews: Subviews, cache: inout Cache) -> CGFloat? {
+        dimensions(proposal: ProposedViewSize(bounds.size), subviews: subviews, cache: &cache)?[explicit: guide]
     }
 }
 
+#if !canImport(UIKit)
 private struct GroupSliceFillShape: Shape {
     let slice: GlassRowGroupSlice
 
@@ -1022,8 +1211,9 @@ private struct GroupSliceStrokeShape: Shape {
         return path
     }
 }
+#endif
 
-private enum GroupSliceGeometry {
+enum GroupSliceGeometry {
     static let horizontalInset: CGFloat = 4
     static let topMargin: CGFloat = 1
     static let bottomMargin: CGFloat = 2
@@ -1038,6 +1228,26 @@ private enum GroupSliceGeometry {
             width: max(0, rect.width - horizontalInset * 2),
             height: max(0, rect.height - top - bottom)
         )
+    }
+
+    /// Geometry for the zero-VRAM `CALayer` renderer on UIKit: extends the
+    /// joined horizontal edge(s) by 1 pt outside `bounds` so the outer view's
+    /// rectangular scissor (`cornerRadius == 0`) cleanly clips the joined
+    /// border without an offscreen `roundedClip` or `ColorShapeLayer` path.
+    static func clippedLayerLayout(in bounds: CGRect, for slice: GlassRowGroupSlice) -> (frame: CGRect, cornerRadius: CGFloat) {
+        let insetW = max(0, bounds.width - horizontalInset * 2)
+        switch slice {
+        case .top:
+            let visibleH = max(0, bounds.height - topMargin)
+            let radius = min(cornerRadius, min(insetW, visibleH) * 0.5)
+            return (CGRect(x: horizontalInset, y: topMargin, width: insetW, height: visibleH + 1), radius)
+        case .middle:
+            return (CGRect(x: horizontalInset, y: -1, width: insetW, height: bounds.height + 2), 0)
+        case .bottom:
+            let visibleH = max(0, bounds.height - bottomMargin)
+            let radius = min(cornerRadius, min(insetW, visibleH) * 0.5)
+            return (CGRect(x: horizontalInset, y: -1, width: insetW, height: visibleH + 1), radius)
+        }
     }
 }
 
@@ -1344,15 +1554,72 @@ private struct DeferredRowMenu<Menu: View>: View {
 /// activity waits until it rests (`ChatSlideProbe.holdForScroll`).
 private struct ScrollHold: ViewModifier {
     let key: String
+    var onScrollStart: (() -> Void)? = nil
 
     func body(content: Content) -> some View {
         if #available(iOS 18.0, macOS 15.0, *) {
             content
-                .onScrollPhaseChange { _, phase in ChatSlideProbe.holdForScroll(key, phase.isScrolling) }
+                .onScrollPhaseChange { _, phase in
+                    if phase.isScrolling { onScrollStart?() }
+                    ChatSlideProbe.holdForScroll(key, phase.isScrolling)
+                }
                 .onDisappear { ChatSlideProbe.holdForScroll(key, false) }
         } else {
             content
         }
+    }
+}
+
+/// Disambiguates single vs double taps on rows that support double-tap without
+/// attaching extra SwiftUI gestures or invalidating `GlassRichList.body`.
+@MainActor
+final class GlassRichListPendingTap<ID: Hashable> {
+    nonisolated static var defaultDelay: TimeInterval { 0.25 }
+
+    private var itemId: ID?
+    private var workItem: DispatchWorkItem?
+    private let delay: TimeInterval
+
+    init(delay: TimeInterval = 0.25) {
+        self.delay = delay
+    }
+
+    func handleTap(
+        itemId: ID,
+        canDoubleTap: Bool,
+        onSingleTap: @escaping @MainActor () -> Void,
+        onDoubleTap: @escaping @MainActor () -> Void
+    ) {
+        guard canDoubleTap else {
+            cancel()
+            onSingleTap()
+            return
+        }
+        if self.itemId == itemId, let existing = workItem {
+            existing.cancel()
+            self.workItem = nil
+            self.itemId = nil
+            onDoubleTap()
+            return
+        }
+        cancel()
+        self.itemId = itemId
+        let work = DispatchWorkItem { [weak self] in
+            MainActor.assumeIsolated {
+                guard let self, self.itemId == itemId else { return }
+                self.workItem = nil
+                self.itemId = nil
+                onSingleTap()
+            }
+        }
+        self.workItem = work
+        DispatchQueue.main.asyncAfter(deadline: .now() + delay, execute: work)
+    }
+
+    func cancel() {
+        workItem?.cancel()
+        workItem = nil
+        itemId = nil
     }
 }
 

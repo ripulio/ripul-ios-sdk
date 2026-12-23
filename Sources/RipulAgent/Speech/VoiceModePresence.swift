@@ -45,7 +45,14 @@ public final class VoiceModePresence: ObservableObject {
         #endif
     }
 
-    fileprivate func installed() { floats = true }
+    fileprivate func installed() {
+        floats = true
+        #if os(iOS)
+        if let controller, VoiceModePanelWindow.window == nil {
+            VoiceModePanelWindow.show(controller, tokenProvider: tokenProvider)
+        }
+        #endif
+    }
 }
 
 /// Draws the compact voice panel over every screen for as long as a conversation is under
@@ -82,12 +89,23 @@ private struct VoiceModeFloatingPanel: ViewModifier {
 /// button's), non-key, taking only the panel's touches, and there only while a conversation is.
 @MainActor
 enum VoiceModePanelWindow {
-    private static var window: PanelWindow?
+    static private(set) var window: PanelWindow?
 
     static func show(_ controller: VoiceModeController, tokenProvider: (() -> String?)?) {
-        guard let scene = RipulChrome.appWindow()?.windowScene else { return }
+        guard let scene = targetScene() else { return }
+        show(controller, tokenProvider: tokenProvider, in: scene)
+    }
+
+    private static func targetScene() -> UIWindowScene? {
+        if let scene = RipulChrome.appWindow()?.windowScene { return scene }
+        let scenes = UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }
+        return scenes.first { $0.activationState == .foregroundActive } ?? scenes.first
+    }
+
+    static func show(_ controller: VoiceModeController, tokenProvider: (() -> String?)?, in scene: UIWindowScene) {
         hide()
         let next = PanelWindow(windowScene: scene)
+        next.controller = controller
         next.accessibilityIdentifier = "VoiceMode.floatingPanelWindow"
         next.windowLevel = UIWindow.Level(rawValue: UIWindow.Level.normal.rawValue + 1)
         next.backgroundColor = .clear
@@ -96,7 +114,8 @@ enum VoiceModePanelWindow {
         let marker = UIView()
         marker.isUserInteractionEnabled = false
         marker.isAccessibilityElement = false
-        let panel = FloatingCompactPanel(controller: controller, tokenProvider: tokenProvider) { [weak marker] frame in
+        let panel = FloatingCompactPanel(controller: controller, tokenProvider: tokenProvider) { [weak next, weak marker] frame in
+            next?.panelFrame = frame
             guard let marker else { return }
             if frame.isEmpty {
                 ComposerAvoidance.remove(marker)
@@ -117,6 +136,7 @@ enum VoiceModePanelWindow {
     static func hide() {
         if let marker { ComposerAvoidance.remove(marker) }
         marker = nil
+        window?.panelFrame = .zero
         window?.relinquishKey()
         window?.isHidden = true
         window = nil
@@ -124,14 +144,27 @@ enum VoiceModePanelWindow {
 
     private static var marker: UIView?
 
-    private final class PanelWindow: RipulChromeWindow {
+    final class PanelWindow: RipulChromeWindow {
+        weak var controller: VoiceModeController?
+        /// The compact capsule's frame in this window's coordinates; empty when hidden or fullscreen.
+        var panelFrame: CGRect = .zero
+
         override var acceptsPresentation: Bool { false }
 
-        /// Only the panel takes touches: anything that lands on the clear window or the
-        /// hosting view's empty space goes to the app beneath.
+        /// Only the compact panel (or a sheet presented from it, such as Voice Settings) takes
+        /// touches; everything else passes through to the app beneath — including while voice
+        /// mode is fullscreen (`VoiceModeOverlay` lives in the app window). Do not reject
+        /// `hit === rootViewController?.view`: pure SwiftUI buttons inside a `UIHostingController`
+        /// hit-test to the hosting view itself.
         override func hitTest(_ point: CGPoint, with event: UIEvent?) -> UIView? {
-            let hit = super.hitTest(point, with: event)
-            return hit === self || hit === rootViewController?.view ? nil : hit
+            if let presented = rootViewController?.presentedViewController, !presented.isBeingDismissed {
+                return super.hitTest(point, with: event)
+            }
+            guard let controller, controller.isActive, controller.presentation == .compact,
+                  !panelFrame.isEmpty, panelFrame.contains(point) else {
+                return nil
+            }
+            return super.hitTest(point, with: event)
         }
     }
 }
@@ -146,8 +179,7 @@ private struct FloatingCompactPanel: View {
 
     var body: some View {
         if controller.isActive, controller.presentation == .compact {
-            VoiceModeCompactPanel(controller: controller, tokenProvider: tokenProvider)
-                .onGeometryChange(for: CGRect.self) { $0.frame(in: .global) } action: { onFrame?($0) }
+            VoiceModeCompactPanel(controller: controller, tokenProvider: tokenProvider, onCapsuleFrame: onFrame)
                 .onDisappear { onFrame?(.zero) }
                 // Where it sat in the chat: clear of the composer.
                 .padding(.bottom, 92)

@@ -206,8 +206,15 @@ public struct ChatSession: Identifiable, Equatable, Codable {
     }
 
     private static let cacheQueue = DispatchQueue(label: "io.ripul.chatSessions.cache", qos: .utility)
+    private static let cacheEncoder: JSONEncoder = {
+        let encoder = JSONEncoder()
+        encoder.outputFormatting = [.sortedKeys]
+        return encoder
+    }()
     /// The list `saveToCacheSoon` will write. Touched only on `cacheQueue`.
     nonisolated(unsafe) private static var pendingCache: [ChatSession]?
+    /// Last payload committed to `UserDefaults.standard` (touched only on `cacheQueue`).
+    nonisolated(unsafe) private static var lastWrittenData: Data?
 
     /// Written off the main thread at once, in order with the others: a
     /// deleted tab or a cleared list, so a removed tab cannot come back from
@@ -237,9 +244,14 @@ public struct ChatSession: Identifiable, Equatable, Codable {
     }
 
     nonisolated private static func write(_ sessions: [ChatSession]) {
-        if let data = try? JSONEncoder().encode(sessions) {
-            UserDefaults.standard.set(data, forKey: cacheKey)
-        }
+        guard let data = try? cacheEncoder.encode(sessions), data != lastWrittenData else { return }
+        lastWrittenData = data
+        ScrollDeferredDefaults.writeEncodedDataWhenIdle(
+            data,
+            forKey: cacheKey,
+            in: UserDefaults.standard,
+            deferKey: "chatSessions.saveCache"
+        )
     }
 }
 
@@ -408,7 +420,7 @@ public struct SessionStartedBy: Equatable, Hashable, Codable, Sendable {
     }
 }
 
-public struct RemoteSessionInfo: Identifiable, Equatable, Codable {
+public struct RemoteSessionInfo: Identifiable, Equatable, Codable, Sendable {
     public let id: String
     public let sourceChatId: String
     public let displayName: String
@@ -598,6 +610,11 @@ public struct HostAuthStatusInfo {
     public let subscriptionType: String?
     /// Present while a sign-in started by `beginHostAuth` is awaiting a code.
     public let pendingSessionId: String?
+    /// Authorize URL for an in-flight sign-in, preserved so returning after 2FA
+    /// or reopening the sheet never strands the user.
+    public var pendingAuthUrl: String? = nil
+    /// Loopback return URL for an in-flight Claude sign-in, when available.
+    public var pendingReturnUrl: String? = nil
     public let error: String?
     /// Set when agents on that Mac have no Ripul tools, with what to do
     /// (the host has no Node.js: `HostNodeCheck.swift`). Not about the sign-in.
@@ -614,6 +631,8 @@ public struct HostAuthStatusInfo {
             pendingSessionId: dict["pendingSessionId"] as? String,
             error: dict["error"] as? String
         )
+        info.pendingAuthUrl = dict["pendingAuthUrl"] as? String
+        info.pendingReturnUrl = dict["pendingReturnUrl"] as? String
         info.toolsNotice = dict["toolsNotice"] as? String
         return info
     }
@@ -743,6 +762,7 @@ public struct ClaudeAccountsListInfo {
     public let active: String
     public let error: String?
     public var followsDefault: Bool = true
+    public var cliAvailable: Bool = true
 }
 
 /// Result of a hot swap: which sessions recycled immediately and which switch

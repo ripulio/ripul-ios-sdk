@@ -120,7 +120,10 @@ extension AgentBridge {
         } else {
             result = try await callPageFunction(
                 """
-                if (!window.__ripulRemoteOpenRouterAccounts) return { ok: false, error: 'Update Ripul to use OpenRouter accounts.' };
+                if (!window.__ripulRemoteOpenRouterAccounts) {
+                  if (!window.__ripulRemoteClaudeAccountsList) return { ok: false, error: 'not ready' };
+                  return { ok: false, error: 'Update Ripul to use OpenRouter accounts.' };
+                }
                 return await window.__ripulRemoteOpenRouterAccounts(machineId, params);
                 """,
                 arguments: ["machineId": machineId, "params": payload]
@@ -421,6 +424,7 @@ public struct OpenRouterAccountsSettingsScreen: View {
         .ripulBottomBarScrollClearance(gap: 16)
         .modifier(CodingAccountsListWidth())
         .navigationTitle("OpenRouter")
+        .toolbar { ScreenHelpToolbar(key: "openRouter") }
         #if os(iOS)
         .navigationBarTitleDisplayMode(.inline)
         #endif
@@ -780,7 +784,7 @@ public struct OpenRouterAccountsSettingsScreen: View {
             busyMachineIds.remove(machine.id)
         }
         let scheme = OpenRouterWebAuthRunner.appURLScheme()
-        let callbackUrl = "https://demo.ripul.io/openrouter-callback?scheme=\(scheme)"
+        let callbackUrl = "\(RipulDomain.demoURL)/openrouter-callback?scheme=\(scheme)"
         let begin = await bridge.beginOpenRouterOAuth(machineId: machine.id, direct: isDirect(machine), callbackUrl: callbackUrl)
         guard begin.ok, let sessionId = begin.sessionId, let authStr = begin.authUrl, let authURL = URL(string: authStr) else {
             errorMessage = begin.error ?? "Could not start OpenRouter sign-in on \(machine.displayName)."
@@ -832,7 +836,9 @@ public struct OpenRouterAccountsSettingsScreen: View {
     }
 
     private func machineDetail(machine: RemoteMachine, status: OpenRouterAccountsResponse?) -> String {
-        if !machine.isOnline { return "Offline" }
+        if !machine.isOnline {
+            return machine.isTailscaleOffOnClient ? "Tailscale off on this iPhone" : "Offline"
+        }
         guard let status else { return "Checking…" }
         if let err = status.error, !err.isEmpty { return err }
         if status.configured == true {
@@ -958,6 +964,7 @@ private struct OpenRouterKeyEntrySheet: View {
             .navigationBarTitleDisplayMode(.inline)
             #endif
             .toolbar {
+                ScreenHelpToolbar(key: "openRouter")
                 ToolbarItem(placement: .cancellationAction) {
                     Button("Cancel") { dismiss() }
                 }
@@ -1096,6 +1103,7 @@ private struct OpenRouterCatalogPickerSheet: View {
             .navigationBarTitleDisplayMode(.inline)
             #endif
             .toolbar {
+                ScreenHelpToolbar(key: "openRouter")
                 ToolbarItem(placement: .cancellationAction) {
                     Button("Cancel") { dismiss() }
                 }

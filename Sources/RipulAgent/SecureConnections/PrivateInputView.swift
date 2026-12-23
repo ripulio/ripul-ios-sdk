@@ -9,6 +9,15 @@ extension View {
     }
 }
 
+public enum RipulPrivateInput {
+    /// Pauses the agent tools that look at or press this app's screen for as long as the app says
+    /// somebody is signing in on it: a password box in a web page it shows, say. Asked when such a
+    /// tool runs, so it must be quick, and costs nothing otherwise.
+    @MainActor public static func pauseScreenTools(while signingIn: @escaping () -> Bool) {
+        SecureInputProtection.signingIn.append(signingIn)
+    }
+}
+
 private struct PrivateInputModifier: ViewModifier {
     @State private var protection: UUID?
 

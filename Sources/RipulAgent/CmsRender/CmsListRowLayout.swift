@@ -11,34 +11,65 @@ struct CmsListRowLayout: Equatable {
         case date(String)
         /// A column whose picture draws.
         case image(String)
+        /// A column whose matching rule colour draws as a compact indicator dot.
+        case dot(String)
     }
 
     struct Line: Equatable {
         var text: String
         /// A column whose picture starts the line.
         var image: String?
+        /// A local badge when there is no picture. The trailing value can
+        /// also take its foreground colour from a column.
+        var iconColumn: String?
+        var colorColumn: String?
+        var caption = false
+        /// A final line may continue below the value and its badge.
+        var spanTrailing = false
+    }
+
+    struct GroupHeader: Equatable {
+        let title: String
+        let detail: String?
     }
 
     var leading: Leading?
+    var groupHeader: GroupHeader?
+    var accentColumn: String?
+    /// Compact monospace/neutral capsule drawn before the title (e.g. B42).
+    var titleBadge: String?
     var title: Line
+    /// Compact metadata badge columns drawn in a horizontal strip under the title.
+    var badges: [String]
     /// At most three.
     var lines: [Line]
     var trailing: Line?
     /// A column drawn as its chip.
     var chip: String?
+    /// `"trailing"` (default right column) or `"titleTrailing"` (inline at the end of the title line).
+    var chipPosition: String
 
     static let maxLines = 3
+    static let maxBadges = 6
 
-    /// Lenient: a row layout with no title is none; extra lines are dropped.
+    /// Lenient: a row layout with no title is none; extra lines/badges are dropped.
     init?(_ json: CmsJSON?) {
         guard let o = json?.objectValue, let title = Self.line(o["title"]) else { return nil }
         self.title = title
+        if let group = o.object("groupHeader"), let text = group.string("title"), !text.isEmpty {
+            groupHeader = GroupHeader(title: text, detail: group.string("detail"))
+        }
+        accentColumn = o.string("accentColumn").flatMap { $0.isEmpty ? nil : $0 }
+        titleBadge = o.string("titleBadge").flatMap { $0.isEmpty ? nil : $0 }
+        badges = Array((o["badges"]?.arrayValue ?? []).compactMap { $0.stringValue }.filter { !$0.isEmpty }.prefix(Self.maxBadges))
         lines = Array((o["lines"]?.arrayValue ?? []).compactMap(Self.line).prefix(Self.maxLines))
         trailing = Self.line(o["trailing"])
         chip = o.string("chip").flatMap { $0.isEmpty ? nil : $0 }
+        chipPosition = o.string("chipPosition") == "titleTrailing" ? "titleTrailing" : "trailing"
         if let l = o.object("leading") {
             if let date = l.string("date"), !date.isEmpty { leading = .date(date) }
             else if let image = l.string("image"), !image.isEmpty { leading = .image(image) }
+            else if let dot = l.string("dot"), !dot.isEmpty { leading = .dot(dot) }
         }
     }
 
@@ -49,7 +80,12 @@ struct CmsListRowLayout: Equatable {
         case .object(let o)?:
             let text = o.string("text") ?? ""
             let image = o.string("image").flatMap { $0.isEmpty ? nil : $0 }
-            return text.isEmpty && image == nil ? nil : Line(text: text, image: image)
+            guard !text.isEmpty || image != nil else { return nil }
+            return Line(text: text, image: image,
+                        iconColumn: o.string("iconColumn").flatMap { $0.isEmpty ? nil : $0 },
+                        colorColumn: o.string("colorColumn").flatMap { $0.isEmpty ? nil : $0 },
+                        caption: o.bool("caption") == true,
+                        spanTrailing: o.bool("spanTrailing") == true)
         default:
             return nil
         }
@@ -62,13 +98,31 @@ struct CmsListRowLayout: Equatable {
         for line in [title] + lines + (trailing.map { [$0] } ?? []) {
             out.formUnion(Self.slots(line.text))
             if let image = line.image { out.insert(image) }
+            if let icon = line.iconColumn { out.insert(icon) }
+            if let color = line.colorColumn { out.insert(color) }
         }
+        if let groupHeader {
+            out.formUnion(Self.slots(groupHeader.title))
+            if let detail = groupHeader.detail { out.formUnion(Self.slots(detail)) }
+        }
+        if let accentColumn { out.insert(accentColumn) }
         switch leading {
-        case .date(let c)?, .image(let c)?: out.insert(c)
+        case .date(let c)?, .image(let c)?, .dot(let c)?: out.insert(c)
         case nil: break
         }
+        if let titleBadge { out.insert(titleBadge) }
+        out.formUnion(badges)
         if let chip { out.insert(chip) }
         return out
+    }
+
+    /// Leading separator inset matching where the text column begins (after any leading dot, date block, or picture).
+    func separatorLeadingInset(style: CmsResolvedListStyle) -> CGFloat {
+        switch leading {
+        case .dot?: return style.paddingHorizontal + 9 + 10
+        case .date?, .image?: return style.paddingHorizontal + style.leadingWidth + 12
+        case nil: return style.paddingHorizontal
+        }
     }
 
     static func slots(_ text: String) -> [String] {
