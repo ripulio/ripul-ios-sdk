@@ -1259,6 +1259,12 @@
       "sha": "67b7a4096dcf448956064ecb868ff9e11d05441e",
       "subject": "Release v0.8.6 — sync from monorepo RipulAgent SDK",
       "timestamp": "2026-12-23T22:40:24.000Z"
+    },
+    {
+      "repo": "wac_next_ios",
+      "sha": "9bb26a77c0ab231e6ee663fc4a93a54b3313bfe5",
+      "subject": "test: the profile's currency and situation, and Log out asking first",
+      "timestamp": "2026-12-23T22:46:09.000Z"
     }
   ],
   "composerGoal": "Next build, then Dispute your pay",
@@ -1756,5 +1762,5 @@
     }
   ],
   "tags": [],
-  "updatedAt": "2026-12-23T22:46:13.085Z"
+  "updatedAt": "2026-12-23T22:46:45.174Z"
 }
