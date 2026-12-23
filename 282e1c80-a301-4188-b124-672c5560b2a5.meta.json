@@ -983,6 +983,24 @@
       "sha": "427cbc216fcc0ec140108406abd517efee9e6276",
       "subject": "Build on Ripul's SDK 0.8.2",
       "timestamp": "2026-12-23T18:54:36.000Z"
+    },
+    {
+      "repo": "web-clock",
+      "sha": "f4bbf64393cac7928cd642f1670fa148aa527a58",
+      "subject": "fix(ios-sdk): a finished record no longer asks for motion access out of nowhere",
+      "timestamp": "2026-12-23T19:00:32.000Z"
+    },
+    {
+      "repo": "web-clock",
+      "sha": "19bd82856e6c80c65a0eb91bf9bbd6431e156501",
+      "subject": "chore(sdk): stamp ripulSDKVersion 0.8.3",
+      "timestamp": "2026-12-23T19:05:20.000Z"
+    },
+    {
+      "repo": "ripul-ios-sdk",
+      "sha": "816b7288a5a36a5bf4db5ff411b1de74da20f911",
+      "subject": "Release v0.8.3 — sync from monorepo RipulAgent SDK",
+      "timestamp": "2026-12-23T19:05:26.000Z"
     }
   ],
   "composerGoal": "Releasing SDK 0.8.2 and WAC Next",
@@ -1402,5 +1420,5 @@
     }
   ],
   "tags": [],
-  "updatedAt": "2026-12-23T18:55:48.354Z"
+  "updatedAt": "2026-12-23T19:05:37.431Z"
 }
