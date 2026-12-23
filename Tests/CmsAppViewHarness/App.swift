@@ -15,6 +15,14 @@ struct CmsAppViewHost: App {
         #endif
         if CommandLine.arguments.contains("--fresh") {
             UserDefaults.standard.removeObject(forKey: "io.ripul.cms.app.tab.\(Self.cmsId)")
+            UserDefaults.standard.removeObject(forKey: "ripul.sites.closedGroups")
+        }
+        // `--dark`: every window as on a phone set to dark, the editor's own included.
+        if CommandLine.arguments.contains("--dark") {
+            NotificationCenter.default.addObserver(forName: UIWindow.didBecomeVisibleNotification, object: nil, queue: .main) { note in
+                let window = note.object as? UIWindow
+                MainActor.assumeIsolated { window?.overrideUserInterfaceStyle = .dark }
+            }
         }
     }
 
@@ -32,7 +40,11 @@ struct CmsAppViewHost: App {
 
     var body: some Scene {
         WindowGroup {
-            if CommandLine.arguments.contains("--dev-tools") {
+            if let at = CommandLine.arguments.firstIndex(of: "--web-sign-in"), at + 1 < CommandLine.arguments.count {
+                WebSignInFixture(address: CommandLine.arguments[at + 1])
+            } else if CommandLine.arguments.contains("--sites") {
+                SitesFixture()
+            } else if CommandLine.arguments.contains("--dev-tools") {
                 DevToolsFixture()
             } else if CommandLine.arguments.contains("--launch-museum") {
                 MuseumLaunchFixture()

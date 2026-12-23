@@ -47,6 +47,14 @@ public struct CmsWidgetDeclaration: Equatable {
         public var title: String
     }
 
+    /// A Control Center button: iOS draws it, from a title, a line and a symbol.
+    public struct Control: Equatable {
+        /// Lit while its state is `on`. Fixed in the app's build.
+        public var isToggle: Bool
+        /// The first whose `when` holds is shown, or the last.
+        var states: [[String: CmsJSON]]
+    }
+
     public var slug: String
     /// WidgetKit's name for the widget, fixed in the app's build.
     public var kind: String
@@ -54,6 +62,8 @@ public struct CmsWidgetDeclaration: Equatable {
     public var options: [Option]
     /// `small`, `medium`, `large`: a tree of primitives each.
     public var layouts: [String: CmsJSON]
+    /// In place of layouts, a Control Center button.
+    public var control: Control?
     public var empty: CmsJSON?
     public var signedOut: CmsJSON?
     /// Where a tap goes (`CmsWidgetLink`), unless the size's outermost node has a `tap` of its own.
@@ -84,11 +94,14 @@ public struct CmsWidgetDeclaration: Equatable {
             return Option(id: id, rows: rows, value: value, title: s.string("title") ?? value)
         }
         layouts = (o.object("layouts") ?? [:]).filter { $0.value.objectValue != nil }
+        control = o.object("control").map {
+            Control(isToggle: $0.string("type") == "toggle", states: ($0["states"]?.arrayValue ?? []).compactMap(\.objectValue))
+        }
         empty = o.object("states")?["empty"]
         signedOut = o.object("states")?["signedOut"]
-        let trees = [.object(layouts), empty ?? .null, signedOut ?? .null]
+        let trees = [.object(layouts), o["control"] ?? .null, empty ?? .null, signedOut ?? .null]
         open = o["open"]
-        opens = [o.object("open")].compactMap { $0 } + Self.taps(trees)
+        opens = ([o] + (control?.states ?? [])).compactMap { $0.object("open") } + Self.taps(trees)
         colors = (o.object("colors") ?? [:]).compactMapValues(\.stringValue)
         sample = (o.object("sample") ?? [:]).compactMapValues { $0.arrayValue?.compactMap(\.objectValue) }
         words = Self.words(trees + [open ?? .null])
@@ -177,7 +190,7 @@ public struct CmsWidgetSnapshot: Codable, Equatable {
     /// The site's palette as hex, by role.
     public var light: [String: String]
     public var dark: [String: String]
-    /// `<the app's scheme>://ripul-page/`: a tap opens this and the page's slug.
+    /// `<the app's scheme>://ripul-page/`, with the widgets' secret in it: a tap opens this and the page's slug.
     public var linkBase: String?
     /// The site's font, as `CmsWidgetLook` has it.
     public var fonts: [String: String]?
@@ -273,6 +286,20 @@ public struct CmsWidgetStore: Sendable {
         try JSONEncoder().encode(value).write(to: file(name), options: options) // main-thread-ok: callers are off it (CmsWidgetSync, the extension)
     }
 
+    /// A secret only the app and its widgets know. It tells a tap on one, which may run something, from a
+    /// link anybody could write. The app makes it, and it goes with the rest at sign-out.
+    package func key(make: Bool = false) -> String? {
+        Self.keys.lock()
+        defer { Self.keys.unlock() }
+        if let key = load(String.self, Self.keyFile) { return key }
+        let key = UUID().uuidString
+        return make && (try? save(key, Self.keyFile)) != nil ? key : nil
+    }
+
+    private static let keys = NSLock()
+    /// No widget's slug has a dot.
+    private static let keyFile = "app.key"
+
     // MARK: What the app and its extension tell each other
 
     /// `placed`: iOS has asked for the widget, so it is on the Home Screen. iOS's own list can
@@ -306,6 +333,19 @@ public struct CmsWidgetStore: Sendable {
     public func clear() {
         try? FileManager.default.removeItem(at: folder) // main-thread-ok: callers are off it (CmsWidgetSync, the extension)
     }
+}
+
+/// A Control Center button at a moment. An empty title is the widget's own name.
+public struct CmsControlFace: Equatable {
+    public var title: String
+    public var text: String
+    public var isOn: Bool
+    /// An SF Symbol, or `asset`, a symbol in the extension.
+    public var symbol: String?
+    public var asset: String?
+    package var link: CmsWidgetLink?
+
+    package static let blank = CmsControlFace(title: "", text: "", isOn: false)
 }
 
 /// What a widget shows at a moment, and which moments it changes at.
@@ -389,11 +429,32 @@ public enum CmsWidgetTimeline {
         return resolve(tree, row: first(now), rows: now, at: date)
     }
 
-    /// Where a tap on the whole widget goes at a moment: `root`'s own `tap`, or the widget's `open`.
-    /// nil only opens the app.
+    /// Where a tap on the whole widget goes at a moment: `root`'s own `tap`, or the widget's `open`. iOS gives a
+    /// small one a single tap, so there the first part shown that has a `tap` speaks for all of it. nil only opens the app.
     package static func link(_ widget: CmsWidgetDeclaration, root: CmsPrimitive?, rows: [String: [[String: CmsJSON]]],
-                             at date: Date) -> CmsWidgetLink? {
-        CmsWidgetLink(root?.tap?.objectValue?["open"] ?? widget.open, from: first(current(widget, rows, at: date)))
+                             family: String, at date: Date) -> CmsWidgetLink? {
+        let part = family == "small" ? root.flatMap(tapped) : root
+        if let open = part?.tap?.objectValue?["open"] { return CmsWidgetLink(open, from: part?.row ?? [:]) }
+        return CmsWidgetLink(widget.open, from: first(current(widget, rows, at: date)))
+    }
+
+    private static func tapped(_ node: CmsPrimitive) -> CmsPrimitive? {
+        if node.tap?.objectValue?["open"] != nil { return node }
+        for child in node.children ?? [] { if let part = tapped(child) { return part } }
+        return nil
+    }
+
+    /// What a Control Center button shows at a moment, and where a press goes. nil for a widget that isn't one.
+    public static func control(_ widget: CmsWidgetDeclaration, rows: [String: [[String: CmsJSON]]], at date: Date) -> CmsControlFace? {
+        guard let control = widget.control else { return nil }
+        let now = current(widget, rows, at: date), row = first(now)
+        let state = control.states.first { CmsPrimitives.holds($0["when"], row: row, rows: { .ready(now[$0] ?? []) }) } ?? control.states.last ?? [:]
+        func words(_ key: String) -> String {
+            state[key].flatMap { resolve(.object(["kind": .string("text"), "text": $0]), row: row, at: date)?.text } ?? ""
+        }
+        return CmsControlFace(title: words("title"), text: words("text"), isOn: control.isToggle && state.bool("on") == true,
+                              symbol: state.string("icon").map { CmsIconSymbols.table[$0] ?? $0 }, asset: state.string("asset"),
+                              link: CmsWidgetLink(state["open"] ?? widget.open, from: row))
     }
 
     /// Each source's rows at a moment.

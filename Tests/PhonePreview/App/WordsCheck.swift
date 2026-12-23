@@ -95,6 +95,18 @@ enum WordsCheck {
     }
 }
 
+/// A public site to work on, by `-cms … -key … -origin …`: read as anyone may, and saved to memory only.
+@MainActor func publicWorkspace() async -> SiteWorkspace? {
+    guard let url = URL(string: RipulDomain.demoURL),
+          let config = await SiteKeyValidator.validate(siteKey: setting("key"), baseURL: url, origin: setting("origin")).configJSON,
+          var site = try? SiteJSON.decode(Data(config.utf8)).objectValue?.object("cms") else { return nil }
+    site["id"] = .string(setting("cms"))
+    site["updatedAt"] = .string("2026-12-22T00:00:00.000Z")
+    let document = SiteDocument(json: site), server = MemoryServer(live: document, visitorKey: setting("key"))
+    return SiteWorkspace(editor: SiteEditor(site: document, server: server), catalogue: await SiteBlockCatalogue.bundled(),
+                         clientConfig: CmsClientConfig(getToken: { nil }, origin: setting("origin"), visitorSendsSiteKey: true), visitorKey: setting("key"))
+}
+
 /// `-mode words -cms … -key … -origin …`: that check on a public site, on the Mac's phone or an iPhone.
 struct WordsCheckView: View {
     @State private var workspace: SiteWorkspace?
@@ -105,15 +117,7 @@ struct WordsCheckView: View {
         }
         .modifier(HarnessSize())
         .task {
-            guard let url = URL(string: RipulDomain.demoURL),
-                  let config = await SiteKeyValidator.validate(siteKey: setting("key"), baseURL: url, origin: setting("origin")).configJSON,
-                  var site = try? SiteJSON.decode(Data(config.utf8)).objectValue?.object("cms") else { return say("the site could not be read\nEND") }
-            site["id"] = .string(setting("cms"))
-            site["updatedAt"] = .string("2026-12-22T00:00:00.000Z")
-            let document = SiteDocument(json: site), server = MemoryServer(live: document, visitorKey: setting("key"))
-            let made = SiteWorkspace(editor: SiteEditor(site: document, server: server), catalogue: await SiteBlockCatalogue.bundled(),
-                                     clientConfig: CmsClientConfig(getToken: { nil }, origin: setting("origin"), visitorSendsSiteKey: true))
-            made.feed.visitorKey = setting("key")
+            guard let made = await publicWorkspace() else { return say("the site could not be read\nEND") }
             workspace = made
             for _ in 0..<100 where made.active?.places.anyView == nil { try? await Task.sleep(for: .milliseconds(100)) }
             guard let phone = made.active else { return say("no phone\nEND") }

@@ -6,15 +6,30 @@ import RipulAgent
 @MainActor
 struct SiteFieldContext {
     let ref: SiteBlockRef
+    /// The block as it is now.
+    let block: [String: CmsJSON]
     let workspace: SiteWorkspace
     /// The block's settings with its kind's defaults under them.
     let props: [String: CmsJSON]
+    /// The settings that are opened, to show what is in them.
+    let open: Binding<Set<[SiteKey]>>
 
     var site: SiteDocument { workspace.editor.document }
 
-    func value(_ path: [SiteKey]) -> CmsJSON? { site.block(ref).flatMap { CmsJSON.object($0)[path] } }
+    func value(_ path: [SiteKey]) -> CmsJSON? { CmsJSON.object(block)[path] }
 
     func set(_ path: [SiteKey], to value: CmsJSON?, name: String) { workspace.editor.set(ref, path, to: value, name: name) }
+
+    /// Whether words typed at a path differ from what the site has there, or from `usual` where it has nothing.
+    /// A box says its words again as it takes the keyboard, and that is no change. Asked of the site as it is
+    /// now: what a row was drawn with can be a letter behind somebody typing fast.
+    func differ(_ words: String, at path: [SiteKey], usual: CmsJSON? = nil) -> Bool {
+        let now = site.block(ref).flatMap { CmsJSON.object($0)[path] } ?? usual
+        return words != now?.displayString ?? ""
+    }
+
+    func isOpen(_ path: [SiteKey]) -> Bool { open.wrappedValue.contains(path) }
+    func toggle(_ path: [SiteKey]) { open.wrappedValue.formSymmetricDifference([path]) }
 
     /// Names to pick from, for a setting that names another part of the site.
     func names(_ kind: String) -> [(value: String, label: String)] {
@@ -54,7 +69,7 @@ struct SiteFieldContext {
         switch field.key {
         case "listStyle": (key, everySite) = ("listStyles", ["system", "plain", "cards"])
         case "cardStyle": (key, everySite) = ("cardStyles", ["plain", "elevated", "outlined"])
-        case "style" where site.block(ref)?.string("type") == "masthead": (key, everySite) = ("mastheads", ["standard"])
+        case "style" where block.string("type") == "masthead": (key, everySite) = ("mastheads", ["standard"])
         default:
             guard let kind else { return nil }
             let list = names(kind)
@@ -69,85 +84,97 @@ struct SiteFieldContext {
     func columns(of query: String?) -> [String] { query.map(workspace.columns(of:)) ?? [] }
 }
 
-/// One setting: its name, its control, and what it does if that needs saying.
-struct SiteFieldRow: View {
-    let field: SiteBlockCatalogue.Field
-    let path: [SiteKey]
-    /// What stands when it isn't set.
-    let fallback: CmsJSON?
-    let context: SiteFieldContext
-    @State private var isOpen = false
+// MARK: - A line
 
-    private var own: CmsJSON? { context.value(path) }
-    private var value: CmsJSON? { own ?? fallback }
-    private var settled: SiteBlockCatalogue.Field { field.settled(for: value) }
+/// One line of the settings: how far in it stands, and what it stands on.
+struct SiteSettingLine: ViewModifier {
+    /// How many settings it is inside of.
+    var depth = 0
+    /// It is what was tapped, or is being typed in.
+    var isLit = false
 
-    var body: some View {
-        let field = settled
-        VStack(alignment: .leading, spacing: 5) {
-            switch field.kind {
-            case .choice(let options, true) where SiteFieldControl.fitsSideBySide(options):
-                label(field)
-                control(field)
-            case .toggle, .choice, .query, .mutation, .table, .grid, .columnDefs, .columnView, .cardView, .column, .colour, .number: beside(field)
-            case .text where context.choices(for: field) != nil: beside(field)
-            case .group, .list, .pairs, .words, .typography, .styledText, .choices, .columns, .link:
-                DisclosureGroup(isExpanded: $isOpen) {
-                    if isOpen { control(field).padding(.leading, 10).padding(.top, 6) }
-                } label: {
-                    HStack {
-                        label(field)
-                        Spacer(minLength: 8)
-                        if let summary = SiteFieldSummary.of(value) {
-                            Text(verbatim: summary).font(.ripul(SiteText.small)).foregroundStyle(.ripul(.textTertiary)).lineLimit(1)
-                        }
-                    }
-                }
-                .tint(.ripul(.textTertiary))
-            default:
-                label(field)
-                control(field)
-            }
-            if let help = field.help, !help.isEmpty { SiteHelp(text: help) }
-        }
-        .contextMenu {
-            if own != nil { Button("Set Back to Default", systemImage: "arrow.uturn.backward") { context.set(path, to: nil, name: "Reset \(field.label)") } }
-        }
-        .accessibilityIdentifier("Sites.field.\(field.key)")
-    }
+    #if targetEnvironment(macCatalyst)
+    private static let side: CGFloat = 10, air: CGFloat = 3
+    #else
+    private static let side: CGFloat = 14, air: CGFloat = 6
+    #endif
 
-    /// A short control stands beside its name; a long one under it.
-    private func beside(_ field: SiteBlockCatalogue.Field) -> some View {
-        HStack(alignment: .center, spacing: 10) {
-            label(field)
-            Spacer(minLength: 8)
-            control(field)
-        }
-    }
-
-    private func control(_ field: SiteBlockCatalogue.Field) -> some View {
-        SiteFieldControl(field: field, described: self.field, path: path, value: value, isSet: own != nil, context: context)
-    }
-
-    private func label(_ field: SiteBlockCatalogue.Field) -> some View {
-        Text(verbatim: field.label)
-            .font(.ripul(SiteText.label))
-            // A colour and not a style: a style takes the arrow's tint, and all but goes.
-            .foregroundStyle(own == nil ? Color.ripul(.textSecondary) : Color.ripul(.text))
-            .lineLimit(2)
+    func body(content: Content) -> some View {
+        content
+            .padding(.vertical, Self.air)
+            .frame(maxWidth: .infinity, minHeight: SiteRow.height, alignment: .leading)
+            .listRowInsets(EdgeInsets(top: 0, leading: Self.side * CGFloat(depth + 1), bottom: 0, trailing: Self.side))
+            .listRowBackground(SiteShade.card.overlay(Color.ripul(.accent).opacity(isLit ? 0.12 : 0)))
+            .alignmentGuide(.listRowSeparatorLeading) { $0[.leading] }
     }
 }
 
-/// What explains a setting: its first lines, and the rest when they are clicked.
-private struct SiteHelp: View {
+/// What a setting is called.
+struct SiteSettingName: View {
+    let words: String
+
+    init(_ words: String) { self.words = words }
+
+    var body: some View { Text(verbatim: words).font(.ripul(SiteText.setting)).foregroundStyle(Color.ripul(.text)).lineLimit(2) }
+}
+
+/// A setting whose value needs the whole width: its name small, over it.
+struct SiteStackedLine<Content: View>: View {
+    let name: String
+    @ViewBuilder let content: () -> Content
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 3) {
+            Text(verbatim: name).font(.ripul(SiteText.small, weight: .medium)).foregroundStyle(.ripul(.textSecondary)).lineLimit(1)
+            content()
+        }
+    }
+}
+
+/// Points at what a line leads to, or down at what it has opened.
+struct SiteArrow: View {
+    var isOpen = false
+
+    var body: some View {
+        Image(systemName: "chevron.right")
+            .font(.ripul(SiteText.small, weight: .semibold))
+            .foregroundStyle(.ripul(.textTertiary))
+            .rotationEffect(.degrees(isOpen ? 90 : 0))
+            .accessibilityHidden(true)
+    }
+}
+
+/// A line that shows more under it when it is pressed.
+struct SiteOpener<Label: View>: View {
+    let isOpen: Bool
+    var hasArrow = true
+    let toggle: () -> Void
+    @ViewBuilder let label: () -> Label
+
+    var body: some View {
+        Button(action: toggle) {
+            HStack(spacing: 10) {
+                label()
+                if hasArrow { SiteArrow(isOpen: isOpen) }
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(SitePressed())
+        .accessibilityValue(isOpen ? Text("Open") : Text("Closed"))
+    }
+}
+
+/// What explains a setting: its first lines, and the rest when they are pressed.
+struct SiteHelp: View {
     let text: String
     @State private var isWhole = false
 
     var body: some View {
         Text(verbatim: text)
             .font(.ripul(SiteText.small))
-            .foregroundStyle(.ripul(.textTertiary))
-            .lineLimit(isWhole ? nil : 3)
+            .foregroundStyle(.ripul(.textSecondary))
+            .lineLimit(isWhole ? nil : 2)
             .fixedSize(horizontal: false, vertical: true)
             .contentShape(Rectangle())
             .onTapGesture { isWhole.toggle() }
@@ -166,131 +193,13 @@ enum SiteFieldSummary {
     }
 }
 
-/// The control for a setting's kind of value. Every one is the system's own.
-struct SiteFieldControl: View {
-    let field: SiteBlockCatalogue.Field
-    /// The setting as its block describes it, before it was settled for the value it has.
-    let described: SiteBlockCatalogue.Field
-    let path: [SiteKey]
-    let value: CmsJSON?
-    let isSet: Bool
-    let context: SiteFieldContext
-
-    private var text: Binding<String> {
-        Binding(get: { value?.displayString ?? "" },
-                set: { context.set(path, to: $0.isEmpty && field.isOptional ? nil : .string($0), name: "Change \(field.label)") })
-    }
-
-    private func pick(_ new: String) {
-        context.set(path, to: new.isEmpty ? nil : .string(new), name: "Change \(field.label)")
-        for key in field.resets { context.set(Array(path.dropLast()) + [.key(key)], to: nil, name: "Change \(field.label)") }
-    }
-
-    var body: some View {
-        switch field.kind {
-        case .toggle:
-            Toggle("", isOn: Binding(get: { value?.boolValue ?? false }, set: { context.set(path, to: .bool($0), name: "Change \(field.label)") }))
-                .labelsHidden()
-        case .choice(let options, let sideBySide): choice(options, sideBySide: sideBySide)
-        case .number(let min, let max, let step): SiteNumberField(value: value, range: (min ?? -100_000)...(max ?? 100_000), step: step ?? 1) { context.set(path, to: $0, name: "Change \(field.label)") }
-        case .text(let multiline, let code, _):
-            if let choices = context.choices(for: field) { picker(choices.names, none: choices.none) }
-            else { SiteTextField(placeholder: field.placeholder, text: text, isMultiline: multiline, isCode: code) }
-        case .size: SiteSizeField(text: text, placeholder: field.placeholder)
-        case .format, .image: SiteTextField(placeholder: field.placeholder ?? (field.kind == .image ? "https://" : "#,##0.00"), text: text)
-        case .slot: SiteTextField(placeholder: field.placeholder ?? "page.region", text: text)
-        case .colour: SiteColourField(value: value?.stringValue, workspace: context.workspace) { context.set(path, to: $0.map(CmsJSON.string), name: "Change \(field.label)") }
-        case .query: picker(context.names("query"), none: field.emptyLabel ?? "None")
-        case .mutation: picker(context.names("mutation"), none: field.emptyLabel ?? "None")
-        case .table: picker(context.names("table"), none: field.emptyLabel ?? "None")
-        case .grid: picker(context.names("grid"), none: field.emptyLabel ?? "None")
-        case .columnDefs: picker(context.names("columnDefs"), none: field.emptyLabel ?? "Its own")
-        case .columnView: picker(context.names("columnView"), none: field.emptyLabel ?? "Its own")
-        case .cardView: picker(context.names("cardView"), none: field.emptyLabel ?? "Automatic")
-        case .column(let queryKey): column(queryKey)
-        case .columns(let queryKey): several(context.columns(of: context.props.string(queryKey)).map { .init(value: $0, label: $0) })
-        case .choices(let options): several(options)
-        case .link: SiteFieldGroup(fields: Self.linkFields, path: path, context: context)
-        case .typography(let without): SiteFieldGroup(fields: Self.typographyFields.filter { !without.contains($0.key) }, path: path, context: context)
-        case .styledText(let multiline, let without):
-            SiteFieldGroup(fields: [.init(key: "text", label: "Text", kind: .text(multiline: multiline, code: false, names: nil))], path: path, context: context)
-            SiteFieldGroup(fields: Self.typographyFields.filter { !without.contains($0.key) }, path: path + ["typography"], context: context)
-        case .group(let fields): SiteFieldGroup(fields: fields, path: path, context: context)
-        case .list(_, let new): SiteItemList(field: field, fields: described.fields, new: new, path: path, items: value?.arrayValue ?? [], context: context)
-        case .words: SiteWordList(words: value?.arrayValue?.map(\.displayString) ?? []) { context.set(path, to: .array($0.map(CmsJSON.string)), name: "Change \(field.label)") }
-        case .pairs: SitePairList(pairs: value?.objectValue ?? [:]) { context.set(path, to: .object($0), name: "Change \(field.label)") }
-        case .value: EmptyView()  // settled before it gets here
+extension SiteBlockCatalogue.Field {
+    /// It is several settings, and not one.
+    var holdsMore: Bool {
+        switch kind {
+        case .group, .list, .pairs, .words, .typography, .styledText, .choices, .columns, .link: true
+        default: false
         }
-    }
-
-    static func fitsSideBySide(_ options: [SiteBlockCatalogue.Field.Option]) -> Bool {
-        options.count <= 4 && options.map(\.label.count).reduce(0, +) <= 30
-    }
-
-    @ViewBuilder
-    private func choice(_ options: [SiteBlockCatalogue.Field.Option], sideBySide: Bool) -> some View {
-        let selection = Binding(get: { value?.stringValue ?? "" }, set: { pick($0) })
-        if sideBySide, Self.fitsSideBySide(options) {
-            Picker("", selection: selection) { ForEach(options) { Text(verbatim: $0.label).tag($0.value) } }
-                .pickerStyle(.segmented)
-                .labelsHidden()
-        } else {
-            picker(options.map { ($0.value, $0.label) }, none: options.contains { $0.value.isEmpty } ? nil : "Default")
-        }
-    }
-
-    private func picker(_ options: [(value: String, label: String)], none: String?) -> some View {
-        SitePopUp(options: options, current: value?.stringValue ?? "", none: none, pick: pick)
-    }
-
-    @ViewBuilder
-    private func column(_ queryKey: String) -> some View {
-        let columns = context.columns(of: context.props.string(queryKey))
-        if columns.isEmpty { SiteTextField(placeholder: "column", text: text).frame(maxWidth: 160) }
-        else { picker(columns.map { ($0, $0) }, none: field.emptyLabel ?? "None") }
-    }
-
-    private func several(_ options: [SiteBlockCatalogue.Field.Option]) -> some View {
-        let chosen = value?.arrayValue?.compactMap(\.stringValue) ?? []
-        return VStack(alignment: .leading, spacing: 4) {
-            ForEach(options) { option in
-                Toggle(isOn: Binding(get: { chosen.contains(option.value) }, set: { on in
-                    let next = on ? chosen + [option.value] : chosen.filter { $0 != option.value }
-                    context.set(path, to: .array(next.map(CmsJSON.string)), name: "Change \(field.label)")
-                })) { Text(verbatim: option.label).font(.ripul(SiteText.label)) }
-            }
-        }
-    }
-
-    static let linkFields: [SiteBlockCatalogue.Field] = [
-        .init(key: "url", label: "Address", kind: .text(multiline: false, code: false, names: nil)),
-        .init(key: "label", label: "Words", kind: .text(multiline: false, code: false, names: nil)),
-        .init(key: "target", label: "Opens", kind: .choice([.init(value: "_self", label: "Here"), .init(value: "_blank", label: "New tab")], sideBySide: true)),
-    ]
-
-    static let typographyFields: [SiteBlockCatalogue.Field] = [
-        .init(key: "size", label: "Size", kind: .size),
-        .init(key: "weight", label: "Weight", kind: .number(min: 100, max: 900, step: 100)),
-        .init(key: "color", label: "Colour", kind: .colour),
-        .init(key: "textAlign", label: "Align", kind: .choice(["left", "center", "right"].map { .init(value: $0, label: $0.capitalized) }, sideBySide: true)),
-        .init(key: "textTransform", label: "Capitals", kind: .choice(["none", "uppercase", "lowercase", "capitalize"].map { .init(value: $0, label: $0.capitalized) }, sideBySide: false)),
-        .init(key: "lineHeight", label: "Line height", kind: .size),
-        .init(key: "letterSpacing", label: "Letter spacing", kind: .size),
-        .init(key: "family", label: "Font", kind: .text(multiline: false, code: false, names: nil)),
-    ]
-}
-
-/// Settings that sit inside another.
-struct SiteFieldGroup: View {
-    let fields: [SiteBlockCatalogue.Field]
-    let path: [SiteKey]
-    let context: SiteFieldContext
-
-    var body: some View {
-        VStack(alignment: .leading, spacing: 12) {
-            ForEach(fields) { SiteFieldRow(field: $0, path: path + [.key($0.key)], fallback: nil, context: context) }
-        }
-        .padding(.bottom, 4)
     }
 }
 #endif

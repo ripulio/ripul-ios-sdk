@@ -435,6 +435,7 @@ final class FakeServer: SiteServer {
     func versions(of siteId: String) async throws -> [SiteVersion] { [] }
     func keepVersion(of siteId: String, label: String) async throws -> SiteVersion? { nil }
     func restore(_ version: SiteVersion, of siteId: String) async throws { store[siteId] = versions[version.id] }
+    func delete(_ siteId: String) async throws { try ask(); store[siteId] = nil }
 }
 
 private extension SiteDocument { subscript(_ key: SiteKey) -> CmsJSON? { self[[key]] } }

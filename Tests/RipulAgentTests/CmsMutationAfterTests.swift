@@ -23,6 +23,10 @@ final class CmsMutationAfterTests: XCTestCase {
             XCTAssertEqual(got?.countdown, expect["countdown"] as? Int, name)
             XCTAssertEqual(got?.countdownText, expect["countdownText"] as? String, name)
             XCTAssertEqual(got?.openPage, (expect["open"] as? [String: Any])?["page"] as? String, name)
+            let record = expect["openRecord"] as? [String: Any]
+            XCTAssertEqual(got?.openRecord?.page, record?["page"] as? String, name)
+            XCTAssertEqual(got?.openRecord?.query, record?["query"] as? String, name)
+            XCTAssertEqual(got?.openRecord?.params, record?["params"] as? [String: String], name)
             if let s = expect["summary"] as? [String: Any] {
                 XCTAssertEqual(got?.summary?.title, s["title"] as? String, name)
                 XCTAssertEqual(got?.summary?.lines.count, (s["lines"] as? [Any])?.count, name)
@@ -40,6 +44,15 @@ final class CmsMutationAfterTests: XCTestCase {
             } else {
                 XCTAssertNil(got?.round, name)
             }
+        }
+    }
+
+    func testTheRecordJustSaved() throws {
+        for c in try Self.table.get()["record"] as! [[String: Any]] {
+            let name = c["name"] as! String
+            let after = CmsMutationAfter(json(["openRecord": c["openRecord"]!]))
+            XCTAssertEqual(after?.hasSteps, false, name)
+            XCTAssertEqual(after?.openRecord?.row(json(c["result"])).map(CmsJSON.object), json(c["row"]), name)
         }
     }
 

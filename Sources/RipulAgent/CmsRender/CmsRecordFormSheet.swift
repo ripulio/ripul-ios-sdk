@@ -2431,7 +2431,8 @@ struct CmsRecordFormSheet: View {
                 } label: {
                     HStack(spacing: 8) {
                         CmsChoiceRow(option: CmsFormChoice(value: option.value, label: option.label ?? option.value,
-                                                          description: option.description, row: [:]), picture: nil)
+                                                          description: option.description, row: [:]),
+                                     picture: nil, theme: runtime.theme)
                         Spacer()
                         Image(systemName: "chevron.forward").foregroundStyle(runtime.theme.textSecondary)
                     }
@@ -4209,19 +4210,21 @@ struct CmsRecordChoicePicker: View {
                 ForEach(options) { cardOption($0, picture) }
             }
         case "inline":
-            RipulPicker(label, selection: $selection) {
+            let picker = RipulPicker(label, selection: $selection) {
                 // An optional input's empty choice is the first row, so a choice made can be taken back.
                 if let none = CmsActionForm.emptyChoice(input) {
                     CmsChoiceRow(option: CmsFormChoice(value: "", label: none.label, description: empty?.description, row: [:]),
-                                 picture: nil).tag("")
+                                 picture: nil, theme: runtime.theme).tag("")
                 }
                 ForEach(options) { option in
-                    CmsChoiceRow(option: option, picture: picture).tag(option.value)
+                    CmsChoiceRow(option: option, picture: picture, theme: runtime.theme).tag(option.value)
                 }
             }
             #if os(iOS)
             .pickerStyle(.inline)
             #endif
+            // `look: "plain"`: the heading above it asks already; VoiceOver still reads the label.
+            if input.look == "plain" { picker.labelsHidden() } else { picker }
         case "list":
             let fullScreen = input.choicePresentation == "fullScreen"
             let destination = CmsChoiceListScreen(runtime: runtime, title: fullScreen ? input.placeholder ?? label : label,
@@ -4335,8 +4338,7 @@ extension CmsFormChoice {
 private struct CmsChoiceRow: View {
     let option: CmsFormChoice
     let picture: CmsColumnPresentation?
-    /// On a form's card, in the site's typeface and colours; without one, a system list's row.
-    var theme: CmsPortalTheme? = nil
+    let theme: CmsPortalTheme
     var raised = false
 
     var body: some View {
@@ -4346,12 +4348,12 @@ private struct CmsChoiceRow: View {
             }
             VStack(alignment: .leading, spacing: 2) {
                 Text(option.label)
-                    .font(raised ? theme?.font(.headline, weight: .semibold, size: 18) : theme?.font(.body))
-                    .foregroundStyle(theme.map { AnyShapeStyle($0.textPrimary) } ?? AnyShapeStyle(.ripul(.text)))
+                    .font(raised ? theme.font(.headline, weight: .semibold, size: 18) : theme.font(.body))
+                    .foregroundStyle(theme.textPrimary)
                 if let description = option.description {
                     Text(description)
-                        .font(theme?.font(.footnote) ?? .ripul(.footnote))
-                        .foregroundStyle(theme.map { AnyShapeStyle($0.textSecondary) } ?? AnyShapeStyle(.ripul(.textSecondary)))
+                        .font(theme.font(.footnote))
+                        .foregroundStyle(theme.textSecondary)
                 }
             }
         }
@@ -4491,7 +4493,7 @@ public struct CmsChoiceListScreen: View {
                             if option.dot == true, let color = runtime.theme.resolve(option.color) {
                                 Circle().fill(color).frame(width: 12, height: 12).accessibilityHidden(true)
                             }
-                            CmsChoiceRow(option: option, picture: picture)
+                            CmsChoiceRow(option: option, picture: picture, theme: runtime.theme)
                             Spacer()
                             if option.value == selection {
                                 Image(systemName: "checkmark").foregroundStyle(.tint).fontWeight(.semibold)

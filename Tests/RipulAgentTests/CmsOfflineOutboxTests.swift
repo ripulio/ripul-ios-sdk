@@ -263,6 +263,55 @@ final class CmsOfflineOutboxTests: XCTestCase {
         XCTAssertEqual(replayed[3].1["id"], .number(9001))
     }
 
+    /// Somebody looking at the site who will sign out again (`CmsClientConfig.keepsNothing`): what waits is
+    /// kept for the site, so the next to sign in would send it as themselves.
+    func testAChangeIsMadeNowOrRefusedForSomebodyWhoWillSignOut() async throws {
+        let dir = FileManager.default.temporaryDirectory.appendingPathComponent("outbox-nothing-\(UUID().uuidString)", isDirectory: true)
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let clockIn = try JSONDecoder().decode(CmsMutationDef.self, from: Data(#"{"slug":"clock_in","action":{"enabled":true,"offline":{"mode":"queue"}}}"#.utf8))
+        func runtime(_ connectivity: CmsConnectivityMonitor, keepsNothing: Bool) -> CmsRuntime {
+            var config = CmsClientConfig(getToken: { nil }, baseUrl: "https://offline-test.invalid", origin: "https://offline-test.invalid")
+            config.keepsNothing = keepsNothing
+            let runtime = CmsRuntime(cmsId: "cms_keeps_nothing", client: CmsClient(config: config), connectivity: connectivity, outboxDirectory: dir)
+            runtime.mutationDefs = ["clock_in": clockIn]
+            return runtime
+        }
+        let away = CmsConnectivityMonitor(startMonitoring: false)
+        away.setTestingOverride(false)
+
+        // The usual app: it waits, on the disk, for a connection.
+        let usual = runtime(away, keepsNothing: false)
+        usual.mutationExecutor = { _, _ in throw URLError(.notConnectedToInternet) }
+        guard case .done = await usual.runMutation("clock_in", params: nil) else { return XCTFail("it is queued") }
+        XCTAssertEqual(usual.outbox.pendingCount, 1)
+        try await Task.sleep(for: .milliseconds(200))
+
+        func file() throws -> Data? { try FileManager.default.contentsOfDirectory(at: dir, includingPropertiesForKeys: nil).first.map { try Data(contentsOf: $0) } }
+        await usual.outbox.waitForPersistence()
+        let waiting = try XCTUnwrap(file(), "it is on the disk")
+
+        // Somebody signed in for a look sends nothing that waited, and leaves nothing waiting.
+        let sent = Sent(), here = CmsConnectivityMonitor(startMonitoring: false)
+        here.setTestingOverride(true)
+        let visitor = runtime(here, keepsNothing: true)
+        visitor.mutationExecutor = { slug, _ in await sent.add(slug); throw URLError(.notConnectedToInternet) }
+        try await Task.sleep(for: .milliseconds(200))
+        let before = await sent.slugs
+        XCTAssertEqual(before, [], "nobody else's change is sent as them")
+        XCTAssertEqual(visitor.outbox.pendingCount, 0)
+        guard case .failed = await visitor.runMutation("clock_in", params: nil) else { return XCTFail("with no connection it is refused") }
+        XCTAssertEqual(visitor.outbox.pendingCount, 0, "and not kept for the next to sign in")
+        let after = await sent.slugs
+        XCTAssertEqual(after, ["clock_in"], "it was tried, once")
+        await visitor.outbox.waitForPersistence()
+        XCTAssertEqual(try file(), waiting, "and what was waiting is still there, with nothing of theirs beside it")
+    }
+
+    private actor Sent {
+        var slugs: [String] = []
+        func add(_ slug: String) { slugs.append(slug) }
+    }
+
     func testServerRefusalMarksItemFailedAndDiscardRemovesLinkedDownstream() async throws {
         let tempDir = FileManager.default.temporaryDirectory.appendingPathComponent("outbox-fail-\(UUID().uuidString)", isDirectory: true)
         defer { try? FileManager.default.removeItem(at: tempDir) }

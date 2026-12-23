@@ -42,14 +42,19 @@ struct SiteWorkspaceView: View {
         #if targetEnvironment(macCatalyst)
         // An iPhone's are all `SitePhoneWorkspace`'s: only one can be up there.
         .ripulSheet(item: $workspace.adds) { SiteAddView(workspace: workspace, to: $0) }
-        .ripulSheet(item: $sheet, size: sheet == .newPage ? .form : .page) { panel($0) }
+        .ripulSheet(item: $sheet, size: sheet?.isForm == true ? .form : .page) { panel($0) }
         #endif
         .onAppear { if workspace.phones.isEmpty, let first = workspace.pages.first(where: \.isHome) ?? workspace.pages.first { workspace.open(first) } }
         .task { await keepPicture() }
         // Leaving must not lose the last second of typing.
         .onDisappear { Task { await workspace.editor.save() } }
         .onChange(of: isInSight) { _, inSight in
-            Task { if inSight { await workspace.editor.refresh() } else { await workspace.editor.save() } }
+            Task {
+                if inSight {
+                    await workspace.editor.refresh()
+                    await workspace.showing.check()
+                } else { await workspace.editor.save() }
+            }
         }
     }
 
@@ -59,7 +64,8 @@ struct SiteWorkspaceView: View {
     /// The live site's home page as it looks once its rows are in, for the list of sites.
     private func keepPicture() async {
         try? await Task.sleep(for: .seconds(3))
-        guard workspace.app == nil, workspace.editor.draft == nil, !workspace.editor.canUndo, let phone = workspace.phones.first, workspace.page(phone.pageId)?.isHome == true,
+        // Nobody's own rows: it stays after they have signed out.
+        guard workspace.showing.held.isEmpty, !workspace.showing.isChanging, workspace.app == nil, workspace.editor.draft == nil, !workspace.editor.canUndo, let phone = workspace.phones.first, workspace.page(phone.pageId)?.isHome == true,
               let picture = phone.picture(scale: 1) else { return }
         await SitePictures.shared.keep(picture, of: workspace.editor.siteId)
     }
@@ -70,6 +76,10 @@ struct SiteWorkspaceView: View {
         case .publish: SitePublishView(workspace: workspace) { undoes = $0 }
         case .newPage: SiteNewPageView(workspace: workspace)
         case .versions: SiteVersionsView(workspace: workspace) { open(nil, $0) }
+        case .signIn(let door):
+            if let signIn = workspace.showing.signIn(at: door) {
+                SiteSignInSheet(door: door, signIn: signIn) { Task { await workspace.showing.look(through: door) } }
+            }
         }
     }
 
@@ -85,6 +95,7 @@ struct SiteWorkspaceView: View {
                     Task { do { try await workspace.editor.restore(version) } catch { problem = SiteWords.of(error) } }
                 } dismiss: { undoes = nil }
             }
+            SitePersonNotices(workspace: workspace, showing: workspace.showing)
             if let notice = workspace.editor.notice { SiteNotice(words: notice) { workspace.editor.notice = nil } }
             if let problem { SiteNotice(words: problem) { self.problem = nil } }
             if case .failed(let why) = workspace.editor.saveState {
@@ -107,7 +118,29 @@ struct SiteAddView: View {
     }
 }
 
-enum SitePanel: String, Identifiable { case publish, newPage, versions; var id: String { rawValue } }
+enum SitePanel: Identifiable, Hashable {
+    case publish, newPage, versions, signIn(SiteDoor)
+
+    var id: String {
+        switch self {
+        case .publish: "publish"
+        case .newPage: "newPage"
+        case .versions: "versions"
+        case .signIn(let door): "signIn " + door.id
+        }
+    }
+
+    static func == (one: SitePanel, other: SitePanel) -> Bool { one.id == other.id }
+    func hash(into hasher: inout Hasher) { hasher.combine(id) }
+
+    /// A few boxes to fill in, and not a page to read.
+    var isForm: Bool {
+        switch self {
+        case .newPage, .signIn: true
+        case .publish, .versions: false
+        }
+    }
+}
 struct SiteAddition: Identifiable { let id = UUID(); let place: SitePlace?; let index: Int? }
 
 /// Something said over the workspace until it is dismissed.
@@ -140,19 +173,45 @@ struct SiteNotice: View {
     }
 }
 
+/// Whose site is on the phones while it is used: with somebody signed in, it is the real app at work.
+private struct SitePersonNotices: View {
+    @ObservedObject var workspace: SiteWorkspace
+    @ObservedObject var showing: SiteShowing
+    /// The run it was said for. Said again after another sign-in.
+    @State private var said: Int?
+
+    var body: some View {
+        if let problem = showing.problem { SiteNotice(words: problem) { showing.problem = nil } }
+        if let door = showing.door, workspace.tool == nil, said != showing.run.id {
+            SiteNotice(words: "Signed in at \(door.name). What you press really happens.") { said = showing.run.id }
+        }
+    }
+}
+
+/// The website somebody is signed in at, for as long as they are.
+private struct SitePersonWords: View {
+    @ObservedObject var showing: SiteShowing
+
+    var body: some View {
+        if let door = showing.door { Text("· Signed in at \(door.name)").layoutPriority(1) }
+    }
+}
+
 /// Which of the draft's states it is in, in a few words.
 struct SiteSaveLabel: View {
     @ObservedObject var workspace: SiteWorkspace
 
     var body: some View {
         let editor = workspace.editor
-        Group {
+        HStack(spacing: 4) {
             switch editor.saveState {
             case .waiting, .saving: Text("Saving…")
             case .failed: Text("Not saved").foregroundStyle(.ripul(.danger))
             case .saved: editor.draft == nil ? Text("Live") : Text("Draft saved")
             }
+            SitePersonWords(showing: workspace.showing)
         }
+        .lineLimit(1)
         .font(.ripul(SiteText.small))
         .foregroundStyle(.ripul(.textSecondary))
         .accessibilityIdentifier("Sites.saveState")

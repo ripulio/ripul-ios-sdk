@@ -56,6 +56,10 @@ final class SitesModel: ObservableObject {
     @Published var openProblem: String?
     @Published private(set) var visits = 0
     @Published var choice: Choice?
+    /// The site being given another name, and the one asked to be deleted.
+    @Published var renames: SiteSummary?
+    @Published var removal: SiteRemoval?
+    @Published var renameProblem: String?
 
     private let server: SiteServer
     private let clientConfig: CmsClientConfig
@@ -99,11 +103,34 @@ final class SitesModel: ObservableObject {
                 let editor = SiteEditor(site: try await document, draft: draft, server: server)
                 let base = site.showsPagesOf.flatMap { base in sites?.first { $0.id == base } }
                 let workspace = SiteWorkspace(editor: editor, catalogue: await catalogue, clientConfig: clientConfig, siteKey: key.key, membership: key.membership,
-                                              borrowsFrom: base)
-                workspace.feed.visitorKey = server.visitorKey
+                                              visitorKey: server.visitorKey, doors: SiteDoor.all(of: site, among: sites ?? [], keys: siteKeys ?? []),
+                                              freshToken: { [server] in await server.freshToken() }, borrowsFrom: base)
                 open = Open(site: site, workspace: workspace)
+                Task { await workspace.showing.restore() }
             } catch { openProblem = SiteWords.of(error) }
         }
+    }
+
+    func rename(_ site: SiteSummary, to name: String) {
+        let name = name.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !name.isEmpty, name != site.name else { return }
+        Task {
+            do {
+                try await server.rename(site.id, to: name)
+                await load()
+            } catch { renameProblem = SiteWords.of(error) }
+        }
+    }
+
+    /// Asked first, with who would notice.
+    func askToDelete(_ site: SiteSummary) {
+        Task { removal = SiteRemoval(of: site, among: sites ?? [], keys: await keys()) }
+    }
+
+    func delete(_ site: SiteSummary) async throws {
+        try await server.delete(site.id)
+        sites?.removeAll { $0.id == site.id }
+        siteKeys = nil
     }
 
     func close() {
@@ -114,11 +141,15 @@ final class SitesModel: ObservableObject {
 
     func drafts(of site: SiteSummary) async -> [SiteDraft] { ((try? await server.drafts(of: site.id)) ?? []).filter { !$0.isPublished } }
 
+    private func keys() async -> [CmsSiteKeySummary]? {
+        if siteKeys == nil { siteKeys = try? await CmsClient(config: clientConfig).listSiteKeys() }
+        return siteKeys
+    }
+
     /// The key a site is reached by decides which rows its pages show, and who the person looking is to it.
     private func siteKey(for id: String) async -> (key: CmsSiteKeySummary?, membership: CmsPortalMembership?) {
         let client = CmsClient(config: clientConfig)
-        if siteKeys == nil { siteKeys = try? await client.listSiteKeys() }
-        guard let key = siteKeys?.first(where: { $0.cmsDefinitionId == id }) else { return (nil, nil) }
+        guard let key = await keys()?.first(where: { $0.cmsDefinitionId == id }) else { return (nil, nil) }
         guard let publishable = key.publishableKey else { return (key, nil) }
         return (key, try? await client.fetchPortalMembership(siteKey: publishable))
     }
@@ -128,6 +159,7 @@ final class SitesModel: ObservableObject {
 struct SitesHome: View {
     @ObservedObject var model: SitesModel
     @State private var words = ""
+    @State private var newName = ""
 
     private var shown: [SiteSummary] {
         let asked = words.lowercased().split(separator: " ")
@@ -154,6 +186,10 @@ struct SitesHome: View {
                         ForEach(shown) { site in
                             Button { model.choose(site) } label: { SiteCard(site: site, isOpening: model.opening == site.id, visits: model.visits) }
                                 .buttonStyle(.plain)
+                                .contextMenu {
+                                    Button("Rename…", systemImage: "pencil") { newName = site.name; model.renames = site }
+                                    Button("Delete…", systemImage: "trash", role: .destructive) { model.askToDelete(site) }
+                                }
                                 .accessibilityIdentifier("Sites.card.\(site.slug ?? site.id)")
                         }
                     }
@@ -173,6 +209,15 @@ struct SitesHome: View {
                 Button("Open the Live Site") { model.show(choice.site) }
             }
         }
+        .ripulAlert("Rename Site", isPresented: Binding(get: { model.renames != nil }, set: { if !$0 { model.renames = nil } })) {
+            TextField("Name", text: $newName)
+            Button("Cancel", role: .cancel) {}
+            Button("Rename") { if let site = model.renames { model.rename(site, to: newName) } }
+        } message: { Text("Its address stays as it is.") }
+        .ripulAlert("Couldn't rename it", isPresented: Binding(get: { model.renameProblem != nil }, set: { if !$0 { model.renameProblem = nil } })) {
+            Button("OK") {}
+        } message: { Text(verbatim: model.renameProblem ?? "") }
+        .ripulSheet(item: $model.removal, size: .form) { removal in SiteRemovalView(removal: removal) { try await model.delete(removal.site) } }
         .accessibilityIdentifier("Sites.home")
     }
 
@@ -204,7 +249,7 @@ struct SiteCard: View {
         VStack(alignment: .leading, spacing: 0) {
             phone
             VStack(alignment: .leading, spacing: 3) {
-                Text(verbatim: site.name).font(.ripul(SiteText.row, weight: .semibold)).foregroundStyle(.ripul(.text)).lineLimit(1)
+                Text(verbatim: site.name).font(.ripul(SiteText.name, weight: .semibold)).foregroundStyle(.ripul(.text)).lineLimit(SiteText.nameLines, reservesSpace: true)
                 HStack(spacing: 8) {
                     Label(site.isApp ? "App" : "Website", systemImage: site.isApp ? "iphone" : "globe")
                     Text(verbatim: site.pageCount == 1 ? "1 page" : "\(site.pageCount) pages")

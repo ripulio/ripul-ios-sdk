@@ -423,7 +423,7 @@ public final class CmsRuntime: ObservableObject {
     /// Ask the chat block `slug` a question. False when no such chat is on the page.
     @discardableResult
     public func ask(chat slug: String, prompt: String) -> Bool {
-        guard let block = chatBlocks[slug], !prompt.isEmpty else { return false }
+        guard let block = chatBlocks[slug], !prompt.isEmpty, !client.keepsNothing else { return false }
         chatAsk = ChatAsk(block: block, prompt: prompt)
         return true
     }
@@ -454,6 +454,8 @@ public final class CmsRuntime: ObservableObject {
     public var functionDefs: [String: CmsFunctionDef] = [:]
     /// The site's Home Screen widgets, as it declares them (CmsWidgetSync).
     let widgets = CurrentValueSubject<[CmsJSON], Never>([])
+    /// A tap on one of them that asks for an action, and when the site says that applies (`CmsWidgetPresser`).
+    let widgetPress = CurrentValueSubject<(link: CmsWidgetLink, when: CmsJSON?)?, Never>(nil)
     func setWidgets(_ declared: [CmsJSON]?) {
         if widgets.value != declared ?? [] { widgets.send(declared ?? []) }
     }
@@ -1135,6 +1137,7 @@ public final class CmsRuntime: ObservableObject {
         self.connectivity = connectivity
         let scope = client.launchSession?.scopeDigest ?? "site-\(cmsId)"
         self.outbox = CmsOfflineOutbox(scopeKey: scope, baseDirectory: outboxDirectory)
+        outbox.isKept = !client.keepsNothing
         // The initial page may already exist when the host binds its resources.
         // Follow the current resource so changes from retired revisions are ignored.
         let choices = client.launchSession?.didBind.prepend(())
@@ -1156,7 +1159,7 @@ public final class CmsRuntime: ObservableObject {
         // Restore persisted parameter values (the user's last filter
         // settings) — the runtime is rebuilt per page entry, so without this
         // every visit resets controls like the calendar predicate.
-        if client.launchSession == nil, let data = UserDefaults.standard.data(forKey: Self.parametersKey(cmsId)),
+        if client.launchSession == nil, !client.keepsNothing, let data = UserDefaults.standard.data(forKey: Self.parametersKey(cmsId)),
            let restored = try? JSONDecoder().decode([String: CmsJSON].self, from: data) {
             parameters = restored
         }
@@ -1166,6 +1169,7 @@ public final class CmsRuntime: ObservableObject {
     }
 
     private func restoreOfflineOutbox() async {
+        guard !client.keepsNothing else { return }
         await outbox.restore()
         let slugs = outbox.affectedQuerySlugs
         if !slugs.isEmpty {
@@ -2658,9 +2662,27 @@ public final class CmsRuntime: ObservableObject {
         return nil
     }
 
+    /// Whether `{ rows, empty? }` holds of one of the site's queries, for an action asked for outside the page. It is
+    /// taken to hold unless rows just read say otherwise: a shift ended on another phone is still running in what the
+    /// app has kept, and with no signal nothing can say.
+    func holds(_ when: CmsJSON?, limit: TimeInterval = 5) async -> Bool {
+        guard let query = when?.objectValue?.string("rows") else { return true }
+        func now() -> Bool? {
+            guard case .ok(let result) = state(for: query) else { return nil }
+            return CmsPrimitives.holds(when, row: nil, rows: { _ in .ready(result.rows) })
+        }
+        ensureLoaded(query)
+        if now() == nil { await rows(query, differFrom: nil, limit: limit, orFails: true) }
+        if now() != false { return true }
+        let shown = rowsShown(query)
+        invalidate(query)
+        await rows(query, differFrom: shown, limit: limit)
+        return now() != false
+    }
+
     /// Waits until a refreshed query shows other rows than these, for a few seconds at most: a change can leave the
-    /// row as it was, or its read can fail.
-    func rows(_ querySlug: String, differFrom before: [CmsApiRow]?, limit: TimeInterval = 5) async {
+    /// row as it was, or its read can fail. `orFails` is for a first read, which shows its failure.
+    func rows(_ querySlug: String, differFrom before: [CmsApiRow]?, limit: TimeInterval = 5, orFails: Bool = false) async {
         guard rowsShown(querySlug) == before else { return }
         // Kept while nothing asks for the next one, so a change between two looks isn't missed.
         let changes = queriesDidChange.filter { $0 == querySlug }
@@ -2670,6 +2692,7 @@ public final class CmsRuntime: ObservableObject {
                 var next = changes.makeAsyncIterator()
                 while !Task.isCancelled {
                     if let shown = self.rowsShown(querySlug), shown != before { return }
+                    if orFails, case .error = self.queryStorage[querySlug] { return }
                     guard await next.next() != nil else { return }
                 }
             }
@@ -2771,6 +2794,11 @@ public final class CmsRuntime: ObservableObject {
         return try await client.runSavedMutationResult(cmsId: cmsId, mutationSlug: slug, params: params)
     }
 
+    /// How a change waits for a connection. Nil when it is to be made now or refused.
+    private func offlineSpec(of def: CmsMutationDef?) -> CmsActionOfflineSpec? {
+        client.keepsNothing ? nil : CmsActionOfflineSpec(def?.action?.offline)
+    }
+
     private func enqueueOfflineMutation(_ slug: String, def: CmsMutationDef?, spec: CmsActionOfflineSpec, params: [String: CmsJSON]?) -> (message: String, result: CmsJSON?) {
         let displayName = def?.name.flatMap { $0.isEmpty ? nil : $0 } ?? slug
         let (_, synthetic) = outbox.enqueue(
@@ -2849,7 +2877,7 @@ public final class CmsRuntime: ObservableObject {
     /// Run a saved mutation and refresh the queries it names.
     public func runMutation(_ slug: String, params: [String: CmsJSON]?) async -> MutationOutcome {
         let def = mutationDefs[slug]
-        let offlineSpec = CmsActionOfflineSpec(def?.action?.offline)
+        let offlineSpec = offlineSpec(of: def)
         lastMutationConflict = nil
         if let spec = offlineSpec, spec.isQueueable, (!connectivity.isOnline || outbox.pendingCount > 0) {
             let queued = enqueueOfflineMutation(slug, def: def, spec: spec, params: params)
@@ -2880,7 +2908,7 @@ public final class CmsRuntime: ObservableObject {
         params: [String: CmsJSON]?
     ) async -> (outcome: MutationOutcome, invalidated: [String]) {
         let def = mutationDefs[slug]
-        let offlineSpec = CmsActionOfflineSpec(def?.action?.offline)
+        let offlineSpec = offlineSpec(of: def)
         lastMutationConflict = nil
         if let spec = offlineSpec, spec.isQueueable, (!connectivity.isOnline || outbox.pendingCount > 0) {
             let queued = enqueueOfflineMutation(slug, def: def, spec: spec, params: params)
@@ -2900,7 +2928,7 @@ public final class CmsRuntime: ObservableObject {
         invalidateImmediately: Bool = true
     ) async -> MutationOutcome {
         let def = mutationDefs[slug]
-        let offlineSpec = CmsActionOfflineSpec(def?.action?.offline)
+        let offlineSpec = offlineSpec(of: def)
         lastMutationConflict = nil
         if let spec = offlineSpec, spec.isQueueable, (!connectivity.isOnline || outbox.pendingCount > 0) {
             let queued = enqueueOfflineMutation(slug, def: def, spec: spec, params: params)
@@ -2952,7 +2980,7 @@ public final class CmsRuntime: ObservableObject {
     /// choice reads the new value from it); its invalidations run as usual.
     public func runMutationResult(_ slug: String, params: [String: CmsJSON]?) async -> Result<CmsJSON?, CmsMutationRefusal> {
         let def = mutationDefs[slug]
-        let offlineSpec = CmsActionOfflineSpec(def?.action?.offline)
+        let offlineSpec = offlineSpec(of: def)
         lastMutationConflict = nil
         if let spec = offlineSpec, spec.isQueueable, (!connectivity.isOnline || outbox.pendingCount > 0) {
             let queued = enqueueOfflineMutation(slug, def: def, spec: spec, params: params)
@@ -2977,7 +3005,7 @@ public final class CmsRuntime: ObservableObject {
 
     private func executeDirectMutationResult(_ slug: String, params: [String: CmsJSON]?) async -> Result<CmsJSON?, CmsMutationRefusal> {
         let def = mutationDefs[slug]
-        let offlineSpec = CmsActionOfflineSpec(def?.action?.offline)
+        let offlineSpec = offlineSpec(of: def)
         lastMutationConflict = nil
         if let spec = offlineSpec, spec.isQueueable, (!connectivity.isOnline || outbox.pendingCount > 0) {
             let queued = enqueueOfflineMutation(slug, def: def, spec: spec, params: params)
@@ -3179,7 +3207,7 @@ public final class CmsRuntime: ObservableObject {
 
     public func setParameter(_ id: String, value: CmsJSON) {
         parameters[id] = value
-        if client.launchSession == nil, let data = try? JSONEncoder().encode(parameters) {
+        if client.launchSession == nil, !client.keepsNothing, let data = try? JSONEncoder().encode(parameters) {
             UserDefaults.standard.set(data, forKey: Self.parametersKey(cmsId))
         }
         refetchQueriesDepending { $0.parameter?.id == id }

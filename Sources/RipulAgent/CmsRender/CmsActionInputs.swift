@@ -1046,7 +1046,9 @@ public enum CmsActionForm {
             case .bool(let b)?: out[input.name] = .bool(b)
             case .date(let d?)?:
                 out[input.name] = .string(wireMoment(d, control: control(for: input), timeZone: timeZone))
-            case .date(nil)?, .list?: break
+            case .date(nil)?: break
+            // So a question can wait until a list has something in it (`showWhen: { input, filled: true }`).
+            case .list(let rows, _)?: if !rows.isEmpty { out[input.name] = .array(rows.map(CmsJSON.object)) }
             case .tags(let items)?: out[input.name] = .array(items.map(CmsJSON.string))
             case .preserved(let raw)?: out[input.name] = raw
             case nil: if let d = input.defaultValue { out[input.name] = d }

@@ -29,9 +29,37 @@ public struct CmsMutationAfter: Equatable {
         public var offPage: String?
     }
 
+    /// The page of the record just saved, in place of `open`: `params`, filled from the run's result, become the
+    /// selected row of `query`, as when a card opens a page.
+    public struct Record: Equatable {
+        public var page: String
+        public var query: String
+        public var params: [String: String]
+
+        /// The row to pick out: a value that is one slot keeps its own type, anything else is text. Nil when one is missing.
+        func row(_ result: CmsJSON?) -> [String: CmsJSON]? {
+            let run = CmsJSON.object(["result": result ?? .null])
+            var row: [String: CmsJSON] = [:]
+            for (column, template) in params {
+                let inner = template.dropFirst().dropLast()
+                let value: CmsJSON?
+                if template.hasPrefix("{"), template.hasSuffix("}"), !inner.contains(where: { "{}|".contains($0) }) {
+                    value = CmsMutationAfter.value(run, inner.trimmingCharacters(in: .whitespaces))
+                } else {
+                    let words = CmsMutationAfter.fill(template, run: run)
+                    value = words.missing ? nil : .string(words.text)
+                }
+                guard let value, value != .null, value != .string("") else { return nil }
+                row[column] = value
+            }
+            return row
+        }
+    }
+
     public var countdown: Int?
     public var countdownText: String?
     public var openPage: String?
+    public var openRecord: Record?
     public var summary: Summary?
     public var round: Round?
 
@@ -43,6 +71,10 @@ public struct CmsMutationAfter: Equatable {
         if let n = o.double("countdown"), n >= 1 { countdown = min(10, Int(n)) }
         countdownText = o.string("countdownText").flatMap { $0.isEmpty ? nil : $0 }
         openPage = o.object("open")?.string("page").flatMap { $0.isEmpty ? nil : $0 }
+        if let r = o.object("openRecord"), let page = r.string("page"), !page.isEmpty, let query = r.string("query"), !query.isEmpty {
+            let params = (r.object("params") ?? [:]).compactMapValues { $0.stringValue.flatMap { $0.isEmpty ? nil : $0 } }
+            if !params.isEmpty { openRecord = Record(page: page, query: query, params: params) }
+        }
         if let s = o.object("summary"), let title = s.string("title") {
             let lines: [Line] = (s["lines"]?.arrayValue ?? []).compactMap { l in
                 guard let lo = l.objectValue, let label = lo.string("label"), let value = lo.string("value") else { return nil }
@@ -65,7 +97,7 @@ public struct CmsMutationAfter: Equatable {
                           offLabel: off?.string("label").flatMap { $0.isEmpty ? nil : $0 } ?? "Turn off",
                           offPage: off?.object("open")?.string("page").flatMap { $0.isEmpty ? nil : $0 })
         }
-        if countdown == nil && openPage == nil && summary == nil && round == nil { return nil }
+        if countdown == nil && openPage == nil && openRecord == nil && summary == nil && round == nil { return nil }
     }
 
     /// A dotted path into `{ result }`.

@@ -68,8 +68,9 @@ struct SitePhrase: Equatable, Identifiable {
     private static let unread: Set<String> = ["when", "visibleWhen", "inputs", "params", "fallback", "requires", "id", "kind", "type", "slug", "key"]
 
     /// "Column" of `columns`, "Batch action" of `batchActions`.
-    private static func one(of list: String) -> String {
+    static func one(of list: String) -> String {
         let words = SiteFieldShape.words(list)
+        if words.hasSuffix("ies") { return String(words.dropLast(3)) + "y" }
         return words.hasSuffix("s") && !words.hasSuffix("ss") ? String(words.dropLast()) : words
     }
 

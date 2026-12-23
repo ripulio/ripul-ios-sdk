@@ -33,6 +33,36 @@ public enum SiteBlockLooks {
     public static func shelf(_ type: String) -> SiteBlockShelf { looks[type]?.shelf ?? .other }
     static var types: [String] { Array(looks.keys) }
 
+    /// A group of settings, by the first of these words its name has in it.
+    static func symbol(ofGroup name: String) -> String {
+        let name = name.lowercased()
+        return groups.first { $0.words.contains(where: name.contains) }?.symbol ?? "slider.horizontal.3"
+    }
+
+    private static let groups: [(words: [String], symbol: String)] = [
+        (["data", "binding", "param", "query", "output"], "cylinder.split.1x2"),
+        (["typography"], "textformat.size"),
+        (["style", "appearance", "color", "brand", "decoration"], "paintbrush"),
+        (["layout"], "rectangle.3.group"),
+        (["frame", "size", "unit"], "arrow.up.left.and.arrow.down.right"),
+        (["pay", "account", "price"], "creditcard"),
+        (["label", "copy", "word", "heading", "message", "terminology", "tagline"], "character.cursor.ibeam"),
+        (["filter", "sort", "search"], "line.3.horizontal.decrease"),
+        (["column", "cell", "grid", "row", "group", "pivot"], "tablecells"),
+        (["header", "bar", "nav", "shell"], "rectangle.topthird.inset.filled"),
+        (["agent", "ask", "mention", "report"], "sparkles"),
+        (["photo", "logo", "avatar", "background", "hero", "banner"], "photo"),
+        (["link"], "link"),
+        (["map", "location"], "map"),
+        (["button", "action", "completion", "after"], "hand.tap"),
+        (["field"], "list.bullet.rectangle"),
+        (["item", "card", "panel", "section", "view", "series", "flow", "detail", "tab", "slide", "list", "step", "choice"], "square.stack"),
+        (["week", "daily", "date", "time", "axes"], "calendar"),
+        (["native"], "iphone"),
+        (["export", "share"], "square.and.arrow.up"),
+        (["display"], "eye"),
+    ]
+
     private struct Look { let symbol: String, shelf: SiteBlockShelf }
 
     private static let looks: [String: Look] = {

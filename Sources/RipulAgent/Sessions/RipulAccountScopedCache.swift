@@ -69,6 +69,8 @@ public enum RipulAccountScopedCache {
         RipulSessionListModel.discardWrittenCaches(cache: cache)
         for key in keys { cache.removeObject(forKey: key) }
         cache.removeObject(forKey: accountIdKey)
+        // Whoever this account was signed in as on its sites, in Sites.
+        Task.detached(priority: .utility) { CmsKeychainAccountSessionStore.forgetAll() }
     }
 
     /// Reconcile the cache stamp with the account a token actually belongs to.

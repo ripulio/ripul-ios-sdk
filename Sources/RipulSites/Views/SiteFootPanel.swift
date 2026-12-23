@@ -16,10 +16,13 @@ struct SiteFootPanel: View {
     @State private var isTall = false
     /// Between the top of the screen and its foot, or the keyboard.
     @State private var room: CGFloat = 0
+    /// What the screen's own foot takes, which the settings go down behind.
+    @State private var foot: CGFloat = 0
     @GestureState private var pull: CGFloat = 0
 
     /// Low enough to see the page, and while something is typed only a box or two over the keyboard.
-    private var height: CGFloat { min(room * 0.94, isTall ? .infinity : isTyping ? 196 : 340) }
+    private var height: CGFloat { min(room * 0.94, isTall ? .infinity : isTyping ? 210 : 350 + foot) }
+    private static let grip: CGFloat = 20
 
     var body: some View {
         VStack(spacing: 0) {
@@ -28,12 +31,16 @@ struct SiteFootPanel: View {
         }
         .frame(height: max(80, min(room * 0.94, height - pull)))
         .clipShape(shape)
-        .overlay(alignment: .topTrailing) { SitePanelClose(action: close) }
-        .background { shape.fill(Color.ripul(.canvas)).shadow(color: .black.opacity(0.2), radius: 16, y: -2).ignoresSafeArea(edges: .bottom) } // theme-exempt: the shadow of something over the page
+        .overlay(alignment: .topTrailing) { SitePanelClose(action: close).padding(.top, Self.grip) }
+        .background { shape.fill(SiteShade.ground).shadow(color: .black.opacity(0.24), radius: 18, y: -3).ignoresSafeArea(edges: .bottom) } // theme-exempt: the shadow of something over the page
+        // Where the page is as dark as the panel, a shadow alone is not seen.
+        .overlay { shape.strokeBorder(Color.ripul(.separator), lineWidth: 0.5).ignoresSafeArea(edges: .bottom).allowsHitTesting(false) }
         .background { SiteAppSolid().ignoresSafeArea(edges: .bottom) }
         .onGeometryChange(for: CGFloat.self) { $0.frame(in: .global).minY } action: { workspace.panelTop = $0 }
         .frame(maxHeight: .infinity, alignment: .bottom)
         .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { room = $0 }
+        .ignoresSafeArea(.container, edges: .bottom)
+        .background { Color.clear.ignoresSafeArea(.keyboard).onGeometryChange(for: CGFloat.self) { $0.safeAreaInsets.bottom } action: { foot = $0 } }
         .animation(.snappy, value: isTyping)
         .onDisappear { workspace.panelTop = nil }
     }
@@ -43,8 +50,9 @@ struct SiteFootPanel: View {
     /// Pulled up it shows more, pulled down less, and then nothing.
     private var grip: some View {
         Capsule().fill(Color.ripul(.textQuaternary)).frame(width: 36, height: 5)
-            .frame(maxWidth: .infinity, minHeight: 24)
-            .contentShape(Rectangle())
+            .frame(maxWidth: .infinity, minHeight: Self.grip)
+            // Taller for a finger than it looks.
+            .contentShape(Rectangle().inset(by: -10))
             .gesture(
                 DragGesture(minimumDistance: 4, coordinateSpace: .global)
                     .updating($pull) { drag, pull, _ in pull = drag.translation.height }
@@ -70,11 +78,14 @@ struct SitePanelClose: View {
     var body: some View {
         Button("Close", systemImage: "xmark", action: action)
             .labelStyle(.iconOnly)
-            .buttonStyle(.plain)
-            .font(.ripul(SiteText.label, weight: .semibold))
+            .font(.ripul(.footnote, weight: .bold))
             .foregroundStyle(.ripul(.textSecondary))
+            .frame(width: 30, height: 30)
+            .background(Color.ripul(system: .tertiarySystemFill), in: .circle)
             .frame(width: 44, height: 44)
             .contentShape(Rectangle())
+            .buttonStyle(SitePressed())
+            .padding(.trailing, 6)
             .accessibilityIdentifier("SiteAppBar.closeSettings")
     }
 }

@@ -2,23 +2,28 @@
 import SwiftUI
 import RipulAgent
 
-/// A box to type in, the same on both platforms: the Mac's own rounded field is too tall for a side panel.
+/// A small box to type in, at the end of a line.
 private struct SiteInputBox: ViewModifier {
     func body(content: Content) -> some View {
         content
-            .textFieldStyle(.plain)
-            .font(.ripul(SiteText.label))
-            .padding(.horizontal, 8)
-            .padding(.vertical, 6)
-            .background(Color.ripul(system: .tertiarySystemFill), in: .rect(cornerRadius: 7))
+            .font(.ripul(SiteText.setting))
+            #if targetEnvironment(macCatalyst)
+            .padding(.horizontal, 6).frame(minHeight: 24)
+            #else
+            .padding(.horizontal, 10).frame(minHeight: 34)
+            #endif
+            .background(Color.ripul(system: .tertiarySystemFill), in: .rect(cornerRadius: 8, style: .continuous))
     }
 }
 
+/// Words to type, as they are: what they stand on is their line's.
 struct SiteTextField: View {
     var placeholder: String?
     @Binding var text: String
     var isMultiline = false
     var isCode = false
+    /// What isn't prose need not look like code.
+    var isMonospaced: Bool?
     /// As it was when it came up. A box that turned into the other kind as its words grew would lose the keyboard.
     @State private var isTall: Bool?
     @FocusState private var isTyping: Bool
@@ -26,30 +31,34 @@ struct SiteTextField: View {
     var body: some View {
         Group {
             if isTall ?? isMultiline {
-                TextField(placeholder ?? "", text: $text, axis: .vertical).lineLimit(2...10)
+                TextField(placeholder ?? "", text: $text, axis: .vertical).lineLimit(1...10)
             } else {
                 TextField(placeholder ?? "", text: $text)
             }
         }
         .onAppear { isTall = isMultiline }
-        .monospaced(isCode)
+        .textFieldStyle(.plain)
+        .font(.ripul(SiteText.setting))
+        .foregroundStyle(.ripul(.text))
+        .monospaced(isMonospaced ?? isCode)
         .autocorrectionDisabled(isCode)
         .textInputAutocapitalization(isCode ? .never : .sentences)
         .focused($isTyping)
-        .modifier(SiteInputBox())
-        // The words are a thin line in it, and a finger lands anywhere on it.
         .contentShape(Rectangle())
         .onTapGesture { isTyping = true }
     }
 }
 
-/// One of several names, in a box that opens a menu. The system's own pop-up button is as wide as its
-/// longest choice, which in a side panel pushes the setting's name out and runs off the edge.
+/// One of several names. The whole line opens the menu, and the system's own is not used: it is as wide as
+/// its longest choice, which in a panel this narrow pushes the setting's name out.
 struct SitePopUp: View {
+    let title: String
     let options: [(value: String, label: String)]
     let current: String
     /// What choosing nothing is called, where that is a choice.
     let none: String?
+    /// It was chosen here, and isn't what stands by itself.
+    let isSet: Bool
     let pick: (String) -> Void
 
     private var choices: [(value: String, label: String)] {
@@ -60,19 +69,30 @@ struct SitePopUp: View {
     }
 
     var body: some View {
+        let now = choices.first { $0.value == current }?.label ?? "Choose"
         RipulMenu {
             RipulMenuPicker(selection: Binding(get: { current }, set: pick)) {
                 ForEach(choices, id: \.value) { Text(verbatim: $0.label).tag($0.value) }
             } label: { EmptyView() }
         } label: {
             HStack(spacing: 6) {
-                Text(verbatim: choices.first { $0.value == current }?.label ?? "Choose").foregroundStyle(.ripul(.text)).lineLimit(1)
-                Image(systemName: "chevron.up.chevron.down").font(.ripul(SiteText.tiny)).foregroundStyle(.ripul(.textTertiary))
+                SiteSettingName(title)
+                Spacer(minLength: 12)
+                Text(verbatim: now).font(.ripul(SiteText.setting)).foregroundStyle(isSet ? .ripul(.text) : .ripul(.textSecondary)).lineLimit(1)
+                SitePopUpArrows()
             }
-            .modifier(SiteInputBox())
             .contentShape(Rectangle())
         }
         .modifier(SitePlainMenu())
+        .accessibilityLabel(Text(verbatim: title))
+        .accessibilityValue(Text(verbatim: now))
+    }
+}
+
+/// Says that more can be chosen from.
+private struct SitePopUpArrows: View {
+    var body: some View {
+        Image(systemName: "chevron.up.chevron.down").font(.ripul(SiteText.small, weight: .medium)).imageScale(.small).foregroundStyle(.ripul(.textSecondary)).accessibilityHidden(true)
     }
 }
 
@@ -88,13 +108,17 @@ struct SiteNumberField: View {
     private var number: Double? { value?.doubleValue ?? value?.stringValue.flatMap(Double.init) }
 
     var body: some View {
-        HStack(spacing: 6) {
+        HStack(spacing: 8) {
             TextField("Auto", text: $typed)
-                .multilineTextAlignment(.trailing)
+                .textFieldStyle(.plain)
+                .multilineTextAlignment(.center)
+                .monospacedDigit()
                 .keyboardType(.numbersAndPunctuation)
                 .focused($isTyping)
-                .frame(width: 56)
+                .frame(width: 46)
                 .modifier(SiteInputBox())
+                .contentShape(Rectangle())
+                .onTapGesture { isTyping = true }
                 .onSubmit(use)
                 .onChange(of: isTyping) { _, typing in if !typing { use() } }
             Stepper("", value: Binding(get: { number ?? 0 }, set: { set(.number(min(max($0, range.lowerBound), range.upperBound))) }), in: range, step: step)
@@ -107,6 +131,8 @@ struct SiteNumberField: View {
     private func show() { typed = value?.displayString ?? "" }
 
     private func use() {
+        // Left as it was found: what stands by itself isn't written down as if it had been chosen.
+        guard typed != value?.displayString ?? "" else { return }
         let words = typed.trimmingCharacters(in: .whitespaces)
         if words.isEmpty { set(nil) }
         else if words.hasPrefix("@") { set(.string(words)) }  // read from the site's data
@@ -119,30 +145,35 @@ struct SiteNumberField: View {
 struct SiteSizeField: View {
     @Binding var text: String
     var placeholder: String?
+    /// It is the size of a gap, a corner or a line, and not of a thing.
+    var isSpace = false
 
-    private static let everyday = ["auto", "100%", "50%", "4px", "8px", "12px", "16px", "24px", "32px", "48px", "200px", "320px"]
+    private var everyday: [String] { isSpace ? ["0", "2px", "4px", "8px", "12px", "16px", "20px", "24px", "32px"] : ["auto", "100%", "50%", "44px", "120px", "200px", "320px", "480px"] }
 
     var body: some View {
         HStack(spacing: 6) {
-            SiteTextField(placeholder: placeholder ?? "auto", text: $text, isCode: true)
+            SiteTextField(placeholder: placeholder ?? "Auto", text: $text, isCode: true, isMonospaced: false).frame(minWidth: 40, maxWidth: 130).fixedSize(horizontal: true, vertical: false)
             RipulMenu {
-                ForEach(Self.everyday, id: \.self) { size in Button(size) { text = size } }
-            } label: {
-                Image(systemName: "chevron.up.chevron.down").font(.ripul(SiteText.small)).foregroundStyle(.ripul(.textSecondary)).frame(width: 24, height: 28).contentShape(Rectangle())
-            }
+                ForEach(everyday, id: \.self) { size in Button(size) { text = size } }
+            } label: { SitePopUpArrows().frame(width: 22, height: 30).contentShape(Rectangle()) }
+                .modifier(SitePlainMenu())
+                .accessibilityLabel("Everyday sizes")
         }
+        .modifier(SiteInputBox())
     }
 }
 
 /// The theme's colours first, by name, so a page follows the theme; any other colour after.
 struct SiteColourField: View {
+    let title: String
     let value: String?
+    let isSet: Bool
     let workspace: SiteWorkspace
     let set: (String?) -> Void
 
     var body: some View {
-        let colours = workspace.colours
-        HStack(spacing: 8) {
+        let colours = workspace.colours, now = shown(colours)
+        HStack(spacing: 12) {
             RipulMenu {
                 Button("Default", systemImage: value == nil ? "checkmark" : "circle.slash") { set(nil) }
                 ForEach(colours, id: \.name) { colour in
@@ -155,21 +186,26 @@ struct SiteColourField: View {
                     }
                 }
             } label: {
-                HStack(spacing: 6) {
-                    Circle()
-                        .fill(shown(colours) ?? .clear)
-                        .overlay { Circle().strokeBorder(Color.ripul(.separator)) }
-                        .frame(width: 18, height: 18)
+                HStack(spacing: 8) {
+                    SiteSettingName(title)
+                    Spacer(minLength: 12)
                     Text(verbatim: colours.first { $0.name == value }?.label ?? value ?? "Default")
-                        .font(.ripul(SiteText.label))
-                        .foregroundStyle(.ripul(.textSecondary))
-                        .lineLimit(1)
+                        .font(.ripul(SiteText.setting)).foregroundStyle(isSet ? .ripul(.text) : .ripul(.textSecondary)).lineLimit(1)
+                    swatch(now)
                 }
                 .contentShape(Rectangle())
             }
-            ColorPicker("", selection: Binding(get: { shown(colours) ?? .white }, set: { set(Self.hex($0)) }), supportsOpacity: true) // theme-exempt: a colour of the site's own
+            .modifier(SitePlainMenu())
+            ColorPicker("Another colour", selection: Binding(get: { now ?? .white }, set: { set(Self.hex($0)) }), supportsOpacity: true) // theme-exempt: a colour of the site's own
                 .labelsHidden()
         }
+    }
+
+    private func swatch(_ colour: Color?) -> some View {
+        let shape = RoundedRectangle(cornerRadius: 8, style: .continuous)
+        return shape.fill(colour ?? .clear)
+            .overlay { shape.strokeBorder(colour == nil ? Color.ripul(.textTertiary) : Color.ripul(.separator), style: StrokeStyle(lineWidth: 1, dash: colour == nil ? [3, 3] : [])) }
+            .frame(width: SiteRow.height * 0.64, height: SiteRow.height * 0.64)
     }
 
     private func shown(_ colours: [SiteWorkspace.Colour]) -> Color? {
@@ -178,11 +214,15 @@ struct SiteColourField: View {
     }
 
     private static func dot(_ colour: Color, isChosen: Bool) -> UIImage {
-        let size = CGSize(width: 18, height: 18)
+        let size = CGSize(width: 22, height: 22)
         return UIGraphicsImageRenderer(size: size).image { _ in
+            let dot = UIBezierPath(ovalIn: CGRect(origin: .zero, size: size).insetBy(dx: 1, dy: 1))
             UIColor(colour).setFill()
-            UIBezierPath(ovalIn: CGRect(origin: .zero, size: size).insetBy(dx: 1, dy: 1)).fill()
-            if isChosen { UIImage(systemName: "checkmark")?.withTintColor(.white).draw(in: CGRect(x: 4, y: 5, width: 10, height: 8)) } // theme-exempt: a tick on the site's own colour
+            dot.fill()
+            // One as pale as the menu has an edge.
+            UIColor.ripul(.separator).setStroke()
+            dot.stroke()
+            if isChosen { UIImage(systemName: "checkmark")?.withTintColor(.white).draw(in: CGRect(x: 5, y: 6, width: 12, height: 10)) } // theme-exempt: a tick on the site's own colour
         }
         .withRenderingMode(.alwaysOriginal)
     }
@@ -193,166 +233,6 @@ struct SiteColourField: View {
         let parts = [red, green, blue].map { Int((min(max($0, 0), 1) * 255).rounded()) }
         let hex = String(format: "#%02X%02X%02X", parts[0], parts[1], parts[2])
         return alpha > 0.995 ? hex : hex + String(format: "%02X", Int((alpha * 255).rounded()))
-    }
-}
-
-/// A list of items, each with settings of its own: opened one at a time, moved, copied and removed.
-struct SiteItemList: View {
-    let field: SiteBlockCatalogue.Field
-    /// The settings one of them has.
-    let fields: (CmsJSON) -> [SiteBlockCatalogue.Field]
-    let new: [String: CmsJSON]
-    let path: [SiteKey]
-    let items: [CmsJSON]
-    let context: SiteFieldContext
-    @State private var open: Int?
-
-    private var name: String { field.itemName ?? "Item" }
-
-    private func use(_ next: [CmsJSON], _ what: String) { context.set(path, to: .array(next), name: "\(what) \(name)") }
-
-    /// A tap on the page picks one of these, and so does one here.
-    private var arePicked: Bool { path == ["props", "items"] && CmsBlockPlaces.itemised.contains(context.site.block(context.ref)?.string("type") ?? "") }
-
-    var body: some View {
-        let arePicked = arePicked
-        VStack(alignment: .leading, spacing: 6) {
-            ForEach(Array(items.enumerated()), id: \.offset) { index, item in
-                if arePicked {
-                    line(index, item, picked: SiteItem(SitePart(path: path + [.index(index)]), in: context.site.block(context.ref)))
-                } else {
-                    DisclosureGroup(isExpanded: Binding(get: { open == index }, set: { open = $0 ? index : nil })) {
-                        if open == index {
-                            // The item's own keys too, so one the others don't have is not hidden.
-                            SiteFieldGroup(fields: fields(item), path: path + [.index(index)], context: context).padding(.leading, 8).padding(.top, 6)
-                        }
-                    } label: { line(index, item, picked: nil) }
-                        .tint(.ripul(.textTertiary))
-                }
-            }
-            if items.count < field.maxItems ?? .max {
-                Button("Add \(name)", systemImage: "plus") {
-                    use(items + [SiteDocument.newItem(new)], "Add")
-                    if arePicked { context.workspace.editor.selectedPart = SitePart(path: path + [.index(items.count)]) } else { open = items.count }
-                }
-                .font(.ripul(SiteText.label))
-            }
-        }
-    }
-
-    private func line(_ index: Int, _ item: CmsJSON, picked: SiteItem?) -> some View {
-        HStack(spacing: 6) {
-            let title = Text(verbatim: picked.map { context.workspace.title(of: $0, in: context.ref) } ?? SiteBlockCatalogue.Field.itemTitle(item, at: index, name: field.itemName))
-                .font(.ripul(SiteText.label))
-                .foregroundStyle(.ripul(.text))
-                .lineLimit(1)
-            if let picked {
-                Button { context.workspace.editor.selectedPart = picked.part } label: {
-                    HStack(spacing: 6) {
-                        title
-                        Spacer(minLength: 0)
-                        Image(systemName: "chevron.right").font(.ripul(SiteText.tiny)).foregroundStyle(.ripul(.textTertiary))
-                    }
-                    .frame(minHeight: SiteRow.arrow)
-                    .contentShape(Rectangle())
-                }
-                .buttonStyle(.plain)
-            } else {
-                title
-                Spacer(minLength: 0)
-            }
-            RipulMenu { menu(index) } label: {
-                Image(systemName: "ellipsis").font(.ripul(SiteText.small)).foregroundStyle(.ripul(.textTertiary)).frame(width: 26, height: 22).contentShape(Rectangle())
-            }
-        }
-    }
-
-    @ViewBuilder
-    private func menu(_ index: Int) -> some View {
-        if index > 0 { Button("Move Up", systemImage: "arrow.up") { move(index, to: index - 1) } }
-        if index < items.count - 1 { Button("Move Down", systemImage: "arrow.down") { move(index, to: index + 1) } }
-        Button("Duplicate", systemImage: "plus.square.on.square") {
-            var next = items
-            next.insert(SiteDocument.freshItem(items[index]), at: index + 1)
-            use(next, "Duplicate")
-        }
-        if items.count > field.minItems ?? 0 {
-            Button("Delete", systemImage: "trash", role: .destructive) {
-                var next = items
-                next.remove(at: index)
-                open = nil
-                use(next, "Delete")
-            }
-        }
-    }
-
-    private func move(_ index: Int, to place: Int) {
-        var next = items
-        next.swapAt(index, place)
-        if open == index { open = place }
-        use(next, "Move")
-    }
-}
-
-/// A list of plain words.
-struct SiteWordList: View {
-    let words: [String]
-    let set: ([String]) -> Void
-
-    var body: some View {
-        VStack(alignment: .leading, spacing: 6) {
-            ForEach(Array(words.enumerated()), id: \.offset) { index, word in
-                HStack(spacing: 6) {
-                    SiteTextField(text: Binding(get: { word }, set: { var next = words; next[index] = $0; set(next) }))
-                    remove { var next = words; next.remove(at: index); set(next) }
-                }
-            }
-            Button("Add", systemImage: "plus") { set(words + [""]) }.font(.ripul(SiteText.label))
-        }
-    }
-
-    private func remove(_ action: @escaping () -> Void) -> some View { SiteRemoveButton(action: action) }
-}
-
-/// Names and values, both the person's own.
-struct SitePairList: View {
-    let pairs: [String: CmsJSON]
-    let set: ([String: CmsJSON]) -> Void
-    @State private var name = ""
-
-    var body: some View {
-        VStack(alignment: .leading, spacing: 6) {
-            ForEach(pairs.keys.sorted(), id: \.self) { key in
-                HStack(spacing: 6) {
-                    Text(verbatim: key).font(.ripul(SiteText.label)).foregroundStyle(.ripul(.textSecondary)).lineLimit(1).frame(width: 86, alignment: .leading)
-                    SiteTextField(text: Binding(get: { pairs[key]?.displayString ?? "" }, set: { var next = pairs; next[key] = .string($0); set(next) }))
-                    SiteRemoveButton { var next = pairs; next.removeValue(forKey: key); set(next) }
-                }
-            }
-            HStack(spacing: 6) {
-                SiteTextField(placeholder: "New name", text: $name, isCode: true)
-                Button("Add") {
-                    var next = pairs
-                    next[name] = .string("")
-                    set(next)
-                    name = ""
-                }
-                .font(.ripul(SiteText.label))
-                .disabled(name.isEmpty || pairs[name] != nil)
-            }
-        }
-    }
-}
-
-private struct SiteRemoveButton: View {
-    let action: () -> Void
-
-    var body: some View {
-        Button("Remove", systemImage: "minus.circle", action: action)
-            .labelStyle(.iconOnly)
-            .font(.ripul(SiteText.label))
-            .foregroundStyle(.ripul(.textTertiary))
-            .buttonStyle(.plain)
     }
 }
 #endif

@@ -1366,11 +1366,7 @@ private struct CmsPrimitiveDrawnBody: View {
 
     // MARK: Mapping words to SwiftUI
 
-    /// A row child's claim on the width: 1 for one sized by its content or in
-    /// points, 0 for a spacer or a `fill` child (the web's `flex: 1`).
-    static func rowPriority(_ child: CmsPrimitive) -> Double {
-        child.kind == "spacer" || child.width == .fill ? 0 : 1
-    }
+    static func rowPriority(_ child: CmsPrimitive) -> Double { child.rowPriority }
 
     static func textStyle(_ name: String) -> Font.TextStyle {
         switch name {

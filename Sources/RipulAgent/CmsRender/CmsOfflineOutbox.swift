@@ -835,6 +835,9 @@ public final class CmsOfflineOutbox: ObservableObject {
         self.baseDirectory = baseDirectory
     }
 
+    /// Off, its file is neither read nor written (`CmsClientConfig.keepsNothing`).
+    var isKept = true
+
     public func reconfigure(scopeKey: String) async {
         guard self.scopeKey != scopeKey else { return }
         self.scopeKey = scopeKey
@@ -1154,6 +1157,7 @@ public final class CmsOfflineOutbox: ObservableObject {
     }
 
     public func waitForPersistence() async {
+        guard isKept else { return }
         await CmsOfflineOutboxStore.saveAndWait(snapshot(), scopeKey: scopeKey, baseDirectory: baseDirectory)
     }
 
@@ -1412,6 +1416,7 @@ public final class CmsOfflineOutbox: ObservableObject {
     }
 
     private func persist() {
+        guard isKept else { return }
         CmsOfflineOutboxStore.save(snapshot(), scopeKey: scopeKey, baseDirectory: baseDirectory)
     }
 

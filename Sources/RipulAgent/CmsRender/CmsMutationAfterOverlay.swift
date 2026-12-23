@@ -97,7 +97,10 @@ struct CmsMutationAfterOverlay: ViewModifier {
 
     private func finish(_ pending: CmsRuntime.PendingAfter) {
         runtime.showingAfter = false
-        if let page = pending.after.openPage { runtime.navigate(toPage: page) }
+        if let record = pending.after.openRecord, let row = record.row(pending.result) {
+            runtime.setSelectedRows(record.query, rows: [row])
+            runtime.navigate(toPage: record.page)
+        } else if let page = pending.after.openPage { runtime.navigate(toPage: page) }
     }
 
     private func end(_ pending: CmsRuntime.PendingAfter) {

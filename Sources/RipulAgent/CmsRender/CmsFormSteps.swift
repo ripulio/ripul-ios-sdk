@@ -158,6 +158,8 @@ public enum CmsFormSteps {
         case .bool(let b)?: return b ? "true" : "false"
         case .number(let n)?: return CmsActionForm.numberString(n)
         case .string(let s)?: return s.trimmingCharacters(in: .whitespacesAndNewlines)
+        // As the web reads one: tags joined, a list of records blank only when it is empty.
+        case .array(let items)?: return items.map { $0.objectValue == nil ? text($0) : "[object Object]" }.joined(separator: ",")
         case let other?: return CmsCards.text(other).trimmingCharacters(in: .whitespacesAndNewlines)
         }
     }

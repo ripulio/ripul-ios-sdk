@@ -48,7 +48,7 @@ public struct CmsWidgetsWriter {
         look = CmsWidgetLook(theme: theme, style: style)
         widgets = try (definition["widgets"]?.arrayValue ?? []).map { json in
             guard let read = CmsWidgetDeclaration(json), let object = json.objectValue else { throw Failure("A widget of the site has no slug.") }
-            return Widget(type: Self.camel(read.slug) + "Widget", json: object, read: read)
+            return Widget(type: Self.camel(read.slug) + (read.control == nil ? "Widget" : "Control"), json: object, read: read)
         }
         if widgets.isEmpty { throw Failure("\(id) has no widgets (set_widget makes one).") }
         if let twice = Dictionary(grouping: widgets, by: \.type).first(where: { $0.value.count > 1 }) {
@@ -59,6 +59,7 @@ public struct CmsWidgetsWriter {
     public func swift(appGroup: AppGroup) throws -> String {
         let settings = try settings()
         func entry(_ widget: Widget) -> String {
+            if let control = widget.read.control { return "\(control.isToggle ? "CmsControlToggle" : "CmsControlButton")<\(widget.type)>()" }
             guard let own = settings.first(where: { $0.widgets.contains { $0.type == widget.type } }) else { return "CmsWidget<\(widget.type)>()" }
             return "CmsEditableWidget<\(widget.type), \(own.type)>()"
         }
@@ -67,6 +68,10 @@ public struct CmsWidgetsWriter {
         case .id(let id): group = Self.literal(id)
         case .infoKey(let key): group = "Bundle.main.object(forInfoDictionaryKey: \(Self.literal(key))) as? String ?? \"\""
         }
+        // A widget bundle takes one `if`, and Control Center's buttons need iOS 18.
+        let controls = widgets.filter { $0.read.control != nil }, others = widgets.filter { $0.read.control == nil }
+        var entries = others.map { "        " + entry($0) }
+        if !controls.isEmpty { entries += ["        if #available(iOS 18.0, *) {"] + controls.map { "            " + entry($0) } + ["        }"] }
         var parts = ["""
         // Written by ripul-ios-sdk/tools/cms-widgets from the site \(site). Don't edit it: change the
         // widget on the site, and run the tool again before a release. Apple reads each widget's name,
@@ -79,7 +84,7 @@ public struct CmsWidgetsWriter {
         /// Every one of them: put `CmsSiteWidgets().body` in the extension's own bundle.
         struct CmsSiteWidgets: WidgetBundle {
             var body: some Widget {
-                \(widgets.map(entry).joined(separator: "\n        "))
+        \(entries.joined(separator: "\n"))
             }
         }
 
@@ -88,9 +93,44 @@ public struct CmsWidgetsWriter {
         /// The site's colours and font when this was written.
         private let look = \(try Self.raw(Self.json(lookJSON)))
         """]
+        if !controls.isEmpty { parts.append("@available(iOS 18.0, *)\nextension \(Self.press): CmsControlPress {}") }
         parts += try widgets.map(kind)
         parts += settings.map(Self.source)
         return parts.joined(separator: "\n\n") + "\n"
+    }
+
+    /// The name of the file `controls` is.
+    public static let controlsFile = "CmsSiteControls.swift"
+    private static let press = "CmsSiteControlPress"
+
+    /// A press on one of the site's Control Center buttons, for both the app and its widget extension.
+    /// nil for a site with none.
+    public var controls: String? {
+        guard widgets.contains(where: { $0.read.control != nil }) else { return nil }
+        return """
+        // Written by ripul-ios-sdk/tools/cms-widgets from the site \(site). Don't edit it. This file goes in
+        // both the app and its widget extension: for a press on a Control Center button iOS opens the
+        // app and runs this there, and only when the app has it too.
+        import AppIntents
+        import RipulCmsCore
+
+        @available(iOS 18.0, *)
+        struct \(Self.press): SetValueIntent {
+            static let title: LocalizedStringResource = "Open"
+            static let openAppWhenRun = true
+            /// For the buttons only: it isn't offered in Shortcuts.
+            static let isDiscoverable = false
+
+            @Parameter(title: "On") var value: Bool
+            @Parameter(title: "Link") var link: String
+
+            @MainActor func perform() async throws -> some IntentResult {
+                if let url = URL(string: link) { CmsWidgetLink.open(url) }
+                return .result()
+            }
+        }
+
+        """
     }
 
     /// The lines Apple reads from the build, to tell whether an app needs a new one: a file without
@@ -113,9 +153,10 @@ public struct CmsWidgetsWriter {
 
     private func kind(_ widget: Widget) throws -> String {
         let families = ["small", "medium", "large"].filter { widget.read.layouts[$0] != nil }.compactMap { Self.sizes[$0] }
-        if families.isEmpty { throw Failure("\(widget.read.slug) has no layout for a size a widget comes in.") }
+        let isControl = widget.read.control != nil
+        if isControl != families.isEmpty { throw Failure("\(widget.read.slug) needs a layout for a size a widget comes in, or a control, not both.") }
         // A line for each part, and each size's layout, so a change is easy to see.
-        let order = ["slug", "kind", "data", "options", "layouts", "states", "open", "colors", "sample"]
+        let order = ["slug", "kind", "data", "options", "layouts", "control", "states", "open", "colors", "sample"]
         let lines = try order.compactMap { key -> String? in
             guard let value = widget.json[key] else { return nil }
             guard ["layouts", "states"].contains(key), let object = value.objectValue else { return "  \"\(key)\": \(try Self.json(value))" }
@@ -124,13 +165,12 @@ public struct CmsWidgetsWriter {
         }
         let body = "{\n" + lines.joined(separator: ",\n") + ",\n  \"look\": \u{1}\n}"
         return """
-        enum \(widget.type): CmsWidgetKind {
-            static let site = siteID, appGroup = sharedGroup
+        \(isControl ? "@available(iOS 18.0, *)\n" : "")enum \(widget.type): \(isControl ? "CmsControlKind" : "CmsWidgetKind") {
+            \(isControl ? "typealias Press = \(Self.press)\n    " : "")static let site = siteID, appGroup = sharedGroup
             static let kind = \(Self.literal(widget.read.kind)), slug = \(Self.literal(widget.read.slug))
             static let name: LocalizedStringResource = \(Self.literal(widget.name))
             static let about: LocalizedStringResource = \(Self.literal(widget.json.string("description") ?? ""))
-            static let families: [WidgetFamily] = [\(families.joined(separator: ", "))]
-            static let bundled = \(try Self.raw(body, look: true))
+            \(isControl ? "" : "static let families: [WidgetFamily] = [\(families.joined(separator: ", "))]\n    ")static let bundled = \(try Self.raw(body, look: true))
         }
         """
     }
@@ -139,7 +179,7 @@ public struct CmsWidgetsWriter {
 
     private func settings() throws -> [Settings] {
         var found: [Settings] = []
-        for widget in widgets where !widget.read.options.isEmpty {
+        for widget in widgets where !widget.read.options.isEmpty && widget.read.control == nil {
             let options = (widget.json["options"]?.arrayValue ?? []).compactMap(\.objectValue)
             // Only what Apple reads makes two settings different.
             func shown(_ list: [[String: CmsJSON]]) -> [[CmsJSON?]] { list.map { [$0["id"], $0["label"], $0["replaces"]] } }

@@ -1,5 +1,4 @@
 #if os(iOS)
-import Combine
 import SwiftUI
 
 /// A host may bind one tab to an isolated page session (for example a
@@ -98,20 +97,7 @@ extension CmsAppController {
     /// open the page in. The link waits for the site to load, or for the person to sign in, and is
     /// forgotten after ten minutes.
     @discardableResult
-    public static func open(link url: URL) -> Bool {
-        guard let link = CmsWidgetLink(url: url) else { return false }
-        waiting.send((link, Date()))
-        return true
-    }
-
-    static let waiting = CurrentValueSubject<(link: CmsWidgetLink, at: Date)?, Never>(nil)
-
-    /// What a link asked for, once.
-    static func takeLink(now: Date = Date()) -> CmsWidgetLink? {
-        guard let waited = waiting.value else { return nil }
-        waiting.send(nil)
-        return now.timeIntervalSince(waited.at) < 600 ? waited.link : nil
-    }
+    public static func open(link url: URL) -> Bool { CmsWidgetLink.open(url) }
 }
 
 /// A CMS site as a whole app: the site's `tabBar` block drawn as iOS's own
@@ -586,7 +572,8 @@ private struct CmsAppTabsView: View {
     /// The shell's floating chat ("Ask us"): CmsAppView draws no shell, so it
     /// keeps the chat itself, on every tab.
     private var shellChat: CmsBlock? {
-        guard showsShellChat else { return nil }
+        // It signs in as the app does, and not as whoever the site is being looked at as.
+        guard showsShellChat, !runtime.client.keepsNothing else { return nil }
         return CmsFloatingChat.find(shell: loader.shellPageId.flatMap { id in loader.allPages.first { $0.id == id } })
     }
 
@@ -948,8 +935,8 @@ private struct CmsAppTabsView: View {
             controller.pending = nil
             handle(request)
         }
-        .onReceive(CmsAppController.waiting) { link in
-            guard link != nil, nav != nil || !hasTabs, let link = CmsAppController.takeLink() else { return }
+        .onReceive(CmsWidgetLink.waiting) { link in
+            guard link != nil, nav != nil || !hasTabs, let link = CmsWidgetLink.take() else { return }
             follow(link)
         }
         .onChange(of: runtime.signInGeneration) { _ in followSignIn() }
@@ -1189,7 +1176,7 @@ private struct CmsAppTabsView: View {
             controller.pending = nil
             handle(request)
         }
-        if let link = CmsAppController.takeLink() { follow(link) }
+        if let link = CmsWidgetLink.take() { follow(link) }
         if let nav {
             storedTab = nav.selected
             controller.selectedTabID = nav.selected
@@ -1234,7 +1221,8 @@ private struct CmsAppTabsView: View {
 
     /// Opens a link's page with what it says already chosen, so the page reads for that at once.
     private func follow(_ link: CmsWidgetLink) {
-        if runtime.widgets.value.contains(where: { CmsWidgetDeclaration($0)?.offers(link) == true }) {
+        let offer = runtime.widgets.value.lazy.compactMap { CmsWidgetDeclaration($0)?.offer(link) }.first
+        if offer != nil {
             if let query = link.query { runtime.setSelectedRows(query, rows: [link.row]) }
             let lists = link.choices.isEmpty ? [] : loader.allPages.first { $0.slug == link.page }?.blocks?.allBlocks() ?? []
             for (slug, value) in link.choices {
@@ -1242,6 +1230,7 @@ private struct CmsAppTabsView: View {
             }
         }
         open(link.page)
+        if let offer, link.run != nil { runtime.widgetPress.value = (link, offer["when"]) }
     }
 
     private func open(_ slug: String, params: [String: String] = [:]) {

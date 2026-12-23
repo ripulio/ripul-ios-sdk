@@ -263,9 +263,13 @@ final class SitePhoneMarks: UIView, UIGestureRecognizerDelegate {
         guard editsBlocks, drag == nil, let block = awaited,
               let frame = frame(of: Spot(ref: block, part: block == workspace.editor.selection ? workspace.editor.item?.part : nil)) else { return }
         awaited = nil
-        let clear = clear
+        guard let page = scrollViews(around: block).last else { return }
+        var clear = clear
+        // The page's own bar may be deeper than most: a title on a line of its own under the buttons.
+        let bar = convert(CGPoint(x: 0, y: page.bounds.minY + page.adjustedContentInset.top), from: page).y + 8 - clear.minY
+        if bar > 0 { clear = CGRect(x: clear.minX, y: clear.minY + bar, width: clear.width, height: max(60, clear.height - bar)) }
         // Behind an iPhone's settings a sliver of it is no use.
-        guard frame.intersection(clear).height < (workspace.showsPanel ? min(frame.height, clear.height / 2) : 1), let page = scrollViews(around: block).last else { return }
+        guard frame.intersection(clear).height < (workspace.showsPanel ? min(frame.height, clear.height / 2) : 1) else { return }
         let (top, end) = ends(of: page)
         var bottom = end
         #if !targetEnvironment(macCatalyst)

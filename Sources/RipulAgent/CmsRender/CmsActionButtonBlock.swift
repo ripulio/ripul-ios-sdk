@@ -244,8 +244,10 @@ struct CmsActionButtonBlockView: View {
             return
         }
         switch actionType {
-        case "navigatePage":
-            if let slug = act.string("targetPageSlug") { runtime.navigate(toPage: slug) }
+        // "link" is the navigation's word for the same thing, and the web takes it in a menu too.
+        case "navigatePage", "link":
+            if let slug = act.string("targetPageSlug"), !slug.isEmpty { runtime.navigate(toPage: slug) }
+            else if actionType == "link", let url = act.string("url").flatMap(URL.init(string:)) { openURL(url) }
         case "openUrl":
             if let url = act.string("url").flatMap(URL.init(string:)) { openURL(url) }
         case "switchGridView":

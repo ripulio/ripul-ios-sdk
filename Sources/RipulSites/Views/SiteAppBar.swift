@@ -139,16 +139,19 @@ struct SiteAppBar: View {
     /// The settings on a screen wide enough to stand them beside the page.
     private func settings(_ tool: any SiteTool) -> some View {
         tool.panel(workspace)
+            .padding(.top, 10)
             .overlay(alignment: .topTrailing) {
                 SitePanelClose {
                     workspace.showsPanel = false
                     tool.closedPanel(workspace)
                 }
+                .padding(.top, 10)
             }
             .frame(width: Self.sideWidth)
             .frame(maxHeight: .infinity)
-            .background(Color.ripul(.canvas), in: .rect(cornerRadius: 20))
-            .clipShape(.rect(cornerRadius: 20))
+            .background(SiteShade.ground)
+            .clipShape(.rect(cornerRadius: 26, style: .continuous))
+            .overlay { RoundedRectangle(cornerRadius: 26, style: .continuous).strokeBorder(Color.ripul(.separator), lineWidth: 0.5) }
             .background { SiteAppSolid() }
             .shadow(color: .black.opacity(0.22), radius: 18, y: 6) // theme-exempt: the shadow of something over the page
             .padding(16)

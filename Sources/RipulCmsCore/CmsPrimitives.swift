@@ -232,6 +232,12 @@ public enum CmsPrimitiveRows {
     case ready([[String: CmsJSON]])
 }
 
+extension CmsPrimitive {
+    /// A row child's claim on the width: 1 for one sized by its content or in points, 0 for a spacer or a
+    /// `fill` child (the web's `flex: 1`), which has what is left.
+    package var rowPriority: Double { kind == "spacer" || width == .fill ? 0 : 1 }
+}
+
 public enum CmsPrimitives {
     // MARK: Tokens
 

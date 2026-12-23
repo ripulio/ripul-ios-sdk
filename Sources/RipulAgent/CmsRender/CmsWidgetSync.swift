@@ -15,6 +15,15 @@ public enum CmsWidgets {
             CmsWidgetStore(appGroup: appGroup, siteId: siteId)?.clear()
         }.value
         WidgetCenter.shared.reloadAllTimelines()
+        if #available(iOS 18.0, *) { ControlCenter.shared.reloadAllControls() }
+    }
+
+    static func redraw(_ widget: CmsWidgetDeclaration) {
+        if widget.control == nil {
+            WidgetCenter.shared.reloadTimelines(ofKind: widget.kind)
+        } else if #available(iOS 18.0, *) {
+            ControlCenter.shared.reloadControls(ofKind: widget.kind)
+        }
     }
 }
 
@@ -44,7 +53,11 @@ struct CmsWidgetSync: ViewModifier {
     @Environment(\.cmsWidgetsAppGroup) private var appGroup
 
     func body(content: Content) -> some View {
-        if let appGroup { content.modifier(CmsWidgetFeeder(runtime: runtime, appGroup: appGroup)) } else { content }
+        if let appGroup {
+            content.modifier(CmsWidgetFeeder(runtime: runtime, appGroup: appGroup)).modifier(CmsWidgetPresser(runtime: runtime, appGroup: appGroup))
+        } else {
+            content
+        }
     }
 }
 
@@ -55,8 +68,8 @@ private struct CmsWidgetFeeder: ViewModifier {
     /// The site's widgets as they were sent, and as read from that.
     @State private var declared: [CmsJSON] = []
     @State private var widgets: [CmsWidgetDeclaration] = []
-    /// The kinds on this person's Home Screen. One that isn't costs nothing: its
-    /// queries are not run.
+    /// The kinds on this person's Home Screen, and in Control Center. One that isn't costs
+    /// nothing: its queries are not run.
     @State private var placed: Set<String> = []
     /// Per widget, the write waiting for its queries to settle.
     @State private var pending: [String: Task<Void, Never>] = [:]
@@ -111,11 +124,15 @@ private struct CmsWidgetFeeder: ViewModifier {
                 }
             }
         }
+        var controls: [String] = []
+        if #available(iOS 18.0, *), widgets.contains(where: { $0.control != nil }) {
+            controls = ((try? await ControlCenter.shared.currentControls()) ?? []).map(\.kind)
+        }
         // iOS's list can miss one just added; the widget itself says so at once.
         let noted = await Task.detached { [appGroup, siteId = runtime.cmsId] in
             CmsWidgetStore(appGroup: appGroup, siteId: siteId)?.notes(.placed) ?? [:]
         }.value
-        let kinds = listed.union(widgets.filter { noted[$0.slug].map { $0.timeIntervalSinceNow > -86_400 } ?? false }.map(\.kind))
+        let kinds = listed.union(controls).intersection(all).union(widgets.filter { noted[$0.slug].map { $0.timeIntervalSinceNow > -86_400 } ?? false }.map(\.kind))
         placed = kinds
         CmsFeatureLog.logger.notice("[CMS widget] placed: \(kinds.isEmpty ? "none" : kinds.sorted().joined(separator: ", "), privacy: .public)")
         let now = Date(), stale = asked.map { now.timeIntervalSince($0) > Self.staleAfter } ?? false
@@ -143,6 +160,8 @@ private struct CmsWidgetFeeder: ViewModifier {
                 do {
                     // The widget needn't ask for these itself for a while.
                     store.leave(.asked, slug)
+                    var snapshot = snapshot
+                    snapshot.linkBase = CmsWidgetLink.base(snapshot.linkBase, key: store.key(make: true))
                     return try store.write(snapshot, slug: slug)
                 } catch {
                     CmsFeatureLog.logger.error("[CMS widget] \(slug, privacy: .public) not written: \(error.localizedDescription, privacy: .public)")
@@ -151,7 +170,7 @@ private struct CmsWidgetFeeder: ViewModifier {
             }.value
             guard wrote else { return }
             CmsFeatureLog.logger.notice("[CMS widget] \(slug, privacy: .public) updated")
-            WidgetCenter.shared.reloadTimelines(ofKind: widget.kind)
+            CmsWidgets.redraw(widget)
         }
     }
 
@@ -193,7 +212,7 @@ private struct CmsWidgetFeeder: ViewModifier {
         Task.detached(priority: .utility) {
             guard let access = await access(), let library = try? await library(), let pack = library.pack(queries),
                   let store = CmsWidgetStore(appGroup: appGroup, siteId: siteId) else { return }
-            let reads = CmsWidgetReads(pack: pack, widgets: entries, linkBase: linkBase)
+            let reads = CmsWidgetReads(pack: pack, widgets: entries, linkBase: CmsWidgetLink.base(linkBase, key: store.key(make: true)))
             do {
                 if store.load(CmsWidgetReads.self, CmsWidgetReads.file) != reads {
                     try store.save(reads, CmsWidgetReads.file)
@@ -206,6 +225,60 @@ private struct CmsWidgetFeeder: ViewModifier {
                 CmsFeatureLog.logger.error("[CMS widget] the widgets' reads weren't left: \(error.localizedDescription, privacy: .public)")
             }
         }
+    }
+}
+
+/// Lets the app finish something after it is put away, for as long as iOS allows: about half a minute. It ends
+/// an app that hasn't let go by then.
+@MainActor
+private final class CmsBackgroundTime {
+    private var task = UIBackgroundTaskIdentifier.invalid
+
+    init(_ name: String) {
+        task = UIApplication.shared.beginBackgroundTask(withName: name) { [weak self] in self?.end() }
+    }
+
+    func end() {
+        guard task != .invalid else { return }
+        UIApplication.shared.endBackgroundTask(task)
+        task = .invalid
+    }
+}
+
+/// Runs what a widget's tap says to (`open.run`), as a button on the page it opened would: it asks for what
+/// the action needs and wasn't given, confirms where the action does, and says why it failed.
+private struct CmsWidgetPresser: ViewModifier {
+    let runtime: CmsRuntime
+    let appGroup: String
+    @StateObject private var runner = CmsItemActionRunner()
+
+    func body(content: Content) -> some View {
+        content
+            .modifier(CmsItemActionRunnerPresenter(runner: runner, runtime: runtime))
+            .onReceive(runtime.widgetPress) { press in
+                guard let press, let action = press.link.run else { return }
+                runtime.widgetPress.value = nil
+                Task { await run(action, press.link, when: press.when) }
+            }
+    }
+
+    private func run(_ action: String, _ link: CmsWidgetLink, when: CmsJSON?) async {
+        guard runner.working == nil else { return }
+        // Someone who has started a shift puts the phone away: this isn't left half-way.
+        let time = CmsBackgroundTime("CMS widget tap")
+        defer { time.end() }
+        let key = await Task.detached { [appGroup, siteId = runtime.cmsId] in CmsWidgetStore(appGroup: appGroup, siteId: siteId)?.key() }.value
+        guard let key, link.key == key else {
+            CmsFeatureLog.logger.error("[CMS widget] \(action, privacy: .public) not run: the link isn't from one of this app's widgets")
+            return
+        }
+        guard await runtime.holds(when) else {
+            CmsFeatureLog.logger.notice("[CMS widget] \(action, privacy: .public) not run: it no longer applies")
+            return
+        }
+        CmsFeatureLog.logger.notice("[CMS widget] \(action, privacy: .public) from a tap")
+        _ = await runner.perform(.run(action, inputs: link.inputs, pending: nil), label: runtime.mutationDefs[action]?.name ?? "OK",
+                                 row: nil, query: nil, runtime: runtime, openURL: { _ in })?.value
     }
 }
 #endif

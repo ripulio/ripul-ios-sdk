@@ -136,5 +136,11 @@ extension SiteWorkspace {
         guard words.contains("{") else { return words }
         return item.phrases.first { $0.text == words }.flatMap { reads($0, in: ref) } ?? words
     }
+
+    /// A query or a view, by the name the site gives it.
+    func title(ofQuery slug: String) -> String {
+        let all = ["queries", "views"].flatMap { editor.document.json[$0]?.arrayValue ?? [] }.compactMap(\.objectValue)
+        return all.first { $0.string("slug") == slug }?.string("name") ?? SiteFieldShape.words(slug)
+    }
 }
 #endif

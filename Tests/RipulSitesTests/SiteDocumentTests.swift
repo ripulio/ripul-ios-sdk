@@ -33,6 +33,18 @@ final class SiteDocumentTests: XCTestCase {
         return out
     }
 
+    /// An empty box says so again as it takes the keyboard, and takes away what was never there.
+    func testTakingAwayWhatWasNeverThereChangesNothing() {
+        let block: CmsJSON = .object(["id": .string("b"), "words": .string("x"), "list": .array([.string("a")]), "frame": .object(["width": .string("2px")])])
+        XCTAssertEqual(block.setting(["border", "width"], to: nil), block, "nothing is made on the way to it")
+        XCTAssertEqual(block.setting(["frame", "height"], to: nil), block)
+        XCTAssertEqual(block.setting(["words", "inside"], to: nil), block)
+        XCTAssertEqual(block.setting(["list", .index(1)], to: nil), block)
+        XCTAssertEqual(block.setting(["list", .index(1), "title"], to: nil), block)
+        XCTAssertEqual(block.setting(["frame", "width"], to: nil)?.objectValue?["frame"], .object([:]), "and what was there is taken")
+        XCTAssertEqual(block.setting(["list", .index(1), "title"], to: .string("new"))?.objectValue?["list"]?.arrayValue?.count, 2, "one past the last still adds to it")
+    }
+
     func testAReadAndWriteChangesNothing() throws {
         let again = try SiteDocument(data: site.data())
         XCTAssertEqual(again, site)

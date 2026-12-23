@@ -39,7 +39,7 @@ struct SiteMacWorkspace: View {
                     }
                 if showsSettings, let tool = workspace.tool {
                     Divider()
-                    tool.panel(workspace).frame(width: 300)
+                    tool.panel(workspace).padding(.top, 10).background(SiteShade.ground).frame(width: 300)
                 }
             }
         }
@@ -77,6 +77,12 @@ struct SiteMacWorkspace: View {
                     .buttonStyle(.plain).foregroundStyle(.ripul(.textSecondary)).help("Fit every phone")
                 icon("Zoom In", "plus.magnifyingglass") { request.ask(.zoom(by: 1.2)) }
             }
+            SitePersonMenu(showing: workspace.showing) { sheet = .signIn($0) } label: { isSignedIn in
+                Image(systemName: isSignedIn ? "person.crop.circle.fill.badge.checkmark" : "person.crop.circle")
+                    .foregroundStyle(isSignedIn ? .ripul(.accent) : .ripul(.text)).frame(width: 26, height: 26).contentShape(Rectangle())
+            }
+            .modifier(SitePlainMenu())
+            .help("Sign in, to see the site as one of its people")
             phonesMenu
             icon("Pages and Outline", "sidebar.left") { showsPages.toggle() }
             icon("Settings", "sidebar.right") { showsSettings.toggle() }

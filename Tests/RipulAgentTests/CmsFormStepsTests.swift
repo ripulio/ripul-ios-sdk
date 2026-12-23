@@ -100,6 +100,19 @@ final class CmsFormStepsTests: XCTestCase {
         }
     }
 
+    /// A question that waits until a list has something in it, and goes again with the last of its items.
+    func testAQuestionWaitsForAnItemInAList() {
+        var payday = CmsActionInputDef(name: "paid", type: "string", required: true)
+        payday.showWhen = CmsShowWhen(input: "rules", filled: true)
+        let inputs = [CmsActionInputDef(name: "rules", type: "list"), payday]
+        func hidden(_ rows: [[String: CmsJSON]]) -> Set<String> {
+            S.hidden(inputs, values: CmsActionForm.showValues(inputs, draft: ["rules": .list(rows, removed: [])]))
+        }
+        XCTAssertEqual(hidden([]), ["paid"])
+        XCTAssertEqual(hidden([["id": .string("a")]]), [])
+        XCTAssertEqual(S.hidden(inputs, values: CmsActionForm.showValues(inputs, draft: [:])), ["paid"])
+    }
+
     func testVisibleSteps() throws {
         for c in try cases("steps") {
             let name = c["name"] as! String

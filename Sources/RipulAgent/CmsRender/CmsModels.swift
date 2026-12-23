@@ -638,11 +638,40 @@ public struct CmsParameterBindingSource: Codable, Equatable {
 }
 
 /// Slice of a SiteKey the renderer needs to resolve RLS context.
-public struct CmsSiteKeySummary: Codable, Equatable {
+public struct CmsSiteKeySummary: Decodable, Equatable {
     public var id: String
     public var name: String?
     public var publishableKey: String?
     public var cmsDefinitionId: String?
+    /// Its address is `<slug>.ripul.io`, unless it has some of its own.
+    public var slug: String?
+    /// The site's own addresses, without the scheme.
+    public var customDomains: [String]?
+    public var enabled: Bool?
+    /// The form its people sign in with, when their accounts are on the site's own system.
+    public var accountSignIn: CmsAccountSignInForm?
+
+    public init(id: String, name: String? = nil, publishableKey: String? = nil, cmsDefinitionId: String? = nil, slug: String? = nil,
+                customDomains: [String]? = nil, enabled: Bool? = nil, accountSignIn: CmsAccountSignInForm? = nil) {
+        (self.id, self.name, self.publishableKey, self.cmsDefinitionId, self.slug) = (id, name, publishableKey, cmsDefinitionId, slug)
+        (self.customDomains, self.enabled, self.accountSignIn) = (customDomains, enabled, accountSignIn)
+    }
+
+    private enum CodingKeys: String, CodingKey { case id, name, publishableKey, cmsDefinitionId, slug, customDomains, enabled, portalAuth, portalAuthOpaque }
+    /// The key's opaque sign-in, kept under either name. One this build can't read leaves the key as it is.
+    private struct Opaque: Decodable { var signIn: CmsAccountSignInForm? }
+
+    public init(from decoder: Decoder) throws {
+        let values = try decoder.container(keyedBy: CodingKeys.self)
+        id = try values.decode(String.self, forKey: .id)
+        name = try values.decodeIfPresent(String.self, forKey: .name)
+        publishableKey = try values.decodeIfPresent(String.self, forKey: .publishableKey)
+        cmsDefinitionId = try values.decodeIfPresent(String.self, forKey: .cmsDefinitionId)
+        slug = try? values.decodeIfPresent(String.self, forKey: .slug)
+        customDomains = try? values.decodeIfPresent([String].self, forKey: .customDomains)
+        enabled = try? values.decodeIfPresent(Bool.self, forKey: .enabled)
+        accountSignIn = (try? values.decode(Opaque.self, forKey: .portalAuthOpaque))?.signIn ?? (try? values.decode(Opaque.self, forKey: .portalAuth))?.signIn
+    }
 }
 
 public struct CmsQueryResultColumn: Codable, Equatable {

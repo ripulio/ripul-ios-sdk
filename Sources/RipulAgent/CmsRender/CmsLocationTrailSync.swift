@@ -479,6 +479,7 @@ final class CmsLocationTrailService: NSObject, ObservableObject, @preconcurrency
     }
 
     func sync(spec: CmsLocationTrailSpec, row: [String: CmsJSON]?, runtime: CmsRuntime) {
+        guard !runtime.client.keepsNothing else { return }
         boundRuntime = runtime
         let siteId = runtime.cmsId
         guard let row, let recordKey = spec.recordKey(row) else {

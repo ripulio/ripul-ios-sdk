@@ -225,10 +225,14 @@ final class CmsWidgetTests: XCTestCase {
 
     /// What the web's checks and tools allow is what is drawn here
     /// (`chrome-extension/packages/shared-types/src/cmsWidgets.cases.json`).
-    func testTheWebAndThePhoneKnowTheSameWidgets() throws {
+    private func shared() throws -> [String: CmsJSON] {
         let file = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
             .appendingPathComponent("chrome-extension/packages/shared-types/src/cmsWidgets.cases.json")
-        let cases = try XCTUnwrap(JSONDecoder().decode(CmsJSON.self, from: Data(contentsOf: file)).objectValue)
+        return try XCTUnwrap(JSONDecoder().decode(CmsJSON.self, from: Data(contentsOf: file)).objectValue)
+    }
+
+    func testTheWebAndThePhoneKnowTheSameWidgets() throws {
+        let cases = try shared()
         let kinds = try XCTUnwrap(cases["nodeKinds"]?.arrayValue).compactMap(\.stringValue)
         XCTAssertEqual(CmsWidgetTimeline.supported, Set([CmsPrimitives.capability] + kinds.map { "node.\($0)" }))
 
@@ -249,6 +253,36 @@ final class CmsWidgetTests: XCTestCase {
         let medium = try XCTUnwrap(CmsWidgetTimeline.resolve(widget, rows: rows, family: "medium", at: now))
         XCTAssertEqual(medium.children?.map(\.kind), ["text", "bars", "image"], "one shift, so no second")
         XCTAssertEqual(medium.children?[1].bars.map(\.label), ["M"])
+    }
+
+    func testAControlCenterButtonShowsTheFirstStateThatHolds() throws {
+        let cases = try XCTUnwrap(shared().object("control")), moment = at(try XCTUnwrap(cases.string("at")))
+        let button = try XCTUnwrap(CmsWidgetDeclaration(cases["widget"]))
+        XCTAssertEqual(button.control?.isToggle, true)
+        XCTAssertNil(CmsWidgetTimeline.control(try nextShift(), rows: rows, at: now), "a widget with layouts")
+        // The example's times are the ones a phone in London shows.
+        let clock = DateFormatter()
+        clock.dateFormat = "HH:mm"
+        let half = clock.string(from: at("2026-12-23T09:30:00Z"))
+        let shows = try XCTUnwrap(cases["shows"]?.arrayValue?.compactMap(\.objectValue))
+        XCTAssertEqual(shows.count, 3)
+        for one in shows {
+            let about = one.string("about") ?? "", want = try XCTUnwrap(one.object("shows"))
+            let rows = try XCTUnwrap(one.object("rows")).mapValues { $0.arrayValue?.compactMap(\.objectValue) ?? [] }
+            // Only what the button names reaches it.
+            let left = rows.reduce(into: rows) { out, source in out[source.key] = button.kept(source.value.map { $0.merging(["rate": .number(12)]) { own, _ in own } }, of: button.data[source.key]!) }
+            XCTAssertTrue(left.values.joined().allSatisfy { $0["rate"] == nil }, about)
+            let face = try XCTUnwrap(CmsWidgetTimeline.control(button, rows: left, at: moment), about)
+            XCTAssertEqual(face.title.isEmpty ? cases.object("widget")?.string("name") : face.title, want.string("title"), about)
+            XCTAssertEqual(face.text, want.string("text")?.replacingOccurrences(of: "09:30", with: half), about)
+            XCTAssertEqual(face.isOn, want.bool("on"), about)
+            XCTAssertEqual(face.symbol, want.string("icon"), about)
+            XCTAssertEqual(face.asset, want.string("asset"), about)
+            let url = try XCTUnwrap(face.link?.url(base: "shop://ripul-page/"), about)
+            XCTAssertEqual(url.absoluteString.removingPercentEncoding, want.string("opens"), about)
+            // The app takes it back as this button's own.
+            XCTAssertNotNil(button.offer(try XCTUnwrap(CmsWidgetLink(url: url))), about)
+        }
     }
 
     func testTheAppFindsItsWidgetsInTheSiteItLoads() throws {
@@ -301,7 +335,7 @@ final class CmsWidgetTests: XCTestCase {
 
     private func tap(_ family: String, _ time: String, _ rows: [String: [[String: CmsJSON]]]) throws -> CmsWidgetLink? {
         let widget = try order(), root = CmsWidgetTimeline.resolve(widget, rows: rows, family: family, at: at(time))
-        return CmsWidgetTimeline.link(widget, root: root, rows: rows, at: at(time))
+        return CmsWidgetTimeline.link(widget, root: root, rows: rows, family: family, at: at(time))
     }
 
     func testATapSaysWhatTheWidgetShows() throws {
@@ -317,7 +351,7 @@ final class CmsWidgetTests: XCTestCase {
         XCTAssertNil(list.query)
         XCTAssertEqual(list.choices, ["shops": "3", "period": "thisWeek"])
 
-        let plain = CmsWidgetTimeline.link(try nextShift(), root: nil, rows: [:], at: now)
+        let plain = CmsWidgetTimeline.link(try nextShift(), root: nil, rows: [:], family: "medium", at: now)
         XCTAssertEqual(plain?.url(base: "shop://ripul-page/")?.absoluteString, "shop://ripul-page/shifts")
     }
 
@@ -342,13 +376,64 @@ final class CmsWidgetTests: XCTestCase {
             parts.queryItems = [URLQueryItem(name: "with", value: with)]
             return try XCTUnwrap(CmsWidgetLink(url: parts.url!))
         }
-        XCTAssertTrue(widget.offers(try link("order", #"{"query":"orders","row":{"id":99}}"#)))
-        XCTAssertTrue(widget.offers(try link("parcel", #"{"query":"parcels","row":{"code":"x"}}"#)), "a part's")
-        XCTAssertTrue(widget.offers(try link("orders", #"{"choose":{"shops":"9"}}"#)))
-        XCTAssertFalse(widget.offers(try link("order", #"{"query":"orders","row":{"id":99,"title":"Call us"}}"#)))
-        XCTAssertFalse(widget.offers(try link("order", #"{"query":"people","row":{"id":99}}"#)))
-        XCTAssertFalse(widget.offers(try link("orders", #"{"choose":{"staff":"9"}}"#)))
-        XCTAssertFalse(widget.offers(try link("basket", #"{"query":"orders","row":{"id":99}}"#)))
+        XCTAssertNotNil(widget.offer(try link("order", #"{"query":"orders","row":{"id":99}}"#)))
+        XCTAssertNotNil(widget.offer(try link("parcel", #"{"query":"parcels","row":{"code":"x"}}"#)), "a part's")
+        XCTAssertNotNil(widget.offer(try link("orders", #"{"choose":{"shops":"9"}}"#)))
+        XCTAssertNil(widget.offer(try link("order", #"{"query":"orders","row":{"id":99,"title":"Call us"}}"#)))
+        XCTAssertNil(widget.offer(try link("order", #"{"query":"people","row":{"id":99}}"#)))
+        XCTAssertNil(widget.offer(try link("orders", #"{"choose":{"staff":"9"}}"#)))
+        XCTAssertNil(widget.offer(try link("basket", #"{"query":"orders","row":{"id":99}}"#)))
+    }
+
+    /// A clock: one tap on "Start" starts the shift, at the next one's job or else the first job.
+    private func clock() throws -> CmsWidgetDeclaration {
+        func start(_ job: String) -> String {
+            #"{ "open": { "page": "clock", "run": "clock_in", "inputs": { "job_id": "\#(job)", "role": "usual" }, "when": { "rows": "current", "empty": true } } }"#
+        }
+        return try XCTUnwrap(CmsWidgetDeclaration(json("""
+        { "slug": "clock", "data": { "running": { "query": "current" }, "shift": { "query": "upcoming", "from": "starts", "until": "ends" }, "first": { "query": "jobs" } },
+          "layouts": { "small": { "kind": "stack", "children": [
+            { "kind": "text", "text": "In", "when": { "rows": "running" } },
+            { "kind": "stack", "when": { "rows": "running", "empty": true }, "children": [
+              { "kind": "text", "text": "Start", "when": { "rows": "shift" }, "tap": \(start("{shift.job_id}")) },
+              { "kind": "text", "text": "Start", "when": { "rows": "shift", "empty": true }, "tap": \(start("{first.id}")) } ] } ] } },
+          "open": { "page": "clock" } }
+        """)))
+    }
+
+    func testOneTapCanRunWhatThePageWould() throws {
+        let clock = try clock()
+        func tap(_ rows: [String: [[String: CmsJSON]]]) -> CmsWidgetLink? {
+            let root = CmsWidgetTimeline.resolve(clock, rows: rows, family: "small", at: now)
+            return CmsWidgetTimeline.link(clock, root: root, rows: rows, family: "small", at: now)
+        }
+        let shift: [String: CmsJSON] = ["job_id": .number(7), "starts": .string("2026-12-22T10:00:00Z"), "ends": .string("2026-12-22T18:00:00Z")]
+        // iOS gives a small widget one tap, so the part shown that has one speaks for all of it.
+        let next = try XCTUnwrap(tap(["shift": [shift], "first": [["id": .number(3)]]]))
+        XCTAssertEqual(next.run, "clock_in")
+        XCTAssertEqual(next.inputs, ["job_id": .number(7), "role": .string("usual")])
+        XCTAssertEqual(tap(["first": [["id": .number(3)]]])?.inputs["job_id"], .number(3))
+        XCTAssertEqual(tap(["running": [["id": .number(1)]], "shift": [shift]]), CmsWidgetLink(page: "clock"), "nothing to start: the widget's own")
+        XCTAssertEqual(tap([:]), CmsWidgetLink(page: "clock"), "no job to start at, so it is done on the page")
+
+        // The secret goes only with a link that runs something, and comes back with it.
+        let base = try XCTUnwrap(CmsWidgetLink.base("shop://ripul-page/", key: "5EC-RET"))
+        let url = try XCTUnwrap(next.url(base: base)), back = try XCTUnwrap(CmsWidgetLink(url: url))
+        XCTAssertEqual(back.key, "5EC-RET")
+        XCTAssertEqual(back.run, next.run)
+        XCTAssertEqual(back.inputs, next.inputs)
+        XCTAssertEqual(CmsWidgetLink(page: "clock").url(base: base)?.absoluteString, "shop://ripul-page/clock")
+        XCTAssertNil(try XCTUnwrap(CmsWidgetLink(url: XCTUnwrap(next.url(base: "shop://ripul-page/")))).key)
+        XCTAssertNil(CmsWidgetLink.base(nil, key: "5EC-RET"), "an app with no scheme of its own")
+
+        // The site says when it applies. An action no widget of it has is nobody's.
+        XCTAssertEqual(clock.offer(back)?["when"], .object(["rows": .string("current"), "empty": .bool(true)]))
+        var other = back
+        other.run = "delete_job"
+        XCTAssertNil(clock.offer(other))
+        other = back
+        other.inputs["note"] = .string("x")
+        XCTAssertNil(clock.offer(other))
     }
 
     func testTheColumnsATapNamesLeaveTheAppToo() throws {

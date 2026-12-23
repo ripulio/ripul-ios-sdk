@@ -158,7 +158,7 @@ This is the iPhone half of `docs/plans/cms-add-job.md` (Peter, 30 October 2026: 
   - **The last step:** step 4's button read "Add job". It sent name, industry, title, job type, frequency 4, `weekday` Friday and `hourly_pay` 11.5, and left out `pay_date` and `day_of_month`. "Job added" showed, and KFC joined the list.
   - **The row action and add row:** Costa's pencil (`rowAction.form`) opened `edit_job` filled from its row with Delete, and saving sent `id` 9. The add row opened the steps form.
 - **Limits:**
-  - An `inline` choice shows its label as the picker's first row, as the system's inline picker does, so a section heading of the same words repeats it.
+  - An `inline` choice shows its label as the picker's first row, as the system's inline picker does. Under a section heading that already asks the question, `look: "plain"` leaves it out (VoiceOver still reads it).
   - The `menu` style's items can't be reached by the SDK's screen inspector; tests tap them by position.
 
 ## A dropdown with pictures

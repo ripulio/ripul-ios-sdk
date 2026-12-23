@@ -67,14 +67,15 @@ public extension CmsJSON {
     }
 
     /// This value with the one at `path` replaced, or taken away when nil. Objects
-    /// missing on the way are made; a position a list does not have changes nothing,
-    /// except the one after its last, which adds to it.
+    /// missing on the way are made, except to take away what was never there; a position a
+    /// list does not have changes nothing, except the one after its last, which adds to it.
     func setting(_ path: ArraySlice<SiteKey>, to value: CmsJSON?) -> CmsJSON? {
         guard let step = path.first else { return value }
         let rest = path.dropFirst()
         switch step {
         case .key(let key):
             var object = objectValue ?? [:]
+            if value == nil, object[key] == nil { return self }
             if let next = (object[key] ?? .null).setting(rest, to: value) {
                 object[key] = next
             } else {
@@ -83,7 +84,7 @@ public extension CmsJSON {
             return .object(object)
         case .index(let index):
             var list = arrayValue ?? []
-            guard index >= 0, index <= list.count else { return self }
+            guard index >= 0, index <= list.count, value != nil || index < list.count else { return self }
             let next = (index < list.count ? list[index] : .null).setting(rest, to: value)
             if let next {
                 if index < list.count { list[index] = next } else { list.append(next) }

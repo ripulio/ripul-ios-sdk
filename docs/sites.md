@@ -9,6 +9,7 @@ Peter, 22 December 2026: "A 'sites' section first class top level app section â€
 ## Using it
 
 - **The list** has every site, the last changed first, each with its home page as it last looked on this device (`SitePictures`; a letter until it has been opened here). Opening one with drafts asks which to carry on with. A wrapper's pages belong to its base: it opens to look at, and says whose they are.
+- **A long press on a site's card** (a right click on a Mac) renames or deletes it (`SiteRemoval`, `SiteRemovalView`; Peter, 23 December 2026: the list was full of old versions). A rename changes the name and nothing else, whoever saved last. Delete always asks. A site that a site key opens says at which addresses, and goes only when its name is typed; so does one whose keys couldn't be read. One whose pages another site shows can't go: the server refuses it too (409). Its drafts go with it. Its versions and its picture files stay on the server, with nothing here to bring them back by.
 - **On a Mac** a site opens on a desk. Its pages and what is on the one in hand are on the left, the selected block's settings on the right, and the phones between. Each phone is running the site. Drag one by its title, size it by its corner, choose its model, turn it, make it dark. *On Every Size* puts one page on all six models.
 - **On an iPhone** it is a phone at a time, or several smaller ones side by side, with the pages, the outline and the settings in sheets. The settings of what is picked come up over the page's foot, in a panel of the app's own, and a picked block slides clear of them.
 - **Blocks** and **Use**: with Blocks in hand [a tap picks what is under it](#a-tap-gives-the-words-that-were-tapped) and a drag moves its block; in Use the phones work as the app does. The bars, tabs and scrolling work in both. Blocks is the first of the desk's [tools](#a-tool-of-your-own).
@@ -57,7 +58,28 @@ Nothing in it names a kind of block, so a block made tomorrow needs nothing done
 
 **Whose words they are.** The block under the finger is asked first. When it doesn't say them, the nearest block of the page that does is picked: some draw outside their own place, a heading under iOS's bar.
 
+**How the settings look** (Peter, 23 December 2026: "a bit anaemic", B169). They are iOS's own grouped list, on an iPhone and in the Mac app alike, and every setting is a line of it (`SiteFieldRow`):
+
+- **The name of what is picked stays at the top** (`SiteSettingsHead`), with what kind of thing it is and a link up to what holds it. Under it, what can be done with it is a row of labelled tiles (`SiteActions`).
+- **A setting's name is on the left and its control on the right**: the whole line opens a menu, a number has its box and stepper, a colour its swatch and iOS's own picker, an alignment its pictures, a weight its name. Only words, and text too long for the line, take the width under their name.
+- **A setting that holds others opens in place**, on lines further in (`SiteFieldInside`). A list's items are dragged into order, swiped away, or moved from their own menu (`SiteItemRows`). A group with one list in it shows the list.
+- **What is set here reads strong; what stands by itself is grey**, and a swipe or a long press puts a setting back.
+- **In the dark they take the lighter of iOS's two sets of colours** (`SiteShade`), as its sheets do: they lie over a page that may be as black.
+
+`Tests/CmsAppViewHarness/PanelPictures.swift` photographs all of it on a simulator, and `Tests/PhonePreview/run.sh panel` in the Mac app.
+
 **How much of a site that covers.** `Tests/PhonePreview/run.sh words` goes down every page of a site, taps what is in sight and fails when words the page's own settings have lead nowhere. On the public playground's pages, on an iPhone 15 (23 December 2026): 1,450 words tapped, 1,119 led to their setting, 331 were its rows', its dates' and the app's own, and none of the site's was missed, across 18 kinds of block. A tap took 30 ms, 207 at the slowest, on a page of a thousand texts.
+
+## Looking at a site as one of its people
+
+A site whose people have accounts on a system of its own shows empty pages to anyone else. The person button on the bar signs in at the website where they do, and every phone then shows that person's own rows (Peter, 23 December 2026: "Live server too").
+
+- **Where.** A website is offered when its site key says how its people sign in (`portalAuthOpaque.signIn`): the site's own, or that of a site that shows its pages. WAC Next's app has no key of the kind, and the website that shows its pages does (`SiteDoor`).
+- **How.** Whatever the key's form asks for is asked for here, step by step: a number and then its code, or a question to answer (`CmsAccountSignIn`, the twin of the web's `siteBackendSignIn.ts`, and `SiteSignInSheet`). Google and Apple sign in to one website and nowhere else, so for those **the site's own page opens in the system's sign-in sheet** and sends the finished session back. WAC Next's website is one: Google first, then a mobile number and its code. Ripul's server makes the calls to the customer's and keeps its credential ([how](../../chrome-extension/docs/architecture/cmsSiteBackendSignIn.md)). This device holds a session token, in its Keychain.
+- **What changes.** The phones start again with the website's site id and that session (`SiteShowing`), so its queries, views and changes run on the server as that person. The pages are still the draft's. Only this device's phones change: nobody else sees who is signed in.
+- **It is the real thing.** The bar says where somebody is signed in for as long as they are, and using the app warns that what is pressed really happens. A customer's server may allow one sign-in to an account at a time; then this one ends the one on their phone, and theirs ends this one, which Sites notices when it next comes into view.
+- **What is left behind: nothing of theirs.** A change is made at once or refused, never kept to be sent later (`CmsClientConfig.keepsNothing`), and there is no Live Activity, no trail and no agent's chat, which signs in as the app does. The session is kept for the Ripul account that made it and forgotten when that one signs out of Ripul; the customer's own server is then not told, and Ripul's drops it when it runs out.
+- **Not there yet.** A form that opens a record through the site's own edit sessions (`recordEditSessions`), which only WAC Next's own app opens on an iPhone.
 
 ## How it is made
 
@@ -109,6 +131,7 @@ The same test, without the variable, fails when the file is behind. Help that sp
 
 ## Tests
 
+- `Tests/CmsAppViewHarness` (`SitesUITests`): signing in at a pretend website, a wrong code, using the app as that person, and out again; a site renamed and deleted from the list. `CmsAccountSignInTests` holds each of the server's answers.
 - `Tests/RipulSitesTests`: every change, undo, saving beside someone else, publishing, what Publish says, the outline and its drags, dropping on a phone, settings from shapes, the desk.
 - `Tests/PhonePreview/run.sh site -mode sites -cms <id> -key <publishable key> -origin <its origin>`: the whole section on a public site, saving to memory only. `-cover 10` opens a page over the desk after ten seconds: the phones must go behind it and come back. The same app runs on a simulator, where `-mode app -page <slug>` shows the site as a whole app, to hold the preview against.
 - **Against the server's own code**, with no real site near it. `chrome-extension/packages/api/src/cmsDefinitions/__tests__/sitesServer.test.ts` serves the worker's CMS routes on this Mac, from a database made by the migrations, with one site in it (its top says how to start it). `PhonePreview -mode sitesflow` then takes that site through its whole life through `SitesClient`, with no hands: who may, saving, an agent on the same draft, publishing, going back, both sides changing the same thing, every kind of block, throwing a draft away. `-mode sites -server <address>` opens the section on it. Run it after changing `SitesClient`, `SiteEditor`'s saving or the CMS's draft routes: a server in memory forgives what the real one doesn't.
@@ -120,7 +143,7 @@ The same test, without the variable, fails when the file is behind. Help that sp
 
 ## Not built
 
-- Making, copying or deleting a site; its queries, tables, members and domains. The web and the agents' tools do those.
+- Making or copying a site; its queries, tables, members and domains. The web and the agents' tools do those.
 - The theme editor. It is being made as a tool of its own.
 - Typing on the page itself: the words are typed in the settings, and the page follows. Peter doesn't want it (23 December 2026): the settings reach every property.
 - A picture, a colour or a size by a tap on it. They are under the words of the thing they belong to.

@@ -14,6 +14,7 @@ func say(_ text: String) { print(text); fflush(stdout) }
 ///     -mode app -cms … -key … a site as a whole app, on an iPhone or in the preview: what differs between them is the preview's fault
 ///     -mode site -cms … -do … a site in the preview, driven by the steps in Driver.swift (Mac only)
 ///     -mode sites -key …      the Sites section on that site, saved to memory only (SitesHarness.swift)
+///     -mode panel -key …      the settings of a block of each of `-kinds`, in pictures (PanelCheck.swift)
 ///     -mode words -key …      a tap on every word on every page of that site, and what each led to (WordsCheck.swift)
 @main struct PhonePreviewApp: App {
     init() {
@@ -47,6 +48,7 @@ func say(_ text: String) { print(text); fflush(stdout) }
             case "site": SiteView()
             case "sites": SitesHarness()
             case "words": WordsCheckView()
+            case "panel": PanelCheckView()
             default: PopoversView()
             }
         }

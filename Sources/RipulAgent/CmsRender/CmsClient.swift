@@ -24,6 +24,12 @@ public struct CmsClientConfig {
     /// Offline stores can supply complete form values in the tapped row.
     /// An explicit library or a registered source always takes precedence.
     public var embeddedRecordLayouts: Set<String> = []
+    /// For looking at a site as somebody who will sign out again. Nothing done or chosen on the pages stays on
+    /// this device, and nothing is started that would outlive the look: a change is made now or refused, never
+    /// kept to be sent once there is a connection (what waits is kept for the site, and the next to sign in
+    /// would send it), filters start afresh, and there is no Live Activity, no trail and no agent's chat, which
+    /// signs in as the app does.
+    public var keepsNothing = false
     /// One authenticated device transport for the site's declarative operations.
     public var resources = CmsSessionResources()
     public var operationHost: CmsApiOperationRunner.Host?
@@ -142,6 +148,7 @@ public final class CmsClient {
         if let launchSession { return launchSession.reason(fallback: config.readOnlyReason) }
         return config.readOnlyReason
     }
+    var keepsNothing: Bool { config.keepsNothing }
     func embedsRecord(for layout: String) -> Bool { config.embeddedRecordLayouts.contains(layout) }
 
     func recordSource(_ name: String, for layout: String) -> CmsRecordSource? {
@@ -229,7 +236,7 @@ public final class CmsClient {
     /// site-key context for a CMS definition.
     public func listSiteKeys() async throws -> [CmsSiteKeySummary] {
         let data = try await request(path: "/admin/site-keys?organizationId=default", method: "GET", body: nil)
-        struct ListResponse: Codable { var siteKeys: [CmsSiteKeySummary] }
+        struct ListResponse: Decodable { var siteKeys: [CmsSiteKeySummary] }
         return try JSONDecoder().decode(ListResponse.self, from: data).siteKeys
     }
 

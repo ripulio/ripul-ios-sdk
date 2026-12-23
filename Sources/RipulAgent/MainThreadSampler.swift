@@ -242,6 +242,7 @@ public final class MainThreadSampler: @unchecked Sendable {
     }
 
     private func captureMain() -> [UInt]? {
+        #if arch(arm64)
         guard mainPort != 0, thread_suspend(mainPort) == KERN_SUCCESS else { return nil }
         var state = arm_thread_state64_t()
         var count = mach_msg_type_number_t(MemoryLayout<arm_thread_state64_t>.size / MemoryLayout<natural_t>.size)
@@ -268,6 +269,10 @@ public final class MainThreadSampler: @unchecked Sendable {
         thread_resume(mainPort)
         guard n > 0 else { return nil }
         return Array(UnsafeBufferPointer(start: buffer, count: n))
+        #else
+        // An Intel simulator, which a build for any simulator includes: no stacks, the times are still kept.
+        return nil
+        #endif
     }
 
     private static func strip(_ address: UInt) -> UInt { address & 0x0000_000F_FFFF_FFFF }

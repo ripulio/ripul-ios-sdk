@@ -28,7 +28,7 @@ struct SitePhoneWorkspace: View {
                 desk.overlay(alignment: .top) { notices.padding(12) }
                 if hasSidePanel, let tool = workspace.tool {
                     Divider()
-                    tool.panel(workspace).frame(width: 320)
+                    tool.panel(workspace).padding(.top, 10).background(SiteShade.ground).frame(width: 330)
                 }
             }
             tools
@@ -47,6 +47,10 @@ struct SitePhoneWorkspace: View {
                 SiteSaveLabel(workspace: workspace)
             }
             .frame(maxWidth: .infinity)
+            SitePersonMenu(showing: workspace.showing) { sheet = .signIn($0) } label: { isSignedIn in
+                Image(systemName: isSignedIn ? "person.crop.circle.fill.badge.checkmark" : "person.crop.circle")
+                    .font(.ripul(.title3)).foregroundStyle(isSignedIn ? .ripul(.accent) : .ripul(.text)).frame(width: 36, height: 44).contentShape(Rectangle())
+            }
             Button("Publish") { sheet = .publish }
                 .font(.ripul(SiteText.row, weight: .semibold))
                 .disabled(editor.draft == nil && !editor.canUndo)
@@ -95,7 +99,7 @@ struct SitePhoneWorkspace: View {
 
     private var desk: some View {
         let height = max(0, room.height - 50 - 56 - 44)
-        let width = room.width - (hasSidePanel && workspace.tool != nil ? 321 : 0)
+        let width = room.width - (hasSidePanel && workspace.tool != nil ? 331 : 0)
         return ScrollView(.horizontal, showsIndicators: false) {
             LazyHStack(alignment: .center, spacing: isWide ? 20 : 0) {
                 ForEach(workspace.phones) { phone in

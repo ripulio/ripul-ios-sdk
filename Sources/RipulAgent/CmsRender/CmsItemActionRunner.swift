@@ -70,10 +70,12 @@ final class CmsItemActionRunner: ObservableObject {
                 row: row, query: query, runtime: runtime, openURL: openURL)
     }
 
-    /// Any card-shaped action for a row (a swipe's, or a primitives node's tap).
+    /// Any card-shaped action for a row (a swipe's, or a primitives node's tap). A mutation it runs at once is returned,
+    /// to wait for.
+    @discardableResult
     func perform(_ action: CmsCardAction, label: String, held: Bool = false, confirm ownConfirm: String? = nil,
                  confirmTitle: String? = nil, confirmLabel: String? = nil, destructive: Bool = false,
-                 row: [String: CmsJSON]?, query: String?, runtime: CmsRuntime, openURL: (URL) -> Void) {
+                 row: [String: CmsJSON]?, query: String?, runtime: CmsRuntime, openURL: (URL) -> Void) -> Task<String?, Never>? {
         switch action {
         case .openPage(let page, let params, let other):
             // As a card's open: the row (with the params filled) becomes its query's selection, or the one named.
@@ -102,7 +104,7 @@ final class CmsItemActionRunner: ObservableObject {
                 #if canImport(SafariServices) && os(iOS)
                 if inApp, let scheme = url.scheme?.lowercased(), scheme == "http" || scheme == "https" {
                     safariLink = CmsInAppBrowserLink(url: url)
-                    return
+                    return nil
                 }
                 #endif
                 openURL(url)
@@ -149,11 +151,12 @@ final class CmsItemActionRunner: ObservableObject {
                 confirm = Confirm(slug: slug, params: params, title: confirmTitle, message: message,
                                   label: confirmLabel ?? label, destructive: destructive, query: query)
             } else {
-                Task { await execute(slug, params: params, runtime: runtime, shownBy: query) }
+                return Task { await execute(slug, params: params, runtime: runtime, shownBy: query) }
             }
         case .show, .close:
             break
         }
+        return nil
     }
 
     /// Returns a failure's message (for the input sheet, which shows it). `shownBy` is the query whose row shows the

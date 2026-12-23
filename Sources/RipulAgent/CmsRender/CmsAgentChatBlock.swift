@@ -35,7 +35,11 @@ struct CmsAgentChatBlockView: View {
 
     @ViewBuilder
     private var content: some View {
-        if block.props.bool("fab") == true || runtime.isTabFloating(block) {
+        if runtime.client.keepsNothing {
+            // It signs in as the app does, so it would answer as somebody other than the page is shown to.
+            Label("The agent's chat isn't shown while the site is looked at as somebody else.", systemImage: "message")
+                .font(.footnote).foregroundColor(.secondary).padding(12)
+        } else if block.props.bool("fab") == true || runtime.isTabFloating(block) {
             // The web's floating button: the page draws it (CmsFloatingChatHost);
             // the block holds its place in the page only to register it.
             Color.clear.frame(width: 0, height: 0)

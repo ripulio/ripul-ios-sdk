@@ -9,8 +9,8 @@ actor MemoryServer: SiteServer {
     private var clock = 0
     nonisolated let visitorKey: String?
 
-    init(live: SiteDocument, visitorKey: String) {
-        store = [live.id: live]
+    init(live: SiteDocument, others: [SiteDocument] = [], visitorKey: String) {
+        store = Dictionary(uniqueKeysWithValues: ([live] + others).map { ($0.id, $0) })
         self.visitorKey = visitorKey
     }
 
@@ -63,6 +63,7 @@ actor MemoryServer: SiteServer {
     func versions(of siteId: String) async throws -> [SiteVersion] { [] }
     func keepVersion(of siteId: String, label: String) async throws -> SiteVersion? { nil }
     func restore(_ version: SiteVersion, of siteId: String) async throws { store[siteId] = kept[version.id] }
+    func delete(_ siteId: String) async throws { store[siteId] = nil; say("DELETED \(siteId)") }
 }
 
 private extension SiteDocument { subscript(_ key: SiteKey) -> CmsJSON? { self[[key]] } }

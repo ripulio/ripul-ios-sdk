@@ -147,6 +147,13 @@ struct SiteItem {
 }
 
 extension SiteBlockCatalogue.BlockType {
+    /// What one thing of the list at a path is called: "Tab".
+    func itemName(at path: [SiteKey]) -> String? {
+        guard case .key(let key)? = path.last(where: { if case .key = $0 { true } else { false } }) else { return nil }
+        let field = fields.first { $0.key == key }
+        return field?.itemName ?? SitePhrase.one(of: field?.label ?? key)
+    }
+
     /// The settings of something inside a block of this kind, found by following its own down to it.
     func fields(at path: [SiteKey], in block: [String: CmsJSON]) -> [SiteBlockCatalogue.Field] {
         var inside = fields, list: SiteBlockCatalogue.Field?

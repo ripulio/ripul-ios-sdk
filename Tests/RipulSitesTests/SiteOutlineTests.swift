@@ -1,3 +1,6 @@
+#if canImport(AppKit)
+import AppKit
+#endif
 import XCTest
 @testable import RipulAgent
 @testable import RipulSites
@@ -29,6 +32,10 @@ final class SiteOutlineTests: XCTestCase {
         XCTAssertGreaterThan(catalogue.types.count, 100)
         XCTAssertEqual(catalogue.types.filter { !SiteBlockLooks.types.contains($0.type) }.map(\.type), [], "give a new block a symbol and a shelf in SiteBlockLooks")
         XCTAssertEqual(SiteBlockLooks.types.filter { catalogue[$0] == nil }.sorted(), [], "gone from the registry")
+        #if canImport(AppKit)
+        let symbols = Set(catalogue.types.flatMap { type in type.groups.map { SiteBlockLooks.symbol(ofGroup: "\($0.label) \($0.id)") } + [SiteBlockLooks.symbol(type.type)] })
+        XCTAssertEqual(symbols.filter { NSImage(systemSymbolName: $0, accessibilityDescription: nil) == nil }.sorted(), [], "no such symbol")
+        #endif
         XCTAssertTrue(try XCTUnwrap(catalogue["section"]).isContainer)
         XCTAssertTrue(try XCTUnwrap(catalogue["parameterSetter"]).isHeadless)
         XCTAssertNotNil(catalogue["offerGrid"]?.replacedBy)

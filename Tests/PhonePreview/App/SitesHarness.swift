@@ -71,6 +71,7 @@ private struct LocalServer: SiteServer {
     func versions(of siteId: String) async throws -> [SiteVersion] { try await client.versions(of: siteId) }
     func keepVersion(of siteId: String, label: String) async throws -> SiteVersion? { try await client.keepVersion(of: siteId, label: label) }
     func restore(_ version: SiteVersion, of siteId: String) async throws { try await client.restore(version, of: siteId) }
+    func delete(_ siteId: String) async throws { try await client.delete(siteId) }
 }
 
 struct HarnessSize: ViewModifier {

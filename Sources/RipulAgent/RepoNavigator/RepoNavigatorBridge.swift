@@ -252,4 +252,57 @@ extension AgentBridge {
         case .success(let value): return decodeRepoPayload(RepoStatus.self, from: value, key: "status")
         }
     }
+
+    /// Plain-English explanation for a branch (cached per branch + tip SHA on the host).
+    public func repoBranchExplain(
+        machineId: String,
+        repoPath: String,
+        branch: String,
+        base: String? = nil
+    ) async -> Result<RepoBranchExplainResult, RepoNavigatorError> {
+        let result = await callRepoNavigator(
+            "return await window.__ripulRepoBranchExplain?.(machineId, repoPath, branch, base) ?? { error: 'Branch explanation requires a newer Ripul host and web build.' };",
+            ["machineId": machineId, "repoPath": repoPath, "branch": branch, "base": base.map { $0 as Any } ?? NSNull()])
+        switch result {
+        case .failure(let message): return .failure(message)
+        case .success(let value): return decodeRepoPayload(RepoBranchExplainResult.self, from: value, key: "explanation")
+        }
+    }
+
+    /// Safe Repo Lineage triage actions: `deleteBranch`, `archiveAndDeleteBranch`,
+    /// `removeWorktree`, `resumePaused`, or `tidySafe`.
+    public func repoBranchTriage(
+        machineId: String,
+        repoPath: String,
+        action: String,
+        branch: String? = nil,
+        worktreePath: String? = nil,
+        archiveFirst: Bool = false,
+        deleteRemote: Bool = false,
+        force: Bool = false
+    ) async -> Result<RepoBranchTriageResult, RepoNavigatorError> {
+        var opts: [String: Any] = [
+            "action": action,
+            "archiveFirst": archiveFirst,
+            "deleteRemote": deleteRemote,
+            "force": force,
+        ]
+        if let branch { opts["branch"] = branch }
+        if let worktreePath { opts["worktreePath"] = worktreePath }
+        let result = await callRepoNavigator(
+            "return await window.__ripulRepoBranchTriage?.(machineId, repoPath, opts) ?? { success: false, action: opts.action, error: 'Branch triage requires a newer Ripul host and web build.' };",
+            ["machineId": machineId, "repoPath": repoPath, "opts": opts])
+        switch result {
+        case .failure(let message): return .failure(message)
+        case .success(let value):
+            switch decodeRepoObject(RepoBranchTriageResult.self, from: value) {
+            case .failure(let err): return .failure(err)
+            case .success(let res):
+                if !res.success {
+                    return .failure(RepoNavigatorError(res.error ?? "The triage action did not complete."))
+                }
+                return .success(res)
+            }
+        }
+    }
 }

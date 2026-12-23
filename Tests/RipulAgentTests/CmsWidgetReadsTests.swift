@@ -287,18 +287,36 @@ final class CmsWidgetReadsTests: XCTestCase {
         XCTAssertEqual(store.notes(.placed), [:])
     }
 
-    #if os(iOS)
     /// A widget starts the app: its link comes before there is a site to open the page in.
-    @MainActor
     func testALinkWaitsForTheSite() {
-        _ = CmsAppController.takeLink()
-        XCTAssertFalse(CmsAppController.open(link: URL(string: "com.googleusercontent.apps.1:/oauth2redirect")!))
-        XCTAssertNil(CmsAppController.takeLink())
-        XCTAssertTrue(CmsAppController.open(link: URL(string: "shop://ripul-page/shift_now")!))
-        XCTAssertEqual(CmsAppController.takeLink()?.page, "shift_now")
-        XCTAssertNil(CmsAppController.takeLink(), "once")
-        XCTAssertTrue(CmsAppController.open(link: URL(string: "shop://ripul-page/shift_now")!))
-        XCTAssertNil(CmsAppController.takeLink(now: Date().addingTimeInterval(700)), "not long after")
+        _ = CmsWidgetLink.take()
+        XCTAssertFalse(CmsWidgetLink.open(URL(string: "com.googleusercontent.apps.1:/oauth2redirect")!))
+        XCTAssertNil(CmsWidgetLink.take())
+        XCTAssertTrue(CmsWidgetLink.open(URL(string: "shop://ripul-page/shift_now")!))
+        XCTAssertEqual(CmsWidgetLink.take()?.page, "shift_now")
+        XCTAssertNil(CmsWidgetLink.take(), "once")
+        XCTAssertTrue(CmsWidgetLink.open(URL(string: "shop://ripul-page/shift_now")!))
+        XCTAssertNil(CmsWidgetLink.take(now: Date().addingTimeInterval(700)), "not long after")
+
+        var start = CmsWidgetLink(page: "clock")
+        start.run = "clock_in"
+        let url = start.url(base: "shop://ripul-page/")!
+        CmsWidgetLink.open(url)
+        XCTAssertEqual(CmsWidgetLink.take(now: Date().addingTimeInterval(20))?.run, "clock_in")
+        CmsWidgetLink.open(url)
+        let late = CmsWidgetLink.take(now: Date().addingTimeInterval(120))
+        XCTAssertEqual(late, CmsWidgetLink(page: "clock"), "whoever signed in meanwhile didn't ask to start a shift")
     }
-    #endif
+
+    func testTheWidgetsSecretIsTheAppsAlone() throws {
+        let store = CmsWidgetStore(root: FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString), siteId: "cms_1")
+        XCTAssertNil(store.key(), "only the app makes one")
+        let key = try XCTUnwrap(store.key(make: true))
+        XCTAssertEqual(store.key(make: true), key)
+        XCTAssertEqual(store.key(), key)
+        store.clear()
+        XCTAssertNil(store.key(), "gone at sign-out, and so are the links made with it")
+        XCTAssertNotEqual(store.key(make: true), key)
+        store.clear()
+    }
 }

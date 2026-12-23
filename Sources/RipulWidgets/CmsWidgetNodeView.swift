@@ -277,10 +277,12 @@ struct CmsWidgetNodeView: View {
         AnyView(CmsWidgetNodeView(node: child, palette: palette, now: now, linkBase: link == nil ? linkBase : nil, layered: layered))
     }
 
-    /// A spacer has only the room the rest leave: on equal terms it takes a share of the
-    /// height, and the words beside it are cut short.
+    /// A spacer has only the room the rest leave: on equal terms it takes a share of the height, and the words
+    /// beside it are cut short. In a row, as on a page, what fits its content has its width before what fills.
     private var children: some View {
-        ForEach(node.children ?? []) { view($0).layoutPriority($0.kind == "spacer" ? -1 : 0) }
+        ForEach(node.children ?? []) { child in
+            view(child).layoutPriority(child.kind == "spacer" ? -1 : node.kind == "row" ? child.rowPriority : 0)
+        }
     }
 
     private var grid: some View {

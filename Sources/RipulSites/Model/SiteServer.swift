@@ -169,6 +169,8 @@ public enum SiteServerError: Error, Equatable, LocalizedError {
 public protocol SiteServer: Sendable {
     /// Read rows as anyone with this site key would, instead of as the person signed in. Nil for the real server.
     var visitorKey: String? { get }
+    /// The sign-in of whoever is working on the sites, asked for afresh. Nil when there is no asking.
+    func freshToken() async -> String?
     func sites() async throws -> [SiteSummary]
     func site(_ id: String) async throws -> SiteDocument
     /// Saves the parts given, and returns when. Refuses (`changedElsewhere`) when the site is newer than `base`.
@@ -185,9 +187,19 @@ public protocol SiteServer: Sendable {
     func versions(of siteId: String) async throws -> [SiteVersion]
     func keepVersion(of siteId: String, label: String) async throws -> SiteVersion?
     func restore(_ version: SiteVersion, of siteId: String) async throws
+    /// Takes a site away for good, its drafts with it. Refuses one whose pages another site shows.
+    func delete(_ siteId: String) async throws
 }
 
-extension SiteServer { public var visitorKey: String? { nil } }
+extension SiteServer {
+    public var visitorKey: String? { nil }
+    public func freshToken() async -> String? { nil }
+
+    /// Gives a site another name, and leaves everything else as whoever saved last has it.
+    public func rename(_ siteId: String, to name: String) async throws {
+        _ = try await save(siteId, ["name": .string(name)], base: try await site(siteId).updatedAt)
+    }
+}
 
 public enum SitePreference: String, Sendable { case mine = "branch", live = "main" }
 

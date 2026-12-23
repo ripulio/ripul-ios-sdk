@@ -108,8 +108,8 @@ struct CmsListFieldBuilder {
         make(items, theme, reading.isEmpty ? [:] : context(values(), draft: draft, computed: computed))
     }
 
-    /// Only the explicitly named fields are visible. Lists are absent from
-    /// showValues and are exposed as immutable snapshots, never bindings.
+    /// Only the explicitly named fields are visible. Lists are exposed as
+    /// immutable snapshots, never bindings.
     /// A value the form works out is read as the text it comes to.
     func context(_ values: [String: CmsJSON], draft: [String: CmsActionForm.Draft],
                  computed: (String) -> String? = { _ in nil }) -> [String: CmsJSON] {

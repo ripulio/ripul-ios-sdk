@@ -38,6 +38,19 @@ final class CmsFunctionRunnerTests: XCTestCase {
         ]
     )
 
+    /// The limit on an answer is 8 KiB of UTF-8. One character past Latin-1 used to count every other one three times,
+    /// so a list of 2,731 characters with a curly quote in it was turned away.
+    func testAnAnswerWithACurlyQuoteMayBeAsLongAsAnyOther() throws {
+        func answer(_ code: String) -> Result<CmsJSON, CmsFunctionError> {
+            CmsFunctionRunner.evaluateRawSync(CmsFunctionDef(id: "fn_text", slug: "text", name: "Text", inputs: [], resultType: "string", code: code, tests: []),
+                                              namedInputs: [:])
+        }
+        let long = String(repeating: "x", count: 7000)
+        XCTAssertEqual(try answer("function compute(){ return 'x'.repeat(7000) + '\\u2019'; }").get(), .string(long + "\u{2019}"))
+        XCTAssertEqual(try answer("function compute(){ return 'x'.repeat(7000) + '\\u{1F600}\\u00e9'; }").get(), .string(long + "\u{1F600}\u{e9}"))
+        XCTAssertThrowsError(try answer("function compute(){ return '\\u2019'.repeat(2800); }").get())
+    }
+
     func testUTF8SourceAndJSONEndAtTheirExactByteLengths() throws {
         for length in [15, 16, 31, 32, 47, 48, 983, 1024, 1125] {
             let value = String(repeating: "x", count: length) + " £ Café"

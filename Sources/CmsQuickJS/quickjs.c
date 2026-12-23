@@ -4079,10 +4079,25 @@ const char *JS_ToCStringLen2(JSContext *ctx, size_t *plen, JSValueConst val1, BO
         }
     } else {
         const uint16_t *src = str->u.str16;
-        /* Allocate 3 bytes per 16 bit code point. Surrogate pairs may
-           produce 4 bytes but use 2 code points.
-         */
-        str_new = js_alloc_string(ctx, len * 3, 0);
+        int utf8_len = 0;
+        /* CMS patch: the exact size, not 3 bytes per 16 bit code point.
+           JS_STRING_LEN_MAX bounds the result too, so at 3 bytes each one
+           curly quote made a text of 2,731 characters too long to read. */
+        for (pos = 0; pos < len; pos++) {
+            c = src[pos];
+            if (c < 0x80) {
+                utf8_len += 1;
+            } else if (c < 0x800) {
+                utf8_len += 2;
+            } else if (is_hi_surrogate(c) && !cesu8 && pos + 1 < len &&
+                       is_lo_surrogate(src[pos + 1])) {
+                utf8_len += 4;
+                pos++;
+            } else {
+                utf8_len += 3;
+            }
+        }
+        str_new = js_alloc_string(ctx, utf8_len, 0);
         if (!str_new)
             goto fail;
         q = str_new->u.str8;

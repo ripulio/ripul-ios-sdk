@@ -50,8 +50,8 @@ public final class SitePhone: ObservableObject, Identifiable {
 public final class SiteWorkspace: ObservableObject {
     public let editor: SiteEditor
     public let catalogue: SiteBlockCatalogue
-    let feed: CmsSiteFeed
-    let clientConfig: CmsClientConfig
+    /// Whose rows the phones show, and as whom (`SiteShowing.swift`).
+    let showing: SiteShowing
     /// The app the site is edited in, when that is the app running it (`SiteAppEditing`). It draws the draft itself.
     let app: CmsSiteOverlay?
 
@@ -99,7 +99,8 @@ public final class SiteWorkspace: ObservableObject {
     private var isWaiting = false
 
     init(editor: SiteEditor, catalogue: SiteBlockCatalogue, clientConfig: CmsClientConfig, siteKey: CmsSiteKeySummary? = nil,
-         membership: CmsPortalMembership? = nil, borrowsFrom: SiteSummary? = nil, app: CmsSiteOverlay? = nil) {
+         membership: CmsPortalMembership? = nil, visitorKey: String? = nil, doors: [SiteDoor] = [], freshToken: @escaping () async -> String? = { nil },
+         borrowsFrom: SiteSummary? = nil, app: CmsSiteOverlay? = nil) {
         self.editor = editor
         self.app = app
         self.borrowsFrom = borrowsFrom
@@ -108,10 +109,8 @@ public final class SiteWorkspace: ObservableObject {
         var config = clientConfig
         // The rows a phone shows are the ones this site key's rules allow, as on the site itself.
         config.siteKeyId = siteKey?.id
-        self.clientConfig = config
-        feed = CmsSiteFeed(cmsId: editor.readsFrom)
-        feed.publishableKey = siteKey?.publishableKey
-        feed.membership = membership
+        showing = SiteShowing(cmsId: editor.readsFrom, config: config, key: siteKey?.publishableKey, visitorKey: visitorKey, membership: membership, doors: doors, freshToken: freshToken)
+        showing.site = { [weak self] in self?.drawnSite }
         editor.$document.removeDuplicates().sink { [weak self] site in self?.draw(site) }.store(in: &watching)
         editor.objectWillChange.sink { [weak self] _ in self?.objectWillChange.send() }.store(in: &watching)
         editor.$document.map(\.pageIds).removeDuplicates().receive(on: RunLoop.main).sink { [weak self] in self?.leavePages(notIn: $0) }.store(in: &watching)
@@ -132,7 +131,7 @@ public final class SiteWorkspace: ObservableObject {
             let snapshot = await snapshots.snapshot(of: site)
             guard let self else { return }
             drawnSite = snapshot
-            if let app { app.draw(snapshot) } else { feed.show(snapshot) }
+            if let app { app.draw(snapshot) } else { showing.run.feed.show(snapshot) }
             drawing = nil
             if isWaiting { isWaiting = false; draw(editor.document) }
         }

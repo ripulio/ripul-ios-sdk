@@ -21,13 +21,13 @@ private struct CmsHostDataSyncModifier: ViewModifier {
 
     func body(content: Content) -> some View {
         if let revision {
-            content.onChange(of: revision) { _, _ in
+            content.onSettledChange(of: revision) { _ in
                 ChatSlideProbe.afterSlide(key) {
                     runtime.applyHostData(hostData)
                 }
             }
         } else {
-            content.onChange(of: hostData) { _, next in
+            content.onSettledChange(of: hostData) { next in
                 ChatSlideProbe.afterSlide(key) {
                     runtime.applyHostData(next)
                 }

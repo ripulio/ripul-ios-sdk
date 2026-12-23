@@ -112,6 +112,22 @@ struct CmsWidgetEntries<Kind: CmsWidgetKind> {
         return CmsWidgetEntry(date: now, root: root, look: snapshot?.look ?? CmsWidgetLook(json))
     }
 
+    // MARK: A Control Center button
+
+    static func sampleControl() -> CmsShownControl {
+        let now = Date()
+        return CmsShownControl(face: bundled.flatMap { CmsWidgetTimeline.control($0, rows: $0.sampleRows(now: now), at: now) } ?? .blank)
+    }
+
+    /// What it shows now, and the address a press opens. With nobody signed in it is its last state,
+    /// and a press only opens the app.
+    static func control() async -> CmsShownControl {
+        let snapshot = await latest(placed: true).snapshot
+        let widget = snapshot.flatMap { CmsWidgetDeclaration($0.declaration) } ?? bundled
+        let face = widget.flatMap { CmsWidgetTimeline.control($0, rows: snapshot?.rows ?? [:], at: Date()) } ?? .blank
+        return CmsShownControl(face: face, link: snapshot?.linkBase.flatMap { face.link?.url(base: $0) })
+    }
+
     private static func all(_ family: WidgetFamily, _ snapshot: CmsWidgetSnapshot?, picks: [String: String]) -> [CmsWidgetEntry] {
         let now = Date()
         guard let snapshot, let widget = CmsWidgetDeclaration(snapshot.declaration) else {
@@ -121,9 +137,9 @@ struct CmsWidgetEntries<Kind: CmsWidgetKind> {
         }
         let rows = widget.chosen(picks, in: snapshot.rows)
         return CmsWidgetTimeline.dates(widget, rows: rows, now: now).map { date in
-            let root = CmsWidgetTimeline.resolve(widget, rows: rows, family: CmsWidgetFamily.name(family), at: date)
+            let family = CmsWidgetFamily.name(family), root = CmsWidgetTimeline.resolve(widget, rows: rows, family: family, at: date)
             return CmsWidgetEntry(date: date, root: root, look: snapshot.look, linkBase: snapshot.linkBase,
-                                  link: CmsWidgetTimeline.link(widget, root: root, rows: rows, at: date))
+                                  link: CmsWidgetTimeline.link(widget, root: root, rows: rows, family: family, at: date))
         }
     }
 

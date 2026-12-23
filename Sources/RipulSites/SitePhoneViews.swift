@@ -8,12 +8,21 @@ import RipulAgent
 struct SitePhoneScreen: View {
     let phone: SitePhone
     let workspace: SiteWorkspace
+    @ObservedObject private var showing: SiteShowing
     @State private var theme: CmsPortalThemeConfig?
     @State private var trying: Task<Void, Never>?
 
+    init(phone: SitePhone, workspace: SiteWorkspace) {
+        (self.phone, self.workspace) = (phone, workspace)
+        _showing = ObservedObject(wrappedValue: workspace.showing)
+    }
+
     var body: some View {
-        CmsAppView(cmsId: workspace.feed.cmsId, clientConfig: workspace.clientConfig, controller: phone.controller,
-                   initialPageSlug: phone.firstPageSlug, feed: workspace.feed, places: phone.places, theme: theme)
+        let run = showing.run
+        CmsAppView(cmsId: run.feed.cmsId, clientConfig: run.config, controller: phone.controller,
+                   initialPageSlug: run.id == 0 ? phone.firstPageSlug : workspace.page(phone.pageId)?.slug ?? phone.firstPageSlug,
+                   feed: run.feed, places: phone.places, theme: theme)
+            .id(run.id)
             // Only its theme: a phone being moved or resized is not the site changing.
             .onReceive(phone.$theme.removeDuplicates()) { json in
                 trying?.cancel()

@@ -20,6 +20,148 @@ public enum LineageState: String, Codable, Sendable {
     }
 }
 
+/// A linked worktree or Trainyard warm slot attached to a repository on the Mac.
+public struct RepoWorktreeInfo: Codable, Sendable, Identifiable, Hashable {
+    public let path: String
+    /// Checked-out local branch, nil when detached.
+    public let branch: String?
+    public let sha: String?
+    public let dirtyCount: Int
+    public let unpushedCount: Int
+    /// True for Trainyard warm reusable seats (`.../seats/...` or `.../agent-seats/...`).
+    public let isSeat: Bool
+    public let slot: Int?
+    public let isMain: Bool
+    public let ownerChatId: String?
+    public let ownerChatTitle: String?
+    public let purpose: String?
+    public let sizeBytes: Int64?
+    public let lastActivityTimestamp: Double?
+
+    public var id: String { path }
+
+    public init(path: String, branch: String? = nil, sha: String? = nil, dirtyCount: Int = 0, unpushedCount: Int = 0,
+                isSeat: Bool = false, slot: Int? = nil, isMain: Bool = false, ownerChatId: String? = nil,
+                ownerChatTitle: String? = nil, purpose: String? = nil, sizeBytes: Int64? = nil,
+                lastActivityTimestamp: Double? = nil) {
+        self.path = path
+        self.branch = branch
+        self.sha = sha
+        self.dirtyCount = dirtyCount
+        self.unpushedCount = unpushedCount
+        self.isSeat = isSeat
+        self.slot = slot
+        self.isMain = isMain
+        self.ownerChatId = ownerChatId
+        self.ownerChatTitle = ownerChatTitle
+        self.purpose = purpose
+        self.sizeBytes = sizeBytes
+        self.lastActivityTimestamp = lastActivityTimestamp
+    }
+}
+
+/// Auto-parked or manually parked WIP work stored on a `paused/*` ref.
+public struct RepoPausedWork: Codable, Sendable, Identifiable, Hashable {
+    public let ref: String
+    public let sha: String
+    public let timestamp: Double
+    public let subject: String
+    public let chatId: String?
+    public let chatTitle: String?
+    public let purpose: String?
+    public let filesCount: Int?
+    public let slot: Int?
+    public let reason: String?
+
+    public var id: String { ref }
+
+    public init(ref: String, sha: String, timestamp: Double, subject: String, chatId: String? = nil,
+                chatTitle: String? = nil, purpose: String? = nil, filesCount: Int? = nil,
+                slot: Int? = nil, reason: String? = nil) {
+        self.ref = ref
+        self.sha = sha
+        self.timestamp = timestamp
+        self.subject = subject
+        self.chatId = chatId
+        self.chatTitle = chatTitle
+        self.purpose = purpose
+        self.filesCount = filesCount
+        self.slot = slot
+        self.reason = reason
+    }
+}
+
+/// Cached plain-English branch explanation returned by `/git/branch-explain`.
+public struct RepoBranchExplainResult: Codable, Sendable, Equatable {
+    public let branch: String
+    public let sha: String
+    public let headline: String
+    public let summary: String
+    /// `already_in_main` | `merged` | `paused_work` | `active_work` | `stale_unmerged`
+    public let verdict: String
+    public let uniqueCommits: Int
+    public let filesChanged: Int
+    public let insertions: Int
+    public let deletions: Int
+    public let topAreas: [String]
+    public let commits: [String]
+    public let ownerChatId: String?
+    public let ownerChatTitle: String?
+    public let worktreePath: String?
+    public let worktreeDirtyCount: Int?
+
+    public init(branch: String, sha: String, headline: String, summary: String, verdict: String,
+                uniqueCommits: Int, filesChanged: Int, insertions: Int, deletions: Int,
+                topAreas: [String], commits: [String], ownerChatId: String? = nil, ownerChatTitle: String? = nil,
+                worktreePath: String? = nil, worktreeDirtyCount: Int? = nil) {
+        self.branch = branch
+        self.sha = sha
+        self.headline = headline
+        self.summary = summary
+        self.verdict = verdict
+        self.uniqueCommits = uniqueCommits
+        self.filesChanged = filesChanged
+        self.insertions = insertions
+        self.deletions = deletions
+        self.topAreas = topAreas
+        self.commits = commits
+        self.ownerChatId = ownerChatId
+        self.ownerChatTitle = ownerChatTitle
+        self.worktreePath = worktreePath
+        self.worktreeDirtyCount = worktreeDirtyCount
+    }
+}
+
+/// Result of a safe Repo Lineage triage mutation (`deleteBranch`, `archiveAndDeleteBranch`,
+/// `removeWorktree`, `resumePaused`, `tidySafe`).
+public struct RepoBranchTriageResult: Codable, Sendable, Equatable {
+    public let success: Bool
+    public let action: String
+    public let message: String?
+    public let removedBranches: [String]?
+    public let removedWorktrees: [String]?
+    public let archivePath: String?
+    public let resumedPath: String?
+    public let resumedSlot: Int?
+    public let restoredWorkingTree: Bool?
+    public let error: String?
+
+    public init(success: Bool, action: String, message: String? = nil, removedBranches: [String]? = nil,
+                removedWorktrees: [String]? = nil, archivePath: String? = nil, resumedPath: String? = nil,
+                resumedSlot: Int? = nil, restoredWorkingTree: Bool? = nil, error: String? = nil) {
+        self.success = success
+        self.action = action
+        self.message = message
+        self.removedBranches = removedBranches
+        self.removedWorktrees = removedWorktrees
+        self.archivePath = archivePath
+        self.resumedPath = resumedPath
+        self.resumedSlot = resumedSlot
+        self.restoredWorkingTree = restoredWorkingTree
+        self.error = error
+    }
+}
+
 /// One branch placed in the repo's lineage. A local branch and a remote's
 /// copy of it are one branch (`RefDecoration.branchName`).
 public struct LineageBranch: Codable, Sendable, Identifiable, Hashable {
@@ -62,13 +204,36 @@ public struct LineageBranch: Codable, Sendable, Identifiable, Hashable {
     /// reverse, counted along the branch's own line. Both 0 with one copy.
     public let unpushed: Int
     public let unpulled: Int
+    /// True when `git cherry <trunk> <branch>` shows 0 unique commits (every patch is already in trunk).
+    public let patchEquivalent: Bool?
+    /// Live worktree or warm slot path checked out on this branch, if any.
+    public let worktreePath: String?
+    public let worktreeDirtyCount: Int?
+    public let worktreeIsSeat: Bool?
+    public let worktreeSlot: Int?
+    public let worktreeSizeBytes: Int64?
+    /// Chat that created or last committed to this branch/worktree.
+    public let ownerChatId: String?
+    public let ownerChatTitle: String?
+    public let ownerChatActive: Bool?
+    public let ownerChatLastActiveTimestamp: Double?
+    public let isPaused: Bool?
 
     public var id: String { name }
+
+    /// Whether this branch's work is already safely in trunk/base (merged, onLine, or patch-equivalent).
+    public var isAlreadyLanded: Bool {
+        state == .merged || state == .onLine || patchEquivalent == true
+    }
 
     public init(name: String, hasLocal: Bool, hasRemote: Bool, isCurrent: Bool, isTrunk: Bool, sha: String,
                 base: String?, baseIsGuess: Bool, ahead: Int, behind: Int,
                 forkSha: String?, forkTimestamp: Double?, state: LineageState, mergedInto: String?,
-                lastCommitTimestamp: Double, lastCommitSubject: String, unpushed: Int, unpulled: Int) {
+                lastCommitTimestamp: Double, lastCommitSubject: String, unpushed: Int, unpulled: Int,
+                patchEquivalent: Bool? = nil, worktreePath: String? = nil, worktreeDirtyCount: Int? = nil,
+                worktreeIsSeat: Bool? = nil, worktreeSlot: Int? = nil, worktreeSizeBytes: Int64? = nil,
+                ownerChatId: String? = nil, ownerChatTitle: String? = nil, ownerChatActive: Bool? = nil,
+                ownerChatLastActiveTimestamp: Double? = nil, isPaused: Bool? = nil) {
         self.name = name
         self.hasLocal = hasLocal
         self.hasRemote = hasRemote
@@ -87,6 +252,51 @@ public struct LineageBranch: Codable, Sendable, Identifiable, Hashable {
         self.lastCommitSubject = lastCommitSubject
         self.unpushed = unpushed
         self.unpulled = unpulled
+        self.patchEquivalent = patchEquivalent
+        self.worktreePath = worktreePath
+        self.worktreeDirtyCount = worktreeDirtyCount
+        self.worktreeIsSeat = worktreeIsSeat
+        self.worktreeSlot = worktreeSlot
+        self.worktreeSizeBytes = worktreeSizeBytes
+        self.ownerChatId = ownerChatId
+        self.ownerChatTitle = ownerChatTitle
+        self.ownerChatActive = ownerChatActive
+        self.ownerChatLastActiveTimestamp = ownerChatLastActiveTimestamp
+        self.isPaused = isPaused
+    }
+
+    /// Return a copy enriched with host-side patch-equivalence, worktree, and owning-chat metadata.
+    public func enriched(
+        patchEquivalent: Bool? = nil,
+        worktreePath: String? = nil,
+        worktreeDirtyCount: Int? = nil,
+        worktreeIsSeat: Bool? = nil,
+        worktreeSlot: Int? = nil,
+        worktreeSizeBytes: Int64? = nil,
+        ownerChatId: String? = nil,
+        ownerChatTitle: String? = nil,
+        ownerChatActive: Bool? = nil,
+        ownerChatLastActiveTimestamp: Double? = nil,
+        isPaused: Bool? = nil
+    ) -> LineageBranch {
+        LineageBranch(
+            name: name, hasLocal: hasLocal, hasRemote: hasRemote, isCurrent: isCurrent, isTrunk: isTrunk,
+            sha: sha, base: base, baseIsGuess: baseIsGuess, ahead: ahead, behind: behind,
+            forkSha: forkSha, forkTimestamp: forkTimestamp, state: state, mergedInto: mergedInto,
+            lastCommitTimestamp: lastCommitTimestamp, lastCommitSubject: lastCommitSubject,
+            unpushed: unpushed, unpulled: unpulled,
+            patchEquivalent: patchEquivalent ?? self.patchEquivalent,
+            worktreePath: worktreePath ?? self.worktreePath,
+            worktreeDirtyCount: worktreeDirtyCount ?? self.worktreeDirtyCount,
+            worktreeIsSeat: worktreeIsSeat ?? self.worktreeIsSeat,
+            worktreeSlot: worktreeSlot ?? self.worktreeSlot,
+            worktreeSizeBytes: worktreeSizeBytes ?? self.worktreeSizeBytes,
+            ownerChatId: ownerChatId ?? self.ownerChatId,
+            ownerChatTitle: ownerChatTitle ?? self.ownerChatTitle,
+            ownerChatActive: ownerChatActive ?? self.ownerChatActive,
+            ownerChatLastActiveTimestamp: ownerChatLastActiveTimestamp ?? self.ownerChatLastActiveTimestamp,
+            isPaused: isPaused ?? self.isPaused
+        )
     }
 }
 
@@ -98,12 +308,26 @@ public struct RepoLineage: Codable, Sendable {
     /// The host read only the newest part of a very large history, so old
     /// forks may be missing.
     public let truncated: Bool
+    /// Live warm seats and ad-hoc worktrees attached to this repository on the host.
+    public let worktrees: [RepoWorktreeInfo]?
+    /// Auto-parked or manually parked `paused/*` WIP snapshots.
+    public let paused: [RepoPausedWork]?
+    /// Count of local branches safe to tidy (merged, onLine, or patch-equivalent).
+    public let safeTidyBranchCount: Int?
+    /// Count of clean, idle ad-hoc worktrees safe to tidy.
+    public let safeTidyWorktreeCount: Int?
 
-    public init(repoPath: String, trunk: String?, branches: [LineageBranch], truncated: Bool) {
+    public init(repoPath: String, trunk: String?, branches: [LineageBranch], truncated: Bool,
+                worktrees: [RepoWorktreeInfo]? = nil, paused: [RepoPausedWork]? = nil,
+                safeTidyBranchCount: Int? = nil, safeTidyWorktreeCount: Int? = nil) {
         self.repoPath = repoPath
         self.trunk = trunk
         self.branches = branches
         self.truncated = truncated
+        self.worktrees = worktrees
+        self.paused = paused
+        self.safeTidyBranchCount = safeTidyBranchCount
+        self.safeTidyWorktreeCount = safeTidyWorktreeCount
     }
 }
 

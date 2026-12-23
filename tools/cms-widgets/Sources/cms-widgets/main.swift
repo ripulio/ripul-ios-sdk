@@ -37,19 +37,23 @@ do {
     } else {
         data = try Data(contentsOf: URL(fileURLWithPath: site))
     }
-    let file = URL(fileURLWithPath: out)
-    let swift = try CmsWidgetsWriter(site: data, style: values["--style"]).swift(appGroup: group)
-    let before = try? String(contentsOf: file, encoding: .utf8)
-    if checking {
-        guard before.map(CmsWidgetsWriter.fixed) == CmsWidgetsWriter.fixed(swift) else {
-            stop("The site's widgets have changed in a way only a new build can show. Run this without --check, then release the app.", code: 1)
+    let writer = try CmsWidgetsWriter(site: data, style: values["--style"])
+    let file = URL(fileURLWithPath: out), beside = file.deletingLastPathComponent().appendingPathComponent(CmsWidgetsWriter.controlsFile)
+    var files = [(file, try writer.swift(appGroup: group))]
+    if let controls = writer.controls { files.append((beside, controls)) }
+    for (file, swift) in files {
+        let before = try? String(contentsOf: file, encoding: .utf8)
+        if checking {
+            guard before.map(CmsWidgetsWriter.fixed) == CmsWidgetsWriter.fixed(swift) else {
+                stop("The site's widgets have changed in a way only a new build can show. Run this without --check, then release the app.", code: 1)
+            }
+            print("\(file.lastPathComponent) has every name, size and setting the site has.")
+        } else if before == swift {
+            print("\(file.lastPathComponent) is already up to date.")
+        } else {
+            try Data(swift.utf8).write(to: file)
+            print("Wrote \(file.path).")
         }
-        print("\(file.lastPathComponent) has every name, size and setting the site has.")
-    } else if before == swift {
-        print("\(file.lastPathComponent) is already up to date.")
-    } else {
-        try Data(swift.utf8).write(to: file)
-        print("Wrote \(file.path).")
     }
 } catch {
     stop(error.localizedDescription)

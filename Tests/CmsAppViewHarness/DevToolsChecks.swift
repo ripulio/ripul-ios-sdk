@@ -111,6 +111,57 @@ final class DevToolsUITests: XCTestCase {
         change("Support articles", in: "Label", to: "Help", shot: "row")
     }
 
+    /// A box takes the keyboard with the site as it was, and goes on taking words.
+    func testAnEmptyBoxIsTypedIn() {
+        launch("--dev-tools")
+        startEditing()
+        words("Shift timing").tap()
+        let settings = element("Sites.inspector")
+        XCTAssertTrue(settings.waitForExistence(timeout: 10))
+        // The block the card is one of, pulled up by its grip: its size is its own.
+        let grip = element("Sites.grip").coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5))
+        grip.press(forDuration: 0.05, thenDragTo: grip.withOffset(CGVector(dx: 0, dy: -300)))
+        app.buttons["Sites.holder"].firstMatch.tap()
+        let group = element("Sites.group.Size and spacing")
+        for _ in 0..<6 where !group.isHittable { settings.swipeUp(velocity: .slow) }
+        group.tap()
+        let width = element("Sites.field.width").textFields.firstMatch
+        for _ in 0..<4 where !width.isHittable { settings.swipeUp(velocity: .slow) }
+        width.tap()
+        XCTAssertTrue(app.keyboards.firstMatch.waitForExistence(timeout: 5), "it takes the keyboard")
+        sleep(1)
+        XCTAssertFalse(element("SiteAppBar.undo").isEnabled, "with nothing changed")
+        shot("box-1-empty")
+        app.typeText("200px")
+        XCTAssertEqual(width.value as? String, "200px", "every letter, in the box it began in")
+        XCTAssertTrue(element("SiteAppBar.undo").isEnabled, "and that is a change")
+        shot("box-2-typed")
+    }
+
+    /// One that was scrolled to, and not on screen as its group opened (B171).
+    func testALowBoxOverThePagesFootIsTypedIn() {
+        launch("--dev-tools")
+        startEditing()
+        words("Shift timing").tap()
+        XCTAssertTrue(element("Sites.inspector").waitForExistence(timeout: 10))
+        app.buttons["Sites.holder"].firstMatch.tap()
+        app.typeInTheLastBox(shot)
+    }
+
+    /// Beside the page the keyboard comes up over the settings' foot, where this box is (B171). For a phone wide
+    /// enough on its side: `PHONE=iPhone-16-Pro-Max`.
+    func testALowBoxBesideThePageIsTypedIn() throws {
+        XCUIDevice.shared.orientation = .landscapeLeft
+        defer { XCUIDevice.shared.orientation = .portrait }
+        launch("--dev-tools")
+        startEditing()
+        guard app.windows.firstMatch.frame.width > 700 else { throw XCTSkip("too narrow for the settings to stand beside the page") }
+        words("Shift timing").tap()
+        XCTAssertTrue(element("Sites.inspector").waitForExistence(timeout: 10))
+        app.buttons["Sites.holder"].firstMatch.tap()
+        app.typeInTheLastBox(shot)
+    }
+
     /// The first tap each time editing begins, and those after it with the settings up beside the page
     /// or over its foot.
     func testEveryTapOnThePageLands() {
@@ -237,5 +288,26 @@ final class DevToolsUITests: XCTestCase {
         picture.name = name
         picture.lifetime = .keepAlways
         add(picture)
+    }
+}
+
+extension XCUIApplication {
+    /// Opens a block's own size, scrolls to its last box, low in its list, and types in it.
+    func typeInTheLastBox(_ shot: (String) -> Void) {
+        let settings = descendants(matching: .any)["Sites.inspector"].firstMatch
+        let group = descendants(matching: .any)["Sites.group.Size and spacing"].firstMatch
+        let box = descendants(matching: .any)["Sites.field.borderWidth"].firstMatch.textFields.firstMatch
+        for _ in 0..<14 where !group.isHittable { settings.swipeUp() }
+        group.tap()
+        for _ in 0..<8 where !box.isHittable { settings.swipeUp(velocity: .slow) }
+        shot("low-box-1")
+        box.tap()
+        XCTAssertTrue(keyboards.firstMatch.waitForExistence(timeout: 5), "it takes the keyboard")
+        sleep(1)
+        shot("low-box-2")
+        XCTAssertTrue(keyboards.firstMatch.exists, "and keeps it")
+        typeText("2px")
+        XCTAssertEqual(box.value as? String, "2px", "every letter")
+        shot("low-box-3")
     }
 }

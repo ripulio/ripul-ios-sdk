@@ -7,13 +7,13 @@ import RipulAgent
 /// thread: a site can pass a megabyte.
 public struct SitesClient: SiteServer, @unchecked Sendable {
     private let config: CmsClientConfig
-    private let freshToken: (() async -> String?)?
+    private let renew: (() async -> String?)?
     private let session: URLSession
 
     /// `freshToken` asks for a new sign-in token: the one `config` has runs out while an app sleeps.
     public init(config: CmsClientConfig, freshToken: (() async -> String?)? = nil, session: URLSession = .shared) {
         self.config = config
-        self.freshToken = freshToken
+        renew = freshToken
         self.session = session
     }
 
@@ -40,6 +40,8 @@ public struct SitesClient: SiteServer, @unchecked Sendable {
             throw SiteServerError.changedElsewhere
         }
     }
+
+    public func delete(_ siteId: String) async throws { _ = try await call(path(siteId), "DELETE") }
 
     // MARK: - Drafts
 
@@ -102,6 +104,8 @@ public struct SitesClient: SiteServer, @unchecked Sendable {
 
     private func path(_ id: String) -> String { "/admin/cms-definitions/\(encoded(id))" }
     private func path(_ draft: SiteDraft) -> String { "\(path(draft.siteId))/branches/\(encoded(draft.id))" }
+    public func freshToken() async -> String? { if let renew { await renew() } else { await config.getToken() } }
+
     private func encoded(_ part: String) -> String { part.addingPercentEncoding(withAllowedCharacters: .alphanumerics.union(.init(charactersIn: "-_."))) ?? part }
 
     /// A refusal with its code, for the callers that act on one.
@@ -125,7 +129,7 @@ public struct SitesClient: SiteServer, @unchecked Sendable {
         }
         var (data, status) = try await send(request, as: await config.getToken())
         // Turned away before anything was done, so it can be asked again.
-        if status == 401, let freshToken { (data, status) = try await send(request, as: await freshToken()) }
+        if status == 401, let renew { (data, status) = try await send(request, as: await renew()) }
         let json = data.isEmpty ? .null : (try? SiteJSON.decode(data)) ?? .null
         guard (200..<300).contains(status) else {
             if status == 401 { throw SiteServerError.signedOut }

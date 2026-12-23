@@ -138,6 +138,7 @@ struct CmsRunningActivitySync: ViewModifier {
     }
 
     private func sync(_ spec: CmsRunningRecordSpec, _ entry: SyncKey?) {
+        guard !runtime.client.keepsNothing else { return }
         let siteId = runtime.cmsId
         let mine = Activity<CmsRunningActivityAttributes>.activities.filter { $0.attributes.siteId == siteId && $0.attributes.query == spec.query }
         Task {
