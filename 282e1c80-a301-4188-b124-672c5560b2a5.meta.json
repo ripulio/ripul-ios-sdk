@@ -821,6 +821,12 @@
       "sha": "008f59df8dfce45ce13ca65b006e53f69013e4ce",
       "subject": "docs(memories): WAC Next's memories live in its own repository now",
       "timestamp": "2026-12-23T14:12:04.000Z"
+    },
+    {
+      "repo": "wacnext-saved",
+      "sha": "86855a6d9ca548087ea104b9f520025bf0dcc6d5",
+      "subject": "docs(WACNext): the app has moved to wac-app/wac_next_ios",
+      "timestamp": "2026-12-23T14:12:28.000Z"
     }
   ],
   "composerGoal": "Giving WAC Next its own repository",
@@ -1104,5 +1110,5 @@
     }
   ],
   "tags": [],
-  "updatedAt": "2026-12-23T14:14:34.316Z"
+  "updatedAt": "2026-12-23T14:15:16.622Z"
 }
