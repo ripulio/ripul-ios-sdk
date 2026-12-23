@@ -1115,6 +1115,12 @@
       "sha": "465ab64fe781ea00d2f70f504aaefdbf05e09d76",
       "subject": "feat(android): an app too old for its site shows the way to the newest one",
       "timestamp": "2026-12-23T20:31:17.000Z"
+    },
+    {
+      "repo": "wac_next_ios",
+      "sha": "246a0d70a754c1641d5a2f6daa2af3cc0a1bb398",
+      "subject": "The stand-in server can lay over a site's settings too",
+      "timestamp": "2026-12-23T20:36:35.000Z"
     }
   ],
   "composerGoal": "SDK 0.8.4, then staying signed in",
@@ -1573,5 +1579,5 @@
     }
   ],
   "tags": [],
-  "updatedAt": "2026-12-23T20:36:38.945Z"
+  "updatedAt": "2026-12-23T20:38:39.168Z"
 }
