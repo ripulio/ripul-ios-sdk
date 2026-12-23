@@ -1133,9 +1133,21 @@
       "sha": "42b8d2bac0ac58ea792663b6d2f743fa8712811d",
       "subject": "feat(cms, ios-sdk): the iPhone shares, and draws a QR code a camera can read",
       "timestamp": "2026-12-23T20:48:28.000Z"
+    },
+    {
+      "repo": "web-clock",
+      "sha": "ff5e9cf6e89c70abebbaaca93473c033574b81cb",
+      "subject": "refactor(ios-sdk): the QR code uses Apple's typed generator",
+      "timestamp": "2026-12-23T20:49:08.000Z"
+    },
+    {
+      "repo": "wac_next_ios",
+      "sha": "bdb48c530b0d5d96282de25618128c3dd7e60ba3",
+      "subject": "The profile read has the person's invite code",
+      "timestamp": "2026-12-23T20:49:10.000Z"
     }
   ],
-  "composerGoal": "SDK 0.8.4, then staying signed in",
+  "composerGoal": "Update page, invites and reviews",
   "contributors": [
     {
       "clientId": "web-user_3AONWcmlO5RS8dj3lRzQZtYXFxA",
@@ -1285,8 +1297,8 @@
       "toolName": "Write"
     }
   ],
-  "goal": "Close WAC Next's gaps with wac's app: SDK 0.8.4, then phone number, currency and situation, and staying signed in through the update",
-  "goalSetAt": "2026-12-23T19:54:22.868Z",
+  "goal": "Next WAC Next build: it can tell people to update, invites friends with a QR code, and asks for a review after a shift",
+  "goalSetAt": "2026-12-23T20:50:21.539Z",
   "id": "cli_282e1c80-a301-4188-b124-672c5560b2a5",
   "milestones": [
     {
@@ -1591,5 +1603,5 @@
     }
   ],
   "tags": [],
-  "updatedAt": "2026-12-23T20:49:52.480Z"
+  "updatedAt": "2026-12-23T20:50:44.354Z"
 }
