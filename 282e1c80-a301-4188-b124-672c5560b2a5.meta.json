@@ -1313,6 +1313,12 @@
       "sha": "7d0b1d6ad979aed8a32cb0a881f1476489e23d68",
       "subject": "feat: a phone number can be changed from Settings, and every sign-out asks",
       "timestamp": "2026-12-23T23:33:11.000Z"
+    },
+    {
+      "repo": "wac_next_ios",
+      "sha": "b4e7018d95e0a6d3217ae5eb5563bb334e43ba20",
+      "subject": "docs: what is still missing before WAC Next replaces wac, tonight",
+      "timestamp": "2026-12-23T23:35:29.000Z"
     }
   ],
   "composerGoal": "Adding Dispute your pay to WAC Next",
@@ -1823,5 +1829,5 @@
     }
   ],
   "tags": [],
-  "updatedAt": "2026-12-23T23:35:32.726Z"
+  "updatedAt": "2026-12-23T23:37:16.168Z"
 }
