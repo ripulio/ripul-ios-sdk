@@ -1097,6 +1097,12 @@
       "sha": "c14d86213ae9142117cf00bc83258d6fb26628ef",
       "subject": "Release v0.8.4 — sync from monorepo RipulAgent SDK",
       "timestamp": "2026-12-23T20:05:48.000Z"
+    },
+    {
+      "repo": "wac_next_ios",
+      "sha": "812217dcf18feef24763442050e8c5abcf5ab100",
+      "subject": "Build on Ripul's SDK 0.8.4",
+      "timestamp": "2026-12-23T20:09:44.000Z"
     }
   ],
   "composerGoal": "SDK 0.8.4, then staying signed in",
@@ -1456,11 +1462,11 @@
       "at": "2026-12-23T18:54:42.136Z",
       "author": "agent",
       "createdAt": "2026-12-23T18:54:42.154Z",
-      "detail": "Checked first on exactly that code: the app's 124 own tests and the app on a simulator. 0.8.3 stops iOS asking for motion access at wac out when location was refused. Next: the widgets part, then one build for the install page.",
+      "detail": "0.8.4: wac in works straight after opening the app, a site's library holds 192 operations, and the developer tools have the theme editor. Checked with the app's 124 tests and on a simulator.",
       "id": "ms_my0hs9ug_eeoh",
       "kind": "delivered",
-      "title": "Ripul's SDK 0.8.2 and 0.8.3 are released, and WAC Next builds on them",
-      "updatedAt": "2026-12-23T19:05:39.147Z"
+      "title": "Ripul's SDK 0.8.2, 0.8.3 and 0.8.4 are released, and WAC Next builds on them",
+      "updatedAt": "2026-12-23T20:09:48.671Z"
     },
     {
       "anchor": {
@@ -1469,11 +1475,11 @@
       "at": "2026-12-23T19:29:34.666Z",
       "author": "agent",
       "createdAt": "2026-12-23T19:29:34.716Z",
-      "detail": "Build 202612231921: Add a job with role, rate and overtime rules, the wac Premium page, the overtime payday question, and tonight's fixes. 124 app tests and 259 site tests pass on its code.",
+      "detail": "Build 202612232009. Wac in works straight after opening, a phone set up from a backup stays signed in, and the developer tools have the theme editor.",
       "id": "ms_my0j14ga_ouym",
       "kind": "delivered",
-      "title": "A new WAC Next build is on the install page, on SDK 0.8.3",
-      "updatedAt": "2026-12-23T19:29:34.716Z"
+      "title": "A new WAC Next build is on the install page, on SDK 0.8.4",
+      "updatedAt": "2026-12-23T20:15:31.374Z"
     },
     {
       "anchor": {
@@ -1555,5 +1561,5 @@
     }
   ],
   "tags": [],
-  "updatedAt": "2026-12-23T20:09:48.277Z"
+  "updatedAt": "2026-12-23T20:31:20.773Z"
 }
