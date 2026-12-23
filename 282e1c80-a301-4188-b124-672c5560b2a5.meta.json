@@ -1001,16 +1001,106 @@
       "sha": "816b7288a5a36a5bf4db5ff411b1de74da20f911",
       "subject": "Release v0.8.3 — sync from monorepo RipulAgent SDK",
       "timestamp": "2026-12-23T19:05:26.000Z"
+    },
+    {
+      "repo": "web-clock",
+      "sha": "75815b75e019b45a44f5dc05cc997703be1b15d7",
+      "subject": "fix(android example): WAC Next reads the site its key belongs to",
+      "timestamp": "2026-12-23T19:06:34.000Z"
+    },
+    {
+      "repo": "wac_next_ios",
+      "sha": "4d90b177273c48ec5fab6b0877d153fdfbc44077",
+      "subject": "wip: asking for an account to be deleted, before it is published",
+      "timestamp": "2026-12-23T19:17:02.000Z"
+    },
+    {
+      "repo": "wac_next_ios",
+      "sha": "31a7005b6589c939b8edb1a34293bb37f3518ceb",
+      "subject": "Build on Ripul's SDK 0.8.3",
+      "timestamp": "2026-12-23T19:20:25.000Z"
+    },
+    {
+      "repo": "wac_next_ios",
+      "sha": "362ef670dc0dca5662e13dbb5ba324f2614a9800",
+      "subject": "Contact us reads the same help read as every other page",
+      "timestamp": "2026-12-23T19:21:30.000Z"
+    },
+    {
+      "repo": "wac_next_ios",
+      "sha": "bd6289e30ffa3b755db5d01e3018ea85f0821f3c",
+      "subject": "Merge main into delete-account",
+      "timestamp": "2026-12-23T19:22:37.000Z"
+    },
+    {
+      "repo": "wac_next_ios",
+      "sha": "50b066ddc9878380018b356d7f348dc331b186d4",
+      "subject": "A stand-in server, to try the sites' unpublished parts in the real app",
+      "timestamp": "2026-12-23T19:24:35.000Z"
+    },
+    {
+      "repo": "wac_next_ios",
+      "sha": "fee13c04b32bc30c0cca3e2fdf53cf427403d557",
+      "subject": "A new phone stays signed in",
+      "timestamp": "2026-12-23T19:33:58.000Z"
+    },
+    {
+      "repo": "delete-account",
+      "sha": "6dd6c9ba31073472182b2d5e7e4c1f835affa830",
+      "subject": "The list: a new phone and deleting an account are done",
+      "timestamp": "2026-12-23T19:42:52.000Z"
+    },
+    {
+      "repo": "wac_next_ios",
+      "sha": "73459ee7dd5830d6b7d37090f686a6a589a98d1d",
+      "subject": "Delete account, under Sign out in Settings",
+      "timestamp": "2026-12-23T19:51:36.000Z"
+    },
+    {
+      "repo": "delete-account",
+      "sha": "e13942da832038bb01d3b63fda11adc18809cc59",
+      "subject": "Email, date of birth and gender in the profile, and people without a full name can save it",
+      "timestamp": "2026-12-23T19:51:49.000Z"
+    },
+    {
+      "repo": "wac_next_ios",
+      "sha": "021a9d13242f098f0039fef33a21cb3310f3152d",
+      "subject": "The profile has email, date of birth and gender",
+      "timestamp": "2026-12-23T19:53:40.000Z"
+    },
+    {
+      "repo": "web-clock",
+      "sha": "e73ee0adc7f171aa9fe9eb17db2a87edbe982aaa",
+      "subject": "feat(cms): a site's operations library may hold 192 operations",
+      "timestamp": "2026-12-23T19:53:46.000Z"
+    },
+    {
+      "repo": "wac_next_ios",
+      "sha": "23a7a0f75e6acd3d9bd4e9254f9c57a1ea37a8c4",
+      "subject": "docs(memories): blank answers, the library's limit, and making a new form",
+      "timestamp": "2026-12-23T19:54:13.000Z"
+    },
+    {
+      "repo": "web-clock",
+      "sha": "1ad523297f6f71171ff7d334e1e75ccb3b1a01bd",
+      "subject": "test(ios-sdk): the widget's check for fresh rows is answered every time it asks",
+      "timestamp": "2026-12-23T20:05:36.000Z"
+    },
+    {
+      "repo": "ripul-ios-sdk",
+      "sha": "c14d86213ae9142117cf00bc83258d6fb26628ef",
+      "subject": "Release v0.8.4 — sync from monorepo RipulAgent SDK",
+      "timestamp": "2026-12-23T20:05:48.000Z"
     }
   ],
-  "composerGoal": "Releasing SDK 0.8.2 and WAC Next",
+  "composerGoal": "SDK 0.8.4, then staying signed in",
   "contributors": [
     {
       "clientId": "web-user_3AONWcmlO5RS8dj3lRzQZtYXFxA",
       "clientType": "web",
       "displayName": "Peter Maude",
       "firstSeenAt": "2026-12-21T23:46:12.285Z",
-      "lastSeenAt": "2026-12-23T18:31:33.140Z"
+      "lastSeenAt": "2026-12-23T19:56:46.035Z"
     }
   ],
   "createdAt": "2026-12-21T23:46:12.299Z",
@@ -1153,8 +1243,8 @@
       "toolName": "Write"
     }
   ],
-  "goal": "Release the engine fixes as SDK 0.8.2, then a WAC Next build on it for people to install",
-  "goalSetAt": "2026-12-23T18:20:56.843Z",
+  "goal": "Close WAC Next's gaps with wac's app: SDK 0.8.4, then phone number, currency and situation, and staying signed in through the update",
+  "goalSetAt": "2026-12-23T19:54:22.868Z",
   "id": "cli_282e1c80-a301-4188-b124-672c5560b2a5",
   "milestones": [
     {
@@ -1365,6 +1455,45 @@
       "kind": "delivered",
       "title": "Ripul's SDK 0.8.2 and 0.8.3 are released, and WAC Next builds on them",
       "updatedAt": "2026-12-23T19:05:39.147Z"
+    },
+    {
+      "anchor": {
+        "ts": 1798054174666
+      },
+      "at": "2026-12-23T19:29:34.666Z",
+      "author": "agent",
+      "createdAt": "2026-12-23T19:29:34.716Z",
+      "detail": "Build 202612231921: Add a job with role, rate and overtime rules, the wac Premium page, the overtime payday question, and tonight's fixes. 124 app tests and 259 site tests pass on its code.",
+      "id": "ms_my0j14ga_ouym",
+      "kind": "delivered",
+      "title": "A new WAC Next build is on the install page, on SDK 0.8.3",
+      "updatedAt": "2026-12-23T19:29:34.716Z"
+    },
+    {
+      "anchor": {
+        "ts": 1798055501515
+      },
+      "at": "2026-12-23T19:51:41.515Z",
+      "author": "agent",
+      "createdAt": "2026-12-23T19:51:41.583Z",
+      "detail": "Settings → Delete account asks why, says what is deleted, and sends wac the same request its own app does. Live for every build and the website. Tried for real on a spare test account.",
+      "id": "ms_my0jtk97_x23h",
+      "kind": "delivered",
+      "title": "People can delete their account in WAC Next, as Apple requires",
+      "updatedAt": "2026-12-23T19:51:41.583Z"
+    },
+    {
+      "anchor": {
+        "ts": 1798055629750
+      },
+      "at": "2026-12-23T19:53:49.750Z",
+      "author": "agent",
+      "createdAt": "2026-12-23T19:53:49.822Z",
+      "detail": "Live on the sites. Before, somebody without a full name couldn't save their profile at all. Phone number, currency and situation wait for room in the library, which the next SDK makes.",
+      "id": "ms_my0jwb7a_j1py",
+      "kind": "delivered",
+      "title": "The profile in WAC Next has email, date of birth and gender, and always saves",
+      "updatedAt": "2026-12-23T19:53:49.822Z"
     }
   ],
   "modelHistory": [],
@@ -1376,7 +1505,7 @@
       "group": "web",
       "id": "human-user_3AONWcmlO5RS8dj3lRzQZtYXFxA",
       "kind": "human",
-      "lastSeenAt": "2026-12-23T18:31:33.217Z"
+      "lastSeenAt": "2026-12-23T19:56:46.103Z"
     },
     {
       "displayName": "Claude",
@@ -1420,5 +1549,5 @@
     }
   ],
   "tags": [],
-  "updatedAt": "2026-12-23T19:06:00.201Z"
+  "updatedAt": "2026-12-23T20:05:51.938Z"
 }
