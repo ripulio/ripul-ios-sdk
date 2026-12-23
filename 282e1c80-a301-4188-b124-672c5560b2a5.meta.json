@@ -1283,6 +1283,12 @@
       "sha": "2a7a0ea5ed66b47b31714ad0425b86e096cfb7a4",
       "subject": "fix(cms): a form's list that failed is asked for once, not several times a second",
       "timestamp": "2026-12-23T22:57:22.000Z"
+    },
+    {
+      "repo": "web-clock",
+      "sha": "6fb61228efea1417244b4c89ad60cde382934c7d",
+      "subject": "fix(cms): a form's list that failed is asked for once, not several times a second",
+      "timestamp": "2026-12-23T23:04:04.000Z"
     }
   ],
   "composerGoal": "Adding Dispute your pay to WAC Next",
@@ -1780,5 +1786,5 @@
     }
   ],
   "tags": [],
-  "updatedAt": "2026-12-23T23:04:08.106Z"
+  "updatedAt": "2026-12-23T23:07:17.125Z"
 }
