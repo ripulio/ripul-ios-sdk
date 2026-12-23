@@ -1199,9 +1199,15 @@
       "sha": "17721924cf737dbf74bbc7c7f2851c061ee8f863",
       "subject": "fix(cms): the linter knows a choice made on the page before, and says which part is wrong",
       "timestamp": "2026-12-23T21:40:01.000Z"
+    },
+    {
+      "repo": "wac_next_ios",
+      "sha": "d1c78c94b76c34a216aa8a0c8d16e1ca82a65302",
+      "subject": "feat: inviting friends, exporting from the Legal hub, and a review after a shift are live",
+      "timestamp": "2026-12-23T21:45:18.000Z"
     }
   ],
-  "composerGoal": "Update page, invites and reviews",
+  "composerGoal": "Records for a whole year",
   "contributors": [
     {
       "clientId": "web-user_3AONWcmlO5RS8dj3lRzQZtYXFxA",
@@ -1351,8 +1357,8 @@
       "toolName": "Write"
     }
   ],
-  "goal": "Next WAC Next build: it can tell people to update, invites friends with a QR code, and asks for a review after a shift",
-  "goalSetAt": "2026-12-23T20:50:21.539Z",
+  "goal": "WAC Next: Records shows a whole year or any stretch of dates, as wac's app does",
+  "goalSetAt": "2026-12-23T21:45:49.713Z",
   "id": "cli_282e1c80-a301-4188-b124-672c5560b2a5",
   "milestones": [
     {
@@ -1571,11 +1577,11 @@
       "at": "2026-12-23T19:29:34.666Z",
       "author": "agent",
       "createdAt": "2026-12-23T19:29:34.716Z",
-      "detail": "Build 202612232009. Wac in works straight after opening, a phone set up from a backup stays signed in, and the developer tools have the theme editor.",
+      "detail": "Built on SDK 0.8.5: it can tell people to update, share an invite, ask for a review, and refresh itself when a site is published.",
       "id": "ms_my0j14ga_ouym",
       "kind": "delivered",
-      "title": "A new WAC Next build is on the install page, on SDK 0.8.4",
-      "updatedAt": "2026-12-23T20:15:31.374Z"
+      "title": "A new WAC Next build is on the install page (202612232105)",
+      "updatedAt": "2026-12-23T21:45:49.023Z"
     },
     {
       "anchor": {
@@ -1602,6 +1608,32 @@
       "kind": "delivered",
       "title": "The profile in WAC Next has email, date of birth and gender, and always saves",
       "updatedAt": "2026-12-23T19:53:49.822Z"
+    },
+    {
+      "anchor": {
+        "ts": 1798062347938
+      },
+      "at": "2026-12-23T21:45:47.938Z",
+      "author": "agent",
+      "createdAt": "2026-12-23T21:45:47.959Z",
+      "detail": "Live on the site. Profile has your own QR code and link; the Legal hub exports PDF and Excel for any dates and jobs; a finished shift asks for an App Store review when wac's server says so. Seen working in the app.",
+      "id": "ms_my0nwazo_yde0",
+      "kind": "delivered",
+      "title": "WAC Next: inviting friends, exporting any dates, and asking for a review",
+      "updatedAt": "2026-12-23T21:45:47.959Z"
+    },
+    {
+      "anchor": {
+        "ts": 1798060375000
+      },
+      "at": "2026-12-23T21:12:55.000Z",
+      "author": "catch-up",
+      "createdAt": "2026-12-23T21:45:56.282Z",
+      "detail": "The database was reading a whole site for every query on a page and overloaded on 23 December (20:21 to 20:24). Each server now keeps the site it has read until it changes. Live and tested with six opens at once.",
+      "id": "ms_my0nwhev_dh7c",
+      "kind": "delivered",
+      "title": "Sites no longer fail when many people open them at once",
+      "updatedAt": "2026-12-23T21:45:56.282Z"
     }
   ],
   "modelHistory": [],
@@ -1657,5 +1689,5 @@
     }
   ],
   "tags": [],
-  "updatedAt": "2026-12-23T21:45:21.606Z"
+  "updatedAt": "2026-12-23T22:13:56.785Z"
 }
