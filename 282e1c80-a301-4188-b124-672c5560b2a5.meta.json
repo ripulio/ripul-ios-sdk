@@ -809,6 +809,18 @@
       "sha": "2006a8c883e7dd25702d6db644d6ef81147a48c3",
       "subject": "Release v0.8.0 — sync from monorepo RipulAgent SDK",
       "timestamp": "2026-12-23T14:09:39.000Z"
+    },
+    {
+      "repo": "wac_next_ios",
+      "sha": "ed9f912c22522228f9ceef2c37940bc540fce9b3",
+      "subject": "docs(memories): what agents have learned about WAC Next, moved here from Ripul's repository",
+      "timestamp": "2026-12-23T14:12:02.000Z"
+    },
+    {
+      "repo": "web-clock",
+      "sha": "008f59df8dfce45ce13ca65b006e53f69013e4ce",
+      "subject": "docs(memories): WAC Next's memories live in its own repository now",
+      "timestamp": "2026-12-23T14:12:04.000Z"
     }
   ],
   "composerGoal": "Giving WAC Next its own repository",
@@ -1092,5 +1104,5 @@
     }
   ],
   "tags": [],
-  "updatedAt": "2026-12-23T14:12:07.670Z"
+  "updatedAt": "2026-12-23T14:14:34.316Z"
 }
