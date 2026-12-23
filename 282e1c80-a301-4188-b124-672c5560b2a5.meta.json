@@ -1337,6 +1337,12 @@
       "sha": "6fbe5cf56e2fbd87dd18dbc425616b57b18959a2",
       "subject": "feat(cms): cards can add photos and PDFs, and open them",
       "timestamp": "2026-12-23T23:37:17.000Z"
+    },
+    {
+      "repo": "wac_next_ios",
+      "sha": "86c792dd7baf18ed2ef213dca55e626d88b1a00f",
+      "subject": "feat: the library knows a person's documents",
+      "timestamp": "2026-12-23T23:40:03.000Z"
     }
   ],
   "composerGoal": "Adding Dispute your pay to WAC Next",
@@ -1709,11 +1715,11 @@
       "at": "2026-12-23T19:29:34.666Z",
       "author": "agent",
       "createdAt": "2026-12-23T19:29:34.716Z",
-      "detail": "Built on SDK 0.8.5: it can tell people to update, share an invite, ask for a review, and refresh itself when a site is published.",
+      "detail": "Engine 0.8.6: signing out asks first, and a year's chart shows worked and scheduled side by side. Builds from before 20:09 on 23 December get no more changes to how things are read, so install this one.",
       "id": "ms_my0j14ga_ouym",
       "kind": "delivered",
-      "title": "A new WAC Next build is on the install page (202612232105)",
-      "updatedAt": "2026-12-23T21:45:49.023Z"
+      "title": "A new WAC Next build is on the install page (202612232246)",
+      "updatedAt": "2026-12-23T23:42:33.857Z"
     },
     {
       "anchor": {
@@ -1847,5 +1853,5 @@
     }
   ],
   "tags": [],
-  "updatedAt": "2026-12-23T23:40:06.736Z"
+  "updatedAt": "2026-12-23T23:42:51.268Z"
 }
