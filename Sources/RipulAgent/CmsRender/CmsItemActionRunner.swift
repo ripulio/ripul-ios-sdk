@@ -51,6 +51,9 @@ final class CmsItemActionRunner: ObservableObject {
         var label: String
         var destructive: Bool
         var query: String?
+        /// A host action waiting on its question, with the row it is for, in place of a mutation.
+        var host: String?
+        var row: [String: CmsJSON]?
     }
     struct Ask { var slug: String; var params: [String: CmsJSON]; var inputs: [CmsActionInputDef]; var label: String }
 
@@ -142,8 +145,13 @@ final class CmsItemActionRunner: ObservableObject {
             } else {
                 recordForm = CmsRecordFormRequest(spec: spec, row: row ?? [:])
             }
-        case .openHost(let name, let params):
-            runtime.invokeCardHostAction(name, params: params, row: row)
+        case .openHost(let name, let params, let asks):
+            if let asks, !held {
+                confirm = Confirm(slug: "", params: params, title: asks.title ?? label, message: asks.message,
+                                  label: asks.label ?? label, destructive: true, host: name, row: row)
+            } else {
+                runtime.invokeCardHostAction(name, params: params, row: row)
+            }
         case .openWeb(let address, let title):
             CmsWebPage.open(address, title: title, row: row, runtime: runtime)
         case .run(let slug, let inputs, _):
@@ -202,7 +210,9 @@ struct CmsItemActionRunnerPresenter: ViewModifier {
             .ripulAlert(runner.confirm?.title ?? runner.confirm?.label ?? "", isPresented: Binding(get: { runner.confirm != nil }, set: { if !$0 { runner.confirm = nil } })) {
                 Button("Cancel", role: .cancel) {}
                 Button(runner.confirm?.label ?? "OK", role: runner.confirm?.destructive == true ? .destructive : nil) {
-                    if let c = runner.confirm { Task { await runner.execute(c.slug, params: c.params, runtime: runtime, shownBy: c.query) } }
+                    guard let c = runner.confirm else { return }
+                    if let host = c.host { runtime.invokeCardHostAction(host, params: c.params, row: c.row) }
+                    else { Task { await runner.execute(c.slug, params: c.params, runtime: runtime, shownBy: c.query) } }
                 }
             } message: {
                 Text(runner.confirm?.message ?? "")

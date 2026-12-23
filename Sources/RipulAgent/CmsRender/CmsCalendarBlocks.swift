@@ -325,12 +325,13 @@ struct CmsSimpleCalendarBlockView: View {
         #endif
     }
 
-    private func reportSeries(_ config: [String: CmsJSON]) -> CmsReportPeriod.DaySeries? {
-        guard let series = config.object("daySeries") else { return nil }
+    /// The kinds the bars are split into: `daySeries` for days, `monthSeries` for months and years.
+    private func reportSeries(_ config: [String: CmsJSON], months: Bool) -> CmsReportPeriod.Series? {
+        guard let series = config.object(months ? "monthSeries" : "daySeries") else { return nil }
         if series.string("filterParam") != nil, case .ready(let params) = runtime.resolveParams(for: querySlug) {
-            return CmsReportPeriod.DaySeries(series, params: params)
+            return CmsReportPeriod.Series(series, params: params)
         }
-        return CmsReportPeriod.DaySeries(series, params: [:])
+        return CmsReportPeriod.Series(series, params: [:])
     }
 
     @ViewBuilder
@@ -343,10 +344,10 @@ struct CmsSimpleCalendarBlockView: View {
         case .days, .months:
             let horizontal = period.display == .months
             if case .ok(let result) = runtime.state(for: querySlug) {
-                let series = horizontal ? nil : reportSeries(config)
+                let series = reportSeries(config, months: horizontal)
                 let items = series?.items ?? []
                 let data = period.buckets(rows: result.rows, dateColumn: dateColumn,
-                                          valueColumn: config.string("valueColumn") ?? "value", daySeries: series)
+                                          valueColumn: config.string("valueColumn") ?? "value", series: series)
                 CmsReportBars(buckets: data, horizontal: horizontal, unit: config.string("unit") ?? "",
                               tint: accent, minimum: config.double(horizontal ? "monthScale" : "dayScale") ?? 0,
                               series: items, colors: items.map { runtime.color($0.color) ?? accent }, theme: runtime.theme)

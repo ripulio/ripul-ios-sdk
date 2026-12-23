@@ -75,6 +75,10 @@ public final class SiteWorkspace: ObservableObject {
     var isTyping = false
     /// A block is being chosen, to go here.
     @Published var adds: SiteAddition?
+    /// The sheet that is up: the bar over the page asks for one as the page itself does.
+    @Published var sheet: SitePanel?
+    /// Several phones at once, each smaller, on an iPhone.
+    @Published var isWide = false
 
     private var lastTool: String?
     /// Take up the tool that was put down, after using the app for a moment.
@@ -223,6 +227,10 @@ public final class SiteWorkspace: ObservableObject {
         }
         phones.append(phone)
         activeID = phone.id
+        #if !targetEnvironment(macCatalyst)
+        // Side by side they are drawn to one scale. A Mac's desk sizes each by itself, at every point of a drag.
+        phone.$setup.dropFirst().receive(on: DispatchQueue.main).sink { [weak self] _ in self?.objectWillChange.send() }.store(in: &watching)
+        #endif
         phone.$pageId.dropFirst().receive(on: RunLoop.main).sink { [weak self, weak phone] _ in
             if let phone { self?.turnedPage(on: phone) }
         }.store(in: &watching)
@@ -249,9 +257,11 @@ public final class SiteWorkspace: ObservableObject {
         for model in missing { open(page, on: RipulPhoneSetup(phone: model)) }
     }
 
+    /// The one beside it is in hand next.
     public func close(_ phone: SitePhone) {
-        phones.removeAll { $0.id == phone.id }
-        if activeID == phone.id { activeID = phones.last?.id }
+        guard let place = phones.firstIndex(where: { $0.id == phone.id }) else { return }
+        phones.remove(at: place)
+        if activeID == phone.id { activeID = phones.isEmpty ? nil : phones[min(place, phones.count - 1)].id }
     }
 
     /// Line the phones up in the order they stand.

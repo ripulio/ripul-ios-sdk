@@ -971,7 +971,7 @@ final class CmsTabBarFeatureRunner: ObservableObject {
             runtime.openSidebar(edge: edge)
         case .openForm(let spec):
             recordForm = CmsRecordFormRequest(spec: spec, row: row ?? [:])
-        case .openHost(let name, let params):
+        case .openHost(let name, let params, _):
             runtime.invokeCardHostAction(name, params: params, row: row)
         case .openWeb(let address, let title):
             CmsWebPage.open(address, title: title, row: row, runtime: runtime)

@@ -15,7 +15,11 @@ struct SitesFixture: View {
 
     var body: some View {
         if let server {
-            RipulSitesView(clientConfig: config, server: server)
+            // Over the app's tabs, and under its bar, as in Ripul.
+            TabView {
+                RipulSitesView(clientConfig: config, server: server, openSidebar: {}).tabItem { Label("Sites", systemImage: "rectangle.3.group") }
+                Color.clear.tabItem { Label("Elsewhere", systemImage: "ellipsis") }
+            }
         } else {
             ProgressView().task {
                 PretendWebsite.kept = nil

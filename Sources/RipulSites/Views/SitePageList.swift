@@ -61,8 +61,11 @@ struct SitePageList: View {
     @ViewBuilder
     private func menu(_ page: SiteWorkspace.Page) -> some View {
         if workspace.app == nil {
-            Button("Open on Another Phone", systemImage: "plus.rectangle.on.rectangle") { workspace.open(page); chose() }
+            // On an iPhone it is seen beside the others.
+            Button("Open on Another Phone", systemImage: "plus.rectangle.on.rectangle") { workspace.open(page); workspace.isWide = true; chose() }
+            #if targetEnvironment(macCatalyst)
             Button("Open on Every Size", systemImage: "rectangle.split.3x1") { workspace.openEverySize(of: page); chose() }
+            #endif
         }
         Button("Rename…", systemImage: "pencil") { newName = page.title; renames = page }
         Button("Duplicate", systemImage: "plus.square.on.square") { editor.duplicatePage(page.id) }

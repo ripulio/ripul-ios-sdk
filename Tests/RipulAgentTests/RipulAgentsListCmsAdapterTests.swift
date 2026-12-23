@@ -131,7 +131,7 @@ final class RipulAgentsListCmsAdapterTests: XCTestCase {
         XCTAssertTrue(cloudResolved.fullSwipeTrailing)
         XCTAssertEqual(cloudResolved.trailing.count, 1)
         XCTAssertEqual(cloudResolved.trailing[0].label, "Archive")
-        if case .openHost(let host, let params) = cloudResolved.trailing[0].action {
+        if case .openHost(let host, let params, _) = cloudResolved.trailing[0].action {
             XCTAssertEqual(host, "agents.rowAction")
             XCTAssertEqual(params["verb"]?.stringValue, "archive")
         } else {

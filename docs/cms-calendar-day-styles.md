@@ -182,9 +182,9 @@ What differs from WAC:
 - **The columns are narrower:** about 49 points against WAC's 57 (the calendar's 12-point padding and 6-point gaps). So three coins, 47 points across, nearly meet the next day's.
 - **Logos are filled into the circle;** WAC fits them inside it. They look the same for square logos.
 
-## Weekly and short-range bar charts
+## Bar charts for a week, a year or a chosen stretch
 
-On iOS, `simpleCalendar.props.periodReport.daySeries` can split each day's `valueColumn` total into adjacent bars. Set `column` to the category field in the calendar query. Give each entry in `items` a unique string `value`, an optional label for VoiceOver and an optional theme or CSS colour. The order of the items determines the order of the bars.
+A `periodReport` draws bars by day for a week or up to seven days, by month for a year or 40 days and over, and by year past twelve months. `simpleCalendar.props.periodReport.daySeries` (on iPhone and the web) can split each day's `valueColumn` total into adjacent bars. Set `column` to the category field in the calendar query. Give each entry in `items` a unique string `value`, an optional label for VoiceOver and an optional theme or CSS colour. The order of the items determines the order of the bars.
 
 ```json
 {
@@ -201,7 +201,9 @@ On iOS, `simpleCalendar.props.periodReport.daySeries` can split each day's `valu
 }
 ```
 
-The optional `filterParam` names a query parameter containing the selected category values. It accepts the comma-separated text from a list selector or a multi-value parameter. An empty selection keeps every configured series. Each selected category retains its slot across the week, including days when it has no entries. Only rows matching a configured category contribute to this plot. The chart scales to the largest single bar. Omitting `daySeries` keeps the original daily total. Month and year buckets always use the ordinary aggregate.
+The optional `filterParam` names a query parameter containing the selected category values. It accepts the comma-separated text from a list selector or a multi-value parameter. An empty selection keeps every configured series. Each selected category retains its slot across the week, including days when it has no entries. Only rows matching a configured category contribute to this plot. The chart scales to the largest single bar. Omitting `daySeries` keeps the original daily total.
+
+`monthSeries`, the same shape, splits a month's or a year's bar in the longer charts (SDK 0.8.6 and later; an older app draws one bar). It is set apart from `daySeries` because the colours often differ: the long chart sits straight on the masthead's fill, where a colour chosen for a white card can fall under the 3:1 a bar needs. The query gives one row for each month and kind, or any number of rows inside the month, which are added up.
 
 ## Tapping a day: its details
 

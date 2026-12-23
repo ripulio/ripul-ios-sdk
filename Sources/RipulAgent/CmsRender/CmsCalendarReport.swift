@@ -116,9 +116,9 @@ struct CmsReportPeriod: Equatable {
         }
     }
 
-    /// A filtered series keeps its own slot even on days without a value.
-    /// This keeps the position and colour of each category stable for the week.
-    struct DaySeries {
+    /// A filtered series keeps its own slot even on days or months without a value.
+    /// This keeps the position and colour of each category stable along the chart.
+    struct Series {
         struct Item {
             let value: String
             let label: String
@@ -160,7 +160,7 @@ struct CmsReportPeriod: Equatable {
         let values: [Double]
         var value: Double { values.reduce(0, +) }
 
-        func description(series: [DaySeries.Item]) -> String {
+        func description(series: [Series.Item]) -> String {
             let amounts = zip(series, values).compactMap { item, amount in
                 amount == 0 ? nil : "\(item.label) \(amount.formatted())"
             }
@@ -169,14 +169,13 @@ struct CmsReportPeriod: Equatable {
     }
 
     func buckets(rows: [[String: CmsJSON]], dateColumn: String, valueColumn: String,
-                 daySeries: DaySeries? = nil) -> [Bucket] {
+                 series: Series? = nil) -> [Bucket] {
         guard display == .days || display == .months else { return [] }
         let component: Calendar.Component = display == .days ? .day : .month
         guard let base = calendar.dateInterval(of: component, for: first)?.start else { return [] }
         // Keep multi-year custom ranges readable with annual groups.
         let group: Calendar.Component = component == .month &&
             (calendar.dateComponents([.month], from: base, to: last).month ?? 0) >= 12 ? .year : component
-        let series = group == .day ? daySeries : nil
         let empty = Array(repeating: 0.0, count: series?.items.count ?? 1)
         var totals: [Date: [Double]] = [:]
         for row in rows {
@@ -213,7 +212,7 @@ struct CmsReportBars: View {
     let unit: String
     let tint: Color
     let minimum: Double
-    let series: [CmsReportPeriod.DaySeries.Item]
+    let series: [CmsReportPeriod.Series.Item]
     let colors: [Color]
     let theme: CmsPortalTheme
 
@@ -251,7 +250,9 @@ struct CmsReportBars: View {
                         let scale = CGFloat(value / limit)
                         let bar: CGRect
                         if horizontal {
-                            bar = CGRect(x: box.minX, y: place.y - 6, width: box.width * scale, height: 12)
+                            let h = series.isEmpty ? 12 : width
+                            let y = place.y + (CGFloat(i) - CGFloat(count - 1) / 2) * slot
+                            bar = CGRect(x: box.minX, y: y - h / 2, width: box.width * scale, height: h)
                         } else {
                             let w = series.isEmpty ? 16 : width
                             let x = place.x + (CGFloat(i) - CGFloat(count - 1) / 2) * slot

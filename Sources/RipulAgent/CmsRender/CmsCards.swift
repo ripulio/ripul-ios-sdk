@@ -77,8 +77,9 @@ enum CmsCardAction: Equatable {
     /// `open: { form: { mutationSlug, values, deleteMutationSlug, load } }`:
     /// the record form, filled from the card's row.
     case openForm(CmsRowFormSpec)
-    /// `open: { host: name, params? }`: something only the app does (sign out, navigate host tab), from `CmsRuntime.hostActions` / `onHostAction`.
-    case openHost(String, params: [String: CmsJSON] = [:])
+    /// `open: { host: name, params?, confirm? }`: something only the app does (sign out, navigate host tab), from
+    /// `CmsRuntime.hostActions` / `onHostAction`, after the question when it has one.
+    case openHost(String, params: [String: CmsJSON] = [:], asks: CmsHostQuestion? = nil)
     /// `open: { web: address, title }`: a web page inside the app (CmsWebPage).
     case openWeb(String, title: String?)
     case run(String, inputs: [String: CmsJSON], pending: String?)
@@ -104,7 +105,7 @@ enum CmsCardAction: Equatable {
             else if let tab = open.string("tab") { self = .openTab(tab) }
             else if let edge = open.string("sidebar") { self = .openSidebar(edge == "right" ? "right" : "left") }
             else if let form = CmsRowFormSpec(open["form"]) { self = .openForm(form) }
-            else if let host = open.string("host"), !host.isEmpty { self = .openHost(host, params: open.object("params") ?? [:]) }
+            else if let host = open.string("host"), !host.isEmpty { self = .openHost(host, params: open.object("params") ?? [:], asks: CmsHostQuestion(open["confirm"])) }
             else if let web = open.string("web"), !web.isEmpty { self = .openWeb(web, title: open.string("title")) }
             else { return nil }
         } else if let run = o.string("run"), !run.isEmpty {
@@ -120,6 +121,21 @@ enum CmsCardAction: Equatable {
 
     static func modalOpenKey(_ blockSlug: String) -> String {
         blockSlug.isEmpty ? "" : "modal:\(blockSlug)"
+    }
+}
+
+/// `open: { host, confirm: { title?, message, label? } }`: asked before the app does it, as signing out should be.
+struct CmsHostQuestion: Equatable {
+    var title: String?
+    var message: String
+    /// The button that goes ahead; the action's own label without one.
+    var label: String?
+
+    init?(_ json: CmsJSON?) {
+        guard let o = json?.objectValue, let message = o.string("message"), !message.isEmpty else { return nil }
+        self.message = message
+        title = o.string("title").flatMap { $0.isEmpty ? nil : $0 }
+        label = o.string("label").flatMap { $0.isEmpty ? nil : $0 }
     }
 }
 
@@ -145,7 +161,7 @@ struct CmsCardButton: Equatable {
 extension CmsCardAction {
     /// Whether this can be done here: a host action only when the app handles its name (or registers a catch-all handler).
     func available(hostActions: Set<String>, hasCatchAll: Bool = false) -> Bool {
-        if case .openHost(let name, _) = self { return hasCatchAll || hostActions.contains(name) }
+        if case .openHost(let name, _, _) = self { return hasCatchAll || hostActions.contains(name) }
         return true
     }
 }

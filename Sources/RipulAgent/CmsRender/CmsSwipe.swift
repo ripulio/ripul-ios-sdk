@@ -58,7 +58,7 @@ enum CmsSwipe {
             return .openWeb(web, title: open.string("title"))
         }
         if let host = open.string("host")?.trimmingCharacters(in: .whitespaces), !host.isEmpty {
-            return .openHost(host, params: open.object("params") ?? [:])
+            return .openHost(host, params: open.object("params") ?? [:], asks: CmsHostQuestion(open["confirm"]))
         }
         return nil
     }

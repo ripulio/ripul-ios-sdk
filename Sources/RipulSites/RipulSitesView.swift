@@ -1,39 +1,44 @@
 #if os(iOS)
+import Combine
 import SwiftUI
 import RipulAgent
 
-/// The Sites section: every site, and the one open for work.
+/// The Sites section: every site, and the one open for work, under the app's own bar.
 public struct RipulSitesView: View {
     private let server: SiteServer
     private let clientConfig: CmsClientConfig
-    /// Told when a site opens or closes, for the app to hide its own bar.
+    /// Told which site is open, for the app to leave the left edge to its way back.
     @Binding private var openedSite: String?
+    /// The button at the left of the list's bar. Nil, there is none.
+    private let openSidebar: (() -> Void)?
+    /// What the bar has for help, by the screen's name.
+    private let screenTip: ((String) -> AnyView)?
     @StateObject private var model: SitesModel
 
-    public init(clientConfig: CmsClientConfig, openedSite: Binding<String?> = .constant(nil), server: SiteServer? = nil) {
+    public init(clientConfig: CmsClientConfig, openedSite: Binding<String?> = .constant(nil), server: SiteServer? = nil,
+                openSidebar: (() -> Void)? = nil, screenTip: ((String) -> AnyView)? = nil) {
         let server = server ?? SitesClient(config: clientConfig)
         self.server = server
         self.clientConfig = clientConfig
+        self.openSidebar = openSidebar
+        self.screenTip = screenTip
         _openedSite = openedSite
         _model = StateObject(wrappedValue: SitesModel(server: server, clientConfig: clientConfig))
     }
 
     public var body: some View {
         content
-            .onChange(of: model.open?.site.name) { _, name in openedSite = name }
+            .onChange(of: model.isIn ? model.visit?.name : model.open?.site.name) { _, name in openedSite = name }
             .task { await model.load() }
     }
 
     #if targetEnvironment(macCatalyst)
-    @ViewBuilder
     private var content: some View {
-        if let open = model.open { workspace(open) } else { SitesHome(model: model) }
+        Group { if let open = model.open { workspace(open) } else { SitesHome(model: model) } }
+            .ripulTopBarInset { if model.open == nil { SitesBar(model: model, state: model.bar, width: 0, openSidebar: openSidebar, screenTip: screenTip) } }
     }
     #else
-    // Over everything: a phone's screen has no room to spare for the app's own tab bar.
-    private var content: some View {
-        SitesHome(model: model).fullScreenCover(item: Binding(get: { model.open }, set: { if $0 == nil { model.close() } })) { workspace($0) }
-    }
+    private var content: some View { SitesPages(model: model, openSidebar: openSidebar, screenTip: screenTip) { workspace($0) } }
     #endif
 
     private func workspace(_ open: SitesModel.Open) -> some View {
@@ -51,7 +56,7 @@ final class SitesModel: ObservableObject {
     @Published private(set) var sites: [SiteSummary]? { didSet { shelf = SiteShelf(sites ?? []) } }
     private(set) var shelf = SiteShelf()
     @Published private(set) var problem: String?
-    @Published private(set) var open: Open?
+    @Published private(set) var open: Open? { didSet { bar.follow(open?.workspace); follow(open) } }
     /// The site being fetched, and why the last one didn't open.
     @Published private(set) var opening: String?
     @Published var openProblem: String?
@@ -61,6 +66,19 @@ final class SitesModel: ObservableObject {
     @Published var renames: SiteSummary?
     @Published var removal: SiteRemoval?
     @Published var changeProblem: String?
+
+    // On an iPhone a site has a page of its own, which slides in over the list.
+    /// The site whose page it is, from the moment it is asked for until the page has slid away.
+    @Published private(set) var visit: SiteSummary?
+    /// The page is in, over the list.
+    @Published var isIn = false
+    /// What is on it, once it is there.
+    var shown: Open? { open?.site.id == visit?.id ? open : nil }
+    /// The drafts the open site has, to go to from its name.
+    @Published private(set) var versions: [SiteDraft] = []
+    let bar = SitesBarState()
+    private var loading: Task<Void, Never>?
+    private var following: AnyCancellable?
 
     private let server: SiteServer
     private let clientConfig: CmsClientConfig
@@ -79,8 +97,12 @@ final class SitesModel: ObservableObject {
         } catch { problem = SiteWords.of(error) }
     }
 
-    /// Open a site; one with drafts asks which.
+    /// Open a site. A Mac asks which of its drafts; an iPhone goes to the one that was open last, and the others are
+    /// under the site's name.
     func choose(_ site: SiteSummary) {
+        #if !targetEnvironment(macCatalyst)
+        turn(to: site) { [weak self] in await self?.lastDraft(of: site) }
+        #else
         guard site.draftCount > 0 else { show(site); return }
         guard opening == nil else { return }
         opening = site.id
@@ -89,28 +111,95 @@ final class SitesModel: ObservableObject {
             opening = nil
             if drafts.isEmpty { show(site) } else { choice = Choice(site: site, drafts: drafts) }
         }
+        #endif
     }
 
     /// Open a site, or carry on with a draft of it.
     func show(_ site: SiteSummary, draft: SiteDraft? = nil) {
+        #if !targetEnvironment(macCatalyst)
+        turn(to: site) { draft }
+        #else
         guard opening == nil else { return }
         opening = site.id
         Task {
             defer { opening = nil }
+            do { arrive(at: site, with: try await workspace(for: site, draft: draft)) } catch { openProblem = SiteWords.of(error) }
+        }
+        #endif
+    }
+
+    private func workspace(for site: SiteSummary, draft: SiteDraft?) async throws -> SiteWorkspace {
+        async let document = server.site(draft?.id ?? site.id)
+        async let catalogue = SiteBlockCatalogue.bundled()
+        let key = await siteKey(for: site.id)
+        let editor = SiteEditor(site: try await document, draft: draft, server: server)
+        let base = site.showsPagesOf.flatMap { base in sites?.first { $0.id == base } }
+        return SiteWorkspace(editor: editor, catalogue: await catalogue, clientConfig: clientConfig, siteKey: key.key, membership: key.membership,
+                             visitorKey: server.visitorKey, doors: SiteDoor.all(of: site, among: sites ?? [], keys: siteKeys ?? []),
+                             freshToken: { [server] in await server.freshToken() }, borrowsFrom: base)
+    }
+
+    private func arrive(at site: SiteSummary, with workspace: SiteWorkspace) {
+        open = Open(site: site, workspace: workspace)
+        Task { await workspace.showing.restore() }
+    }
+
+    #if !targetEnvironment(macCatalyst)
+    // MARK: - A page of its own
+
+    /// The page slides in at once, and the site follows. When it is another version of the site already on it, that one
+    /// stays until this is there.
+    private func turn(to site: SiteSummary, _ draft: @escaping () async -> SiteDraft?) {
+        loading?.cancel()
+        let slides = !isIn
+        if visit?.id != site.id { versions = [] }
+        (visit, openProblem, opening, isIn) = (site, nil, site.id, true)
+        loading = Task {
+            // Phones drawn for the first time would hold the slide up.
+            let slid = Task { if slides { try? await Task.sleep(for: .milliseconds(400)) } }
             do {
-                async let document = server.site(draft?.id ?? site.id)
-                async let catalogue = SiteBlockCatalogue.bundled()
-                let key = await siteKey(for: site.id)
-                let editor = SiteEditor(site: try await document, draft: draft, server: server)
-                let base = site.showsPagesOf.flatMap { base in sites?.first { $0.id == base } }
-                let workspace = SiteWorkspace(editor: editor, catalogue: await catalogue, clientConfig: clientConfig, siteKey: key.key, membership: key.membership,
-                                              visitorKey: server.visitorKey, doors: SiteDoor.all(of: site, among: sites ?? [], keys: siteKeys ?? []),
-                                              freshToken: { [server] in await server.freshToken() }, borrowsFrom: base)
-                open = Open(site: site, workspace: workspace)
-                Task { await workspace.showing.restore() }
-            } catch { openProblem = SiteWords.of(error) }
+                let workspace = try await workspace(for: site, draft: await draft())
+                await slid.value
+                try Task.checkCancellation()
+                arrive(at: site, with: workspace)
+            } catch { if !Task.isCancelled { openProblem = SiteWords.of(error) } }
+            if !Task.isCancelled { opening = nil }
         }
     }
+
+    /// The page has slid away. What was on it goes, and the list may have changed.
+    func left() {
+        guard !isIn, visit != nil else { return }
+        loading?.cancel()
+        (visit, open, opening, openProblem, versions) = (nil, nil, nil, nil, [])
+        visits += 1
+        Task { await load() }
+    }
+
+    private static func place(of site: SiteSummary.ID) -> String { "ripul.sites.draft.\(site)" }
+
+    /// The draft of a site that was open when it was last left on this phone.
+    private func lastDraft(of site: SiteSummary) async -> SiteDraft? {
+        guard let id = UserDefaults.standard.string(forKey: Self.place(of: site.id)) else { return nil }
+        return await drafts(of: site).first { $0.id == id }
+    }
+
+    /// Which version is open is kept for next time, and the others are read again: the first change makes a draft, and
+    /// publishing ends one.
+    private func follow(_ open: Open?) {
+        following = open.map { open in
+            open.workspace.editor.$draft.map(\.?.id).removeDuplicates().receive(on: DispatchQueue.main).sink { [weak self] draft in
+                UserDefaults.standard.set(draft, forKey: Self.place(of: open.site.id))
+                Task { [weak self] in
+                    guard let drafts = await self?.drafts(of: open.site), self?.open?.id == open.id else { return }
+                    self?.versions = drafts
+                }
+            }
+        }
+    }
+    #else
+    private func follow(_ open: Open?) {}
+    #endif
 
     func rename(_ site: SiteSummary, to name: String) {
         let name = name.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -144,9 +233,13 @@ final class SitesModel: ObservableObject {
     }
 
     func close() {
+        #if targetEnvironment(macCatalyst)
         open = nil
         visits += 1
         Task { await load() }
+        #else
+        isIn = false
+        #endif
     }
 
     func drafts(of site: SiteSummary) async -> [SiteDraft] { ((try? await server.drafts(of: site.id)) ?? []).filter { !$0.isPublished } }
@@ -205,9 +298,11 @@ struct SitesHome: View {
         }
         .background(Color.ripul(.surfaceSunken))
         .refreshable { await model.load() }
-        .ripulAlert("Couldn't open it", isPresented: Binding(get: { model.openProblem != nil }, set: { if !$0 { model.openProblem = nil } })) {
+        // An iPhone's page says it itself while there is nothing else on it.
+        .ripulAlert("Couldn't open it", isPresented: Binding(get: { model.openProblem != nil && (!model.isIn || model.shown != nil) }, set: { if !$0 { model.openProblem = nil } })) {
             Button("OK") {}
         } message: { Text(verbatim: model.openProblem ?? "") }
+        #if targetEnvironment(macCatalyst)
         .ripulConfirmationDialog(model.choice.map { "\($0.site.name) has \($0.drafts.count == 1 ? "a draft" : "\($0.drafts.count) drafts")" } ?? "",
                                  isPresented: Binding(get: { model.choice != nil }, set: { if !$0 { model.choice = nil } }), titleVisibility: .visible) {
             if let choice = model.choice {
@@ -215,6 +310,7 @@ struct SitesHome: View {
                 Button("Open the Live Site") { model.show(choice.site) }
             }
         }
+        #endif
         .ripulAlert("Rename Site", isPresented: Binding(get: { model.renames != nil }, set: { if !$0 { model.renames = nil } })) {
             TextField("Name", text: $newName)
             Button("Cancel", role: .cancel) {}

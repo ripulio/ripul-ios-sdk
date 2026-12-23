@@ -147,7 +147,7 @@ public struct GlassTopBarScope {
     public struct Option: Identifiable {
         public let id: String
         public let title: String
-        /// An SF Symbol.
+        /// An SF Symbol. Empty for the one shown now, it leaves the lozenge's room to the words.
         public let icon: String
 
         public init(id: String, title: String, icon: String) {
@@ -833,7 +833,7 @@ public struct GlassTopBar<MenuContent: View, CenterContent: View, LeadingContent
     private var defaultTitleContent: some View {
         HStack(spacing: switchesScope && hasScreenTip ? 6 : 8) {
             HStack(spacing: 8) {
-                if let scope {
+                if let scope, !scope.current.icon.isEmpty {
                     // Beside both lines and drawn as the Machines panel draws a
                     // Mac's icon. As a caption-sized grey glyph inside the
                     // subtitle it was there, and nobody saw it.

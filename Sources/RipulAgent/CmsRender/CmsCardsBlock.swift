@@ -126,7 +126,10 @@ struct CmsCardsBlockView: View {
         }
         .ripulAlert(confirm?.title ?? "Confirm", isPresented: Binding(get: { confirm != nil }, set: { if !$0 { confirm = nil } })) {
             Button("Cancel", role: .cancel) {}
-            Button(confirm?.label ?? "Run", role: confirm?.destructive == true ? .destructive : nil) { if let c = confirm { execute(c.slug, params: c.params, card: c.card, pending: c.pending) } }
+            Button(confirm?.label ?? "Run", role: confirm?.destructive == true ? .destructive : nil) {
+                guard let c = confirm else { return }
+                if let host = c.host { runHost(host, params: c.params, card: c.card) } else { execute(c.slug, params: c.params, card: c.card, pending: c.pending) }
+            }
         } message: {
             Text(confirm?.message ?? "")
         }
@@ -417,6 +420,8 @@ struct CmsCardsBlockView: View {
         var label: String
         var message: String
         var destructive = false
+        /// A host action waiting on its question, in place of a mutation.
+        var host: String? = nil
     }
 
     private struct Ask {
@@ -424,6 +429,15 @@ struct CmsCardsBlockView: View {
         var inputs: [CmsActionInputDef]
         var label: String
         var onSave: ([String: CmsJSON]) async -> String?
+    }
+
+    private func runHost(_ name: String, params: [String: CmsJSON], card: CmsCardInstance) {
+        if let sheet = cardSheets[name] {
+            refreshOnDismiss = sheet.refreshing
+            hostSheet = .init(name: name, params: params, row: card.row)
+        } else {
+            runtime.invokeCardHostAction(name, params: params, row: card.row)
+        }
     }
 
     private func perform(_ action: CmsCardAction, card: CmsCardInstance, parts: CmsCardParts, label: String = "Run",
@@ -498,12 +512,12 @@ struct CmsCardsBlockView: View {
             } else {
                 recordForm = CmsRecordFormRequest(spec: spec, row: card.row ?? [:])
             }
-        case .openHost(let name, let params):
-            if let sheet = cardSheets[name] {
-                refreshOnDismiss = sheet.refreshing
-                hostSheet = .init(name: name, params: params, row: card.row)
+        case .openHost(let name, let params, let asks):
+            if let asks, !held {
+                confirm = Confirm(slug: "", params: params, card: card, title: asks.title ?? label, label: asks.label ?? label,
+                                  message: asks.message, destructive: true, host: name)
             } else {
-                runtime.invokeCardHostAction(name, params: params, row: card.row)
+                runHost(name, params: params, card: card)
             }
         case .openWeb(let address, let title):
             CmsWebPage.open(address, title: title, row: card.row, runtime: runtime)

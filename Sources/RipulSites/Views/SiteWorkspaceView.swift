@@ -11,7 +11,6 @@ struct SiteWorkspaceView: View {
     let close: () -> Void
     /// Open another site (nil for this one), or a draft of it.
     let open: (SiteSummary?, SiteDraft?) -> Void
-    @State private var sheet: SitePanel?
     @State private var undoes: SiteVersion?
     @State private var problem: String?
     @State private var saidWhose = false
@@ -30,13 +29,13 @@ struct SiteWorkspaceView: View {
         Group {
             #if targetEnvironment(macCatalyst)
             // In a row of their own: over the desk they would be behind the phones, which are windows.
-            SiteMacWorkspace(workspace: workspace, name: name, close: close, sheet: $sheet, notices: AnyView(notices))
+            SiteMacWorkspace(workspace: workspace, name: name, close: close, sheet: $workspace.sheet, notices: AnyView(notices))
             #else
             if workspace.app != nil {
-                SiteAppBar(workspace: workspace, close: close, sheet: $sheet, notices: AnyView(notices), panel: { AnyView(panel($0)) })
+                SiteAppBar(workspace: workspace, close: close, sheet: $workspace.sheet, notices: AnyView(notices), panel: { AnyView(panel($0)) })
             } else {
                 // Over the top of the desk: whatever is up covers its foot.
-                SitePhoneWorkspace(workspace: workspace, name: name, close: close, sheet: $sheet, notices: AnyView(notices), panel: { AnyView(panel($0)) })
+                SitePhoneWorkspace(workspace: workspace, notices: AnyView(notices), panel: { AnyView(panel($0)) })
             }
             #endif
         }
@@ -44,7 +43,7 @@ struct SiteWorkspaceView: View {
         #if targetEnvironment(macCatalyst)
         // An iPhone's are all `SitePhoneWorkspace`'s: only one can be up there.
         .ripulSheet(item: $workspace.adds) { SiteAddView(workspace: workspace, to: $0) }
-        .ripulSheet(item: $sheet, size: sheet?.isForm == true ? .form : .page) { panel($0) }
+        .ripulSheet(item: $workspace.sheet, size: workspace.sheet?.isForm == true ? .form : .page) { panel($0) }
         #endif
         .onAppear { if workspace.phones.isEmpty, let first = workspace.pages.first(where: \.isHome) ?? workspace.pages.first { workspace.open(first) } }
         .task { await keepPicture() }
@@ -64,7 +63,7 @@ struct SiteWorkspaceView: View {
     /// What a website asks for itself is asked for in a sheet. One that signs in on its own page alone is gone to at once.
     private func signIn(at door: SiteDoor, inPrivate: Bool) {
         guard let signIn = workspace.showing.signIn(at: door) else { return }
-        guard door.form.fields.isEmpty, let visit = signIn.visit(from: SiteSignInSheet.scheme) else { return sheet = .signIn(door) }
+        guard door.form.fields.isEmpty, let visit = signIn.visit(from: SiteSignInSheet.scheme) else { return workspace.sheet = .signIn(door) }
         Task {
             // Closed without signing in, there is nothing to say.
             guard let back = try? await web.authenticate(using: visit.url, callbackURLScheme: visit.scheme, preferredBrowserSession: inPrivate ? .ephemeral : .shared) else { return }

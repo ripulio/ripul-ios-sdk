@@ -56,6 +56,18 @@ final class CmsCardAccessoryTests: XCTestCase {
         XCTAssertNil(CmsCardAction(json(["open": ["host": ""]])))
     }
 
+    func testAHostActionCanAskFirst() throws {
+        let action = CmsCardAction(json(["open": ["host": "signOut", "confirm": ["title": "Log out", "message": "Are you sure you want to log out?"]]]))
+        guard case .openHost(let name, _, let asks) = action else { return XCTFail("Expected a host action") }
+        XCTAssertEqual(name, "signOut")
+        XCTAssertEqual(asks?.title, "Log out")
+        XCTAssertEqual(asks?.message, "Are you sure you want to log out?")
+        XCTAssertNil(asks?.label, "the button then says what the action is called")
+        XCTAssertTrue(try XCTUnwrap(action).available(hostActions: ["signOut"]))
+        // Nothing to ask is no question.
+        XCTAssertEqual(CmsCardAction(json(["open": ["host": "signOut", "confirm": ["title": "Log out", "message": ""]]])), .openHost("signOut"))
+    }
+
     func testAHostTabGivesWayToASiteTabOfTheSameId() {
         XCTAssertEqual(CmsAppLayout.shownHostTabIDs(["account", "help"], sitePageSlugs: ["home", "account"]), ["help"])
         XCTAssertEqual(CmsAppLayout.shownHostTabIDs(["account"], sitePageSlugs: ["home"]), ["account"])

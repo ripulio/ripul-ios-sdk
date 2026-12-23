@@ -23,6 +23,9 @@ struct SitePhoneScreen: View {
                    initialPageSlug: run.id == 0 ? phone.firstPageSlug : workspace.page(phone.pageId)?.slug ?? phone.firstPageSlug,
                    feed: run.feed, places: phone.places, theme: theme)
             .id(run.id)
+            // Not there to be pressed while it asks who it is: a touch goes straight to a page at rest, past whatever SwiftUI
+            // draws over it (`CoastScrollTouchFastPath`), and the buttons over this one never heard theirs.
+            .allowsHitTesting(!showing.asks)
             .overlay { if showing.asks { SitePhoneSignIn(workspace: workspace, showing: showing).transition(.opacity) } }
             .animation(.default, value: showing.asks)
             // Only its theme: a phone being moved or resized is not the site changing.
@@ -37,7 +40,23 @@ struct SitePhoneScreen: View {
     }
 }
 
-/// What stands over a phone on the desk: its page, its model, and a way to put it away.
+/// The site's pages, to put one on a phone.
+private struct SitePhonePageMenu: View {
+    @ObservedObject var phone: SitePhone
+    let workspace: SiteWorkspace
+
+    var body: some View {
+        ForEach(workspace.pages) { page in
+            Button(page.title, systemImage: page.id == phone.pageId ? "checkmark" : page.symbol ?? "doc") {
+                phone.controller.open(pageSlug: page.slug)
+                workspace.activeID = phone.id
+            }
+        }
+    }
+}
+
+#if targetEnvironment(macCatalyst)
+/// What stands over a phone on a Mac's desk: its page, its model, and a way to put it away.
 struct SitePhoneTitle: View {
     @ObservedObject var phone: SitePhone
     @ObservedObject var workspace: SiteWorkspace
@@ -64,14 +83,7 @@ struct SitePhoneTitle: View {
     }
 
     private func pageMenu(isFixed: Bool) -> some View {
-            RipulMenu {
-                ForEach(workspace.pages) { page in
-                    Button(page.title, systemImage: page.id == phone.pageId ? "checkmark" : page.symbol ?? "doc") {
-                        phone.controller.open(pageSlug: page.slug)
-                        workspace.activeID = phone.id
-                    }
-                }
-            } label: {
+            RipulMenu { SitePhonePageMenu(phone: phone, workspace: workspace) } label: {
                 HStack(spacing: 3) {
                     Text(page?.title ?? "Page")
                         .font(.ripul(SiteText.label, weight: .semibold))
@@ -108,17 +120,118 @@ struct SitePhoneTitle: View {
                 .accessibilityIdentifier("Sites.phone.close")
     }
 }
+#else
+/// Over a phone on an iPhone's own screen: which page it is on, and which iPhone it is. Each is the app's glass button,
+/// the size of a finger.
+struct SitePhoneButtons: View {
+    static let height: CGFloat = 44
+    @ObservedObject var phone: SitePhone
+    @ObservedObject var workspace: SiteWorkspace
+    /// Side by side there is less room, and the model goes by its number.
+    let isShort: Bool
+
+    var body: some View {
+        RipulGlassCluster(spacing: 8) {
+            RipulMenu { SitePhonePageMenu(phone: phone, workspace: workspace) } label: { label(workspace.page(phone.pageId)?.title ?? "Page") }
+                .accessibilityLabel("Page: \(workspace.page(phone.pageId)?.title ?? "")")
+                .accessibilityIdentifier("Sites.phone.page")
+            RipulMenu {
+                SitePhoneSizeMenu(phone: phone, workspace: workspace)
+                if workspace.phones.count > 1 { Button("Remove This Phone", systemImage: "xmark") { withAnimation(.snappy) { workspace.close(phone) } } }
+            } label: { label(isShort ? phone.setup.short : phone.setup.name) }
+                // A long page name gives way to it.
+                .fixedSize()
+                .layoutPriority(1)
+                .accessibilityLabel("Phone: \(phone.setup.name)")
+                .accessibilityIdentifier("Sites.phone.size")
+        }
+        .buttonStyle(.plain)
+    }
+
+    private func label(_ words: String) -> some View {
+        HStack(spacing: isShort ? 4 : 6) {
+            Text(verbatim: words).font(.ripul(isShort ? SiteText.small : SiteText.label, weight: .semibold)).foregroundStyle(.ripul(.text)).lineLimit(1)
+            Image(systemName: "chevron.down").font(.ripul(SiteText.tiny, weight: .semibold)).foregroundStyle(.ripul(.textSecondary))
+        }
+        .padding(.horizontal, isShort ? 11 : 16)
+        .frame(height: Self.height)
+        .contentShape(Capsule())
+        .ripulGlassCapsule()
+    }
+}
+
+/// On a phone's corner while several stand side by side, as on Safari's tabs: this one goes.
+struct SitePhoneRemover: View {
+    @ObservedObject var phone: SitePhone
+    let workspace: SiteWorkspace
+
+    var body: some View {
+        Button { withAnimation(.snappy) { workspace.close(phone) } } label: {
+            Image(systemName: "xmark").font(.ripul(.footnote, weight: .bold)).foregroundStyle(.ripul(.text))
+                .frame(width: 30, height: 30)
+                .ripulGlassCapsule()
+                .frame(width: 44, height: 44)
+                .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        // It lies over the page, which would take its taps from it.
+        .background { SiteAppSolid() }
+        .accessibilityLabel("Remove \(phone.setup.name)")
+        .accessibilityIdentifier("Sites.phone.remove")
+    }
+}
+
+/// At the end of the phones that stand side by side: one more, on the page in hand. Which page it shows and which iPhone
+/// it is are changed over it, as on the others.
+struct SitePhoneAdder: View {
+    @ObservedObject var workspace: SiteWorkspace
+    let height: CGFloat
+
+    var body: some View {
+        RipulMenu {
+            ForEach(RipulPhone.all) { model in Button(model.name, systemImage: "iphone") { add(model) } }
+        } label: {
+            VStack(spacing: 12) {
+                // Not glass: iOS spreads a menu's over all of what is pressed.
+                Image(systemName: "plus").font(.ripul(.title2, weight: .semibold)).frame(width: 56, height: 56).background(Color.ripul(.surface), in: .circle)
+                Text("Add Phone").font(.ripul(SiteText.label, weight: .semibold))
+            }
+            .foregroundStyle(.ripul(.text))
+            .frame(width: 132, height: height)
+            .background { RoundedRectangle(cornerRadius: 26, style: .continuous).strokeBorder(Color.ripul(.textQuaternary), style: StrokeStyle(lineWidth: 1.5, dash: [6, 5])) }
+            .contentShape(RoundedRectangle(cornerRadius: 26, style: .continuous))
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel("Add Phone")
+        .accessibilityIdentifier("Sites.phone.add")
+    }
+
+    private func add(_ model: RipulPhone) {
+        guard let page = workspace.page(workspace.active?.pageId) ?? workspace.pages.first else { return }
+        withAnimation(.snappy) { _ = workspace.open(page, on: RipulPhoneSetup(phone: model)) }
+    }
+}
+#endif
 
 /// The models, turning, and light or dark.
 struct SitePhoneSizeMenu: View {
     @ObservedObject var phone: SitePhone
     let workspace: SiteWorkspace
 
+    /// With its size on a Mac, where a phone may be any. An iPhone's menu has no room for both on a line.
+    private func title(of model: RipulPhone) -> String {
+        #if targetEnvironment(macCatalyst)
+        "\(model.name), \(Int(model.width)) × \(Int(model.height))"
+        #else
+        model.name
+        #endif
+    }
+
     var body: some View {
         Section { // theme-exempt: a menu's groups, not a list's
             ForEach(RipulPhone.all) { model in
                 let isThis = phone.setup.phone == model && phone.setup.custom == nil
-                Button("\(model.name), \(Int(model.width)) × \(Int(model.height))", systemImage: isThis ? "checkmark" : "iphone") {
+                Button(title(of: model), systemImage: isThis ? "checkmark" : "iphone") {
                     phone.setup = RipulPhoneSetup(phone: model, isTurned: phone.setup.isTurned)
                 }
             }
@@ -129,21 +242,24 @@ struct SitePhoneSizeMenu: View {
                 phone.isDark = phone.isDark == true ? false : true
             }
         }
+        #if targetEnvironment(macCatalyst)
         if let page = workspace.page(phone.pageId) {
             Section { // theme-exempt: a menu's groups, not a list's
                 Button("Another Phone With This Page", systemImage: "plus.rectangle.on.rectangle") { workspace.open(page, on: phone.setup) }
                 Button("This Page on Every Size", systemImage: "rectangle.split.3x1") { workspace.openEverySize(of: page) }
             }
         }
+        #endif
     }
 }
 
 extension RipulPhoneSetup {
-    /// "17" or "430 × 900": the model's name while it is its own size.
-    var label: String {
-        custom == nil ? phone.name.replacingOccurrences(of: "iPhone ", with: "") + (isTurned ? ", turned" : "")
-            : "\(Int(size.width)) × \(Int(size.height))"
-    }
+    /// "iPhone 17" or "430 × 900": the model's name while it is its own size.
+    var name: String { custom == nil ? phone.name + (isTurned ? ", turned" : "") : "\(Int(size.width)) × \(Int(size.height))" }
+    /// "17" for "iPhone 17".
+    var label: String { name.replacingOccurrences(of: "iPhone ", with: "") }
+    /// "Pro Max" for "iPhone 17 Pro Max": there is one of each.
+    var short: String { label.replacingOccurrences(of: "17 Pro", with: "Pro") }
 
     func turned() -> RipulPhoneSetup {
         var next = self

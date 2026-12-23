@@ -71,16 +71,16 @@ enum RipulGlassControlSize {
 /// Groups adjacent glass controls into one iOS 26 `GlassEffectContainer` so neighbouring
 /// buttons morph cleanly without redundant backdrop passes.
 @available(iOS 16.0, macOS 14.0, *)
-struct RipulGlassCluster<Content: View>: View {
+package struct RipulGlassCluster<Content: View>: View {
     let spacing: CGFloat
     @ViewBuilder let content: () -> Content
 
-    init(spacing: CGFloat = 8, @ViewBuilder content: @escaping () -> Content) {
+    package init(spacing: CGFloat = 8, @ViewBuilder content: @escaping () -> Content) {
         self.spacing = spacing
         self.content = content
     }
 
-    var body: some View {
+    package var body: some View {
         #if os(iOS) || os(macOS)
         if #available(iOS 26.0, macOS 26.0, *) {
             GlassEffectContainer(spacing: spacing) {
@@ -132,7 +132,7 @@ struct RipulGlassSurfaceModifier<S: InsettableShape>: ViewModifier {
 
 @available(iOS 16.0, macOS 14.0, *)
 extension View {
-    func ripulGlassCapsule(interactive: Bool = true, tint: Color? = nil, liveGlass: Bool = true) -> some View {
+    package func ripulGlassCapsule(interactive: Bool = true, tint: Color? = nil, liveGlass: Bool = true) -> some View {
         modifier(RipulGlassSurfaceModifier(shape: Capsule(), interactive: interactive, tint: tint, liveGlass: liveGlass))
     }
 

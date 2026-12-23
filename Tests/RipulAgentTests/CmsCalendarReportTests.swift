@@ -169,7 +169,7 @@ final class CmsCalendarReportTests: XCTestCase {
         check(custom, from: "2026-11-29", to: "2026-12-04")
     }
 
-    func testDailySeriesKeepDistinctValuesAndLabelsOnTheSameDay() throws {
+    func testSeriesKeepDistinctValuesAndLabelsInTheSameDayOrMonth() throws {
         let config: [String: CmsJSON] = [
             "column": .string("team"), "filterParam": .string("groups"),
             "items": .array([
@@ -188,8 +188,8 @@ final class CmsCalendarReportTests: XCTestCase {
         ]
         let start = try day("2026-12-14")
         let week = CmsReportPeriod(.thisWeek, at: start, calendar: calendar)
-        let all = try XCTUnwrap(CmsReportPeriod.DaySeries(config, params: [:]))
-        let data = week.buckets(rows: rows, dateColumn: "day", valueColumn: "hours", daySeries: all)
+        let all = try XCTUnwrap(CmsReportPeriod.Series(config, params: [:]))
+        let data = week.buckets(rows: rows, dateColumn: "day", valueColumn: "hours", series: all)
         XCTAssertEqual(data[0].values, [0, 0, 0])
         XCTAssertEqual(data[1].values, [4, 5, 2])
         XCTAssertEqual(data[2].values, [0, 3, 0])
@@ -197,20 +197,24 @@ final class CmsCalendarReportTests: XCTestCase {
         XCTAssertEqual(data[1].description(series: all.items), "\(data[1].label) Team A 4, Team B 5, Team C 2")
         XCTAssertEqual(data[2].description(series: all.items), "\(data[2].label) Team B 3")
 
-        let selected = try XCTUnwrap(CmsReportPeriod.DaySeries(config, params: [
+        let selected = try XCTUnwrap(CmsReportPeriod.Series(config, params: [
             "groups": CmsParameterKinds.typedMultiParam(["c", "a"], type: "string")
         ]))
-        let filtered = week.buckets(rows: rows, dateColumn: "day", valueColumn: "hours", daySeries: selected)
+        let filtered = week.buckets(rows: rows, dateColumn: "day", valueColumn: "hours", series: selected)
         XCTAssertEqual(filtered[1].values, [4, 2])
         XCTAssertEqual(filtered[2].values, [0, 0])
         let year = CmsReportPeriod(.thisYear, at: start, calendar: calendar)
-        XCTAssertEqual(year.buckets(rows: rows, dateColumn: "day", valueColumn: "hours", daySeries: all).last?.values, [14])
+        // A month's bar is split the same way when the report gives it a series of its own, and is one bar when it doesn't.
+        let december = try XCTUnwrap(year.buckets(rows: rows, dateColumn: "day", valueColumn: "hours", series: all).last)
+        XCTAssertEqual(december.values, [4, 8, 2])
+        XCTAssertEqual(december.description(series: all.items), "\(december.label) Team A 4, Team B 8, Team C 2")
+        XCTAssertEqual(year.buckets(rows: rows, dateColumn: "day", valueColumn: "hours").last?.values, [14])
     }
 
     func testInvalidSeriesConfigFallsBackToOrdinaryTotals() {
         let item: CmsJSON = .object(["value": .string("a")])
-        XCTAssertNil(CmsReportPeriod.DaySeries(["items": .array([item])], params: [:]))
-        XCTAssertNil(CmsReportPeriod.DaySeries(["column": .string("team"), "items": .array([item, item])], params: [:]))
+        XCTAssertNil(CmsReportPeriod.Series(["items": .array([item])], params: [:]))
+        XCTAssertNil(CmsReportPeriod.Series(["column": .string("team"), "items": .array([item, item])], params: [:]))
     }
 
     func testChartFiltersRowsAndIncludesEmptyDaysAndMonths() throws {

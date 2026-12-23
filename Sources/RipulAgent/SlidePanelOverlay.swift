@@ -609,6 +609,10 @@ public struct SlidePanelOverlay<Content: View>: View {
     /// reads it as Back), so the recogniser is not installed at all and the
     /// touch reaches the content.
     public var edgeSwipeEnabled: Bool = true
+    /// The swipe back is the chat's (`ReservedEdgeSwipeView`): its strip leaves
+    /// every other touch to what is under it, and it works on the open iPhone
+    /// Duo, which never recognises a screen-edge pan.
+    public var swipesFromStrip: Bool = false
     @ViewBuilder var content: () -> Content
 
     /// Keeps the view mounted during dismiss animation.
@@ -631,6 +635,7 @@ public struct SlidePanelOverlay<Content: View>: View {
         topInset: CGFloat = GlassTopBarLayout.contentReservation,
         containerWidth: CGFloat? = nil,
         edgeSwipeEnabled: Bool = true,
+        swipesFromStrip: Bool = false,
         @ViewBuilder content: @escaping () -> Content
     ) {
         self._isPresented = isPresented
@@ -639,6 +644,7 @@ public struct SlidePanelOverlay<Content: View>: View {
         self.topInset = topInset
         self.containerWidth = containerWidth
         self.edgeSwipeEnabled = edgeSwipeEnabled
+        self.swipesFromStrip = swipesFromStrip
         self.content = content
     }
 
@@ -699,28 +705,13 @@ public struct SlidePanelOverlay<Content: View>: View {
                     .slide(by: offset, displacement: slideDisplacement)
                     .overlay(alignment: .leading) {
                         if edgeSwipeEnabled {
-                            InteractiveEdgeSwipeView(
-                                onChanged: { dragOffset in
-                                    var t = Transaction()
-                                    t.disablesAnimations = true
-                                    withTransaction(t) { offset = dragOffset }
-                                },
-                                onEnded: { dragOffset, velocity in
-                                    if dragOffset > screenWidth * 0.35 || velocity > 400 {
-                                        performDismiss()
-                                    } else {
-                                        withAnimation(.spring(response: 0.32, dampingFraction: 0.86)) {
-                                            offset = 0
-                                        }
-                                    }
-                                },
-                                onCancelled: {
-                                    withAnimation(.spring(response: 0.32, dampingFraction: 0.86)) {
-                                        offset = 0
-                                    }
-                                },
-                                maxOffset: screenWidth
-                            )
+                            Group {
+                                if swipesFromStrip {
+                                    ReservedEdgeSwipeView(onBegan: {}, onChanged: dragged, onEnded: released, onCancelled: springBack, maxOffset: screenWidth)
+                                } else {
+                                    InteractiveEdgeSwipeView(onChanged: dragged, onEnded: released, onCancelled: springBack, maxOffset: screenWidth)
+                                }
+                            }
                             .frame(width: 20)
                             .ignoresSafeArea()
                         }
@@ -770,6 +761,20 @@ public struct SlidePanelOverlay<Content: View>: View {
                 }
             }
         }
+    }
+
+    private func dragged(to dragOffset: CGFloat) {
+        var t = Transaction()
+        t.disablesAnimations = true
+        withTransaction(t) { offset = dragOffset }
+    }
+
+    private func released(at dragOffset: CGFloat, velocity: CGFloat) {
+        if dragOffset > screenWidth * 0.35 || velocity > 400 { performDismiss() } else { springBack() }
+    }
+
+    private func springBack() {
+        withAnimation(.spring(response: 0.32, dampingFraction: 0.86)) { offset = 0 }
     }
 
     /// Animate out, then flip `isPresented` after the animation finishes.
