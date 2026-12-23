@@ -1301,6 +1301,12 @@
       "sha": "e910f683d07dde9e1940f818aa7694b6d53d23ad",
       "subject": "feat: the library can change a phone number, and the profile shows it",
       "timestamp": "2026-12-23T23:21:31.000Z"
+    },
+    {
+      "repo": "web-clock",
+      "sha": "37555233a3e8872bcdce45804a8195fe39491c02",
+      "subject": "feat(cms): a form's keyboard suits what it asks for, and a failure is said once",
+      "timestamp": "2026-12-23T23:23:59.000Z"
     }
   ],
   "composerGoal": "Adding Dispute your pay to WAC Next",
@@ -1743,6 +1749,19 @@
       "kind": "delivered",
       "title": "Records in WAC Next shows a whole year, or any dates",
       "updatedAt": "2026-12-23T22:28:42.729Z"
+    },
+    {
+      "anchor": {
+        "ts": 1798068794344
+      },
+      "at": "2026-12-23T23:33:14.344Z",
+      "author": "agent",
+      "createdAt": "2026-12-23T23:33:14.399Z",
+      "detail": "Settings shows the number; a code goes to the new one. Seen in the app: a number on another account and a wrong code are refused in plain words. The last step can't be tried with a test number.",
+      "id": "ms_my0rqh2g_ei8j",
+      "kind": "delivered",
+      "title": "People can change their phone number in WAC Next",
+      "updatedAt": "2026-12-23T23:33:14.399Z"
     }
   ],
   "modelHistory": [],
@@ -1798,5 +1817,5 @@
     }
   ],
   "tags": [],
-  "updatedAt": "2026-12-23T23:24:03.441Z"
+  "updatedAt": "2026-12-23T23:33:15.853Z"
 }
