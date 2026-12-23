@@ -1211,6 +1211,12 @@
       "sha": "205abd924aea0bab2d2dea6a17a4d45ddca710df",
       "subject": "feat: Records shows a year, or any stretch of dates",
       "timestamp": "2026-12-23T22:13:53.000Z"
+    },
+    {
+      "repo": "wac_next_ios",
+      "sha": "bc422caa52bc100435d666c20ae23fa0c20b1b43",
+      "subject": "fix: a read that fails no longer calls everything settings",
+      "timestamp": "2026-12-23T22:16:47.000Z"
     }
   ],
   "composerGoal": "Records for a whole year",
@@ -1695,5 +1701,5 @@
     }
   ],
   "tags": [],
-  "updatedAt": "2026-12-23T22:16:51.379Z"
+  "updatedAt": "2026-12-23T22:19:46.962Z"
 }
