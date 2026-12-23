@@ -1145,6 +1145,12 @@
       "sha": "bdb48c530b0d5d96282de25618128c3dd7e60ba3",
       "subject": "The profile read has the person's invite code",
       "timestamp": "2026-12-23T20:49:10.000Z"
+    },
+    {
+      "repo": "wac_next_ios",
+      "sha": "8dd34f83b2e30070c718a03c67df5ec58c57b0ed",
+      "subject": "Tests and the list keep up: updating, invites and reviews are on their way",
+      "timestamp": "2026-12-23T20:50:18.000Z"
     }
   ],
   "composerGoal": "Update page, invites and reviews",
@@ -1154,7 +1160,7 @@
       "clientType": "web",
       "displayName": "Peter Maude",
       "firstSeenAt": "2026-12-21T23:46:12.285Z",
-      "lastSeenAt": "2026-12-23T20:34:42.382Z"
+      "lastSeenAt": "2026-12-23T20:50:57.027Z"
     }
   ],
   "createdAt": "2026-12-21T23:46:12.299Z",
@@ -1559,7 +1565,7 @@
       "group": "web",
       "id": "human-user_3AONWcmlO5RS8dj3lRzQZtYXFxA",
       "kind": "human",
-      "lastSeenAt": "2026-12-23T20:34:42.463Z"
+      "lastSeenAt": "2026-12-23T20:50:57.418Z"
     },
     {
       "displayName": "Claude",
@@ -1603,5 +1609,5 @@
     }
   ],
   "tags": [],
-  "updatedAt": "2026-12-23T20:50:44.354Z"
+  "updatedAt": "2026-12-23T20:51:26.959Z"
 }
