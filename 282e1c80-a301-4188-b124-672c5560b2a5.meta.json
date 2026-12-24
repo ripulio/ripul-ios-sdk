@@ -1739,6 +1739,12 @@
       "sha": "197997327f759651f402cfe39dc354568154aa98",
       "subject": "docs: a simulator is not a phone",
       "timestamp": "2026-12-24T05:28:10.000Z"
+    },
+    {
+      "repo": "wac_next_ios",
+      "sha": "4998205153ea586c2ff8f610ac09316634f292f3",
+      "subject": "Records: one job's Worked and Scheduled open by type of pay, as in wac's app",
+      "timestamp": "2026-12-24T05:33:02.000Z"
     }
   ],
   "composerGoal": "Releasing engine 0.9.0",
@@ -2337,5 +2343,5 @@
     }
   ],
   "tags": [],
-  "updatedAt": "2026-12-24T05:33:06.116Z"
+  "updatedAt": "2026-12-24T05:35:19.557Z"
 }
