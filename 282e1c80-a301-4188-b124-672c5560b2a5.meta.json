@@ -1391,16 +1391,184 @@
       "sha": "6f9a44b4ac85ebd4e47574ec671e8403e9af3827",
       "subject": "chore(sdk): stamp ripulSDKVersion 0.8.7",
       "timestamp": "2026-12-24T00:58:42.000Z"
+    },
+    {
+      "repo": "wac_next_ios",
+      "sha": "c8d6a478d1fe43ee886a900f6356415038759893",
+      "subject": "build: Ripul's engine 0.8.7",
+      "timestamp": "2026-12-24T01:01:02.000Z"
+    },
+    {
+      "repo": "wac_next_ios",
+      "sha": "f0efa7cea29076bed45a29e6327e39418740555b",
+      "subject": "feat: My documents, and making invoices",
+      "timestamp": "2026-12-24T01:07:58.000Z"
+    },
+    {
+      "repo": "wac_next_ios",
+      "sha": "c6aaa7c5d996297292b1a0bd13690d6a02186255",
+      "subject": "feat: My documents, and making invoices",
+      "timestamp": "2026-12-24T01:08:42.000Z"
+    },
+    {
+      "repo": "wac_next_ios",
+      "sha": "c7380a81ab439038f15caa4f6e9a220da7f5aeb0",
+      "subject": "feat: the release answers to wac's own links",
+      "timestamp": "2026-12-24T01:17:44.000Z"
+    },
+    {
+      "repo": "web-clock",
+      "sha": "1779a66902c38e1d697c47aa461ae8ae1ef9c9fd",
+      "subject": "feat(cms): an address in an email or a text opens the right page of a site's app",
+      "timestamp": "2026-12-24T01:18:14.000Z"
+    },
+    {
+      "repo": "web-clock",
+      "sha": "f2a2960d1a0d81959013686e992c61c734fb6759",
+      "subject": "feat(cms): an address box suggests places as it is typed",
+      "timestamp": "2026-12-24T01:25:59.000Z"
+    },
+    {
+      "repo": "web-clock",
+      "sha": "e2cee36a8cd477e7f9cad13beed4d86639bb2c7e",
+      "subject": "feat(cms): an address box suggests places as it is typed",
+      "timestamp": "2026-12-24T01:26:01.000Z"
+    },
+    {
+      "repo": "wac_next_ios",
+      "sha": "7e70836623721c801ef7abb8bd16d21e51eb218c",
+      "subject": "feat: the library knows where a job is",
+      "timestamp": "2026-12-24T01:26:48.000Z"
+    },
+    {
+      "repo": "web-clock",
+      "sha": "5309ad173cdd13acd659fd96e1bc5b307287ca1a",
+      "subject": "feat(cms,sdk): a reminder on arriving at one of a person's own places, or leaving it",
+      "timestamp": "2026-12-24T01:52:24.000Z"
+    },
+    {
+      "repo": "web-clock",
+      "sha": "7f21b22c3936cba941327cd203fba315c443f225",
+      "subject": "feat(cms,sdk): a reminder on arriving at one of a person's own places, or leaving it",
+      "timestamp": "2026-12-24T01:52:28.000Z"
+    },
+    {
+      "repo": "web-clock",
+      "sha": "89153e5af0d0cdbadcaf84a29e91e133db6e1cc8",
+      "subject": "feat(cms): a site says what a report's dates are called",
+      "timestamp": "2026-12-24T01:58:01.000Z"
+    },
+    {
+      "repo": "web-clock",
+      "sha": "b3052e140cbc202e3e6153e89934b0bf48852d9e",
+      "subject": "fix(sdk): a reminder's button answers iOS on the main thread, and waits for the plan its page needs",
+      "timestamp": "2026-12-24T02:04:43.000Z"
+    },
+    {
+      "repo": "wac_next_ios",
+      "sha": "9e0c2e45b68dcd4f1b4cb343d2f442e81524087f",
+      "subject": "fix: an exported report is named by its dates in words",
+      "timestamp": "2026-12-24T02:05:58.000Z"
+    },
+    {
+      "repo": "web-clock",
+      "sha": "246b2794c276d48af2704a4b34fae8eaa2427b59",
+      "subject": "feat(cms): an upload can take spreadsheets, and have a file read before it goes on",
+      "timestamp": "2026-12-24T02:16:27.000Z"
+    },
+    {
+      "repo": "web-clock",
+      "sha": "f581a03dfaf91e07c7d3687b8b311685e67d0097",
+      "subject": "feat(cms,sdk): a reminder on arriving at one of a person's own places, or leaving it",
+      "timestamp": "2026-12-24T02:16:30.000Z"
+    },
+    {
+      "repo": "web-clock",
+      "sha": "dd8010aec66e08b93a21ca618374f014524e1c0e",
+      "subject": "feat(cms): a site says what a report's dates are called",
+      "timestamp": "2026-12-24T02:16:31.000Z"
+    },
+    {
+      "repo": "web-clock",
+      "sha": "bd812c742decdac2ad81a7fa5a4365dcbf7454ec",
+      "subject": "fix(sdk): a reminder's button answers iOS on the main thread, and waits for the plan its page needs",
+      "timestamp": "2026-12-24T02:16:32.000Z"
+    },
+    {
+      "repo": "web-clock",
+      "sha": "ff32dedd404f11dbb4d655a09d5fe9c4d0adb69b",
+      "subject": "feat(cms): an upload can take spreadsheets, and have a file read before it goes on",
+      "timestamp": "2026-12-24T02:16:32.000Z"
+    },
+    {
+      "repo": "web-clock",
+      "sha": "a0317d2094b07dee6a659ca9cc2f1c92c0c62082",
+      "subject": "fix(cms): agents are offered the tools for a site's links and reminders",
+      "timestamp": "2026-12-24T02:19:13.000Z"
+    },
+    {
+      "repo": "web-clock",
+      "sha": "b2418c0627e99a22f14c6abce7d0c50640b28c0d",
+      "subject": "test(cms): the tool list's test reads Node's modules the way the others do",
+      "timestamp": "2026-12-24T02:21:37.000Z"
+    },
+    {
+      "repo": "wac_next_ios",
+      "sha": "7cab88a6ba7aa7578e3830c53f909000dbc9a553",
+      "subject": "feat: where a job is, and wac's links open their pages",
+      "timestamp": "2026-12-24T02:28:26.000Z"
+    },
+    {
+      "repo": "web-clock",
+      "sha": "0a55ea8f712e5e506dd4b789b0b6839bb1648a7a",
+      "subject": "feat(cms,sdk): a file's own reason, places that are let go, and answers a plan can read",
+      "timestamp": "2026-12-24T02:45:06.000Z"
+    },
+    {
+      "repo": "wac_next_ios",
+      "sha": "1bc4ac5454dab4ec476d0ad71c1453f72af949c9",
+      "subject": "feat: the library can import shifts from a spreadsheet",
+      "timestamp": "2026-12-24T02:52:25.000Z"
+    },
+    {
+      "repo": "web-clock",
+      "sha": "5a670b69995aafddd43cbc19933cf1b30fb55453",
+      "subject": "feat(cms): a form can list the phone's own calendar to pick from, described for the web",
+      "timestamp": "2026-12-24T02:53:51.000Z"
+    },
+    {
+      "repo": "web-clock",
+      "sha": "6d37de8b37549f4a39141498cc916f7752de8d0b",
+      "subject": "feat(cms): the phone calendar's list can leave out what is too long",
+      "timestamp": "2026-12-24T02:57:25.000Z"
+    },
+    {
+      "repo": "web-clock",
+      "sha": "e31188b62b31b1f4d6a311a5b89eba5f2e9bcef7",
+      "subject": "feat(cms): the phone calendar's list can leave out what is too long",
+      "timestamp": "2026-12-24T02:58:47.000Z"
+    },
+    {
+      "repo": "web-clock",
+      "sha": "473318461a4acd0da4e49f215ef2733a538d926c",
+      "subject": "test(sdk): the bridge's record is up to date, and in a fixed order",
+      "timestamp": "2026-12-24T03:01:50.000Z"
+    },
+    {
+      "repo": "ripul-ios-sdk",
+      "sha": "c5823fe9142f3514dcd54d127cbb602a0b581ee7",
+      "subject": "Release v0.8.9 — sync from monorepo RipulAgent SDK",
+      "timestamp": "2026-12-24T03:02:07.000Z"
     }
   ],
-  "composerGoal": "Disputes, documents and invoices",
+  "composerGoal": "Importing shifts from a spreadsheet",
   "contributors": [
     {
       "clientId": "web-user_3AONWcmlO5RS8dj3lRzQZtYXFxA",
       "clientType": "web",
       "displayName": "Peter Maude",
       "firstSeenAt": "2026-12-21T23:46:12.285Z",
-      "lastSeenAt": "2026-12-24T00:59:28.211Z"
+      "lastSeenAt": "2026-12-24T02:23:59.421Z"
     }
   ],
   "createdAt": "2026-12-21T23:46:12.299Z",
@@ -1459,6 +1627,16 @@
       "id": "dep_my0fljq2_blww",
       "target": "pages",
       "timestamp": "2026-12-23T17:53:31.258Z"
+    },
+    {
+      "id": "dep_my0woepk_mela",
+      "target": "ios",
+      "timestamp": "2026-12-24T01:51:38.314Z"
+    },
+    {
+      "id": "dep_my0woev2_10lx",
+      "target": "ios",
+      "timestamp": "2026-12-24T01:51:38.460Z"
     }
   ],
   "filesEdited": [
@@ -1543,8 +1721,8 @@
       "toolName": "Write"
     }
   ],
-  "goal": "Dispute your pay, My documents and invoices in WAC Next, and the engine release the last two need",
-  "goalSetAt": "2026-12-24T00:43:53.169Z",
+  "goal": "Closing the gaps before WAC Next replaces wac's app: next out are reminders at work and importing shifts from a spreadsheet, with engine 0.8.9",
+  "goalSetAt": "2026-12-24T02:29:38.975Z",
   "id": "cli_282e1c80-a301-4188-b124-672c5560b2a5",
   "milestones": [
     {
@@ -1763,11 +1941,11 @@
       "at": "2026-12-23T19:29:34.666Z",
       "author": "agent",
       "createdAt": "2026-12-23T19:29:34.716Z",
-      "detail": "Engine 0.8.6: signing out asks first, and a year's chart shows worked and scheduled side by side. Builds from before 20:09 on 23 December get no more changes to how things are read, so install this one.",
+      "detail": "On Ripul's engine 0.8.7: documents, invoices, disputes, the right keyboards, and the fixes found on the way. wac-ota.osintsupport.workers.dev/wac-next.html",
       "id": "ms_my0j14ga_ouym",
       "kind": "delivered",
-      "title": "A new WAC Next build is on the install page (202612232246)",
-      "updatedAt": "2026-12-23T23:42:33.857Z"
+      "title": "A new WAC Next build is on the install page (202612240101)",
+      "updatedAt": "2026-12-24T01:12:14.535Z"
     },
     {
       "anchor": {
@@ -1859,6 +2037,45 @@
       "kind": "delivered",
       "title": "Dispute your pay is live in WAC Next, from first step to how it ended",
       "updatedAt": "2026-12-24T00:58:54.956Z"
+    },
+    {
+      "anchor": {
+        "ts": 1798074733114
+      },
+      "at": "2026-12-24T01:12:13.114Z",
+      "author": "agent",
+      "createdAt": "2026-12-24T01:12:13.151Z",
+      "detail": "Photos and PDFs in folders, opened and shared. An invoice starts from a job's hours; its number, addresses, lines, discount, tax and bank details can be changed, and wac's server makes the PDF. Both need build 202612240101.",
+      "id": "ms_my0v9rga_u2pw",
+      "kind": "delivered",
+      "title": "My documents and making invoices are live in WAC Next",
+      "updatedAt": "2026-12-24T01:12:13.151Z"
+    },
+    {
+      "anchor": {
+        "ts": 1798079229339
+      },
+      "at": "2026-12-24T02:27:09.339Z",
+      "author": "agent",
+      "createdAt": "2026-12-24T02:27:09.362Z",
+      "detail": "Seen on a simulator with the app fully closed: the reminder comes as you arrive, and its button starts the shift. The next build has it, switched on in Settings.",
+      "id": "ms_my0xy4rf_wvxn",
+      "kind": "delivered",
+      "title": "Reminders at work: arriving offers \"Wac in\", leaving offers a break or \"Wac out\"",
+      "updatedAt": "2026-12-24T02:27:09.362Z"
+    },
+    {
+      "anchor": {
+        "ts": 1798080832702
+      },
+      "at": "2026-12-24T02:53:52.702Z",
+      "author": "agent",
+      "createdAt": "2026-12-24T02:53:52.724Z",
+      "detail": "Every word wac's own app answers to opens the right page. A job's address suggests places as you type and is kept with its place on the map. Live, from build 202612240158.",
+      "id": "ms_my0ywhxb_4yck",
+      "kind": "delivered",
+      "title": "wac's links open their pages in WAC Next, and a job has its address",
+      "updatedAt": "2026-12-24T02:53:52.724Z"
     }
   ],
   "modelHistory": [],
@@ -1870,7 +2087,7 @@
       "group": "web",
       "id": "human-user_3AONWcmlO5RS8dj3lRzQZtYXFxA",
       "kind": "human",
-      "lastSeenAt": "2026-12-24T00:59:28.334Z"
+      "lastSeenAt": "2026-12-24T02:23:59.508Z"
     },
     {
       "displayName": "Claude",
@@ -1914,5 +2131,5 @@
     }
   ],
   "tags": [],
-  "updatedAt": "2026-12-24T01:00:37.933Z"
+  "updatedAt": "2026-12-24T03:02:10.190Z"
 }
