@@ -1817,6 +1817,18 @@
       "sha": "d33a7519c5911997e783023c6d6fd87de2f9c87e",
       "subject": "Engine 0.10.0: notifications have somewhere to arrive, pages hold at larger text, and VoiceOver reads a card as one thing",
       "timestamp": "2026-12-24T07:07:56.000Z"
+    },
+    {
+      "repo": "1",
+      "sha": "d213599dd6fa186e7ed3cdb137e152efb36c86d5",
+      "subject": "feat(cms): a file on a form can be the record's own and stay, and a site that didn't load says so once",
+      "timestamp": "2026-12-24T07:08:03.000Z"
+    },
+    {
+      "repo": "1",
+      "sha": "dc2baad622a3b858652de8e7aa7c18c6cbdba522",
+      "subject": "feat(cms): a file on a form can be the record's own and stay, and a site that didn't load says so once",
+      "timestamp": "2026-12-24T07:08:04.000Z"
     }
   ],
   "composerGoal": "Larger text, then notifications",
@@ -2415,5 +2427,5 @@
     }
   ],
   "tags": [],
-  "updatedAt": "2026-12-24T07:08:27.647Z"
+  "updatedAt": "2026-12-24T07:12:08.733Z"
 }
