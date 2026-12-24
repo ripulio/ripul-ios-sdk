@@ -32,10 +32,9 @@ final class SitesUITests: XCTestCase {
 
         // Which iPhone it is, and which page.
         phone.tap()
-        let max = app.buttons.matching(NSPredicate(format: "label BEGINSWITH 'iPhone 17 Pro Max'")).firstMatch
-        XCTAssertTrue(max.waitForExistence(timeout: 5))
+        XCTAssertTrue(app.buttons["iPhone Duo"].firstMatch.waitForExistence(timeout: 5))
         shot("way-2-phones")
-        max.tap()
+        pickPhone("iPhone 17 Pro Max")
         XCTAssertTrue(wait(for: phone, toSay: "17 Pro Max"))
         page.tap()
         // Not on the phone's own tab bar, where a name would be found as well.
@@ -182,6 +181,9 @@ final class SitesUITests: XCTestCase {
         app.buttons["Sites.phone.size"].firstMatch.tap()
         let one = app.buttons[look].firstMatch
         XCTAssertTrue(one.waitForExistence(timeout: 5), look)
+        // The last of a long menu. Pressed while that still runs on, it is the one above or below that is chosen.
+        for _ in 0..<3 where !one.isHittable { app.swipeUp() }
+        sleep(1)
         shot("look-menu")
         one.tap()
         sleep(1)
@@ -357,7 +359,7 @@ final class SitesUITests: XCTestCase {
         XCTAssertTrue(site.waitForExistence(timeout: 30), "the list of sites")
         site.tap()
         // The app asks who it is where an app does: on its own screen, with one button.
-        let google = app.buttons["Sites.phone.signIn.localhost:8126"].firstMatch
+        let google = app.buttons.matching(NSPredicate(format: "identifier BEGINSWITH 'Sites.phone.signIn.localhost:'")).firstMatch
         XCTAssertTrue(google.waitForExistence(timeout: 20))
         XCTAssertEqual(google.label, "Continue with Google")
         XCTAssertFalse(element("Sites.person").exists, "and there is nothing to find on the bar")
@@ -375,7 +377,7 @@ final class SitesUITests: XCTestCase {
         // By its place: with the first window behind it, nothing in it counts as there to be pressed.
         sleep(1)
         allow.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)).tap()
-        XCTAssertTrue(said("Signed in at localhost:8126").waitForExistence(timeout: 20), "and back, signed in")
+        XCTAssertTrue(said("Signed in at localhost:").waitForExistence(timeout: 20), "and back, signed in")
         XCTAssertTrue(said("Ada's own shift").waitForExistence(timeout: 10), "the phone shows that person's rows")
         XCTAssertFalse(element("Sites.phone.signIn").exists)
         XCTAssertTrue(said("What you press really happens").waitForExistence(timeout: 5), "straight into the app")
@@ -417,7 +419,7 @@ final class SitesUITests: XCTestCase {
 
         XCTAssertFalse(element("Sites.away").exists)
         hold(old)
-        app.buttons["Put Away"].firstMatch.tap()
+        choose(app.buttons["Put Away"].firstMatch)
         XCTAssertTrue(element("Sites.away").waitForExistence(timeout: 10), "in a fold at the end")
         XCTAssertFalse(old.exists)
         shot("order-2-away")
@@ -425,7 +427,7 @@ final class SitesUITests: XCTestCase {
         XCTAssertTrue(old.waitForExistence(timeout: 5))
         shot("order-3-open")
         hold(old)
-        app.buttons["Bring Back"].firstMatch.tap()
+        choose(app.buttons["Bring Back"].firstMatch)
         XCTAssertTrue(element("Sites.away").waitForNonExistence(timeout: 10), "and back again")
         XCTAssertTrue(old.exists)
 
@@ -444,18 +446,18 @@ final class SitesUITests: XCTestCase {
         hold(old)
         XCTAssertTrue(app.buttons["Rename…"].firstMatch.waitForExistence(timeout: 5))
         shot("list-1-menu")
-        app.buttons["Rename…"].firstMatch.tap()
+        choose(app.buttons["Rename…"].firstMatch)
         let name = app.alerts.textFields.firstMatch
         XCTAssertTrue(name.waitForExistence(timeout: 5))
         XCTAssertEqual(name.value as? String, "Old copy")
         name.tap()
         name.typeText(" 2")
-        app.alerts.buttons["Rename"].tap()
+        choose(app.alerts.buttons["Rename"])
         XCTAssertTrue(card("Old copy 2").waitForExistence(timeout: 10), "the list says its new name")
 
         // Nobody opens it anywhere, so it is asked once.
         hold(card("Old copy 2"))
-        app.buttons["Delete…"].firstMatch.tap()
+        choose(app.buttons["Delete…"].firstMatch)
         let go = element("Sites.delete.go")
         XCTAssertTrue(go.waitForExistence(timeout: 10))
         XCTAssertFalse(element("Sites.delete.warning").exists)
@@ -465,7 +467,7 @@ final class SitesUITests: XCTestCase {
 
         // One with an address of its own goes only by its name.
         hold(card("Scratch"))
-        app.buttons["Delete…"].firstMatch.tap()
+        choose(app.buttons["Delete…"].firstMatch)
         XCTAssertTrue(element("Sites.delete.warning").waitForExistence(timeout: 10))
         XCTAssertFalse(go.isEnabled)
         let typed = app.textFields["Sites.delete.name"].firstMatch
@@ -560,7 +562,7 @@ final class SitesUITests: XCTestCase {
         XCTAssertTrue(title("Tests").waitForExistence(timeout: 5))
         element("GlassTopBar.trailingMenu").tap()
         shot("order-1-folder-menu")
-        app.buttons["New Folder…"].firstMatch.tap()
+        choose(app.buttons["New Folder…"].firstMatch)
         name("Old ones")
         XCTAssertTrue(folder("Old ones").waitForExistence(timeout: 5))
         drag(old, to: folder("Old ones"))
@@ -584,12 +586,12 @@ final class SitesUITests: XCTestCase {
         app.swipeDown()
 
         hold(folder("Tests"))
-        app.buttons["Rename…"].firstMatch.tap()
+        choose(app.buttons["Rename…"].firstMatch)
         name(" and more", "Rename")
         XCTAssertTrue(folder("Tests and more").waitForExistence(timeout: 5))
         // With something in it, it is asked about first.
         hold(folder("Tests and more"))
-        app.buttons["Delete Folder…"].firstMatch.tap()
+        choose(app.buttons["Delete Folder…"].firstMatch)
         let go = app.buttons["Delete Folder"].firstMatch
         XCTAssertTrue(go.waitForExistence(timeout: 5))
         shot("order-4-delete")
@@ -600,8 +602,8 @@ final class SitesUITests: XCTestCase {
 
         // One dropped on another, the two go in a folder.
         hold(folder("Old ones"))
-        app.buttons["Delete Folder…"].firstMatch.tap()
-        app.buttons["Delete Folder"].firstMatch.tap()
+        choose(app.buttons["Delete Folder…"].firstMatch)
+        choose(app.buttons["Delete Folder"].firstMatch)
         XCTAssertTrue(old.waitForExistence(timeout: 5))
         sleep(1)
         drag(old, to: scratch)
@@ -610,6 +612,196 @@ final class SitesUITests: XCTestCase {
         name("Both")
         XCTAssertTrue(folder("Both").waitForExistence(timeout: 5))
         XCTAssertTrue(wait(for: folder("Both"), toSay: "2 sites"))
+    }
+
+    /// A phone goes from its desk to a window over the whole app, is used there and goes back, with the app on it as it was.
+    func testAPhoneFloatsOverTheApp() {
+        app.launch()
+        XCTAssertTrue(card("Scratch").waitForExistence(timeout: 30), "the list of sites")
+        card("Scratch").tap()
+        justEdit()
+        let float = app.buttons["Sites.phone.float"].firstMatch, window = element("Sites.float")
+        XCTAssertTrue(float.waitForExistence(timeout: 5))
+        finger(float)
+        shot("float-0-desk")
+        float.tap()
+        XCTAssertTrue(window.waitForExistence(timeout: 5))
+        XCTAssertTrue(app.buttons["Sites.phone.bringBack"].waitForExistence(timeout: 5), "its place on the desk says where it is")
+        sleep(1)
+        shot("float-1-over")
+
+        // Over another of the app's screens, which is used as before.
+        app.tabBars.buttons["Elsewhere"].firstMatch.tap()
+        let under = app.buttons["Elsewhere.press"].firstMatch
+        XCTAssertTrue(under.waitForExistence(timeout: 5))
+        under.tap()
+        XCTAssertTrue(wait(for: under, toSay: "Pressed 1"), "a touch beside it is the app's")
+        XCTAssertTrue(window.exists)
+
+        // And it is the app itself, not a picture: a tap on it goes to another page, and what others change is seen.
+        func on(_ words: String) -> XCUIElement { window.descendants(matching: .any).matching(NSPredicate(format: "label == %@", words)).firstMatch }
+        XCTAssertTrue(on("Open shift detail").waitForExistence(timeout: 5), "its page is there")
+        app.buttons["Change the Site"].firstMatch.tap()
+        XCTAssertTrue(on("Changed by an agent").waitForExistence(timeout: 12), "a change made in a chat")
+        shot("float-2-elsewhere")
+        on("Go to Jobs").tap()
+        XCTAssertTrue(window.staticTexts["Jobs"].firstMatch.waitForExistence(timeout: 5), "it goes where it is sent")
+        shot("float-3-jobs")
+
+        // Put down to a button, and up again on the same page.
+        app.buttons["Sites.float.down"].firstMatch.tap()
+        let up = app.buttons["Sites.float.up"].firstMatch
+        XCTAssertTrue(up.waitForExistence(timeout: 5))
+        sleep(1)
+        shot("float-4-down")
+        up.tap()
+        XCTAssertTrue(window.staticTexts["Jobs"].firstMatch.waitForExistence(timeout: 5), "as it was put down")
+
+        // Moved by its bar, and not by the page under it.
+        sleep(1)
+        let stood = window.frame
+        app.buttons["Sites.float.menu"].firstMatch.coordinate(withNormalizedOffset: CGVector(dx: 1.5, dy: 0.5)).press(forDuration: 0.1, thenDragTo: app.coordinate(withNormalizedOffset: CGVector(dx: 0.4, dy: 0.45)))
+        sleep(1)
+        XCTAssertNotEqual(window.frame.minY, stood.minY, accuracy: 20, "it is carried by its bar")
+
+        app.buttons["Sites.float.back"].firstMatch.tap()
+        XCTAssertTrue(wait(for: app.buttons["Sites.phone.page"].firstMatch, toSay: "Jobs"), "back on its desk, on the page it was on")
+        XCTAssertTrue(window.waitForNonExistence(timeout: 5))
+        XCTAssertFalse(app.buttons["Sites.phone.bringBack"].exists)
+        sleep(1)
+        shot("float-5-back")
+    }
+
+    /// It stays up with its site closed. The same site opened again is the same work, and has it back.
+    func testAFloatingPhoneOutlivesItsSitesPage() {
+        app.launch()
+        XCTAssertTrue(card("Scratch").waitForExistence(timeout: 30), "the list of sites")
+        card("Scratch").tap()
+        justEdit()
+        app.buttons["Sites.phone.float"].firstMatch.tap()
+        let window = element("Sites.float")
+        XCTAssertTrue(window.waitForExistence(timeout: 5))
+        let jobs = window.descendants(matching: .any).matching(NSPredicate(format: "label == 'Go to Jobs'")).firstMatch
+        XCTAssertTrue(jobs.waitForExistence(timeout: 5))
+        jobs.tap()
+        XCTAssertTrue(window.staticTexts["Jobs"].firstMatch.waitForExistence(timeout: 5))
+        app.buttons["Sites.back"].firstMatch.tap()
+        XCTAssertTrue(title("Sites").waitForExistence(timeout: 5))
+        sleep(2)
+        XCTAssertTrue(window.staticTexts["Jobs"].firstMatch.exists, "still up, on its page")
+        shot("float-6-list")
+        card("Scratch").tap()
+        let back = app.buttons["Sites.phone.bringBack"].firstMatch
+        XCTAssertTrue(back.waitForExistence(timeout: 20), "the same work, with its phone away")
+        back.tap()
+        XCTAssertTrue(window.waitForNonExistence(timeout: 5))
+        XCTAssertTrue(wait(for: app.buttons["Sites.phone.page"].firstMatch, toSay: "Jobs"))
+        XCTAssertTrue(app.staticTexts["Jobs"].firstMatch.waitForExistence(timeout: 5), "with the app on it as it was")
+        sleep(1)
+        shot("float-7-home")
+        // Every phone hears from one place what is around it, wherever it stands: the app turning dark, too.
+        XCTAssertGreaterThan(brightness(), 0.7)
+        app.tabBars.buttons["Elsewhere"].firstMatch.tap()
+        app.buttons["Turn Dark"].firstMatch.tap()
+        app.tabBars.buttons["Sites"].firstMatch.tap()
+        XCTAssertTrue(wait { self.brightness(ofTheApp: true) < 0.3 }, "the app has turned dark")
+        let phoneIsDark = wait { self.brightness() < 0.3 }
+        shot("float-8-dark")
+        XCTAssertTrue(phoneIsDark, "and so has the phone on it")
+    }
+
+    /// Two phones side by side do what is done on one of them: they go to the same page, are as far down it, have the same
+    /// typed and pressed. What is saved is saved once.
+    func testPhonesAreDrivenTogether() {
+        app.launchArguments.append("--together")
+        app.launch()
+        XCTAssertTrue(card("Scratch").waitForExistence(timeout: 30), "the list of sites")
+        card("Scratch").tap()
+        signIn()
+        type("07700 900000", in: "phone")
+        app.buttons["Send code"].tap()
+        XCTAssertTrue(field("code").waitForExistence(timeout: 10))
+        type("123456", in: "code")
+        app.buttons["Sign in"].firstMatch.tap()
+        XCTAssertTrue(said("What you press really happens").waitForExistence(timeout: 15))
+        app.buttons["Dismiss"].firstMatch.tap()
+        XCTAssertTrue(any("Pressed 0").waitForExistence(timeout: 20), "the app, as that person")
+        app.buttons["Side by Side"].firstMatch.tap()
+        put("iPhone SE")
+        sleep(2)
+        let together = app.buttons["Move Together"].firstMatch
+        XCTAssertTrue(together.waitForExistence(timeout: 5))
+        together.tap()
+        shot("together-0-on")
+        let first = app.buttons.matching(identifier: "Sites.phone.page").element(boundBy: 0), second = app.buttons.matching(identifier: "Sites.phone.page").element(boundBy: 1)
+        /// On each phone, from the left.
+        func each(_ words: String) -> [XCUIElement] { app.staticTexts.matching(NSPredicate(format: "label CONTAINS %@", words)).allElementsBoundByIndex.sorted { $0.frame.minX < $1.frame.minX } }
+
+        // Pressed on one, it is asked of the server once, and both see it.
+        XCTAssertTrue(wait { each("Pressed 0").count == 2 }, "both have it")
+        app.buttons.matching(NSPredicate(format: "label == 'Press'")).allElementsBoundByIndex.min { $0.frame.minX < $1.frame.minX }?.tap()
+        XCTAssertTrue(wait { each("Pressed 1").count == 2 }, "pressed on one, and seen on both")
+        sleep(3)
+        XCTAssertEqual(each("Pressed 1").count, 2, "and once, not once for each phone")
+        XCTAssertEqual(each("Pressed 2").count, 0)
+        shot("together-1-pressed")
+
+        // What a phone keeps to itself is done on each.
+        app.buttons.matching(NSPredicate(format: "label == 'Show more'")).allElementsBoundByIndex.min { $0.frame.minX < $1.frame.minX }?.tap()
+        XCTAssertTrue(wait { each("Shown more").count == 2 }, "opened on both")
+        shot("together-2-more")
+
+        // To another page, from either.
+        let tab = { (name: String) in self.app.buttons.matching(NSPredicate(format: "label BEGINSWITH %@", name)).allElementsBoundByIndex.filter { $0.frame.minY > first.frame.maxY }.sorted { $0.frame.minX < $1.frame.minX } }
+        XCTAssertEqual(tab("Jobs").count, 2)
+        tab("Jobs").first?.tap()
+        XCTAssertTrue(wait(for: first, toSay: "Jobs"))
+        XCTAssertTrue(wait(for: second, toSay: "Jobs"), "the other goes there too")
+        shot("together-3-jobs")
+        tab("Home").last?.tap()
+        XCTAssertTrue(wait(for: first, toSay: "Home"), "and the first follows the second")
+
+        // Down the page the other goes down too, and what comes up there is pressed on both, whichever of them it is pressed on.
+        let pressable = { (words: String) in self.app.buttons.matching(NSPredicate(format: "label == %@", words)).allElementsBoundByIndex.sorted { $0.frame.minX < $1.frame.minX } }
+        let below = { pressable("Show the rest").map(\.frame.midY) }, stood = below()
+        first.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 8)).press(forDuration: 0.05, thenDragTo: first.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 5)))
+        sleep(1)
+        print("[SITETRY] row of the card, on each phone: \(stood), then \(below())")
+        shot("together-4-down")
+        XCTAssertEqual(below().count, 2)
+        XCTAssertTrue(zip(below(), stood).allSatisfy { $0 < $1 - 20 }, "each has gone down, and says so")
+        pressable("Show the rest").first?.tap()
+        XCTAssertTrue(wait { each("All of it").count == 2 }, "pressed on the one that was scrolled")
+        pressable("Open it").last?.tap()
+        XCTAssertTrue(wait { each("Opened").count == 2 }, "and on the one that followed")
+        shot("together-5-rest")
+
+        // By themselves again. The first one's bar has shrunk to one tab by now.
+        app.buttons["Move by Themselves"].firstMatch.tap()
+        tab("Jobs").last?.tap()
+        XCTAssertTrue(wait(for: second, toSay: "Jobs"))
+        sleep(1)
+        XCTAssertTrue(first.label.contains("Home"), "the other stays where it was")
+        shot("together-6-apart")
+    }
+
+    /// The row of phones is scrolled, for the app to say in its log how busy that kept it (`--count`): `[SITETRY] second`.
+    func testTheRowOfPhonesIsScrolled() {
+        app.launchArguments.append("--count")
+        app.launch()
+        XCTAssertTrue(card("Scratch").waitForExistence(timeout: 30), "the list of sites")
+        card("Scratch").tap()
+        justEdit()
+        app.buttons["Side by Side"].firstMatch.tap()
+        let add = app.buttons["Sites.phone.add"].firstMatch
+        XCTAssertTrue(add.waitForExistence(timeout: 5))
+        for model in ["iPhone SE", "iPhone 17 Pro Max", "iPhone 16"] {
+            for _ in 0..<5 where !add.isHittable { app.swipeLeft() }
+            put(model)
+        }
+        // The app moves the row itself (`Sweep`): this tool's own look at the app takes it as long as a frame does.
+        sleep(20)
+        shot("scroll-1-after")
     }
 
     /// The sites are shown as rows, or as pictures in two sizes, as the app's other lists are. The device remembers which.
@@ -687,6 +879,37 @@ final class SitesUITests: XCTestCase {
         XCTAssertTrue(app.buttons["Phone: iPhone SE"].waitForExistence(timeout: 10), "and the other is still beside it")
     }
 
+    /// Ripul puts iOS's tab bar away and draws its own. The app inside a site's phone has a bar too, and nothing it does
+    /// with that one reaches Ripul's.
+    func testTheAppsHiddenBarStaysAway() {
+        app.launchArguments.append("--own-bar")
+        app.launch()
+        XCTAssertTrue(card("Scratch").waitForExistence(timeout: 30), "the list of sites")
+        let said = app.staticTexts["OwnBar.said"].firstMatch
+        XCTAssertTrue(said.waitForExistence(timeout: 5))
+        var heard: [String] = []
+        func hear(_ when: String) { sleep(1); heard.append("\(when): \(said.label)") }
+        hear("the list")
+        card("Scratch").tap()
+        justEdit()
+        hear("a site")
+        shot("own-0-site")
+        app.buttons["Sites.phone.page"].firstMatch.tap()
+        app.buttons["Reports"].firstMatch.tap()
+        hear("another page")
+        app.buttons["Side by Side"].firstMatch.tap()
+        put("iPhone SE")
+        hear("two phones")
+        app.buttons["One Phone"].firstMatch.tap()
+        app.buttons["Sites.way.play"].firstMatch.tap()
+        hear("in use")
+        shot("own-1-use")
+        goBack()
+        hear("back")
+        print("[TRY] " + heard.joined(separator: " / "))
+        XCTAssertTrue(heard.allSatisfy { $0.hasSuffix("is away") }, heard.joined(separator: " / "))
+    }
+
     /// A box low in the settings, where they stand beside the desk of phones (B171). For a phone wide enough on
     /// its side: `PHONE=iPhone-16-Pro-Max`.
     func testALowBoxBesideTheDeskIsTypedIn() throws {
@@ -740,23 +963,36 @@ final class SitesUITests: XCTestCase {
         self.name(name)
     }
 
+    /// From a menu or a question that has come to rest: iOS takes no tap while one is still opening, and with `letItRest`
+    /// nothing else waits for it.
+    private func choose(_ button: XCUIElement) {
+        XCTAssertTrue(button.waitForExistence(timeout: 5), "\(button)")
+        var stood = CGRect.null
+        for _ in 0..<10 {
+            let stands = button.frame
+            if stands == stood { break }
+            stood = stands
+            usleep(500_000)
+        }
+        button.tap()
+    }
+
     /// Answers what a folder is to be called.
     private func name(_ words: String, _ button: String = "Create") {
         let box = app.alerts.textFields.firstMatch
         XCTAssertTrue(box.waitForExistence(timeout: 5))
         box.tap()
         box.typeText(words)
-        app.alerts.buttons[button].tap()
+        choose(app.alerts.buttons[button])
         XCTAssertTrue(box.waitForNonExistence(timeout: 5))
     }
 
     /// From a menu, and the one that opens in it.
     private func pick(_ item: String, _ next: String) {
-        XCTAssertTrue(app.buttons[item].firstMatch.waitForExistence(timeout: 5))
-        app.buttons[item].firstMatch.tap()
+        choose(app.buttons[item].firstMatch)
         XCTAssertTrue(app.buttons[next].firstMatch.waitForExistence(timeout: 5))
         shot("order-0-move")
-        app.buttons[next].firstMatch.tap()
+        choose(app.buttons[next].firstMatch)
     }
 
     private func show(_ view: String) {
@@ -785,11 +1021,21 @@ final class SitesUITests: XCTestCase {
     /// The phones there are to see, as their buttons name them.
     private func models() -> [String] { app.buttons.matching(identifier: "Sites.phone.size").allElementsBoundByIndex.map { $0.label.replacingOccurrences(of: "Phone: ", with: "") } }
 
+    /// From the open menu of phones, where they are by year.
+    private func pickPhone(_ model: String) {
+        if model != "iPhone SE" {
+            let year = model.hasPrefix("iPhone Duo") ? "iPhone Duo" : model == "iPhone Air" ? "iPhone 17" : "iPhone \(model.filter(\.isNumber))"
+            XCTAssertTrue(app.buttons[year].firstMatch.waitForExistence(timeout: 5), year)
+            app.buttons[year].firstMatch.tap()
+        }
+        let one = app.buttons.matching(NSPredicate(format: "label BEGINSWITH %@", model + ", ")).firstMatch
+        XCTAssertTrue(one.waitForExistence(timeout: 5), model)
+        one.tap()
+    }
+
     private func put(_ model: String) {
         app.buttons["Sites.phone.add"].firstMatch.tap()
-        let one = app.buttons[model].firstMatch
-        XCTAssertTrue(one.waitForExistence(timeout: 5))
-        one.tap()
+        pickPhone(model)
         XCTAssertTrue(app.buttons["Phone: \(model)"].waitForExistence(timeout: 10), "\(model) is beside the others")
     }
 
@@ -826,6 +1072,13 @@ final class SitesUITests: XCTestCase {
         return XCTWaiter().wait(for: [said], timeout: 10) == .completed
     }
 
+    /// Asked again until it is so.
+    private func wait(_ isSo: () -> Bool) -> Bool {
+        for _ in 0..<40 { if isSo() { return true }; usleep(250_000) }
+        return false
+    }
+
+    private func any(_ words: String) -> XCUIElement { app.descendants(matching: .any).matching(NSPredicate(format: "label CONTAINS %@", words)).firstMatch }
     private func element(_ id: String) -> XCUIElement { app.descendants(matching: .any)[id].firstMatch }
     private func field(_ name: String) -> XCUIElement { app.textFields["Sites.signIn.\(name)"].firstMatch }
     private func said(_ words: String) -> XCUIElement { app.staticTexts.containing(NSPredicate(format: "label CONTAINS %@", words)).firstMatch }

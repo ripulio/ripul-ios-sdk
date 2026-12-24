@@ -207,4 +207,18 @@ final class CmsSickHolidayPiecesTests: XCTestCase {
             XCTAssertEqual(CmsRecordFormRequest(spec: spec, row: row).spec.mutationSlug, c["mutationSlug"] as! String, c["name"] as! String)
         }
     }
+
+    @MainActor
+    func testARowThatLeadsToAPageFromTheSharedTable() throws {
+        let t = try Self.table("cmsFormSteps.cases.json")
+        for c in cases(t, "rowFormOpens") {
+            let spec = CmsRowFormSpec(json(c["rowForm"]))!, row = json(c["row"])?.objectValue ?? [:], name = c["name"] as! String
+            XCTAssertEqual(spec.form(for: row).opens?.page, c["page"] as? String, name)
+            XCTAssertEqual(spec.form(for: row).mutationSlug, c["mutationSlug"] as? String ?? "", name)
+            let runtime = CmsRuntime(cmsId: "s", client: CmsClient(config: .init(getToken: { nil })))
+            let form = CmsRecordFormRequest.opening(spec, row: row, runtime: runtime)
+            XCTAssertEqual(form?.spec.mutationSlug, c["mutationSlug"] as? String, name)
+            XCTAssertEqual(runtime.selectedRow("partner_asked") != nil, c["page"] is String, name)
+        }
+    }
 }

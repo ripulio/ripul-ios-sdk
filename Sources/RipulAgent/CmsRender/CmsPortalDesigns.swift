@@ -40,7 +40,10 @@ public struct CmsPortalConfig: Codable, Equatable {
     /// What the site sells and how its server confirms it (`CmsSubscriptions`).
     public var subscriptions: CmsJSON?
 
-    private enum CodingKeys: String, CodingKey { case designs, words, apps, links, placeReminders, notifications, autoRuns, subscriptions }
+    private enum CodingKeys: String, CodingKey, CaseIterable { case designs, words, apps, links, placeReminders, notifications, autoRuns, subscriptions }
+
+    /// The settings above by name: what the copy of a site a phone keeps has of them.
+    static let read = Set(CodingKeys.allCases.map(\.rawValue))
 
     public init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)

@@ -44,7 +44,8 @@ struct CmsChoicePageView: View {
         .navigationTitle("")
         #if os(iOS)
         .navigationBarTitleDisplayMode(.inline)
-        .modifier(CmsNavigationBack(cmsId: runtime.cmsId, joinsTitle: style.leadingTitle))
+        .modifier(CmsNavigationBack(cmsId: runtime.cmsId, joinsTitle: style.leadingTitle,
+                                    words: style.lightStatusBar ? theme.color(role: style.text) : nil))
         #endif
     }
 }
@@ -114,7 +115,8 @@ private struct CmsChoiceDetailView: View {
         .navigationTitle("")
         #if os(iOS)
         .navigationBarTitleDisplayMode(.inline)
-        .modifier(CmsNavigationBack(cmsId: runtime.cmsId, joinsTitle: style.leadingTitle, busy: saving))
+        .modifier(CmsNavigationBack(cmsId: runtime.cmsId, joinsTitle: style.leadingTitle,
+                                    words: style.lightStatusBar ? theme.color(role: style.text) : nil, busy: saving))
         #endif
     }
 

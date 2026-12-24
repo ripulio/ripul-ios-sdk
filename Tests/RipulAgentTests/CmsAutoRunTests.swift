@@ -24,6 +24,26 @@ final class CmsAutoRunTests: XCTestCase {
         }
     }
 
+    /// Until 0.10.2 the copy of a site a phone keeps, which is what its app opens from, left this setting out, so nothing ran.
+    func testThePhonesCopyOfASiteHasEverySettingAnAppReads() throws {
+        let settings: [String: Any] = Dictionary(uniqueKeysWithValues: CmsPortalConfig.read.map { ($0, ["designs", "apps", "links", "autoRuns"].contains($0) ? [["id": "x"]] as Any : ["page": "home"] as Any) })
+        let site: [String: Any] = ["cmsDefinitionId": "library", "cms": ["pages": [["id": "home", "slug": "home"]]], "portalConfig": settings.merging(["notes": ["for": "authors"]]) { a, _ in a }]
+        let kept = try JSONSerialization.jsonObject(with: CmsSiteCache.project(site, expected: "library")) as? [String: Any]
+        XCTAssertEqual((kept?["portalConfig"] as? [String: Any])?.keys.sorted(), CmsPortalConfig.read.sorted())
+        XCTAssertTrue(CmsPortalConfig.read.isSuperset(of: ["autoRuns", "notifications", "placeReminders", "subscriptions"]))
+    }
+
+    /// And everything it reads of an action: the words of its question were the next to be left out.
+    func testThePhonesCopyOfASiteHasEverythingAnAppReadsOfAnAction() throws {
+        let words = CmsMutationDef.read.subtracting(["action", "paramSources", "invalidateQueries", "destructive"])
+        let action: [String: Any] = Dictionary(uniqueKeysWithValues: words.map { ($0, "x" as Any) }).merging(["sql": "SELECT 1", "destructive": true, "action": ["operation": "custom"]]) { _, new in new }
+        let site: [String: Any] = ["cmsDefinitionId": "library", "cms": ["pages": [["id": "home", "slug": "home"]], "mutations": [action]]]
+        let kept = try JSONSerialization.jsonObject(with: CmsSiteCache.project(site, expected: "library")) as? [String: Any]
+        let first = ((kept?["cms"] as? [String: Any])?["mutations"] as? [[String: Any]])?.first
+        XCTAssertEqual(first?.keys.sorted(), words.union(["destructive", "action"]).sorted())
+        XCTAssertTrue(words.isSuperset(of: ["confirmTitle", "confirmLabel", "cancelLabel", "confirmMessage", "successMessage"]))
+    }
+
     func testNeverSoonerThanItSays() throws {
         let now = Date(timeIntervalSince1970: 1_790_000_000)
         for item in try cases("due") {

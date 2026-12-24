@@ -1382,6 +1382,44 @@ final class CmsRecordFormTests: XCTestCase {
         XCTAssertEqual(inputs["end"]!.picker, "inline")
     }
 
+    /// A choice may lead elsewhere: only a row that says so, on the record its page asks for.
+    func testAChoiceLeadsToAnotherPageOnItsOwnRecord() throws {
+        let query = try JSONDecoder().decode(CmsActionOptionsQuery.self, from: Data("""
+        {"querySlug":"studios","valueColumn":"id","opens":{"column":"by_request","page":"ask","query":"asked","params":{"id":"{id}","words":"At {name}"}}}
+        """.utf8))
+        let opens = try XCTUnwrap(query.opens)
+        XCTAssertEqual([opens.page, opens.query], ["ask", "asked"])
+        let row: [String: CmsJSON] = ["id": .number(7), "name": .string("Kiln")]
+        XCTAssertEqual(opens.record(row.merging(["by_request": .bool(true)]) { $1 }), ["id": .number(7), "words": .string("At Kiln")])
+        for said in [CmsJSON.bool(false), .null, .string("")] { XCTAssertNil(opens.record(row.merging(["by_request": said]) { $1 })) }
+        XCTAssertNil(opens.record(row))
+        XCTAssertNil(opens.record(nil))
+    }
+
+    /// A record that opens to read may say why, in the row's own words; a row with nothing to say has only "Read only".
+    func testARecordShownToReadSaysWhyItCannotBeChanged() throws {
+        func json(_ text: String) throws -> CmsJSON { try JSONDecoder().decode(CmsJSON.self, from: Data(text.utf8)) }
+        func spec(_ note: String) throws -> CmsRowFormSpec? {
+            CmsRowFormSpec(try json("""
+            {"mutationSlug":"edit_visit","values":{"id":"{id}","title":"{title}"},
+             "readOnly":{"when":{"column":"locked","equals":true},"values":{"title":"{title}"}\(note)}}
+            """))
+        }
+        let mutation = try JSONDecoder().decode(CmsMutationDef.self, from: Data("""
+        {"slug":"edit_visit","name":"Edit","action":{"operation":"custom","enabled":true,"inputs":[{"name":"title","type":"string"}],
+         "form":{"style":"singleCard","sections":[{"items":["title"]}]}}}
+        """.utf8))
+        let row: [String: CmsJSON] = ["id": .number(1), "title": .string("Pots"), "locked": .bool(true), "why": .string("Ask the studio to move it.")]
+        func note(_ setting: String, _ row: [String: CmsJSON]) throws -> String? {
+            let request = CmsRecordFormRequest(spec: try XCTUnwrap(spec(setting)), row: row)
+            return try XCTUnwrap(request.readOnlyRecord(mutation)).note
+        }
+        XCTAssertEqual(try note(#","note":"{why}""#, row), "Ask the studio to move it.")
+        XCTAssertNil(try note(#","note":"{why}""#, row.merging(["why": .null]) { _, new in new }))
+        XCTAssertNil(try note("", row))
+        XCTAssertNil(try spec(#","note":5"#), "a note is words")
+    }
+
     func testGroupedDropdownChoicesAndReadOnlyWhen() throws {
         let config = json(CmsActionConfigDef.self, #"""
         { "inputs": [

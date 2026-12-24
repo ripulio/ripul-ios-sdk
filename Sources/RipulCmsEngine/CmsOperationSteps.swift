@@ -110,15 +110,24 @@ extension CmsApiOperationRunner {
                 case "operation":
                     guard let name = step.string("operationSlug"), let child = operations[name],
                           let params = step.object("inputs"), !child.writing || !uncertain else { throw Failure.invalidOperation }
+                    // A save beside this one, such as telling somebody else of it: this one is judged without it.
+                    let aside = step.bool("aside") == true
+                    if aside && !(child.writing && child.fresh) { throw Failure.invalidOperation }
                     let args = try params.mapValues { try V.resolve($0, scope) }
                     do {
                         let sub = try await execute(child, inputs: args, session: base.object("session") ?? [:],
                                                     writing: child.writing, bypass: step.string("cachePolicy") == "bypass")
                         results[id] = sub.data
-                        if child.writing { dispatched = true; confirmed = false }
+                        // One that starts afresh each time leaves nothing in doubt once it is done.
+                        if child.writing && !aside && !child.fresh { dispatched = true; confirmed = false }
                         raw.merge(sub.raw) { _, fresh in fresh }
                     } catch {
-                        if child.writing || step.bool("softFail") != true { throw error }
+                        try Task.checkCancellation()
+                        if aside { results[id] = .object(["ok": .bool(false)]); continue }
+                        // A save that starts afresh each time holds nothing once it was turned away, so the plan may go on
+                        // without it. After a lost reply there is no saying what it did.
+                        guard step.bool("softFail") == true, !child.writing || (child.fresh && Self.refused(error))
+                        else { throw error }
                         results[id] = .object(["ok": .bool(false)])
                     }
                 case "confirm":
@@ -151,13 +160,15 @@ extension CmsApiOperationRunner {
             return result
         } catch {
             let fnDetail = currentTarget.flatMap { host.traces.consumeFunctionError(for: $0) }
-            let fallbackDetail = fnDetail ?? (error as? LocalizedError)?.errorDescription ?? String(describing: error)
+            // A refusal's words are for the person, so a trace says only that there was one. `stopped`: they are the plan's own.
+            let worded = error is Refusal, stopped = worded && currentStepKind == "function"
+            let fallbackDetail = worded ? "Declined, in words for the person" : fnDetail ?? (error as? LocalizedError)?.errorDescription ?? String(describing: error)
             host.traces.record(.init(
                 operationSlug: plan.slug,
                 stepId: currentStepId,
                 stepKind: currentStepKind,
                 target: currentTarget,
-                failureCode: String(describing: error),
+                failureCode: worded ? "refused" : String(describing: error),
                 safeDetail: String(fallbackDetail.prefix(240))
             ))
             if !queries.isEmpty {
@@ -165,8 +176,8 @@ extension CmsApiOperationRunner {
                 await invalidate(queries.sorted())
             }
             if !plan.writing { throw error }
-            await state.finish(owner, keepLock: dispatched)
-            if !dispatched { throw error }
+            await state.finish(owner, keepLock: dispatched && !plan.fresh)
+            if !dispatched || (stopped && plan.fresh) { throw error }
             throw acknowledged ? Failure.unconfirmed : Failure.uncertain
         }
     }

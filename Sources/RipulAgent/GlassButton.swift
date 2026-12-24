@@ -118,7 +118,8 @@ public struct GlassSidebarPanelModifier: ViewModifier {
             let shape = interiorShape()
             content.ripulGlassEffect(.regular, in: shape, site: "button").clipShape(shape)
         } else {
-            content.background(.ultraThinMaterial)
+            // A thin material takes on the colour behind it, and the words on it go with a strong one.
+            content.background(.thickMaterial, in: interiorShape())
         }
         #elseif os(macOS)
         if #available(macOS 26.0, *) {

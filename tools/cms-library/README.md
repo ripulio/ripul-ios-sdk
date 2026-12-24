@@ -26,3 +26,9 @@ A case:
 ```
 
 `path` matches by prefix, and each reply is used once.
+
+## A website reads the library too
+
+A site can run its website on the same library (`operationLibrary`, set with `set_operation_library`). Then our server reads it, with an engine of its own (`chrome-extension/packages/api/src/cmsOperations/`), and `library-check` says nothing about that one. It reads a library whole or not at all: on 24 December 2026 one projection of 80 rows, where the server took 64, left a website without all of its people's data for an hour and a half, while the app was fine.
+
+So a save or a publish that the server couldn't read is refused (`libraryCheck.ts`), with the website's name and the part at fault: *projection "pending_days": its size must be a whole number from 1 to 256*. It looks only at a library some website runs on, and lets one that was already refused be mended a function at a time. Limits belong to both engines: change one in both places.

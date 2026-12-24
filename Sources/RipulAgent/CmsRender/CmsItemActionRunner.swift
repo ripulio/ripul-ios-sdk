@@ -49,6 +49,7 @@ final class CmsItemActionRunner: ObservableObject {
         var title: String?
         var message: String
         var label: String
+        var cancel = "Cancel"
         var destructive: Bool
         var query: String?
         /// A host action waiting on its question, with the row it is for, in place of a mutation.
@@ -146,7 +147,7 @@ final class CmsItemActionRunner: ObservableObject {
             if let row, let offline = CmsRecordFormRequest.offlineQueuedItem(from: row, runtime: runtime) {
                 recordForm = offline
             } else {
-                recordForm = CmsRecordFormRequest(spec: spec, row: row ?? [:])
+                recordForm = .opening(spec, row: row ?? [:], runtime: runtime)
             }
         case .openHost(let name, let params, let asks):
             if let asks, !held {
@@ -177,9 +178,10 @@ final class CmsItemActionRunner: ObservableObject {
             let asked = CmsActionForm.askedInputs(def, paramMap: inputs)
             if !asked.isEmpty {
                 asking = Ask(slug: slug, params: params, inputs: asked, label: label)
-            } else if !held, let message = ownConfirm ?? def?.confirmMessage.flatMap({ $0.isEmpty ? nil : $0 }) {
-                confirm = Confirm(slug: slug, params: params, title: confirmTitle, message: message,
-                                  label: confirmLabel ?? label, destructive: destructive, query: query)
+            } else if !held, let asks = ownConfirm.map({ CmsQuestion(title: confirmTitle, message: $0, label: confirmLabel ?? label) })
+                        ?? def?.question(confirmLabel ?? label) {
+                confirm = Confirm(slug: slug, params: params, title: asks.title ?? confirmTitle, message: asks.message, label: asks.label,
+                                  cancel: asks.cancel, destructive: destructive || asks.destructive, query: query)
             } else {
                 return Task { await execute(slug, params: params, runtime: runtime, shownBy: query) }
             }
@@ -225,7 +227,7 @@ struct CmsItemActionRunnerPresenter: ViewModifier {
     func body(content: Content) -> some View {
         content
             .ripulAlert(runner.confirm?.title ?? runner.confirm?.label ?? "", isPresented: Binding(get: { runner.confirm != nil }, set: { if !$0 { runner.confirm = nil } })) {
-                Button("Cancel", role: .cancel) {}
+                Button(runner.confirm?.cancel ?? "Cancel", role: .cancel) {}
                 Button(runner.confirm?.label ?? "OK", role: runner.confirm?.destructive == true ? .destructive : nil) {
                     guard let c = runner.confirm else { return }
                     if let host = c.host { runtime.invokeCardHostAction(host, params: c.params, row: c.row) }
@@ -249,14 +251,13 @@ struct CmsItemActionRunnerPresenter: ViewModifier {
                             runtime: runtime,
                             title: def?.name.flatMap { $0.isEmpty ? nil : $0 } ?? ask.label,
                             inputs: ask.inputs,
-                            confirmMessage: def?.confirmMessage,
-                            confirmLabel: ask.label,
+                            question: def?.question(ask.label),
                             onSave: save
                         )
                     }
                 }
             }
-            .ripulAlert("Couldn't run that", isPresented: Binding(get: { runner.failure != nil }, set: { if !$0 { runner.failure = nil } })) {
+            .ripulAlert("That didn’t work", isPresented: Binding(get: { runner.failure != nil }, set: { if !$0 { runner.failure = nil } })) {
                 Button("OK", role: .cancel) {}
             } message: {
                 Text(runner.failure ?? "")

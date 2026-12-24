@@ -128,7 +128,7 @@ struct CmsCardsBlockView: View {
             if !coordinated { closed = CmsCardsClosedStore.closed(cmsId: runtime.cmsId, blockId: blockKey) }
         }
         .ripulAlert(confirm?.title ?? "Confirm", isPresented: Binding(get: { confirm != nil }, set: { if !$0 { confirm = nil } })) {
-            Button("Cancel", role: .cancel) {}
+            Button(confirm?.cancel ?? "Cancel", role: .cancel) {}
             Button(confirm?.label ?? "Run", role: confirm?.destructive == true ? .destructive : nil) {
                 guard let c = confirm else { return }
                 if let host = c.host { runHost(host, params: c.params, card: c.card) } else { execute(c.slug, params: c.params, card: c.card, pending: c.pending) }
@@ -143,13 +143,12 @@ struct CmsCardsBlockView: View {
                     runtime: runtime,
                     title: def?.name.flatMap { $0.isEmpty ? nil : $0 } ?? ask.label,
                     inputs: ask.inputs,
-                    confirmMessage: def?.confirmMessage,
-                    confirmLabel: ask.label,
+                    question: def?.question(ask.label),
                     onSave: ask.onSave
                 )
             }
         }
-        .ripulAlert("Couldn't run that", isPresented: Binding(get: { failure != nil }, set: { if !$0 { failure = nil } })) {
+        .ripulAlert("That didn’t work", isPresented: Binding(get: { failure != nil }, set: { if !$0 { failure = nil } })) {
             Button("OK", role: .cancel) {}
         } message: {
             Text(failure ?? "")
@@ -431,6 +430,7 @@ struct CmsCardsBlockView: View {
         var pending: String?
         var title: String? = nil
         var label: String
+        var cancel = "Cancel"
         var message: String
         var destructive = false
         /// A host action waiting on its question, in place of a mutation.
@@ -523,7 +523,7 @@ struct CmsCardsBlockView: View {
             if let row = card.row, let offline = CmsRecordFormRequest.offlineQueuedItem(from: row, runtime: runtime) {
                 recordForm = offline
             } else {
-                recordForm = CmsRecordFormRequest(spec: spec, row: card.row ?? [:])
+                recordForm = .opening(spec, row: card.row ?? [:], runtime: runtime)
             }
         case .openHost(let name, let params, let asks):
             if let asks, !held {
@@ -569,9 +569,9 @@ struct CmsCardsBlockView: View {
                 } else {
                     asking = Ask(slug: slug, inputs: asked, label: label, onSave: save)
                 }
-            } else if !held, let message = def?.confirmMessage, !message.isEmpty {
-                confirm = Confirm(slug: slug, params: params, card: card, pending: pending, label: label, message: message,
-                                  destructive: destructive)
+            } else if !held, let asks = def?.question(label) {
+                confirm = Confirm(slug: slug, params: params, card: card, pending: pending, title: asks.title, label: asks.label,
+                                  cancel: asks.cancel, message: asks.message, destructive: destructive || asks.destructive)
             } else {
                 execute(slug, params: params, card: card, pending: pending)
             }

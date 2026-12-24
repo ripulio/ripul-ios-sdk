@@ -110,6 +110,10 @@ final class SitesModel: ObservableObject {
     }
 
     private func workspace(for site: SiteSummary, draft: SiteDraft?) async throws -> SiteWorkspace {
+        #if !targetEnvironment(macCatalyst)
+        // Its phone is over the app, and that is the same work: two of it would each save over the other.
+        if let floated = SitePhoneFloat.shared.floated, floated.site.id == site.id, floated.workspace.editor.draft?.id == draft?.id { return floated.workspace }
+        #endif
         async let document = server.site(draft?.id ?? site.id)
         async let catalogue = SiteBlockCatalogue.bundled()
         let key = await siteKey(for: site.id)
@@ -123,6 +127,7 @@ final class SitesModel: ObservableObject {
     private func arrive(at site: SiteSummary, with workspace: SiteWorkspace) {
         // Another version of the same site has its phones.
         open?.workspace.keepPhones()
+        workspace.site = site
         open = Open(site: site, workspace: workspace)
         Task { await workspace.showing.restore() }
     }
@@ -148,6 +153,16 @@ final class SitesModel: ObservableObject {
             } catch { if !Task.isCancelled { openProblem = SiteWords.of(error) } }
             if !Task.isCancelled { opening = nil }
         }
+    }
+
+    /// Back from a phone that was over the app, to the site it is of, as it was left.
+    func come(back floated: SitePhoneFloat.Floated) {
+        loading?.cancel()
+        if open?.workspace !== floated.workspace {
+            open?.workspace.keepPhones()
+            open = Open(site: floated.site, workspace: floated.workspace)
+        }
+        (visit, opening, openProblem, isIn) = (floated.site, nil, nil, true)
     }
 
     /// The page has slid away. What was on it goes, and the list may have changed.

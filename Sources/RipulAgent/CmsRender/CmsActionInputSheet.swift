@@ -26,8 +26,8 @@ struct CmsActionInputSheet: View {
     @ObservedObject var runtime: CmsRuntime
     let title: String
     let inputs: [CmsActionInputDef]
-    let confirmMessage: String?
-    let confirmLabel: String
+    /// Asked once what is typed is right, before it is sent.
+    let question: CmsQuestion?
     let onSave: ([String: CmsJSON]) async -> String?
     let item: Item?
 
@@ -38,13 +38,12 @@ struct CmsActionInputSheet: View {
     @State private var pending: [String: CmsJSON]?
     @State private var pendingConflict: (conflict: CmsMutationConflict, params: [String: CmsJSON])?
 
-    init(runtime: CmsRuntime, title: String, inputs: [CmsActionInputDef], confirmMessage: String?,
-         confirmLabel: String, onSave: @escaping ([String: CmsJSON]) async -> String?) {
+    init(runtime: CmsRuntime, title: String, inputs: [CmsActionInputDef], question: CmsQuestion?,
+         onSave: @escaping ([String: CmsJSON]) async -> String?) {
         self.runtime = runtime
         self.title = title
         self.inputs = inputs
-        self.confirmMessage = confirmMessage
-        self.confirmLabel = confirmLabel
+        self.question = question
         self.onSave = onSave
         item = nil
         _draft = State(initialValue: CmsActionForm.initialDraft(inputs))
@@ -55,8 +54,7 @@ struct CmsActionInputSheet: View {
         self.title = title
         self.inputs = inputs
         self.item = item
-        confirmMessage = nil
-        confirmLabel = item.saveLabel
+        question = nil
         onSave = { _ in nil }
         _draft = State(initialValue: CmsActionForm.draft(inputs, values: item.values))
     }
@@ -131,11 +129,11 @@ struct CmsActionInputSheet: View {
                     }
                 }
             }
-            .ripulAlert("Confirm", isPresented: Binding(get: { pending != nil }, set: { if !$0 { pending = nil } })) {
-                Button("Cancel", role: .cancel) {}
-                Button(confirmLabel) { if let params = pending { run(params) } }
+            .ripulAlert(question?.title ?? "Confirm", isPresented: Binding(get: { pending != nil }, set: { if !$0 { pending = nil } })) {
+                Button(question?.cancel ?? "Cancel", role: .cancel) {}
+                Button(question?.label ?? "Save", role: question?.destructive == true ? .destructive : nil) { if let params = pending { run(params) } }
             } message: {
-                Text(confirmMessage ?? "")
+                Text(question?.message ?? "")
             }
             .ripulAlert(
                 pendingConflict?.conflict.message ?? "Conflict",
@@ -169,7 +167,7 @@ struct CmsActionInputSheet: View {
             return
         }
         let params = CmsActionForm.typedParams(inputs, values: check.values)
-        if let confirmMessage, !confirmMessage.isEmpty { pending = params } else { run(params) }
+        if question != nil { pending = params } else { run(params) }
     }
 
     private func run(_ params: [String: CmsJSON]) {

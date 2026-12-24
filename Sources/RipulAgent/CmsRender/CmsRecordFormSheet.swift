@@ -112,6 +112,17 @@ struct CmsRecordFormRequest: Identifiable {
         )
     }
 
+    /// What a tapped row opens: its form, or nil where it leads to a page instead (`CmsRowFormSpec.Opens`), which opens now.
+    @MainActor
+    static func opening(_ spec: CmsRowFormSpec, row: [String: CmsJSON], runtime: CmsRuntime) -> CmsRecordFormRequest? {
+        guard let opens = spec.form(for: row).opens else { return CmsRecordFormRequest(spec: spec, row: row) }
+        if let query = opens.query {
+            runtime.setSelectedRows(query, rows: [row.merging(values(templates: opens.params, row: row)) { _, new in new }])
+        }
+        runtime.navigate(toPage: opens.page)
+        return nil
+    }
+
     /// The form the row opens: the spec's first variant whose `when` holds, else the spec.
     init(spec: CmsRowFormSpec, row: [String: CmsJSON]) {
         self.spec = spec.form(for: row)
@@ -121,7 +132,8 @@ struct CmsRecordFormRequest: Identifiable {
     func readOnlyRecord(_ mutation: CmsMutationDef) -> CmsReadOnlyRecord? {
         guard spec.isReadOnly, spec.mutationSlug == mutation.slug else { return nil }
         return CmsReadOnlyRecord(mutation, bindings: sessionFields ?? Self.values(spec, row: row),
-                                 placeholders: spec.readOnly?.placeholders ?? [:])
+                                 placeholders: spec.readOnly?.placeholders ?? [:],
+                                 note: spec.readOnly?.note.map { CmsFormText.fill($0) { name, _ in row[name].map { CmsCards.text($0) } ?? "" } })
     }
 
     func resolved(_ mutation: CmsMutationDef, client: CmsClient, runner: CmsApiOperationRunner? = nil) async throws -> Self {
@@ -399,7 +411,7 @@ struct CmsRecordFormSheet: View {
         case timeIssue(String)
         case rangeOverlap(title: String, message: String)
         case conflict(CmsMutationConflict, [String: CmsJSON])
-        case confirmSave(params: [String: CmsJSON], message: String)
+        case confirmSave(params: [String: CmsJSON], CmsQuestion)
         case confirmDelete(String, detail: String?)
         case confirmUndo(String)
 
@@ -410,7 +422,7 @@ struct CmsRecordFormSheet: View {
             case .changeFailure(let message), .timeIssue(let message): return message
             case .rangeOverlap(let title, _): return title
             case .conflict(let conflict, _): return conflict.message
-            case .confirmSave: return "Confirm"
+            case .confirmSave(_, let asks): return asks.title ?? "Confirm"
             case .confirmDelete(let title, _), .confirmUndo(let title): return title
             }
         }
@@ -427,8 +439,8 @@ struct CmsRecordFormSheet: View {
                 return detail
             case .conflict(let conflict, _):
                 return conflict.summaryText() ?? "Proceed anyway?"
-            case .confirmSave(_, let detail):
-                return detail
+            case .confirmSave(_, let asks):
+                return asks.message
             }
         }
     }
@@ -737,6 +749,19 @@ struct CmsRecordFormSheet: View {
         }
     }
 
+    /// What a suggestion is asked with: what was entered, and what the form works out from it.
+    private var askedValues: [String: CmsJSON] {
+        let values = values
+        return computed.reduce(into: showValues) { asked, def in
+            guard asked[def.name] == nil, case .value(let worth) = values.state(def.name) else { return }
+            switch worth {
+            case .number(let n): asked[def.name] = .number(n)
+            case .text(let t): asked[def.name] = .string(t)
+            case .blank: break
+            }
+        }
+    }
+
     /// Choices that follow from what else is entered (`optionsQuery.suggest`), until the person makes their own. Each is a
     /// default: it isn't something to lose on the way out.
     private func applySuggestions() {
@@ -746,7 +771,7 @@ struct CmsRecordFormSheet: View {
             if case .text(let text)? = draft[input.name] { now = text }
             guard now.isEmpty || now == suggestions[input.name] else { suggestions[input.name] = nil; continue }
             var rows = CmsFormSteps.ChoiceRows.rows([])
-            if case .ready(let params) = CmsFormSteps.optionsParams(suggest.params, values: showValues) {
+            if case .ready(let params) = CmsFormSteps.optionsParams(suggest.params, values: askedValues) {
                 runtime.ensureOptionList(suggest.querySlug, params: params)
                 rows = CmsFormSteps.choiceRows(runtime.optionList(suggest.querySlug, params: params))
             }
@@ -766,7 +791,7 @@ struct CmsRecordFormSheet: View {
     private var suggestionKey: String {
         inputs.compactMap { input -> String? in
             guard let query = input.optionsQuery, let suggest = query.suggest else { return nil }
-            guard case .ready(let params) = CmsFormSteps.optionsParams(suggest.params, values: showValues) else { return input.name }
+            guard case .ready(let params) = CmsFormSteps.optionsParams(suggest.params, values: askedValues) else { return input.name }
             let key = CmsRuntime.optionListKey(suggest.querySlug, params: params)
             guard case .rows(let rows) = CmsFormSteps.choiceRows(runtime.optionList(suggest.querySlug, params: params)) else { return key }
             return key + "=" + (rows.first?[suggest.valueColumn ?? query.valueColumn].map { CmsCards.text($0) } ?? "") + Self.answered
@@ -1033,10 +1058,11 @@ struct CmsRecordFormSheet: View {
         return reviewPage?.save?.label ?? review.definition.save.label
     }
 
-    private var saveConfirmation: String? {
-        guard let review = updates?.review else { return mutation.confirmMessage }
+    private var saveQuestion: CmsQuestion? {
+        guard let review = updates?.review else { return mutation.question(saveLabel, words: values.fill) }
         guard reviewPage?.save?.asks != false else { return nil }
-        return reviewPage?.save?.question ?? review.definition.save.confirmation
+        let message = reviewPage?.save?.question ?? review.definition.save.confirmation
+        return message.isEmpty ? nil : CmsQuestion(message: message, label: saveLabel)
     }
 
     private var deleteConfirmation: String {
@@ -1096,9 +1122,9 @@ struct CmsRecordFormSheet: View {
                     run(retried)
                 }
                 Button("Cancel", role: .cancel) {}
-            case .confirmSave(let params, _):
-                Button("Cancel", role: .cancel) { scheduleChange() }
-                Button(saveLabel) { run(params) }
+            case .confirmSave(let params, let asks):
+                Button(asks.cancel, role: .cancel) { scheduleChange() }
+                Button(asks.label, role: asks.destructive ? .destructive : nil) { run(params) }
             case .confirmDelete:
                 Button((updates?.review == nil ? nil : reviewPage?.delete?.confirm) ?? form?.delete?.confirmLabel ?? deleteLabel,
                        role: .destructive) { delete() }
@@ -1233,6 +1259,7 @@ struct CmsRecordFormSheet: View {
         .modifier(CmsNavigationBack(cmsId: runtime.cmsId, pushed: presentation == .page && reviewItem?.progress == nil,
                                     joinsTitle: mastheadStyle.leadingTitle && form?.mastheadOff != true
                                         && onFlip == nil && (!showSubmit || inlineSave),
+                                    words: mastheadStyle.lightStatusBar ? bandText : nil,
                                     busy: position == 0 && running,
                                     confirm: position == 0 && (interceptBack || reviewItem != nil || updates?.review != nil) ? exitReview : nil))
         .navigationDestination(item: $previewAttachment) { item in
@@ -1272,6 +1299,7 @@ struct CmsRecordFormSheet: View {
                 ToolbarItem(placement: .confirmationAction) {
                     Button(action: exitReview) { Label("Close", systemImage: "xmark") }
                         .disabled(running)
+                        .cmsOnBand(mastheadStyle.lightStatusBar ? bandText : nil)
                         .cmsInspectorID("Cms.recordForm.review.close")
                 }
             }
@@ -1304,6 +1332,7 @@ struct CmsRecordFormSheet: View {
                     }
                     .disabled(running || !loaded || (updates != nil && dirty))
                     .cmsInspectorID("Cms.recordForm.flip")
+                    .cmsOnBand(mastheadStyle.lightStatusBar ? bandText : nil)
                 }
             }
             if showSubmit && !inlineSave {
@@ -1461,11 +1490,16 @@ struct CmsRecordFormSheet: View {
                 reviewHeading(reviewItem)
                 Divider().padding(.horizontal, 24).padding(.top, 12)
             }
-            if readOnly != nil {
-                HStack(spacing: 8) {
+            if let readOnly {
+                HStack(alignment: .firstTextBaseline, spacing: 8) {
                     Image(systemName: "eye").accessibilityHidden(true)
-                    Text("Read only").cmsInspectorID("Cms.recordForm.readOnly")
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text("Read only").cmsInspectorID("Cms.recordForm.readOnly")
+                        if let note = readOnly.note { Text(note).cmsInspectorID("Cms.recordForm.readOnlyNote") }
+                    }
+                    .fixedSize(horizontal: false, vertical: true)
                 }
+                .accessibilityElement(children: .combine)
                 .font(runtime.theme.font(.subheadline)).foregroundStyle(runtime.theme.textSecondary)
                 .padding(.horizontal, 24).padding(.top, 16)
             }
@@ -2425,12 +2459,15 @@ struct CmsRecordFormSheet: View {
     }
 
     /// Leaves the form for a page of the site. What was typed here is dropped, as Cancel drops it.
+    /// Closes the form, unsaved, and opens a page on a record.
+    private func leave(for open: CmsFormDef.Link.Open) {
+        close()
+        if let query = open.query, let row = open.params { runtime.setSelectedRows(query, rows: [row]) }
+        runtime.navigate(toPage: open.page)
+    }
+
     private func linkRow(_ link: CmsFormDef.Link) -> some View {
-        Button {
-            close()
-            if let query = link.open.query, let row = link.open.params { runtime.setSelectedRows(query, rows: [row]) }
-            runtime.navigate(toPage: link.open.page)
-        } label: {
+        Button { leave(for: link.open) } label: {
             HStack(spacing: 12) {
                 if let symbol = CmsNavIcon.symbol(for: link.icon) {
                     Image(systemName: symbol)
@@ -2775,9 +2812,9 @@ struct CmsRecordFormSheet: View {
         }
         // Never write independently saved lists again with a sibling edit.
         let params = CmsListSave.parentParams(inputs, values: values, updates: updates)
-        if let confirm = saveConfirmation, !confirm.isEmpty {
+        if let saveQuestion {
             pendingChange?.cancel()
-            activeAlert = .confirmSave(params: params, message: confirm)
+            activeAlert = .confirmSave(params: params, saveQuestion)
         } else { run(params) }
     }
 
@@ -3739,7 +3776,7 @@ struct CmsRecordFormSheet: View {
                         .cmsFormValue(runtime.theme)
                         #if os(iOS)
                         .cmsTyping(CmsTyping(input))
-                        .textInputAutocapitalization(input.validation?.format == nil ? .sentences : .never)
+                        .textInputAutocapitalization(CmsTyping.capitals(input.validation?.format))
                         .autocorrectionDisabled(input.validation?.format != nil)
                         #endif
                     // `image` on a text input: a live picture of what's typed.
@@ -3966,6 +4003,11 @@ struct CmsRecordFormSheet: View {
         if changed, let input = input(name), let query = input.optionsQuery, query.fills != nil, case .text(let chosen) = value {
             let row = chosen.isEmpty ? nil : choiceRows(input)?.first { $0[query.valueColumn].map { CmsCards.text($0) } == chosen }
             for (k, v) in query.fillValues(row) { draft[k] = CmsActionForm.filled(v, self.input(k)) }
+        }
+        // Or it leads elsewhere (`optionsQuery.opens`), once this change is over.
+        if changed, let input = input(name), let query = input.optionsQuery, let opens = query.opens, case .text(let chosen) = value, !chosen.isEmpty,
+           let record = opens.record(choiceRows(input)?.first { $0[query.valueColumn].map { CmsCards.text($0) } == chosen }) {
+            DispatchQueue.main.async { leave(for: .init(page: opens.page, query: opens.query, params: record)) }
         }
         // An address typed by hand: where the one chosen before was no longer holds.
         if changed {
@@ -5876,7 +5918,8 @@ private struct CmsRecordLookup<Content: View>: View {
         .navigationTitle("")
         #if os(iOS)
         .navigationBarTitleDisplayMode(.inline)
-        .modifier(CmsNavigationBack(cmsId: runtime.cmsId, joinsTitle: style.leadingTitle && banded, busy: false,
+        .modifier(CmsNavigationBack(cmsId: runtime.cmsId, joinsTitle: style.leadingTitle && banded,
+                                    words: style.lightStatusBar && banded ? runtime.theme.color(role: style.text) : nil, busy: false,
                                     confirm: close == nil ? nil : leave))
         #endif
         .tint(runtime.theme.primary)

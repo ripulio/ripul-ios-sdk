@@ -183,6 +183,9 @@ package struct CmsOperationPlan {
     package let queries: [String]
     package let prefix: Int
     package let feedback: [String: String]
+    /// `resume: { "fresh": true }`: it looks at what is there before it changes anything, so after a refusal or a lost
+    /// reply the next run starts from the first step and nothing stays locked. For what runs by itself.
+    package let fresh: Bool
 
     package init(_ json: CmsJSON, functions: [String: CmsFunctionDef], inline: Bool = false) throws {
         guard let op = json.objectValue, op.double("schemaVersion") == 1,
@@ -207,6 +210,8 @@ package struct CmsOperationPlan {
         output = result
         cache = op.object("cache")
         lock = op.object("conflictLock")
+        fresh = op.object("resume")?.bool("fresh") == true
+        try V.check(!fresh || !steps.contains { $0.string("onRefused") == "checkpoint" })
         prefix = steps.prefix { $0.string("kind") == "function" }.count
         try V.check(V.name(slug) && !origins.isEmpty && (1...16).contains(steps.count))
         if let cache {
@@ -229,7 +234,7 @@ package struct CmsOperationPlan {
         inputs = decl
         let originList = origins
         let isWrite = writing
-        var seen = Set<String>()
+        var seen = Set<String>(), sent = false
         func validate(_ json: CmsJSON) throws {
             try V.refs(json) { path in
                 try V.check(path.count > 1)
@@ -254,7 +259,11 @@ package struct CmsOperationPlan {
             let allowed: Set<String>
             switch step.string("kind") {
             case "function":
-                allowed = ["functionSlug","inputs","parseJsonResult"]
+                allowed = ["functionSlug","inputs","parseJsonResult","stops"]
+                // It says that nothing was done, so a save that can't simply be made again may stop only before it has sent anything.
+                if step["stops"] != nil {
+                    try V.check(step.string("stops").map(V.name) == true && (fresh || !sent))
+                }
                 guard let fn = step.string("functionSlug").flatMap({functions[$0]}),
                       let mapping = step.object("inputs"), Set(mapping.keys) == Set(fn.inputs.map(\.name))
                 else { throw CmsApiFailure.invalidOperation }
@@ -277,7 +286,7 @@ package struct CmsOperationPlan {
                 try CmsSiteAsk.validate(step, writing: isWrite)
                 try CmsOperationHTTP.validateReply(step)
             case "operation":
-                allowed = ["operationSlug","inputs","cachePolicy","softFail"]
+                allowed = ["operationSlug","inputs","cachePolicy","softFail","aside"]
                 try V.check(step.string("operationSlug") != nil && step.object("inputs") != nil)
             case "invalidate":
                 allowed = ["scopes","queries"]
@@ -295,6 +304,7 @@ package struct CmsOperationPlan {
             default: throw CmsApiFailure.invalidOperation
             }
             try V.check(Set(step.keys).isSubset(of: allowed.union(["id","kind","when"])))
+            sent = sent || step["mutation"] != nil || (step.string("method") ?? "GET") != "GET"
             seen.insert(id)
         }
         if prefix == steps.count, let cache { try validate(.object(cache)) }

@@ -29,6 +29,7 @@ final class RipulPhoneWindow: UIWindow, RipulPreviewWindow {
     }
 
     private let cutout = CALayer()
+    private let duo = SiteDuoMarks()
     private(set) var setup = RipulPhoneSetup()
 
     override init(windowScene: UIWindowScene) {
@@ -49,6 +50,8 @@ final class RipulPhoneWindow: UIWindow, RipulPreviewWindow {
         // Above everything the site draws, pop-ups included, and never in the way of a click.
         cutout.zPosition = 100_000
         layer.addSublayer(cutout)
+        duo.layer.zPosition = 100_000
+        addSubview(duo)
         isHidden = false
     }
 
@@ -114,6 +117,7 @@ final class RipulPhoneWindow: UIWindow, RipulPreviewWindow {
         CATransaction.setDisableActions(true)
         defer { CATransaction.commit() }
         let size = bounds.size
+        duo.show(setup)
         switch setup.phone.cutout {
         case .none:
             cutout.isHidden = true

@@ -45,6 +45,8 @@ package struct CmsSiteNotifications: Equatable {
     package var otherwise: CmsJSON?
     package var register: Register?
     package var service: Service?
+    /// The app asks to show them as soon as somebody is signed in. iOS puts the question once, and keeps the answer.
+    package var asksSignedIn = false
 
     package init?(_ raw: CmsJSON?) {
         guard let o = raw?.objectValue else { return nil }
@@ -69,7 +71,8 @@ package struct CmsSiteNotifications: Equatable {
             let refetch = (k["refetch"]?.arrayValue ?? []).compactMap(\.stringValue)
             return names.filter { !$0.isEmpty }.map { Kind(name: $0, open: k["open"], buttons: buttons, refetch: refetch) }
         }
-        guard !kinds.isEmpty || linkIn != nil || otherwise != nil || register != nil else { return nil }
+        asksSignedIn = o.string("ask") == "signedIn"
+        guard !kinds.isEmpty || linkIn != nil || otherwise != nil || register != nil || asksSignedIn else { return nil }
     }
 
     // MARK: One of them

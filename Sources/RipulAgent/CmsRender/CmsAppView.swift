@@ -909,6 +909,8 @@ private struct CmsAppTabsView: View {
             syncActiveHostModules()
         }
         .onChange(of: places == nil ? nil : pageOnScreen, initial: true) { _, page in if let page { places?.shows(page) } }
+        // Only somebody working on the site has phones to drive together.
+        .onChange(of: places == nil ? nil : place, initial: true) { _, place in if let place { controller.isAt(place) } }
         .onChange(of: chrome.badges) { _, _ in
             syncChromeBadges()
         }
@@ -1248,7 +1250,28 @@ private struct CmsAppTabsView: View {
             chrome.openMore()
         case .closeMore:
             chrome.closeMore()
+        case .place(let place):
+            go(to: place)
         }
+    }
+
+    private var place: CmsAppPlace? {
+        if let nav { return CmsAppPlace(tab: nav.selected, path: nav.paths[nav.selected] ?? []) }
+        return hasTabs ? nil : CmsAppPlace(tab: nil, path: singlePath)
+    }
+
+    private func go(to place: CmsAppPlace) {
+        func path(_ now: [CmsAppRoute]) -> [CmsAppRoute] {
+            let next = place.over(now)
+            now.compactMap(\.formID).filter { id in !next.contains { $0.formID == id } }.forEach { runtime.formPages[$0] = nil }
+            return next
+        }
+        if var state = nav {
+            guard let tab = place.tab, state.tabIDs.contains(tab) else { return }
+            state.selected = tab
+            if state.stackManagedTabIDs.contains(tab) { state.paths[tab] = path(state.paths[tab] ?? []) }
+            if state != nav { nav = state }
+        } else if place.tab == nil { singlePath = path(singlePath) }
     }
 
     /// Opens a link's page with what it says already chosen, so the page reads for that at once.

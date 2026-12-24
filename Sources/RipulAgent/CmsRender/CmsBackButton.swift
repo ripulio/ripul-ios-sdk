@@ -98,30 +98,36 @@ private extension View {
 
 /// Applies only to pushed destinations. A form's discard guard wins in both styles.
 struct CmsNavigationBack: ViewModifier {
+    /// Whether the system's Back is a bare arrow in the app's tint, and not on glass of its own.
+    static var isBare: Bool { if #available(iOS 26, *) { false } else { true } }
+
     @Environment(\.dynamicTypeSize) private var typeSize
     let joinsTitle: Bool
     let pushed: Bool
+    /// The colour of the words on a dark band behind the bar.
+    let words: Color?
     let busy: Bool
     let confirm: (() -> Void)?
     @Environment(\.dismiss) private var dismiss
     @Environment(\.cmsBackArrow) private var image
     @StoredDefault private var stored: String
 
-    init(cmsId: String, pushed: Bool = true, joinsTitle: Bool = false, busy: Bool = false, confirm: (() -> Void)? = nil) {
+    init(cmsId: String, pushed: Bool = true, joinsTitle: Bool = false, words: Color? = nil, busy: Bool = false, confirm: (() -> Void)? = nil) {
         self.pushed = pushed
+        self.words = Self.isBare ? words : nil
         self.joinsTitle = joinsTitle
         self.busy = busy
         self.confirm = confirm
         _stored = StoredDefault(wrappedValue: "native", CmsMasthead.BackStyle.key(cmsId))
     }
 
-    private var arrow: Image? {
-        CmsMasthead.BackStyle(stored: stored) == .arrow ? image : nil
-    }
+    /// The app's own arrow, where it was chosen.
+    private var own: Image? { CmsMasthead.BackStyle(stored: stored) == .arrow ? image : nil }
+    private var arrow: Image? { own ?? (words == nil ? nil : Image(systemName: "chevron.backward")) }
 
     func body(content: Content) -> some View {
         if pushed {
-            let joined = joinsTitle && arrow != nil && !typeSize.isAccessibilitySize
+            let joined = joinsTitle && own != nil && !typeSize.isAccessibilitySize
             content
                 .environment(\.cmsLeadingBack, joined ? arrow.map { AnyView(button($0)) } : nil)
                 .modifier(CmsStableNavigationBar())
@@ -157,13 +163,21 @@ struct CmsNavigationBack: ViewModifier {
         Button {
             if let confirm { confirm() } else { dismiss() }
         } label: {
-            arrow.renderingMode(.template).resizable().scaledToFit()
-                .flipsForRightToLeftLayoutDirection(true)
-                .frame(width: 16, height: 16)
-                .frame(width: 44, height: 44)
-                .contentShape(Rectangle())
+            if own == nil {
+                // Where and as the system draws it.
+                arrow.imageScale(.large).fontWeight(.semibold).offset(x: -8)
+                    .frame(width: 44, height: 44, alignment: .leading)
+                    .contentShape(Rectangle())
+            } else {
+                arrow.renderingMode(.template).resizable().scaledToFit()
+                    .flipsForRightToLeftLayoutDirection(true)
+                    .frame(width: 16, height: 16)
+                    .frame(width: 44, height: 44)
+                    .contentShape(Rectangle())
+            }
         }
         .buttonStyle(.plain)
+        .foregroundStyle(words.map(AnyShapeStyle.init) ?? AnyShapeStyle(.primary))
         .accessibilityLabel("Back")
         .disabled(busy)
         .cmsInspectorID("Cms.masthead.backArrow")

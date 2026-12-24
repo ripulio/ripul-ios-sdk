@@ -417,6 +417,8 @@ public struct CmsRowFormSpec: Equatable {
         public let source: String?
         /// Labels for missing control values. Never inserted into the underlying record.
         public let placeholders: [String: String]
+        /// Why it can't be changed, under "Read only": a template over the row.
+        public let note: String?
     }
     public private(set) var readOnly: ReadOnly?
     public private(set) var isReadOnly = false
@@ -545,6 +547,15 @@ public struct CmsRowFormSpec: Equatable {
         public var mutationSlug: String
         public var values: [String: String]
     }
+    /// The row leads to a page of the site in place of a form (a variant's `opens`): `params`, templates over the row,
+    /// join it as the selected row of `query`.
+    public struct Opens: Equatable {
+        public var page: String
+        public var query: String?
+        public var params: [String: String]
+    }
+    public var opens: Opens?
+
     /// Forms for some rows: the first whose `when` holds for the tapped row
     /// opens instead (`variants`, the web's `rowFormFor`).
     public var variants: [Variant] = []
@@ -591,9 +602,9 @@ public struct CmsRowFormSpec: Equatable {
                   placeholders.allSatisfy({ key, value in
                       !key.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty &&
                           value.stringValue?.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty == false
-                  }) else { return nil }
+                  }), view["note"] == nil || view.string("note") != nil else { return nil }
             readOnly = ReadOnly(when: rule, mutationSlug: name, values: map.compactMapValues(\.stringValue),
-                                source: source, placeholders: placeholders.compactMapValues(\.stringValue))
+                                source: source, placeholders: placeholders.compactMapValues(\.stringValue), note: view.string("note"))
         }
         unavailableMessageColumn = o.string("unavailableMessageColumn")
         if let condition = o["onlyWhen"] {
@@ -622,8 +633,14 @@ public struct CmsRowFormSpec: Equatable {
         }
         if case .array(let raw)? = o["variants"] {
             variants = raw.compactMap { entry in
-                guard let v = entry.objectValue, let when = CmsRowCondition(v["when"]),
-                      var form = CmsRowFormSpec(entry) else { return nil }
+                guard let v = entry.objectValue, let when = CmsRowCondition(v["when"]) else { return nil }
+                if let o = v.object("opens") {
+                    guard let page = o.string("page"), !page.isEmpty else { return nil }
+                    var leads = CmsRowFormSpec(mutationSlug: "")
+                    leads.opens = Opens(page: page, query: o.string("query"), params: (o.object("params") ?? [:]).compactMapValues(\.stringValue))
+                    return Variant(when: when, form: leads)
+                }
+                guard var form = CmsRowFormSpec(entry) else { return nil }
                 form.variants = []
                 return Variant(when: when, form: form)
             }
@@ -816,8 +833,9 @@ struct CmsReadOnlyRecord {
     /// Display-only receipt rows. Never initialize an editor from these strings.
     let receipts: [String: [(name: String, amount: String)]]
     let placeholders: [String: String]
+    let note: String?
 
-    init?(_ mutation: CmsMutationDef, bindings: [String: CmsJSON], placeholders: [String: String] = [:]) {
+    init?(_ mutation: CmsMutationDef, bindings: [String: CmsJSON], placeholders: [String: String] = [:], note: String? = nil) {
         guard var layout = mutation.action?.form, layout.style == "singleCard",
               layout.steps.isEmpty else { return nil }
         let definitions = mutation.action?.inputs ?? []
@@ -885,6 +903,8 @@ struct CmsReadOnlyRecord {
         self.fields = fields
         self.placeholders = placeholders
         self.receipts = receipts
+        let note = note?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        self.note = note.isEmpty ? nil : note
     }
 
     func displayText(_ field: CmsActionInputDef) -> String {

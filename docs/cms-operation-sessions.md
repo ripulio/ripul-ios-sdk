@@ -38,6 +38,23 @@ several of its pages often ask one such question together.
   after dispatch keeps the write unresolved. A fresh read during Cancel can
   reconcile that edit. Locks, partial-operation checkpoints and read caches
   live in memory for the current definitions. There is no replay after restart.
+- An operation that runs by itself (`portalConfig.autoRuns`) has nobody there to try again or to open the app once more.
+  When it looks at what is there before it changes anything, give it and the operations it calls
+  `"resume": {"fresh": true}`: after a refusal or a lost reply the next run starts from the first step, and nothing stays
+  locked. No step of it can then have `onRefused: "checkpoint"`. An operation that calls such a one with `softFail` goes
+  on when the service turns it away (its answer is `{"ok": false}`), and stops at a lost reply. Apps from before 0.10.2
+  take no notice of it: they keep the lock until they are opened again, and stop at a refusal too.
+- A save that has something else to do beside it, such as telling another service of it, calls that with `"aside": true` on
+  the `operation` step. Whatever becomes of it, a lost reply too, the save goes on and is judged without it: put the step
+  after `confirm`, and it neither unsettles the confirmed save nor fails it. Its answer is `{"ok": false}` when it didn't
+  work. Only an operation that starts afresh each time may be called so. A library that uses it isn't read by an app
+  from before 0.10.2.
+- An operation called on the way that starts afresh each time leaves nothing in doubt once it is done, so it does not
+  count as a save of the plan that called it (from 0.10.2).
+- **A plan can stop in its own words.** `"stops": "error"` on a `function` step names a field of its answer. With text in
+  it the plan ends there as a refusal, and the person is told that text, through any operation that called it. The words
+  say that nothing was done: a save may stop only before it has sent anything, unless it starts afresh each time. A trace
+  never holds the words. A library that uses it isn't read by an app from before 0.10.2.
 - Use `project` to run independent rows through a named QuickJS function in
   bounded batches. Choose a size within the sandbox input and output limits.
   Run reconciliation across the complete result.

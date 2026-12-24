@@ -914,7 +914,7 @@ private struct CmsFeaturePressStyle: ButtonStyle {
 
 @MainActor
 final class CmsTabBarFeatureRunner: ObservableObject {
-    struct Confirm: Equatable { var slug: String; var params: [String: CmsJSON]; var message: String }
+    struct Confirm: Equatable { var slug: String; var params: [String: CmsJSON] }
     struct Ask { var slug: String; var params: [String: CmsJSON]; var inputs: [CmsActionInputDef] }
 
     @Published var confirm: Confirm?
@@ -959,7 +959,7 @@ final class CmsTabBarFeatureRunner: ObservableObject {
         case .openSidebar(let edge):
             runtime.openSidebar(edge: edge)
         case .openForm(let spec):
-            recordForm = CmsRecordFormRequest(spec: spec, row: row ?? [:])
+            recordForm = .opening(spec, row: row ?? [:], runtime: runtime)
         case .openHost(let name, let params, _):
             runtime.invokeCardHostAction(name, params: params, row: row)
         case .openWeb(let address, let title):
@@ -981,8 +981,8 @@ final class CmsTabBarFeatureRunner: ObservableObject {
             let asked = CmsActionForm.askedInputs(def, paramMap: inputs)
             if !asked.isEmpty {
                 asking = Ask(slug: slug, params: params, inputs: asked)
-            } else if let message = def?.confirmMessage, !message.isEmpty, !skipConfirm {
-                confirm = Confirm(slug: slug, params: params, message: message)
+            } else if !skipConfirm, def?.question("") != nil {
+                confirm = Confirm(slug: slug, params: params)
             } else {
                 Task { await execute(slug, params: params, runtime: runtime) }
             }
@@ -1019,15 +1019,17 @@ private struct CmsTabBarFeatureRunnerPresenter: ViewModifier {
     let runtime: CmsRuntime
     let label: String
 
+    private var question: CmsQuestion? { runner.confirm.flatMap { runtime.mutationDefs[$0.slug]?.question(label) } }
+
     func body(content: Content) -> some View {
         content
-            .ripulAlert(label, isPresented: Binding(get: { runner.confirm != nil }, set: { if !$0 { runner.confirm = nil } })) {
-                Button("Cancel", role: .cancel) {}
-                Button(label) {
+            .ripulAlert(question?.title ?? label, isPresented: Binding(get: { runner.confirm != nil }, set: { if !$0 { runner.confirm = nil } })) {
+                Button(question?.cancel ?? "Cancel", role: .cancel) {}
+                Button(question?.label ?? label, role: question?.destructive == true ? .destructive : nil) {
                     if let c = runner.confirm { Task { await runner.execute(c.slug, params: c.params, runtime: runtime) } }
                 }
             } message: {
-                Text(runner.confirm?.message ?? "")
+                Text(question?.message ?? "")
             }
             .ripulSheet(isPresented: Binding(get: { runner.asking != nil }, set: { if !$0 { runner.asking = nil } })) {
                 if let ask = runner.asking {
@@ -1044,14 +1046,13 @@ private struct CmsTabBarFeatureRunnerPresenter: ViewModifier {
                             runtime: runtime,
                             title: def?.name.flatMap { $0.isEmpty ? nil : $0 } ?? label,
                             inputs: ask.inputs,
-                            confirmMessage: def?.confirmMessage,
-                            confirmLabel: label,
+                            question: def?.question(label),
                             onSave: save
                         )
                     }
                 }
             }
-            .ripulAlert("Couldn't run that", isPresented: Binding(get: { runner.failure != nil }, set: { if !$0 { runner.failure = nil } })) {
+            .ripulAlert("That didn’t work", isPresented: Binding(get: { runner.failure != nil }, set: { if !$0 { runner.failure = nil } })) {
                 Button("OK", role: .cancel) {}
             } message: {
                 Text(runner.failure ?? "")

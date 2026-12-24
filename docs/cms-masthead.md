@@ -20,7 +20,7 @@ This is the iPhone half of `docs/plans/cms-masthead-and-form-presentation.md`. T
 
 Set `masthead.titlePlacement` on a page or `action.form.titlePlacement` on a form to `"navigationBar"` to place the title and subtitle alongside Back on a pushed screen. The band still supplies the colour and overlap. The system bar owns the buttons and the stack. A pushed form passes the placement to its steps and choice pages. Root pages, embedded pages and accessibility text sizes keep the full band. Sheets and forms with `masthead: false` retain their own controls.
 
-The iOS sample preview also exercises three optional style properties. `barTitleLeading: true` puts the navigation title next to Back. `lightStatusBar: true` asks for light controls over a dark masthead, including the status bar on iOS 27. A full-bleed custom header uses the default masthead’s contrast. `navigationOverlap` lets a centred form total use up to 44 points between the navigation controls. Accessibility sizes keep a separate row. All three options default to off. The preview supplies these values through its local theme callback.
+The iOS sample preview also exercises three optional style properties. `barTitleLeading: true` puts the navigation title next to Back. `lightStatusBar: true` asks for light controls over a dark masthead, including the status bar ([before iOS 27 too](#a-light-status-bar-and-back-before-ios-27)). A full-bleed custom header uses the default masthead’s contrast. `navigationOverlap` lets a centred form total use up to 44 points between the navigation controls. Accessibility sizes keep a separate row. All three options default to off. The preview supplies these values through its local theme callback.
 
 Check long titles, unsaved changes, the presentation menu and a scrolled return before enabling it on a site.
 
@@ -29,6 +29,16 @@ Check long titles, unsaved changes, the presentation menu and a scrolled return 
 An iOS host can supply its own arrow with `.cmsBackArrow(Image("BackArrow"))` on `CmsAppView`. Put a `deviceSetting` block in Settings with `setting` set to `backButtonStyle`. Its optional `label`, `nativeLabel` and `arrowLabel` name the control and its two choices. The control appears only when the host supplies artwork.
 
 The iOS button is the default. Each site stores its choice on this device separately from the form presentation preference. The choice applies to pushed pages, forms and nested choices. It leaves sheet dismissal and the confirmation for unsaved changes in place. Keep the visible arrow inside a 44-point touch target and centre the leading title and optional subtitle together against that row.
+
+### A light status bar and Back, before iOS 27
+
+SwiftUI lets a page choose its status bar's colour from iOS 27 (`toolbarColorScheme(.dark, for: .statusBar)`). Before that, what a page asks for is dropped wherever the bar has no background, which is every page with a band. On iOS 17 and 18 the arrow of Back is also bare and in the app's tint, so on a band of that colour it can't be seen (found in WAC Next on iOS 18.3, 24 December 2026).
+
+- **The status bar** (`CmsMastheadClock.swift`, iOS 17 to 26). UIKit asks its way down from the window's outermost controller, and SwiftUI's controllers answer with whichever one they made last, or from a bar that has no background here. So a page with a light band puts a small controller of its own on the page, and the outermost controller is made to ask for the one in front first (UIKit's public `childForStatusBarStyle`, on that one controller). It goes by the tab and the page that are chosen, since UIKit asks before they have changed places. A page without one, a plain tab and a full-screen cover answer as before, and a site shown in part of a screen never answers for it.
+- **Back** (`CmsNavigationBack`, before iOS 26) is the same chevron in the same place, in the band's text colour. The system's is hidden there, so `CmsBackSwipe` keeps the edge swipe, and what holding Back shows (the pages before) isn't there. Tinting the bar doesn't help: SwiftUI sets the tint again as the page appears.
+- **The bar's own buttons** (`.cmsOnBand`, before iOS 26) take the band's text colour too.
+
+What was tried and doesn't work: a clear `toolbarBackground` made visible does turn everything light, and always brings a blur of its own.
 
 ## A record form as a page
 

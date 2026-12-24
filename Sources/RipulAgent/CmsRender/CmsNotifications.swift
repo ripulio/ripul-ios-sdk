@@ -8,9 +8,9 @@ import UserNotifications
 /// docs/architecture/cmsNotifications.md): where this phone can be reached goes to the site's server, a tap opens the
 /// page the site says, and a button runs what it says there.
 ///
-/// An app calls `start()` as it launches, and passes on what iOS tells only an app: its token (`token(_:)`). Nothing here
-/// asks to show notifications, which is for the moment it makes sense in: a step of signing up, or a `deviceSetting` with
-/// `setting: "permissions"` (`CmsPermissionsSetting`).
+/// An app calls `start()` as it launches, and passes on what iOS tells only an app: its token (`token(_:)`). It asks to show
+/// notifications only as somebody signs in, and only where the site says so (`ask`). A step of signing up, or a
+/// `deviceSetting` with `setting: "permissions"` (`CmsPermissionsSetting`), can ask at a better moment.
 @MainActor
 public final class CmsNotifications: NSObject {
     static let shared = CmsNotifications()
@@ -201,6 +201,7 @@ struct CmsNotificationSync: ViewModifier {
                     if site.register != nil { await CmsNotifications.register() }
                 }
                 tell()
+                ask()
             }
             .onReceive(CmsNotifications.pressed) { follow($0) }
             .onReceive(CmsNotifications.arrived) { said in
@@ -208,7 +209,10 @@ struct CmsNotificationSync: ViewModifier {
             }
             .onReceive(CmsNotifications.tokens) { _ in tell() }
             .onReceive(CmsNotifications.apples) { _ in address() }
-            .onChange(of: runtime.signInGeneration) { _ in tell() }
+            .onChange(of: runtime.signInGeneration) { _ in
+                tell()
+                ask()
+            }
             .onReceive(CmsNotifications.changed) { register() }
             .onChange(of: scenePhase) { phase in
                 guard phase == .active else { return }
@@ -222,6 +226,16 @@ struct CmsNotificationSync: ViewModifier {
     private func address() { if let site, site.register != nil, let apple = CmsNotifications.apples.value { CmsNotifications.address(apple, for: site) } }
 
     private func register() { if site?.register != nil { Task { await CmsNotifications.register() } } }
+
+    /// Where the site says so, with somebody signed in and its first page there to see.
+    private func ask() {
+        guard site?.asksSignedIn == true, !runtime.client.keepsNothing, let person = runtime.person else { return }
+        Task { @MainActor in
+            await runtime.client.launchSession?.opened()
+            guard await CmsNotifications.allowed() == .notDetermined, runtime.person == person else { return }
+            await CmsNotifications.ask()
+        }
+    }
 
     /// What was pressed, by what the site says now. Ten minutes later nobody is waiting for it.
     private func follow(_ said: CmsNotifications.Pressed?) {

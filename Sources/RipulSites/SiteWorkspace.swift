@@ -30,6 +30,10 @@ public final class SitePhone: ObservableObject, Identifiable {
     /// lines and rings go on it, in the phone's own points. Both nil until it is on screen.
     weak var glass: UIView?
     weak var overlay: UIView?
+    /// Its live screen on an iPhone, kept by whatever shows it (`SitePhoneFrame`).
+    weak var screen: UIViewController?
+    /// It is in the window over the app, and not on its desk (`SitePhoneFloat`).
+    @Published var isFloating = false
 
     init(pageId: String, slug: String, setup: RipulPhoneSetup, look: CmsColorMode? = nil) {
         self.pageId = pageId
@@ -54,6 +58,10 @@ public final class SitePhone: ObservableObject, Identifiable {
 @MainActor
 public final class SiteWorkspace: ObservableObject {
     public let editor: SiteEditor
+    /// The site as the list has it.
+    var site: SiteSummary?
+    /// Its own page is there, on whichever of the app's screens.
+    var hasDesk = false
     public let catalogue: SiteBlockCatalogue
     /// Whose rows the phones show, and as whom (`SiteShowing.swift`).
     let showing: SiteShowing
@@ -83,7 +91,16 @@ public final class SiteWorkspace: ObservableObject {
     /// The sheet that is up: the bar over the page asks for one as the page itself does.
     @Published var sheet: SitePanel?
     /// Several phones at once, each smaller, on an iPhone.
-    @Published var isWide = false
+    @Published var isWide = false { didSet { if isWide != oldValue { together() } } }
+    /// What is done on one of them is done on the others (`SitePhoneSync`).
+    @Published var isTogether = false { didSet { if isTogether != oldValue { together() } } }
+    private(set) var sync: SitePhoneSync?
+    private func together() {
+        let isOn = isTogether && isWide
+        guard isOn != (sync != nil) else { return }
+        sync?.end()
+        sync = isOn ? SitePhoneSync(self) : nil
+    }
     /// One phone fills an iPhone's screen, and everything around it is out of the way.
     @Published var isFilled = false
     /// The pages, or what the tool in hand lists, in a sheet.
@@ -262,15 +279,18 @@ public final class SiteWorkspace: ObservableObject {
         activeID = active.id
     }
 
-    /// The same page on every model, side by side.
+    /// The same page on a phone of each size sold now, side by side.
     public func openEverySize(of page: Page) {
-        let missing = RipulPhone.all.filter { model in !phones.contains { $0.pageId == page.id && $0.setup.phone == model && $0.setup.custom == nil && !$0.setup.isTurned } }
+        let missing = RipulPhone.sizes.filter { model in !phones.contains { $0.pageId == page.id && $0.setup.phone == model && $0.setup.custom == nil && !$0.setup.isTurned } }
         for model in missing { open(page, on: RipulPhoneSetup(phone: model)) }
     }
 
     /// The one beside it is in hand next.
     public func close(_ phone: SitePhone) {
         guard let place = phones.firstIndex(where: { $0.id == phone.id }) else { return }
+        #if !targetEnvironment(macCatalyst)
+        if phone.isFloating { SitePhoneFloat.shared.end() }
+        #endif
         phones.remove(at: place)
         if activeID == phone.id { activeID = phones.isEmpty ? nil : phones[min(place, phones.count - 1)].id }
     }

@@ -1,4 +1,5 @@
 import Combine
+import OSLog
 import SwiftUI
 
 /// Runs what a site runs by itself (`portalConfig.autoRuns`): as its app opens or comes back, as another tab is opened, as
@@ -8,6 +9,7 @@ final class CmsAutoRunner {
     private(set) var runs = [CmsAutoRun]()
     private var last = [String: Date]()
     private(set) var going: Task<Void, Never>?
+    private static let log = Logger(subsystem: "io.ripul.sdk", category: "autoRuns")
 
     func follow(_ raw: CmsJSON?) { runs = CmsAutoRun.list(raw) }
 
@@ -47,12 +49,14 @@ final class CmsAutoRunner {
 
     /// A round at a time, so a save of the person's own has its turn between two.
     private static func go(_ run: CmsAutoRun, _ runtime: CmsRuntime) async {
-        var changed = false
+        var changed = false, rounds = 0
         for _ in 0..<CmsAutoRun.rounds {
             guard !Task.isCancelled, let answer = await runtime.runUnasked(run.run, params: run.inputs) else { break }
             changed = changed || answer.changed
+            rounds += 1
             if !answer.more { break }
         }
+        log.notice("[CMS] \(run.run, privacy: .public) ran by itself, \(rounds) time(s), and changed \(changed ? "something" : "nothing", privacy: .public)")
         if changed { for query in runtime.mutationDefs[run.run]?.invalidateQueries ?? [] { runtime.invalidate(query) } }
     }
 }

@@ -64,4 +64,12 @@ final class CmsListItemsTests: XCTestCase {
         for good in ["12-34-56", "123456", "12 34 56", "0007"] { XCTAssertNil(issue(good), good) }
         for bad in ["12a", "-1", "1--2", "1.5"] { XCTAssertEqual(issue(bad), "Sort code must be digits only.", bad) }
     }
+
+    /// An order's or a booking's: letters and numbers, with what references have between them.
+    func testAReferenceIsLettersAndNumbers() throws {
+        let field = try list(#"{"name":"ref","label":"Reference","type":"string","validation":{"format":"reference"}}"#)
+        let issue = { (text: String) in CmsActionForm.validate([field], draft: ["ref": .text(text)]).errors.first?.message }
+        for good in ["MB-7K0Q", "mb 7k0q", "2026/114"] { XCTAssertNil(issue(good), good) }
+        for bad in ["-7K", "MB#7"] { XCTAssertEqual(issue(bad), "Reference must be letters, numbers and dashes.", bad) }
+    }
 }

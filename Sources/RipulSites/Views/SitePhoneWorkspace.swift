@@ -1,4 +1,5 @@
 #if os(iOS) && !targetEnvironment(macCatalyst)
+import Combine
 import SwiftUI
 import RipulAgent
 
@@ -13,10 +14,21 @@ struct SitePhoneWorkspace: View {
     @Environment(\.horizontalSizeClass) private var width
     @Environment(\.screenIsShown) private var screenIsShown
     @State private var room = CGSize.zero
+    /// The phone the row has come to. It is in hand once the row is still: taking up each one passed drew everything again
+    /// in the middle of the scroll.
+    @State private var passed: SitePhone.ID?
+    /// Those that are drawn. The rest are built one after another once there is a moment for it, never as they come into sight.
+    @State private var built: Set<SitePhone.ID> = []
+    /// Whether the row is moving, for who waits for it to stop. Nothing is drawn again for it.
+    @State private var moves = CurrentValueSubject<Bool, Never>(false)
+    /// What iOS keeps for itself at the screen's edges, which a phone that fills it lies over.
+    @State private var edges = EdgeInsets()
 
     private var hasSidePanel: Bool { width == .regular && room.width > 700 }
     /// Several phones at once, each smaller.
     private var isWide: Bool { workspace.isWide && !isFilled }
+    /// The settings beside the desk, and clear of a Duo's clock where a phone fills the screen.
+    private var panelWidth: CGFloat { hasSidePanel && workspace.tool != nil ? 331 + (isFilled ? edges.trailing : 0) : 0 }
     /// One phone, and nothing else.
     private var isFilled: Bool { workspace.isFilled }
 
@@ -31,14 +43,16 @@ struct SitePhoneWorkspace: View {
                     Divider()
                     tool.panel(workspace).modifier(SiteOverKeyboard(workspace: workspace)).padding(.top, 10)
                         // Up against the inset of a screen on its side, its lines would run on under it.
-                        .padding(.trailing, 1)
-                        .background(SiteShade.ground).frame(width: 330)
+                        .padding(.trailing, 1 + (isFilled ? edges.trailing : 0))
+                        .padding(.top, isFilled ? edges.top : 0)
+                        .background(SiteShade.ground).frame(width: panelWidth - 1)
                 }
             }
             if !isFilled { SiteStrip(workspace: workspace).background(Color.ripul(.surfaceSunken)) }
         }
         .onGeometryChange(for: CGSize.self) { $0.size } action: { room = $0 }
         .ignoresSafeArea(.container, edges: isFilled ? .all : [])
+        .onGeometryChange(for: EdgeInsets.self) { $0.safeAreaInsets } action: { edges = $0 }
         .modifier(SitePhoneSheets(workspace: workspace, sheet: $workspace.sheet, lists: $workspace.lists, hasSidePanel: hasSidePanel, panel: panel))
         // A touch on a page at rest is handed straight to it, past what SwiftUI draws over it. Nearly everything here is
         // drawn over one: the settings, their grip and their way out, a notice, the way back from the whole screen.
@@ -51,12 +65,35 @@ struct SitePhoneWorkspace: View {
 
     // MARK: - The phones
 
+    /// All that stand side by side, and one at a time the ones a swipe away.
+    private var toBuild: [SitePhone.ID] {
+        let ids = workspace.phones.map(\.id)
+        guard !isWide, let at = ids.firstIndex(of: workspace.active?.id ?? ids.first ?? UUID()) else { return ids }
+        return Array(ids[max(0, at - 1)...min(ids.count - 1, at + 1)])
+    }
+
+    private func build() async {
+        built.formIntersection(workspace.phones.map(\.id))
+        for id in toBuild where !built.contains(id) {
+            if id != workspace.active?.id { try? await Task.sleep(for: .milliseconds(140)) }
+            // The whole screen stands still while one is made, so never under a finger.
+            for await isMoving in moves.values where !isMoving { break }
+            guard !Task.isCancelled else { return }
+            built.insert(id)
+        }
+    }
+
+    /// All of the screen. One too large for it, whose edge is then on the screen, keeps a little clear of the screen's.
+    private func filled(_ whole: CGSize, by phone: SitePhone) -> CGSize {
+        phone.setup.scale(fitting: whole) < 1 ? CGSize(width: whole.width - 16, height: whole.height - 16) : whole
+    }
+
     /// Between two that stand side by side, and at the ends of the row.
     private static let apart: CGFloat = 14, end: CGFloat = 18
 
     private var desk: some View {
         let desk = max(1, room.height - (isFilled ? 0 : SiteStrip.height)), height = max(1, desk - SitePhoneCard.head - 12)
-        let width = max(1, room.width - (hasSidePanel && workspace.tool != nil ? 331 : 0))
+        let width = max(1, room.width - panelWidth)
         // Side by side, two of them fill the screen, all to one scale: an SE is as small beside a Pro Max as it is.
         let column = min(200, max(160, (width - 2 * Self.end - Self.apart) / 2))
         let sizes = workspace.phones.map(\.setup.size)
@@ -64,9 +101,9 @@ struct SitePhoneWorkspace: View {
         let scale = min(height / tallest, max(column, width / 2.4) / widest, 1)
         return ScrollView(.horizontal, showsIndicators: false) {
             HStack(alignment: .top, spacing: isWide ? Self.apart : 0) {
-                LazyHStack(alignment: .top, spacing: isWide ? Self.apart : 0) {
+                HStack(alignment: .top, spacing: isWide ? Self.apart : 0) {
                     ForEach(workspace.phones) { phone in
-                        SitePhoneCard(phone: phone, workspace: workspace, room: isWide ? nil : isFilled ? room : CGSize(width: max(1, width - 40), height: height), scale: scale, column: column)
+                        SitePhoneCard(phone: phone, workspace: workspace, isBuilt: phone.id == workspace.active?.id || built.contains(phone.id), room: isWide ? nil : isFilled ? filled(CGSize(width: width, height: room.height), by: phone) : CGSize(width: max(1, width - 40), height: height), scale: scale, column: column)
                             // One at a time, each fills the desk, so a swipe brings the next.
                             .frame(width: isWide ? nil : width)
                             .frame(height: isFilled ? desk : SitePhoneCard.head + (isWide ? tallest * scale : height), alignment: isWide ? .top : .center)
@@ -84,11 +121,31 @@ struct SitePhoneWorkspace: View {
         // What is swiped then is the app.
         .scrollDisabled(isFilled)
         .scrollTargetBehavior(.viewAligned(limitBehavior: isWide ? .never : .always))
-        .scrollPosition(id: $workspace.activeID)
+        .scrollPosition(id: $passed)
+        .modifier(TellsMoves(moves: moves))
+        .onAppear { passed = workspace.activeID }
+        .onChange(of: workspace.activeID) { _, id in if passed != id { withAnimation(.snappy) { passed = id } } }
+        .task(id: passed) {
+            guard let id = passed, workspace.activeID != id, (try? await Task.sleep(for: .milliseconds(180))) != nil else { return }
+            workspace.activeID = id
+        }
+        .task(id: toBuild) { await build() }
         // No taller than it is let be, whatever is in it. The phones are made to fit the page, and without this the page
         // was made to fit the phones too: it never came down again when the screen did, and filling it, it grew for ever.
         .frame(minWidth: 0, maxWidth: .infinity, minHeight: 0, maxHeight: .infinity)
+        // A Duo's clock and tabs stand at its side, and what is scrolled runs on under them: one at a time, the next phone
+        // began there.
+        .clipShape(Rectangle().inset(by: isWide || isFilled ? -500 : 0))
         .background(Color.ripul(.surfaceSunken))
+    }
+}
+
+/// Says when the row begins to move and when it is still again. iOS 17 can't.
+private struct TellsMoves: ViewModifier {
+    let moves: CurrentValueSubject<Bool, Never>
+
+    func body(content: Content) -> some View {
+        if #available(iOS 18, *) { content.onScrollPhaseChange { _, phase in moves.send(phase != .idle) } } else { content }
     }
 }
 
@@ -96,6 +153,7 @@ struct SitePhoneWorkspace: View {
 private struct SitePhoneCard: View {
     @ObservedObject var phone: SitePhone
     @ObservedObject var workspace: SiteWorkspace
+    let isBuilt: Bool
     /// The room there is for one phone at a time. Nil, they stand side by side, to `scale` and no narrower than `column`.
     let room: CGSize?
     let scale: CGFloat
@@ -110,7 +168,11 @@ private struct SitePhoneCard: View {
         let size = CGSize(width: phone.setup.size.width * scale, height: phone.setup.size.height * scale)
         VStack(spacing: Self.gap) {
             if !workspace.isFilled { SitePhoneButtons(phone: phone, workspace: workspace, isShort: room == nil).frame(width: room?.width ?? max(column, size.width)) }
-            SitePhoneFrame(phone: phone, workspace: workspace, scale: scale)
+            Group {
+                if phone.isFloating { SitePhoneAway(phone: phone, corner: phone.setup.phone.corner * scale) }
+                else if isBuilt { SitePhoneFrame(phone: phone, workspace: workspace, scale: scale) }
+                else { RoundedRectangle(cornerRadius: phone.setup.phone.corner * scale, style: .continuous).fill(Color.ripul(.surface)).overlay { ProgressView() } }
+            }
                 .frame(width: size.width, height: size.height)
                 .background {
                     RoundedRectangle(cornerRadius: phone.setup.phone.corner * scale + 4, style: .continuous)

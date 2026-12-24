@@ -10,6 +10,7 @@ final class PreviewDockTests: XCTestCase {
     private var store: UserDefaults!
 
     override func setUp() async throws {
+        await SimulatorShapes.shared.forgetAll()
         store = UserDefaults(suiteName: "PreviewDockTests-\(UUID().uuidString)")
     }
 
@@ -332,11 +333,27 @@ final class PreviewDockTests: XCTestCase {
         await dock.control("home")
         XCTAssertEqual(dock.generation, before, "Home changes nothing the picture holds")
         await dock.control("open")
-        XCTAssertNotEqual(dock.generation, before, "a fold moves the picture to the other screen")
+        XCTAssertNotEqual(dock.generation, before, "a Mac whose video stayed on the other screen")
         XCTAssertEqual(calls.map(\.0), ["host", "host"])
         XCTAssertEqual(calls.map(\.1), ["simulatorControl", "simulatorControl"])
         XCTAssertEqual(calls.map(\.2), ["home", "open"])
         XCTAssertEqual(calls.map(\.3), ["chat", "chat"])
+    }
+
+    func testTheDockedPictureIsLeftAloneWhenItFollowsAFold() async {
+        let state = SimulatorPreviewState()
+        state.open(target, machineId: "host", chatId: "chat")
+        let dock = roomyDock(for: state)
+        state.dockIntoWindow()
+        let udid = target.udid
+        dock.invoke = { _, _, _, _ in
+            SimulatorShapes.shared.note(udid, screen: CGSize(width: 466, height: 678), chrome: .init(
+                topLeftRadius: 8, topRightRadius: 60, bottomRightRadius: 60, bottomLeftRadius: 8, hingeEdge: "left"), live: true)
+            return ["success": true]
+        }
+        let before = dock.generation
+        await dock.control("close")
+        XCTAssertEqual(dock.generation, before)
     }
 }
 #endif

@@ -364,8 +364,8 @@ public final class PreviewDockState: ObservableObject {
     // MARK: The docked simulator's controls
 
     /// A hardware control on the docked simulator's Mac, as its panel does them
-    /// (`SimulatorPreviewState.control`). A fold moves the picture to the other
-    /// screen, so the live picture starts again once the fold has settled.
+    /// (`SimulatorPreviewState.control`). The live picture follows a fold to the
+    /// other screen by itself; from a Mac too old for that, it starts again.
     func control(_ action: String) async {
         guard case .simulator(let simulator) = surface else { return }
         if simulator.kind != .simulator || action == "fillUsername" || action == "fillPassword" {
@@ -373,17 +373,21 @@ public final class PreviewDockState: ObservableObject {
             return
         }
         guard let invoke else { return }
-        let response = await invoke(simulator.machineId, "simulatorControl",
-                                    [simulator.target.arguments, ["action": action]], simulator.chatId)
-        guard response["success"] as? Bool == true else {
+        let press = { () async -> Bool in
+            let response = await invoke(simulator.machineId, "simulatorControl",
+                                        [simulator.target.arguments, ["action": action]], simulator.chatId)
+            if response["success"] as? Bool == true { return true }
             let said = response["error"] as? String
-            show(notice: said.map { $0.contains("Unknown method") || $0.contains("NOT_ALLOWED") || $0.contains("not available through Direct")
+            self.show(notice: said.map { $0.contains("Unknown method") || $0.contains("NOT_ALLOWED") || $0.contains("not available through Direct")
                 ? "Update Ripul on the Mac to use simulator controls." : $0 } ?? "The Mac didn't answer.")
+            return false
+        }
+        guard SimulatorPreviewState.foldControls.contains(where: { $0.action == action }) else {
+            _ = await press()
             return
         }
-        guard SimulatorPreviewState.foldControls.contains(where: { $0.action == action }) else { return }
-        try? await Task.sleep(for: .milliseconds(700))
-        guard case .simulator(let still) = surface, still == simulator else { return }
+        guard await SimulatorShapes.shared.videoFollows(action, udid: simulator.udid, patience: .milliseconds(700), press: press) == .stayed,
+              case .simulator(let still) = surface, still == simulator else { return }
         generation = UUID()
     }
 

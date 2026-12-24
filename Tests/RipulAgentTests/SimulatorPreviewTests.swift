@@ -7,6 +7,7 @@ import Combine
 
 @MainActor
 final class SimulatorPreviewTests: XCTestCase {
+    override func setUp() async throws { await SimulatorShapes.shared.forgetAll() }
     private let target = SimulatorTarget(udid: "08E561AA-A868-4196-AF4A-3501D80DF965")
     private func frame(_ color: UIColor = .blue, appearance: [String: Any]? = nil, name: String = "iPhone 17") -> [String: Any] {
         let image = UIGraphicsImageRenderer(size: CGSize(width: 32, height: 64)).image { context in
@@ -290,6 +291,81 @@ final class SimulatorPreviewTests: XCTestCase {
         state.close()
         await folding.value
         XCTAssertFalse(state.live)
+    }
+
+    private func duo(_ chrome: [String: Any], _ width: Int, _ height: Int) -> [String: Any] {
+        var snapshot = frame(name: "iPhone Duo")
+        let radii = ["topLeftRadius": 60.0, "topRightRadius": 60.0, "bottomRightRadius": 60.0, "bottomLeftRadius": 60.0]
+        snapshot["result"] = (snapshot["result"] as! [String: Any]).merging([
+            "width": width, "height": height, "foldable": true, "chrome": chrome.merging(radii) { $1 },
+        ]) { $1 }
+        return snapshot
+    }
+    private var openDuo: [String: Any] { duo(["foldCreaseAxis": "vertical"], 951, 669) }
+    private var closedDuo: [String: Any] { duo(["hingeEdge": "left"], 466, 678) }
+
+    /// Peter, 24 December 2026: between one pose and the next, a different phone's frame flashed up.
+    func testWatchingAFoldGoesFromOnePoseStraightToTheNext() async {
+        let state = SimulatorPreviewState()
+        state.open(target, machineId: "host", chatId: "chat")
+        await state.refresh { _, _, _, _ in self.openDuo }
+        XCTAssertEqual(state.chrome?.foldCreaseAxis, "vertical")
+        // Every frame drawn from here on is the Duo's: open, then closed.
+        var drawn: [SimulatorDisplayChrome] = []
+        let watching = state.objectWillChange.sink { [weak state] in
+            Task { @MainActor in if let state { drawn.append(state.effectiveChrome) } }
+        }
+        state.invoke = { _, method, _, _ in method == "simulatorControl" ? ["success": true] : self.closedDuo }
+        await state.control("close")
+        for _ in 0..<5 { await Task.yield() }
+        watching.cancel()
+        XCTAssertEqual(state.chrome?.hingeEdge, "left", "asked for as soon as the Mac answers")
+        XCTAssertEqual(state.effectiveScreenSize, CGSize(width: 466, height: 678))
+        XCTAssertFalse(drawn.isEmpty)
+        XCTAssertFalse(drawn.contains(.defaultPhone))
+        XCTAssertTrue(drawn.allSatisfy { $0.foldCreaseAxis != nil || $0.hingeEdge != nil })
+    }
+
+    func testTheLiveVideoIsLeftAloneWhenItFollowsAFold() async {
+        let state = SimulatorPreviewState()
+        state.open(target, machineId: "host", chatId: "chat")
+        await state.refresh { _, _, _, _ in self.openDuo }
+        state.live = true
+        let viewer = state.viewerGeneration
+        let closed = SimulatorDisplayChrome(topLeftRadius: 8, topRightRadius: 60, bottomRightRadius: 60, bottomLeftRadius: 8, hingeEdge: "left")
+        state.invoke = { _, _, _, _ in
+            SimulatorShapes.shared.note(self.target.udid, screen: CGSize(width: 466, height: 678), chrome: closed, live: true)
+            return ["success": true]
+        }
+        await state.control("close")
+        XCTAssertEqual(state.viewerGeneration, viewer)
+        // A Mac whose video stays on the screen it was on has its viewer started again.
+        state.invoke = { _, _, _, _ in ["success": true] }
+        state.foldSettles = .milliseconds(1)
+        await state.control("open")
+        XCTAssertNotEqual(state.viewerGeneration, viewer)
+        XCTAssertTrue(state.live)
+    }
+
+    func testRetryAndAnotherLookKeepTheSimulatorsOwnFrame() async {
+        let state = SimulatorPreviewState()
+        let other = SimulatorTarget(udid: "5F0C2B1E-7D3A-4C69-9E21-6A8B0D4E3F17")
+        state.open(target, machineId: "host", chatId: "chat")
+        await state.refresh { _, _, _, _ in self.closedDuo }
+        state.retry()
+        XCTAssertNil(state.image)
+        XCTAssertEqual(state.chrome?.hingeEdge, "left")
+        // One not seen before has no frame of its own yet; the Duo comes back in its own.
+        state.open(other, machineId: "host", chatId: "chat")
+        XCTAssertNil(state.chrome)
+        state.switchTo(target)
+        XCTAssertEqual(state.chrome?.hingeEdge, "left")
+        XCTAssertEqual(state.effectiveScreenSize, CGSize(width: 466, height: 678))
+        // Nor does another chat's simulator borrow it.
+        state.show(chatId: "another")
+        XCTAssertNil(state.chrome)
+        state.show(chatId: "chat")
+        XCTAssertEqual(state.chrome?.hingeEdge, "left")
     }
 
     func testThePictureIsAsWideAsThePanelOnItsScreen() {
@@ -641,12 +717,12 @@ final class SimulatorPreviewTests: XCTestCase {
         XCTAssertEqual(state.selection?.target, target)
         XCTAssertTrue(state.maximized)
 
-        // Folding while maximized refreshes fullScreenGeneration after foldSettles.
+        // Folding while maximized refreshes viewerGeneration after foldSettles.
         state.invoke = { _, _, _, _ in ["success": true] }
         state.foldSettles = .milliseconds(1)
-        let beforeFold = state.fullScreenGeneration
+        let beforeFold = state.viewerGeneration
         await state.control("open")
-        XCTAssertNotEqual(state.fullScreenGeneration, beforeFold)
+        XCTAssertNotEqual(state.viewerGeneration, beforeFold)
         XCTAssertTrue(state.maximized)
 
         // Restoring leaves maximized false and fetches a fresh still.

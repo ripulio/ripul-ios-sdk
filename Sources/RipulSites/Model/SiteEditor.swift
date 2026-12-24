@@ -310,6 +310,16 @@ public final class SiteEditor: ObservableObject {
         startAgain(from: latest)
         saveSoon()
     }
+
+    /// Keeps up with what others change, for as long as somebody looks on: an agent at work on it, say.
+    func follow(every pause: Duration = .seconds(4)) async {
+        while !Task.isCancelled { // perf-ok: nothing tells an app that an agent changed a site; one date is asked for, and only while a phone over the app is up
+            let target = draft?.id ?? siteId, known = saved.updatedAt
+            // A save of its own is a change as well, until it has been answered.
+            if underWay == nil, let last = try? await server.lastChange(of: target), last != known, saved.updatedAt == known { await refresh() }
+            try? await Task.sleep(for: pause)
+        }
+    }
 }
 
 extension SiteDocument {

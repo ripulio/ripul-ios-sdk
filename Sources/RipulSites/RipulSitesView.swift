@@ -34,6 +34,13 @@ public struct RipulSitesView: View {
             .onChange(of: (model.isIn ? model.visit?.name : model.open?.site.name) ?? model.shelf.folder(model.folder)?.name) { _, name in openedSite = name }
             .onReceive(model.bar.$now.map(\.isFilled).removeDuplicates()) { if fillsScreen != $0 { fillsScreen = $0 } }
             .task { await model.load() }
+            #if !targetEnvironment(macCatalyst)
+            .onReceive(SitePhoneFloat.shared.$returns) { floated in
+                guard let floated else { return }
+                model.come(back: floated)
+                DispatchQueue.main.async { SitePhoneFloat.shared.returns = nil }
+            }
+            #endif
     }
 
     #if targetEnvironment(macCatalyst)

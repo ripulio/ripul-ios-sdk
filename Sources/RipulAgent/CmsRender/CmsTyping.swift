@@ -20,6 +20,10 @@ struct CmsTyping: Equatable {
         }
     }
 
+    /// What the keyboard makes a capital by itself: the start of a sentence, or of nothing in text that says what it is. A
+    /// reference is all capitals.
+    static func capitals(_ format: String?) -> TextInputAutocapitalization { format == nil ? .sentences : format == "reference" ? .characters : .never }
+
     init(_ input: CmsActionInputDef) {
         self.init(format: input.validation?.format, integer: input.type == "integer", decimal: input.usesDecimalPad)
     }

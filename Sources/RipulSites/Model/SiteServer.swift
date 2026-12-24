@@ -205,6 +205,8 @@ public protocol SiteServer: Sendable {
     func freshToken() async -> String?
     func list() async throws -> SiteList
     func site(_ id: String) async throws -> SiteDocument
+    /// When a site was last changed, by anybody: cheap to ask, where the site itself is not. Nil when it can't be told.
+    func lastChange(of id: String) async throws -> String?
     /// Saves the parts given, and returns when. Refuses (`changedElsewhere`) when the site is newer than `base`.
     func save(_ id: String, _ parts: [String: CmsJSON], base: String?) async throws -> String
     func drafts(of siteId: String) async throws -> [SiteDraft]
@@ -235,6 +237,7 @@ public protocol SiteServer: Sendable {
 extension SiteServer {
     public var visitorKey: String? { nil }
     public func freshToken() async -> String? { nil }
+    public func lastChange(of id: String) async throws -> String? { nil }
     public func sites() async throws -> [SiteSummary] { try await list().sites }
 
     /// Gives a site another name, and leaves everything else as whoever saved last has it.

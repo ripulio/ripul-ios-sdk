@@ -208,6 +208,34 @@ final class CmsPresentationTests: XCTestCase {
         XCTAssertEqual(try resolve().actionLabel(.object(tap)), "Archive")
     }
 
+    func testAnActionAsksInItsOwnWords() throws {
+        func question(_ json: String) throws -> CmsQuestion? {
+            try JSONDecoder().decode(CmsMutationDef.self, from: Data(json.utf8)).question("Cancel holiday")
+        }
+        XCTAssertEqual(try question(#"{"slug":"a","confirmTitle":"Cancel your holiday?","confirmMessage":"They will be told.","cancelLabel":"Keep it","destructive":true}"#),
+                       CmsQuestion(title: "Cancel your holiday?", message: "They will be told.", label: "Cancel holiday", cancel: "Keep it", destructive: true))
+        XCTAssertEqual(try question(#"{"slug":"a","confirmMessage":"Sure?","confirmLabel":"Yes","cancelLabel":""}"#), CmsQuestion(message: "Sure?", label: "Yes"))
+        XCTAssertNil(try question(#"{"slug":"a","confirmTitle":"Sure?","confirmMessage":""}"#))
+    }
+
+    /// `confirmMessage: "{asks}"`: worded from the form as it saves, and not asked where there is nothing to ask.
+    func testAFormWordsItsOwnQuestion() throws {
+        let mutation = try JSONDecoder().decode(CmsMutationDef.self, from: Data(#"""
+        {"slug":"a","confirmTitle":"Mark {day} as sick?","confirmMessage":"{asks}","confirmLabel":"OK","action":{"inputs":[
+          {"name":"day","type":"string"},{"name":"asks","type":"string","hidden":true}],"form":{"sections":[{"items":["day"]}]}}}
+        """#.utf8))
+        XCTAssertTrue(mutation.opensRecordForm)
+        func asked(_ typed: [String: CmsJSON]) -> CmsQuestion? {
+            let inputs = mutation.action?.inputs ?? []
+            let values = CmsFormValues(inputs: inputs, computed: [], draft: CmsActionForm.draft(inputs, values: typed))
+            return mutation.question("Save", words: values.fill)
+        }
+        XCTAssertEqual(asked(["day": .string("Mon 29 Dec"), "asks": .string("It comes off your holiday.")]),
+                       CmsQuestion(title: "Mark Mon 29 Dec as sick?", message: "It comes off your holiday.", label: "OK"))
+        XCTAssertNil(asked(["day": .string("Mon 29 Dec")]))
+        XCTAssertNil(asked(["day": .string("Mon 29 Dec"), "asks": .string(" ")]))
+    }
+
     @MainActor
     func testRichListFallbackRemainsReadableForAnOlderRenderer() throws {
         let block = CmsBlock(id:"list", type:"richList", props:["fallback":.object([

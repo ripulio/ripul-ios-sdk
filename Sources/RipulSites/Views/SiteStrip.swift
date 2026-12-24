@@ -40,6 +40,9 @@ struct SiteStrip: View {
                 if isNamed { Spacer(minLength: 1) }
             }
             if hasMore { button("Pages", "doc.on.doc", isNamed: isNamed) { workspace.lists = .pages } }
+            if workspace.isWide, workspace.phones.count > 1 {
+                button(workspace.isTogether ? "Move by Themselves" : "Move Together", "link", isNamed: isNamed, word: "Together", isChosen: workspace.isTogether) { withAnimation(.snappy) { workspace.isTogether.toggle() } }
+            }
             button(workspace.isWide ? "One Phone" : "Side by Side", workspace.isWide ? "iphone" : "rectangle.split.3x1", isNamed: isNamed) {
                 withAnimation(.snappy) { workspace.isWide.toggle() }
             }
@@ -58,14 +61,14 @@ struct SiteStrip: View {
             .disabled(workspace.borrowsFrom != nil)
     }
 
-    private func button(_ name: LocalizedStringKey, _ symbol: String, isOn: Bool = true, isNamed: Bool, word: LocalizedStringKey? = nil, _ action: @escaping () -> Void) -> some View {
+    private func button(_ name: LocalizedStringKey, _ symbol: String, isOn: Bool = true, isNamed: Bool, word: LocalizedStringKey? = nil, isChosen: Bool = false, _ action: @escaping () -> Void) -> some View {
         Button(action: action) {
             HStack(spacing: 6) {
                 Image(systemName: symbol)
                 if isNamed { Text(word ?? name).fixedSize() }
             }
             .font(.ripul(SiteText.label, weight: .semibold))
-            .foregroundStyle(isOn ? .ripul(.text) : .ripul(.textQuaternary))
+            .foregroundStyle(isChosen ? .ripul(.accent) : isOn ? .ripul(.text) : .ripul(.textQuaternary))
             .padding(.horizontal, isNamed ? 14 : 0)
             .frame(minWidth: Self.control)
             .frame(height: Self.control)
@@ -75,6 +78,7 @@ struct SiteStrip: View {
         .buttonStyle(.plain)
         .disabled(!isOn)
         .accessibilityLabel(Text(name))
+        .accessibilityAddTraits(isChosen ? .isSelected : [])
     }
 }
 

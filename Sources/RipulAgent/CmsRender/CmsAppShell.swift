@@ -1,4 +1,5 @@
 import Foundation
+import Combine
 import SwiftUI
 
 // MARK: - Shell chrome environment
@@ -76,6 +77,23 @@ public extension EnvironmentValues {
     }
 }
 
+/// Where somebody is in a site's app: the tab, and the pages opened on it. A record's form that stands over them is counted
+/// and not named: it belongs to the app it was opened in.
+package struct CmsAppPlace: Equatable {
+    let tab: String?
+    let pages: [CmsAppRoute]
+    let forms: Int
+
+    init(tab: String?, path: [CmsAppRoute]) {
+        self.tab = tab
+        pages = path.filter { $0.formID == nil }
+        forms = path.count - pages.count
+    }
+
+    /// That path, as it is with this one's pages: as many of its own forms stay as there are over these.
+    func over(_ path: [CmsAppRoute]) -> [CmsAppRoute] { pages + path.filter { $0.formID != nil }.prefix(forms) }
+}
+
 // MARK: - App controller
 
 /// Opens pages, native host screens, drawers, and sheets in a `CmsAppView`
@@ -94,9 +112,23 @@ public final class CmsAppController: ObservableObject {
         case closeDrawer
         case openMore
         case closeMore
+        case place(CmsAppPlace)
     }
 
     @Published var pending: Request?
+    /// Where somebody is in the app now, and each time that changes: for phones driven together. Not published, which
+    /// would draw the whole app again for it.
+    package private(set) var place: CmsAppPlace?
+    package let placeChanged = PassthroughSubject<CmsAppPlace, Never>()
+
+    func isAt(_ place: CmsAppPlace) {
+        guard place != self.place else { return }
+        self.place = place
+        placeChanged.send(place)
+    }
+
+    /// Go where another phone with the same site is.
+    package func go(to place: CmsAppPlace) { if place != self.place { pending = .place(place) } }
     /// Currently selected tab id (`page:<slug>` or `host:<route>`), updated by `CmsAppView`.
     @Published public internal(set) var selectedTabID: String = ""
 

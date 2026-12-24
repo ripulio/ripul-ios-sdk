@@ -39,12 +39,17 @@ public actor CmsSiteCache {
         // invalidate and fetch a fresh copy cleanly. v4 added the widgets, v5 the
         // site's own words.
         static let currentProjection = 6
+        /// The settings an app of this version reads. A copy kept by one that read fewer is asked for whole again, so a setting added
+        /// since comes with the app's update rather than with the site's next change.
+        static let currentReads = CmsCacheKey.digest(CmsPortalConfig.read.sorted() + ["actions"] + CmsMutationDef.read.sorted())
         let projection: Int?
+        let reads: String?
         let etag: String?
         let definition: Data
 
         init(etag: String?, definition: Data) {
             projection = Self.currentProjection
+            reads = Self.currentReads
             self.etag = etag
             self.definition = definition
         }
@@ -135,10 +140,10 @@ public actor CmsSiteCache {
             writes.remove(key)
             return nil
         }
-        if entry.projection == Entry.currentProjection { return entry }
-        // Kept before the widgets or the words were: it still opens the app, offline too,
+        if entry.projection == Entry.currentProjection, entry.reads == Entry.currentReads { return entry }
+        // Kept by an app that read less: it still opens the app, offline too,
         // and with no etag the next answer is the whole site.
-        if let kept = entry.projection, (3..<Entry.currentProjection).contains(kept) {
+        if let kept = entry.projection, (3...Entry.currentProjection).contains(kept) {
             return Entry(etag: nil, definition: entry.definition)
         }
         writes.remove(key)
@@ -204,7 +209,7 @@ public actor CmsSiteCache {
         for (name, keys) in [
             ("functions", Set(["id","slug","name","description","inputs","resultType","code"])),
             ("queries", Set(["slug","paramSources","cache","prefetch"])),
-            ("mutations", Set(["slug","name","paramSources","confirmMessage","successMessage","invalidateQueries","action"]))
+            ("mutations", CmsMutationDef.read)
         ] {
             if let items = cms[name] as? [[String: Any]] {
                 body[name] = items.map { item in item.filter { keys.contains($0.key) } }
@@ -215,16 +220,9 @@ public actor CmsSiteCache {
         guard body["pages"] is [Any] || body["functions"] is [Any] || body["apiOperations"] is [Any]
         else { throw Failure.invalidDefinition }
         var result: [String: Any] = ["cmsDefinitionId":expected, "cms":body]
-        // Of the portal's settings, its looks, what the site calls things, its own apps and what it sells.
+        // Of the portal's settings, whatever an app reads: a list here would forget the next one, and it would then do nothing in any app.
         if let portal = config["portalConfig"] as? [String: Any] {
-            var kept = [String: Any]()
-            if let designs = portal["designs"] as? [Any] { kept["designs"] = designs }
-            if let words = portal["words"] as? [String: Any] { kept["words"] = words }
-            if let apps = portal["apps"] as? [Any] { kept["apps"] = apps }
-            if let links = portal["links"] as? [Any] { kept["links"] = links }
-            if let places = portal["placeReminders"] as? [String: Any] { kept["placeReminders"] = places }
-            if let notifications = portal["notifications"] as? [String: Any] { kept["notifications"] = notifications }
-            if let subscriptions = portal["subscriptions"] as? [String: Any] { kept["subscriptions"] = subscriptions }
+            let kept = portal.filter { CmsPortalConfig.read.contains($0.key) && ($0.value is [Any] || $0.value is [String: Any]) }
             if !kept.isEmpty { result["portalConfig"] = kept }
         }
         guard CmsPublicField.validates(result) else { throw Failure.invalidDefinition }

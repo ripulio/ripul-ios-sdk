@@ -494,6 +494,16 @@ public struct CmsCardView: Codable, Equatable {
     public var card: CmsJSON?
 }
 
+/// A question asked before something runs.
+struct CmsQuestion: Equatable {
+    var title: String?
+    var message: String
+    /// The button that goes ahead, and the one that leaves things as they are.
+    var label: String
+    var cancel = "Cancel"
+    var destructive = false
+}
+
 /// Slice of CmsMutation an action needs: how its params resolve, what to
 /// ask first, what to say after, and which queries to refresh.
 public struct CmsMutationDef: Codable, Equatable {
@@ -501,14 +511,22 @@ public struct CmsMutationDef: Codable, Equatable {
     public var name: String?
     public var paramSources: [String: CmsQueryParamSource]?
     public var confirmMessage: String?
+    /// The question's title, its button, and the button that leaves things as they are ("Confirm", what was pressed, "Cancel").
+    public var confirmTitle: String?
+    public var confirmLabel: String?
+    public var cancelLabel: String?
+    public var destructive: Bool?
     public var successMessage: String?
     public var invalidateQueries: [String]?
     /// The action contract: the inputs an action button asks for in a form
     /// before it runs (`CmsActionForm`).
     public var action: CmsActionConfigDef?
 
-    private enum CodingKeys: String, CodingKey {
-        case slug, name, paramSources, confirmMessage, successMessage, invalidateQueries, action
+    /// What an app reads of an action, for the copy of the site a phone keeps.
+    static let read = Set(CodingKeys.allCases.map(\.rawValue))
+
+    private enum CodingKeys: String, CodingKey, CaseIterable {
+        case slug, name, paramSources, confirmMessage, confirmTitle, confirmLabel, cancelLabel, destructive, successMessage, invalidateQueries, action
     }
 
     /// Lenient past the slug: a mutation is a side table to rendering, so an
@@ -519,6 +537,10 @@ public struct CmsMutationDef: Codable, Equatable {
         name = try? c.decodeIfPresent(String.self, forKey: .name)
         paramSources = try? c.decodeIfPresent([String: CmsQueryParamSource].self, forKey: .paramSources)
         confirmMessage = try? c.decodeIfPresent(String.self, forKey: .confirmMessage)
+        confirmTitle = try? c.decodeIfPresent(String.self, forKey: .confirmTitle)
+        confirmLabel = try? c.decodeIfPresent(String.self, forKey: .confirmLabel)
+        cancelLabel = try? c.decodeIfPresent(String.self, forKey: .cancelLabel)
+        destructive = try? c.decodeIfPresent(Bool.self, forKey: .destructive)
         successMessage = try? c.decodeIfPresent(String.self, forKey: .successMessage)
         invalidateQueries = try? c.decodeIfPresent([String].self, forKey: .invalidateQueries)
         action = try? c.decodeIfPresent(CmsActionConfigDef.self, forKey: .action)
@@ -530,6 +552,18 @@ public struct CmsMutationDef: Codable, Equatable {
         self.slug = slug; self.name = name; self.paramSources = paramSources
         self.confirmMessage = confirmMessage; self.successMessage = successMessage
         self.invalidateQueries = invalidateQueries; self.action = action
+    }
+
+    /// What it asks before it runs, in its own words where it has them; nil when it asks nothing. `label` is what was pressed.
+    /// `words` fills one worded from its form (`confirmMessage: "{asks}"`): filled with nothing, it isn't asked.
+    func question(_ label: String, words: (String) -> String = { $0 }) -> CmsQuestion? {
+        func said(_ text: String?) -> String? {
+            let text = text.map { words($0).trimmingCharacters(in: .whitespacesAndNewlines) } ?? ""
+            return text.isEmpty ? nil : text
+        }
+        guard let message = said(confirmMessage) else { return nil }
+        return CmsQuestion(title: said(confirmTitle), message: message, label: said(confirmLabel) ?? label,
+                           cancel: said(cancelLabel) ?? "Cancel", destructive: destructive == true)
     }
 
     /// Whether its form is the record form (`CmsRecordFormSheet`) rather than

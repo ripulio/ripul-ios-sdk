@@ -1619,7 +1619,7 @@ struct CmsSimpleCalendarBlockView: View {
                 if let message = spec.unavailableMessage(for: row) { runtime.showNotice(message) }
                 return
             }
-            detailsForm = CmsRecordFormRequest(spec: spec, row: row)
+            detailsForm = .opening(spec, row: row, runtime: runtime)
         case .page(let page, let params):
             var selected = row
             for (name, template) in params {

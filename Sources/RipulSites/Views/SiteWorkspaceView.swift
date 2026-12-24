@@ -45,11 +45,15 @@ struct SiteWorkspaceView: View {
         .ripulSheet(item: $workspace.adds) { SiteAddView(workspace: workspace, to: $0) }
         .ripulSheet(item: $workspace.sheet, size: workspace.sheet?.isForm == true ? .form : .page) { panel($0) }
         #endif
-        .onAppear { workspace.openPhones() }
+        .onAppear {
+            workspace.hasDesk = true
+            workspace.openPhones()
+        }
         .task { await keepPicture() }
         .onReceive(workspace.showing.wanted) { asked in signIn(at: asked.door, inPrivate: asked.inPrivate) }
         // Leaving must not lose the last second of typing.
         .onDisappear {
+            workspace.hasDesk = false
             workspace.keepPhones()
             Task { await workspace.editor.save() }
         }

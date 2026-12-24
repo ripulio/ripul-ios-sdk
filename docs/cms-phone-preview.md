@@ -49,12 +49,15 @@ These are private methods, so the file is inside `#if DEBUG || RIPUL_DEVELOPER_B
 
 Run it after an update to macOS or Xcode. A part UIKit renamed also shows in the preview's bar.
 
-## Adding a model
+## The phones, and adding one
 
-1. Borrow a simulator of it, and run `Tests/PhonePreview/run.sh model <udid>`. It prints the size, safe area, corner and tab bar, upright and turned.
-2. Add it to `RipulPhone.all`, and to `RipulPhoneTests`.
+`RipulPhone.all`: every iPhone from the 12 up, the SE, and the Duo shut and open, each upright or turned (Peter, 24 December 2026: "we need way more test phone templates"). Menus list them by year, the Duo first (`RipulPhone.families`, `SitePhoneChoices`). *This Page on Every Size* is one of each size (`RipulPhone.sizes`), not all 31.
 
-The Duo is not there: closed, its tab bar is a strip down the side, which this macOS's UIKit does not have.
+The table is written, not typed. `tools/phone-models/measure.sh [device type]…` makes a simulator of each, reads its size, safe areas, corner and size classes upright and on its side, and `write.py <what it printed>` writes `RipulPhoneModels.swift`. For a new model, add it to the list in `measure.sh` and run both.
+
+**A pretend Duo** has the Duo's sizes, safe areas and size classes. Its clock and camera are drawn in the corner iOS keeps clear (`SiteDuoMarks`). Its tabs stand along its foot on any other device: iOS puts an app's tabs at the side by the device it runs on, and an app can't ask for it. iOS lets no app turn an open Duo either, so its upright reading is from a simulator turned by hand.
+
+**On a real Duo** iOS lays out whatever app is on the screen for the Duo, the one inside a pretend phone too: its pages came out 84 points narrower than their phone. iOS adds that at the tab bar and again at each navigation bar, and `SitePhoneFrame` gives the pages in both their own phone's sides back (`keepEdges`). An app can only refuse the side bar for its whole window (`preferredVerticalBarBehavior`), Ripul's own with it. `PhonePreview -mode guest` prints them (`GuestCheck.swift`).
 
 ## What it does not do
 

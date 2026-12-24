@@ -162,7 +162,8 @@ final class SimulatorPreviewState: ObservableObject {
     /// let go of it a moment ago: its buttons don't press, since a finger that
     /// began on one lifts as a press of it.
     var gestureHoldsButtons = false
-    @Published private(set) var fullScreenGeneration = UUID()
+    /// Names the live viewer showing, in the panel or full screen: a new one starts it again.
+    @Published private(set) var viewerGeneration = UUID()
     @Published var allowed = true
     var liveContent: LiveContent?
     var fullScreenContent: LiveContent?
@@ -355,7 +356,7 @@ final class SimulatorPreviewState: ObservableObject {
     func maximize() {
         guard selection != nil, canMaximize else { return }
         collapsed = false
-        fullScreenGeneration = UUID()
+        viewerGeneration = UUID()
         maximized = true
     }
 
@@ -467,9 +468,10 @@ final class SimulatorPreviewState: ObservableObject {
         }
     }
 
+    /// Asks for the picture anew. It is the same simulator, so its frame stays.
     func retry() {
         generation = UUID()
-        resetFrame(); error = nil
+        resetPicture(); error = nil
     }
 
     #if DEBUG
@@ -497,7 +499,7 @@ final class SimulatorPreviewState: ObservableObject {
         }
         visibleChatId = chatId
         generation = UUID()
-        resetFrame(); error = nil; appearance = nil; live = false; maximized = false; foldable = false
+        error = nil; appearance = nil; live = false; maximized = false; foldable = false
         controlGlowActive = false; controlGlowGeneration = UUID()
         if let chatId, let back = kept.removeValue(forKey: chatId) {
             selection = back.selection; targets = back.targets; collapsed = back.collapsed
@@ -505,6 +507,7 @@ final class SimulatorPreviewState: ObservableObject {
         } else {
             selection = nil; targets = []; collapsed = false; title = "Simulator"
         }
+        resetFrame()
     }
 
     /// The simulator's hardware controls, as on its Mac (`screenWindows.simulatorControl`):
@@ -565,36 +568,31 @@ final class SimulatorPreviewState: ObservableObject {
             return
         }
         guard let invoke else { return }
-        let response = await invoke(selection.machineId, "simulatorControl", [selection.target.arguments, ["action": action]], selection.chatId)
-        guard response["success"] as? Bool == true else {
-            let said = response["error"] as? String
-            show(notice: said.map { $0.contains("Unknown method") || $0.contains("NOT_ALLOWED") || $0.contains("not available through Direct")
-                ? "Update Ripul on the Mac to use simulator controls." : $0 } ?? "The Mac didn't answer.")
-            return
-        }
-        // Control stays on. A fold moves the picture to the other screen, so the
-        // live video starts again on it once the fold has settled; a turn
-        // changes nothing the video holds. The pictures take a fresh one.
         let isFold = Self.foldControls.contains(where: { $0.action == action })
-        guard action.hasPrefix("rotate") || isFold else { return }
-        if maximized, isFold {
-            let folded = generation
-            try? await Task.sleep(for: foldSettles)
-            guard generation == folded, self.selection == selection, allowed else { return }
-            fullScreenGeneration = UUID()
+        let shownLive = live || maximized, asked = generation
+        let press = { () async -> Bool in
+            let response = await invoke(selection.machineId, "simulatorControl", [selection.target.arguments, ["action": action]], selection.chatId)
+            if response["success"] as? Bool == true { return true }
+            let said = response["error"] as? String
+            self.show(notice: said.map { $0.contains("Unknown method") || $0.contains("NOT_ALLOWED") || $0.contains("not available through Direct")
+                ? "Update Ripul on the Mac to use simulator controls." : $0 } ?? "The Mac didn't answer.")
+            return false
+        }
+        // Control stays on, and its video follows a turn or a fold by itself.
+        // From a Mac too old for that it starts again, on the screen now lit.
+        if isFold, shownLive {
+            let follow = await SimulatorShapes.shared.videoFollows(action, udid: selection.target.udid, patience: foldSettles, press: press)
+            // Not if the person moved on meanwhile: another simulator, another chat, or closed.
+            guard follow == .stayed, generation == asked, self.selection == selection, allowed, live || maximized else { return }
+            viewerGeneration = UUID()
             return
         }
-        guard live, isFold else {
-            if !live && !maximized { retry() }
-            return
-        }
-        live = false
-        retry()
-        let folded = generation
-        try? await Task.sleep(for: foldSettles)
-        // Not if the person moved on meanwhile: another simulator, another chat, or closed.
-        guard generation == folded, self.selection == selection, allowed else { return }
-        live = true
+        guard await press(), isFold || action.hasPrefix("rotate"), !live, !maximized, self.selection == selection else { return }
+        // Watching: a fresh picture now. The one showing stays until it comes,
+        // and one asked for part way through is not shown.
+        generation = UUID()
+        error = nil
+        await refresh(invoke: invoke)
     }
 
     func setLive(_ enabled: Bool) {
@@ -641,7 +639,7 @@ final class SimulatorPreviewState: ObservableObject {
         live = false
         controlGlowActive = false
         controlGlowGeneration = UUID()
-        fullScreenGeneration = UUID()
+        viewerGeneration = UUID()
         resetFrame(); error = nil; appearance = nil; foldable = false
         title = names[next.target.udid] ?? "Simulator"
     }
@@ -685,6 +683,7 @@ final class SimulatorPreviewState: ObservableObject {
                w > 0, h > 0 {
                 let nextLogical = CGSize(width: w, height: h)
                 if logicalScreenSize != nextLogical { logicalScreenSize = nextLogical }
+                SimulatorShapes.shared.note(selection.target.udid, screen: nextLogical, chrome: nextChrome, live: false)
             }
             guard let base64 = frame["jpegB64"] as? String else {
                 throw PreviewError.message("The Mac returned an unreadable preview. Retry to reconnect.")
@@ -780,12 +779,18 @@ final class SimulatorPreviewState: ObservableObject {
         return error
     }
 
-    private func resetFrame() {
+    private func resetPicture() {
         lastJPEG = nil
         if frame.image != nil { frame.image = nil }
         if imageSize != .zero { imageSize = .zero }
-        if logicalScreenSize != .zero { logicalScreenSize = .zero }
-        if chrome != nil { chrome = nil }
+    }
+
+    /// Another simulator, or none: `selection` as it now is, in the shape it was last seen in.
+    private func resetFrame() {
+        resetPicture()
+        let known = selection.flatMap { $0.target.kind == .simulator ? SimulatorShapes.shared.last($0.target.udid) : nil }
+        if logicalScreenSize != known?.screen ?? .zero { logicalScreenSize = known?.screen ?? .zero }
+        if chrome != known?.chrome { chrome = known?.chrome }
     }
 
     private enum PreviewError: LocalizedError {
@@ -884,6 +889,7 @@ struct SimulatorPreviewPanel: View {
                                     // The person's fingers go to the simulator when live; in read-only mode
                                     // real devices still render their live stream without capturing touches.
                                     liveContent(selection.target.udid, selection.machineId)
+                                        .id(state.viewerGeneration)
                                         .allowsHitTesting(state.live)
                                         .accessibilityIdentifier(state.live ? "SimulatorPreview.live" : "SimulatorPreview.readOnly")
                                 } else {
@@ -1023,11 +1029,11 @@ struct SimulatorPreviewPanel: View {
             Color.ripul(system: .black).ignoresSafeArea()
             if let presentation = state.fullScreenPresentation {
                 presentation(selection.target.udid, selection.machineId, fullScreenControls(for: selection))
-                    .id("\(selection.machineId)-\(selection.target.udid)-\(state.fullScreenGeneration)")
+                    .id("\(selection.machineId)-\(selection.target.udid)-\(state.viewerGeneration)")
                     .ignoresSafeArea(.container)
             } else if let content = state.fullScreenContent ?? state.liveContent {
                 content(selection.target.udid, selection.machineId)
-                    .id("\(selection.machineId)-\(selection.target.udid)-\(state.fullScreenGeneration)")
+                    .id("\(selection.machineId)-\(selection.target.udid)-\(state.viewerGeneration)")
                     .ignoresSafeArea(.container)
             }
         }

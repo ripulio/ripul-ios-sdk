@@ -3035,8 +3035,7 @@ public final class CmsRuntime: ObservableObject {
                 announceAfter(slug, result: result.result)
                 for querySlug in def?.invalidateQueries ?? [] { invalidate(querySlug) }
             }
-            let message = def?.successMessage.flatMap { $0.isEmpty ? nil : $0 }
-                ?? "Done — \(affected) row(s) affected"
+            let message = CmsMutationAfter.said(def?.successMessage, after: def?.action?.after, affected: affected)
             return .done(affectedRows: affected, message: message)
         } catch CmsClientError.http(let status, let body) {
             let httpErr = CmsClientError.http(status, body)

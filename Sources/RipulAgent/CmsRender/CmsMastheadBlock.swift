@@ -73,6 +73,7 @@ struct CmsMastheadBlockView: View {
                                 }
                             }
                             .cmsInspectorID("Cms.masthead.action")
+                            .cmsOnBand(style.lightStatusBar ? bandText : nil)
                         }
                     }
                 }
@@ -160,6 +161,18 @@ private struct CmsMastheadAppearance: UIViewControllerRepresentable {
 }
 #endif
 
+extension View {
+    /// Before iOS 26 a bar's buttons are bare and in the app's tint, which is lost on a band of that colour: there they take the
+    /// band's own `words`. nil where no band is behind the bar.
+    @ViewBuilder func cmsOnBand(_ words: Color?) -> some View {
+        #if os(iOS)
+        if #available(iOS 26, *) { self } else if let words { tint(words) } else { self }
+        #else
+        self
+        #endif
+    }
+}
+
 /// The system bars are separate from the page colour scheme. A dark band
 /// can use light symbols while the fields, tab bar and sheets stay light.
 struct CmsMastheadBars: ViewModifier {
@@ -179,6 +192,7 @@ struct CmsMastheadBars: ViewModifier {
                 content.toolbarColorScheme(.dark, for: .statusBar, .navigationBar)
             } else {
                 content.toolbarColorScheme(.dark, for: .navigationBar)
+                    .background { CmsMastheadClock().frame(width: 0, height: 0) }
             }
         } else {
             content

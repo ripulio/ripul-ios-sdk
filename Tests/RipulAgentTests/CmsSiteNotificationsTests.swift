@@ -145,6 +145,13 @@ final class CmsSiteNotificationsTests: XCTestCase {
     #endif
 
     /// A signed-in app keeps a copy of its site, without anything that looks like a credential.
+    /// iOS asks once, so a site has to say it wants that done as somebody signs in.
+    func testItAsksAsSomebodySignsInOnlyWhereTheSiteSaysSo() throws {
+        XCTAssertFalse(try library().asksSignedIn)
+        XCTAssertEqual(CmsSiteNotifications(try json(#"{"ask":"signedIn"}"#))?.asksSignedIn, true, "with nothing else said")
+        XCTAssertNil(CmsSiteNotifications(try json(#"{"ask":"later"}"#)))
+    }
+
     func testTheCopyAPhoneKeepsHasThem() throws {
         let site: [String: Any] = ["config": ["cms": ["id": "library", "pages": [["id": "home", "slug": "home"]]],
                                               "portalConfig": ["notifications": try JSONSerialization.jsonObject(with: Data(#"{"register":{"run":"save_phone","inputs":{"fcm_id":"{token}"}},"kinds":[{"kind":"news"}]}"#.utf8))]]]

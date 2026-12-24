@@ -7,6 +7,7 @@ import SwiftUI
 struct SitesFixture: View {
     @State private var server: MemoryServer?
     @State private var fills = false
+    @State private var tab = "sites"
 
     private var config: CmsClientConfig {
         var config = CmsClientConfig(getToken: { "admin" }, userEmail: "admin@example.invalid", origin: RipulDomain.demoURL)
@@ -17,12 +18,16 @@ struct SitesFixture: View {
     var body: some View {
         if let server {
             // Over the app's tabs, and under its bar, as in Ripul.
-            TabView {
+            TabView(selection: $tab) {
                 RipulSitesView(clientConfig: config, fillsScreen: $fills, server: server, openSidebar: {})
                     .toolbar(fills ? .hidden : .automatic, for: .tabBar)
                     .tabItem { Label("Sites", systemImage: "rectangle.3.group") }
-                Color.clear.tabItem { Label("Elsewhere", systemImage: "ellipsis") }
+                    .tag("sites")
+                Elsewhere(server: server).tabItem { Label("Elsewhere", systemImage: "ellipsis") }.tag("elsewhere")
             }
+            .modifier(OwnBar())
+            .ripulFloatingSitePhone(allowed: true) { tab = "sites" }
+            .overlay(alignment: .topLeading) { if CommandLine.arguments.contains("--count") { Counts() } }
         } else {
             ProgressView().task {
                 PretendWebsite.kept = nil
@@ -49,6 +54,28 @@ struct SitesFixture: View {
                 if let home = document.page(slug: "home")?.string("id"), let mine = try? SiteJSON.decode(Data(#"""
                     {"id":"mine","slug":"mine","type":"cards","name":"Mine","props":{"display":"stack","items":[{"rows":{"query":"mine","key":"id","card":{"title":"{name}"}}}]}}
                     """#.utf8)).objectValue { document.insert(mine, in: SitePlace(pageId: home), at: 0) }
+                // `--together`: at the head of the home page, a count kept on the server and a button that adds to it, another that
+                // only changes the card, and a box to type in; and further down, two more cards. Each phone has its own.
+                if CommandLine.arguments.contains("--together") {
+                    document.set(["queries"], to: .array((document.json["queries"]?.arrayValue ?? []) + [.object(["id": .string("q_presses"), "slug": .string("presses"), "name": .string("Presses"), "sql": .string("select 1")])]))
+                    document.set(["mutations"], to: .array((document.json["mutations"]?.arrayValue ?? []) + [.object(["id": .string("m_press"), "slug": .string("press"), "name": .string("Press"), "sql": .string("select 1"), "invalidateQueries": .array([.string("presses")])])]))
+                    if let home = document.page(slug: "home")?.string("id") {
+                        for block in [#"{"id":"words","slug":"words","type":"textEntry","name":"Words","props":{"label":"Words","placeholder":"Type here"}}"#, #"""
+                            {"id":"presses","slug":"presses_card","type":"cards","name":"Presses","props":{"display":"stack","items":[{"rows":{"query":"presses","key":"id",
+                              "card":{"title":"Pressed {count}","buttons":[{"label":"Press","run":"press"},{"label":"Show more","show":"more"}],
+                              "variants":[{"name":"more","title":"Shown more"}]}}}]}}
+                            """#] {
+                            if let block = try? SiteJSON.decode(Data(block.utf8)).objectValue { document.insert(block, in: SitePlace(pageId: home), at: 0) }
+                        }
+                        // And two that are only seen further down.
+                        let rows = document.page(slug: "home")?.object("blocks")?["items"]?.arrayValue?.firstIndex { $0.objectValue?.string("slug") == "text_12" }
+                        if let rows, let block = try? SiteJSON.decode(Data(#"""
+                            {"id":"below","slug":"below","type":"cards","name":"Below","props":{"display":"stack","items":[
+                              {"card":{"id":"one","title":"Further down","buttons":[{"label":"Show the rest","show":"more"}],"variants":[{"name":"more","title":"All of it"}]}},
+                              {"card":{"id":"two","title":"Further still","buttons":[{"label":"Open it","show":"more"}],"variants":[{"name":"more","title":"Opened"}]}}]}}
+                            """#.utf8)).objectValue { document.insert(block, in: SitePlace(pageId: home), at: rows) }
+                    }
+                }
                 // One that nobody opens, for the list to be cleared of.
                 let old = SiteDocument(json: ["id": .string("cms_old"), "name": .string("Old copy"), "updatedAt": .string("2026-10-31T00:00:00.000Z"), "pages": .array([])])
                 // `--with-website`: and one that shows the site's pages, which goes with it.
@@ -59,14 +86,171 @@ struct SitesFixture: View {
     }
 }
 
+/// `--count`: each second, how long the app was busy at a time, and what the phones were made to do.
+private struct Counts: View {
+    @MainActor private static let work = Work()
+
+    var body: some View {
+        Color.clear.frame(width: 1, height: 1).allowsHitTesting(false)
+            .onAppear { Self.work.start() }
+            .task { await Self.sweep.run() }
+    }
+
+    @MainActor private static let sweep = Sweep()
+
+    /// Once four phones stand side by side, the row is moved from end to end as a finger would, a frame at a time, with nobody
+    /// at the app from outside.
+    @MainActor
+    private final class Sweep: NSObject {
+        private var link: CADisplayLink?
+        private weak var row: UIScrollView?
+        private var began: CFTimeInterval = 0
+
+        func run() async {
+            while row == nil, !Task.isCancelled {
+                try? await Task.sleep(for: .seconds(2))
+                row = find(UIApplication.shared.connectedScenes.compactMap { ($0 as? UIWindowScene)?.keyWindow }.first)
+            }
+            try? await Task.sleep(for: .seconds(6))
+            guard let row else { return }
+            Foundation.NSLog("[SITETRY] sweep begins, %.0f wide of %.0f", row.bounds.width, row.contentSize.width)
+            began = CACurrentMediaTime()
+            link = CADisplayLink(target: self, selector: #selector(move))
+            link?.add(to: .main, forMode: .common)
+        }
+
+        private func find(_ view: UIView?) -> UIScrollView? {
+            guard let view, !view.isHidden else { return nil }
+            if let scroll = view as? UIScrollView, scroll.contentSize.width > max(760, scroll.bounds.width * 1.6), scroll.bounds.height > 300 { return scroll }
+            for child in view.subviews { if let found = find(child) { return found } }
+            return nil
+        }
+
+        @objc private func move() {
+            let time = CACurrentMediaTime() - began
+            guard let row, time < 8 else {
+                link?.invalidate()
+                Foundation.NSLog("[SITETRY] sweep ends")
+                return
+            }
+            // There and back in two seconds.
+            let far = abs((time / 2).truncatingRemainder(dividingBy: 1) * 2 - 1), eased = far * far * (3 - 2 * far)
+            row.setContentOffset(CGPoint(x: (row.contentSize.width - row.bounds.width) * eased, y: row.contentOffset.y), animated: false)
+        }
+    }
+
+    /// Each turn of the main run loop, from waking to waiting again: one longer than a frame is a frame that came late.
+    @MainActor
+    private final class Work {
+        private var observer: CFRunLoopObserver?
+        private var woke: CFTimeInterval = 0, second: CFTimeInterval = 0
+        private var turns = 0, long = 0, busy: CFTimeInterval = 0, worst: CFTimeInterval = 0
+
+        func start() {
+            guard observer == nil else { return }
+            observer = CFRunLoopObserverCreateWithHandler(nil, CFRunLoopActivity.allActivities.rawValue, true, 0) { [weak self] _, activity in
+                MainActor.assumeIsolated { self?.saw(activity) }
+            }
+            CFRunLoopAddObserver(CFRunLoopGetMain(), observer, .commonModes)
+        }
+
+        private func saw(_ activity: CFRunLoopActivity) {
+            let now = CACurrentMediaTime()
+            if activity == .afterWaiting { woke = now }
+            guard activity == .beforeWaiting, woke > 0 else { return }
+            let took = now - woke
+            (turns, busy, worst, woke) = (turns + 1, busy + took, max(worst, took), 0)
+            if took > 0.025 { long += 1 }
+            guard now - second >= 1 else { return }
+            if turns > 8 { Foundation.NSLog("[SITETRY] second %.0f: busy %d ms in %d turns, %d late, worst %d ms, layouts %d, margins %d", now, Int(busy * 1000), turns, long, Int(worst * 1000), SiteCounts.layouts, SiteCounts.insets) }
+            (second, turns, long, busy, worst, SiteCounts.layouts, SiteCounts.insets) = (now, 0, 0, 0, 0, 0, 0)
+        }
+    }
+}
+
+/// Another of the app's screens, for a phone to float over: a button that counts, and one that changes the site as an agent
+/// in a chat would.
+private struct Elsewhere: View {
+    let server: MemoryServer
+    @State private var presses = 0
+
+    var body: some View {
+        VStack(spacing: 24) {
+            Button("Pressed \(presses)") { presses += 1 }.accessibilityIdentifier("Elsewhere.press")
+            // As the device does at sunset, with the app on.
+            Button("Turn Dark") { UIApplication.shared.connectedScenes.compactMap { ($0 as? UIWindowScene)?.keyWindow }.first?.overrideUserInterfaceStyle = .dark }
+            Button("Change the Site") { Task { try? await server.change("Open shift detail", to: "Changed by an agent", in: CmsAppViewHost.cmsId) } }
+        }
+        .buttonStyle(.bordered)
+        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottomLeading)
+        .padding(.bottom, 30)
+        .padding(.leading, 20)
+    }
+}
+
+/// `--own-bar`: as Ripul has it on a phone, iOS's bar is put away and one of the app's stands in its place. It says
+/// whether iOS's is still away, and how often it came back.
+private struct OwnBar: ViewModifier {
+    @State private var said = ""
+
+    func body(content: Content) -> some View {
+        if CommandLine.arguments.contains("--own-bar") {
+            content
+                .background { Watch(said: $said) }
+                .overlay(alignment: .bottom) {
+                    Text(verbatim: said).font(.footnote).padding(10).background(.thinMaterial, in: .capsule).padding(.bottom, 2) // theme-exempt: a test's own bar
+                        .allowsHitTesting(false)
+                        .accessibilityIdentifier("OwnBar.said")
+                }
+        } else { content }
+    }
+
+    private struct Watch: UIViewRepresentable {
+        @Binding var said: String
+
+        func makeUIView(context: Context) -> UIView {
+            let view = UIView()
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.5) {
+                func find(_ controller: UIViewController?) -> UITabBarController? {
+                    guard let controller else { return nil }
+                    return controller as? UITabBarController ?? controller.children.lazy.compactMap(find).first
+                }
+                guard #available(iOS 18, *), let tabs = find(view.window?.rootViewController) else { said = "no tabs"; return }
+                tabs.isTabBarHidden = true
+                said = "iOS's bar is away"
+                context.coordinator.count = 0
+                context.coordinator.watch = tabs.observe(\.isTabBarHidden, options: [.old, .new]) { tabs, change in
+                    guard change.oldValue != change.newValue else { return }
+                    var by: [String] = []
+                    for (index, line) in Thread.callStackSymbols.enumerated() where index > 2 && index < 30 {
+                        let words = line.components(separatedBy: " ").filter { !$0.isEmpty }
+                        by.append(words.count > 3 ? words[1] + ":" + words[3] : line)
+                    }
+                    let isHidden = tabs.isTabBarHidden
+                    Foundation.NSLog("[SITETRY] hidden=%@ by %@", isHidden ? "yes" : "no", by.joined(separator: " | "))
+                    if !tabs.isTabBarHidden { context.coordinator.count += 1 }
+                    let words = tabs.isTabBarHidden ? "iOS's bar is away" : "iOS's bar came back"
+                    DispatchQueue.main.async { said = words + ", \(context.coordinator.count)" }
+                }
+            }
+            return view
+        }
+        func updateUIView(_ view: UIView, context: Context) {}
+        func makeCoordinator() -> Coordinator { Coordinator() }
+        final class Coordinator { var watch: NSKeyValueObservation?; var count = 0 }
+    }
+}
+
 /// A website with one person: 07700 900000, and the code 123456. It answers as Ripul's server does for a
 /// site whose people have accounts of their own; everything else asked goes on to the real server.
 ///
-/// A second one, on this phone's own port 8126, signs in with Google alone, on its own page (`PretendPage`).
+/// A second one, on a port of this simulator's own, signs in with Google alone, on its own page (`PretendPage`).
 final class PretendWebsite: URLProtocol {
     static let key = "pk_pretend"
     /// The session it gave out, while it stands.
     nonisolated(unsafe) static var kept: String?
+    /// How often anybody has pressed the button of `--together`, as the server counts it.
+    nonisolated(unsafe) static var presses = 0
 
     static let session: URLSession = {
         let config = URLSessionConfiguration.ephemeral
@@ -95,7 +279,7 @@ final class PretendWebsite: URLProtocol {
         // `--own-page`: the site has one website, and that signs in on its own page alone, as WAC's does.
         case "/admin/site-keys" where CommandLine.arguments.contains("--own-page"):
             return (200, """
-            {"siteKeys":[{"id":"sk_page","name":"Page","publishableKey":"\(Self.key)","cmsDefinitionId":"\(CmsAppViewHost.cmsId)","customDomains":["localhost:8126"],
+            {"siteKeys":[{"id":"sk_page","name":"Page","publishableKey":"\(Self.key)","cmsDefinitionId":"\(CmsAppViewHost.cmsId)","customDomains":["\(PretendPage.host)"],
               "portalAuthOpaque":{"provider":"opaque","signIn":{"title":"Sign in","providers":[{"id":"google"}],"fields":[]}}}]}
             """)
         case "/admin/site-keys":
@@ -103,7 +287,7 @@ final class PretendWebsite: URLProtocol {
             {"siteKeys":[{"id":"sk_pretend","name":"Pretend","publishableKey":"\(Self.key)","cmsDefinitionId":"\(CmsAppViewHost.cmsId)","customDomains":["pretend.example"],
               "portalAuthOpaque":{"provider":"opaque","signIn":{"title":"Sign in","submitLabel":"Send code","providers":[{"id":"google"}],
                 "fields":[{"name":"phone","label":"Mobile number","type":"tel","placeholder":"07700 900000","helperText":"We'll text you a code."}]}}},
-             {"id":"sk_page","name":"Page","publishableKey":"\(Self.key)","cmsDefinitionId":"\(CmsAppViewHost.cmsId)","customDomains":["localhost:8126"],
+             {"id":"sk_page","name":"Page","publishableKey":"\(Self.key)","cmsDefinitionId":"\(CmsAppViewHost.cmsId)","customDomains":["\(PretendPage.host)"],
               "portalAuthOpaque":{"provider":"opaque","signIn":{"title":"Sign in","providers":[{"id":"google"}],"fields":[]}}}]}
             """)
         case "/v1/site-key/me":
@@ -111,7 +295,7 @@ final class PretendWebsite: URLProtocol {
             return (200, #"{"isMember":true,"role":"member"}"#)
         case "/v1/portal/site-sign-in/app/exchange":
             let asked = body()
-            guard request.value(forHTTPHeaderField: "Origin") == "http://localhost:8126" else { return (403, #"{"error":"Sign in from the site itself."}"#) }
+            guard request.value(forHTTPHeaderField: "Origin") == "http://\(PretendPage.host)" else { return (403, #"{"error":"Sign in from the site itself."}"#) }
             guard bearer == "Bearer admin" else { return (403, #"{"error":"Sign in to Ripul with an account that can work on sites."}"#) }
             guard asked["code"] as? String == PretendPage.code, let verifier = asked["verifier"] as? String, CmsPKCE.challenge(for: verifier) == PretendPage.challenge else {
                 return (400, #"{"error":"That sign-in could not be finished; please sign in again."}"#)
@@ -139,6 +323,8 @@ final class PretendWebsite: URLProtocol {
         default:
             // Asked as the person: only their session gets here.
             guard bearer == Self.kept.map({ "Bearer " + $0 }) else { return (401, #"{"error":"Signed out"}"#) }
+            if path.hasSuffix("/queries/presses/run") { return (200, #"{"ok":true,"rows":[{"id":1,"count":\#(Self.presses)}],"schema":[{"name":"id","type":"number"},{"name":"count","type":"number"}]}"#) }
+            if path.hasSuffix("/mutations/press/run") { Self.presses += 1; return (200, #"{"ok":true,"affectedRows":1}"#) }
             guard path.hasSuffix("/queries/mine/run") else { return (200, #"{"ok":true,"rows":[],"schema":[]}"#) }
             return (200, #"{"ok":true,"rows":[{"id":1,"name":"Ada's own shift"}],"schema":[{"name":"id","type":"number"},{"name":"name","type":"string"}]}"#)
         }

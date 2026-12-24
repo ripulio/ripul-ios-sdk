@@ -5,8 +5,8 @@ import XCTest
 /// The phones a site was left with, as they are kept on the device.
 final class SitePhoneRowTests: XCTestCase {
     private let row = SitePhoneRow(phones: [
-        .init(setup: RipulPhoneSetup(phone: RipulPhone.all[0]), look: nil, pageId: "home", origin: .zero),
-        .init(setup: RipulPhoneSetup(phone: RipulPhone.all[5], isTurned: true), look: .dark, pageId: "reports", origin: CGPoint(x: 447, y: -20.5)),
+        .init(setup: RipulPhoneSetup(phone: RipulPhone.sizes[0]), look: nil, pageId: "home", origin: .zero),
+        .init(setup: RipulPhoneSetup(phone: RipulPhone.sizes[5], isTurned: true), look: .dark, pageId: "reports", origin: CGPoint(x: 447, y: -20.5)),
         .init(setup: RipulPhoneSetup().resized(to: CGSize(width: 430, height: 900)), look: .system, pageId: "home", origin: .zero),
     ], inHand: 1, isSideBySide: true)
 

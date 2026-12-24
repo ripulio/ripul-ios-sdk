@@ -82,6 +82,13 @@ public struct CmsMutationAfter: Equatable {
     /// Something is shown before the page: whatever waits for the record (its review) waits for this too.
     public var hasSteps: Bool { countdown != nil || summary != nil || round != nil }
 
+    /// What a run says once it is done: the site's own words. With none it says nothing where a page follows, which is the answer.
+    public static func said(_ words: String?, after: CmsJSON?, affected: Int) -> String {
+        if let words, !words.isEmpty { return words }
+        if let next = CmsMutationAfter(after), next.hasSteps || next.openPage != nil || next.openRecord != nil || next.closePage != nil { return "" }
+        return "Done — \(affected) row(s) affected"
+    }
+
     public init?(_ json: CmsJSON?) {
         guard let o = json?.objectValue else { return nil }
         if let n = o.double("countdown"), n >= 1 { countdown = min(10, Int(n)) }

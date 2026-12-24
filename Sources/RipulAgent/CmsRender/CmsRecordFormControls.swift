@@ -845,7 +845,7 @@ struct CmsLabeledTextField: View {
                     .accessibilityLabel(label)
                     #if os(iOS)
                     .cmsTyping(CmsTyping(format: format, integer: isInteger, decimal: isFloat))
-                    .textInputAutocapitalization(monospace || format != nil ? .never : .sentences)
+                    .textInputAutocapitalization(monospace ? .never : CmsTyping.capitals(format))
                     #endif
                     .autocorrectionDisabled(monospace || isInteger || isFloat || format != nil)
                     .disabled(disabled)

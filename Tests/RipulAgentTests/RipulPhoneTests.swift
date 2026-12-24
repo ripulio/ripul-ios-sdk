@@ -6,15 +6,28 @@ import XCTest
 final class RipulPhoneTests: XCTestCase {
     private func phone(_ id: String) throws -> RipulPhone { try XCTUnwrap(RipulPhone.all.first { $0.id == id }) }
 
-    func testEachPhoneIsNamedOnceAndGoesFromNarrowToWide() {
+    func testEachPhoneIsNamedOnceAndListedByYear() {
         XCTAssertEqual(Set(RipulPhone.all.map(\.id)).count, RipulPhone.all.count)
-        XCTAssertEqual(Set(RipulPhone.all.map(\.shortName)).count, RipulPhone.all.count)
-        XCTAssertEqual(RipulPhone.all.map(\.width), RipulPhone.all.map(\.width).sorted())
+        XCTAssertEqual(Set(RipulPhone.all.map(\.name)).count, RipulPhone.all.count)
+        XCTAssertEqual(RipulPhone.families.map(\.name), ["Duo", "18", "17", "16", "15", "14", "13", "12", "SE"].map { "iPhone \($0)" })
+        XCTAssertEqual(RipulPhone.families.flatMap(\.phones), RipulPhone.all, "none is left out of the menu")
+        for family in RipulPhone.families { XCTAssertEqual(family.phones.map(\.width), family.phones.map(\.width).sorted(), family.name) }
         XCTAssertEqual(RipulPhone.standard.id, "iphone-17")
+        XCTAssertEqual(RipulPhone.sizes.count, 6, "each of them is there")
+        // A site's phones were kept by these before there were more.
+        for id in ["iphone-se", "iphone-17e", "iphone-16", "iphone-17", "iphone-air", "iphone-17-pro-max"] { XCTAssertTrue(RipulPhone.all.contains { $0.id == id }, id) }
+    }
+
+    func testADuoIsTwoPhones() throws {
+        let shut = RipulPhoneSetup(phone: try phone("iphone-duo-closed")), open = RipulPhoneSetup(phone: try phone("iphone-duo-open"))
+        XCTAssertEqual([shut.size, open.size], [CGSize(width: 466, height: 678), CGSize(width: 669, height: 951)])
+        XCTAssertTrue(shut.isCompactWidth)
+        XCTAssertFalse(open.isCompactWidth, "open, it is laid out as something larger, upright too")
+        XCTAssertEqual(RipulPhoneSetup(phone: open.phone, isTurned: true).size, CGSize(width: 951, height: 669))
     }
 
     func testAnUprightPhoneIsCompactAcross() throws {
-        for phone in RipulPhone.all {
+        for phone in RipulPhone.all where phone.id != "iphone-duo-open" {
             let setup = RipulPhoneSetup(phone: phone)
             XCTAssertEqual(setup.size, CGSize(width: phone.width, height: phone.height))
             XCTAssertTrue(setup.isCompactWidth, phone.name)

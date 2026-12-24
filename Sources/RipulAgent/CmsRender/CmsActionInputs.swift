@@ -387,6 +387,23 @@ public struct CmsActionOptionsQuery: Codable, Equatable {
     public var defaultChoice: String? = nil
     /// A choice that follows from what else is entered, until the person makes one of their own (`CmsFormSteps.suggested`).
     public var suggest: Suggest? = nil
+    /// Choices that lead to another page instead.
+    public var opens: Opens? = nil
+
+    /// A row with something in `column` leads to `page`: the form closes, unsaved, as it is chosen, by the person or for
+    /// them. `params`, templates over the row, become the selected row of `query`.
+    public struct Opens: Codable, Equatable {
+        public var column: String
+        public var page: String
+        public var query: String?
+        public var params: [String: String]?
+
+        /// The record the page opens on, or nil for a row that stays in the form.
+        func record(_ row: [String: CmsJSON]?) -> [String: CmsJSON]? {
+            guard let row, let said = row[column], said != .bool(false), !CmsCards.text(said).isEmpty else { return nil }
+            return CmsRecordFormRequest.values(templates: params ?? [:], row: row)
+        }
+    }
 
     /// The first row of `querySlug`, asked with `params` (templates over the form's values), is chosen, with its `fills`;
     /// none takes the last one back. `note` stands in for the input's description meanwhile.
@@ -1388,6 +1405,7 @@ public enum CmsActionForm {
         "uuid": (#"^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$"#, [.regularExpression, .caseInsensitive], "a valid UUID"),
         "code": (#"^[0-9]+$"#, .regularExpression, "the digits of the code"),
         "digits": (#"^[0-9]+(?:[ -][0-9]+)*$"#, .regularExpression, "digits only"),
+        "reference": (#"^[A-Za-z0-9][A-Za-z0-9 ./_-]*$"#, .regularExpression, "letters, numbers and dashes"),
     ]
 
     // MARK: Params

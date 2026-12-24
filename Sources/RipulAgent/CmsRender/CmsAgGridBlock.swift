@@ -1307,7 +1307,7 @@ struct CmsAgGridBlockView: View {
                 if let message = spec.unavailableMessage(for: row) { runtime.showNotice(message) }
                 return
             }
-            rowForm = CmsRecordFormRequest(spec: spec, row: row)
+            rowForm = .opening(spec, row: row, runtime: runtime)
         } else if hasDrillLink { drill(row) } else { toggle(row) }
     }
 

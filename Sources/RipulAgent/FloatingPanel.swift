@@ -201,7 +201,7 @@ public struct RipulFloatingPanel<Content: View>: View {
     /// the grip, a pinch) takes it, and false a moment after the last lets go:
     /// the content's buttons ignore a press meanwhile, since a finger that
     /// began on one lifts as a press of it.
-    func onGesture(_ changed: @escaping (Bool) -> Void) -> Self {
+    package func onGesture(_ changed: @escaping (Bool) -> Void) -> Self {
         var panel = self
         panel.onGesture = changed
         return panel
@@ -242,11 +242,14 @@ public struct RipulFloatingPanel<Content: View>: View {
 /// button, or letting it go) goes straight to the new form, never drawing the
 /// panel on the way.
 @available(iOS 17.0, *)
-struct FloatingPanelCollapse<Panel: View, Minimised: View>: View {
+package struct FloatingPanelCollapse<Panel: View, Minimised: View>: View {
     let collapsed: Bool
     let expanded: CGSize
     let button: CGFloat
     let animation: Animation?
+    /// Collapsed, the panel is out of sight behind the button and stays in the window: for one with something going on in it
+    /// that would start again.
+    let keepsPanel: Bool
     let panel: () -> Panel
     let minimised: () -> Minimised
     /// What is drawn, and what size the panel takes. They start as the panel
@@ -265,12 +268,13 @@ struct FloatingPanelCollapse<Panel: View, Minimised: View>: View {
         let button: CGFloat
     }
 
-    init(collapsed: Bool, expanded: CGSize, button: CGFloat = 56, animation: Animation?,
+    package init(collapsed: Bool, expanded: CGSize, button: CGFloat = 56, animation: Animation?, keepsPanel: Bool = false,
          @ViewBuilder panel: @escaping () -> Panel, @ViewBuilder minimised: @escaping () -> Minimised) {
         self.collapsed = collapsed
         self.expanded = expanded
         self.button = button
         self.animation = animation
+        self.keepsPanel = keepsPanel
         self.panel = panel
         self.minimised = minimised
         _drawn = State(initialValue: collapsed)
@@ -281,14 +285,14 @@ struct FloatingPanelCollapse<Panel: View, Minimised: View>: View {
     /// How long the picture takes to settle into the button.
     static var settle: Duration { .milliseconds(450) }
 
-    var body: some View {
+    package var body: some View {
         // Another button is drawn as asked from its first frame, not from the
         // next one, after `onChange` has caught the state up.
         let jumps = button != settledButton
         let drawn = jumps ? collapsed : self.drawn
         let held = jumps ? collapsed : self.held
         ZStack(alignment: .topTrailing) {
-            if !held {
+            if !held || keepsPanel {
                 // Never quite 0, which is a singular transform.
                 panel()
                     .scaleEffect(drawn ? max(button, 1) / max(expanded.width, button, 1) : 1, anchor: .topTrailing)

@@ -76,14 +76,15 @@ final class SitePhoneMarks: UIView, UIGestureRecognizerDelegate {
         #endif
         workspace.$tool.map { $0?.id }.removeDuplicates().receive(on: RunLoop.main).sink { [weak self] _ in self?.takeUp() }.store(in: &watching)
         workspace.showing.$asks.removeDuplicates().receive(on: RunLoop.main).sink { [weak self] _ in self?.takeUp() }.store(in: &watching)
+        phone.$isFloating.removeDuplicates().dropFirst().receive(on: RunLoop.main).sink { [weak self] _ in self?.takeUp() }.store(in: &watching)
     }
 
     @available(*, unavailable) required init?(coder: NSCoder) { fatalError("made in code") }
 
     /// The tool in hand changed: which gestures count, and whose lines are drawn.
     private func takeUp() {
-        // A phone that asks who it is has nothing on it to pick, and buttons to press.
-        let isOpen = !workspace.showing.asks
+        // A phone that asks who it is has nothing on it to pick, and buttons to press. One over the app is only used.
+        let isOpen = !workspace.showing.asks && !phone.isFloating
         isHidden = !isOpen
         tap.isEnabled = workspace.tool != nil && isOpen
         hovering_.isEnabled = workspace.tool != nil && isOpen
@@ -107,6 +108,7 @@ final class SitePhoneMarks: UIView, UIGestureRecognizerDelegate {
         }
         takeUp()
         workspace.tool?.appeared(phone, in: workspace)
+        workspace.sync?.wire()
     }
 
     /// Leave the screen as it was: an app goes on being used once its editing is over.

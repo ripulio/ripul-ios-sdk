@@ -67,12 +67,8 @@ public struct CmsPhonePreview: View {
                 Button("Sites", systemImage: "chevron.left", action: onShowSites)
                     .accessibilityIdentifier("PhonePreview.sites")
             }
-            Picker("iPhone", selection: phone) {
-                ForEach(RipulPhone.all) { Text($0.shortName).tag(Optional($0.id)) }
-            }
-            .pickerStyle(.segmented)
-            .labelsHidden()
-            .frame(maxWidth: 460)
+            RipulMenu { SitePhoneChoices(chosen: setup.custom == nil ? setup.phone : nil) { phone.wrappedValue = $0.id } } label: { Label(setup.phone.name, systemImage: setup.phone.symbol) }
+                .fixedSize()
             .accessibilityIdentifier("PhonePreview.models")
             Text(verbatim: "\(Int(setup.size.width)) × \(Int(setup.size.height))")
                 .font(.ripul(.footnote).monospacedDigit())

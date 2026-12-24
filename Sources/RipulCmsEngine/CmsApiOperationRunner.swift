@@ -421,7 +421,14 @@ public struct CmsApiOperationRunner {
         return values
     }
 
+    /// A function step's answer. One that says why not ends the plan, in those words (`stops`).
     package func call(_ step: Row, _ scope: Row) throws -> CmsJSON {
+        let answer = try evaluate(step, scope)
+        if let words = step.string("stops").flatMap({ answer.objectValue?.string($0) }), !words.isEmpty { throw Refusal(words) }
+        return answer
+    }
+
+    private func evaluate(_ step: Row, _ scope: Row) throws -> CmsJSON {
         guard let slug = step.string("functionSlug"), let fields = step.object("inputs") else { throw Failure.invalidOperation }
         let arguments = try fields.mapValues { try V.resolve($0, scope) }
         if let projection = projections[slug] {

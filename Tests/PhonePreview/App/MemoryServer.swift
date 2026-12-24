@@ -1,3 +1,4 @@
+import Foundation
 @testable import RipulAgent
 @testable import RipulSites
 
@@ -42,6 +43,12 @@ actor MemoryServer: SiteServer {
     func site(_ id: String) async throws -> SiteDocument {
         guard let site = store[id] else { throw SiteServerError.refused("No such site") }
         return site
+    }
+    func lastChange(of id: String) async throws -> String? { store[id]?.updatedAt }
+    /// Somebody else changes words on it, an agent in a chat say.
+    func change(_ words: String, to others: String, in id: String) async throws {
+        guard let pages = store[id]?[["pages"]], let text = String(data: try SiteJSON.encode(pages), encoding: .utf8) else { return }
+        _ = try await save(id, ["pages": try SiteJSON.decode(Data(text.replacingOccurrences(of: words, with: others).utf8))], base: store[id]?.updatedAt)
     }
     func save(_ id: String, _ parts: [String: CmsJSON], base: String?) async throws -> String {
         guard var site = store[id] else { throw SiteServerError.refused("No such site") }

@@ -28,6 +28,8 @@ public struct SitesClient: SiteServer, @unchecked Sendable {
         return SiteDocument(json: object)
     }
 
+    public func lastChange(of id: String) async throws -> String? { try await call(path(id) + "/presence").objectValue?.string("updatedAt") }
+
     public func save(_ id: String, _ parts: [String: CmsJSON], base: String?) async throws -> String {
         var body = parts
         if let base { body["baseUpdatedAt"] = .string(base) }

@@ -568,9 +568,9 @@ struct CmsPageBody: View {
         let first = titleHidden ? CmsLevers.firstBlock(page.blocks) : nil
         let topBleedId = first?.frame?.bleed == true ? first?.id : nil
         let isStackDestination = pushedPage == true && !embeddedInScrollView
-        let lightBars = topBleedId != nil && !embeddedInScrollView && CmsMasthead.style(
-            runtime.themeConfig, named: first?.type == "masthead" ? first?.props.string("style") : nil
-        ).lightStatusBar
+        let band = CmsMasthead.style(runtime.themeConfig, named: first?.type == "masthead" ? first?.props.string("style") : nil)
+        let lightBars = topBleedId != nil && !embeddedInScrollView && band.lightStatusBar
+        let words = lightBars ? runtime.theme.color(role: band.text) : nil
         // `pin: 'behind'`: the first block stays where it is while the page
         // scrolls up over it (CmsPinnedLayers).
         let pinned = CmsLevers.pinnedBlock(page.blocks)
@@ -672,14 +672,16 @@ struct CmsPageBody: View {
         .modifier(CmsMastheadBars(lightContent: lightBars, pushed: isStackDestination))
         #if os(iOS)
         // An app that gives its site an arrow of its own; any other's bar is the system's.
-        .modifier(CmsNavigationBack(cmsId: runtime.cmsId, pushed: isStackDestination && backArrow != nil, joinsTitle: leading && toolbarButtons.isEmpty
-            && CmsMastheadBlockView.actions(fixed?.props["actions"]).isEmpty))
+        .modifier(CmsNavigationBack(cmsId: runtime.cmsId, pushed: isStackDestination && (backArrow != nil || lightBars && CmsNavigationBack.isBare),
+                                    joinsTitle: leading && toolbarButtons.isEmpty && CmsMastheadBlockView.actions(fixed?.props["actions"]).isEmpty,
+                                    words: words))
         #endif
         .toolbar {
             if !toolbarButtons.isEmpty {
                 ToolbarItemGroup(placement: .primaryAction) {
                     ForEach(toolbarButtons, id: \.id) { btn in
                         CmsActionButtonBlockView(block: btn, chrome: .toolbar)
+                            .cmsOnBand(words)
                             .environmentObject(runtime)
                     }
                 }

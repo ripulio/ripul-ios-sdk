@@ -25,7 +25,7 @@ struct WebSignInFixture: View {
     }
 }
 
-/// A website's own sign-in page, on this phone's own port 8126. It signs in as Google's button does: in a second
+/// A website's own sign-in page, on a port of this simulator's own. It signs in as Google's button does: in a second
 /// window, which tells the first and closes. Then it goes back to the app that opened it, with a code, as the
 /// real one does (chrome-extension/src/cms/SiteAppSignIn).
 enum PretendPage {
@@ -33,10 +33,12 @@ enum PretendPage {
     /// What the app that opened it said it would prove itself with.
     nonisolated(unsafe) private(set) static var challenge: String?
     nonisolated(unsafe) private static var listener: NWListener?
-    static let address = URL(string: "http://localhost:8126/")!
+    /// Simulators share their Mac's ports: on one for all of them, an app was sent another's page.
+    private static let port = 20000 + (ProcessInfo.processInfo.environment["SIMULATOR_UDID"].flatMap { UInt16($0.prefix(4), radix: 16) } ?? 0) % 20000
+    static let host = "localhost:\(port)", address = URL(string: "http://\(host)/")!
 
     static func serve() {
-        guard listener == nil, let made = try? NWListener(using: .tcp, on: 8126) else { return }
+        guard listener == nil, let made = try? NWListener(using: .tcp, on: NWEndpoint.Port(integerLiteral: port)) else { return }
         made.newConnectionHandler = { connection in
             connection.start(queue: .main)
             connection.receive(minimumIncompleteLength: 1, maximumLength: 65536) { data, _, _, _ in

@@ -68,6 +68,13 @@ final class CmsMutationAfterTests: XCTestCase {
         }
     }
 
+    func testWhatItSays() throws {
+        for c in try Self.table.get()["said"] as! [[String: Any]] {
+            XCTAssertEqual(CmsMutationAfter.said(c["words"] as? String, after: json(c["after"]), affected: c["affected"] as! Int),
+                           c["expect"] as? String, c["name"] as! String)
+        }
+    }
+
     /// A record that opens by itself for review waits for what is shown first, and for nothing else.
     func testOnlyWhatIsShownHoldsTheReviewBack() {
         XCTAssertEqual(CmsMutationAfter(json(["open": ["page": "p"]]))?.hasSteps, false)

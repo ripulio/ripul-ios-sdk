@@ -242,7 +242,7 @@ struct CmsActionButtonBlockView: View {
             let row = act.object("_formRow")
                 ?? act.string("sourceQuerySlug").flatMap { runtime.selectedRow($0) }
                 ?? [:]
-            rowForm = CmsRecordFormRequest(spec: spec, row: row)
+            rowForm = .opening(spec, row: row, runtime: runtime)
             return
         }
         switch actionType {
@@ -271,7 +271,6 @@ struct CmsActionButtonBlockView: View {
         case "editSections":
             runtime.invokeHostAction("cms.editSections")
         case "mutation":
-            let confirm = runtime.mutationDefs[mutationSlug]?.confirmMessage ?? ""
             // A mutation with a record form (`action.form`) always opens it.
             // As the site sets, a sheet or a page (CmsRecordFormPresenter); a plain input list stays a sheet.
             if runtime.mutationDefs[mutationSlug]?.opensRecordForm == true {
@@ -282,7 +281,7 @@ struct CmsActionButtonBlockView: View {
                     onSave: executeWithInputs
                 )
             } else if !askedInputs.isEmpty { asking = true }
-            else if confirm.isEmpty { execute() } else { confirming = true }
+            else if question == nil { execute() } else { confirming = true }
         default:
             break
         }
@@ -339,6 +338,7 @@ struct CmsActionButtonBlockView: View {
     }
 
     private func showResult(_ message: String) async {
+        guard !message.isEmpty else { return }
         withAnimation { result = message }
         try? await Task.sleep(nanoseconds: 4_000_000_000)
         withAnimation { if result == message { result = nil } }
@@ -736,6 +736,11 @@ struct CmsActionButtonBlockView: View {
         }
     }
 
+    /// What the action asks before it runs.
+    private var question: CmsQuestion? {
+        runtime.mutationDefs[mutationSlug]?.question(acting == nil ? props.string("label") ?? "Run" : "Run")
+    }
+
     /// The button's confirmation, input sheet and failure alert.
     @ViewBuilder
     private func presented<V: View>(_ view: V) -> some View {
@@ -754,11 +759,11 @@ struct CmsActionButtonBlockView: View {
             primaryLabel: props.string("label") ?? "Add",
             run: runMenuItem))
         .modifier(CmsRecordFormPresenter(runtime: runtime, request: $rowForm))
-        .ripulAlert("Confirm", isPresented: $confirming) {
-            Button("Cancel", role: .cancel) {}
-            Button(acting == nil ? props.string("label") ?? "Run" : "Run") { execute() }
+        .ripulAlert(question?.title ?? "Confirm", isPresented: $confirming) {
+            Button(question?.cancel ?? "Cancel", role: .cancel) {}
+            Button(question?.label ?? "Run", role: question?.destructive == true ? .destructive : nil) { execute() }
         } message: {
-            Text(runtime.mutationDefs[mutationSlug]?.confirmMessage ?? "")
+            Text(question?.message ?? "")
         }
         .ripulSheet(isPresented: $asking) {
             let def = runtime.mutationDefs[mutationSlug]
@@ -770,13 +775,12 @@ struct CmsActionButtonBlockView: View {
                 runtime: runtime,
                 title: def?.name.flatMap { $0.isEmpty ? nil : $0 } ?? props.string("label") ?? "Details",
                 inputs: askedInputs,
-                confirmMessage: def?.confirmMessage,
-                confirmLabel: props.string("label") ?? "Run",
+                question: def?.question(props.string("label") ?? "Run"),
                 onSave: executeWithInputs
             )
             }
         }
-        .ripulAlert("Couldn't run that", isPresented: Binding(get: { failure != nil }, set: { if !$0 { failure = nil } })) {
+        .ripulAlert("That didn’t work", isPresented: Binding(get: { failure != nil }, set: { if !$0 { failure = nil } })) {
             Button("OK", role: .cancel) {}
         } message: {
             Text(failure ?? "")

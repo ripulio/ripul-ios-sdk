@@ -430,7 +430,8 @@ final class CmsLaunchTests: XCTestCase {
 
     /// 3: before the widgets were kept. 4: before the site's own words were.
     func testASiteKeptByAnOlderAppOpensAndIsFetchedWhole() async throws {
-        for projection in [3, 4] {
+        // The last is a copy an app kept that read fewer settings than this one.
+        for projection in [3, 4, 6] {
             Simulated.change { $0 = .init() }
             try await checkOlderCopy(projection)
         }

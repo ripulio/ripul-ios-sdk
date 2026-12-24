@@ -17,13 +17,15 @@ struct SitePhoneRow: Equatable {
     /// The one in hand, by its place among them.
     var inHand: Int
     var isSideBySide: Bool
+    /// Side by side, they were driven together.
+    var isTogether = false
 
     private static func place(of site: String) -> String { "ripul.sites.phones.\(site)" }
     static func left(at site: String) -> SitePhoneRow? { UserDefaults.standard.dictionary(forKey: place(of: site)).flatMap(SitePhoneRow.init(kept:)) }
     func keep(at site: String) { UserDefaults.standard.set(kept, forKey: Self.place(of: site)) }
 
     var kept: [String: Any] {
-        ["inHand": inHand, "isSideBySide": isSideBySide, "phones": phones.map { phone in
+        ["inHand": inHand, "isSideBySide": isSideBySide, "isTogether": isTogether, "phones": phones.map { phone in
             var kept: [String: Any] = ["model": phone.setup.phone.id, "isTurned": phone.setup.isTurned, "page": phone.pageId, "x": phone.origin.x, "y": phone.origin.y]
             if let size = phone.setup.custom { (kept["width"], kept["height"]) = (size.width, size.height) }
             if let look = phone.look { kept["look"] = look.rawValue }
@@ -41,9 +43,12 @@ struct SitePhoneRow: Equatable {
         }
         inHand = kept["inHand"] as? Int ?? 0
         isSideBySide = kept["isSideBySide"] as? Bool ?? false
+        isTogether = kept["isTogether"] as? Bool ?? false
     }
 
-    init(phones: [Phone], inHand: Int = 0, isSideBySide: Bool = false) { (self.phones, self.inHand, self.isSideBySide) = (phones, inHand, isSideBySide) }
+    init(phones: [Phone], inHand: Int = 0, isSideBySide: Bool = false, isTogether: Bool = false) {
+        (self.phones, self.inHand, self.isSideBySide, self.isTogether) = (phones, inHand, isSideBySide, isTogether)
+    }
 }
 
 #if os(iOS)
@@ -59,13 +64,14 @@ extension SiteWorkspace {
         }
         activeID = phones[min(max(row.inHand, 0), phones.count - 1)].id
         isWide = row.isSideBySide
+        isTogether = row.isTogether && row.isSideBySide && phones.count > 1
     }
 
     /// The app this is running in is no phone of the desk's.
     func keepPhones() {
         guard app == nil, !phones.isEmpty else { return }
         SitePhoneRow(phones: phones.map { .init(setup: $0.setup, look: $0.look, pageId: $0.pageId, origin: $0.origin) },
-                     inHand: phones.firstIndex { $0.id == active?.id } ?? 0, isSideBySide: isWide).keep(at: editor.siteId)
+                     inHand: phones.firstIndex { $0.id == active?.id } ?? 0, isSideBySide: isWide, isTogether: isTogether).keep(at: editor.siteId)
     }
 }
 #endif
