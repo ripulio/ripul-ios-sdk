@@ -1385,6 +1385,12 @@
       "sha": "2c875b257922b0679d995d9f66f76e379b18ff15",
       "subject": "Release v0.8.7 — sync from monorepo RipulAgent SDK",
       "timestamp": "2026-12-24T00:58:36.000Z"
+    },
+    {
+      "repo": "web-clock",
+      "sha": "6f9a44b4ac85ebd4e47574ec671e8403e9af3827",
+      "subject": "chore(sdk): stamp ripulSDKVersion 0.8.7",
+      "timestamp": "2026-12-24T00:58:42.000Z"
     }
   ],
   "composerGoal": "Disputes, documents and invoices",
@@ -1394,7 +1400,7 @@
       "clientType": "web",
       "displayName": "Peter Maude",
       "firstSeenAt": "2026-12-21T23:46:12.285Z",
-      "lastSeenAt": "2026-12-24T00:45:09.927Z"
+      "lastSeenAt": "2026-12-24T00:59:28.211Z"
     }
   ],
   "createdAt": "2026-12-21T23:46:12.299Z",
@@ -1864,7 +1870,7 @@
       "group": "web",
       "id": "human-user_3AONWcmlO5RS8dj3lRzQZtYXFxA",
       "kind": "human",
-      "lastSeenAt": "2026-12-24T00:45:10.016Z"
+      "lastSeenAt": "2026-12-24T00:59:28.334Z"
     },
     {
       "displayName": "Claude",
@@ -1908,5 +1914,5 @@
     }
   ],
   "tags": [],
-  "updatedAt": "2026-12-24T00:59:21.609Z"
+  "updatedAt": "2026-12-24T01:00:37.933Z"
 }
