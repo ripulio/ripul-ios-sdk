@@ -845,6 +845,18 @@
       "sha": "819e001616d24eb699aed07b2710dc7f86a63762",
       "subject": "chore(sdk): stamp ripulSDKVersion 0.8.8",
       "timestamp": "2026-12-24T01:44:53.000Z"
+    },
+    {
+      "repo": "1",
+      "sha": "307c08d766e89682d2051e66fa8101469e0f4fa8",
+      "subject": "fix: under its own name the app sends people to the wac app for Premium",
+      "timestamp": "2026-12-24T01:46:18.000Z"
+    },
+    {
+      "repo": "1",
+      "sha": "c0509eff9085ee87309dd13ac93ea7d5dfc08de0",
+      "subject": "build: Ripul's engine 0.8.8",
+      "timestamp": "2026-12-24T01:46:18.000Z"
     }
   ],
   "composerGoal": "Releasing engine 0.8.8 for the paywall",
@@ -1083,5 +1095,5 @@
     }
   ],
   "tags": [],
-  "updatedAt": "2026-12-24T01:46:21.751Z"
+  "updatedAt": "2026-12-24T01:47:42.267Z"
 }
