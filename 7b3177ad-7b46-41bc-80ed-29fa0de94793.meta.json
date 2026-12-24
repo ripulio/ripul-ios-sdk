@@ -1,0 +1,1062 @@
+{
+  "commits": [
+    {
+      "repo": "ripul",
+      "sha": "aeb7b2f1c9f4d0abe4c5ea7650b724f3e7deefac",
+      "subject": "docs(memories): subscriptions from a CMS site, and what wac 3.2's paywall means for it",
+      "timestamp": "2026-12-22T12:45:23.000Z"
+    },
+    {
+      "repo": "paywall-3.2-server",
+      "sha": "5dd98ac932321306ede25b2662b2ee6a79ec20dc",
+      "subject": "Merge the live server line (v-3.1.163-b414-on-162, 39279af3b) into the dynamic plans branch",
+      "timestamp": "2026-12-22T13:13:10.000Z"
+    },
+    {
+      "repo": "paywall-3.2-ios",
+      "sha": "8ca3d8d6aa96fa15a8a0cd0a4c94df578df6e4a1",
+      "subject": "Merge iPhone 3.1.1 (fix/311-appstore-b413-circles, 27ce61a32) into the dynamic plans branch",
+      "timestamp": "2026-12-22T13:16:26.000Z"
+    },
+    {
+      "repo": "paywall-3.2-server",
+      "sha": "11d711ca480b7c26accb91283bdac352f4c2c27e",
+      "subject": "Dynamic plans: fix the faults found in the 22 December review (B6, B7, B9-B12, B14, B16, B18, B19)",
+      "timestamp": "2026-12-22T13:26:05.000Z"
+    },
+    {
+      "repo": "paywall-3.2-ios",
+      "sha": "b7ab0ff249fb52d2ff7c4fe08fe85217b471974b",
+      "subject": "Experiment results: the server names the deciding figure, and only its winner can be shipped (B6, B9)",
+      "timestamp": "2026-12-22T13:35:10.000Z"
+    },
+    {
+      "repo": "paywall-3.2-ios",
+      "sha": "7372ff121af33ef88352188b35c971ca68f9a822",
+      "subject": "Dynamic paywall: levels, trial wording, prompt limits, connected jobs and purchase credit (B11, B13 to B17, B19)",
+      "timestamp": "2026-12-22T13:35:10.000Z"
+    },
+    {
+      "repo": "paywall-3.2-ios",
+      "sha": "be813b31ddf5734b12fece8da36e2da66e3ebe9a",
+      "subject": "Share calendar asks the account's plan, never the selected job's; checks follow the per-feature gates",
+      "timestamp": "2026-12-22T13:40:03.000Z"
+    },
+    {
+      "repo": "paywall-3.2-server",
+      "sha": "9f1c7c1ec911d29d8f3df054d4b595f2002ce89f",
+      "subject": "Dynamic paywall: Home's new fields cost an app from before 3.2 no queries",
+      "timestamp": "2026-12-22T13:40:08.000Z"
+    },
+    {
+      "repo": "b8-offers-version",
+      "sha": "57be175434ac926bc583974fcc6c12befb87fec9",
+      "subject": "B8: answer an app newer than this server as offers version 1, not as an old app",
+      "timestamp": "2026-12-22T13:41:03.000Z"
+    },
+    {
+      "repo": "paywall-3.2-ios",
+      "sha": "cb6255f79d293b5c243b0391c50fb7e041094d80",
+      "subject": "Theme preview reads the stored theme signed in, and the offer-code check compiles",
+      "timestamp": "2026-12-22T13:43:29.000Z"
+    },
+    {
+      "repo": "paywall-3.2-server",
+      "sha": "1f5c74faee99ba3519cbcfedbf02d3a0af10f0f9",
+      "subject": "Dynamic paywall: Promote names wording nobody will see (B15)",
+      "timestamp": "2026-12-22T13:43:29.000Z"
+    },
+    {
+      "repo": "b8-offers-version",
+      "sha": "b5bce8d03c81c8a6e7beebfcf7023ebdfa9814a9",
+      "subject": "B8 spec: compare the payday plan list and the cancellation offer, on accounts that have what each needs",
+      "timestamp": "2026-12-22T13:51:29.000Z"
+    },
+    {
+      "repo": "b8-offers-version",
+      "sha": "6b45d3e151381f092e021f74d3a786e511d54216",
+      "subject": "B8 spec: the same plans, in either order",
+      "timestamp": "2026-12-22T13:51:50.000Z"
+    },
+    {
+      "repo": "paywall-3.2-server",
+      "sha": "77cd08985e41c5ed016da5437756baa903c7f147",
+      "subject": "Merge fix/b8-offers-version-2 (B8) into the dynamic plans branch",
+      "timestamp": "2026-12-22T13:51:55.000Z"
+    },
+    {
+      "repo": "paywall-3.2-ios",
+      "sha": "049c55506881f1cf9d4ea044b7ffb780802e444a",
+      "subject": "Every premium lock names its own feature and opens that feature's paywall",
+      "timestamp": "2026-12-22T13:54:43.000Z"
+    },
+    {
+      "repo": "paywall-3.2-ios",
+      "sha": "7def7bda1bb7810701a7f04436ad96c46fb6a960",
+      "subject": "Paywall review: a purchase goes to its own account, and the screen says only what a plan has",
+      "timestamp": "2026-12-22T14:09:07.000Z"
+    },
+    {
+      "repo": "paywall-3.2-server",
+      "sha": "0341a725cc9e1bc9810205211588360c2e51430e",
+      "subject": "Dynamic paywall review: upgrades, tests and results",
+      "timestamp": "2026-12-22T14:11:12.000Z"
+    },
+    {
+      "repo": "paywall-3.2-server",
+      "sha": "28dce1a7513430ddbff61ce89eb844f7e9dbb24e",
+      "subject": "Locked user spec: its wrapper hands on named arguments too",
+      "timestamp": "2026-12-22T14:13:48.000Z"
+    },
+    {
+      "repo": "paywall-3.2-ios",
+      "sha": "56c282b27bb6982cd1391f5dd831a64429e2db85",
+      "subject": "Paywall branches: how they are kept up to date, step by step, and a memory of it",
+      "timestamp": "2026-12-22T14:42:58.000Z"
+    },
+    {
+      "repo": "ripul",
+      "sha": "669fa945d9a533e62d2f6731a79717c71318302a",
+      "subject": "docs(memories): wac 3.2's paywall is fixed and current, and the rules the CMS should copy from it",
+      "timestamp": "2026-12-22T14:45:30.000Z"
+    },
+    {
+      "repo": "ripul",
+      "sha": "293154b2fa0b943d2e862246f7cd6e3ba231b75a",
+      "subject": "docs(memories): wac 3.2's paywall is fixed and current, and the rules the CMS should copy from it",
+      "timestamp": "2026-12-22T14:45:37.000Z"
+    },
+    {
+      "repo": "paywall-3.2-ios",
+      "sha": "e0888e87f1234ca5c0e42bb53f1dabc165cffcf9",
+      "subject": "Paywall branches: every release now sends its commit here (D717)",
+      "timestamp": "2026-12-22T14:46:26.000Z"
+    },
+    {
+      "repo": "paywall-3.2-ios",
+      "sha": "20b6afb5cd1c28796f51a78ef3cb5daed9e3adaf",
+      "subject": "Paywall: no price quoted when the App Store returned no plans",
+      "timestamp": "2026-12-22T14:59:28.000Z"
+    },
+    {
+      "repo": "paywall-3.2-ios",
+      "sha": "a514602e1032d26abc337382ef7ef79e93edae41",
+      "subject": "Purchase checks: Subscribe's rule where it now lives",
+      "timestamp": "2026-12-22T15:05:31.000Z"
+    },
+    {
+      "repo": "paywall-3.2-ios",
+      "sha": "de9141481d56a17391259c090f1a2a8306b65ed3",
+      "subject": "Paywall with levels: each row says its level, and See everything only when there is more",
+      "timestamp": "2026-12-22T15:15:34.000Z"
+    },
+    {
+      "repo": "paywall-3.2-ios",
+      "sha": "b2147f69671bab5e21a3a5ace0be556ca4d2aefb",
+      "subject": "Paywall test plan: check levels on screen, and that no price shows when plans didn't load",
+      "timestamp": "2026-12-22T15:27:56.000Z"
+    },
+    {
+      "repo": "ripul",
+      "sha": "16235a0b028cb9e02e4423969998617c42255313",
+      "subject": "docs(memories): wac 3.2's paywall checked on screen, and two more rules the CMS should copy",
+      "timestamp": "2026-12-22T15:37:10.000Z"
+    },
+    {
+      "repo": "ripul",
+      "sha": "117705cdeea014ffd03c2d03ab28fe180e6fdaf7",
+      "subject": "docs(memories): wac 3.2's paywall checked on screen, and two more rules the CMS should copy",
+      "timestamp": "2026-12-22T15:37:12.000Z"
+    },
+    {
+      "repo": "ripul",
+      "sha": "944b20ae7e71a4334a72bf3585a13f3d3cabc8fb",
+      "subject": "docs(memories): WACNext ships with wac's dynamic paywall only, and the first step recommended",
+      "timestamp": "2026-12-22T22:51:57.000Z"
+    },
+    {
+      "repo": "ripul",
+      "sha": "7104753f6f5958d4a7cba5943de784b3bcb55e9c",
+      "subject": "docs(memories): the paywall belongs in the shared CMS engine, after WACNext's work is back",
+      "timestamp": "2026-12-23T04:01:28.000Z"
+    },
+    {
+      "repo": "1",
+      "sha": "dcfa86679a7f62333e8b28bb63913f666ddff6ea",
+      "subject": "feat(cms): the rules for selling subscriptions from a site, and the order of a purchase",
+      "timestamp": "2026-12-23T22:45:42.000Z"
+    },
+    {
+      "repo": "1",
+      "sha": "9e6a63ce6b2598e4e096b759318648b6bbac9b2e",
+      "subject": "feat(cms): the rules for selling subscriptions from a site, and the order of a purchase",
+      "timestamp": "2026-12-23T22:45:44.000Z"
+    },
+    {
+      "repo": "paywall-3.2-ios",
+      "sha": "169e59be13385cf80615c823d92e57d5ad3880c2",
+      "subject": "Merge 3.1.1's App Store line at 466134515: a half-saved Multi add day (B560)",
+      "timestamp": "2026-12-23T23:22:23.000Z"
+    },
+    {
+      "repo": "paywall-3.2-server",
+      "sha": "c629ec1b96f8e30bf26462357aa5ebb414ef867e",
+      "subject": "Merge the January server release, 3.1.169 (0531c572e)",
+      "timestamp": "2026-12-23T23:22:32.000Z"
+    },
+    {
+      "repo": "1",
+      "sha": "68243604687bd7f4ca97b699d25e5f2f7b614d72",
+      "subject": "feat(cms): a site can sell its subscriptions, and lock what they open",
+      "timestamp": "2026-12-23T23:51:09.000Z"
+    },
+    {
+      "repo": "1",
+      "sha": "0bc22b0fcb6590a3045f2bb3bf5e8806c8373a6d",
+      "subject": "feat(cms): the iPhone sells a site's subscriptions, through a store of its own",
+      "timestamp": "2026-12-23T23:51:09.000Z"
+    },
+    {
+      "repo": "1",
+      "sha": "bb56f89b7f2d6734e21a9396b4b6afe7c73e7fe1",
+      "subject": "feat(cms): a site can sell its subscriptions, and lock what they open",
+      "timestamp": "2026-12-23T23:51:23.000Z"
+    },
+    {
+      "repo": "1",
+      "sha": "0f10a4a45d1b9d67d592d6e2c4798ee08d80bfa6",
+      "subject": "feat(cms): the iPhone sells a site's subscriptions, through a store of its own",
+      "timestamp": "2026-12-23T23:51:36.000Z"
+    },
+    {
+      "repo": "1",
+      "sha": "ad0d894563217f17d23ae1090b4bae1ecd34b0ad",
+      "subject": "feat: wac's dynamic paywall, bought through the App Store",
+      "timestamp": "2026-12-23T23:55:11.000Z"
+    },
+    {
+      "repo": "1",
+      "sha": "829b825ee51b8600cd5f8c5c4b64fde306fb25c9",
+      "subject": "feat: wac's dynamic paywall, bought through the App Store",
+      "timestamp": "2026-12-23T23:55:26.000Z"
+    },
+    {
+      "repo": "1",
+      "sha": "b9be7e0d6f3489f957f020fe13696ead3c861139",
+      "subject": "docs(cms): what selling from a site needs next, and the engine version that has it",
+      "timestamp": "2026-12-24T00:06:26.000Z"
+    },
+    {
+      "repo": "1",
+      "sha": "16ed8fac5201bb94bc3a91a541729ceefe30fcb6",
+      "subject": "fix(cms,ios): no spinner stays over the clock when a page opens",
+      "timestamp": "2026-12-24T00:06:27.000Z"
+    },
+    {
+      "repo": "1",
+      "sha": "5939e7f666eaf5f731aa89d3b322e5260884a9ee",
+      "subject": "fix(cms): a payment the store hands over once isn't forgotten",
+      "timestamp": "2026-12-24T00:06:27.000Z"
+    },
+    {
+      "repo": "1",
+      "sha": "6aae83d68e47db8729d99d99a8c1473854a51869",
+      "subject": "feat: the paywall says when Premium is on, and somebody who pays elsewhere is told where",
+      "timestamp": "2026-12-24T00:06:32.000Z"
+    },
+    {
+      "repo": "paywall-3.2-server",
+      "sha": "ad307c2246b3fba5c18803a79298a1b303a01da2",
+      "subject": "fix: the plans and rollouts everyone is served are frozen through, and listed as shared",
+      "timestamp": "2026-12-24T00:16:07.000Z"
+    },
+    {
+      "repo": "1",
+      "sha": "2842ff8ab005edde0bb0d654abe7100c3cc90f9b",
+      "subject": "docs: how wac Premium is sold here, and the order to publish it in",
+      "timestamp": "2026-12-24T00:18:35.000Z"
+    },
+    {
+      "repo": "1",
+      "sha": "a14d3d4deec97f866f301f97f549be58772bcffc",
+      "subject": "docs: how wac Premium is sold here, and the order to publish it in",
+      "timestamp": "2026-12-24T00:19:35.000Z"
+    },
+    {
+      "repo": "1",
+      "sha": "a39e044468210d1f8de6448b53a90b6254a0c4da",
+      "subject": "feat(cms): a paywall can be designed in the web editor, and a menu row shows its own lock",
+      "timestamp": "2026-12-24T00:20:54.000Z"
+    },
+    {
+      "repo": "1",
+      "sha": "c03c867a2ba572f48244eceef7f0bb3faacbf833",
+      "subject": "docs: which of wac 3.2's locks WAC Next still lacks",
+      "timestamp": "2026-12-24T00:21:31.000Z"
+    },
+    {
+      "repo": "1",
+      "sha": "6dc5138c7d41be4d9d98ff2a2f539504514e3096",
+      "subject": "test: every row wac locks in the add menu says so",
+      "timestamp": "2026-12-24T00:23:45.000Z"
+    },
+    {
+      "repo": "1",
+      "sha": "d6d4229c46266c9ddf90be13c838a82d02cad207",
+      "subject": "feat(cms,ios): a paywall can be designed and tried on Sites' phones, with nothing bought",
+      "timestamp": "2026-12-24T00:24:18.000Z"
+    },
+    {
+      "repo": "1",
+      "sha": "f3f7565d3421d968e2a10dbf2eb9f9e3f99b37fe",
+      "subject": "feat(cms): a form's field can need a plan",
+      "timestamp": "2026-12-24T00:33:31.000Z"
+    },
+    {
+      "repo": "1",
+      "sha": "9fcf5ca1fef9fffe088290e66450d75ce6c4a9e8",
+      "subject": "fix(cms): a locked field keeps what a record already has in it",
+      "timestamp": "2026-12-24T00:40:03.000Z"
+    },
+    {
+      "repo": "1",
+      "sha": "52e5c3c8a981412f93d2ad1c3c88e869c944e63d",
+      "subject": "feat(cms): a site can sell its subscriptions, and lock what they open",
+      "timestamp": "2026-12-24T00:40:35.000Z"
+    },
+    {
+      "repo": "1",
+      "sha": "e0cb54b5d8d99ee9998e4dd6421faf6abc255901",
+      "subject": "feat(cms): the iPhone sells a site's subscriptions, through a store of its own",
+      "timestamp": "2026-12-24T00:40:35.000Z"
+    },
+    {
+      "repo": "1",
+      "sha": "2d9c0a14eca07871d1c1c69384cfa079d10148c2",
+      "subject": "docs(cms): what selling from a site needs next, and the engine version that has it",
+      "timestamp": "2026-12-24T00:40:36.000Z"
+    },
+    {
+      "repo": "1",
+      "sha": "5083f543433dc056aafa6700f3a859d981068e9c",
+      "subject": "fix(cms,ios): no spinner stays over the clock when a page opens",
+      "timestamp": "2026-12-24T00:40:36.000Z"
+    },
+    {
+      "repo": "1",
+      "sha": "78d5e8553b5ae1244f11a1cc8dfd8338315e7adc",
+      "subject": "fix(cms): a payment the store hands over once isn't forgotten",
+      "timestamp": "2026-12-24T00:40:36.000Z"
+    },
+    {
+      "repo": "1",
+      "sha": "ae8d03e06a484f496773bede198a97fe0cda7381",
+      "subject": "feat(cms): a paywall can be designed in the web editor, and a menu row shows its own lock",
+      "timestamp": "2026-12-24T00:40:37.000Z"
+    },
+    {
+      "repo": "1",
+      "sha": "8817046d2dbfe78d66396b6ef6e742b35df73e91",
+      "subject": "feat(cms,ios): a paywall can be designed and tried on Sites' phones, with nothing bought",
+      "timestamp": "2026-12-24T00:40:37.000Z"
+    },
+    {
+      "repo": "1",
+      "sha": "5aaf9cc2474f0479256387913a697a7b88ceb1d7",
+      "subject": "feat(cms): a form's field can need a plan",
+      "timestamp": "2026-12-24T00:40:37.000Z"
+    },
+    {
+      "repo": "1",
+      "sha": "566cc709757fcc6a1c29f21d95909a7ffc6ff0dc",
+      "subject": "fix(cms): a locked field keeps what a record already has in it",
+      "timestamp": "2026-12-24T00:40:38.000Z"
+    },
+    {
+      "repo": "1",
+      "sha": "ea674aeeabfb0902e226c057d4381582470c852b",
+      "subject": "feat: a job its employer runs opens Premium's fields, and the shift form's lock is checked",
+      "timestamp": "2026-12-24T00:40:59.000Z"
+    },
+    {
+      "repo": "1",
+      "sha": "b48352d121107c4e02031bd89b04235f8d2730cd",
+      "subject": "fix(cms): a yes or no a record holds is read as one, whatever it arrives as",
+      "timestamp": "2026-12-24T00:43:53.000Z"
+    },
+    {
+      "repo": "1",
+      "sha": "2651ceca5d3133c0b59fcb15ec638163c25aa645",
+      "subject": "test: the shift form's check fills in a shift first",
+      "timestamp": "2026-12-24T00:44:41.000Z"
+    },
+    {
+      "repo": "1",
+      "sha": "dbb1ee9e9021ffc197627676164d9dbeac6a6188",
+      "subject": "feat: wac's dynamic paywall, bought through the App Store",
+      "timestamp": "2026-12-24T00:44:52.000Z"
+    },
+    {
+      "repo": "1",
+      "sha": "517ec7fd97f4469bb94c0b00bb2c7dd9a568c499",
+      "subject": "feat: the paywall says when Premium is on, and somebody who pays elsewhere is told where",
+      "timestamp": "2026-12-24T00:44:53.000Z"
+    },
+    {
+      "repo": "1",
+      "sha": "47cb4b7a42d96772316f1a08cd0ae0488a13a557",
+      "subject": "docs: how wac Premium is sold here, and the order to publish it in",
+      "timestamp": "2026-12-24T00:44:54.000Z"
+    },
+    {
+      "repo": "1",
+      "sha": "7d1a1d99fef7888969eef7faf64fd9509f5364a1",
+      "subject": "docs: which of wac 3.2's locks WAC Next still lacks",
+      "timestamp": "2026-12-24T00:44:55.000Z"
+    },
+    {
+      "repo": "1",
+      "sha": "20e8170f2bc13222e4838badd5a14f04626bcfc9",
+      "subject": "test: every row wac locks in the add menu says so",
+      "timestamp": "2026-12-24T00:44:55.000Z"
+    },
+    {
+      "repo": "1",
+      "sha": "db520bc16e62698b8dd41b954cf2101067d3f6ab",
+      "subject": "feat: a job its employer runs opens Premium's fields, and the shift form's lock is checked",
+      "timestamp": "2026-12-24T00:44:56.000Z"
+    },
+    {
+      "repo": "1",
+      "sha": "e54dc60058ae80952140c2d312a78d150b7c3bc4",
+      "subject": "test: the shift form's check fills in a shift first",
+      "timestamp": "2026-12-24T00:44:57.000Z"
+    },
+    {
+      "repo": "1",
+      "sha": "3bf4f22150009dc9d6ad3b0287066b67b202b281",
+      "subject": "feat(cms): a site can sell its subscriptions, and lock what they open",
+      "timestamp": "2026-12-24T00:45:56.000Z"
+    },
+    {
+      "repo": "1",
+      "sha": "faadcad235809ef809574f0e61ade2c83ba98eb7",
+      "subject": "feat(cms): the iPhone sells a site's subscriptions, through a store of its own",
+      "timestamp": "2026-12-24T00:46:13.000Z"
+    },
+    {
+      "repo": "1",
+      "sha": "5b5c57c63e3a7de01afe07912a0498f35d0fada7",
+      "subject": "docs(cms): what selling from a site needs next, and the engine version that has it",
+      "timestamp": "2026-12-24T00:46:14.000Z"
+    },
+    {
+      "repo": "1",
+      "sha": "ac3437119376500d1ea8a3cce3dbbd14bf8acafd",
+      "subject": "fix(cms,ios): no spinner stays over the clock when a page opens",
+      "timestamp": "2026-12-24T00:46:14.000Z"
+    },
+    {
+      "repo": "1",
+      "sha": "75e0b693e989e9611a2b6844e39731f20198d80c",
+      "subject": "fix(cms): a payment the store hands over once isn't forgotten",
+      "timestamp": "2026-12-24T00:46:15.000Z"
+    },
+    {
+      "repo": "1",
+      "sha": "541bc325890c9867a410d30085327ecd39c95d21",
+      "subject": "feat(cms): a paywall can be designed in the web editor, and a menu row shows its own lock",
+      "timestamp": "2026-12-24T00:46:15.000Z"
+    },
+    {
+      "repo": "1",
+      "sha": "25a9648fb19ab4ba021305921b68a3eccb91c3e1",
+      "subject": "feat(cms,ios): a paywall can be designed and tried on Sites' phones, with nothing bought",
+      "timestamp": "2026-12-24T00:46:15.000Z"
+    },
+    {
+      "repo": "1",
+      "sha": "02e492726f8003d4e0b2cda9bb5de5b6cf3cec74",
+      "subject": "feat(cms): a form's field can need a plan",
+      "timestamp": "2026-12-24T00:46:16.000Z"
+    },
+    {
+      "repo": "1",
+      "sha": "147cd9bef481fd7b1905082b8871be115b8a359a",
+      "subject": "fix(cms): a locked field keeps what a record already has in it",
+      "timestamp": "2026-12-24T00:46:16.000Z"
+    },
+    {
+      "repo": "1",
+      "sha": "d5b30b6b9dd0867568fdbe4e0e94c92ee7c8d878",
+      "subject": "fix(cms): a yes or no a record holds is read as one, whatever it arrives as",
+      "timestamp": "2026-12-24T00:46:17.000Z"
+    },
+    {
+      "repo": "1",
+      "sha": "c4faa86db11aaed9d2ffe9b7ffb263f2ff86830b",
+      "subject": "test: the shift form's two locks, in wac's own words",
+      "timestamp": "2026-12-24T00:48:41.000Z"
+    },
+    {
+      "repo": "1",
+      "sha": "f250920fe90d6970d8edeff5b252e74356ccea6e",
+      "subject": "fix(cms): a store that is slow to start is asked again until it answers",
+      "timestamp": "2026-12-24T00:55:22.000Z"
+    },
+    {
+      "repo": "1",
+      "sha": "01d129ea422382d9d79770a0f2625f38376180e0",
+      "subject": "feat(cms): a site can sell its subscriptions, and lock what they open",
+      "timestamp": "2026-12-24T00:55:33.000Z"
+    },
+    {
+      "repo": "1",
+      "sha": "b003c44c47671a4e605f55c7a221fdf3732f32d0",
+      "subject": "feat(cms): the iPhone sells a site's subscriptions, through a store of its own",
+      "timestamp": "2026-12-24T00:55:33.000Z"
+    },
+    {
+      "repo": "1",
+      "sha": "f0d89ac34ac698b8db8a3049b25cb7514e8cef49",
+      "subject": "docs(cms): what selling from a site needs next, and the engine version that has it",
+      "timestamp": "2026-12-24T00:55:33.000Z"
+    },
+    {
+      "repo": "1",
+      "sha": "1381c2d848e368cbf31c4b5a8a4ce9e52691936c",
+      "subject": "fix(cms,ios): no spinner stays over the clock when a page opens",
+      "timestamp": "2026-12-24T00:55:34.000Z"
+    },
+    {
+      "repo": "1",
+      "sha": "0c6ab21d2d52b17b0bbc05d19e4562d4c8f8b4d6",
+      "subject": "fix(cms): a payment the store hands over once isn't forgotten",
+      "timestamp": "2026-12-24T00:55:34.000Z"
+    },
+    {
+      "repo": "1",
+      "sha": "7daf4e90312e0c52d8ddb71cf264c2199fdb1d59",
+      "subject": "feat(cms): a paywall can be designed in the web editor, and a menu row shows its own lock",
+      "timestamp": "2026-12-24T00:55:34.000Z"
+    },
+    {
+      "repo": "1",
+      "sha": "43203a1bc02d4beb5301f038ff5dadc781517ca6",
+      "subject": "feat(cms,ios): a paywall can be designed and tried on Sites' phones, with nothing bought",
+      "timestamp": "2026-12-24T00:55:35.000Z"
+    },
+    {
+      "repo": "1",
+      "sha": "c4340c929bb434733843b82f119b037591007069",
+      "subject": "feat(cms): a form's field can need a plan",
+      "timestamp": "2026-12-24T00:55:35.000Z"
+    },
+    {
+      "repo": "1",
+      "sha": "2cc1cd003998a69dbc0e86155ee8a27d79d9c636",
+      "subject": "fix(cms): a locked field keeps what a record already has in it",
+      "timestamp": "2026-12-24T00:55:35.000Z"
+    },
+    {
+      "repo": "1",
+      "sha": "2582590213ce7b5acf3b20c956a4df2db5ac68e1",
+      "subject": "fix(cms): a yes or no a record holds is read as one, whatever it arrives as",
+      "timestamp": "2026-12-24T00:55:36.000Z"
+    },
+    {
+      "repo": "1",
+      "sha": "fc5618e91746404d0a7a9c21244c78e60e2150e0",
+      "subject": "fix(cms): a store that is slow to start is asked again until it answers",
+      "timestamp": "2026-12-24T00:55:36.000Z"
+    },
+    {
+      "repo": "1",
+      "sha": "bef6663e06f024512d51f1eb88b96e250d1e1d72",
+      "subject": "feat: wac's dynamic paywall, bought through the App Store",
+      "timestamp": "2026-12-24T01:01:36.000Z"
+    },
+    {
+      "repo": "1",
+      "sha": "5d6fbdbd95122052867146d94c9e7229bbbc1449",
+      "subject": "feat: the paywall says when Premium is on, and somebody who pays elsewhere is told where",
+      "timestamp": "2026-12-24T01:01:37.000Z"
+    },
+    {
+      "repo": "1",
+      "sha": "86fd2b992448e7a1fa695f2a291e3f2cb487ef8a",
+      "subject": "docs: how wac Premium is sold here, and the order to publish it in",
+      "timestamp": "2026-12-24T01:01:38.000Z"
+    },
+    {
+      "repo": "1",
+      "sha": "361d5e5f211e2f351a515e13cc2ec3083c475ce9",
+      "subject": "docs: which of wac 3.2's locks WAC Next still lacks",
+      "timestamp": "2026-12-24T01:01:38.000Z"
+    },
+    {
+      "repo": "1",
+      "sha": "3b2f5804a6bea2920e548858905468beae824b45",
+      "subject": "test: every row wac locks in the add menu says so",
+      "timestamp": "2026-12-24T01:01:39.000Z"
+    },
+    {
+      "repo": "1",
+      "sha": "e4eb044bbd322289777971a8383205f5f54a8271",
+      "subject": "feat: a job its employer runs opens Premium's fields, and the shift form's lock is checked",
+      "timestamp": "2026-12-24T01:01:40.000Z"
+    },
+    {
+      "repo": "1",
+      "sha": "35d1905ee1fa268631682d0a5f0847795ecb0592",
+      "subject": "test: the shift form's check fills in a shift first",
+      "timestamp": "2026-12-24T01:01:40.000Z"
+    },
+    {
+      "repo": "1",
+      "sha": "7680ec2dd8b3417ac38d63185a817f254756f90d",
+      "subject": "test: the shift form's two locks, in wac's own words",
+      "timestamp": "2026-12-24T01:01:41.000Z"
+    },
+    {
+      "repo": "1",
+      "sha": "74afb1fa3e514e92391efd684b0d9a7e07f6d972",
+      "subject": "fix: a purchase restored on another phone is put on wac's record",
+      "timestamp": "2026-12-24T01:05:42.000Z"
+    },
+    {
+      "repo": "1",
+      "sha": "18f7a186b969064807bf5fb9b82c5f6ee0fc96f7",
+      "subject": "feat: wac's dynamic paywall, bought through the App Store",
+      "timestamp": "2026-12-24T01:12:30.000Z"
+    },
+    {
+      "repo": "1",
+      "sha": "361e589c405fdd73e7d210b5e471dfaa77e2c77e",
+      "subject": "feat: the paywall says when Premium is on, and somebody who pays elsewhere is told where",
+      "timestamp": "2026-12-24T01:12:30.000Z"
+    },
+    {
+      "repo": "1",
+      "sha": "ba2afd29dda5dd899d91aaddeb82a9b6b497acd6",
+      "subject": "docs: how wac Premium is sold here, and the order to publish it in",
+      "timestamp": "2026-12-24T01:12:30.000Z"
+    },
+    {
+      "repo": "1",
+      "sha": "0c33f533d7eceabf36cff9a0f42c201bcafb690c",
+      "subject": "docs: which of wac 3.2's locks WAC Next still lacks",
+      "timestamp": "2026-12-24T01:12:31.000Z"
+    },
+    {
+      "repo": "1",
+      "sha": "224d9bd1190247ab0dc00f19a60c6c01f8d3e71e",
+      "subject": "test: every row wac locks in the add menu says so",
+      "timestamp": "2026-12-24T01:12:31.000Z"
+    },
+    {
+      "repo": "1",
+      "sha": "f702ebadad13c56cfc7d3825fa148c33b1bb8a0c",
+      "subject": "feat: a job its employer runs opens Premium's fields, and the shift form's lock is checked",
+      "timestamp": "2026-12-24T01:12:32.000Z"
+    },
+    {
+      "repo": "1",
+      "sha": "1eee2d3b790e2d48b0d35ef02cb5d64ff11be5fe",
+      "subject": "test: the shift form's check fills in a shift first",
+      "timestamp": "2026-12-24T01:12:32.000Z"
+    },
+    {
+      "repo": "1",
+      "sha": "cad7be6ff9d0f5b6124c5bf9facefee694e105d3",
+      "subject": "test: the shift form's two locks, in wac's own words",
+      "timestamp": "2026-12-24T01:12:32.000Z"
+    },
+    {
+      "repo": "1",
+      "sha": "582925295b19d064b2020e1ebdcd4c25a8e1343a",
+      "subject": "fix: a purchase restored on another phone is put on wac's record",
+      "timestamp": "2026-12-24T01:12:32.000Z"
+    },
+    {
+      "repo": "1",
+      "sha": "89959f87ea0682be84cc10460a9500e042adde35",
+      "subject": "test: every way into something Premium opens is locked, wherever a page puts it",
+      "timestamp": "2026-12-24T01:15:23.000Z"
+    },
+    {
+      "repo": "1",
+      "sha": "de6951372356dfd81d643ac0036a280c57cffad8",
+      "subject": "fix(sdk): the record form builds optimised again",
+      "timestamp": "2026-12-24T01:19:32.000Z"
+    },
+    {
+      "repo": "1",
+      "sha": "ad2e33103aa90bcb18554fbebb73ca0e67278f7e",
+      "subject": "build(sdk): a release waits for an optimised iPhone build of the same source",
+      "timestamp": "2026-12-24T01:20:15.000Z"
+    },
+    {
+      "repo": "1",
+      "sha": "9766f0f8391d7de06d01fa275b709298e9e834a9",
+      "subject": "fix(sdk): the record form builds optimised again",
+      "timestamp": "2026-12-24T01:21:26.000Z"
+    },
+    {
+      "repo": "1",
+      "sha": "3e441ed66e83068111d81517b0b1695028f7ea66",
+      "subject": "build(sdk): a release waits for an optimised iPhone build of the same source",
+      "timestamp": "2026-12-24T01:21:27.000Z"
+    },
+    {
+      "repo": "1",
+      "sha": "0a5748647a9cd1358c8fa8cfdeef805a9cd9fc12",
+      "subject": "test: the pages Premium opens say so themselves",
+      "timestamp": "2026-12-24T01:27:24.000Z"
+    },
+    {
+      "repo": "1",
+      "sha": "3115842f7b50ae77aa7bea4c413670104264d1eb",
+      "subject": "feat(cms): a page can need a plan, whatever leads to it",
+      "timestamp": "2026-12-24T01:28:09.000Z"
+    },
+    {
+      "repo": "1",
+      "sha": "56db6901d1a5399d02fb5cdc2affea18ed99707a",
+      "subject": "feat(cms): a page can need a plan, whatever leads to it",
+      "timestamp": "2026-12-24T01:30:42.000Z"
+    },
+    {
+      "repo": "1",
+      "sha": "12e0959d019934320688c712b073a2416dfe581e",
+      "subject": "feat(cms): a page can need a plan, whatever leads to it",
+      "timestamp": "2026-12-24T01:30:45.000Z"
+    },
+    {
+      "repo": "1",
+      "sha": "8f743e4aa0025ad5d08cc998e412dbed7b5bf0b0",
+      "subject": "fix(sdk): the release check works on a Mac that is lent the build",
+      "timestamp": "2026-12-24T01:35:13.000Z"
+    },
+    {
+      "repo": "1",
+      "sha": "946e1f364380a5402db97ad6a370c128051315e0",
+      "subject": "docs: which pages carry their own Premium lock, and what a restored purchase leaves out",
+      "timestamp": "2026-12-24T01:36:05.000Z"
+    },
+    {
+      "repo": "1",
+      "sha": "fc7d104e9cf2884a02ae86d322f3fce90fb45ba2",
+      "subject": "feat: wac's dynamic paywall, bought through the App Store",
+      "timestamp": "2026-12-24T01:36:34.000Z"
+    },
+    {
+      "repo": "1",
+      "sha": "5b5cd5ac8bb46088a4925a19b8bd54c7ff162ecf",
+      "subject": "feat: the paywall says when Premium is on, and somebody who pays elsewhere is told where",
+      "timestamp": "2026-12-24T01:36:36.000Z"
+    },
+    {
+      "repo": "1",
+      "sha": "92cbd85bb3ca59a8581f9c5a1fd5a9642f9df89b",
+      "subject": "docs: how wac Premium is sold here, and the order to publish it in",
+      "timestamp": "2026-12-24T01:36:37.000Z"
+    },
+    {
+      "repo": "1",
+      "sha": "8a96ccde681b26bf9330a663b90de83cf716900c",
+      "subject": "docs: which of wac 3.2's locks WAC Next still lacks",
+      "timestamp": "2026-12-24T01:36:38.000Z"
+    },
+    {
+      "repo": "1",
+      "sha": "8ae44f6bf799020bafc7c31e4ae39d175914e687",
+      "subject": "test: every row wac locks in the add menu says so",
+      "timestamp": "2026-12-24T01:36:39.000Z"
+    },
+    {
+      "repo": "1",
+      "sha": "342164dfa8329f59a11c6e0e0fc1ba0f685fd313",
+      "subject": "feat: a job its employer runs opens Premium's fields, and the shift form's lock is checked",
+      "timestamp": "2026-12-24T01:36:42.000Z"
+    },
+    {
+      "repo": "1",
+      "sha": "9148c25084032106cd2e5dc3071010b4a87133c6",
+      "subject": "test: the shift form's check fills in a shift first",
+      "timestamp": "2026-12-24T01:36:43.000Z"
+    },
+    {
+      "repo": "1",
+      "sha": "2e5a795794a7e1f399865acde22a93d1bc500fec",
+      "subject": "test: the shift form's two locks, in wac's own words",
+      "timestamp": "2026-12-24T01:36:45.000Z"
+    },
+    {
+      "repo": "1",
+      "sha": "cc6ef8f81000cbc0266a17bb9c5ec485c510acf9",
+      "subject": "fix: a purchase restored on another phone is put on wac's record",
+      "timestamp": "2026-12-24T01:36:46.000Z"
+    },
+    {
+      "repo": "1",
+      "sha": "f282a977905c8c5e5a7c4ed409051f45dd66fa28",
+      "subject": "test: every way into something Premium opens is locked, wherever a page puts it",
+      "timestamp": "2026-12-24T01:36:47.000Z"
+    },
+    {
+      "repo": "1",
+      "sha": "a07b1f2338d226fbeb0a98fce104463790b8f2dd",
+      "subject": "test: the pages Premium opens say so themselves",
+      "timestamp": "2026-12-24T01:36:48.000Z"
+    },
+    {
+      "repo": "1",
+      "sha": "6ac4b7ff1067958f74c1fc49d6e2f59664fdabb7",
+      "subject": "docs: which pages carry their own Premium lock, and what a restored purchase leaves out",
+      "timestamp": "2026-12-24T01:36:48.000Z"
+    },
+    {
+      "repo": "1",
+      "sha": "db96f25c649e4dab1db9f09e10f92aa9e117dd4c",
+      "subject": "test: the stored copy of the site says what it says of the app",
+      "timestamp": "2026-12-24T01:39:23.000Z"
+    },
+    {
+      "repo": "1",
+      "sha": "9fc8725e375f8c86fb49622e26d746413e5031f3",
+      "subject": "feat: the library knows wac Premium: what is on offer, who has it, and a payment",
+      "timestamp": "2026-12-24T01:41:26.000Z"
+    },
+    {
+      "repo": "ripul-ios-sdk",
+      "sha": "e07d07f88c5094c0221a7ebccef77d83aa7c930c",
+      "subject": "Release v0.8.8 — sync from monorepo RipulAgent SDK",
+      "timestamp": "2026-12-24T01:44:39.000Z"
+    }
+  ],
+  "composerGoal": "Releasing engine 0.8.8 for the paywall",
+  "contributors": [
+    {
+      "clientId": "web-user_3AONWcmlO5RS8dj3lRzQZtYXFxA",
+      "clientType": "web",
+      "displayName": "Peter Maude",
+      "firstSeenAt": "2026-12-22T12:03:40.581Z",
+      "lastSeenAt": "2026-12-24T01:33:20.190Z"
+    }
+  ],
+  "createdAt": "2026-12-22T12:03:40.590Z",
+  "deployments": [
+    {
+      "id": "dep_my0urm9p_k5lk",
+      "target": "pages",
+      "timestamp": "2026-12-24T00:58:08.644Z"
+    }
+  ],
+  "filesEdited": [
+    {
+      "editCount": 5,
+      "fileName": "project_cms_subscriptions_proposal.md",
+      "filePath": "/Users/petermaude/Documents/ripul/.ripul/memories/project_cms_subscriptions_proposal.md",
+      "firstSeenAt": "2026-12-22T12:45:21.335Z",
+      "lastSeenAt": "2026-12-22T12:46:23.261Z",
+      "toolName": "Write"
+    },
+    {
+      "editCount": 3,
+      "fileName": "page_patches.json",
+      "filePath": "/Volumes/WD Black 4TB/Xcode/RipulBuildCaches/agents/claude-501/s/284848185406/scratchpad/dsp/page_patches.json",
+      "firstSeenAt": "2026-12-22T15:20:54.851Z",
+      "lastSeenAt": "2026-12-22T15:20:59.989Z",
+      "toolName": "Write"
+    },
+    {
+      "editCount": 2,
+      "fileName": "cmsSubscriptions.ts",
+      "filePath": "/Volumes/WD Black 4TB/Checkouts/seats/ripul/1/chrome-extension/packages/shared-types/src/cmsSubscriptions.ts",
+      "firstSeenAt": "2026-12-23T22:40:38.488Z",
+      "lastSeenAt": "2026-12-23T23:00:14.043Z",
+      "toolName": "Write"
+    },
+    {
+      "editCount": 2,
+      "fileName": "cmsSubscriptions.cases.json",
+      "filePath": "/Volumes/WD Black 4TB/Checkouts/seats/ripul/1/chrome-extension/packages/shared-types/src/cmsSubscriptions.cases.json",
+      "firstSeenAt": "2026-12-23T22:40:38.563Z",
+      "lastSeenAt": "2026-12-23T23:00:14.170Z",
+      "toolName": "Write"
+    },
+    {
+      "editCount": 2,
+      "fileName": "cmsSubscriptions.test.ts",
+      "filePath": "/Volumes/WD Black 4TB/Checkouts/seats/ripul/1/chrome-extension/packages/shared-types/src/cmsSubscriptions.test.ts",
+      "firstSeenAt": "2026-12-23T22:40:38.624Z",
+      "lastSeenAt": "2026-12-23T23:00:14.245Z",
+      "toolName": "Write"
+    },
+    {
+      "editCount": 2,
+      "fileName": "CmsSubscriptions.swift",
+      "filePath": "/Volumes/WD Black 4TB/Checkouts/seats/ripul/1/ripul-ios-sdk/Sources/RipulCmsCore/CmsSubscriptions.swift",
+      "firstSeenAt": "2026-12-23T22:40:38.688Z",
+      "lastSeenAt": "2026-12-23T23:00:14.307Z",
+      "toolName": "Write"
+    },
+    {
+      "editCount": 2,
+      "fileName": "CmsSubscriptionsTests.swift",
+      "filePath": "/Volumes/WD Black 4TB/Checkouts/seats/ripul/1/ripul-ios-sdk/Tests/RipulAgentTests/CmsSubscriptionsTests.swift",
+      "firstSeenAt": "2026-12-23T22:40:38.747Z",
+      "lastSeenAt": "2026-12-23T23:00:14.374Z",
+      "toolName": "Write"
+    },
+    {
+      "editCount": 2,
+      "fileName": "CmsSubscriptionDesk.swift",
+      "filePath": "/Volumes/WD Black 4TB/Checkouts/seats/ripul/1/ripul-ios-sdk/Sources/RipulCmsCore/CmsSubscriptionDesk.swift",
+      "firstSeenAt": "2026-12-23T22:43:59.239Z",
+      "lastSeenAt": "2026-12-23T23:00:14.431Z",
+      "toolName": "Write"
+    },
+    {
+      "editCount": 2,
+      "fileName": "CmsSubscriptionDeskTests.swift",
+      "filePath": "/Volumes/WD Black 4TB/Checkouts/seats/ripul/1/ripul-ios-sdk/Tests/RipulAgentTests/CmsSubscriptionDeskTests.swift",
+      "firstSeenAt": "2026-12-23T22:43:59.297Z",
+      "lastSeenAt": "2026-12-23T23:00:14.486Z",
+      "toolName": "Write"
+    },
+    {
+      "editCount": 2,
+      "fileName": "CmsSelling.swift",
+      "filePath": "/Volumes/WD Black 4TB/Checkouts/seats/ripul/1/ripul-ios-sdk/Sources/RipulAgent/CmsRender/CmsSelling.swift",
+      "firstSeenAt": "2026-12-23T22:48:39.315Z",
+      "lastSeenAt": "2026-12-23T23:00:14.562Z",
+      "toolName": "Write"
+    },
+    {
+      "editCount": 2,
+      "fileName": "cmsSubscriptions.md",
+      "filePath": "/Volumes/WD Black 4TB/Checkouts/seats/ripul/1/chrome-extension/docs/architecture/cmsSubscriptions.md",
+      "firstSeenAt": "2026-12-23T23:21:19.043Z",
+      "lastSeenAt": "2026-12-23T23:21:19.153Z",
+      "toolName": "Write"
+    }
+  ],
+  "goal": "wac's dynamic paywall live in WAC Next: engine 0.8.8 out, then the library, the app and the pages, in that order",
+  "goalSetAt": "2026-12-24T01:33:52.663Z",
+  "id": "cli_7b3177ad-7b46-41bc-80ed-29fa0de94793",
+  "milestones": [
+    {
+      "anchor": {
+        "ts": 1797941372288
+      },
+      "at": "2026-12-22T12:09:32.288Z",
+      "author": "agent",
+      "createdAt": "2026-12-22T12:09:32.324Z",
+      "detail": "wac iPhone, Android and Rails audited against WACNext and the CMS; a generic design, six phases and four decisions in one artefact. Nothing built.",
+      "id": "ms_mxynvdkw_xwke",
+      "kind": "delivered",
+      "title": "Subscriptions review and CMS proposal ready for Peter's decisions",
+      "updatedAt": "2026-12-22T12:09:32.324Z"
+    },
+    {
+      "anchor": {
+        "correlationId": "user_msg_1797942217810_lst5licsz",
+        "ts": 1797942217810
+      },
+      "at": "2026-12-22T12:45:48.551Z",
+      "author": "agent",
+      "createdAt": "2026-12-22T12:45:48.591Z",
+      "detail": "A strong design that isn't ready to ship. Faults are B6 to B19 in \"wac Dynamic Subscription Plans\". The CMS proposal now builds on its server half.",
+      "id": "ms_mxyp60sp_tnz0",
+      "kind": "delivered",
+      "title": "Reviewed wac 3.2's dynamic paywall: 14 faults logged, with an order to fix them",
+      "updatedAt": "2026-12-22T12:45:48.591Z"
+    },
+    {
+      "anchor": {
+        "ts": 1797950643049
+      },
+      "at": "2026-12-22T14:44:03.049Z",
+      "author": "agent",
+      "createdAt": "2026-12-22T14:44:03.081Z",
+      "detail": "Both paywall branches hold the newest 3.1 fixes. Left: B8, planned for the server update of about 8 January, and B18, before Basic or Plus is sold. Real purchases on a phone are still to do.",
+      "id": "ms_mxyte2y3_icv3",
+      "kind": "delivered",
+      "title": "wac 3.2's paywall is fixed, up to date and checked on screen (20 of 22 faults)",
+      "updatedAt": "2026-12-22T15:36:53.684Z"
+    },
+    {
+      "anchor": {
+        "correlationId": "user_msg_1797974077435_fkvcdgvou",
+        "ts": 1797974077435
+      },
+      "at": "2026-12-22T22:21:25.704Z",
+      "author": "agent",
+      "createdAt": "2026-12-22T22:21:25.738Z",
+      "detail": "Peter, 22 December. WACNext reads only version 2 of wac's offers, so wac's dynamic paywall server has to be live before WACNext ships. The proposal is updated to match.",
+      "id": "ms_mxz9q9u0_tjqu",
+      "kind": "decided",
+      "title": "WACNext ships with the dynamic paywall only; the old one isn't ported",
+      "updatedAt": "2026-12-22T22:21:25.738Z"
+    },
+    {
+      "anchor": {
+        "ts": 1798070658224
+      },
+      "at": "2026-12-24T00:04:18.224Z",
+      "author": "agent",
+      "createdAt": "2026-12-24T00:04:18.249Z",
+      "detail": "In the real app with Apple's test store and a made-up wac server: Export is locked, the server's offer is drawn with Apple's prices, buying opens Export by itself, and a different offer needs no new build. Nothing is live yet.",
+      "id": "ms_my0suf8z_pd4l",
+      "kind": "delivered",
+      "title": "Buying Premium works end to end in WACNext, on a simulator",
+      "updatedAt": "2026-12-24T00:04:18.249Z"
+    }
+  ],
+  "modelHistory": [],
+  "notes": [],
+  "participants": [
+    {
+      "displayName": "Peter Maude",
+      "firstSeenAt": "2026-12-22T12:03:40.653Z",
+      "group": "web",
+      "id": "human-user_3AONWcmlO5RS8dj3lRzQZtYXFxA",
+      "kind": "human",
+      "lastSeenAt": "2026-12-24T01:33:20.322Z"
+    },
+    {
+      "displayName": "Claude",
+      "firstSeenAt": "2026-12-22T12:23:39.921Z",
+      "group": "Local · Claude Code CLI",
+      "id": "claude-cli-raw-synthetic",
+      "kind": "agent",
+      "lastSeenAt": "2026-12-23T22:34:16.491Z"
+    }
+  ],
+  "shortcuts": [
+    {
+      "author": "agent",
+      "createdAt": "2026-12-22T12:09:31.435Z",
+      "id": "sc_mxynvcw2_cpzl",
+      "key": true,
+      "kind": "artefact",
+      "title": "Subscriptions proposal",
+      "updatedAt": "2026-12-22T12:09:31.435Z",
+      "url": "https://demo.ripul.io/popup#/artefacts/art_69eaf452-21ca-4ff1-ba49-335f16f6ecf1"
+    },
+    {
+      "author": "agent",
+      "createdAt": "2026-12-22T12:45:48.980Z",
+      "id": "sc_mxyp613i_iif2",
+      "key": true,
+      "kind": "artefact",
+      "title": "wac 3.2's dynamic paywall: review",
+      "updatedAt": "2026-12-22T12:45:48.980Z",
+      "url": "https://demo.ripul.io/popup#/artefacts/art_62572ef0-7525-446e-a6e1-1bd911e24672"
+    }
+  ],
+  "tags": [],
+  "updatedAt": "2026-12-24T01:44:44.719Z"
+}
