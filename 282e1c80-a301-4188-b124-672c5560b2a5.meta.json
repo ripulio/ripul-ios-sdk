@@ -1769,6 +1769,12 @@
       "sha": "3ca98f04208272d09e7b955ea30dcaeb12af8aba",
       "subject": "Payslips, invoices, Money Manager and the wac in button have room for larger text",
       "timestamp": "2026-12-24T06:30:22.000Z"
+    },
+    {
+      "repo": "web-clock",
+      "sha": "3964770c1faeea1fae0d80d4f6d63405ab394e74",
+      "subject": "feat(cms): a site's pages hold at larger text sizes on iPhone",
+      "timestamp": "2026-12-24T06:37:46.000Z"
     }
   ],
   "composerGoal": "Larger text, then notifications",
@@ -2367,5 +2373,5 @@
     }
   ],
   "tags": [],
-  "updatedAt": "2026-12-24T06:37:50.427Z"
+  "updatedAt": "2026-12-24T06:40:25.813Z"
 }
