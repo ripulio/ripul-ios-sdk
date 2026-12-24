@@ -74,6 +74,7 @@ The web half is `chrome-extension/src/cms/blocks/cards/`. The shared shapes are 
   - **Replacing parts:** a part the variant sets replaces the card's. An empty list, such as `figures: []`, clears it.
   - **While a mutation runs:** a run with `pending` shows that variant meanwhile.
   - **Running a button** clears a variant shown on request.
+  - **`tell` beside an `open`** (`CmsTell`, SDK 0.10.6) opens first, then runs its mutation in its turn among the person's own saves (`CmsRuntime.tell`). Nothing is said of it, done or failed, and it isn't kept for later without a connection. Cards, layout nodes, swipes and the tab bar's button all take it.
 - **Dates:** `from` and `until` are inclusive, on the viewer's calendar.
 - **Slots:**
   - Each slot draws through the list row's line rule: the column's format, words beside an empty value dropped, a line with every slot empty dropped.

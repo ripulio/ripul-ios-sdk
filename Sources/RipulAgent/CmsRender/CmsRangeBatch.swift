@@ -88,7 +88,8 @@ extension CmsApiOperationRunner {
         return Set(dates)
     }
 
-    enum ChildOutcome { case confirmed, refused, unresolved, unavailable }
+    /// `absent`: one in doubt was looked for and isn't there, so it can be sent again.
+    enum ChildOutcome { case confirmed, refused, absent, unresolved, unavailable }
 
     func deliver(_ child: CmsRangeRequest.Child, spec: CmsRangeBatchSpec, blocked: Bool) async -> ChildOutcome {
         let key = child.key
@@ -99,7 +100,7 @@ extension CmsApiOperationRunner {
                       ["confirmed", "refused"].contains(status) else { return .unresolved }
                 try await state.resolveChild(key, owner: token)
                 // A negative receipt permits a later retry, never a write on this tap.
-                return status == "confirmed" ? .confirmed : .refused
+                return status == "confirmed" ? .confirmed : .absent
             } catch { return .unresolved }
         }
         guard !blocked, let plan = operations[spec.submit], plan.writing,
@@ -154,6 +155,7 @@ extension CmsApiOperationRunner {
         let remaining: CmsListItems
         let confirmed: Int
         let refused: Int
+        let absent: Int
         let unresolved: Int
         let unavailable: Int
     }
@@ -168,7 +170,7 @@ extension CmsApiOperationRunner {
         let blocked = try await runner.exclusions(request)
         exclusions = blocked
         var accepted = [Int: Set<String>]()
-        var confirmed = 0, refused = 0, pending = 0, skipped = 0
+        var confirmed = 0, refused = 0, absent = 0, pending = 0, skipped = 0
         for child in children {
             guard !Task.isCancelled else { skipped += 1; continue }
             switch await runner.deliver(child, spec: request.spec, blocked: blocked.contains(child.day)) {
@@ -176,6 +178,7 @@ extension CmsApiOperationRunner {
                 accepted[child.index, default: []].insert(child.day)
                 confirmed += 1
             case .refused: refused += 1
+            case .absent: absent += 1
             case .unresolved: pending += 1
             case .unavailable: skipped += 1
             }
@@ -188,7 +191,7 @@ extension CmsApiOperationRunner {
             reduced["days"] = .array(left.sorted().map(CmsJSON.string))
             return reduced
         }
-        return Result(remaining: remaining, confirmed: confirmed, refused: refused,
+        return Result(remaining: remaining, confirmed: confirmed, refused: refused, absent: absent,
                       unresolved: pending, unavailable: skipped)
     }
 }

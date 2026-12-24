@@ -166,6 +166,9 @@ final class CmsItemActionRunner: ObservableObject {
             guard runtime.allows(need, row: row, then: inner, query: query) else { return nil }
             return perform(inner, label: label, held: held, confirm: ownConfirm, confirmTitle: confirmTitle, confirmLabel: confirmLabel,
                            destructive: destructive, row: row, query: query, runtime: runtime, openURL: openURL)
+        case .telling(let tell, let opening):
+            defer { runtime.tell(tell, row: row) }
+            return perform(opening, label: label, held: held, row: row, query: query, runtime: runtime, openURL: openURL)
         case .store(let action):
             runtime.selling?.perform(action, row: row)
         case .run(let slug, let inputs, _):

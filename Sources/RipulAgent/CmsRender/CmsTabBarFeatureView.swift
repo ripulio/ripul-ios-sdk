@@ -975,6 +975,9 @@ final class CmsTabBarFeatureRunner: ObservableObject {
             break // Files are added from a page.
         case .gated(let need, let inner):
             if runtime.allows(need, row: row, then: inner, query: nil) { perform(inner, row: row, runtime: runtime, openURL: openURL, skipConfirm: skipConfirm) }
+        case .telling(let tell, let opening):
+            perform(opening, row: row, runtime: runtime, openURL: openURL, skipConfirm: skipConfirm)
+            runtime.tell(tell, row: row)
         case .store(let action):
             runtime.selling?.perform(action, row: row)
         case .run(let slug, let inputs, _):

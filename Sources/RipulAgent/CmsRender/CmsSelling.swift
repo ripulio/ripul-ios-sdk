@@ -244,7 +244,7 @@ final class CmsSelling {
     private func offer(_ wanted: Next) {
         next = wanted
         // A card that says something is locked opens the paywall itself. That is not what they were doing.
-        if case .openPage(site.paywall, _, _)? = wanted.action { next?.action = nil }
+        if case .openPage(site.paywall, _, _)? = wanted.action?.inner { next?.action = nil }
         runtime?.navigate(toPage: about(wanted.need))
     }
 
@@ -269,7 +269,7 @@ final class CmsSelling {
         guard let runtime else { return }
         if let page = wanted.page { return runtime.navigate(toPage: page.pageSlug, params: page.params) }
         guard let action = wanted.action else { return }
-        switch action {
+        switch action.inner {
         case .openPage, .openTab, .openModal, .openWeb, .openFile, .openSidebar:
             CmsItemActionRunner().perform(action, label: "", row: wanted.row, query: wanted.query, runtime: runtime, openURL: { _ in })
         default: break

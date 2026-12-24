@@ -538,6 +538,9 @@ struct CmsCardsBlockView: View {
             if runtime.allows(need, row: card.row, then: inner, query: card.source) {
                 perform(inner, card: card, parts: parts, label: label, destructive: destructive, held: held)
             }
+        case .telling(let tell, let opening):
+            perform(opening, card: card, parts: parts, label: label, destructive: destructive, held: held)
+            runtime.tell(tell, row: card.row)
         case .store(let action):
             runtime.selling?.perform(action, row: card.row)
         case .show(let variant):

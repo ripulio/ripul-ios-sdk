@@ -190,6 +190,12 @@ This is the iPhone half of `docs/plans/cms-add-job.md` (Peter, 30 October 2026: 
 
 A list of hours has the same picker without its day (`timeRanges.saved`, `CmsTimeRanges.row(from:)` and `adding(_:to:)`): a copy fills the last row while it is empty, else adds one. A `timestamp` with `timeOnly` shows and asks for its time alone, everywhere a date can be picked (`CmsTimeOnly.swift`).
 
+**A list of hours saved a day at a time** (`timeRanges.batch`, `CmsRangeBatch`) says what became of each. One that got no answer is looked for on the next tap (`reconcile`), never sent again on that tap. If it isn't there, the form says "1 wasn’t saved. Save again to add it." (SDK 0.10.6; before, it said the service had declined it).
+
+**A review of one record** (`review` with no `queueColumn`) may have `load`, so it opens on the server's own copy of the record (SDK 0.10.6).
+
+**A form's questions are asked at its root** (`activeAlert`), one alert for all of them. An alert takes the nearest tint where it is attached, and inside the form that is the fields' own (`cmsFormFields`, `form.selected`): a question attached beside its button has answers in that colour.
+
 | Key | What it is |
 |---|---|
 | `querySlug`, `params` | The copies: `id`, `name`, `icon`, `color`, and a column for each input a copy fills in, named and shaped as that input's. `params` are templates over the form, as a choice list's. |

@@ -388,7 +388,6 @@ struct CmsRecordFormSheet: View {
     let reviewItem: CmsFormReviewItem?
     /// The page a pending review opened from: its words for Save, Undo and Delete, and where each goes.
     let reviewPage: CmsReviewTrigger?
-    @State private var confirmAlternative = false
     /// An undo that was refused: the next Back leaves the review as it is, so the page is never a trap offline.
     @State private var undoRefused = false
     /// `sheet` (in its own stack) or `page` (pushed on the tab's stack, under the site's masthead).
@@ -419,6 +418,9 @@ struct CmsRecordFormSheet: View {
         case confirmSave(params: [String: CmsJSON], CmsQuestion)
         case confirmDelete(String, detail: String?)
         case confirmUndo(String)
+        /// A review's other action (`review.confirmation`). Asked here, not beside its button: the form's own accent is on everything
+        /// in it, and would be on the answers.
+        case confirmAlternative(String)
 
         var title: String {
             switch self {
@@ -428,13 +430,13 @@ struct CmsRecordFormSheet: View {
             case .rangeOverlap(let title, _): return title
             case .conflict(let conflict, _): return conflict.message
             case .confirmSave(_, let asks): return asks.title ?? "Confirm"
-            case .confirmDelete(let title, _), .confirmUndo(let title): return title
+            case .confirmDelete(let title, _), .confirmUndo(let title), .confirmAlternative(let title): return title
             }
         }
 
         var message: String? {
             switch self {
-            case .discard, .changeFailure, .timeIssue, .confirmUndo:
+            case .discard, .changeFailure, .timeIssue, .confirmUndo, .confirmAlternative:
                 return nil
             case .confirmDelete(_, let detail):
                 return detail
@@ -1148,6 +1150,11 @@ struct CmsRecordFormSheet: View {
             case .confirmUndo:
                 Button(reviewPage?.undo?.confirm ?? updates?.review?.definition.undo?.label ?? "Undo") { undoReview() }
                 Button("Cancel", role: .cancel) { scheduleChange() }
+            case .confirmAlternative:
+                if let reviewItem, let action = actions.first {
+                    Button(reviewItem.spec.confirmLabel) { runAction(action.run) }
+                }
+                Button("Cancel", role: .cancel) {}
             }
         } message: { alert in
             if let detail = alert.message {
@@ -1875,7 +1882,7 @@ struct CmsRecordFormSheet: View {
                         .cmsInspectorID("Cms.recordForm.review.undo")
                 }
             } else if let reviewItem, let action = actions.first {
-                Button { confirmAlternative = true } label: {
+                Button { activeAlert = .confirmAlternative(reviewItem.spec.confirmation) } label: {
                     Text(action.label)
                         .font(runtime.theme.font(size: 13, weight: .semibold))
                         .foregroundStyle(runtime.theme.warning)
@@ -1886,10 +1893,6 @@ struct CmsRecordFormSheet: View {
                 .buttonStyle(.plain)
                 .disabled(running || !loaded)
                 .cmsInspectorID("Cms.recordForm.review.alternative")
-                .ripulAlert(reviewItem.spec.confirmation, isPresented: $confirmAlternative) {
-                    Button(reviewItem.spec.confirmLabel) { runAction(action.run) }
-                    Button("Cancel", role: .cancel) {}
-                }
             } else if (offersRevert && dirty) || editLabel != nil {
                 Button("Cancel") { discard(leaving: false) }
                 .font(runtime.theme.font(.body, weight: .medium))
@@ -2871,6 +2874,7 @@ struct CmsRecordFormSheet: View {
             var messages = [String]()
             if result.confirmed > 0 { messages.append("Saved \(result.confirmed).") }
             if result.refused > 0 { messages.append("The service declined \(result.refused). You can retry those items.") }
+            if result.absent > 0 { messages.append(result.absent == 1 ? "1 wasn’t saved. Save again to add it." : "\(result.absent) weren’t saved. Save again to add them.") }
             if result.unavailable > 0 { messages.append("Check the remaining dates and availability.") }
             if result.unresolved > 0 { messages.append("Waiting for confirmation of \(result.unresolved). Save again to check them.") }
             failure = messages.joined(separator: " ")

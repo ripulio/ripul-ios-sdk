@@ -626,8 +626,9 @@ public struct CmsRowFormSpec: Equatable {
             }
         }
         if let raw = o["review"] {
+            // Records in a queue come with it. One reviewed alone may be read first.
             guard let spec = Review(raw), actions.count == 1, deleteMutationSlug == nil,
-                  editLabel == nil, o["load"] == nil else { return nil }
+                  editLabel == nil, o["load"] == nil || spec.queueColumn == nil else { return nil }
             review = spec
         }
         if let l = o.object("load"), let q = l.string("querySlug"), !q.isEmpty {

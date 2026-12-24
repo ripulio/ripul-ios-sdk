@@ -3159,11 +3159,23 @@ public final class CmsRuntime: ObservableObject {
     /// Runs a saved mutation nobody pressed (`CmsAutoRunner`), in its turn among the person's own saves. Nothing is said of
     /// it, done or failed, and it never waits for a connection: it is asked for again soon enough. Nil when it failed.
     func runUnasked(_ slug: String, params: [String: CmsJSON]) async -> CmsAutoRun.Answer? {
+        await runQuietly(slug, params: Self.textParams(params))
+    }
+
+    /// `tell` beside a press that opens something (CmsTell): in its turn among the person's own saves, with nothing said of it.
+    func tell(_ tell: CmsTell, row: [String: CmsJSON]?) {
+        Task {
+            guard await runQuietly(tell.mutation, params: CmsCards.inputs(tell.inputs, row: row)) != nil else { return }
+            for query in mutationDefs[tell.mutation]?.invalidateQueries ?? [] { invalidate(query) }
+        }
+    }
+
+    private func runQuietly(_ slug: String, params: [String: CmsJSON]) async -> CmsAutoRun.Answer? {
         guard mutationDefs[slug] != nil, connectivity.isOnline else { return nil }
         let task: Task<CmsAutoRun.Answer?, Never> = enqueueDirectMutation({ [weak self] () async -> CmsAutoRun.Answer? in
             guard let self else { return nil }
             do {
-                return CmsAutoRun.Answer(try await self.executeSavedMutation(slug, params: Self.textParams(params)).result)
+                return CmsAutoRun.Answer(try await self.executeSavedMutation(slug, params: params).result)
             } catch {
                 Logger(subsystem: "io.ripul.sdk", category: "autoRuns").error("[CMS] \(slug, privacy: .public) ran by itself and failed")
                 return nil

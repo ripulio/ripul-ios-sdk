@@ -95,6 +95,19 @@ struct CmsCardUpload: Equatable {
     }
 }
 
+/// `tell: { run, inputs? }` beside an `open`: a mutation for a server that wants to know (a message was read, an offer looked
+/// at). The opening never waits for it and nothing is said of it, done or failed. What it changes is read again.
+struct CmsTell: Equatable {
+    let mutation: String
+    let inputs: [String: CmsJSON]
+
+    init?(_ json: CmsJSON?) {
+        guard let o = json?.objectValue, let run = o.string("run")?.trimmingCharacters(in: .whitespaces), !run.isEmpty else { return nil }
+        mutation = run
+        inputs = o.object("inputs") ?? [:]
+    }
+}
+
 /// What a card or button does.
 enum CmsCardAction: Equatable {
     /// `open: { page, params?, query? }`. The row, with the params over it, becomes the selection of `query`
@@ -127,11 +140,15 @@ enum CmsCardAction: Equatable {
     case store(CmsStoreAction)
     /// `needs` on any of the others: only for somebody entitled. The paywall opens for anybody else.
     indirect case gated(CmsNeed, CmsCardAction)
+    /// `tell` beside an `open`: the site's server hears of it as it opens (CmsTell).
+    indirect case telling(CmsTell, CmsCardAction)
 
-    /// What it does, past what it needs.
+    /// What it does, past what it needs and what it tells.
     var inner: CmsCardAction {
-        if case .gated(_, let action) = self { return action.inner }
-        return self
+        switch self {
+        case .gated(_, let action), .telling(_, let action): return action.inner
+        default: return self
+        }
     }
 
     /// The mutation it runs.
@@ -145,6 +162,9 @@ enum CmsCardAction: Equatable {
         if let need = CmsNeed(o["needs"]) {
             guard let action = CmsCardAction(.object(o.filter { $0.key != "needs" })) else { return nil }
             self = .gated(need, action)
+        } else if o["open"] != nil, let tell = CmsTell(o["tell"]) {
+            guard let action = CmsCardAction(.object(o.filter { $0.key != "tell" })) else { return nil }
+            self = .telling(tell, action)
         } else if let store = CmsStoreAction(o) {
             self = .store(store)
         } else if let open = o.object("open") {

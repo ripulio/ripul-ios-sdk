@@ -20,6 +20,8 @@ final class CmsBatchTests: XCTestCase {
     private actor Studio {
         var attempts = [String: Int]()
         var checks = 0
+        /// Sent, and never arrived.
+        var lost = Set<String>()
         var pending: CheckedContinuation<Void, Never>?
         var signal: CheckedContinuation<Void, Never>?
         func waitForFirst() async {
@@ -36,6 +38,9 @@ final class CmsBatchTests: XCTestCase {
                 let day = room == "old" ? "2099-11-29" : "2099-11-30"
                 return ["excluded": .array(room == "mixed" ? [] : [.string(day)])]
             }
+            if request.path == "/receipt", let key = request.query["key"], lost.remove(key) != nil {
+                return ["key": .string(key), "status": .string("refused")]
+            }
             if request.path == "/receipt" {
                 checks += 1
                 let key = checks == 1 ? "different" : request.query["key"]!
@@ -46,6 +51,7 @@ final class CmsBatchTests: XCTestCase {
             attempts[day, default: 0] += 1
             if day == "2099-11-30" && attempts[day] == 1 { throw CmsApiOperationRunner.Failure.refused }
             if day == "2099-12-02" { throw URLError(.timedOut) }
+            if day == "2099-12-05" && attempts[day] == 1 { lost.insert(key); throw URLError(.timedOut) }
             return ["status": .string("confirmed"), "key": .string(key)]
         }
     }
@@ -130,5 +136,25 @@ final class CmsBatchTests: XCTestCase {
         let writes = await studio.attempts, reads = await studio.checks
         XCTAssertEqual(reads, 2)
         XCTAssertEqual(writes, ["2099-11-29": 1, "2099-11-30": 2, "2099-12-02": 1])
+    }
+
+    /// One that never arrived is looked for, not sent again on that tap. It wasn't turned down, so nothing says it was.
+    @MainActor
+    func testWhatACheckDoesNotFindCanBeSentAgainOnTheNextTap() async throws {
+        let studio = Studio(), batch = CmsRangeBatch(), runner = try library(studio)
+        let rows: CmsListItems = [["start": .string("08:00"), "end": .string("12:00"), "days": .array([.string("2099-12-05")])]]
+        func save() async throws -> CmsRangeBatch.Result { try await batch.submit(request("mixed", rows: rows), rows: rows, runner: runner) }
+        let sent = try await save()
+        XCTAssertEqual([sent.unresolved, sent.absent, sent.refused], [1, 0, 0])
+        let looked = try await save()
+        XCTAssertEqual([looked.unresolved, looked.absent, looked.refused], [0, 1, 0])
+        XCTAssertEqual(looked.remaining, rows)
+        var writes = await studio.attempts
+        XCTAssertEqual(writes, ["2099-12-05": 1])
+        let again = try await save()
+        XCTAssertEqual(again.confirmed, 1)
+        XCTAssertTrue(again.remaining.isEmpty)
+        writes = await studio.attempts
+        XCTAssertEqual(writes, ["2099-12-05": 2])
     }
 }
