@@ -85,11 +85,7 @@ final class CmsItemActionRunner: ObservableObject {
                  row: [String: CmsJSON]?, query: String?, runtime: CmsRuntime, openURL: (URL) -> Void) -> Task<String?, Never>? {
         switch action {
         case .openPage(let page, let params, let other):
-            // As a card's open: the row (with the params filled) becomes its query's selection, or the one named.
-            if let query = other ?? query, var selected = row {
-                for (name, value) in CmsCards.inputs(params, row: row) { selected[name] = value.objectValue?["value"] ?? value }
-                runtime.setSelectedRows(query, rows: [selected])
-            }
+            runtime.choose(other, from: query, row: row, params: params)
             runtime.navigate(toPage: page)
         case .openTab(let page):
             runtime.navigate(toPage: page)

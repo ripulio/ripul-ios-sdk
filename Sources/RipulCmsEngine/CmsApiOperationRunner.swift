@@ -165,6 +165,8 @@ public struct CmsApiOperationRunner {
     package let privateReceipts: [String: CmsPrivateReceipt]
     package var projections = [String: CmsOperationProjection]()
     package var formBindings = [String: (source: String, slug: String)]()
+    /// For how many seconds a read alike shares what one was just told: the library's `shareReads`.
+    package var sharing = 0.0
     package var state = CmsOperationState()
     package let invalidate: ([String]) async -> Void
 
@@ -397,7 +399,7 @@ public struct CmsApiOperationRunner {
             let precomputed = prefix
             let result = try await state.read(tag, bypass: bypass, now: host.clock(), ttl: cache.double("ttlSeconds") ?? 300) {
                 try await perform(plan, base, local: bound.local, initial: precomputed, offset: plan.prefix,
-                                  owner: owner, draft: inputs, verify: nil, joinReads: !writing && !bypass)
+                                  owner: owner, draft: inputs, verify: nil, reading: writing ? .own : bypass ? .fresh : .shared)
             }
             try Task.checkCancellation()
             return result
@@ -411,7 +413,7 @@ public struct CmsApiOperationRunner {
             }
         }
         return try await perform(plan, base, local: bound.local, initial: prefix, offset: offset,
-                                 owner: owner, draft: inputs, verify: verify, joinReads: !writing && !bypass)
+                                 owner: owner, draft: inputs, verify: verify, reading: writing ? .own : bypass ? .fresh : .shared)
     }
 
     package static let skipped = CmsJSON.object(["skipped": .bool(true)])

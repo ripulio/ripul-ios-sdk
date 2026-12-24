@@ -3778,6 +3778,7 @@ struct CmsRecordFormSheet: View {
                         .cmsTyping(CmsTyping(input))
                         .textInputAutocapitalization(CmsTyping.capitals(input.validation?.format))
                         .autocorrectionDisabled(input.validation?.format != nil)
+                        .cmsAmount(input.validation?.format, text: textBinding(input.name))
                         #endif
                     // `image` on a text input: a live picture of what's typed.
                     if let chain = input.image?.objectValue?["chain"], control == .text {

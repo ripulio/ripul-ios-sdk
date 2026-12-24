@@ -231,6 +231,7 @@ struct CmsInlineNumber: View {
                         .frame(minWidth: 52)
                         #if os(iOS)
                         .numberPad(input.type == "integer" ? .numberPad : .decimalPad)
+                        .cmsAmount(input.validation?.format, text: $text)
                         #endif
                     if let suffix { Text(suffix).font(theme.font(size: 17, weight: .regular)).foregroundStyle(theme.textSecondary) }
                     if let toggled, let words = input.toggle?.label { toggleButton(words, on: toggled) }
@@ -846,6 +847,7 @@ struct CmsLabeledTextField: View {
                     #if os(iOS)
                     .cmsTyping(CmsTyping(format: format, integer: isInteger, decimal: isFloat))
                     .textInputAutocapitalization(monospace ? .never : CmsTyping.capitals(format))
+                    .cmsAmount(format, text: $text)
                     #endif
                     .autocorrectionDisabled(monospace || isInteger || isFloat || format != nil)
                     .disabled(disabled)

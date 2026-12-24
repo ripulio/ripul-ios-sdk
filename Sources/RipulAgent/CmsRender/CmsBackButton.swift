@@ -164,8 +164,9 @@ struct CmsNavigationBack: ViewModifier {
             if let confirm { confirm() } else { dismiss() }
         } label: {
             if own == nil {
-                // Where and as the system draws it.
-                arrow.imageScale(.large).fontWeight(.semibold).offset(x: -8)
+                // As the system draws it, but from the bar's margin: the system's own stands a little further out, where a bar's item takes
+                // no touch, so a tap on the arrow itself did nothing.
+                arrow.imageScale(.large).fontWeight(.semibold)
                     .frame(width: 44, height: 44, alignment: .leading)
                     .contentShape(Rectangle())
             } else {

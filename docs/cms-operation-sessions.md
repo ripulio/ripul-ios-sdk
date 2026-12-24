@@ -24,6 +24,16 @@ cache (`cachePolicy: "bypass"`) always makes its own, in place of one still on
 its way, and whoever asked first gets that newer answer. As an app starts,
 several of its pages often ask one such question together.
 
+More often they ask it one after another. A library can have those share too:
+`shareReads: 30` in its root index (`api_operations_v2`, beside `apiOperations`)
+says for how many seconds a read alike is told what the last one was told, 60 at
+most. Being turned away is shared, a reply that was lost isn't. Anything sent that
+changes something ends it at once, in whatever plan, and so does a read that skips
+the cache, whose newer answer is then the one that is shared. Replies are kept whole,
+in memory only, and go by themselves. From SDK 0.10.3; an older app takes no notice.
+The server does the same within one request. In WAC Next with eight jobs, opening the
+app had asked wac's server about 200 things, a job's roles alone 54 times.
+
 ## Host responsibilities
 
 - Bind a logical origin to a specific service. Keep authentication and redirect

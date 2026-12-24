@@ -100,7 +100,13 @@ package struct CmsWriteScope {
 }
 
 package actor CmsOperationState {
-    package init() {}
+    /// How a plan's reads may use what others were told: a save's are its own; one that skips the cache asks again, for the others to share.
+    package enum Reading { case own, fresh, shared }
+
+    /// For how many seconds a read alike shares what one was just told (the library's `shareReads`).
+    private let sharing: Double
+
+    package init(sharing: Double = 0) { self.sharing = sharing }
 
     private final class Flight {
         let task: Task<CmsOperationResult, Error>
@@ -111,9 +117,9 @@ package actor CmsOperationState {
     }
     private var cache = [CmsOperationKey: (Date, CmsJSON)]()
     private var flights = [CmsOperationKey: Flight]()
-    /// Only concurrent, identical reads on this authenticated host can join.
-    /// Each caller projects the transient reply independently. Writes, verification
-    /// and bypass reads always use their own request.
+    /// Only identical reads on this authenticated host can join: at once, and for a moment
+    /// after it where the library says so. Each caller projects the transient reply
+    /// independently. Writes, verification and bypass reads always use their own request.
     private struct ReadKey: Hashable {
         package let path: String
         package let query: [String: String]
@@ -123,30 +129,67 @@ package actor CmsOperationState {
         package let task: Task<CmsApiRow, Error>
     }
     private var reads = [ReadKey: Read]()
+    /// As an app opens, its pages ask the same few questions one after another. What each was told, or that it was turned
+    /// away, in memory only, until a moment has gone by or anything is sent that changes something.
+    private var told = [ReadKey: (until: Date, answer: Result<CmsApiRow, Error>)]()
 
-    package func readRequest(_ request: CmsApiOperationRunner.Request,
+    package func readRequest(_ request: CmsApiOperationRunner.Request, fresh: Bool = false, clock: @escaping () -> Date = Date.init,
                      send: @escaping CmsApiOperationRunner.Send) async throws -> CmsApiRow {
         try checkOpen()
         try Task.checkCancellation()
-        return try await join(ReadKey(path: request.path, query: request.query)) { try await send(request) }
+        return try await join(ReadKey(path: request.path, query: request.query), fresh: fresh, clock) { try await send(request) }
     }
 
     /// The same, of another site.
-    package func readSite(_ ask: CmsSiteAsk, send: @escaping CmsApiOperationRunner.AskSite) async throws -> CmsApiRow {
+    package func readSite(_ ask: CmsSiteAsk, fresh: Bool = false, clock: @escaping () -> Date = Date.init,
+                          send: @escaping CmsApiOperationRunner.AskSite) async throws -> CmsApiRow {
         try checkOpen()
         try Task.checkCancellation()
         let encoder = JSONEncoder() // main-thread-ok: on this actor
         encoder.outputFormatting = .sortedKeys
         let said = String(decoding: try encoder.encode(ask.params), as: UTF8.self) // main-thread-ok: as above
-        return try await join(ReadKey(path: ask.path, query: ["site": said])) { try await send(ask) }
+        return try await join(ReadKey(path: ask.path, query: ["site": said]), fresh: fresh, clock) { try await send(ask) }
     }
 
-    private func join(_ key: ReadKey, _ send: @escaping () async throws -> CmsApiRow) async throws -> CmsApiRow {
-        if let existing = reads[key] { return try await existing.task.value }
+    private func join(_ key: ReadKey, fresh: Bool, _ clock: () -> Date, _ send: @escaping () async throws -> CmsApiRow) async throws -> CmsApiRow {
+        if !fresh {
+            if let said = told[key], said.until > clock() { return try said.answer.get() }
+            if let existing = reads[key] { return try await existing.task.value }
+        }
+        told[key] = nil
         let read = Read(task: Task { try await send() })
         reads[key] = read
-        defer { if reads[key]?.id == read.id { reads[key] = nil } }
-        return try await read.task.value
+        let answer = await read.task.result
+        // Something was sent meanwhile, or a newer read took this one's place: this answer is for whoever asked.
+        if reads[key]?.id == read.id {
+            reads[key] = nil
+            switch answer {
+            case .success: remember(key, answer, clock())
+            case .failure(let error): if CmsApiOperationRunner.refused(error) { remember(key, answer, clock()) }
+            }
+        }
+        return try answer.get()
+    }
+
+    private func remember(_ key: ReadKey, _ answer: Result<CmsApiRow, Error>, _ now: Date) {
+        guard sharing > 0, !closed else { return }
+        if told.isEmpty {
+            // They go by themselves: a reply can be large.
+            Task { [weak self, sharing] in
+                try? await Task.sleep(for: .seconds(sharing * 2))
+                await self?.forgetTold()
+            }
+        }
+        if told.count >= 64, let first = told.min(by: { $0.value.until < $1.value.until }) { told[first.key] = nil }
+        told[key] = (now.addingTimeInterval(sharing), answer)
+    }
+
+    private func forgetTold() { told.removeAll() }
+
+    /// Something that changes the service is being sent, or was: what was read before it may no longer be so.
+    package func forgetReads() {
+        reads.removeAll()
+        told.removeAll()
     }
 
     private var locks = [UUID: CmsWriteScope]()
@@ -208,7 +251,7 @@ package actor CmsOperationState {
         editors.removeAllObjects()
         privateWrites.removeAll()
         for read in reads.values { read.task.cancel() }
-        reads.removeAll()
+        forgetReads()
         for flight in flights.values { flight.task.cancel() }
         flights.removeAll()
         cache.removeAll()
@@ -266,7 +309,7 @@ package actor CmsOperationState {
     }
 
     private func clear(_ keys: Set<CmsOperationKey>) async {
-        reads.removeAll()
+        forgetReads()
         var pending = [Task<CmsOperationResult, Error>]()
         for key in keys {
             cache[key] = nil

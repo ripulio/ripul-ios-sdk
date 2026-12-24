@@ -492,6 +492,14 @@ final class LiveStreamProtocolTwoTests: XCTestCase {
         XCTAssertNil(changes["width"])
         XCTAssertTrue(state.changes(since: state).isEmpty)
 
+        // A page's sign-in, and that it has gone: an empty string is said, not left out.
+        let quiet = state
+        state.merge(["wants": "password"])
+        XCTAssertEqual(state.changes(since: quiet)["wants"] as? String, "password")
+        let asking = state
+        state.merge(["wants": ""])
+        XCTAssertEqual(state.changes(since: asking)["wants"] as? String, "")
+
         state.merge(["crop": ["x": 0, "y": 38, "width": 1280, "height": 762]])
         XCTAssertEqual(state.crop?["y"], 38)
         var viewerSide = before

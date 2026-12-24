@@ -328,15 +328,11 @@ final class SitesUITests: XCTestCase {
         app.buttons["Sign in"].firstMatch.tap()
         XCTAssertTrue(field("code").waitForNonExistence(timeout: 10), "signed in")
 
-        // It says where, for as long as it lasts, and warns when the app is used.
-        XCTAssertTrue(said("Signed in at pretend.example").waitForExistence(timeout: 10))
+        // The title says so for as long as it lasts, and nothing stands in front of the app, which they signed in to use.
+        XCTAssertTrue(title("Signed in").waitForExistence(timeout: 10))
         XCTAssertTrue(said("Ada's own shift").waitForExistence(timeout: 10), "the phone shows that person's rows")
-        // They signed in to use it, and it is in use.
-        XCTAssertTrue(said("What you press really happens").waitForExistence(timeout: 5))
+        XCTAssertFalse(element("Sites.notice").exists)
         shot("sign-3-signed-in")
-        // It lies over the phone, and is closed there. Then the app is used.
-        app.buttons["Dismiss"].firstMatch.tap()
-        XCTAssertTrue(said("What you press really happens").waitForNonExistence(timeout: 5), "what lies over the phone is pressed, and not the page under it")
         app.descendants(matching: .any).matching(NSPredicate(format: "label == 'Open shift detail'")).firstMatch.tap()
         XCTAssertTrue(said("One shift").waitForExistence(timeout: 10), "a link in the app goes where it says")
         shot("sign-3-used")
@@ -377,11 +373,20 @@ final class SitesUITests: XCTestCase {
         // By its place: with the first window behind it, nothing in it counts as there to be pressed.
         sleep(1)
         allow.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)).tap()
-        XCTAssertTrue(said("Signed in at localhost:").waitForExistence(timeout: 20), "and back, signed in")
+        XCTAssertTrue(title("Signed in").waitForExistence(timeout: 20), "and back, signed in")
         XCTAssertTrue(said("Ada's own shift").waitForExistence(timeout: 10), "the phone shows that person's rows")
-        XCTAssertFalse(element("Sites.phone.signIn").exists)
-        XCTAssertTrue(said("What you press really happens").waitForExistence(timeout: 5), "straight into the app")
+        XCTAssertFalse(element("Sites.phone.signIn").exists, "straight into the app")
         shot("page-4-using")
+
+        // Signed out by the website itself, it says why, over the phone, and is closed there.
+        app.tabBars.buttons["Elsewhere"].firstMatch.tap()
+        app.buttons["End Their Sign-In"].firstMatch.tap()
+        app.tabBars.buttons["Sites"].firstMatch.tap()
+        XCTAssertTrue(said("That sign-in has ended").waitForExistence(timeout: 10))
+        shot("page-5-ended")
+        app.buttons["Dismiss"].firstMatch.tap()
+        XCTAssertTrue(said("That sign-in has ended").waitForNonExistence(timeout: 5), "what lies over the phone is pressed, and not what is under it")
+        XCTAssertTrue(element("Sites.phone.signIn").exists, "and the phone asks who it is again")
     }
 
     /// Whoever only changes the site goes past it, and it asks again when the app is to be used.
@@ -723,8 +728,6 @@ final class SitesUITests: XCTestCase {
         XCTAssertTrue(field("code").waitForExistence(timeout: 10))
         type("123456", in: "code")
         app.buttons["Sign in"].firstMatch.tap()
-        XCTAssertTrue(said("What you press really happens").waitForExistence(timeout: 15))
-        app.buttons["Dismiss"].firstMatch.tap()
         XCTAssertTrue(any("Pressed 0").waitForExistence(timeout: 20), "the app, as that person")
         app.buttons["Side by Side"].firstMatch.tap()
         put("iPhone SE")

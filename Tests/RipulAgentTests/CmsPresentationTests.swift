@@ -218,6 +218,25 @@ final class CmsPresentationTests: XCTestCase {
         XCTAssertNil(try question(#"{"slug":"a","confirmTitle":"Sure?","confirmMessage":""}"#))
     }
 
+    /// `open: { page, query, params }`: the row that was pressed goes with it, and from a card with none the params are the record.
+    @MainActor
+    func testAPageIsOpenedWithItsRecord() throws {
+        let runtime = CmsRuntime(cmsId: "library", client: CmsClient(config: .init(getToken: { nil })))
+        func open(_ json: String, row: [String: CmsJSON]?, from query: String?) throws {
+            let action = try XCTUnwrap(CmsCardAction(.object(["open": try JSONDecoder().decode(CmsJSON.self, from: Data(json.utf8))])))
+            CmsItemActionRunner().perform(action, label: "Open", row: row, query: query, runtime: runtime, openURL: { _ in })
+        }
+        try open(#"{"page":"join","query":"invite","params":{"code":"-"}}"#, row: nil, from: nil)
+        XCTAssertEqual(runtime.selectedRow("invite")?.string("code"), "-")
+        try open(#"{"page":"join","query":"invite","params":{"code":"{ref}"}}"#, row: ["ref": .string("HM-7")], from: "shifts")
+        XCTAssertEqual(runtime.selectedRow("invite")?.string("code"), "HM-7")
+        XCTAssertNil(runtime.selectedRow("shifts"), "the one named, not its own")
+        try open(#"{"page":"join"}"#, row: ["ref": .string("HM-8")], from: "shifts")
+        XCTAssertEqual(runtime.selectedRow("shifts")?.string("ref"), "HM-8")
+        try open(#"{"page":"join","query":"other"}"#, row: nil, from: nil)
+        XCTAssertNil(runtime.selectedRow("other"), "nothing to choose, so the page's own state stays")
+    }
+
     /// `confirmMessage: "{asks}"`: worded from the form as it saves, and not asked where there is nothing to ask.
     func testAFormWordsItsOwnQuestion() throws {
         let mutation = try JSONDecoder().decode(CmsMutationDef.self, from: Data(#"""

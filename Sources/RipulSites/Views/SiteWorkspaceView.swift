@@ -125,7 +125,7 @@ struct SiteWorkspaceView: View {
                     Task { do { try await workspace.editor.restore(version) } catch { problem = SiteWords.of(error) } }
                 } dismiss: { undoes = nil }
             }
-            SitePersonNotices(workspace: workspace, showing: workspace.showing)
+            SiteSignInEnded(showing: workspace.showing)
             if let notice = workspace.editor.notice { SiteNotice(words: notice) { workspace.editor.notice = nil } }
             if let problem { SiteNotice(words: problem) { self.problem = nil } }
             if case .failed(let why) = workspace.editor.saveState {
@@ -205,18 +205,12 @@ struct SiteNotice: View {
     }
 }
 
-/// Whose site is on the phones while it is used: with somebody signed in, it is the real app at work.
-private struct SitePersonNotices: View {
-    @ObservedObject var workspace: SiteWorkspace
+/// Why nobody is signed in any more, when that was not asked for.
+private struct SiteSignInEnded: View {
     @ObservedObject var showing: SiteShowing
-    /// The run it was said for. Said again after another sign-in.
-    @State private var said: Int?
 
     var body: some View {
         if let problem = showing.problem { SiteNotice(words: problem) { showing.problem = nil } }
-        if let door = showing.door, workspace.tool == nil, said != showing.run.id {
-            SiteNotice(words: "Signed in at \(door.name). What you press really happens.") { said = showing.run.id }
-        }
     }
 }
 

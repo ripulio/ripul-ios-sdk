@@ -97,16 +97,14 @@ struct CmsDrawerOverlay: View {
                     }
                 }
             }
-            // `pin: 'bottom'`: kept at the drawer's foot, as a bottom inset, so
-            // the region's last rows scroll clear of it rather than under it.
-            .safeAreaInset(edge: .bottom, spacing: 0) {
-                if let footer {
-                    VStack(spacing: 0) {
-                        Divider()
-                        CmsBlockContainerView(container: footer)
-                            .padding(.horizontal, 16)
-                            .padding(.vertical, 10)
-                    }
+            // `pin: 'bottom'`: kept at the drawer's foot. The region's rows end
+            // above it: scrolled under it, they showed around what is there.
+            if let footer {
+                VStack(spacing: 0) {
+                    Divider()
+                    CmsBlockContainerView(container: footer)
+                        .padding(.horizontal, 16)
+                        .padding(.vertical, 10)
                 }
             }
         }

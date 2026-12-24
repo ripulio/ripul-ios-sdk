@@ -1048,7 +1048,7 @@ extension CmsActionForm {
             case .date: draft[input.name] = .date(parseDate(String(text.prefix(10)), calendar: calendar))
             case .dateTime: draft[input.name] = .date(parseTimestamp(text) ?? parseLooseTimestamp(text))
             case .time: draft[input.name] = .date(parseTime(text, on: now, calendar: calendar))
-            default: draft[input.name] = .text(text)
+            default: draft[input.name] = .text(input.validation?.format == "amount" ? shownAmount(text) : text)
             }
         }
         return draft

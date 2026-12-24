@@ -11,7 +11,9 @@ struct CmsMastheadClock: UIViewControllerRepresentable {
     func updateUIViewController(_ controller: Light, context: Context) {}
 
     final class Light: UIViewController {
+        /// The ones on screen, or on their way to it.
         private static let all = NSHashTable<Light>.weakObjects()
+        private weak var asked: UIViewController?
 
         override var preferredStatusBarStyle: UIStatusBarStyle { .lightContent }
 
@@ -23,6 +25,7 @@ struct CmsMastheadClock: UIViewControllerRepresentable {
         override func viewWillAppear(_ animated: Bool) {
             super.viewWillAppear(animated)
             Self.all.add(self)
+            asked = outermost
             Self.asksPageInFront(outermost)
             setNeedsStatusBarAppearanceUpdate()
         }
@@ -31,6 +34,13 @@ struct CmsMastheadClock: UIViewControllerRepresentable {
         override func viewDidAppear(_ animated: Bool) {
             super.viewDidAppear(animated)
             setNeedsStatusBarAppearanceUpdate()
+        }
+
+        /// Where no page with a band takes its place, as after signing out, nobody else would ask again.
+        override func viewDidDisappear(_ animated: Bool) {
+            super.viewDidDisappear(animated)
+            Self.all.remove(self)
+            asked?.setNeedsStatusBarAppearanceUpdate()
         }
 
         private var outermost: UIViewController {

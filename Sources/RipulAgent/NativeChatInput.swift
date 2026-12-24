@@ -4739,7 +4739,8 @@ private struct WaitingGlowModifier: ViewModifier {
 /// How frosted the composer's clear glass is, from 0 (the bare glass, the chat
 /// showing through) to 1 (close to a solid card). Offered as a slider in the app's
 /// UX Settings and kept in the standard defaults, so every composer reads it itself.
-/// Until it is moved, the composer draws what it always has.
+/// Until it is moved, the composer draws what it always has. The title bar's glass
+/// follows it (`GlassTopBar`).
 public enum ComposerFrost {
     public static let defaultsKey = "ripul.composerFrost"
     /// Where the slider starts: the ultra-thin material at 0.6, as before the setting.
@@ -4755,6 +4756,12 @@ public enum ComposerFrost {
 
     static func cardOpacity(_ frost: Double) -> Double {
         max(min(frost, 1) - materialSpan, 0) / (1 - materialSpan) * maxCard
+    }
+
+    /// The card colour over the glass, as far as `frost` takes it: nothing in the lower half.
+    @ViewBuilder static func card<S: Shape>(_ frost: Double, in shape: S) -> some View {
+        let opacity = cardOpacity(frost)
+        if opacity > 0 { shape.fill(.ripul(.surface)).opacity(opacity) }
     }
 }
 
@@ -4860,10 +4867,9 @@ public struct GlassChatInputBackground: ViewModifier {
     @ViewBuilder private func frosting(material drawsMaterial: Bool) -> some View {
         let shape = RoundedRectangle(cornerRadius: 22)
         let material = drawsMaterial ? ComposerFrost.materialOpacity(frost) : 0
-        let card = ComposerFrost.cardOpacity(frost)
         ZStack {
             if material > 0 { shape.fill(.ultraThinMaterial).opacity(material) }
-            if card > 0 { shape.fill(.ripul(.surface)).opacity(card) }
+            ComposerFrost.card(frost, in: shape)
         }
     }
     #endif

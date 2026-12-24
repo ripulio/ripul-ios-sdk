@@ -20,6 +20,8 @@ struct SitesFixture: View {
             // Over the app's tabs, and under its bar, as in Ripul.
             TabView(selection: $tab) {
                 RipulSitesView(clientConfig: config, fillsScreen: $fills, server: server, openSidebar: {})
+                    // As Ripul's shell tells each of its screens.
+                    .environment(\.screenIsShown, tab == "sites")
                     .toolbar(fills ? .hidden : .automatic, for: .tabBar)
                     .tabItem { Label("Sites", systemImage: "rectangle.3.group") }
                     .tag("sites")
@@ -179,6 +181,8 @@ private struct Elsewhere: View {
             Button("Pressed \(presses)") { presses += 1 }.accessibilityIdentifier("Elsewhere.press")
             // As the device does at sunset, with the app on.
             Button("Turn Dark") { UIApplication.shared.connectedScenes.compactMap { ($0 as? UIWindowScene)?.keyWindow }.first?.overrideUserInterfaceStyle = .dark }
+            // As the website does when the same person signs in somewhere else.
+            Button("End Their Sign-In") { PretendWebsite.kept = nil }
             Button("Change the Site") { Task { try? await server.change("Open shift detail", to: "Changed by an agent", in: CmsAppViewHost.cmsId) } }
         }
         .buttonStyle(.bordered)

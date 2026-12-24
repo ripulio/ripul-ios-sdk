@@ -5,7 +5,7 @@ extension CmsApiOperationRunner {
     /// Only confirmed outcomes release a dispatched write. Local failures before
     /// dispatch and definite refusals are safe to retry.
     package func perform(_ plan: CmsOperationPlan, _ base: Row, local: Row, initial: Row, offset: Int,
-                 owner: UUID, draft: Row, verify: Verify?, joinReads: Bool) async throws -> CmsOperationResult {
+                 owner: UUID, draft: Row, verify: Verify?, reading: CmsOperationState.Reading) async throws -> CmsOperationResult {
         var results = initial
         var raw = [String: Row]()
         var acknowledged = false, uncertain = false, dispatched = offset > 0
@@ -39,9 +39,13 @@ extension CmsApiOperationRunner {
                     try await state.checkOpen()
                     let previous = dispatched
                     dispatched = dispatched || mutates
-                    if mutates { confirmed = false }
+                    if mutates {
+                        confirmed = false
+                        await state.forgetReads()
+                    }
                     do {
-                        let reply = try await ask.answer(from: host, joining: joinReads ? state : nil)
+                        let reply = try await ask.answer(from: host, state, reading)
+                        if mutates { await state.forgetReads() }
                         try Task.checkCancellation()
                         try await state.checkOpen()
                         results[id] = try CmsOperationHTTP.project(ask.step, scope, raw: reply)
@@ -49,6 +53,7 @@ extension CmsApiOperationRunner {
                         if stepKind == "http" { raw[id] = reply }
                         if step.bool("marksAcknowledged") == true { acknowledged = true }
                     } catch where Self.refused(error) {
+                        if mutates { await state.forgetReads() }
                         host.traces.record(.init(
                             operationSlug: plan.slug,
                             stepId: id,
@@ -66,6 +71,7 @@ extension CmsApiOperationRunner {
                         dispatched = previous
                         throw error
                     } catch {
+                        if mutates { await state.forgetReads() }
                         let detail = (error as? LocalizedError)?.errorDescription ?? String(describing: error)
                         // A strictly pre-send network failure (e.g. DNS not ready yet right
                         // after Wi-Fi reconnect) means zero bytes reached the server: safe
@@ -217,15 +223,16 @@ package enum CmsOperationAsk {
         }
     }
 
-    /// Reads alike and at once are one read, where the plan may share them.
-    package func answer(from host: CmsApiOperationRunner.Host, joining state: CmsOperationState?) async throws -> CmsApiRow {
+    /// Reads alike, at once or nearly, are one read, where the plan may share them.
+    package func answer(from host: CmsApiOperationRunner.Host, _ state: CmsOperationState,
+                        _ reading: CmsOperationState.Reading) async throws -> CmsApiRow {
         switch self {
         case .backend(let request, _):
-            guard let state, !mutates, request.body == nil else { return try await host.send(request) }
-            return try await state.readRequest(request, send: host.send)
+            guard reading != .own, !mutates, request.body == nil else { return try await host.send(request) }
+            return try await state.readRequest(request, fresh: reading == .fresh, clock: host.clock, send: host.send)
         case .site(let ask, _):
-            guard let state, !mutates else { return try await host.askSite(ask) }
-            return try await state.readSite(ask, send: host.askSite)
+            guard reading != .own, !mutates else { return try await host.askSite(ask) }
+            return try await state.readSite(ask, fresh: reading == .fresh, clock: host.clock, send: host.askSite)
         }
     }
 }

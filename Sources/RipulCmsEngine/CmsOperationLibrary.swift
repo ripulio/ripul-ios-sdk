@@ -15,7 +15,7 @@ extension CmsApiOperationRunner {
         let version: Catalog = !direct && definitions.functions[Catalog.expanded.root] != nil ? .expanded : .legacy
         var plans = apiOperations ?? [], sessions = recordEditSessions ?? []
         var projections = Row(), forms = Row(), environment = Row(), others = Row()
-        var entry: String?
+        var entry: String?, sharing = 0.0
 
         // One level of explicitly named indexes. Only an index can import
         // definitions. Form values and service responses never name code.
@@ -50,6 +50,10 @@ extension CmsApiOperationRunner {
             try merge("forms", into: &forms)
             try merge("environment", into: &environment)
             try merge("sites", into: &others)
+            if root, let seconds = index.double("shareReads") {
+                try V.check((0...60).contains(seconds))
+                sharing = seconds
+            }
             if let raw = index["open"] {
                 guard entry == nil, let name = raw.stringValue, V.name(name) else { throw Failure.invalidOperation }
                 entry = name
@@ -69,6 +73,8 @@ extension CmsApiOperationRunner {
             entryOperation = entry
         }
         self.environment = environment
+        self.sharing = sharing
+        state = CmsOperationState(sharing: sharing)
         sites = try others.mapValues(CmsSiteAsk.Site.init)
         try checkSites()
         for (name, spec) in projections {
@@ -107,7 +113,7 @@ extension CmsApiOperationRunner {
         var library = self
         library.host = host
         library.entryOperation = nil
-        library.state = CmsOperationState()
+        library.state = CmsOperationState(sharing: sharing)
         do {
             let result = try await library.run(name, inputs: [:], writing: false, bypassCache: true)
             try Task.checkCancellation()

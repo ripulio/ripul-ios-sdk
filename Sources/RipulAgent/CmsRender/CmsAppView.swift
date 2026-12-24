@@ -1310,6 +1310,8 @@ private struct CmsAppTabsView: View {
     }
 
     private func open(_ slug: String, params: [String: String] = [:]) {
+        // Over the page it was opened on, which a notification or a link has now taken somebody away from.
+        if runtime.openDrawer != nil { runtime.closeDrawer() }
         if !openableSlugs.contains(slug), needsSignIn(slug) { return }
         if needsPlan(slug, params: params) { return }
         runtime.selling?.opening(slug, among: loader.allPages)

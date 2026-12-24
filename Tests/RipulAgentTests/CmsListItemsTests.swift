@@ -65,6 +65,20 @@ final class CmsListItemsTests: XCTestCase {
         for bad in ["12a", "-1", "1--2", "1.5"] { XCTAssertEqual(issue(bad), "Sort code must be digits only.", bad) }
     }
 
+    /// An amount of money: up to two decimals, and read with its pennies from the moment the form opens. The web's cases.
+    func testAnAmountHasItsPennies() throws {
+        let field = try list(#"{"name":"rate","label":"Hourly rate","type":"float","validation":{"format":"amount"}}"#)
+        let issue = { (text: String) in CmsActionForm.validate([field], draft: ["rate": .text(text)]).errors.first?.message }
+        for good in ["12", "12.5", "12.50", "-3.20"] { XCTAssertNil(issue(good), good) }
+        XCTAssertNotNil(issue("12.505"))
+        for (typed, shown) in ["12": "12.00", "12.": "12.00", "12.5": "12.50", "12.50": "12.50", " 7.1 ": "7.10", "-3.2": "-3.20",
+                               "12.505": "12.505", "1,000": "1,000", "": "", "-": "-"] {
+            XCTAssertEqual(CmsActionForm.shownAmount(typed), shown)
+        }
+        XCTAssertEqual(CmsActionForm.draft([field], values: ["rate": .number(12.5)])["rate"], .text("12.50"))
+        XCTAssertEqual(CmsActionForm.validate([field], draft: ["rate": .text("12.50")]).values["rate"], .number(12.5), "it is sent as it was")
+    }
+
     /// An order's or a booking's: letters and numbers, with what references have between them.
     func testAReferenceIsLettersAndNumbers() throws {
         let field = try list(#"{"name":"ref","label":"Reference","type":"string","validation":{"format":"reference"}}"#)

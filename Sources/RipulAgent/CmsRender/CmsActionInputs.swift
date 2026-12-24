@@ -1406,7 +1406,16 @@ public enum CmsActionForm {
         "code": (#"^[0-9]+$"#, .regularExpression, "the digits of the code"),
         "digits": (#"^[0-9]+(?:[ -][0-9]+)*$"#, .regularExpression, "digits only"),
         "reference": (#"^[A-Za-z0-9][A-Za-z0-9 ./_-]*$"#, .regularExpression, "letters, numbers and dashes"),
+        "amount": (#"^-?[0-9]+(?:\.[0-9]{1,2})?$"#, .regularExpression, "an amount, with up to two decimal places"),
     ]
+
+    /// An amount of money as it is read, with its pennies: 12.5 is 12.50. What isn't one is left as it was typed.
+    static func shownAmount(_ text: String) -> String {
+        let typed = text.trimmingCharacters(in: .whitespaces)
+        guard typed.range(of: #"^-?[0-9]+(\.[0-9]?)?$"#, options: .regularExpression) != nil else { return text }
+        let parts = typed.split(separator: ".", omittingEmptySubsequences: false)
+        return parts[0] + "." + (parts.count > 1 ? String(parts[1]) : "").padding(toLength: 2, withPad: "0", startingAt: 0)
+    }
 
     // MARK: Params
 

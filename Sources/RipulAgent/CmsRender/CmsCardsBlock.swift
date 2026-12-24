@@ -457,15 +457,7 @@ struct CmsCardsBlockView: View {
                          destructive: Bool = false, held: Bool = false) {
         switch action {
         case .openPage(let page, let params, let other):
-            // No page parameters: the card's row, with the filled params over
-            // it, becomes its query's selection (as a grid's drill), or the one named, then the page opens.
-            if let source = other ?? card.source, var row = card.row {
-                for (name, raw) in params {
-                    let typed = CmsCards.inputs([name: raw], row: card.row)[name]?.objectValue?["value"] ?? raw
-                    row[name] = typed
-                }
-                runtime.setSelectedRows(source, rows: [row])
-            }
+            runtime.choose(other, from: card.source, row: card.row, params: params)
             runtime.navigate(toPage: page)
         case .openURL(let address, let inApp, let copy, let copyMessage):
             let fill: (String) -> String = { template in

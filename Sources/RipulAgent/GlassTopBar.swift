@@ -708,6 +708,7 @@ public struct GlassTopBar<MenuContent: View, CenterContent: View, LeadingContent
                 centerLayer
                     .zIndex(centerExpanded ? 1 : 0)
                 edgeLayer
+                    .modifier(TopBarButtonFrost())
                     #if targetEnvironment(macCatalyst)
                     // Each control already has a glass label; Mac idiom's
                     // automatic bezel would add a second rectangular surface.
@@ -1066,6 +1067,11 @@ private struct ConditionalGlassEffectID: ViewModifier {
 private struct ConditionalGlassPill: ViewModifier {
     let active: Bool
     let expanded: Bool
+    #if os(iOS)
+    @StoredDefault(ComposerFrost.defaultsKey) private var frost = ComposerFrost.standard
+    #else
+    private let frost = 0.0
+    #endif
 
     func body(content: Content) -> some View {
         if active {
@@ -1077,7 +1083,8 @@ private struct ConditionalGlassPill: ViewModifier {
             if #available(iOS 26.0, macOS 26.0, *) {
                 content
                     .contentShape(.rect(cornerRadius: radius))
-                    .ripulGlassEffect(expanded ? .regular : .clear, in: .rect(cornerRadius: radius), site: "lozenge")
+                    .background { ComposerFrost.card(frost, in: .rect(cornerRadius: radius)) }
+                    .ripulGlassEffect(expanded || frost > 0 ? .regular : .clear, in: .rect(cornerRadius: radius), site: "lozenge")
             } else {
                 content
                     .contentShape(RoundedRectangle(cornerRadius: radius, style: .continuous))
@@ -1089,6 +1096,24 @@ private struct ConditionalGlassPill: ViewModifier {
         } else {
             content
         }
+    }
+}
+
+/// The bar's buttons as frosted as its title (`ConditionalGlassPill`): both follow the composer's
+/// frosting (`ComposerFrost`, UX Settings), so the title and the buttons stay easy to read over what
+/// scrolls under them. The frosting is the glass's own, as in `NativeChatPerformance.composerOneGlass`:
+/// a blur behind it (`GlassTopBarOuterBackground`) is one more backdrop to redraw in every frame.
+private struct TopBarButtonFrost: ViewModifier {
+    #if os(iOS)
+    @StoredDefault(ComposerFrost.defaultsKey) private var frost = ComposerFrost.standard
+    #endif
+
+    func body(content: Content) -> some View {
+        #if os(iOS)
+        content.environment(\.ripulGlassFrost, frost)
+        #else
+        content
+        #endif
     }
 }
 

@@ -3214,6 +3214,16 @@ public final class CmsRuntime: ObservableObject {
         return seen
     }
 
+    /// The record a page is opened with (`open: { page, query, params }`), as a grid's drill makes one: the row that was pressed, with the
+    /// params filled over it, becomes the selection of the query that is named, or of its own. Pressed on something with no row, the
+    /// params alone are the record that is named.
+    func choose(_ named: String?, from own: String?, row: [String: CmsJSON]?, params: [String: CmsJSON]) {
+        guard let query = named ?? own, row != nil || (named != nil && !params.isEmpty) else { return }
+        var chosen = row ?? [:]
+        for (name, value) in CmsCards.inputs(params, row: row) { chosen[name] = value.objectValue?["value"] ?? value }
+        setSelectedRows(query, rows: [chosen])
+    }
+
     public func selectedRow(_ querySlug: String) -> [String: CmsJSON]? {
         selections[querySlug]?.first
     }

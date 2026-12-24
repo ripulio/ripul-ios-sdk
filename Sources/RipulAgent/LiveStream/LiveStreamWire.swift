@@ -340,6 +340,8 @@ public struct LiveStreamState: Sendable, Equatable {
     public var loading: Bool?
     public var canGoBack: Bool?
     public var canGoForward: Bool?
+    /// What a sign-in on a Mac's page is waiting for: "password", "name", "more" (a code), or nothing.
+    public var wants: String?
     /// The pointer's shape over the picture: "arrow", "text", "hand", "resize", …
     public var cursor: String?
     /// The Mac's screen is locked.
@@ -356,7 +358,7 @@ public struct LiveStreamState: Sendable, Equatable {
 
     public init() {}
 
-    static let keys = ["title", "url", "loading", "canGoBack", "canGoForward", "cursor", "locked", "dialog",
+    static let keys = ["title", "url", "loading", "canGoBack", "canGoForward", "wants", "cursor", "locked", "dialog",
                        "width", "height", "crop", "chrome"]
 
     public init(json: [String: Any]) {
@@ -376,6 +378,7 @@ public struct LiveStreamState: Sendable, Equatable {
         if let value = flag("loading") { loading = value }
         if let value = flag("canGoBack") { canGoBack = value }
         if let value = flag("canGoForward") { canGoForward = value }
+        if let value = text("wants") { wants = value }
         if let value = text("cursor") { cursor = value }
         if let value = flag("locked") { locked = value }
         if let value = flag("dialog") { dialog = value }
@@ -396,6 +399,7 @@ public struct LiveStreamState: Sendable, Equatable {
         if let loading { json["loading"] = loading }
         if let canGoBack { json["canGoBack"] = canGoBack }
         if let canGoForward { json["canGoForward"] = canGoForward }
+        if let wants { json["wants"] = wants }
         if let cursor { json["cursor"] = cursor }
         if let locked { json["locked"] = locked }
         if let dialog { json["dialog"] = dialog }

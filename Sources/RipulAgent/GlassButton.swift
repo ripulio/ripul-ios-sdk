@@ -24,9 +24,23 @@ public struct GlassButton: View {
     }
 }
 
+private struct RipulGlassFrostKey: EnvironmentKey {
+    static let defaultValue = 0.0
+}
+
+extension EnvironmentValues {
+    /// How frosted clear glass circles here are (`ComposerFrost`). `GlassTopBar` sets it for its
+    /// buttons, a screen's own among them; everywhere else they are bare glass.
+    var ripulGlassFrost: Double {
+        get { self[RipulGlassFrostKey.self] }
+        set { self[RipulGlassFrostKey.self] = newValue }
+    }
+}
+
 @available(iOS 15.0, macOS 13.0, *)
 public struct GlassCircleModifier: ViewModifier {
     public var glassStyle: String?
+    @Environment(\.ripulGlassFrost) private var barFrost
 
     public init(glassStyle: String? = nil) {
         self.glassStyle = glassStyle
@@ -44,8 +58,10 @@ public struct GlassCircleModifier: ViewModifier {
                 // composer's button look (`ComposerButtonLook`).
                 shaped.background(ComposerButtonBacking(shape: Circle(), main: glassStyle == "filledMain"))
             } else {
-                let style: Glass = glassStyle == "regular" ? .regular : .clear
+                let frost = glassStyle == "regular" ? 0 : barFrost
+                let style: Glass = glassStyle == "regular" || frost > 0 ? .regular : .clear
                 shaped
+                    .background { ComposerFrost.card(frost, in: Circle()) }
                     .ripulGlassEffect(style, in: .circle, site: "button")
             }
         } else {
@@ -118,8 +134,9 @@ public struct GlassSidebarPanelModifier: ViewModifier {
             let shape = interiorShape()
             content.ripulGlassEffect(.regular, in: shape, site: "button").clipShape(shape)
         } else {
-            // A thin material takes on the colour behind it, and the words on it go with a strong one.
-            content.background(.thickMaterial, in: interiorShape())
+            // A thin material takes on the colour behind it, and the words on it go with a strong one. Clipped as the glass is: a list
+            // draws on into the safe area, below the panel's own edge.
+            content.clipShape(interiorShape()).background(.thickMaterial, in: interiorShape())
         }
         #elseif os(macOS)
         if #available(macOS 26.0, *) {
