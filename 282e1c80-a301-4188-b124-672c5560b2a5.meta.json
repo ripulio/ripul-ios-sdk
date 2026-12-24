@@ -1787,6 +1787,12 @@
       "sha": "1e81c2e3eec8c9229b0ed4aeb9b49b0786c6eeac",
       "subject": "Home's figures are read in order by VoiceOver",
       "timestamp": "2026-12-24T06:50:46.000Z"
+    },
+    {
+      "repo": "web-clock",
+      "sha": "f9973a862ef8f18f22e30635010881c541550e66",
+      "subject": "feat(cms): VoiceOver reads a site's card as one thing, and a calendar's day as its date",
+      "timestamp": "2026-12-24T06:53:12.000Z"
     }
   ],
   "composerGoal": "Larger text, then notifications",
@@ -2385,5 +2391,5 @@
     }
   ],
   "tags": [],
-  "updatedAt": "2026-12-24T06:53:15.827Z"
+  "updatedAt": "2026-12-24T07:02:11.947Z"
 }
