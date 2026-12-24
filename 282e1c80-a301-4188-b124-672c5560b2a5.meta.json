@@ -1375,6 +1375,12 @@
       "timestamp": "2026-12-24T00:57:54.000Z"
     },
     {
+      "repo": "web-clock",
+      "sha": "50cdb9a01d3b1c0a13456029be10be0b66291dcc",
+      "subject": "chore(sdk): stamp ripulSDKVersion 0.8.7",
+      "timestamp": "2026-12-24T00:58:33.000Z"
+    },
+    {
       "repo": "ripul-ios-sdk",
       "sha": "2c875b257922b0679d995d9f66f76e379b18ff15",
       "subject": "Release v0.8.7 — sync from monorepo RipulAgent SDK",
@@ -1741,8 +1747,8 @@
       "detail": "0.8.4: wac in works straight after opening the app, a site's library holds 192 operations, and the developer tools have the theme editor. Checked with the app's 124 tests and on a simulator.",
       "id": "ms_my0hs9ug_eeoh",
       "kind": "delivered",
-      "title": "Ripul's SDK 0.8.2, 0.8.3 and 0.8.4 are released, and WAC Next builds on them",
-      "updatedAt": "2026-12-23T20:09:48.671Z"
+      "title": "Ripul's SDK 0.8.2 to 0.8.7 are released, and WAC Next builds on them",
+      "updatedAt": "2026-12-24T00:58:56.007Z"
     },
     {
       "anchor": {
@@ -1834,6 +1840,19 @@
       "kind": "delivered",
       "title": "People can change their phone number in WAC Next",
       "updatedAt": "2026-12-23T23:33:14.399Z"
+    },
+    {
+      "anchor": {
+        "ts": 1798073934900
+      },
+      "at": "2026-12-24T00:58:54.900Z",
+      "author": "agent",
+      "createdAt": "2026-12-24T00:58:54.956Z",
+      "detail": "Legal hub → Dispute your pay, or a payslip that didn't match: the job report, comparing records, both emails, a grievance, support, and closing it. Tried from start to end with wac's own server. \"Write the email\" still needs a real phone.",
+      "id": "ms_my0usnjo_u9eh",
+      "kind": "delivered",
+      "title": "Dispute your pay is live in WAC Next, from first step to how it ended",
+      "updatedAt": "2026-12-24T00:58:54.956Z"
     }
   ],
   "modelHistory": [],
@@ -1889,5 +1908,5 @@
     }
   ],
   "tags": [],
-  "updatedAt": "2026-12-24T00:58:39.929Z"
+  "updatedAt": "2026-12-24T00:59:21.609Z"
 }
