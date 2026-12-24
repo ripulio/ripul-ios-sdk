@@ -1,3 +1,4 @@
+import SwiftUI
 import XCTest
 @testable import RipulAgent
 
@@ -122,6 +123,39 @@ final class CmsSiteTextTests: XCTestCase {
         XCTAssertEqual(own.linkColour, "color.primary")
         // No site styles and no typography: the renderer's own look.
         XCTAssertNil(CmsSiteMarkdown(typography: nil, config: nil, linkColour: nil, viewport: 390))
+    }
+
+    /// Words whose style names no typeface are in the site's own, as on the web, where a page's text inherits it.
+    @MainActor
+    func testWordsThatNameNoTypefaceAreInTheSites() throws {
+        let runtime = CmsRuntime(cmsId: "cms_test", client: CmsClient(config: CmsClientConfig(getToken: { nil })))
+        let words = "Your upcoming shifts, kept up to date by themselves"
+        func width(_ view: some View) throws -> Int { try XCTUnwrap(ImageRenderer(content: view.environmentObject(runtime)).cgImage).width }
+        func block(_ type: String, _ words: String, _ typography: [String: CmsJSON]? = nil) throws -> Int {
+            var block = try JSONDecoder().decode(CmsBlock.self, from: Data(#"{"id":"b","type":"\#(type)","props":{}}"#.utf8))
+            block.props[type == "text" ? "content" : "source"] = .string(words)
+            if let typography { block.props["typography"] = .object(typography) }
+            return try width(CmsBlockRegistry.render(block, axis: .vertical))
+        }
+        let small: [String: CmsJSON] = ["size": .string("13px")]
+        func drawn(_ face: String?, _ size: CGFloat) throws -> Int {
+            try width(Text(words).font(face.map { Font.custom($0, fixedSize: size) } ?? .system(size: size)))
+        }
+
+        let before = try [block("text", words), block("markdown", words)]
+        XCTAssertEqual(try block("text", words, small), try drawn(nil, 13), "a site that names none keeps the system's")
+        XCTAssertEqual(try block("markdown", words, small), try drawn(nil, 13))
+
+        runtime.themeConfig = try JSONDecoder().decode(CmsPortalThemeConfig.self, from: Data(#"{"typography":{"fontFamily":"Avenir Next, sans-serif"}}"#.utf8))
+        runtime.rebuildTheme()
+        let after = try [block("text", words), block("markdown", words)]
+        XCTAssertFalse(zip(before, after).contains { $0 == $1 }, "\(before) \(after)")
+        XCTAssertEqual(try block("text", words, small), try drawn("AvenirNext-Regular", 13))
+        XCTAssertEqual(try block("markdown", words, small), try drawn("AvenirNext-Regular", 13))
+        XCTAssertEqual(try block("markdown", "**\(words)**", small), try drawn("AvenirNext-Bold", 13), "what it makes bold too")
+        let own = small.merging(["family": .string("system-ui")]) { $1 }
+        XCTAssertEqual(try block("text", words, own), try drawn(nil, 13), "one the style names wins")
+        XCTAssertEqual(try block("markdown", words, own), try drawn(nil, 13))
     }
 
     func testSmartQuotes() {

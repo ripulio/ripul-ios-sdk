@@ -38,6 +38,9 @@ let package = Package(
         // Apple's App Store, for a CMS site that sells its subscriptions: `CmsClientConfig.selling`.
         // Its own product, so an app that sells nothing links no StoreKit.
         .library(name: "RipulSubscriptions", targets: ["RipulSubscriptions"]),
+        // Apple's calendar, for a CMS site with a form that picks events from it: `CmsClientConfig.calendar`.
+        // Its own product, so an app that reads no calendar links no EventKit and has nothing to explain.
+        .library(name: "RipulCalendar", targets: ["RipulCalendar"]),
         // The theme for a host that changes none of its source: a build-tool plug-in a
         // host switches on for its app target. Opt-in; a host that does not is untouched.
         .plugin(name: "RipulThemeRedirect", targets: ["RipulThemeRedirect"]),
@@ -113,6 +116,7 @@ let package = Package(
         .target(name: "RipulCmsEngine", dependencies: ["CmsQuickJS", "RipulCmsCore"]),
         .target(name: "RipulWidgets", dependencies: ["RipulCmsCore", "RipulCmsEngine"]),
         .target(name: "RipulSubscriptions", dependencies: ["RipulCmsCore"]),
+        .target(name: "RipulCalendar", dependencies: ["RipulCmsCore"]),
         .target(name: "RipulCommands"),
         .target(name: "RipulLiveActivity"),
         .target(

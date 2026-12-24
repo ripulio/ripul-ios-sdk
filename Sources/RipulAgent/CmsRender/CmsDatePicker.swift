@@ -27,6 +27,10 @@ struct CmsFloatingDatePicker: View {
     var timeOnly: Bool = false
     let done: () -> Void
 
+    /// Its width, for a popover to look for a side with room for the whole of it, Done included, and open as a sheet
+    /// when neither has. Until 24 December 2026 one that was too short cut Done off.
+    static let popoverSize = CGSize(width: 320, height: 0)
+
     var body: some View {
         VStack(spacing: 0) {
             VStack(spacing: 12) {
@@ -37,7 +41,9 @@ struct CmsFloatingDatePicker: View {
                 picker("Time", [.hourAndMinute]).labelsHidden()
                 #endif
             } else if dateOnly {
+                // As tall in every month: the room was looked for once, and Done stays where it is.
                 picker("Date", [.date]).datePickerStyle(.graphical).labelsHidden()
+                    .frame(minHeight: CmsCalendarGrid.minimumHeight(at: Self.popoverSize.width - 32), alignment: .top)
             } else {
                 LabeledContent("Date") {
                     picker("Date", [.date]).datePickerStyle(.compact).labelsHidden()
@@ -60,7 +66,7 @@ struct CmsFloatingDatePicker: View {
             .foregroundStyle(.tint)
             .cmsInspectorID("Cms.datePicker.done")
         }
-        .frame(width: 320)
+        .frame(width: Self.popoverSize.width)
         .fixedSize(horizontal: false, vertical: true)
         // The field describes the picker group. Its name must not replace
         // the Done button's own accessibility label.
@@ -199,7 +205,7 @@ public struct CmsDatePickerRow: View {
         }
         .buttonStyle(.plain)
         .cmsAnchoredPopover(isPresented: showing(.floating), tint: tint,
-                            popoverSize: confirms ? CGSize(width: CmsCalendarGrid.panelWidth, height: 0) : nil) {
+                            popoverSize: confirms ? CGSize(width: CmsCalendarGrid.panelWidth, height: 0) : CmsFloatingDatePicker.popoverSize) {
             if confirms {
                 editor
             } else {

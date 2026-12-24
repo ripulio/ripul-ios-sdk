@@ -9,7 +9,7 @@ targets:
   CmsAppViewHost:
     type: application
     platform: iOS
-    sources: [App.swift, DevToolsFixture.swift, SitesFixture.swift, WebSignInFixture.swift, ../PhonePreview/App/MemoryServer.swift, MuseumLaunchFixture.swift, PresentationFixture.swift, MembershipFixture.swift, Presentation.json, FeatureTab.json, MuseumRooms.json, OrderGallery.json, Membership.json]
+    sources: [App.swift, DevToolsFixture.swift, SitesFixture.swift, WebSignInFixture.swift, ../PhonePreview/App/MemoryServer.swift, MuseumLaunchFixture.swift, PresentationFixture.swift, MembershipFixture.swift, MuseumOfferKey.swift, CalendarFixture.swift, Presentation.json, FeatureTab.json, MuseumRooms.json, OrderGallery.json, Membership.json, Diary.json]
     settings:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: io.ripul.tests.cms-app-view-host
@@ -29,7 +29,7 @@ targets:
   CmsAppViewUITests:
     type: bundle.ui-testing
     platform: iOS
-    sources: [UITests.swift, DevToolsChecks.swift, SitesChecks.swift, WebSignInChecks.swift, PanelPictures.swift, MuseumLaunchChecks.swift, PresentationChecks.swift, FeatureTabChecks.swift, MembershipChecks.swift, {path: Membership.storekit, buildPhase: resources}]
+    sources: [UITests.swift, DevToolsChecks.swift, SitesChecks.swift, WebSignInChecks.swift, PanelPictures.swift, MuseumLaunchChecks.swift, PresentationChecks.swift, FeatureTabChecks.swift, MembershipChecks.swift, CalendarChecks.swift, NavigatorChecks.swift, MuseumOfferKey.swift, {path: Membership.storekit, buildPhase: resources}]
     info:
       path: UITests-Info.plist  # written by xcodegen
       properties:
@@ -46,7 +46,7 @@ targets:
   AppStoreTests:
     type: bundle.unit-test
     platform: iOS
-    sources: [AppStoreTests.swift, {path: Membership.storekit, buildPhase: resources}]
+    sources: [AppStoreTests.swift, MuseumOfferKey.swift, {path: Membership.storekit, buildPhase: resources}]
     settings:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: io.ripul.tests.app-store-tests

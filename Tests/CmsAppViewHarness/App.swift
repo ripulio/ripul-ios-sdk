@@ -52,6 +52,8 @@ struct CmsAppViewHost: App {
                 PresentationFixture()
             } else if CommandLine.arguments.contains("--membership") {
                 MembershipFixture()
+            } else if CommandLine.arguments.contains("--calendar") {
+                CalendarFixture()
             } else {
                 visitorView
             }

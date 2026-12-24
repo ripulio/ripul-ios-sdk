@@ -603,8 +603,7 @@ struct CmsRecordFormSheet: View {
     /// An opaque scroll background covers the band where the first card
     /// should overlap it. Put the page colour behind both surfaces instead.
     private var mastheadCardFill: Color? {
-        guard isCardStyle, presentation == .page, form?.mastheadOff != true,
-              mastheadStyle.sharesNavigationRow else { return nil }
+        guard isCardStyle, presentation == .page, form?.mastheadOff != true else { return nil }
         return raisedCards || numberedCards || form?.style == "singleCard" ? runtime.theme.paper : runtime.theme.background
     }
     private var computed: [CmsComputedDef] {
@@ -1014,7 +1013,7 @@ struct CmsRecordFormSheet: View {
     private func follow(_ command: CmsReviewTrigger.Command?, result: CmsJSON? = nil) {
         if let notice = command?.notice { runtime.showNotice(notice) }
         if let page = command?.page { runtime.navigate(toPage: page) }
-        CmsReviewRequest(command?.askForReview, result: result, app: runtime.siteApp)?.ask()
+        runtime.endWith(CmsAfterOffer(command?.offer, result: result), CmsReviewRequest(command?.askForReview, result: result, app: runtime.siteApp))
     }
 
     private func askToDelete() {
@@ -2803,6 +2802,9 @@ struct CmsRecordFormSheet: View {
             }
             #endif
             let refusal = await onSave(params)
+            if refusal == nil, let field = inputs.first(where: { $0.phoneCalendar != nil }) {
+                await CmsSentEvents.shared.add(CmsActionForm.listItems(draft[field.name]), site: runtime.cmsId)
+            }
             #if os(iOS)
             if runtime.waitingFiles?.mutation == mutation.slug {
                 // Nothing was saved to put them with, or it waits for a connection.
@@ -3169,7 +3171,7 @@ struct CmsRecordFormSheet: View {
             }
             .accessibilityLabel("\(input.displayLabel), \(empty ? "Add" : values.text(input.name, format: control == .time ? "HH:mm" : control == .date ? "d MMM yyyy" : "d MMM, HH:mm"))")
             .cmsAnchoredPopover(isPresented: Binding(get: { floatingDate == input.name }, set: { if !$0 { floatingDate = nil } }),
-                                tint: runtime.theme.primary, onClose: showTimeIssue) {
+                                tint: runtime.theme.primary, popoverSize: CmsFloatingDatePicker.popoverSize, onClose: showTimeIssue) {
                 CmsFloatingDatePicker(label: input.displayLabel, selection: floatingBinding(input),
                                       lower: checksTimeOnPick(input) ? nil : lowerBound(input),
                                       dateOnly: control == .date,
@@ -3522,7 +3524,15 @@ struct CmsRecordFormSheet: View {
         case .duration:
             CmsDurationField(label: label, unit: input.unit ?? "minutes", value: textBinding(input.name))
         case .list:
-            if let ranges = input.timeRanges, input.removedItems == nil, input.listSave == nil {
+            if let calendar = input.phoneCalendar {
+                #if os(iOS)
+                CmsPhoneCalendarList(input: input, spec: calendar, runtime: runtime, values: showValues,
+                                     items: Binding(get: { CmsActionForm.listItems(draft[input.name]) },
+                                                    set: { set(input.name, .list($0, removed: [])) }))
+                #else
+                Text("Open this form on an iPhone to pick from its calendar.")
+                #endif
+            } else if let ranges = input.timeRanges, input.removedItems == nil, input.listSave == nil {
                 #if os(iOS)
                 if ranges.batch != nil {
                     if rangeBatch.loading { ProgressView("Checking dates…") }
@@ -4559,19 +4569,7 @@ public struct CmsChoiceListScreen: View {
 
             VStack(spacing: 0) {
                 if showSearch {
-                    HStack {
-                        Image(systemName: "magnifyingglass").accessibilityHidden(true)
-                        TextField("Search", text: $search)
-                            .focused($searchFocused)
-                            .autocorrectionDisabled()
-                            .submitLabel(.search)
-                            .cmsInspectorID("Cms.recordForm.choiceSearch")
-                        if !search.isEmpty {
-                            Button { search = "" } label: { Image(systemName: "xmark.circle.fill") }
-                                .accessibilityLabel("Clear search")
-                        }
-                    }
-                    .padding(12).background(theme.surfaceMuted, in: Capsule()).padding(20)
+                    CmsFormSearchField(theme: theme, text: $search, focus: $searchFocused, id: "Cms.recordForm.choiceSearch").padding(20)
                 }
                 rows.listStyle(.plain).scrollContentBackground(.hidden).scrollDismissesKeyboard(.interactively)
             }

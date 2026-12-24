@@ -31,4 +31,13 @@ final class CmsElapsedTimerTests: XCTestCase {
             if let v = expect["sub"] as? String { XCTAssertEqual(got.sub, v, name) }
         }
     }
+
+    /// A countdown needs only the time it ends at.
+    func testItTicksWithATimeToCountFromOrDownTo() {
+        func ticks(_ props: [String: String]) -> Bool { CmsElapsedTimer(props.mapValues(CmsJSON.string)).ticks }
+        XCTAssertTrue(ticks(["direction": "down", "end": "ends_at"]))
+        XCTAssertTrue(ticks(["direction": "down", "start": "ends_at"]))
+        XCTAssertTrue(ticks(["start": "began"]))
+        XCTAssertFalse(ticks(["end": "ends_at"]), "counting up from nothing")
+    }
 }

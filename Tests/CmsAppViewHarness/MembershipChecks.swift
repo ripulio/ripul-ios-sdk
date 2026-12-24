@@ -9,11 +9,13 @@ final class MembershipChecks: XCTestCase {
 
     override func setUpWithError() throws {
         continueAfterFailure = false
-        store = try SKTestSession(contentsOf: XCTUnwrap(Bundle(for: Self.self).url(forResource: "Membership", withExtension: "storekit")))
+        let key = MuseumOfferKey()
+        store = try SKTestSession(contentsOf: key.configuration(Bundle(for: Self.self)))
         store.resetToDefaultState()
         store.clearTransactions()
         store.disableDialogs = true
         app.launchArguments = ["--membership"]
+        app.launchEnvironment["MUSEUM_KEY"] = key.handed
         app.launch()
         XCTAssertTrue(label("Members only").waitForExistence(timeout: 20), "the room says it is locked")
     }
@@ -92,6 +94,51 @@ final class MembershipChecks: XCTestCase {
         // Now it opens at once.
         staff("Follow the newsletter")
         sees("What isn’t on show")
+    }
+
+    /// Somebody who is leaving says why, and the page that follows says itself what it sells for: an offer to stay, which
+    /// the server makes them and signs as they take it.
+    func testSomebodyLeavingIsAskedToStayAtAPriceOfTheirOwn() {
+        joinThenLeave()
+        shot("22-asked-to-stay")
+        button("Stay for 50% off").tap()
+        sees("You joined with the leaving offer", 20)
+        sees("You’re a member")
+        shot("23-stayed")
+        // The paywall itself is about nothing in particular again.
+        staff("Follow the newsletter")
+        sees("What isn’t on show")
+    }
+
+    /// An offer the server signs wrongly: Apple says so first, then the page, and nothing is paid.
+    func testAnOfferAppleDoesNotTakeBuysNothing() {
+        app.launchEnvironment["MUSEUM_KEY"] = MuseumOfferKey().handed
+        app.launch()
+        joinThenLeave()
+        button("Stay for 50% off").tap()
+        let ok = XCUIApplication(bundleIdentifier: "com.apple.springboard").buttons["OK"]
+        XCTAssertTrue(ok.waitForExistence(timeout: 15), "Apple’s own alert")
+        shot("24-refused")
+        ok.tap()
+        sees("The App Store didn’t take this offer")
+        XCTAssertEqual(store.allTransactions().count, 1, "never the plan at its full price instead")
+    }
+
+    private func joinThenLeave() {
+        tab("Membership")
+        sees("See memberships")
+        label("See memberships").tap()
+        sees("Start 7 days free", 20)
+        button("Start 7 days free").tap()
+        sees("You’re a member", 20)
+        label("I’m thinking of leaving").tap()
+        let why = app.textFields.firstMatch
+        XCTAssertTrue(why.waitForExistence(timeout: 10))
+        why.tap()
+        why.typeText("More prints")
+        button("Send").tap()
+        sees("Before you go", 15)
+        sees("£2.49 a month for 3 months, then £4.99 a month", 20)
     }
 
     /// A field in a form that only members have: it stays in its place, a tap opens the paywall over the form, and what
@@ -176,23 +223,26 @@ final class MembershipChecks: XCTestCase {
         sees("£39.99", 20)
     }
 
-    /// The payment is taken and the server doesn't answer: it is kept, said so, and never closed.
+    /// The payment is taken and the server doesn't answer: it is kept, said so, and never closed. It is the plan with no trial:
+    /// Apple's test store can go on saying for a while that the check before this one used theirs.
     func testAPaymentTheServerNeverHeardOfIsKept() {
         label("Print room").tap()
-        sees("Start 7 days free", 20)
+        sees("£4.99", 20)
+        button("Monthly").tap()
+        sees("Join for £4.99 a month")
         staff("Till off or on")
         tab("Visit")
-        button("Start 7 days free").tap()
+        button("Join for £4.99").tap()
         sees("Payment received. We’re still confirming it.", 20)
         shot("8-kept")
-        XCTAssertFalse(button("Start 7 days free").exists, "it can't be bought twice")
+        XCTAssertFalse(button("Join for").exists, "it can't be bought twice")
         // They close the app and open it again. There's still no answer.
         app.launchArguments = ["--membership", "--till-off"]
         app.launch()
         tab("Membership")
         label("See memberships").tap()
         sees("Payment received. We’re still confirming it.", 20)
-        XCTAssertFalse(button("Start 7 days free").exists)
+        XCTAssertFalse(button("Start 7 days free").exists || button("Join").exists)
         shot("9-kept-after-reopening")
         staff("Till off or on")
         tab("Membership")

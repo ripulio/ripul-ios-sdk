@@ -268,9 +268,12 @@ struct CmsSiteTextModifier: ViewModifier {
     let fallbackSize: CGFloat
     let relativeTo: Font.TextStyle
     let colour: Color
+    /// The site's own typeface, for a style that names none, as the web's theme gives it.
+    let siteFamily: String?
     @ScaledMetric private var size: CGFloat
 
-    init(style: CmsSiteText, fallbackSize: CGFloat, relativeTo: Font.TextStyle, colour: Color) {
+    init(style: CmsSiteText, fallbackSize: CGFloat, relativeTo: Font.TextStyle, colour: Color, siteFamily: String? = nil) {
+        self.siteFamily = style.family == nil ? siteFamily : nil
         self.style = style
         self.fallbackSize = fallbackSize
         self.relativeTo = relativeTo
@@ -282,9 +285,9 @@ struct CmsSiteTextModifier: ViewModifier {
         let weight = style.weight.map(CmsTypography.weight(css:)) ?? .regular
         let family = CmsSiteText.installedFamily(stack: style.family)
         var font = family.map { Font.custom($0, fixedSize: size) } ?? .system(size: size)
-        font = font.weight(weight)
+        font = siteFamily.map { Font.custom(CmsPortalTheme.faceName(family: $0, weight: weight), fixedSize: size) } ?? font.weight(weight)
         if style.italic { font = font.italic() }
-        if family == nil, style.family == nil, style.size == nil {
+        if siteFamily == nil, family == nil, style.family == nil, style.size == nil {
             // Neither family nor size from the site: the text style itself, as
             // before site text styles, whose lines are taller than a bare size's
             // (17 pt body is 22 pt a line, not 20).

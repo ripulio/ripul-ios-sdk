@@ -8,6 +8,7 @@
       "offering": "join_offer",
       "entitlements": "my_membership",
       "confirm": "confirm_membership",
+      "signature": "sign_offer",
       "paywall": "join"
     },
     "links": [
@@ -26,11 +27,25 @@
     },
     {
       "slug": "my_visit"
+    },
+    {
+      "slug": "sign_offer"
     }
   ],
   "mutations": [
     {
       "slug": "confirm_membership"
+    },
+    {
+      "slug": "say_why",
+      "name": "Leave the museum",
+      "action": {
+        "enabled": true,
+        "operation": "insert",
+        "inputs": [{ "name": "why", "label": "What we could do better", "type": "string", "required": true }],
+        "form": { "title": "Leaving?", "submitLabel": "Send", "sections": [{ "items": ["why"] }] },
+        "after": { "open": { "page": "stay" } }
+      }
     },
     {
       "slug": "book_visit",
@@ -256,6 +271,52 @@
       }
     },
     {
+      "id": "stay",
+      "slug": "stay",
+      "title": "Before you go",
+      "bodyType": "blocks",
+      "sells": { "placement": "leaving", "source": "membership" },
+      "blocks": {
+        "layout": "list",
+        "items": [
+          {
+            "id": "stay-offer",
+            "type": "layout",
+            "props": {
+              "query": "host:store_state",
+              "root": {
+                "kind": "stack",
+                "gap": "lg",
+                "padding": "lg",
+                "children": [
+                  { "kind": "text", "text": "{headline}", "style": "title", "weight": "bold" },
+                  {
+                    "kind": "text",
+                    "text": "{terms}. Renews until you cancel, any time, in Settings.",
+                    "color": "mutedText",
+                    "when": { "column": "terms", "empty": false }
+                  },
+                  {
+                    "kind": "row",
+                    "background": "primary",
+                    "radius": "md",
+                    "padding": "md",
+                    "when": { "column": "plans", "equals": "ready" },
+                    "disabled": { "column": "busy", "equals": true },
+                    "tap": { "store": "purchase" },
+                    "children": [{ "kind": "text", "text": "{button}", "color": "onFill", "weight": "semibold" }]
+                  },
+                  { "kind": "text", "text": "{message}", "color": "error", "when": { "column": "phase", "equals": "failed" } },
+                  { "kind": "text", "text": "Leave anyway", "color": "primary", "height": 44, "tap": { "store": "manage" } },
+                  { "kind": "text", "text": "Restore purchases", "color": "primary", "height": 44, "tap": { "store": "restore" } }
+                ]
+              }
+            }
+          }
+        ]
+      }
+    },
+    {
       "id": "membership",
       "slug": "membership",
       "title": "Membership",
@@ -315,6 +376,14 @@
                     "tap": {
                       "store": "manage"
                     }
+                  },
+                  {
+                    "kind": "text",
+                    "text": "I’m thinking of leaving",
+                    "color": "primary",
+                    "height": 44,
+                    "when": { "entitled": "print_room" },
+                    "tap": { "open": { "form": { "mutationSlug": "say_why" } } }
                   }
                 ]
               }

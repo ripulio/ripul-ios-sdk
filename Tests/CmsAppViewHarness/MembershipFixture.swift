@@ -88,12 +88,24 @@ private final class MembershipServer: URLProtocol {
             return rows([["key": "print_room", "active": member, "store": member ? "apple" : "", "account_stamp": "6d757365-756d-4000-8000-000000000009"]])
         case "/v1/cms-definitions/museum/queries/my_visit/run":
             return rows([["name": "Grace", "guest": true]])
+        case "/v1/cms-definitions/museum/queries/sign_offer/run":
+            // Apple's promotional offers are signed by the server that makes them. The check hands this one its key.
+            let told = try told()
+            guard let key = MuseumOfferKey(handed: ProcessInfo.processInfo.environment["MUSEUM_KEY"]) else { return rows([]) }
+            let offer = told["offer_id"] ?? "", plan = told["product_id"] ?? "", app = Bundle.main.bundleIdentifier ?? ""
+            return rows([CommandLine.arguments.contains("--signed-in-parts")
+                ? try key.signsInParts(offer, of: plan, for: told["account_stamp"] ?? "", in: app)
+                : try key.signs(offer, of: plan, in: app)])
         case "/v1/cms-definitions/museum/queries/join_offer/run":
+            if try told()["placement"] == "leaving" { return rows([["headline": "Before you go", "credit": ["offer": "leaving"]]]) }
             return rows([halfTerm
                 ? ["headline": "Half-term in the print room", "subheadline": "Bring somebody small. {first_offer}, then {price}.", "credit": ["offer": "half-term"]]
                 : ["headline": "The print room is for members", "subheadline": "Twelve prints, changed each month.", "credit": ["offer": "standard"]]])
         case "/v1/cms-definitions/museum/queries/memberships/run":
             let bullets = ["Every print, up close", "Bring a guest", "No tours booked out"]
+            if try told()["placement"] == "leaving" {
+                return rows([["product_id": "museum.member.monthly", "offer_id": "stay", "title": "Monthly", "button": "Stay for {first_saving_percent}% off", "entitlements": ["print_room"]]])
+            }
             let month: [String: Any] = ["product_id": "museum.member.monthly", "title": "Monthly", "subtitle": halfTerm ? "{first_offer}" : "",
                                         "button": "Join for {price} a month", "bullets": bullets, "entitlements": ["print_room"]]
             let year: [String: Any] = ["product_id": "museum.member.yearly", "title": "Yearly", "subtitle": "{price_per_month} a month", "badge": "Save {saving_percent}%",
@@ -101,22 +113,23 @@ private final class MembershipServer: URLProtocol {
             return rows(halfTerm ? [month] : [year, month])
         case "/v1/cms-definitions/museum/mutations/confirm_membership/run":
             guard Self.state.till else { throw URLError(.timedOut) }
-            let told = try JSONSerialization.jsonObject(with: sent()) as? [String: Any]
-            Self.state.soldBy = (told?["params"] as? [String: Any]).flatMap { Self.plain($0["offer"]) } ?? "nobody"
+            Self.state.soldBy = try told()["offer"] ?? "nobody"
             let message = "Welcome. You joined with the \(Self.state.soldBy!) offer."
             return try JSONSerialization.data(withJSONObject: ["ok": true, "affectedRows": 1, "result": ["outcome": "granted", "message": message]] as [String: Any])
+        case "/v1/cms-definitions/museum/mutations/say_why/run":
+            return try JSONSerialization.data(withJSONObject: ["ok": true, "affectedRows": 1] as [String: Any])
         case "/v1/cms-definitions/museum/mutations/book_visit/run":
-            let told = (try JSONSerialization.jsonObject(with: sent()) as? [String: Any])?["params"] as? [String: Any]
-            Self.state.bookings.append(told?["guest"] == nil ? "alone" : "with a guest")
+            Self.state.bookings.append(try told()["guest"] == nil ? "alone" : "with a guest")
             return try JSONSerialization.data(withJSONObject: ["ok": true, "affectedRows": 1] as [String: Any])
         default:
             throw URLError(.unsupportedURL)
         }
     }
 
-    /// A parameter is sent as itself, or as `{ type, value }`.
-    private static func plain(_ value: Any?) -> String? {
-        (value as? String) ?? ((value as? [String: Any])?["value"] as? String)
+    /// What the phone sent with it. A parameter is sent as itself, or as `{ type, value }`.
+    private func told() throws -> [String: String] {
+        let params = (try JSONSerialization.jsonObject(with: sent()) as? [String: Any])?["params"] as? [String: Any] ?? [:]
+        return params.compactMapValues { value in (((value as? [String: Any])?["value"]) ?? value).map { "\($0)" } }
     }
 
     private func rows(_ rows: [[String: Any]]) -> Data {

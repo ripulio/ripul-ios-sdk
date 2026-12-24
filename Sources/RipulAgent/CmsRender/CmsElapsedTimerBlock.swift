@@ -55,7 +55,7 @@ struct CmsElapsedTimerBlockView: View {
             } else if row == nil, !isLoaded {
                 // Still loading for the first time: no empty text yet.
                 Color.clear.frame(height: 96)
-            } else if row != nil, timer.start != nil {
+            } else if row != nil, timer.ticks {
                 TimelineView(.periodic(from: .now, by: 1)) { context in
                     face(timer.state(row: row, now: context.date), timer: timer)
                 }

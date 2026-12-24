@@ -249,9 +249,10 @@ struct CmsBlockView: View {
     ]
 
     /// True when a hidden/offstage block still needs to remain mounted off-screen
-    /// because it publishes initial selections or query parameters.
+    /// because it publishes initial selections or query parameters. A record navigator
+    /// that stands aside does too; one that is hidden is left out, as before.
     static func keepsMountedOffstage(_ block: CmsBlock) -> Bool {
-        offstagePublisherTypes.contains(block.type)
+        offstagePublisherTypes.contains(block.type) || block.type == "recordNavigator"
     }
 
     var body: some View {
@@ -264,6 +265,9 @@ struct CmsBlockView: View {
                     .opacity(0)
                     .allowsHitTesting(false)
                     .accessibilityHidden(true)
+            } else if !tabHidden, let query = runtime.unread(block.props.object("visibleWhen")) {
+                // It shows only while this query says so, and nothing else on the page may read it.
+                Color.clear.frame(width: 0, height: 0).onAppear { runtime.ensureLoaded(query) }
             } else {
                 EmptyView()
             }
@@ -440,6 +444,7 @@ struct CmsBlockContainerView: View {
         if runtime.isSectionHidden(block) { return true }
         if let on = block.visibleOn, !on.isEmpty, !on.contains("mobile") { return true }
         if let cond = block.props.object("visibleWhen"), !runtime.conditionHolds(cond) { return true }
+        if block.type == "recordNavigator" { return CmsRecordNavigatorBlockView.standsAside(block, runtime: runtime) }
         return false
     }
 

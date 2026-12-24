@@ -419,7 +419,8 @@ struct CmsDurationListPanel: View {
             .background(.thinMaterial, in: RoundedRectangle(cornerRadius: 16))
         }
         .cmsAnchoredPopover(isPresented: Binding(get: { choosingEnd == isEnd },
-                                                set: { if !$0 { choosingEnd = nil } }), tint: tint) {
+                                                set: { if !$0 { choosingEnd = nil } }), tint: tint,
+                            popoverSize: CmsFloatingDatePicker.popoverSize) {
             CmsFloatingDatePicker(label: label, selection: $proposed, lower: nil,
                                   dateOnly: false, timeOnly: sameDay) {
                 let minute = Calendar.current.dateInterval(of: .minute, for: proposed)?.start ?? proposed

@@ -54,10 +54,16 @@ struct CmsSampleStore: CmsSubscriptionStore {
     func manage() async { await MainActor.run { server.opens = [] } }
 }
 
-/// `{ store: 'choose' }` on a plan, `{ store: 'purchase' }`, `{ store: 'restore' }`, `{ store: 'manage' }` and
-/// `{ store: 'retry' }`. `plan` names the plan to choose or buy: unset is the row's own, or the one that is chosen.
+/// `{ store: 'choose' }` on a plan, `{ store: 'purchase' }`, `{ store: 'offer' }`, `{ store: 'redeem' }`,
+/// `{ store: 'restore' }`, `{ store: 'manage' }` and `{ store: 'retry' }`. `plan` names the plan to choose or buy: unset is
+/// the row's own, or the one that is chosen.
 enum CmsStoreAction: Equatable {
     case choose(String), purchase(String), restore, manage
+    /// Opens the paywall for an occasion the server knows, whatever the person has. A page of its own for one says so itself
+    /// (`CmsPage.sells`).
+    case offer(placement: String, source: String)
+    /// The store's own page for a code.
+    case redeem
     /// Tries again what didn't get an answer: a payment being confirmed, or plans that didn't load.
     case retry
 
@@ -68,6 +74,10 @@ enum CmsStoreAction: Equatable {
         case "purchase"?: self = .purchase(plan)
         case "restore"?: self = .restore
         case "manage"?: self = .manage
+        case "redeem"?: self = .redeem
+        case "offer"?:
+            func said(_ key: String) -> String? { o.string(key).flatMap { $0.isEmpty ? nil : $0 } }
+            self = .offer(placement: said("placement") ?? "in_app", source: said("source") ?? "")
         case "retry"?: self = .retry
         default: return nil
         }
@@ -115,19 +125,28 @@ final class CmsSelling {
     private var ask = Ask()
     private var next: Next?
     private var fromLock = false
+    /// The page they are buying on: the paywall, or one that sells for an occasion of its own.
+    private var sellingPage: String
     private var plans: [CmsJSON]?
     private var offering: Row = [:]
     private var products: [CmsSubscriptions.Product]?
     private var failed = false
     private var offers: [Row] = []
     private var loading: Task<Void, Never>?
+    /// What they could use when that was last known.
+    private var had: Set<String>?
     private var readAt = Date.distantPast
     /// How long to wait before each time the store is asked again for prices it didn't give, in seconds.
     var pauses: [Double] = [1.5, 3, 5, 10]
+    /// The paywall that is opening has its plans and prices already.
+    private var isRead = false
+    /// How long a paywall that opens by itself lets what follows a save settle, and how long it may take in all, in seconds.
+    var itself = (settles: 1.0, takes: 6.0)
 
     init(site: CmsSubscriptions, setup: CmsSellingSetup?, runtime: CmsRuntime) {
         self.site = site
         self.runtime = runtime
+        sellingPage = site.paywall
         let cmsId = runtime.cmsId, keeps = setup != nil && setup?.pretend == nil
         self.keeps = keeps
         let account: @MainActor () -> String? = setup?.account ?? { nil }
@@ -148,7 +167,8 @@ final class CmsSelling {
             entitlements: { [weak runtime] in
                 if let opens = pretend?.opens { return opens }
                 return await runtime?.readAside(site.entitlements)
-            }
+            },
+            sign: site.signature.map { slug in { [weak runtime] in await runtime?.selling?.signature(slug, product: $0, offer: $1, stamp: $2) } }
         ), memory: keeps ? CmsSellingMemory.purchases(cmsId) : .init())
         if keeps { desk.remember = { CmsSellingMemory.keep($0, cmsId: cmsId) } }
         desk.changed = { [weak self] in self?.changed() }
@@ -254,14 +274,73 @@ final class CmsSelling {
     // MARK: The paywall
 
     /// The paywall page is about to open: what is on offer is read afresh, so a change on the server shows at once.
-    func opening() {
+    func opening(on page: String? = nil) {
         if !fromLock {
             ask = Ask()
             next = nil
         }
         fromLock = false
+        sellingPage = page ?? site.paywall
         desk.settle()
+        if !isRead { load() }
+        isRead = false
+    }
+
+    /// Opens the paywall without a tap (`CmsAfterOffer`). It is never shown to somebody who has the plan, or while nobody
+    /// can say; nor with a payment waiting; nor more often than the offer allows; nor over what they have gone on to
+    /// meanwhile. It opens with its plans and prices in it. `otherwise` runs where there is nothing to show them.
+    func offerItself(_ offer: CmsAfterOffer, otherwise: @escaping @MainActor () -> Void) {
+        guard store != nil, pretend == nil, !desk.isBusy, desk.phase != .waiting, desk.phase != .kept, let runtime, let account = self.account(),
+              CmsSubscriptions.answer(desk.entitlements?.map(CmsJSON.object), key: offer.unless) == .no else { return otherwise() }
+        let its = Ask(source: offer.source, placement: offer.placement), begun = Date()
+        ask = its
+        next = nil
         load()
+        let reading = loading
+        Task {
+            // What closes or opens after the save goes first, while the plans are read.
+            try? await Task.sleep(nanoseconds: UInt64(itself.settles * 1_000_000_000))
+            let page = runtime.currentPageSlug
+            await reading?.value
+            // They have gone on to something else, or it took too long: the moment has passed.
+            guard ask == its, loading == reading, runtime.currentPageSlug == page, page != site.paywall, CmsMoment.isQuiet,
+                  Date().timeIntervalSince(begun) < itself.takes else { return }
+            let key = CmsSubscriptions.text(offering["key"]), name = key.isEmpty ? offer.placement : key
+            let shown = CmsSellingMemory.shown(account: account, cmsId: runtime.cmsId)
+            guard !offers.isEmpty, CmsSubscriptions.mayShowItself(offering, shown: shown[name] ?? []) else { return otherwise() }
+            fromLock = true
+            isRead = true
+            runtime.navigate(toPage: site.paywall)
+            CmsSellingMemory.keep(shown.merging([name: (shown[name] ?? []) + [begun]]) { _, new in new }, account: account, cmsId: runtime.cmsId)
+            guard let seen = offer.seen else { return }
+            _ = await runtime.runMutationResult(seen, params: CmsRuntime.textParams(asked.merging(["offer": .string(key)]) { _, new in new }))
+        }
+    }
+
+    /// A page is about to open, whatever asked for it. For one that sells for an occasion of its own (`CmsPage.sells`), what
+    /// is on offer for that is read afresh.
+    func opening(_ slug: String, among pages: [CmsPage]) {
+        if let page = pages.first(where: { $0.slug == slug }) { opening(page) }
+    }
+
+    func opening(_ page: CmsPage) {
+        guard let its = ask(of: page) else { return }
+        ask = its
+        next = nil
+        fromLock = true
+        opening(on: page.slug)
+    }
+
+    /// The same, for a page that is on screen by another way than being opened: a tab's own, one being designed, or one
+    /// somebody has come back to from the paywall. Coming back from anywhere else keeps the plan they had chosen.
+    func shown(_ page: CmsPage) {
+        if let its = ask(of: page), sellingPage != page.slug || ask != its { opening(page) }
+    }
+
+    /// The paywall is told what opened it, so nothing it says itself counts.
+    private func ask(of page: CmsPage) -> Ask? {
+        guard page.slug != site.paywall, let o = page.sells?.objectValue, let placement = o.string("placement"), !placement.isEmpty else { return nil }
+        return Ask(source: o.string("source") ?? "", placement: placement)
     }
 
     /// A page asks for one of these rows. The plans are read for the first that wants them, and again for one opened a
@@ -278,6 +357,16 @@ final class CmsSelling {
     /// Somebody chose another plan: the words beside it are about that one.
     func chosen() { publish() }
 
+    /// What the paywall is open for, as the site's queries are told it.
+    private var asked: Row { ["placement": .string(ask.placement), "entitlement": .string(ask.entitlement), "source": .string(ask.source)] }
+
+    /// The server's signature for one of the store's offers, for this purchase by this person.
+    private func signature(_ slug: String, product: String, offer: String, stamp: String?) async -> Row? {
+        if pretend != nil { return ["sample": .bool(true)] }
+        let about: Row = ["product_id": .string(product), "offer_id": .string(offer), "account_stamp": .string(stamp ?? "")]
+        return await runtime?.readAside(slug, params: CmsRuntime.textParams(asked.merging(about) { _, new in new }))?.first
+    }
+
     private func load() {
         loading?.cancel()
         readAt = Date()
@@ -287,7 +376,7 @@ final class CmsSelling {
         failed = false
         runtime?.setSelectedRows(CmsSubscriptions.offersQuery, rows: [])
         publish()
-        let told = CmsRuntime.textParams(["placement": .string(ask.placement), "entitlement": .string(ask.entitlement), "source": .string(ask.source)])
+        let told = CmsRuntime.textParams(asked)
         loading = Task { [weak self, site, store] in
             guard let runtime = self?.runtime else { return }
             let about = site.offering.map { slug in Task { await runtime.readAside(slug, params: told) } }
@@ -363,6 +452,13 @@ final class CmsSelling {
     // MARK: Buying
 
     func perform(_ action: CmsStoreAction, row: Row?) {
+        if case .offer(let placement, let source) = action {
+            next = nil
+            ask = Ask(source: source, placement: placement)
+            fromLock = true
+            runtime?.navigate(toPage: site.paywall)
+            return
+        }
         guard store != nil else {
             runtime?.showWarning("You can’t buy or change a plan here. Open the app itself to do that.")
             return
@@ -377,6 +473,9 @@ final class CmsSelling {
             Task { await desk.buy(.init(product: product.id, group: product.group), offer: offer, credit: credit) }
         case .restore: Task { await desk.restore() }
         case .manage: Task { await desk.manage() }
+        case .redeem:
+            if pretend != nil { runtime?.showNotice(CmsSubscriptions.sampleBuy) } else { Task { await desk.redeem() } }
+        case .offer: break
         case .retry:
             let kept = desk.phase == .kept
             if kept { Task { await desk.askAgain() } }
@@ -391,12 +490,16 @@ final class CmsSelling {
 
     private func changed() {
         publish()
+        let has = desk.entitlements.map { Set($0.filter { CmsSubscriptions.isOn($0["active"]) }.map { CmsSubscriptions.text($0["key"]) }) }
+        // Bought here, or on another phone: a page may name their plan, or show what it opens, by a read of its own.
+        if let had, let has, had != has { runtime?.askAgain(keepingChoices: true) }
+        if let has { had = has }
         guard desk.phase == .done, let runtime else { return }
         if keeps, let account = account(), let rows = desk.entitlements { CmsSellingMemory.keep(rows, account: account, cmsId: runtime.cmsId) }
         let wanted = next, said = desk.message
         next = nil
         // One approved hours later finds them somewhere else, and leaves them there.
-        let watching = runtime.close(page: site.paywall)
+        let watching = runtime.close(page: sellingPage)
         desk.settle()
         if let said { runtime.showNotice(said) }
         if watching, let wanted, answer(wanted.need, row: wanted.row) == .yes { carryOn(wanted) }
@@ -431,11 +534,17 @@ enum CmsSellingMemory {
 
     private static let writes = DispatchQueue(label: "ripul.cms.selling", qos: .utility)
     private static func purchasesKey(_ cmsId: String) -> String { "ripul.cms.purchases:\(cmsId)" }
+    private static func shownKey(_ account: String, _ cmsId: String) -> String { "ripul.cms.offered:\(cmsId):\(account)" }
     private static func entitlementsKey(_ cmsId: String) -> String { "ripul.cms.entitlements:\(cmsId)" }
 
     static func purchases(_ cmsId: String) -> CmsPurchaseMemory { read(purchasesKey(cmsId)) ?? .init() }
 
     static func keep(_ memory: CmsPurchaseMemory, cmsId: String) { write(memory, purchasesKey(cmsId)) }
+
+    /// When each offer opened by itself for this person, by its key.
+    static func shown(account: String, cmsId: String) -> [String: [Date]] { read(shownKey(account, cmsId)) ?? [:] }
+
+    static func keep(_ shown: [String: [Date]], account: String, cmsId: String) { write(shown, shownKey(account, cmsId)) }
 
     /// The last answer for this person, while it may still be used.
     static func entitlements(_ site: CmsSubscriptions, account: String, cmsId: String, now: Date = Date()) -> [CmsSubscriptions.Row]? {
@@ -449,7 +558,7 @@ enum CmsSellingMemory {
     }
 
     private static func read<T: Decodable>(_ key: String) -> T? {
-        guard let data = UserDefaults.standard.data(forKey: key) else { return nil } // main-thread-ok: once as a site that sells opens, a few hundred bytes
+        guard let data = UserDefaults.standard.data(forKey: key) else { return nil } // main-thread-ok: once as a site that sells opens, and as a paywall opens by itself, a few hundred bytes
         return try? JSONDecoder().decode(T.self, from: data) // main-thread-ok: as above
     }
 

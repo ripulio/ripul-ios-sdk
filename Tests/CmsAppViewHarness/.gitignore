@@ -1,2 +1,3 @@
 CmsAppViewChecks.xcodeproj/
 UITests-Info.plist
+*.xcresult

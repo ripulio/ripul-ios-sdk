@@ -1,5 +1,6 @@
 import RipulCmsCore
 import RipulSubscriptions
+import StoreKit
 import StoreKitTest
 import XCTest
 
@@ -8,12 +9,14 @@ import XCTest
 @MainActor
 final class AppStoreTests: XCTestCase {
     private var session: SKTestSession!
+    private var key: MuseumOfferKey!
     private let store = CmsAppStore()
     private let monthly = "museum.member.monthly", yearly = "museum.member.yearly", patron = "museum.patron.yearly"
     private let stamp = "6d757365-756d-4000-8000-000000000009"
 
     override func setUp() async throws {
-        session = try SKTestSession(contentsOf: XCTUnwrap(Bundle(for: Self.self).url(forResource: "Membership", withExtension: "storekit")))
+        key = MuseumOfferKey()
+        session = try SKTestSession(contentsOf: key.configuration(Bundle(for: Self.self)))
         session.resetToDefaultState()
         session.clearTransactions()
         session.disableDialogs = true
@@ -41,10 +44,10 @@ final class AppStoreTests: XCTestCase {
     func testAPlanIsWhatAppleSaysOfItToThisPerson() async throws {
         let year = try await plan(yearly)
         XCTAssertEqual(year, .init(id: yearly, price: "£39.99", amount: 39.99, currency: "GBP", period: .year, periodCount: 1,
-                                   perMonth: "£3.33", trial: "7 days", group: "22000001"))
+                                   perMonth: "£3.33", first: .init(trial: "7 days"), group: "22000001"))
         let month = try await plan(monthly)
-        XCTAssertEqual(month.firstOffer, "£0.99 a month for 3 months")
-        XCTAssertNil(month.trial)
+        XCTAssertEqual(month.first, .init(words: "£0.99 a month for 3 months", saving: 80))
+        XCTAssertEqual(month.deals, ["stay": .init(words: "£2.49 a month for 3 months", saving: 50)])
         XCTAssertNil(month.perMonth, "it is a month already")
         let all = try await store.products([yearly, "museum.unknown", patron])
         XCTAssertEqual(Set(all.map(\.id)), [yearly, patron], "one Apple doesn’t know is left out")
@@ -53,9 +56,50 @@ final class AppStoreTests: XCTestCase {
     func testATrialIsPromisedOnlyToSomebodyWhoCanStillHaveOne() async throws {
         await store.close(try await bought(yearly))
         let after = try await plan(yearly)
-        XCTAssertNil(after.trial)
+        XCTAssertNil(after.first.trial)
         let other = try await plan(monthly)
-        XCTAssertNil(other.firstOffer, "one offer in a group, once")
+        XCTAssertEqual(other.first, .init(), "one offer in a group, once")
+    }
+
+    // MARK: An offer for one person
+
+    /// As the server signs it for this iPhone's test store: iOS 26's takes one signed text, and the ones before it four parts.
+    private func signed(_ offer: String) throws -> CmsJSON {
+        let app = Bundle.main.bundleIdentifier ?? "", row: [String: Any]
+        if #available(iOS 26.0, *) { row = try key.signs(offer, of: monthly, in: app) } else { row = try key.signsInParts(offer, of: monthly, for: stamp, in: app) }
+        return try JSONDecoder().decode(CmsJSON.self, from: JSONSerialization.data(withJSONObject: row))
+    }
+
+    func testAnOfferForOnePersonIsBoughtWithTheServersSignature() async throws {
+        // Apple makes these to people who have a plan, or had one. This one has run out: somebody who has it still would get
+        // the offer from their next payment on, which the test store doesn't show.
+        await store.close(try await bought(monthly))
+        try session.expireSubscription(productIdentifier: monthly)
+        let taken = await store.buy(monthly, stamp: stamp, offer: ["offer_id": .string("stay"), "signed": try signed("stay")])
+        guard case .bought(let purchase) = taken else { return XCTFail("\(taken)") }
+        XCTAssertEqual(purchase.product, monthly)
+        XCTAssertEqual(purchase.stamped, stamp)
+        let paid = try XCTUnwrap(session.allTransactions().first { String($0.identifier) == purchase.id })
+        XCTAssertEqual(paid.productIdentifier, monthly)
+        for await result in Transaction.currentEntitlements {
+            guard case .verified(let transaction) = result, String(transaction.id) == purchase.id else { continue }
+            XCTAssertEqual(transaction.offerID, "stay")
+            XCTAssertEqual(transaction.price, Decimal(string: "2.49"))
+            return
+        }
+        XCTFail("the store has no record of it")
+    }
+
+    /// One signed wrongly gets Apple's own alert, so it is among the checks on screen (MembershipChecks).
+    func testAnOfferNobodySignedOrAppleDoesNotHaveBuysNothing() async throws {
+        await store.close(try await bought(monthly))
+        let unsigned = await store.buy(monthly, stamp: stamp, offer: ["offer_id": .string("stay"), "signed": .null])
+        let gone = await store.buy(monthly, stamp: stamp, offer: ["offer_id": .string("half-term"), "signed": try signed("half-term")])
+        for taken in [unsigned, gone] {
+            guard case .failed(let said) = taken else { return XCTFail("\(taken)") }
+            XCTAssertFalse(said.isEmpty)
+        }
+        XCTAssertEqual(session.allTransactions().count, 1, "never the plan at its full price instead")
     }
 
     func testAPurchaseIsStampedAndStaysOpenUntilItIsClosed() async throws {

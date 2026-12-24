@@ -1,7 +1,22 @@
-#if os(iOS)
 import SwiftUI
 import XCTest
 @testable import RipulAgent
+
+/// `startColumn`: which record it opens on, held to the web's rule (useRecordCursor.test.ts).
+final class CmsRecordNavigatorStartTests: XCTestCase {
+    private func opens(on column: String, _ rows: [[String: CmsJSON]]) -> CmsJSON? {
+        CmsRecordNavigatorBlockView.startRow(rows, column: column)?["id"]
+    }
+
+    func testItOpensOnTheFirstRecordWhoseColumnIsTrue() {
+        let rows: [[String: CmsJSON]] = [["id": .number(1), "now": .bool(false)], ["id": .number(2), "now": .bool(true)], ["id": .number(3), "now": .string("t")]]
+        XCTAssertEqual([opens(on: "", rows), opens(on: "now", rows), opens(on: "now", [rows[0], rows[2]])], [.number(1), .number(2), .number(3)])
+        XCTAssertEqual([opens(on: "now", [rows[0], ["id": .number(4), "now": .null]]), opens(on: "later", rows)], [.number(1), .number(1)], "none does, or it isn't there")
+        XCTAssertNil(opens(on: "now", []))
+    }
+}
+
+#if os(iOS)
 
 final class CmsRecordNavigatorTests: XCTestCase {
     @MainActor

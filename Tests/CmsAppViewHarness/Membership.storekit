@@ -30,7 +30,10 @@
           "subscriptionGroupID" : "22000001", "type" : "RecurringSubscription", "winbackOffers" : [ ]
         },
         {
-          "adHocOffers" : [ ], "codeOffers" : [ ], "displayPrice" : "4.99", "familyShareable" : false, "groupNumber" : 2,
+          "adHocOffers" : [
+            { "displayPrice" : "2.49", "internalID" : "4D550021", "numberOfPeriods" : 3, "offerID" : "stay", "paymentMode" : "payAsYouGo", "referenceName" : "Stay a member", "subscriptionPeriod" : "P1M" }
+          ],
+          "codeOffers" : [ ], "displayPrice" : "4.99", "familyShareable" : false, "groupNumber" : 2,
           "internalID" : "4D550002",
           "introductoryOffer" : { "displayPrice" : "0.99", "internalID" : "4D550012", "numberOfPeriods" : 3, "paymentMode" : "payAsYouGo", "subscriptionPeriod" : "P1M" },
           "localizations" : [ { "description" : "The print room", "displayName" : "Member (Monthly)", "locale" : "en_GB" } ],

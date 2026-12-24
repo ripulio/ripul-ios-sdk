@@ -35,9 +35,7 @@ struct CmsReviewRequest: Equatable {
             guard isDue(installed: await Self.installed()) else { return }
             // What closes or opens after the save goes first. With something still open the moment has gone; there will be another.
             try? await Task.sleep(for: .seconds(1.5))
-            guard let scene = UIApplication.shared.connectedScenes.compactMap({ $0 as? UIWindowScene })
-                .first(where: { $0.activationState == .foregroundActive }),
-                !scene.windows.contains(where: { $0.rootViewController?.presentedViewController != nil }) else { return }
+            guard CmsMoment.isQuiet, let scene = CmsMoment.scene else { return }
             AppStore.requestReview(in: scene)
         }
         #endif
@@ -50,4 +48,17 @@ struct CmsReviewRequest: Equatable {
             return try? folder?.resourceValues(forKeys: [.creationDateKey]).creationDate
         }.value
     }
+}
+
+/// Whether something may come up by itself now: the app is in front, with nothing open over its pages.
+@MainActor
+enum CmsMoment {
+    #if os(iOS)
+    static var scene: UIWindowScene? {
+        UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first { $0.activationState == .foregroundActive }
+    }
+    static var isQuiet: Bool { scene.map { !$0.windows.contains { $0.rootViewController?.presentedViewController != nil } } ?? false }
+    #else
+    static let isQuiet = true
+    #endif
 }

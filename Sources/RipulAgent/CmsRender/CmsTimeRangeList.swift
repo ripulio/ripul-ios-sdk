@@ -176,7 +176,7 @@ private struct CmsRangeClock: View {
         }
         .accessibilityLabel(title).accessibilityValue(value ?? "")
         .cmsInspectorID("Cms.timeRanges." + title.lowercased())
-        .cmsAnchoredPopover(isPresented: $open, tint: tint, onClose: {
+        .cmsAnchoredPopover(isPresented: $open, tint: tint, popoverSize: CmsFloatingDatePicker.popoverSize, onClose: {
             let parts = Calendar(identifier: .gregorian).dateComponents([.hour, .minute], from: selection)
             if let h = parts.hour, let m = parts.minute { apply(h * 60 + m) }
         }) {

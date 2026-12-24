@@ -9,6 +9,7 @@ final class CmsSellingTests: XCTestCase {
     private final class Shop: CmsSubscriptionStore, @unchecked Sendable {
         let name = "apple"
         var bought: [String] = []
+        var offered: [CmsSubscriptions.Row] = []
         var closed: [String] = []
         var asked: [[String]] = []
 
@@ -19,11 +20,13 @@ final class CmsSellingTests: XCTestCase {
             asked.append(ids)
             if asked.count <= emptyAnswers { return [] }
             return ids.map { .init(id: $0, price: $0 == "pro_year" ? "£39.99" : "£4.99", amount: $0 == "pro_year" ? 39.99 : 4.99,
-                                   currency: "GBP", period: $0 == "pro_year" ? .year : .month, periodCount: 1, group: "1") }
+                                   currency: "GBP", period: $0 == "pro_year" ? .year : .month, periodCount: 1,
+                                   deals: $0 == "pro_year" ? [:] : ["stay": .init(words: "£2.49 a month for 3 months", saving: 50)], group: "1") }
         }
         func renewing() async -> [CmsSubscriptions.Renewing]? { [] }
         func buy(_ product: String, stamp: String?, offer: CmsSubscriptions.Row) async -> CmsPurchaseResult {
             bought.append(product)
+            offered.append(offer)
             return .bought(CmsPurchase(id: "t1", original: "t1", product: product, first: true, signed: "signed", bought: Date()))
         }
         func open() async -> [CmsPurchase] { [] }
@@ -105,6 +108,183 @@ final class CmsSellingTests: XCTestCase {
     /// Nobody has answered yet, then the server has.
     private func ready() async {
         await wait("what they may use is read") { if case .ok = runtime.state(for: CmsSubscriptions.entitlementsQuery) { return true } else { return false } }
+    }
+
+    // MARK: An occasion, and an offer for one person
+
+    private func page(_ slug: String, sells: String) -> CmsPage {
+        var page = CmsPage(id: slug, slug: slug, title: slug, bodyType: "blocks")
+        page.sells = json(sells)
+        return page
+    }
+
+    /// Somebody about to leave comes to a page that says itself what it sells for, with an offer the server makes them and
+    /// the store prices.
+    func testAPageForAnOccasionSellsAtTheOfferTheServerMade() async {
+        let signs = site.replacingOccurrences(of: #""paywall""#, with: #""signature": "sign_offer", "paywall""#)
+        runtime.sell(CmsSubscriptions(json(signs)))
+        server["plans"] = rows(#"[{ "product_id": "pro_month", "offer_id": "stay", "title": "Stay with us", "button": "Stay for {first_saving_percent}% off", "entitlements": ["reports_export"] }]"#)
+        server["my_entitlements"] = rows(#"[{ "key": "reports_export", "active": true, "store": "apple", "account_stamp": "A-7" }]"#)
+        server["sign_offer"] = rows(#"[{ "key_id": "K", "nonce": "n", "signature": "s", "timestamp": 1 }]"#)
+        // Words of its own for the terms win over the plan's, so this offering has none.
+        server["offering"] = rows(#"[{ "headline": "Before you go" }]"#)
+        var left: [String] = []
+        runtime.closePushedPage = { left.append($0); return true }
+        await ready()
+        runtime.selling?.opening(page("stay", sells: #"{ "placement": "cancellation", "source": "account" }"#))
+        await wait("the offer is drawn") { state["plans"] == .string("ready") }
+        XCTAssertEqual(["placement", "source", "entitlement"].map { said("plans", $0) }, [.string("cancellation"), .string("account"), .string("")])
+        XCTAssertEqual(state["button"], .string("Stay for 50% off"))
+        XCTAssertEqual(state["terms"], .string("£2.49 a month for 3 months, then £4.99 a month"))
+        XCTAssertNil(told["sign_offer"], "nothing is signed for somebody who is only looking")
+
+        tap(#"{ "store": "purchase" }"#)
+        await wait("bought") { !left.isEmpty }
+        XCTAssertEqual(["product_id", "offer_id", "account_stamp", "placement"].map { said("sign_offer", $0) },
+                       [.string("pro_month"), .string("stay"), .string("A-7"), .string("cancellation")])
+        XCTAssertEqual(shop.offered.first?["signed"]?.objectValue?["key_id"], .string("K"))
+        XCTAssertEqual(said("confirm_purchase", "offer_id"), .string("stay"))
+        XCTAssertEqual(left, ["stay"], "the page they bought on closes, not the paywall")
+        XCTAssertFalse(offers.contains { $0["signed"] != nil }, "a signature is never among what a page can draw")
+    }
+
+    /// Back from the small print the plan they chose is still chosen. Back from the paywall the page is about its own
+    /// occasion again. A tab's own page is never opened, only shown.
+    func testComingBackToAPageForAnOccasion() async {
+        await ready()
+        let payday = page("payday", sells: #"{ "placement": "payday" }"#)
+        runtime.selling?.shown(payday)
+        await wait("the plans are drawn") { offers.count == 2 }
+        XCTAssertEqual(said("plans", "placement"), .string("payday"))
+        tap(#"{ "store": "choose" }"#, row: offers[0])
+        runtime.selling?.shown(payday)
+        XCTAssertEqual(state["name"], .string("Monthly"))
+
+        runtime.navigate(toPage: "premium")
+        await wait("the paywall has its own") { said("plans", "placement") == .string("in_app") }
+        runtime.selling?.shown(payday)
+        await wait("asked again") { said("plans", "placement") == .string("payday") }
+
+        // The paywall is told what opened it, whatever it says itself.
+        runtime.navigate(toPage: "premium")
+        runtime.selling?.opening(page("premium", sells: #"{ "placement": "payday" }"#))
+        await wait("asked for itself") { said("plans", "placement") == .string("in_app") }
+    }
+
+    /// A page can name somebody's plan by a read of its own, so what has been read is read again once it changes.
+    func testWhatIsOnScreenIsReadAgainWhenTheirPlanChanges() async {
+        server["me"] = rows(#"[{ "plan": "Basic" }]"#)
+        runtime.ensureLoaded("me")
+        await wait("it is read") { !shown("me").isEmpty }
+        await ready()
+        runtime.navigate(toPage: "premium")
+        await wait("the plans are priced") { offers.count == 2 }
+        XCTAssertEqual(shown("me").first?["plan"], .string("Basic"))
+        server["me"] = rows(#"[{ "plan": "Premium" }]"#)
+        tap(#"{ "store": "purchase" }"#)
+        await wait("read again") { shown("me").first?["plan"] == .string("Premium") }
+    }
+
+    /// A block that shows only while a query has rows (payday's time left, on a page opened from an email) is hidden until it
+    /// has been read, so it says what to read.
+    func testAHiddenBlockSaysWhichQueryItWaitsFor() async {
+        server["payday_offer"] = rows(#"[{ "id": "7" }]"#)
+        let when = json(#"{ "rows": "payday_offer" }"#).objectValue
+        XCTAssertFalse(runtime.conditionHolds(when))
+        XCTAssertEqual(runtime.unread(when), "payday_offer")
+        runtime.ensureLoaded("payday_offer")
+        await wait("it is read") { runtime.conditionHolds(when) }
+        XCTAssertNil(runtime.unread(when))
+        XCTAssertNil(runtime.unread(json(#"{ "entitled": "reports_export" }"#).objectValue), "what somebody may use is read anyway")
+    }
+
+    func testWithNoPageOfItsOwnAnOccasionOpensThePaywall() async {
+        await ready()
+        tap(#"{ "store": "offer", "placement": "onboarding" }"#)
+        XCTAssertEqual(runtime.pendingNavigation?.pageSlug, "premium")
+        await wait("the plans are asked for") { said("plans", "placement") == .string("onboarding") }
+        // Opened again by its own tab or row, it is about nothing in particular.
+        runtime.navigate(toPage: "premium")
+        await wait("asked again") { said("plans", "placement") == .string("in_app") }
+    }
+
+    // MARK: By itself
+
+    private let offered = #"{ "placement": "in_app", "source": "visits", "when": "result.offer", "unless": "reports_export", "seen": "offer_seen" }"#
+
+    /// Saves a visit on a site where that can be followed by the paywall, and waits until what follows it has had its turn.
+    private func save(_ answer: String = #"{ "offer": true }"#, instead: @escaping @MainActor () -> Void = {}) async {
+        runtime.selling?.itself.settles = 0.05
+        let offer = CmsAfterOffer(json(offered), result: json(answer))
+        guard let offer else { return instead() }
+        runtime.selling?.offerItself(offer, otherwise: instead)
+        try? await Task.sleep(nanoseconds: 200_000_000)
+    }
+
+    /// After a save the server marks, the paywall opens with its plans and prices in it, the server is told, and the
+    /// offer's own limits hold it back the next time. A tap still opens it.
+    func testThePaywallOpensByItselfWhenTheServerSaysSo() async throws {
+        server["offering"] = rows(#"[{ "key": "standard", "headline": "Get your reports", "cooldown_hours": 24 }]"#)
+        runtime.mutationDefs["save_visit"] = try JSONDecoder().decode(CmsMutationDef.self, from: Data("""
+        { "slug": "save_visit", "action": { "enabled": true, "operation": "custom", "inputs": [], "after": { "offer": \(offered) } } }
+        """.utf8))
+        runtime.mutationExecutor = { [unowned self] slug, params in
+            told[slug] = params ?? [:]
+            return CmsClient.MutationRunResult(affectedRows: 1, result: json(#"{ "offer": true }"#))
+        }
+        await ready()
+        runtime.selling?.itself.settles = 0.05
+        _ = await runtime.runMutationResult("save_visit", params: nil)
+        await wait("it opens") { runtime.pendingNavigation?.pageSlug == "premium" }
+        XCTAssertEqual(offers.count, 2, "with its plans in it")
+        XCTAssertEqual(shop.asked.count, 1, "which are not read again as it opens")
+        XCTAssertEqual(["placement", "source", "entitlement"].map { said("plans", $0) }, [.string("in_app"), .string("visits"), .string("")])
+        await wait("the server is told") { said("offer_seen", "offer") == .string("standard") }
+
+        runtime.pendingNavigation = nil
+        var instead = 0
+        await save { instead += 1 }
+        XCTAssertNil(runtime.pendingNavigation, "not again within a day")
+        XCTAssertEqual(instead, 1, "so the question about the app has its turn")
+        tap(export)
+        XCTAssertEqual(runtime.pendingNavigation?.pageSlug, "premium", "a tap opens it all the same")
+    }
+
+    /// Never for somebody who has it, while nobody can say, where nothing can be bought or is on offer, or over what they
+    /// have gone on to.
+    func testThePaywallKeepsAwayWhereItIsNotWanted() async {
+        var instead = 0
+        server["my_entitlements"] = nil
+        runtime.sell(nil)
+        runtime.sell(CmsSubscriptions(json(site)))
+        await save { instead += 1 }
+        XCTAssertEqual(instead, 1, "nobody can say what they have")
+        server["my_entitlements"] = []
+        await runtime.selling?.catchUp()
+        await ready()
+        await save(#"{ "offer": false }"#) { instead += 1 }
+        await save("{}") { instead += 1 }
+        XCTAssertEqual(instead, 3, "the server didn't say so")
+        server["plans"] = []
+        await save { instead += 1 }
+        XCTAssertEqual(instead, 4, "nothing is on offer")
+        server["plans"] = rows(monthAndYear)
+
+        runtime.selling?.itself.settles = 0.05
+        runtime.selling?.offerItself(CmsAfterOffer(json(offered), result: json(#"{ "offer": true }"#))!) { instead += 1 }
+        try? await Task.sleep(nanoseconds: 20_000_000)
+        tap(export)
+        runtime.pendingNavigation = nil
+        try? await Task.sleep(nanoseconds: 200_000_000)
+        XCTAssertNil(runtime.pendingNavigation, "they opened it themselves, for something else")
+        XCTAssertEqual(said("plans", "entitlement"), .string("reports_export"))
+        XCTAssertEqual(instead, 4, "and nothing is asked over it")
+
+        server["my_entitlements"] = rows(#"[{ "key": "reports_export", "active": true }]"#)
+        await runtime.selling?.catchUp()
+        await save { instead += 1 }
+        XCTAssertNil(runtime.pendingNavigation, "they have it")
+        XCTAssertEqual(instead, 5)
     }
 
     // MARK: The lock

@@ -1028,7 +1028,9 @@ public final class CmsRuntime: ObservableObject {
         public let id = UUID()
         public let after: CmsMutationAfter
         public let result: CmsJSON?
-        /// Asked last, once the steps are done (`after.askForReview`).
+        /// What goes last, once the steps are done: the paywall (`after.offer`), or else the question about the app
+        /// (`after.askForReview`).
+        var offer: CmsAfterOffer?
         var review: CmsReviewRequest?
     }
     @Published public var pendingAfter: PendingAfter?
@@ -1051,11 +1053,12 @@ public final class CmsRuntime: ObservableObject {
         }
         #endif
         let after = mutationDefs[slug]?.action?.after
+        let offer = CmsAfterOffer(after?.objectValue?["offer"], result: result)
         let review = CmsReviewRequest(after?.objectValue?["askForReview"], result: result, app: siteApp)
         if let steps = CmsMutationAfter(after) {
-            pendingAfter = PendingAfter(after: steps, result: result, review: review)
+            pendingAfter = PendingAfter(after: steps, result: result, offer: offer, review: review)
         } else {
-            review?.ask()
+            endWith(offer, review)
         }
     }
     /// Slug of the page currently rendered — drives nav active states.
@@ -2771,7 +2774,7 @@ public final class CmsRuntime: ObservableObject {
     }
 
     /// Every query in use is asked for again, and shows what it had until its answer is in.
-    private func askAgain(keepingChoices: Bool) {
+    func askAgain(keepingChoices: Bool) {
         invalidateOptions(keepingRows: keepingChoices)
         let activeSlugs = Array(queryStorage.keys)
         clearAllCaches()
@@ -3211,6 +3214,12 @@ public final class CmsRuntime: ObservableObject {
             }
         }
         return nil
+    }
+
+    /// The query a `visibleWhen` asks about, while nobody has read it: until then nobody can say whether it holds.
+    func unread(_ cond: [String: CmsJSON]?) -> String? {
+        guard let query = cond?.string("rows") ?? cond?.string("querySlug"), !query.isEmpty, case .idle = state(for: query) else { return nil }
+        return query
     }
 
     /// Evaluate a generic `visibleWhen` object (`querySlug`, `fallbackQuery?`, `column`,

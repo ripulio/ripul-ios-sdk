@@ -5,14 +5,17 @@
 #   PLAYGROUND_SITE_KEY=<the scratch site's publishable key> bash run.sh <udid> [screenshot dir]
 # ONLY="<class[/test]> …" runs those alone. The museum that sells memberships needs no key:
 #   ONLY="MembershipChecks AppStoreTests" bash run.sh <udid> [screenshot dir]
+# Nor does the guide who adds tours from a calendar: ONLY="CalendarChecks NavigatorChecks"
+# RESULTS=<path>.xcresult keeps the run's pictures: xcrun xcresulttool export attachments --path … --output-path …
 set -euo pipefail
 ROOT="$(cd "$(dirname "$0")" && pwd)"
 UDID="${1:?simulator UDID}"
 SHOTS="${2:-/tmp/cms-app-view-shots}"
 mkdir -p "$SHOTS"
 export DEVELOPER_DIR="${DEVELOPER_DIR:-/Applications/Xcode-27.1.app/Contents/Developer}"
-# A throwaway DerivedData outside the sanctioned paths, removed when done.
-DD=/tmp/ripul-cms-app-view-tests
+# A throwaway DerivedData outside the sanctioned paths, removed when done. One for each checkout: two chats' runs would
+# otherwise build into the same one, and the first to end would delete it.
+DD="/tmp/ripul-cms-app-view-tests-$(printf %s "$ROOT" | shasum | cut -c1-8)"
 trap 'rm -rf "$DD"' EXIT
 xcodegen generate --spec "$ROOT/project.yml"
 only=()
@@ -21,5 +24,5 @@ for one in ${ONLY:-}; do
 done
 [ -n "${ONLY:-}" ] || : "${PLAYGROUND_SITE_KEY:?set it to the publishable key of the scratch site}"
 KEY="${PLAYGROUND_SITE_KEY:-}"
-TEST_RUNNER_CMS_SHOTS="$SHOTS" TEST_RUNNER_PLAYGROUND_SITE_KEY="$KEY" xcodebuild test -project "$ROOT/CmsAppViewChecks.xcodeproj" -scheme CmsAppViewChecks \
+TEST_RUNNER_CMS_SHOTS="$SHOTS" TEST_RUNNER_PLAYGROUND_SITE_KEY="$KEY" xcodebuild test -project "$ROOT/CmsAppViewChecks.xcodeproj" -scheme CmsAppViewChecks ${RESULTS:+-resultBundlePath "$RESULTS"} \
   -destination "platform=iOS Simulator,id=$UDID" -derivedDataPath "$DD" -parallel-testing-enabled NO PLAYGROUND_SITE_KEY="$KEY" ${only[@]+"${only[@]}"}

@@ -676,6 +676,15 @@ struct CmsMastheadFill: View {
     }
 }
 
+private struct CmsScrollsOverKey: EnvironmentKey { static let defaultValue: CGFloat = 0 }
+extension EnvironmentValues {
+    /// How far what scrolls may go up over the masthead behind it: nothing when it is cut at the band's foot.
+    var cmsScrollsOver: CGFloat {
+        get { self[CmsScrollsOverKey.self] }
+        set { self[CmsScrollsOverKey.self] = newValue }
+    }
+}
+
 /// The site's masthead behind a scrolling screen (a `List` or `Form`): the band
 /// under the status bar (and the navigation bar, when there is one) with the
 /// title big in it, the first section starting the style's `overlap` up into
@@ -737,6 +746,7 @@ struct CmsMastheadChrome: ViewModifier {
             .contentShape(CmsBelowLine(cut: leadingBack == nil ? nil : max(0, bandHeight - style.overlap)))
             #endif
             .scrollContentBackground(.hidden)
+            .environment(\.cmsScrollsOver, under ? 0 : max(0, bandHeight - style.overlap - listTopMargin))
             .contentMargins(.top, max(0, bandHeight - style.overlap - listTopMargin), for: .scrollContent)
             .background(alignment: .top) {
                 GeometryReader { geometry in

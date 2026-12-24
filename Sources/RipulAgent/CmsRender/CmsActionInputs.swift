@@ -149,6 +149,8 @@ public struct CmsActionInputDef: Codable, Equatable, Identifiable {
     public var suggestionsTitle: String?
     /// A text that is an address: places are suggested as it is typed (`CmsAddressField.swift`).
     public var address: CmsAddressInput? = nil
+    /// A list of events picked from the person's own calendar (`CmsPhoneCalendarList.swift`).
+    public var phoneCalendar: CmsPhoneCalendarSpec? = nil
     public var prefix: String?
     public var suffix: String?
     /// The input or computed value that holds this number's prefix, such as the account's currency sign.

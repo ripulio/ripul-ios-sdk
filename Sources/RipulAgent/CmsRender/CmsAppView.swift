@@ -1271,6 +1271,7 @@ private struct CmsAppTabsView: View {
     private func open(_ slug: String, params: [String: String] = [:]) {
         if !openableSlugs.contains(slug), needsSignIn(slug) { return }
         if needsPlan(slug, params: params) { return }
+        runtime.selling?.opening(slug, among: loader.allPages)
         let section = CmsAppSection.shell(for: slug, pages: loader.allPages, siteShellId: loader.shellPageId)?.slug
         guard var state = nav else {
             // No tab bar: the one stack. Its first page is the landing page.
@@ -1301,6 +1302,7 @@ private struct CmsAppTabsView: View {
     private func pushPage(_ slug: String, params: [String: String] = [:]) {
         if !openableSlugs.contains(slug), needsSignIn(slug) { return }
         if needsPlan(slug, params: params) { return }
+        runtime.selling?.opening(slug, among: loader.allPages)
         if customShellContainer != nil, openableSlugs.contains(slug) {
             dynamicSheetRoute = CmsAppRoute(pageSlug: slug, params: params)
             return

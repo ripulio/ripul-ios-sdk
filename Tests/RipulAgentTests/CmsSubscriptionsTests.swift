@@ -21,6 +21,10 @@ final class CmsSubscriptionsTests: XCTestCase {
         }
     }
 
+    private func firstPrice(_ p: [String: CmsJSON]) -> Rules.FirstPrice {
+        .init(trial: p["trial"]?.stringValue, words: p["firstOffer"]?.stringValue, saving: p["firstSaving"]?.doubleValue.map { Int($0) })
+    }
+
     private func products(_ v: CmsJSON?) throws -> [Rules.Product]? {
         try v?.arrayValue?.map { item in
             let p = try XCTUnwrap(item.objectValue)
@@ -28,7 +32,8 @@ final class CmsSubscriptionsTests: XCTestCase {
                                  amount: try XCTUnwrap(p["amount"]?.doubleValue), currency: try XCTUnwrap(p["currency"]?.stringValue),
                                  period: try XCTUnwrap(Rules.Product.Period(rawValue: p["period"]?.stringValue ?? "")),
                                  periodCount: Int(try XCTUnwrap(p["periodCount"]?.doubleValue)),
-                                 perMonth: p["perMonth"]?.stringValue, trial: p["trial"]?.stringValue, firstOffer: p["firstOffer"]?.stringValue)
+                                 perMonth: p["perMonth"]?.stringValue, first: firstPrice(p),
+                                 deals: Dictionary(uniqueKeysWithValues: (p["deals"]?.arrayValue ?? []).compactMap(\.objectValue).map { ($0["id"]?.stringValue ?? "", firstPrice($0)) }))
         }
     }
 
@@ -56,7 +61,7 @@ final class CmsSubscriptionsTests: XCTestCase {
     }
 
     func testThePlansThatCanBeBought() throws {
-        try cases("offers", atLeast: 9) { name, c in
+        try cases("offers", atLeast: 15) { name, c in
             let rows = Rules.offers(c["plans"]?.arrayValue ?? [], products: try products(c["products"]) ?? [], first: c["first"])
             let want = c["rows"]?.arrayValue ?? []
             XCTAssertEqual(rows.count, want.count, name)
@@ -67,12 +72,37 @@ final class CmsSubscriptionsTests: XCTestCase {
         }
     }
 
+    func testHowMuchLessTheFirstPriceIs() throws {
+        func price(_ v: CmsJSON?) throws -> (amount: Double, period: Rules.Product.Period, count: Int) {
+            let p = try XCTUnwrap(v?.objectValue)
+            return (try XCTUnwrap(p["amount"]?.doubleValue), try XCTUnwrap(Rules.Product.Period(rawValue: p["period"]?.stringValue ?? "")), Int(p["count"]?.doubleValue ?? 0))
+        }
+        try cases("savings", atLeast: 8) { name, c in
+            XCTAssertEqual(Rules.firstSaving(try price(c["first"]), plan: try price(c["plan"])), c["percent"]?.doubleValue.map { Int($0) }, name)
+        }
+    }
+
     func testTheServersAnswerToAPurchase() throws {
         try cases("confirm", atLeast: 6) { name, c in
             let answer = Rules.outcome(c["result"])
             XCTAssertEqual(answer.outcome.rawValue, c["outcome"]?.stringValue, name)
             XCTAssertEqual(answer.message, c["message"]?.stringValue, name)
         }
+    }
+
+    /// How often an offer may open by itself, as the site's server put it: numbers, or words with a number in them.
+    func testHowOftenAnOfferOpensByItself() {
+        let now = Date(timeIntervalSince1970: 1_000_000)
+        func may(_ limits: CmsSubscriptions.Row, _ hoursAgo: Double...) -> Bool {
+            CmsSubscriptions.mayShowItself(limits, shown: hoursAgo.map { now.addingTimeInterval(-$0 * 3600) }, now: now)
+        }
+        XCTAssertTrue(may([:], 0, 1, 2), "no limits")
+        XCTAssertTrue(may(["cooldown_hours": .number(24)]))
+        XCTAssertFalse(may(["cooldown_hours": .number(24)], 90, 23))
+        XCTAssertTrue(may(["cooldown_hours": .string("24")], 90, 24))
+        XCTAssertFalse(may(["max_impressions": .number(2)], 90, 80))
+        XCTAssertTrue(may(["max_impressions": .number(3), "cooldown_hours": .null], 90, 80))
+        XCTAssertTrue(may(["max_impressions": .number(0), "cooldown_hours": .number(0)], 0), "nought is no limit, as an empty box is")
     }
 
     func testBeforeBuying() throws {
@@ -102,7 +132,7 @@ final class CmsSubscriptionsTests: XCTestCase {
     }
 
     func testWhileASiteIsBeingDesigned() throws {
-        try cases("samples", atLeast: 4) { name, c in
+        try cases("samples", atLeast: 5) { name, c in
             let made = Rules.sampleProducts(c["plans"]?.arrayValue ?? []) { String(format: "%.2f", $0) }
             let want = c["products"]?.arrayValue?.compactMap(\.objectValue) ?? []
             XCTAssertEqual(made.count, want.count, name)
@@ -113,7 +143,8 @@ final class CmsSubscriptionsTests: XCTestCase {
                 XCTAssertEqual(product.period.rawValue, expected["period"]?.stringValue, name)
                 XCTAssertEqual(Double(product.periodCount), expected["periodCount"]?.doubleValue, name)
                 XCTAssertEqual(product.perMonth, expected["perMonth"]?.stringValue, name)
-                XCTAssertEqual(product.trial, expected["trial"]?.stringValue, name)
+                XCTAssertEqual(product.first, firstPrice(expected), name)
+                for deal in expected["deals"]?.arrayValue?.compactMap(\.objectValue) ?? [] { XCTAssertEqual(product.deals[deal["id"]?.stringValue ?? ""], firstPrice(deal), name) }
             }
         }
         let table = try RepositoryFixtures.sharedTable("cmsSubscriptions.cases.json", from: #filePath)

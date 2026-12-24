@@ -46,12 +46,16 @@ struct CmsSiteMarkdown {
         #endif
     }
 
+    /// `family` and `headingFamily` are the site's own typefaces, for text whose style names none, as the web's theme gives them.
     @MainActor
-    func theme(colour: (String?) -> Color?, fallback: Color, link siteLink: Color? = nil) -> Theme {
+    func theme(colour: (String?) -> Color?, fallback: Color, link siteLink: Color? = nil,
+               family siteFamily: String? = nil, headingFamily: String? = nil) -> Theme {
         let bodyColour = body.color.flatMap { colour($0) } ?? fallback
         let bodySize = Self.scaled(body.size ?? 16)
-        let bodyFamily = CmsSiteText.installedFamily(stack: body.family)
         let bodyWeight = CmsTypography.weight(css: body.weight ?? 400)
+        let ownFamily = body.family == nil ? siteFamily : nil
+        let bodyFamily = ownFamily.map { CmsPortalTheme.faceName(family: $0, weight: bodyWeight) } ?? CmsSiteText.installedFamily(stack: body.family)
+        let strongFamily = ownFamily.map { CmsPortalTheme.faceName(family: $0, weight: .bold) }
         let italic = body.italic
         let spacing = self.spacing
         let lineExtra = body.lineHeight.map { max(0, $0 - 1.2) } ?? 0.2
@@ -63,7 +67,10 @@ struct CmsSiteMarkdown {
                 if italic { FontStyle(.italic) }
                 ForegroundColor(bodyColour)
             }
-            .strong { FontWeight(.bold) }
+            .strong {
+                if let strongFamily { FontFamily(.custom(strongFamily)) }
+                FontWeight(.bold)
+            }
             .paragraph { configuration in
                 configuration.label
                     .relativeLineSpacing(.em(lineExtra))
@@ -84,9 +91,10 @@ struct CmsSiteMarkdown {
         }
         for (level, style) in headings {
             let headingColour = (ownColour ?? style.color).flatMap { colour($0) } ?? bodyColour
-            let family = CmsSiteText.installedFamily(stack: style.family) ?? bodyFamily
             let size = Self.scaled(style.size ?? bodySize)
             let weight = CmsTypography.weight(css: style.weight ?? 600)
+            let site = style.family == nil ? headingFamily : nil
+            let family = site.map { CmsPortalTheme.faceName(family: $0, weight: weight) } ?? CmsSiteText.installedFamily(stack: style.family) ?? bodyFamily
             let headingItalic = style.italic
             let extra = style.lineHeight.map { max(0, $0 - 1.2) } ?? 0.1
             let look = HeadingLook(family: family, size: size, weight: weight, italic: headingItalic, colour: headingColour,
@@ -133,5 +141,16 @@ struct CmsSiteMarkdown {
 
     var frameAlignment: Alignment {
         body.align == "center" ? .center : body.align == "right" || body.align == "end" ? .trailing : .leading
+    }
+}
+
+/// A markdown block none of the site's text styles reach: the renderer's own look, in the site's typeface.
+struct CmsSiteMarkdownFamily: ViewModifier {
+    let family: String?
+
+    func body(content: Content) -> some View {
+        content.markdownTextStyle {
+            if let family { FontFamily(.custom(family)) }
+        }
     }
 }

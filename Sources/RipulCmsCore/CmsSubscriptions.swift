@@ -25,6 +25,8 @@ public struct CmsSubscriptions: Equatable, Sendable {
     public var confirm: String
     /// Mutation that moves a purchase to this account from another.
     public var transfer: String?
+    /// Query: the server's signature for one of the store's offers (`offer_id` on a plan), asked for as somebody buys.
+    public var signature: String?
     /// The page a locked action opens.
     public var paywall: String
     public var keepOfflineHours: Double = 72
@@ -44,6 +46,7 @@ public struct CmsSubscriptions: Equatable, Sendable {
         self.paywall = paywall
         offering = name("offering")
         transfer = name("transfer")
+        signature = name("signature")
         if let hours = o["keepOfflineHours"]?.doubleValue, (0...720).contains(hours) { keepOfflineHours = hours }
     }
 
@@ -103,6 +106,15 @@ extension CmsSubscriptions {
         return ends.min().map { now < $0 } ?? false
     }
 
+    /// Whether an offer may open by itself now, by what its `offering` row says: not within `cooldown_hours` of the last
+    /// time, and `max_impressions` times at most. `shown` is when it did. A tap always opens it.
+    public static func mayShowItself(_ offering: Row, shown: [Date], now: Date = Date()) -> Bool {
+        func limit(_ name: String) -> Double? { Double(text(offering[name])).flatMap { $0 > 0 ? $0 : nil } }
+        if let most = limit("max_impressions"), Double(shown.count) >= most { return false }
+        if let hours = limit("cooldown_hours"), let last = shown.max(), now < last.addingTimeInterval(hours * 3600) { return false }
+        return true
+    }
+
     private static func date(_ s: String) -> Date? {
         guard !s.isEmpty else { return nil }
         let f = ISO8601DateFormatter()
@@ -115,6 +127,38 @@ extension CmsSubscriptions {
 // MARK: - What is on offer
 
 extension CmsSubscriptions {
+    /// What somebody pays first, as the store describes it: its introductory offer, or one of its offers for some people.
+    public struct FirstPrice: Equatable, Sendable {
+        /// "7 days", when it is free.
+        public var trial: String?
+        /// When it is paid: "£1.99 a month for 3 months".
+        public var words: String?
+        /// How much less than the plan's own price that is, in percent (`firstSaving`).
+        public var saving: Int?
+
+        public init(trial: String? = nil, words: String? = nil, saving: Int? = nil) {
+            self.trial = trial
+            self.words = words
+            self.saving = saving
+        }
+    }
+
+    /// How much less a first price is than the plan's own for the same time, in whole percent; nil when they can't be compared.
+    public static func firstSaving(_ first: (amount: Double, period: Product.Period, count: Int),
+                                   plan: (amount: Double, period: Product.Period, count: Int)) -> Int? {
+        func span(_ p: (amount: Double, period: Product.Period, count: Int)) -> (months: Bool, length: Double) {
+            switch p.period {
+            case .day: return (false, Double(p.count))
+            case .week: return (false, Double(7 * p.count))
+            case .month: return (true, Double(p.count))
+            case .year: return (true, Double(12 * p.count))
+            }
+        }
+        let start = span(first), whole = span(plan)
+        guard start.months == whole.months, plan.amount > 0, start.length > 0, whole.length > 0 else { return nil }
+        return Int(((1 - first.amount / start.length / (plan.amount / whole.length)) * 100).rounded())
+    }
+
     /// One product as the store describes it to this person.
     public struct Product: Equatable, Sendable {
         public enum Period: String, Sendable { case day, week, month, year }
@@ -127,15 +171,15 @@ extension CmsSubscriptions {
         public var periodCount: Int
         /// A longer plan's price a month, as the store would write it.
         public var perMonth: String?
-        /// "7 days", only when the store says this person can still have one.
-        public var trial: String?
-        /// A paid first offer's terms, on the same condition.
-        public var firstOffer: String?
+        /// The introductory offer, only when the store says this person can still have it.
+        public var first: FirstPrice
+        /// The store's offers for some people (to stay, to come back), by the store's own id. The server says who has one.
+        public var deals: [String: FirstPrice]
         /// The store's own group: two subscriptions in different groups are two bills.
         public var group: String?
 
         public init(id: String, price: String, amount: Double, currency: String, period: Period, periodCount: Int,
-                    perMonth: String? = nil, trial: String? = nil, firstOffer: String? = nil, group: String? = nil) {
+                    perMonth: String? = nil, first: FirstPrice = .init(), deals: [String: FirstPrice] = [:], group: String? = nil) {
             self.id = id
             self.price = price
             self.amount = amount
@@ -143,8 +187,8 @@ extension CmsSubscriptions {
             self.period = period
             self.periodCount = periodCount
             self.perMonth = perMonth
-            self.trial = trial
-            self.firstOffer = firstOffer
+            self.first = first
+            self.deals = deals
             self.group = group
         }
     }
@@ -182,16 +226,21 @@ extension CmsSubscriptions {
         return filled.isEmpty ? nil : filled
     }
 
-    private struct Sold { var plan: Row; var product: Product; var period: Product.Period; var count: Int }
+    private struct Sold { var plan: Row; var product: Product; var starts: FirstPrice; var period: Product.Period; var count: Int }
 
     /// The plans that can be bought now, each the site's row with the store's price on it. One the store doesn't know is
     /// left out: a plan never shows a price from anywhere else. `first` is the product the offering would choose.
+    ///
+    /// A plan with an `offer_id` is sold at that offer of the store's, and what is said of its first price is the offer's.
+    /// It is left out when the store has no such offer: its words would promise what nobody gets.
     public static func offers(_ plans: [CmsJSON], products: [Product], first: CmsJSON? = nil) -> [Row] {
         let byID = Dictionary(products.map { ($0.id, $0) }) { _, new in new }
         let sold: [Sold] = plans.compactMap { item in
             guard let plan = item.objectValue, let product = byID[text(plan["product_id"])] else { return nil }
+            let deal = text(plan["offer_id"])
+            guard let starts = deal.isEmpty ? product.first : product.deals[deal] else { return nil }
             let weeks = product.period == .day && product.periodCount % 7 == 0
-            return Sold(plan: plan, product: product, period: weeks ? .week : product.period,
+            return Sold(plan: plan, product: product, starts: starts, period: weeks ? .week : product.period,
                         count: weeks ? product.periodCount / 7 : product.periodCount)
         }
         let levels = Set(sold.map { text($0.plan["level_key"]) }.filter { !$0.isEmpty })
@@ -217,11 +266,12 @@ extension CmsSubscriptions {
             offer["period"] = .string(s.count == 1 ? word : "\(s.count) \(word)s")
             offer["price_per_month"] = s.product.perMonth.map(CmsJSON.string) ?? .null
             offer["saving_percent"] = saving >= smallestSaving ? .number(Double(saving)) : .null
-            offer["trial"] = s.product.trial.map(CmsJSON.string) ?? .null
-            offer["first_offer"] = s.product.firstOffer.map(CmsJSON.string) ?? .null
+            offer["trial"] = s.starts.trial.map(CmsJSON.string) ?? .null
+            offer["first_offer"] = s.starts.words.map(CmsJSON.string) ?? .null
+            offer["first_saving_percent"] = s.starts.saving.flatMap { $0 >= smallestSaving ? .number(Double($0)) : nil } ?? .null
             // What a button has to have beside it: "7 days free, then £39.99 a year".
             let per = s.count == 1 ? "a \(word)" : "every \(s.count) \(word)s"
-            let start = s.product.trial.map { "\($0) free, then " } ?? s.product.firstOffer.map { "\($0), then " } ?? ""
+            let start = s.starts.trial.map { "\($0) free, then " } ?? s.starts.words.map { "\($0), then " } ?? ""
             offer["per"] = .string(per)
             offer["terms"] = .string("\(start)\(s.product.price) \(per)")
             offer["is_default"] = .bool(i == chosen)
@@ -280,8 +330,11 @@ extension CmsSubscriptions {
             let (period, count, amount): (Product.Period, Int, Double) = named("year|annual") ? (.year, 1, 39.99)
                 : named("quarter|3.?month") ? (.month, 3, 12.99) : named("week") ? (.week, 1, 1.99) : (.month, 1, 4.99)
             let span = period == .year ? 12 : period == .month ? count : 0
+            // An offer the server names is half price the first time, so what the page says of one can be seen.
+            let deal = text(plan["offer_id"]), half = FirstPrice(words: "\(write(amount / 2)) for \(count) \(period.rawValue)\(count == 1 ? "" : "s")", saving: 50)
             return Product(id: id, price: write(amount), amount: amount, currency: "GBP", period: period, periodCount: count,
-                           perMonth: span > 1 ? write(amount / Double(span)) : nil, trial: span > 1 ? "7 days" : nil, group: "sample")
+                           perMonth: span > 1 ? write(amount / Double(span)) : nil, first: .init(trial: span > 1 ? "7 days" : nil),
+                           deals: deal.isEmpty ? [:] : [deal: half], group: "sample")
         }
     }
 }

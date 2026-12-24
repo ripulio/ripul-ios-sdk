@@ -13,6 +13,7 @@ final class CmsSubscriptionDeskTests: XCTestCase {
         var has: [CmsPurchase] = []
         var reachable = true
         var stamp: String?
+        var offered: CmsSubscriptions.Row = [:]
         private var hand: AsyncStream<CmsPurchase>.Continuation?
 
         func products(_ ids: [String]) async throws -> [CmsSubscriptions.Product] { [] }
@@ -20,6 +21,7 @@ final class CmsSubscriptionDeskTests: XCTestCase {
         func buy(_ product: String, stamp: String?, offer: CmsSubscriptions.Row) async -> CmsPurchaseResult {
             log.append("buy \(product)")
             self.stamp = stamp
+            offered = offer
             if case .bought(let p) = result { unclosed.append(p) }
             return result
         }
@@ -36,6 +38,7 @@ final class CmsSubscriptionDeskTests: XCTestCase {
             unclosed.removeAll { $0.id == p.id }
         }
         func manage() async { log.append("manage") }
+        func redeem() async { log.append("redeem") }
     }
 
     private var shop: Shop!
@@ -44,6 +47,7 @@ final class CmsSubscriptionDeskTests: XCTestCase {
     private var sent: [(id: String, credit: CmsSubscriptions.Row)] = []
     private var open: [CmsSubscriptions.Row]? = []
     private var kept: CmsPurchaseMemory?
+    private var signature: CmsSubscriptions.Row?
 
     override func setUp() async throws {
         shop = Shop()
@@ -52,9 +56,10 @@ final class CmsSubscriptionDeskTests: XCTestCase {
         sent = []
         open = []
         kept = nil
+        signature = nil
     }
 
-    private func desk(_ memory: CmsPurchaseMemory = .init()) -> CmsSubscriptionDesk {
+    private func desk(_ memory: CmsPurchaseMemory = .init(), signs: Bool = false) -> CmsSubscriptionDesk {
         let desk = CmsSubscriptionDesk(store: shop, server: .init(
             account: { [unowned self] in account },
             confirm: { [unowned self] purchase, credit in
@@ -63,7 +68,11 @@ final class CmsSubscriptionDeskTests: XCTestCase {
                 await Task.yield()
                 return answers.isEmpty ? nil : answers.removeFirst()
             },
-            entitlements: { [unowned self] in open }), memory: memory)
+            entitlements: { [unowned self] in open },
+            sign: signs ? { [unowned self] product, offer, stamp in
+                shop.log.append("sign \(offer) of \(product) for \(stamp ?? "nobody")")
+                return signature
+            } : nil), memory: memory)
         desk.pauses = []
         desk.remember = { [unowned self] in kept = $0 }
         return desk
@@ -88,6 +97,71 @@ final class CmsSubscriptionDeskTests: XCTestCase {
         XCTAssertEqual(desk.phase, .done)
         XCTAssertEqual(sent.first?.credit, ["offering_key": .string("payday")])
         XCTAssertEqual(CmsSubscriptions.answer(desk.entitlements?.map(CmsJSON.object), key: "reports"), .yes)
+    }
+
+    // MARK: An offer for one person
+
+    private let stay: CmsSubscriptions.Row = ["product_id": .string("pro"), "offer_id": .string("stay")]
+    private let mine: CmsSubscriptions.Row = ["key": .string("*"), "active": .bool(true), "account_stamp": .string("A-7")]
+
+    func testAnOfferIsSignedAsSomebodyBuysAndTheServerIsToldWhichItWas() async {
+        shop.result = .bought(purchase())
+        answers = [said("granted")]
+        open = [mine]
+        signature = ["key_id": .string("K"), "nonce": .string("n")]
+        let desk = desk(signs: true)
+        await desk.buy(pro, offer: stay, credit: ["offering_key": .string("leaving")])
+        XCTAssertEqual(shop.log, ["sign stay of pro for A-7", "buy pro", "confirm t1", "close t1"])
+        XCTAssertEqual(shop.offered["signed"], .object(["key_id": .string("K"), "nonce": .string("n")]))
+        XCTAssertEqual(sent.first?.credit, ["offering_key": .string("leaving"), "offer_id": .string("stay")])
+    }
+
+    func testWithNoSignatureNothingIsBought() async {
+        shop.result = .bought(purchase())
+        let desk = desk(signs: true)
+        await desk.buy(pro, offer: stay)
+        XCTAssertEqual(shop.log, ["sign stay of pro for nobody"], "never the plan at its full price instead")
+        XCTAssertEqual(desk.phase, .failed)
+        XCTAssertEqual(desk.reason, .offer)
+    }
+
+    func testAPlanWithNoOfferIsNeverSigned() async {
+        shop.result = .cancelled
+        await desk(signs: true).buy(pro, offer: ["product_id": .string("pro")])
+        XCTAssertEqual(shop.log, ["buy pro"])
+    }
+
+    /// Somebody who pays already takes an offer to stay: the store answers with the payment the server has had for months.
+    func testAChangeOfPlanIsToldAsOneAndCreditedToThisOffer() async {
+        shop.renews = [pro]
+        var old = purchase()
+        old.bought = Date().addingTimeInterval(-90 * 86_400)
+        shop.result = .bought(old)
+        answers = [said("granted"), said("granted")]
+        open = [mine]
+        var memory = CmsPurchaseMemory()
+        memory.begin("pro", account: "7", credit: ["offering_key": .string("sign-up")], at: old.bought)
+        _ = memory.claim(old)
+        let desk = desk(memory)
+        await desk.buy(pro, offer: stay, credit: ["offering_key": .string("leaving")])
+        XCTAssertEqual(sent.last?.credit, ["offering_key": .string("leaving"), "offer_id": .string("stay"), "change_to": .string("pro")])
+        XCTAssertEqual(desk.phase, .done)
+
+        // Another plan, from the next payment on: what comes back is still the payment for the one they have.
+        let yearly = CmsSubscriptions.Renewing(product: "pro_year", group: pro.group)
+        await desk.buy(yearly, offer: ["product_id": .string("pro_year")], credit: ["offering_key": .string("longer")])
+        XCTAssertEqual(sent.last?.id, old.id)
+        XCTAssertEqual(sent.last?.credit, ["offering_key": .string("longer"), "change_to": .string("pro_year")])
+    }
+
+    func testACodeIsForSomebodySignedIn() async {
+        account = nil
+        let desk = desk()
+        await desk.redeem()
+        XCTAssertEqual(desk.reason, .signedOut)
+        account = "7"
+        await desk.redeem()
+        XCTAssertEqual(shop.log, ["redeem"])
     }
 
     func testWithNoAnswerThePaymentIsKeptAndSentAgain() async {

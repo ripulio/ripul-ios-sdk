@@ -47,7 +47,8 @@ public protocol CmsSubscriptionStore: Sendable {
     func products(_ ids: [String]) async throws -> [CmsSubscriptions.Product]
     /// What it will charge this person for again; nil when it couldn't say.
     func renewing() async -> [CmsSubscriptions.Renewing]?
-    /// `offer` is the site's row, for a store whose offers the server signs.
+    /// `offer` is the site's row. With an `offer_id` the plan is bought at that offer of the store's, and `signed` is the
+    /// server's signature for it (`key_id`, `nonce`, `signature`, `timestamp`), where the store asks for one.
     func buy(_ product: String, stamp: String?, offer: CmsSubscriptions.Row) async -> CmsPurchaseResult
     /// Purchases that haven't been closed.
     func open() async -> [CmsPurchase]
@@ -59,6 +60,12 @@ public protocol CmsSubscriptionStore: Sendable {
     func close(_ purchase: CmsPurchase) async
     /// The store's own page for changing or ending a subscription.
     func manage() async
+    /// The store's own page for a code somebody was given. What it buys is handed over like any other purchase.
+    func redeem() async
+}
+
+extension CmsSubscriptionStore {
+    public func redeem() async {}
 }
 
 /// Who began each purchase on this phone and what it is to be credited to, kept between openings.
@@ -82,10 +89,17 @@ public struct CmsPurchaseMemory: Codable, Equatable, Sendable {
         begun = begun.suffix(20)
     }
 
+    /// The store has just answered the buying of `product` with this purchase. A change of plan can come back as the payment
+    /// somebody made long ago, for the plan they are leaving, which `claim` would never take for this one.
+    mutating func took(_ purchase: CmsPurchase, for product: String, account: String) {
+        guard let i = begun.lastIndex(where: { $0.purchase == nil && $0.product == product && $0.account == account }) else { return }
+        begun[i].purchase = purchase.id
+    }
+
     /// What this purchase was begun as. The first time it is seen, it takes the newest unclaimed beginning of its product,
     /// so an offer opened later never takes the credit.
     mutating func claim(_ purchase: CmsPurchase) -> Begun? {
-        if let mine = begun.first(where: { $0.purchase == purchase.id }) { return mine }
+        if let mine = begun.last(where: { $0.purchase == purchase.id }) { return mine }
         guard let i = begun.lastIndex(where: { $0.purchase == nil && $0.product == purchase.product && $0.at <= purchase.bought.addingTimeInterval(60) })
         else { return nil }
         begun[i].purchase = purchase.id
@@ -113,7 +127,7 @@ public final class CmsSubscriptionDesk {
 
     /// Why it failed, for a site that has its own words for it.
     public enum Reason: String, Sendable {
-        case signedOut = "signed_out", secondBill = "second_bill", elsewhere, unknown, unavailable, store, refused
+        case signedOut = "signed_out", secondBill = "second_bill", elsewhere, unknown, unavailable, offer, store, refused
         case otherAccount = "other_account", nothing
     }
 
@@ -125,12 +139,17 @@ public final class CmsSubscriptionDesk {
         public var confirm: @MainActor (CmsPurchase, Row) async -> CmsJSON?
         /// What the person may use now. Nil when it couldn't be read.
         public var entitlements: @MainActor () async -> [Row]?
+        /// Signs one of the store's offers for this purchase by this person: the product, the offer and their stamp. Nil
+        /// for a server that signs none.
+        public var sign: (@MainActor (_ product: String, _ offer: String, _ stamp: String?) async -> Row?)?
 
         public init(account: @escaping @MainActor () -> String?, confirm: @escaping @MainActor (CmsPurchase, Row) async -> CmsJSON?,
-                    entitlements: @escaping @MainActor () async -> [Row]?) {
+                    entitlements: @escaping @MainActor () async -> [Row]?,
+                    sign: (@MainActor (_ product: String, _ offer: String, _ stamp: String?) async -> Row?)? = nil) {
             self.account = account
             self.confirm = confirm
             self.entitlements = entitlements
+            self.sign = sign
         }
     }
 
@@ -188,7 +207,9 @@ public final class CmsSubscriptionDesk {
 
     // MARK: Buying
 
-    /// Buys one of the plans on offer. `credit` is what the offer was, so the server can say which one sold it.
+    /// Buys one of the plans on offer. `credit` is what the offer was, so the server can say which one sold it. With it the
+    /// server is told `offer_id`, the store's offer it was bought at, and when they were paying already `change_to`, the plan
+    /// they chose: the store may then answer with a payment the server has, and only its renewal is new.
     public func buy(_ target: CmsSubscriptions.Renewing, offer: Row = [:], credit: Row = [:]) async {
         guard !isBusy else { return }
         let unanswered = phase == .kept ? product : nil
@@ -205,7 +226,8 @@ public final class CmsSubscriptionDesk {
             let other = CmsSubscriptions.text($0["store"])
             return CmsSubscriptions.isOn($0["active"]) && !other.isEmpty && other != store.name
         }.map { CmsSubscriptions.text($0["store"]) }
-        switch entitlements == nil ? .unknown : CmsSubscriptions.check(target, renewing: await store.renewing(), elsewhere: elsewhere) {
+        let renewing = entitlements == nil ? nil : await store.renewing()
+        switch CmsSubscriptions.check(target, renewing: renewing, elsewhere: elsewhere) {
         case .allow: break
         case .secondBill:
             return turn(.failed, .secondBill, "You already have a subscription that renews separately. Cancel it first, so you’re not charged twice.")
@@ -214,14 +236,37 @@ public final class CmsSubscriptionDesk {
         case .unknown:
             return turn(.failed, .unknown, "We couldn’t check that a new plan won’t charge you twice. Check your connection and try again.")
         }
+        var offer = offer, credit = credit
+        let deal = CmsSubscriptions.text(offer["offer_id"])
+        if !deal.isEmpty {
+            // A signature is for one purchase by one person and doesn't last, so it is asked for now and not with the plans.
+            if let sign = server.sign {
+                guard let signed = await sign(target.product, deal, stamp), !signed.isEmpty else {
+                    return turn(.failed, .offer, "We couldn’t get this offer just now. Check your connection and try again.")
+                }
+                // Signed for whoever asked. Somebody else signing in meanwhile starts again.
+                guard server.account() == account else { return turn(.idle) }
+                offer["signed"] = .object(signed)
+            }
+            credit["offer_id"] = .string(deal)
+        }
+        if renewing?.isEmpty == false { credit["change_to"] = .string(target.product) }
         memory.begin(target.product, account: account, credit: credit, at: now())
         remember(memory)
         switch await store.buy(target.product, stamp: stamp, offer: offer) {
         case .cancelled: turn(.idle)
         case .waiting: turn(.waiting, nil, "Waiting for approval. You’ll have it as soon as somebody says yes.")
         case .failed(let why): turn(.failed, .store, why)
-        case .bought(let purchase): show(await send(purchase, asked: true) { self.turn(.confirming) })
+        case .bought(let purchase):
+            memory.took(purchase, for: target.product, account: account)
+            show(await send(purchase, asked: true) { self.turn(.confirming) })
         }
+    }
+
+    /// The store's own page for a code. What it buys is handed over by the store, and sent like an approval.
+    public func redeem() async {
+        guard server.account() != nil else { return turn(.failed, .signedOut, Self.signInFirst) }
+        await store.redeem()
     }
 
     /// Somebody asks again about a payment the server hasn't answered for.

@@ -151,6 +151,9 @@ package struct CmsElapsedTimer: Equatable {
         return State(mode: mode, seconds: seconds, label: label, main: f.main, sub: f.sub, accrued: accrued)
     }
 
+    /// Whether there is a time to count from, or down to. Without one nothing ticks.
+    package var ticks: Bool { (countsDown ? end ?? start : start) != nil }
+
     package func state(row: [String: CmsJSON]?, now: Date) -> State {
         if countsDown {
             guard let row, let column = end ?? start, let target = Self.time(row[column]) else { return .empty(emptyText ?? "") }

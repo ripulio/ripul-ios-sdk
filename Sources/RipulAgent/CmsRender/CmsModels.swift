@@ -412,6 +412,9 @@ public struct CmsPage: Codable, Identifiable, Equatable {
     /// `{ entitlement, source?, placement? }`: a page for people whose plan has it. The paywall
     /// opens in its place for anybody else, whatever asked for it (docs: cmsSubscriptions.md).
     public var needs: CmsJSON?
+    /// `{ placement, source? }`: this page sells for an occasion the site's server knows (signing up,
+    /// payday, leaving), whatever led to it.
+    public var sells: CmsJSON?
 }
 
 /// Role-based page visibility — exact mirror of the web's

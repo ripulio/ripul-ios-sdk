@@ -30,23 +30,38 @@ public struct CmsAppStore: CmsSubscriptionStore {
         guard let subscription = product.subscription, let unit = unit(subscription.subscriptionPeriod.unit) else { return nil }
         let count = subscription.subscriptionPeriod.value
         let months = unit == .year ? 12 * count : unit == .month ? count : 0
-        var trial: String?, first: String?
-        // Only what this person can still have: Apple gives each one offer per group, once.
-        if let offer = subscription.introductoryOffer, let each = Self.unit(offer.period.unit), await subscription.isEligibleForIntroOffer {
-            let lasts = CmsSubscriptions.spelled(each, offer.period.value * offer.periodCount)
-            switch offer.paymentMode {
-            case .freeTrial: trial = lasts
-            case .payUpFront: first = "\(offer.displayPrice) for \(lasts)"
-            case .payAsYouGo:
-                let every = offer.period.value == 1 ? "a \(each.rawValue)" : "every \(CmsSubscriptions.spelled(each, offer.period.value))"
-                first = "\(offer.displayPrice) \(every) for \(lasts)"
-            default: break
-            }
-        }
-        return .init(id: product.id, price: product.displayPrice, amount: Double("\(product.price)") ?? 0,
+        let amount = Double("\(product.price)") ?? 0
+        func first(_ offer: Product.SubscriptionOffer?) -> CmsSubscriptions.FirstPrice? { offer.flatMap { Self.first($0, plan: (amount, unit, count)) } }
+        // Only what this person can still have: Apple gives each one introductory offer per group, once.
+        let start = await subscription.isEligibleForIntroOffer ? first(subscription.introductoryOffer) : nil
+        var deals: [String: CmsSubscriptions.FirstPrice] = [:]
+        for offer in Self.deals(subscription) { if let id = offer.id { deals[id] = first(offer) } }
+        return .init(id: product.id, price: product.displayPrice, amount: amount,
                      currency: product.priceFormatStyle.currencyCode, period: unit, periodCount: count,
                      perMonth: months > 1 ? (product.price / Decimal(months)).formatted(product.priceFormatStyle) : nil,
-                     trial: trial, firstOffer: first, group: subscription.subscriptionGroupID)
+                     first: start ?? .init(), deals: deals, group: subscription.subscriptionGroupID)
+    }
+
+    /// What somebody pays first, in the store's own price and length.
+    private static func first(_ offer: Product.SubscriptionOffer, plan: (Double, CmsSubscriptions.Product.Period, Int)) -> CmsSubscriptions.FirstPrice? {
+        guard let each = unit(offer.period.unit) else { return nil }
+        let count = offer.period.value * offer.periodCount, lasts = CmsSubscriptions.spelled(each, count), amount = Double("\(offer.price)") ?? 0
+        /// Against the plan's own price for as long as one payment lasts.
+        func saving(_ count: Int) -> Int? { CmsSubscriptions.firstSaving((amount, each, count), plan: plan) }
+        switch offer.paymentMode {
+        case .freeTrial: return .init(trial: lasts)
+        case .payUpFront: return .init(words: "\(offer.displayPrice) for \(lasts)", saving: saving(count))
+        case .payAsYouGo:
+            let every = offer.period.value == 1 ? "a \(each.rawValue)" : "every \(CmsSubscriptions.spelled(each, offer.period.value))"
+            return .init(words: "\(offer.displayPrice) \(every) for \(lasts)", saving: saving(offer.period.value))
+        default: return nil
+        }
+    }
+
+    /// Apple's offers for some people: to somebody who has or had a plan (signed by the server), and to win one back.
+    private static func deals(_ subscription: Product.SubscriptionInfo) -> [Product.SubscriptionOffer] {
+        if #available(iOS 18.0, macOS 15.0, *) { return subscription.promotionalOffers + subscription.winBackOffers }
+        return subscription.promotionalOffers
     }
 
     private static func unit(_ unit: Product.SubscriptionPeriod.Unit) -> CmsSubscriptions.Product.Period? {
@@ -77,10 +92,16 @@ public struct CmsAppStore: CmsSubscriptionStore {
 
     @MainActor
     public func buy(_ product: String, stamp: String?, offer: CmsSubscriptions.Row) async -> CmsPurchaseResult {
+        let deal = CmsSubscriptions.text(offer["offer_id"])
         do {
             guard let product = try await Product.products(for: [product]).first else { return .failed("The App Store isn’t selling this plan at the moment.") }
             var options: Set<Product.PurchaseOption> = []
             if let account = stamp.flatMap(UUID.init(uuidString:)) { options.insert(.appAccountToken(account)) }
+            if !deal.isEmpty {
+                // Never the plan at its full price in place of the offer they were shown.
+                guard let taking = Self.taking(deal, of: product, signed: offer["signed"]?.objectValue) else { return .failed(Self.offerGone) }
+                options.formUnion(taking)
+            }
             switch try await confirm(product, options) {
             case .success(let result):
                 guard let purchase = CmsPurchase(result) else { return .failed("The App Store couldn’t vouch for this payment. Tap Restore in a minute.") }
@@ -96,13 +117,32 @@ public struct CmsAppStore: CmsSubscriptionStore {
         } catch StoreKitError.notAvailableInStorefront {
             return .failed("This plan isn’t sold in your country’s App Store.")
         } catch let error as Product.PurchaseError {
-            return .failed(error.localizedDescription)
+            switch error {
+            case .ineligibleForOffer: return .failed("The App Store says this offer isn’t for your account.")
+            case .invalidOfferIdentifier, .invalidOfferPrice, .invalidOfferSignature, .missingOfferParameters: return .failed(Self.offerGone)
+            default: return .failed(error.localizedDescription)
+            }
         } catch {
-            return .failed(Self.unfinished)
+            // StoreKit doesn't say why it turned a signature down: Apple's own alert has, and the error is an unknown one.
+            return .failed(deal.isEmpty ? Self.unfinished : Self.offerGone)
         }
     }
 
     private static let unfinished = "The App Store didn’t finish this purchase. Try again in a minute."
+    private static let offerGone = "The App Store didn’t take this offer. Close this page and open it again."
+
+    /// What a purchase says to be at one of Apple's offers. A win-back needs no signature; Apple knows who is coming back.
+    /// The server signs any other: as one text (`jws`), or in the four parts Apple took before it.
+    private static func taking(_ deal: String, of product: Product, signed: CmsSubscriptions.Row?) -> [Product.PurchaseOption]? {
+        guard let subscription = product.subscription else { return nil }
+        if #available(iOS 18.0, macOS 15.0, *), let offer = subscription.winBackOffers.first(where: { $0.id == deal }) { return [.winBackOffer(offer)] }
+        guard subscription.promotionalOffers.contains(where: { $0.id == deal }), let signed else { return nil }
+        let jws = CmsSubscriptions.text(signed["jws"])
+        if !jws.isEmpty { return Product.PurchaseOption.promotionalOffer(deal, compactJWS: jws) }
+        guard let nonce = UUID(uuidString: CmsSubscriptions.text(signed["nonce"])), let time = signed["timestamp"]?.doubleValue ?? Double(CmsSubscriptions.text(signed["timestamp"])),
+              let signature = Data(base64Encoded: CmsSubscriptions.text(signed["signature"])) else { return nil }
+        return [.promotionalOffer(offerID: deal, keyID: CmsSubscriptions.text(signed["key_id"]), nonce: nonce, signature: signature, timestamp: Int(time))]
+    }
 
     /// Apple's sheet, over the window the person is using.
     @MainActor
@@ -169,6 +209,13 @@ public struct CmsAppStore: CmsSubscriptionStore {
     public func manage() async {
         #if canImport(UIKit)
         if let scene = Self.scene { try? await AppStore.showManageSubscriptions(in: scene) }
+        #endif
+    }
+
+    @MainActor
+    public func redeem() async {
+        #if os(iOS)
+        if let scene = Self.scene { try? await AppStore.presentOfferCodeRedeemSheet(in: scene) }
         #endif
     }
 }

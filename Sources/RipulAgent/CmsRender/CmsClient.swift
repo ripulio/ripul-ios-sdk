@@ -44,6 +44,9 @@ public struct CmsClientConfig {
     /// Lets a site sell its subscriptions through this app (`portalConfig.subscriptions`): the store, and who is signed
     /// in. Without it such a site's pages draw, and nothing can be bought.
     public var selling: CmsSellingSetup?
+    /// Lets a form of the site pick events from the phone's calendar (`phoneCalendar` on a list input): `CmsDeviceCalendar`
+    /// from the SDK's `RipulCalendar`. Without it such a list says to open the form in an app that can.
+    public var calendar: (any CmsCalendarSource)?
 
     /// Fresh Clerk JWT, refreshed by the host app (AuthTokenStore in the
     /// reference implementation).
@@ -147,6 +150,7 @@ public final class CmsClient {
     var operationHost: CmsApiOperationRunner.Host? { config.operationHost }
     var operationLibrary: (() async throws -> CmsApiOperationRunner)? { config.operationLibrary }
     var selling: CmsSellingSetup? { config.selling }
+    var calendar: (any CmsCalendarSource)? { config.calendar }
     var widgetAccess: (() async -> CmsReadAccess?)? { config.widgetAccess }
     public var readOnlyReason: String? {
         if let launchSession { return launchSession.reason(fallback: config.readOnlyReason) }

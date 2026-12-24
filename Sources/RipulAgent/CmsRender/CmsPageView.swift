@@ -652,6 +652,8 @@ struct CmsPageBody: View {
             }
         }
         .modifier(CmsPagePlaceModifier(pageId: page.id))
+        .onAppear { runtime.selling?.shown(page) }
+        .onChange(of: page.slug) { _, _ in runtime.selling?.shown(page) }
         .modifier(CmsStickyCommentsHostModifier(blocks: page.blocks, runtime: runtime))
         #if os(iOS)
         .dismissesKeyboardOnTapAway()
