@@ -1715,6 +1715,18 @@
       "sha": "fb965c0875ef97cf34dc4840b4cd81ad22740c98",
       "subject": "WAC Next takes engine 0.9.0, and can read the phone's calendar for an import",
       "timestamp": "2026-12-24T05:16:41.000Z"
+    },
+    {
+      "repo": "1",
+      "sha": "0dc6e7b0dd9162cfdfa4f0e85c9c6e27ee75f689",
+      "subject": "feat(cms): what the notifications of a site's own server do in its iPhone app",
+      "timestamp": "2026-12-24T05:19:37.000Z"
+    },
+    {
+      "repo": "1",
+      "sha": "240b4bdf12c154734b18acd7184c9b76f6311c0d",
+      "subject": "feat(cms): what the notifications of a site's own server do in its iPhone app",
+      "timestamp": "2026-12-24T05:19:39.000Z"
     }
   ],
   "composerGoal": "Releasing engine 0.9.0",
@@ -2245,6 +2257,19 @@
       "kind": "delivered",
       "title": "Bulk import from a spreadsheet works in WAC Next",
       "updatedAt": "2026-12-24T03:22:02.563Z"
+    },
+    {
+      "anchor": {
+        "ts": 1798089731304
+      },
+      "at": "2026-12-24T05:22:11.304Z",
+      "author": "agent",
+      "createdAt": "2026-12-24T05:22:11.371Z",
+      "detail": "From phone build 202612240516 on engine 0.9.0. Records' menu has nothing left that only says \"coming soon\". Tried in the app on a small iPhone with real answers from wac's server.",
+      "id": "ms_my14784o_hqrw",
+      "kind": "delivered",
+      "title": "Calendar import, Share your calendar and Pay cycle are live in WAC Next",
+      "updatedAt": "2026-12-24T05:22:11.371Z"
     }
   ],
   "modelHistory": [],
@@ -2300,5 +2325,5 @@
     }
   ],
   "tags": [],
-  "updatedAt": "2026-12-24T05:19:42.727Z"
+  "updatedAt": "2026-12-24T05:22:12.366Z"
 }
