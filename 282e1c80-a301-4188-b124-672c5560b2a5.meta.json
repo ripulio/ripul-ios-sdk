@@ -2663,6 +2663,12 @@
       "sha": "a978fe35a7f4ecd5835ac7c582fbf955d3906a1e",
       "subject": "Release v0.10.1 — sync from monorepo RipulAgent SDK",
       "timestamp": "2026-12-24T11:47:56.000Z"
+    },
+    {
+      "repo": "wac_next_ios",
+      "sha": "ec15896214dc7c1478a837ead6ffadfc97177e65",
+      "subject": "WAC Next takes engine 0.10.1",
+      "timestamp": "2026-12-24T11:48:18.000Z"
     }
   ],
   "composerGoal": "Preparing today's WAC Next release",
@@ -3344,5 +3350,5 @@
     }
   ],
   "tags": [],
-  "updatedAt": "2026-12-24T11:48:49.927Z"
+  "updatedAt": "2026-12-24T11:51:08.917Z"
 }
