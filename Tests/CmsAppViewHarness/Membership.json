@@ -1,0 +1,760 @@
+{
+  "id": "museum",
+  "landingPageId": "visit",
+  "shellPageId": "shell",
+  "portalConfig": {
+    "subscriptions": {
+      "catalogue": "memberships",
+      "offering": "join_offer",
+      "entitlements": "my_membership",
+      "confirm": "confirm_membership",
+      "paywall": "join"
+    },
+    "links": [
+      { "path": "reserve", "open": { "page": "reserve" } }
+    ]
+  },
+  "queries": [
+    {
+      "slug": "memberships"
+    },
+    {
+      "slug": "join_offer"
+    },
+    {
+      "slug": "my_membership"
+    },
+    {
+      "slug": "my_visit"
+    }
+  ],
+  "mutations": [
+    {
+      "slug": "confirm_membership"
+    },
+    {
+      "slug": "book_visit",
+      "name": "Book a visit",
+      "action": {
+        "enabled": true,
+        "operation": "insert",
+        "inputs": [
+          {
+            "name": "name",
+            "label": "Your name",
+            "type": "string",
+            "required": true
+          },
+          {
+            "name": "guest",
+            "label": "Bring a guest",
+            "type": "boolean",
+            "required": true,
+            "needs": {
+              "entitlement": "print_room",
+              "source": "booking"
+            },
+            "unavailable": {
+              "label": "Members",
+              "symbol": "star.fill"
+            }
+          }
+        ],
+        "form": {
+          "title": "Book a visit",
+          "submitLabel": "Book",
+          "presentation": "page",
+          "sections": [
+            {
+              "items": [
+                "name",
+                "guest"
+              ]
+            }
+          ],
+          "successMessage": "Booked"
+        }
+      }
+    }
+  ],
+  "pages": [
+    {
+      "id": "shell",
+      "slug": "shell",
+      "bodyType": "blocks",
+      "title": "Museum",
+      "blocks": {
+        "layout": "list",
+        "items": [
+          {
+            "id": "tabs",
+            "type": "tabBar",
+            "props": {
+              "items": [
+                {
+                  "label": "Visit",
+                  "icon": "home",
+                  "targetPageSlug": "visit"
+                },
+                {
+                  "label": "Membership",
+                  "icon": "star",
+                  "targetPageSlug": "membership"
+                }
+              ]
+            }
+          },
+          {
+            "id": "outlet",
+            "type": "pageOutlet",
+            "props": {}
+          }
+        ]
+      }
+    },
+    {
+      "id": "visit",
+      "slug": "visit",
+      "title": "Visit",
+      "bodyType": "blocks",
+      "blocks": {
+        "layout": "list",
+        "items": [
+          {
+            "id": "doors",
+            "type": "cards",
+            "props": {
+              "items": [
+                {
+                  "card": {
+                    "id": "atrium",
+                    "title": "Atrium",
+                    "body": "Open to everyone",
+                    "tap": {
+                      "open": {
+                        "page": "atrium"
+                      }
+                    }
+                  }
+                },
+                {
+                  "card": {
+                    "id": "print-room",
+                    "title": "Print room",
+                    "body": "Open to members",
+                    "tap": {
+                      "open": {
+                        "page": "print-room"
+                      },
+                      "needs": {
+                        "entitlement": "print_room",
+                        "source": "visit"
+                      }
+                    },
+                    "variants": [
+                      {
+                        "name": "locked",
+                        "when": {
+                          "entitled": "print_room",
+                          "is": "no"
+                        },
+                        "body": "Members only"
+                      }
+                    ]
+                  }
+                },
+                {
+                  "card": {
+                    "id": "book",
+                    "title": "Book a visit",
+                    "body": "Any day this month",
+                    "tap": {
+                      "open": {
+                        "form": {
+                          "mutationSlug": "book_visit"
+                        }
+                      }
+                    }
+                  }
+                },
+                {
+                  "card": {
+                    "id": "change",
+                    "query": "my_visit",
+                    "title": "Change {name}’s visit",
+                    "body": "Booked last spring",
+                    "tap": {
+                      "open": {
+                        "form": {
+                          "mutationSlug": "book_visit",
+                          "values": {
+                            "name": "{name}",
+                            "guest": "{guest}"
+                          }
+                        }
+                      }
+                    }
+                  }
+                }
+              ]
+            }
+          }
+        ]
+      }
+    },
+    {
+      "id": "atrium",
+      "slug": "atrium",
+      "title": "Atrium",
+      "bodyType": "blocks",
+      "blocks": {
+        "layout": "list",
+        "items": [
+          {
+            "id": "atrium-text",
+            "type": "text",
+            "props": {
+              "content": "The way in"
+            }
+          }
+        ]
+      }
+    },
+    {
+      "id": "print-room",
+      "slug": "print-room",
+      "title": "Print room",
+      "bodyType": "blocks",
+      "blocks": {
+        "layout": "list",
+        "items": [
+          {
+            "id": "print-room-text",
+            "type": "text",
+            "props": {
+              "content": "Twelve prints from the store"
+            }
+          }
+        ]
+      }
+    },
+    {
+      "id": "reserve",
+      "slug": "reserve",
+      "title": "The reserve",
+      "bodyType": "blocks",
+      "needs": { "entitlement": "print_room", "source": "email" },
+      "blocks": {
+        "layout": "list",
+        "items": [
+          {
+            "id": "reserve-text",
+            "type": "text",
+            "props": { "content": "What isn’t on show" }
+          }
+        ]
+      }
+    },
+    {
+      "id": "membership",
+      "slug": "membership",
+      "title": "Membership",
+      "bodyType": "blocks",
+      "blocks": {
+        "layout": "list",
+        "items": [
+          {
+            "id": "status",
+            "type": "layout",
+            "props": {
+              "root": {
+                "kind": "stack",
+                "gap": "md",
+                "padding": "lg",
+                "children": [
+                  {
+                    "kind": "text",
+                    "text": "You’re a member",
+                    "style": "title2",
+                    "when": {
+                      "entitled": "print_room"
+                    }
+                  },
+                  {
+                    "kind": "text",
+                    "text": "You’re not a member yet",
+                    "style": "title2",
+                    "when": {
+                      "entitled": "print_room",
+                      "is": "no"
+                    }
+                  },
+                  {
+                    "kind": "text",
+                    "text": "See memberships",
+                    "color": "primary",
+                    "height": 44,
+                    "when": {
+                      "entitled": "print_room",
+                      "is": "no"
+                    },
+                    "tap": {
+                      "open": {
+                        "page": "join"
+                      }
+                    }
+                  },
+                  {
+                    "kind": "text",
+                    "text": "Change or cancel",
+                    "color": "primary",
+                    "height": 44,
+                    "when": {
+                      "entitled": "print_room"
+                    },
+                    "tap": {
+                      "store": "manage"
+                    }
+                  }
+                ]
+              }
+            }
+          }
+        ]
+      }
+    },
+    {
+      "id": "join",
+      "slug": "join",
+      "title": "Membership",
+      "bodyType": "blocks",
+      "blocks": {
+        "layout": "list",
+        "items": [
+          {
+            "id": "offer",
+            "type": "layout",
+            "props": {
+              "query": "host:store_state",
+              "root": {
+                "kind": "stack",
+                "gap": "lg",
+                "padding": "lg",
+                "children": [
+                  {
+                    "kind": "text",
+                    "text": "{headline}",
+                    "style": "title",
+                    "weight": "bold",
+                    "align": "center",
+                    "width": "fill"
+                  },
+                  {
+                    "kind": "text",
+                    "text": "{subheadline}",
+                    "color": "mutedText",
+                    "align": "center",
+                    "width": "fill"
+                  },
+                  {
+                    "kind": "stack",
+                    "gap": "sm",
+                    "children": [
+                      {
+                        "kind": "repeat",
+                        "fromColumn": "bullets",
+                        "max": 6,
+                        "child": {
+                          "kind": "row",
+                          "gap": "sm",
+                          "children": [
+                            {
+                              "kind": "icon",
+                              "sf": "checkmark.circle.fill",
+                              "material": "check_circle",
+                              "color": "success"
+                            },
+                            {
+                              "kind": "text",
+                              "text": "{text}"
+                            }
+                          ]
+                        }
+                      }
+                    ]
+                  },
+                  {
+                    "kind": "row",
+                    "gap": "sm",
+                    "when": {
+                      "column": "plans",
+                      "equals": "loading"
+                    },
+                    "children": [
+                      {
+                        "kind": "spinner"
+                      },
+                      {
+                        "kind": "text",
+                        "text": "Getting today’s memberships",
+                        "color": "mutedText"
+                      }
+                    ]
+                  },
+                  {
+                    "kind": "stack",
+                    "gap": "sm",
+                    "when": {
+                      "column": "plans",
+                      "equals": "unavailable"
+                    },
+                    "children": [
+                      {
+                        "kind": "text",
+                        "text": "The memberships didn’t load."
+                      },
+                      {
+                        "kind": "text",
+                        "text": "Try again",
+                        "color": "primary",
+                        "height": 44,
+                        "tap": {
+                          "store": "retry"
+                        }
+                      }
+                    ]
+                  },
+                  {
+                    "kind": "text",
+                    "text": "Join in the museum’s app, on your phone.",
+                    "align": "center",
+                    "width": "fill",
+                    "when": {
+                      "column": "plans",
+                      "equals": "no_store"
+                    }
+                  },
+                  {
+                    "kind": "stack",
+                    "gap": "sm",
+                    "children": [
+                      {
+                        "kind": "repeat",
+                        "rows": "host:store_offers",
+                        "key": "product_id",
+                        "max": 4,
+                        "child": {
+                          "kind": "stack",
+                          "testId": "plan.{period}",
+                          "tap": {
+                            "store": "choose"
+                          },
+                          "children": [
+                            {
+                              "kind": "row",
+                              "gap": "md",
+                              "padding": "lg",
+                              "radius": "lg",
+                              "border": "primary",
+                              "borderWidth": 2,
+                              "background": "primary",
+                              "backgroundOpacity": 0.08,
+                              "when": {
+                                "column": "chosen",
+                                "equals": true
+                              },
+                              "children": [
+                                {
+                                  "kind": "icon",
+                                  "sf": "largecircle.fill.circle",
+                                  "material": "radio_button_checked",
+                                  "color": "primary"
+                                },
+                                {
+                                  "kind": "stack",
+                                  "gap": "xxs",
+                                  "width": "fill",
+                                  "children": [
+                                    {
+                                      "kind": "row",
+                                      "gap": "sm",
+                                      "children": [
+                                        {
+                                          "kind": "text",
+                                          "text": "{name}",
+                                          "weight": "semibold"
+                                        },
+                                        {
+                                          "kind": "badge",
+                                          "text": "{badge}",
+                                          "color": "success",
+                                          "when": {
+                                            "column": "badge",
+                                            "empty": false
+                                          }
+                                        }
+                                      ]
+                                    },
+                                    {
+                                      "kind": "text",
+                                      "text": "{subtitle}",
+                                      "style": "footnote",
+                                      "color": "mutedText"
+                                    }
+                                  ]
+                                },
+                                {
+                                  "kind": "stack",
+                                  "width": "fit",
+                                  "align": "trailing",
+                                  "children": [
+                                    {
+                                      "kind": "text",
+                                      "text": "{price}",
+                                      "weight": "semibold"
+                                    },
+                                    {
+                                      "kind": "text",
+                                      "text": "{per}",
+                                      "style": "footnote",
+                                      "color": "mutedText"
+                                    }
+                                  ]
+                                }
+                              ]
+                            },
+                            {
+                              "kind": "row",
+                              "gap": "md",
+                              "padding": "lg",
+                              "radius": "lg",
+                              "border": "divider",
+                              "borderWidth": 2,
+                              "when": {
+                                "column": "chosen",
+                                "equals": false
+                              },
+                              "children": [
+                                {
+                                  "kind": "icon",
+                                  "sf": "circle",
+                                  "material": "radio_button_unchecked",
+                                  "color": "mutedText"
+                                },
+                                {
+                                  "kind": "stack",
+                                  "gap": "xxs",
+                                  "width": "fill",
+                                  "children": [
+                                    {
+                                      "kind": "row",
+                                      "gap": "sm",
+                                      "children": [
+                                        {
+                                          "kind": "text",
+                                          "text": "{name}",
+                                          "weight": "semibold"
+                                        },
+                                        {
+                                          "kind": "badge",
+                                          "text": "{badge}",
+                                          "color": "success",
+                                          "when": {
+                                            "column": "badge",
+                                            "empty": false
+                                          }
+                                        }
+                                      ]
+                                    },
+                                    {
+                                      "kind": "text",
+                                      "text": "{subtitle}",
+                                      "style": "footnote",
+                                      "color": "mutedText"
+                                    }
+                                  ]
+                                },
+                                {
+                                  "kind": "stack",
+                                  "width": "fit",
+                                  "align": "trailing",
+                                  "children": [
+                                    {
+                                      "kind": "text",
+                                      "text": "{price}",
+                                      "weight": "semibold"
+                                    },
+                                    {
+                                      "kind": "text",
+                                      "text": "{per}",
+                                      "style": "footnote",
+                                      "color": "mutedText"
+                                    }
+                                  ]
+                                }
+                              ]
+                            }
+                          ]
+                        }
+                      }
+                    ]
+                  },
+                  {
+                    "kind": "text",
+                    "text": "{message}",
+                    "color": "error",
+                    "width": "fill",
+                    "align": "center",
+                    "when": {
+                      "column": "phase",
+                      "equals": "failed"
+                    }
+                  },
+                  {
+                    "kind": "text",
+                    "text": "{message}",
+                    "color": "mutedText",
+                    "width": "fill",
+                    "align": "center",
+                    "when": {
+                      "column": "phase",
+                      "in": [
+                        "kept",
+                        "waiting"
+                      ]
+                    }
+                  },
+                  {
+                    "kind": "row",
+                    "gap": "sm",
+                    "height": 52,
+                    "radius": "full",
+                    "border": "primary",
+                    "borderWidth": 2,
+                    "testId": "join.again",
+                    "when": {
+                      "column": "phase",
+                      "equals": "kept"
+                    },
+                    "tap": {
+                      "store": "retry"
+                    },
+                    "children": [
+                      {
+                        "kind": "spacer"
+                      },
+                      {
+                        "kind": "text",
+                        "text": "Check again",
+                        "color": "primary",
+                        "weight": "semibold"
+                      },
+                      {
+                        "kind": "spacer"
+                      }
+                    ]
+                  },
+                  {
+                    "kind": "stack",
+                    "when": {
+                      "column": "phase",
+                      "in": [
+                        "idle",
+                        "buying",
+                        "confirming",
+                        "waiting",
+                        "failed",
+                        "done"
+                      ]
+                    },
+                    "children": [
+                      {
+                        "kind": "row",
+                        "gap": "sm",
+                        "height": 52,
+                        "radius": "full",
+                        "background": "primary",
+                        "testId": "join.buy",
+                        "when": {
+                          "column": "plans",
+                          "equals": "ready"
+                        },
+                        "disabled": {
+                          "column": "busy",
+                          "equals": true
+                        },
+                        "tap": {
+                          "store": "purchase"
+                        },
+                        "children": [
+                          {
+                            "kind": "spacer"
+                          },
+                          {
+                            "kind": "spinner",
+                            "color": "onFill",
+                            "when": {
+                              "column": "busy",
+                              "equals": true
+                            }
+                          },
+                          {
+                            "kind": "text",
+                            "text": "{button}",
+                            "color": "onFill",
+                            "weight": "semibold"
+                          },
+                          {
+                            "kind": "text",
+                            "text": "Join",
+                            "color": "onFill",
+                            "weight": "semibold",
+                            "when": {
+                              "column": "button",
+                              "empty": true
+                            }
+                          },
+                          {
+                            "kind": "spacer"
+                          }
+                        ]
+                      }
+                    ]
+                  },
+                  {
+                    "kind": "text",
+                    "text": "{terms}. Renews until you cancel, any time, in Settings.",
+                    "style": "footnote",
+                    "color": "mutedText",
+                    "align": "center",
+                    "width": "fill",
+                    "when": {
+                      "column": "terms",
+                      "empty": false
+                    }
+                  },
+                  {
+                    "kind": "text",
+                    "text": "Restore purchases",
+                    "style": "footnote",
+                    "color": "primary",
+                    "align": "center",
+                    "width": "fill",
+                    "height": 44,
+                    "disabled": {
+                      "column": "busy",
+                      "equals": true
+                    },
+                    "tap": {
+                      "store": "restore"
+                    }
+                  }
+                ]
+              }
+            }
+          }
+        ]
+      }
+    }
+  ]
+}

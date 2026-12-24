@@ -41,6 +41,9 @@ public struct CmsClientConfig {
     /// kept in the Keychain, for this app and its widget extension alone, until
     /// `CmsWidgets.signedOut`. Without it only the open app fills them.
     public var widgetAccess: (() async -> CmsReadAccess?)?
+    /// Lets a site sell its subscriptions through this app (`portalConfig.subscriptions`): the store, and who is signed
+    /// in. Without it such a site's pages draw, and nothing can be bought.
+    public var selling: CmsSellingSetup?
 
     /// Fresh Clerk JWT, refreshed by the host app (AuthTokenStore in the
     /// reference implementation).
@@ -143,6 +146,7 @@ public final class CmsClient {
     var resources: CmsSessionResources { config.operationHost?.resources ?? launchSession?.resources ?? config.resources }
     var operationHost: CmsApiOperationRunner.Host? { config.operationHost }
     var operationLibrary: (() async throws -> CmsApiOperationRunner)? { config.operationLibrary }
+    var selling: CmsSellingSetup? { config.selling }
     var widgetAccess: (() async -> CmsReadAccess?)? { config.widgetAccess }
     public var readOnlyReason: String? {
         if let launchSession { return launchSession.reason(fallback: config.readOnlyReason) }

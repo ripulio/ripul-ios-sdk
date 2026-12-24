@@ -38,7 +38,7 @@ public actor CmsSiteCache {
         // query cache/prefetch policies. Bump projection so old disk entries
         // invalidate and fetch a fresh copy cleanly. v4 added the widgets, v5 the
         // site's own words.
-        static let currentProjection = 5
+        static let currentProjection = 6
         let projection: Int?
         let etag: String?
         let definition: Data
@@ -215,12 +215,14 @@ public actor CmsSiteCache {
         guard body["pages"] is [Any] || body["functions"] is [Any] || body["apiOperations"] is [Any]
         else { throw Failure.invalidDefinition }
         var result: [String: Any] = ["cmsDefinitionId":expected, "cms":body]
-        // Of the portal's settings, its looks, what the site calls things and its own apps.
+        // Of the portal's settings, its looks, what the site calls things, its own apps and what it sells.
         if let portal = config["portalConfig"] as? [String: Any] {
             var kept = [String: Any]()
             if let designs = portal["designs"] as? [Any] { kept["designs"] = designs }
             if let words = portal["words"] as? [String: Any] { kept["words"] = words }
             if let apps = portal["apps"] as? [Any] { kept["apps"] = apps }
+            if let links = portal["links"] as? [Any] { kept["links"] = links }
+            if let subscriptions = portal["subscriptions"] as? [String: Any] { kept["subscriptions"] = subscriptions }
             if !kept.isEmpty { result["portalConfig"] = kept }
         }
         guard CmsPublicField.validates(result) else { throw Failure.invalidDefinition }

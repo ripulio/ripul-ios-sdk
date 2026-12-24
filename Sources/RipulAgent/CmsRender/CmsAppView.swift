@@ -93,11 +93,11 @@ extension CmsAppController {
     ///
     ///     .onOpenURL { url in if CmsAppController.open(link: url) { return } … }
     ///
-    /// A Home Screen widget or a Live Activity often starts the app, before there is a site to
-    /// open the page in. The link waits for the site to load, or for the person to sign in, and is
-    /// forgotten after ten minutes.
+    /// A Home Screen widget, a Live Activity or an address in an email (`CmsSiteLinks`) often starts
+    /// the app, before there is a site to open the page in. The link waits for the site to load, or for
+    /// the person to sign in, and is forgotten after ten minutes.
     @discardableResult
-    public static func open(link url: URL) -> Bool { CmsWidgetLink.open(url) }
+    public static func open(link url: URL) -> Bool { CmsWidgetLink.open(url) || CmsSiteLinks.open(url) }
 }
 
 /// A CMS site as a whole app: the site's `tabBar` block drawn as iOS's own
@@ -317,6 +317,7 @@ public struct CmsAppView: View {
         .onChange(of: scenePhase) { _, phase in
             // A signed-in session refreshes what it holds itself.
             loader.sceneChanged(phase)
+            if phase == .active, let selling = loader.runtime.selling { Task { await selling.catchUp() } }
             // Too old for the site, and the site couldn't be opened either: it may have changed since.
             if phase == .active, loader.update != nil, loader.loadedPage == nil { loader.load(pageSlug: nil) }
             guard phase == .active, loader.runtime.client.launchSession == nil else { return }
@@ -643,7 +644,7 @@ private struct CmsAppTabsView: View {
             if case .ok(let r) = runtime.state(for: q) { return r.rows.first }
             return nil
         }) { q in
-            if case .ok(let r) = runtime.state(for: q) { return r.rows.count }
+            if case .ok(let r) = runtime.state(for: q) { return r.rows }
             return nil
         }
     }
@@ -943,6 +944,9 @@ private struct CmsAppTabsView: View {
             guard link != nil, nav != nil || !hasTabs, let link = CmsWidgetLink.take() else { return }
             follow(link)
         }
+        .onReceive(CmsSiteLinks.waiting) { waited in
+            if waited != nil, nav != nil || !hasTabs { followAddress() }
+        }
         .onChange(of: runtime.signInGeneration) { _ in followSignIn() }
         .onChange(of: roots.featureSlug) { _ in refreshTabs() }
         // The shell's CMS-driven overflow More sheet (`morePageSlug`).
@@ -1181,6 +1185,7 @@ private struct CmsAppTabsView: View {
             handle(request)
         }
         if let link = CmsWidgetLink.take() { follow(link) }
+        followAddress()
         if let nav {
             storedTab = nav.selected
             controller.selectedTabID = nav.selected
@@ -1226,19 +1231,30 @@ private struct CmsAppTabsView: View {
     /// Opens a link's page with what it says already chosen, so the page reads for that at once.
     private func follow(_ link: CmsWidgetLink) {
         let offer = runtime.widgets.value.lazy.compactMap { CmsWidgetDeclaration($0)?.offer(link) }.first
-        if offer != nil {
-            if let query = link.query { runtime.setSelectedRows(query, rows: [link.row]) }
-            let lists = link.choices.isEmpty ? [] : loader.allPages.first { $0.slug == link.page }?.blocks?.allBlocks() ?? []
-            for (slug, value) in link.choices {
-                if let list = lists.first(where: { $0.slug == slug && $0.type == "listSelector" }) { runtime.pick(value, in: list) }
-            }
-        }
+        if offer != nil { choose(link) }
         open(link.page)
         if let offer, link.run != nil { runtime.widgetPress.value = (link, offer["when"]) }
     }
 
+    /// The page an address opens (`portalConfig.links`). The site says which, and what to take from it.
+    private func followAddress() {
+        guard let url = CmsSiteLinks.take(), let link = runtime.siteLinks.link(for: url) else { return }
+        choose(link)
+        open(link.page)
+    }
+
+    /// The row a page reads, and what is picked in its choice lists.
+    private func choose(_ link: CmsWidgetLink) {
+        if let query = link.query { runtime.setSelectedRows(query, rows: [link.row]) }
+        let lists = link.choices.isEmpty ? [] : loader.allPages.first { $0.slug == link.page }?.blocks?.allBlocks() ?? []
+        for (slug, value) in link.choices {
+            if let list = lists.first(where: { $0.slug == slug && $0.type == "listSelector" }) { runtime.pick(value, in: list) }
+        }
+    }
+
     private func open(_ slug: String, params: [String: String] = [:]) {
         if !openableSlugs.contains(slug), needsSignIn(slug) { return }
+        if needsPlan(slug, params: params) { return }
         let section = CmsAppSection.shell(for: slug, pages: loader.allPages, siteShellId: loader.shellPageId)?.slug
         guard var state = nav else {
             // No tab bar: the one stack. Its first page is the landing page.
@@ -1268,6 +1284,7 @@ private struct CmsAppTabsView: View {
 
     private func pushPage(_ slug: String, params: [String: String] = [:]) {
         if !openableSlugs.contains(slug), needsSignIn(slug) { return }
+        if needsPlan(slug, params: params) { return }
         if customShellContainer != nil, openableSlugs.contains(slug) {
             dynamicSheetRoute = CmsAppRoute(pageSlug: slug, params: params)
             return
@@ -1307,6 +1324,15 @@ private struct CmsAppTabsView: View {
         nav = state
         storedTab = state.selected
         controller.selectedTabID = state.selected
+    }
+
+    /// A page the person's plan doesn't have (`CmsPage.needs`), whatever asked for it: a row, a
+    /// button, a widget, an address in an email. The paywall opens in its place, and the page once
+    /// they have bought what opens it. The paywall itself is never locked, or nobody could buy.
+    private func needsPlan(_ slug: String, params: [String: String]) -> Bool {
+        guard let selling = runtime.selling, slug != selling.site.paywall,
+              let need = CmsNeed(loader.allPages.first(where: { $0.slug == slug })?.needs) else { return false }
+        return !selling.allows(need, page: .init(pageSlug: slug, params: params))
     }
 
     /// A page of the site this person cannot open yet, on a site with its own
@@ -1747,14 +1773,22 @@ private struct CmsAppTabsView: View {
             }
             return true
         }
+        runtime.drawnPage = { slug in
+            shellSupportPage(slug).map { page in
+                AnyView(CmsPageBody(page: page, runtime: runtime, designController: loader.designController, edgeSwipeEnabled: false,
+                                    hostsPageOverlays: false, showsDesignTools: false, hidesTopEdgeEffect: false))
+            }
+        }
         runtime.closePushedPage = { slug in
             if var state = nav {
-                guard let path = state.paths[state.selected], let left = CmsAppRoute.leaving(slug, in: path) else { return }
+                guard let path = state.paths[state.selected], let left = CmsAppRoute.leaving(slug, in: path) else { return false }
                 state.paths[state.selected] = left
                 nav = state
-            } else if let left = CmsAppRoute.leaving(slug, in: singlePath) {
+            } else {
+                guard let left = CmsAppRoute.leaving(slug, in: singlePath) else { return false }
                 singlePath = left
             }
+            return true
         }
         runtime.closeFormPage = { id, parent in
             if var state = nav {

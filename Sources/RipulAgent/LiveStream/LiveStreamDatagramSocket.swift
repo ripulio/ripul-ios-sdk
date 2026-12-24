@@ -71,8 +71,15 @@ public final class LiveStreamDatagramSocket {
 
     public let localPort: UInt16
     public var onReceive: ((Data, Address) -> Void)?
+    /// After every packet that was waiting has gone to `onReceive`: they come a dozen or more at a
+    /// time, and what follows from them (an answer, a timer) is done once.
+    public var onBatch: (() -> Void)?
     private var descriptor: Int32
     private var source: DispatchSourceRead?
+    private var buffer = [UInt8](repeating: 0, count: 65_536)
+    /// The last sender as the system gave it. The next packet is nearly always from the same one, and
+    /// its address needn't be written out again.
+    private var lastSender: (raw: sockaddr_in6, address: Address)?
 
     public init(port: UInt16 = 0, queue: DispatchQueue) throws {
         let descriptor = Darwin.socket(AF_INET6, SOCK_DGRAM, IPPROTO_UDP)
@@ -124,28 +131,42 @@ public final class LiveStreamDatagramSocket {
         source?.cancel()
         source = nil
         onReceive = nil
+        onBatch = nil
     }
 
     deinit { source?.cancel() }
 
     private func receive() {
         guard descriptor >= 0 else { return }
-        var bytes = [UInt8](repeating: 0, count: 65_536)
+        var received = false
         // Yield after a bounded batch so incoming traffic cannot starve sends.
         for _ in 0..<256 {
-            var address = sockaddr_storage()
-            var length = socklen_t(MemoryLayout<sockaddr_storage>.size)
+            var address = sockaddr_in6()
+            var length = socklen_t(MemoryLayout<sockaddr_in6>.size)
             let count = withUnsafeMutablePointer(to: &address) {
                 $0.withMemoryRebound(to: sockaddr.self, capacity: 1) {
-                    recvfrom(descriptor, &bytes, bytes.count, 0, $0, &length)
+                    recvfrom(descriptor, &buffer, buffer.count, 0, $0, &length)
                 }
             }
-            guard count >= 0 else { if errno == EINTR { continue }; return }
-            let sender = withUnsafePointer(to: &address) {
-                $0.withMemoryRebound(to: sockaddr.self, capacity: 1) { Address($0, length: length) }
+            guard count >= 0 else {
+                if errno == EINTR { continue }
+                break
             }
-            if let sender { onReceive?(Data(bytes.prefix(count)), sender) }
+            if let sender = sender(&address, length: length) {
+                received = true
+                onReceive?(Data(buffer.prefix(count)), sender)
+            }
             if descriptor < 0 { return }
         }
+        if received { onBatch?() }
+    }
+
+    private func sender(_ address: inout sockaddr_in6, length: socklen_t) -> Address? {
+        if var last = lastSender?.raw, memcmp(&last, &address, MemoryLayout<sockaddr_in6>.size) == 0 { return lastSender?.address }
+        let made = withUnsafePointer(to: &address) {
+            $0.withMemoryRebound(to: sockaddr.self, capacity: 1) { Address($0, length: length) }
+        }
+        if let made { lastSender = (address, made) }
+        return made
     }
 }

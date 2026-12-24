@@ -1,0 +1,56 @@
+{
+  "appPolicies" : { "eula" : "", "policies" : [ { "locale" : "en_GB", "policyText" : "", "policyURL" : "" } ] },
+  "identifier" : "4D555345",
+  "nonRenewingSubscriptions" : [ ],
+  "products" : [ ],
+  "settings" : {
+    "_failTransactionsEnabled" : false, "_locale" : "en_GB", "_storefront" : "GBR",
+    "_storeKitErrors" : [
+      { "current" : null, "enabled" : false, "name" : "Load Products" },
+      { "current" : null, "enabled" : false, "name" : "Purchase" },
+      { "current" : null, "enabled" : false, "name" : "Verification" },
+      { "current" : null, "enabled" : false, "name" : "App Store Sync" },
+      { "current" : null, "enabled" : false, "name" : "Subscription Status" },
+      { "current" : null, "enabled" : false, "name" : "App Transaction" },
+      { "current" : null, "enabled" : false, "name" : "Manage Subscriptions Sheet" },
+      { "current" : null, "enabled" : false, "name" : "Refund Request Sheet" },
+      { "current" : null, "enabled" : false, "name" : "Offer Code Redeem Sheet" }
+    ]
+  },
+  "subscriptionGroups" : [
+    {
+      "id" : "22000001", "localizations" : [ ], "name" : "Membership",
+      "subscriptions" : [
+        {
+          "adHocOffers" : [ ], "codeOffers" : [ ], "displayPrice" : "39.99", "familyShareable" : false, "groupNumber" : 1,
+          "internalID" : "4D550001",
+          "introductoryOffer" : { "displayPrice" : "0", "internalID" : "4D550011", "numberOfPeriods" : 1, "paymentMode" : "free", "subscriptionPeriod" : "P1W" },
+          "localizations" : [ { "description" : "The print room, all year", "displayName" : "Member (Yearly)", "locale" : "en_GB" } ],
+          "productID" : "museum.member.yearly", "recurringSubscriptionPeriod" : "P1Y", "referenceName" : "Member Yearly",
+          "subscriptionGroupID" : "22000001", "type" : "RecurringSubscription", "winbackOffers" : [ ]
+        },
+        {
+          "adHocOffers" : [ ], "codeOffers" : [ ], "displayPrice" : "4.99", "familyShareable" : false, "groupNumber" : 2,
+          "internalID" : "4D550002",
+          "introductoryOffer" : { "displayPrice" : "0.99", "internalID" : "4D550012", "numberOfPeriods" : 3, "paymentMode" : "payAsYouGo", "subscriptionPeriod" : "P1M" },
+          "localizations" : [ { "description" : "The print room", "displayName" : "Member (Monthly)", "locale" : "en_GB" } ],
+          "productID" : "museum.member.monthly", "recurringSubscriptionPeriod" : "P1M", "referenceName" : "Member Monthly",
+          "subscriptionGroupID" : "22000001", "type" : "RecurringSubscription", "winbackOffers" : [ ]
+        }
+      ]
+    },
+    {
+      "id" : "22000002", "localizations" : [ ], "name" : "Patrons",
+      "subscriptions" : [
+        {
+          "adHocOffers" : [ ], "codeOffers" : [ ], "displayPrice" : "120.00", "familyShareable" : false, "groupNumber" : 1,
+          "internalID" : "4D550003", "introductoryOffer" : null,
+          "localizations" : [ { "description" : "Supports the store", "displayName" : "Patron", "locale" : "en_GB" } ],
+          "productID" : "museum.patron.yearly", "recurringSubscriptionPeriod" : "P1Y", "referenceName" : "Patron Yearly",
+          "subscriptionGroupID" : "22000002", "type" : "RecurringSubscription", "winbackOffers" : [ ]
+        }
+      ]
+    }
+  ],
+  "version" : { "major" : 4, "minor" : 0 }
+}

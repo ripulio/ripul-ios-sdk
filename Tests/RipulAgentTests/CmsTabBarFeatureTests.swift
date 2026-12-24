@@ -34,7 +34,7 @@ final class CmsTabBarFeatureTests: XCTestCase {
             let counts = data["rowCounts"] as? [String: Int] ?? [:]
             let failed = data["failed"] as? String
             let previous: String?? = data.keys.contains("previous") ? .some(data["previous"] as? String) : nil
-            let got = button.resolve(row: row, rowCount: { counts[$0] }, failed: failed, previous: previous)
+            let got = button.resolve(row: row, rows: { counts[$0].map { Array(repeating: [:], count: $0) } }, failed: failed, previous: previous)
             let expect = c["expect"] as! [String: Any]
             if let status = expect["status"] as? String { XCTAssertEqual(got.status.rawValue, status, name) }
             if expect.keys.contains("variant") { XCTAssertEqual(got.variant, expect["variant"] as? String, name) }
@@ -110,7 +110,7 @@ final class CmsTabBarFeatureTests: XCTestCase {
         let config = try bar(#"{"featureButton":{"targetPageSlug":"  gallery\n","open":{"page":"legacy"},"hold":{"run":"checkout"}}}"#)
         let feature = try XCTUnwrap(config.featureButton)
         XCTAssertEqual(feature.targetPageSlug, "gallery")
-        let look = feature.resolve(row: nil, rowCount: { _ in nil })
+        let look = feature.resolve(row: nil, rows: { _ in nil })
         XCTAssertEqual(look.act?.kind, "open")
         XCTAssertEqual(look.hold?.seconds, 0.7)
         let denied = CmsAppTabRoots(bar: config, openableSlugs: ["legacy"], membership: nil, canDesign: false)

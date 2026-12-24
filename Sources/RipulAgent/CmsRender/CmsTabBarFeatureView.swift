@@ -614,8 +614,8 @@ struct CmsTabBarFeatureOverlay: View {
         // Keep a previously verified variant while refreshing. Until the first
         // answer, data-dependent actions remain unavailable.
         let unsure = failed ?? (!loaded ? "loading" : nil)
-        return feature.resolve(row: row, rowCount: { q in
-            if case .ok(let result) = runtime.state(for: q) { return result.rows.count }
+        return feature.resolve(row: row, rows: { q in
+            if case .ok(let result) = runtime.state(for: q) { return result.rows }
             return nil
         }, failed: unsure, previous: lastGood)
     }
@@ -790,7 +790,7 @@ struct CmsTabBarFeatureOverlay: View {
             runtime.invokeHostAction(name, params: action.object("hostParams") ?? [:])
             return
         }
-        if let action = CmsTabBarFeatureRunner.cardAction(menuRow: item.action ?? [:]) {
+        if let action = CmsCardAction(menuRow: item.action ?? [:]) {
             runner.perform(action, row: row, runtime: runtime, openURL: { openURL($0) })
         }
     }
@@ -924,17 +924,6 @@ final class CmsTabBarFeatureRunner: ObservableObject {
     @Published var recordForm: CmsRecordFormRequest?
     @Published var busy = false
 
-    /// A menu row's action, in the action button's field names, as a card action.
-    static func cardAction(menuRow o: [String: CmsJSON]) -> CmsCardAction? {
-        if let spec = CmsRowFormSpec(o["form"]) { return .openForm(spec) }
-        switch o.string("actionType") ?? "mutation" {
-        case "navigatePage": return o.string("targetPageSlug").map { .openPage($0, params: [:]) }
-        case "openUrl": return o.string("url").map { .openURL($0) }
-        case "mutation": return o.string("mutationSlug").map { .run($0, inputs: [:], pending: nil) }
-        default: return nil
-        }
-    }
-
     func perform(_ action: CmsCardAction, row: [String: CmsJSON]?, runtime: CmsRuntime, openURL: (URL) -> Void, skipConfirm: Bool = false) {
         switch action {
         case .openPage(let page, _, _), .openTab(let page):
@@ -981,6 +970,10 @@ final class CmsTabBarFeatureRunner: ObservableObject {
             #endif
         case .upload:
             break // Files are added from a page.
+        case .gated(let need, let inner):
+            if runtime.allows(need, row: row, then: inner, query: nil) { perform(inner, row: row, runtime: runtime, openURL: openURL, skipConfirm: skipConfirm) }
+        case .store(let action):
+            runtime.selling?.perform(action, row: row)
         case .run(let slug, let inputs, _):
             if let reason = runtime.client.refusal { failure = reason; return }
             let params = CmsCards.inputs(inputs, row: row)

@@ -101,6 +101,27 @@ final class CmsSubscriptionsTests: XCTestCase {
         }
     }
 
+    func testWhileASiteIsBeingDesigned() throws {
+        try cases("samples", atLeast: 4) { name, c in
+            let made = Rules.sampleProducts(c["plans"]?.arrayValue ?? []) { String(format: "%.2f", $0) }
+            let want = c["products"]?.arrayValue?.compactMap(\.objectValue) ?? []
+            XCTAssertEqual(made.count, want.count, name)
+            for (product, expected) in zip(made, want) {
+                XCTAssertEqual(product.id, expected["id"]?.stringValue, name)
+                XCTAssertEqual(product.price, expected["price"]?.stringValue, name)
+                XCTAssertEqual(product.amount, expected["amount"]?.doubleValue, name)
+                XCTAssertEqual(product.period.rawValue, expected["period"]?.stringValue, name)
+                XCTAssertEqual(Double(product.periodCount), expected["periodCount"]?.doubleValue, name)
+                XCTAssertEqual(product.perMonth, expected["perMonth"]?.stringValue, name)
+                XCTAssertEqual(product.trial, expected["trial"]?.stringValue, name)
+            }
+        }
+        let table = try RepositoryFixtures.sharedTable("cmsSubscriptions.cases.json", from: #filePath)
+        XCTAssertEqual(Rules.samplePlans, try json(table["samplePlans"]).arrayValue)
+        XCTAssertEqual(Rules.sampleOffering, try json(table["sampleOffering"]).objectValue)
+        XCTAssertEqual(Rules.sampleBuy, table["sampleBuy"] as? String)
+    }
+
     func testASiteThatCannotSellSellsNothing() throws {
         let site: [String: Any] = ["catalogue": "plans", "entitlements": "my_entitlements", "confirm": "confirm_purchase", "paywall": "premium"]
         let read = try XCTUnwrap(Rules(json(site)))

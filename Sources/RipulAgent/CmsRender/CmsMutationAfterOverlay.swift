@@ -104,7 +104,7 @@ struct CmsMutationAfterOverlay: ViewModifier {
             // One that is open underneath is gone back to. Opened again, Back would lead to what was just finished with.
             if !runtime.returnToPage(page) { runtime.navigate(toPage: page) }
         } else if let page = pending.after.closePage {
-            runtime.closePushedPage?(page)
+            _ = runtime.closePushedPage?(page)
         }
         pending.review?.ask()
     }

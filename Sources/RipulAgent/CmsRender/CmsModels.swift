@@ -409,6 +409,9 @@ public struct CmsPage: Codable, Identifiable, Equatable {
     /// `none`: no ☰ bar for the page's side regions (it opens them from its
     /// own button); the edge swipe stays.
     public var mobileBurgers: String?
+    /// `{ entitlement, source?, placement? }`: a page for people whose plan has it. The paywall
+    /// opens in its place for anybody else, whatever asked for it (docs: cmsSubscriptions.md).
+    public var needs: CmsJSON?
 }
 
 /// Role-based page visibility — exact mirror of the web's

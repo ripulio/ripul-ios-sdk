@@ -193,9 +193,10 @@ struct CmsCardsBlockView: View {
         return nil
     }
 
-    private func rowCount(_ slug: String) -> Int? {
+    /// A condition's rows, asked for if nobody has yet.
+    private func conditionRows(_ slug: String) -> [[String: CmsJSON]]? {
         runtime.ensureLoaded(slug)
-        return rows(slug)?.count
+        return rows(slug)
     }
 
     private func isLoading(_ slug: String) -> Bool {
@@ -237,7 +238,7 @@ struct CmsCardsBlockView: View {
         if waitsOnSource(card, columns: [when.column].compactMap { $0 }) { return true }
         // Its query still loading: it holds its place, as a placeholder card.
         if card.queryWaiting, when.column != nil { return true }
-        return when.holds(row: card.row, rowCount: rowCount)
+        return when.holds(row: card.row, rows: conditionRows)
     }
 
     @ViewBuilder
@@ -285,7 +286,7 @@ struct CmsCardsBlockView: View {
     private func cardView(_ instance: CmsCardInstance, style: CmsResolvedCardStyle) -> some View {
         let wanted = requested[instance.id].flatMap { $0.row == instance.row ? $0.variant : nil }
         let resolved = instance.card.resolvedParts(row: instance.row, requested: running[instance.id] ?? wanted,
-                                                   rowCount: rowCount)
+                                                   rows: conditionRows)
         let view = viewDef(instance)
         // Failed: only the sources the drawn parts read.
         let aliases = CmsCards.aliases(of: resolved.parts, card: instance.card, view: view, conditions: false)
@@ -356,7 +357,7 @@ struct CmsCardsBlockView: View {
         guard case .card(let instance) = place else { return .none }
         let wanted = requested[instance.id].flatMap { $0.row == instance.row ? $0.variant : nil }
         let parts = instance.card.resolvedParts(row: instance.row, requested: running[instance.id] ?? wanted,
-                                                rowCount: rowCount).parts
+                                                rows: conditionRows).parts
         guard let config = parts.swipe else { return .none }
         return CmsSwipe.glassSet(CmsSwipe.resolve(config, row: instance.row ?? [:]), theme: runtime.theme,
                                  key: instance.id) { action in
@@ -366,6 +367,12 @@ struct CmsCardsBlockView: View {
 
     /// A swipe action: its own question first, else the action as a button runs it.
     private func performSwipe(_ swipe: CmsSwipe.Action, card: CmsCardInstance, parts: CmsCardParts) {
+        if case .gated(let need, let inner) = swipe.action {
+            guard runtime.allows(need, row: card.row, then: inner, query: card.source) else { return }
+            var allowed = swipe
+            allowed.action = inner
+            return performSwipe(allowed, card: card, parts: parts)
+        }
         if case .run(let slug, let inputs, _) = swipe.action, let message = swipe.confirm,
            CmsActionForm.askedInputs(runtime.mutationDefs[slug], paramMap: inputs).isEmpty {
             confirm = Confirm(slug: slug, params: CmsCards.inputs(inputs, row: card.row), card: card, pending: nil,
@@ -535,6 +542,12 @@ struct CmsCardsBlockView: View {
             #if os(iOS)
             upload = CmsFileUpload(mutation, inputs: inputs, row: card.row, title: title)
             #endif
+        case .gated(let need, let inner):
+            if runtime.allows(need, row: card.row, then: inner, query: card.source) {
+                perform(inner, card: card, parts: parts, label: label, destructive: destructive, held: held)
+            }
+        case .store(let action):
+            runtime.selling?.perform(action, row: card.row)
         case .show(let variant):
             requested[card.id] = (variant, card.row)
         case .close:

@@ -147,6 +147,8 @@ public struct CmsActionInputDef: Codable, Equatable, Identifiable {
     /// `menu` keeps a number editable beside preset values. `list` gives each suggestion a row.
     public var suggestionStyle: String?
     public var suggestionsTitle: String?
+    /// A text that is an address: places are suggested as it is typed (`CmsAddressField.swift`).
+    public var address: CmsAddressInput? = nil
     public var prefix: String?
     public var suffix: String?
     /// The input or computed value that holds this number's prefix, such as the account's currency sign.
@@ -215,6 +217,11 @@ public struct CmsActionInputDef: Codable, Equatable, Identifiable {
     public var showWhen: CmsShowWhen? = nil
     /// Non-editable while another input matches this condition; value stays visible and submitted.
     public var readOnlyWhen: CmsShowWhen? = nil
+    /// `{ entitlement, source?, placement?, grantedBy? }`: for somebody whose plan doesn't have it the field shows locked
+    /// (`unavailable: { label, symbol }`) and a tap opens the site's paywall. With nothing in it, it isn't required and isn't
+    /// sent. What a record already has in it stays in sight and is sent as it was.
+    public var needs: CmsJSON? = nil
+    public var unavailable: CmsJSON? = nil
     /// How a choice is offered: `menu`, a pushed `list`, or `inline` rows.
     public var choiceStyle: String? = nil
     /// An iOS list choice in a record form may open a full-screen search instead of pushing.

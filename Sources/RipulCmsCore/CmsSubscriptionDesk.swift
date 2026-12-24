@@ -113,7 +113,8 @@ public final class CmsSubscriptionDesk {
 
     /// Why it failed, for a site that has its own words for it.
     public enum Reason: String, Sendable {
-        case secondBill = "second_bill", elsewhere, unknown, unavailable, store, refused, otherAccount = "other_account", nothing
+        case signedOut = "signed_out", secondBill = "second_bill", elsewhere, unknown, unavailable, store, refused
+        case otherAccount = "other_account", nothing
     }
 
     /// The site's server, as the desk needs it.
@@ -151,6 +152,9 @@ public final class CmsSubscriptionDesk {
     private let server: Server
     private let now: () -> Date
     private var sending: Set<String> = []
+    /// Every purchase seen here and not closed. A store may hand one over as the app opens and leave it off its own
+    /// list from then on (Apple's test store does), and it would be forgotten until the app was opened again.
+    private var inHand: [CmsPurchase] = []
     private var listening: Task<Void, Never>?
     private var again: Task<Void, Never>?
     private var tries = 0
@@ -172,7 +176,7 @@ public final class CmsSubscriptionDesk {
     /// `host:store_state`, but for how the list of plans stands, which the page's own reading knows.
     public var row: Row {
         ["phase": .string(phase.rawValue), "busy": .bool(isBusy), "reason": reason.map { .string($0.rawValue) } ?? .null,
-         "message": message.map(CmsJSON.string) ?? .null, "product_id": product.map(CmsJSON.string) ?? .null]
+         "message": message.map(CmsJSON.string) ?? .null]
     }
 
     private func turn(_ phase: Phase, _ reason: Reason? = nil, _ message: String? = nil) {
@@ -186,14 +190,22 @@ public final class CmsSubscriptionDesk {
 
     /// Buys one of the plans on offer. `credit` is what the offer was, so the server can say which one sold it.
     public func buy(_ target: CmsSubscriptions.Renewing, offer: Row = [:], credit: Row = [:]) async {
-        guard !isBusy, let account = server.account() else { return }
+        guard !isBusy else { return }
+        let unanswered = phase == .kept ? product : nil
         product = target.product
+        guard let account = server.account() else { return turn(.failed, .signedOut, Self.signInFirst) }
         turn(.buying)
+        // Paid for already, and the server hasn't answered: that payment is sent again, and nothing is bought.
+        for product in [unanswered, target.product] {
+            if let paid = await paid(product) { return await sendAgain(paid) }
+        }
+        // What they have already is on the server's record. With no answer from it, they may be paying in another store.
+        if entitlements == nil { await read() }
         let elsewhere = entitlements?.first {
             let other = CmsSubscriptions.text($0["store"])
             return CmsSubscriptions.isOn($0["active"]) && !other.isEmpty && other != store.name
         }.map { CmsSubscriptions.text($0["store"]) }
-        switch CmsSubscriptions.check(target, renewing: await store.renewing(), elsewhere: elsewhere) {
+        switch entitlements == nil ? .unknown : CmsSubscriptions.check(target, renewing: await store.renewing(), elsewhere: elsewhere) {
         case .allow: break
         case .secondBill:
             return turn(.failed, .secondBill, "You already have a subscription that renews separately. Cancel it first, so you’re not charged twice.")
@@ -212,6 +224,35 @@ public final class CmsSubscriptionDesk {
         }
     }
 
+    /// Somebody asks again about a payment the server hasn't answered for.
+    public func askAgain() async {
+        guard !isBusy, phase == .kept else { return }
+        guard let product else { return await restore() }
+        turn(.confirming)
+        if let paid = await paid(product) { return await sendAgain(paid) }
+        // It has been answered for in the meantime.
+        await read()
+        turn(.idle)
+    }
+
+    /// A payment for this product that hasn't been closed.
+    private func paid(_ product: String?) async -> CmsPurchase? {
+        guard let product else { return nil }
+        return await unclosed().first { $0.product == product && !$0.ended }
+    }
+
+    private func unclosed() async -> [CmsPurchase] {
+        let listed = await store.open()
+        return listed + inHand.filter { mine in !listed.contains { $0.id == mine.id } }
+    }
+
+    private func sendAgain(_ purchase: CmsPurchase) async {
+        product = purchase.product
+        show(await send(purchase, asked: true) { self.turn(.confirming) })
+    }
+
+    private static let signInFirst = "Sign in first, so your plan is yours wherever you use it."
+
     /// What a purchase by this person is stamped with: the server's, so it knows whose it is whoever sends it.
     private var stamp: String? {
         entitlements?.lazy.map { CmsSubscriptions.text($0["account_stamp"]) }.first { !$0.isEmpty }
@@ -224,6 +265,7 @@ public final class CmsSubscriptionDesk {
     /// Puts one purchase on the server's record, and closes it when the answer is definite. `asked`: somebody here wants
     /// it sent now, so it is theirs.
     private func send(_ purchase: CmsPurchase, asked: Bool, starting: () -> Void = {}) async -> Sent {
+        if !inHand.contains(where: { $0.id == purchase.id }) { inHand.append(purchase) }
         guard let account = server.account(), !sending.contains(purchase.id) else { return .notNow }
         let before = memory
         let begun = memory.claim(purchase)
@@ -243,9 +285,10 @@ public final class CmsSubscriptionDesk {
         switch answer.outcome {
         case .granted, .refused:
             await store.close(purchase)
+            inHand.removeAll { $0.id == purchase.id }
             memory.held.removeAll { $0 == purchase.id }
             remember(memory)
-            if answer.outcome == .granted { await read() }
+            if answer.outcome == .granted { await read(stale: true) }
         case .otherAccount:
             if !memory.held.contains(purchase.id) { memory.held.append(purchase.id) }
             remember(memory)
@@ -279,15 +322,22 @@ public final class CmsSubscriptionDesk {
 
     /// Sends every purchase that hasn't been closed: when the app opens or comes back, and at sign-in.
     public func sendOpen() async {
-        for purchase in await store.open() { await handOver(purchase) }
+        for purchase in await unclosed() { await handOver(purchase) }
     }
 
     private func handOver(_ purchase: CmsPurchase) async {
         let sent = await send(purchase, asked: false)
         guard case .outcome(let outcome, _) = sent else { return }
         if outcome != .retry { tries = 0 }
-        // Tell somebody who is looking at a purchase that was waiting. Nobody is told about one that has ended.
-        if !purchase.ended, purchase.product == product, phase == .waiting || phase == .kept { show(sent) }
+        guard !purchase.ended else { return }
+        if purchase.product == product, phase == .waiting || phase == .kept {
+            // Somebody is looking at a purchase that was waiting.
+            show(sent)
+        } else if phase == .idle, outcome == .retry, memory.begun.contains(where: { $0.purchase == purchase.id && $0.account == server.account() }) {
+            // They paid before the app was closed, and there's still no answer. They're told that, not offered it again.
+            product = purchase.product
+            show(sent)
+        }
     }
 
     /// Hears about approvals, renewals and refunds, from now until `stop`. Only a site that sells asks for this.
@@ -313,8 +363,9 @@ public final class CmsSubscriptionDesk {
 
     /// Restore Purchases: what the store says the person has, sent as theirs.
     public func restore() async {
-        guard !isBusy, server.account() != nil else { return }
+        guard !isBusy else { return }
         product = nil
+        guard server.account() != nil else { return turn(.failed, .signedOut, Self.signInFirst) }
         turn(.confirming)
         var owned = try? await store.owned(asking: true)
         if owned == nil { owned = try? await store.owned(asking: false) }
@@ -332,13 +383,15 @@ public final class CmsSubscriptionDesk {
 
     public func manage() async {
         await store.manage()
-        await read()
+        await read(stale: true)
     }
 
-    /// Reads what the person may use. An answer that couldn't be read leaves the last one.
-    public func read() async {
+    /// Reads what the person may use. With no answer the last one stands, unless it is `stale`: something has just changed
+    /// it, and somebody who has paid isn't told no.
+    public func read(stale: Bool = false) async {
         guard let account = server.account() else { return forget() }
-        guard let rows = await server.entitlements(), server.account() == account else { return }
+        let rows = await server.entitlements()
+        guard server.account() == account, rows != nil || stale else { return }
         entitlements = rows
         changed()
     }

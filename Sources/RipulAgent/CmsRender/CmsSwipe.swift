@@ -40,6 +40,7 @@ enum CmsSwipe {
 
     /// The action part, when it is one a swipe can do: a run, or an open of a page, a form or an https link.
     static func action(_ o: [String: CmsJSON]) -> CmsCardAction? {
+        if let need = CmsNeed(o["needs"]) { return action(o.filter { $0.key != "needs" }).map { .gated(need, $0) } }
         if let run = o.string("run"), !run.trimmingCharacters(in: .whitespaces).isEmpty {
             return .run(run, inputs: o.object("inputs") ?? [:], pending: nil)
         }

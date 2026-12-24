@@ -417,6 +417,7 @@ final class LiveStreamDatagramTests: XCTestCase {
         var next = 0.0, first = true
         network.run(until: seconds) { network in
             network.source.pacingBitsPerSecond = max(rate.target * 2.5, 2_500_000)
+            network.source.steadyBitsPerSecond = rate.target * 1.25
             guard network.now >= next else { return }
             next += 1.0 / 30
             // As the Mac does: a picture waits while the last ones still have to go out.
@@ -444,6 +445,75 @@ final class LiveStreamDatagramTests: XCTestCase {
     func testALinkThatLosesNothingIsUsed() throws { try usesALink(losing: 0) }
     func testALinkThatLosesTwoInAHundredIsUsed() throws { try usesALink(losing: 0.02) }
     func testALinkThatLosesThreeOrFourInAHundredIsUsed() throws { try usesALink(losing: 0.035) }
+
+    /// A link that holds hardly anything, sent whole pictures far faster than it goes: seven packets in
+    /// ten were thrown away, each repair as fast as the first, and no picture ever arrived.
+    func testABurstThatIsMostlyThrownAwayIsSentSlower() throws {
+        let network = try DatagramNetwork(roundTrip: 0.040)
+        network.bandwidth = 20_000_000
+        network.maximumQueue = 0.008
+        network.source.pacingBitsPerSecond = 100_000_000
+        var next = 0.2, first: Double?
+        network.run(until: 8) { network in
+            if network.wantsRefresh { network.picture(bytes: 100_000, keyframe: true) }
+            if network.now >= next {
+                network.picture(bytes: 100_000, keyframe: network.delivered.isEmpty)
+                next += 1
+            }
+            if first == nil, !network.delivered.isEmpty { first = network.now }
+        }
+        let delays = network.delivered.map(\.delay)
+        print("PACE short queue first=\(first ?? -1) delivered=\(network.delivered.count)/\(network.identity) median_ms=\(network.percentile(delays, 0.5) * 1000) worst_ms=\((delays.max() ?? 0) * 1000) lost=\(network.source.stats.packetsLost) of \(network.source.stats.packetsSent) pace=\(network.source.pace)")
+        XCTAssertLessThan(first ?? .infinity, 0.9)
+        XCTAssertGreaterThanOrEqual(network.delivered.count, 7)
+        XCTAssertLessThan(network.percentile(delays, 0.5), 0.140)
+        XCTAssertLessThan(Double(network.source.stats.packetsLost), 0.25 * Double(network.source.stats.packetsSent))
+    }
+
+    /// A link that loses three in ten whatever it is given is not sent less for it.
+    func testLossThatIsTheLinksOwnDoesNotSlowIt() throws {
+        for loss in [0.035, 0.12, 0.30] {
+            let network = try DatagramNetwork(roundTrip: 0.040)
+            network.loss = loss
+            network.source.pacingBitsPerSecond = 40_000_000
+            var next = 0.0, paces: [Double] = []
+            network.run(until: 10) { network in
+                if network.wantsRefresh { network.picture(bytes: 20_000, keyframe: true) }
+                if network.now >= next {
+                    network.picture(bytes: 20_000, keyframe: network.delivered.isEmpty)
+                    next += 1.0 / 30
+                    paces.append(network.source.pace)
+                }
+            }
+            let full = Double(paces.filter { $0 > 25_000_000 }.count) / Double(paces.count)
+            print("PACE own loss=\(loss) at full pace \(full) of the time, lowest \(paces.min()!)")
+            XCTAssertGreaterThan(full, 0.75, "loss \(loss)")
+        }
+    }
+
+    /// Slowed by a bad moment, the pace comes back once the link is itself again.
+    func testThePaceComesBack() throws {
+        let network = try DatagramNetwork(roundTrip: 0.040)
+        network.source.pacingBitsPerSecond = 40_000_000
+        // A neighbour's download, say, leaves a tenth of the link and room for hardly a packet.
+        network.bandwidth = 4_000_000
+        network.maximumQueue = 0.004
+        var next = 0.0
+        network.run(until: 12) { network in
+            if network.now >= 1.5 {
+                network.bandwidth = 100_000_000
+                network.maximumQueue = 0.150
+            }
+            if network.wantsRefresh { network.picture(bytes: 20_000, keyframe: true) }
+            if network.now >= next {
+                network.picture(bytes: 20_000, keyframe: network.delivered.isEmpty)
+                next += 1.0 / 30
+            }
+            if network.now < 1.5, network.now > 1.4 { XCTAssertLessThan(network.source.pace, 20_000_000) }
+        }
+        print("PACE after a bad moment \(network.source.pace)")
+        XCTAssertEqual(network.source.pace, 40_000_000, accuracy: 1)
+    }
 
     /// A router that throws away what it has no room for before much of it has waited: a queue is
     /// never seen for what it is, so loss is the sign.
@@ -495,8 +565,8 @@ final class LiveStreamDatagramTests: XCTestCase {
                 let sent = Double(index) * 0.010
                 // Nothing overtakes: the one after a late one waits for it.
                 arrived = max(arrived, sent + 0.020 + (index > 100 && late(index) ? 0.090 : 0))
-                rate.acknowledged(.init(packets: [.init(number: UInt64(index), bytes: 10_000, sent: sent, total: UInt64(index + 1) * 10_000)],
-                    largest: UInt64(index), arrivedMicros: UInt64((arrived + 500) * 1_000_000), totalBytes: UInt64(index + 1) * 10_000, lastDelivered: nil),
+                rate.acknowledged(.init(largest: .init(number: UInt64(index), bytes: 10_000, sent: sent, total: UInt64(index + 1) * 10_000),
+                    arrivedMicros: UInt64((arrived + 500) * 1_000_000), totalBytes: UInt64(index + 1) * 10_000, lastDelivered: nil),
                     now: arrived + 0.020, lossFraction: 0, moving: true)
             }
             return rate
@@ -511,8 +581,8 @@ final class LiveStreamDatagramTests: XCTestCase {
         let rate = LiveStreamDatagramRate(initialBitsPerSecond: 3_000_000, ceilingBitsPerSecond: 10_000_000)
         for index in 0..<100 {
             let sent = Double(index) * 0.1
-            rate.acknowledged(.init(packets: [.init(number: UInt64(index), bytes: 100, sent: sent, total: UInt64(index * 100))],
-                largest: UInt64(index), arrivedMicros: UInt64((sent + 1000.02) * 1_000_000), totalBytes: UInt64(index * 100), lastDelivered: nil),
+            rate.acknowledged(.init(largest: .init(number: UInt64(index), bytes: 100, sent: sent, total: UInt64(index * 100)),
+                arrivedMicros: UInt64((sent + 1000.02) * 1_000_000), totalBytes: UInt64(index * 100), lastDelivered: nil),
                 now: sent + 0.04, lossFraction: 0.01, moving: false)
         }
         XCTAssertEqual(rate.target, 3_000_000)

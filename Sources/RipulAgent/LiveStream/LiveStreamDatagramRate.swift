@@ -24,14 +24,14 @@ public final class LiveStreamDatagramRate {
     }
 
     public struct Acknowledgement {
-        public let packets: [Packet]
-        public let largest: UInt64
+        /// The newest packet the other end has had, named for the first time.
+        public let largest: Packet
+        /// When that arrived, by the other end's clock, and all it has had by now.
         public let arrivedMicros: UInt64
         public let totalBytes: UInt64
         public let lastDelivered: UInt64?
-        public init(packets: [Packet], largest: UInt64, arrivedMicros: UInt64,
-                    totalBytes: UInt64, lastDelivered: UInt64?) {
-            self.packets = packets; self.largest = largest; self.arrivedMicros = arrivedMicros
+        public init(largest: Packet, arrivedMicros: UInt64, totalBytes: UInt64, lastDelivered: UInt64?) {
+            self.largest = largest; self.arrivedMicros = arrivedMicros
             self.totalBytes = totalBytes; self.lastDelivered = lastDelivered
         }
     }
@@ -85,8 +85,8 @@ public final class LiveStreamDatagramRate {
     /// queue it makes is its own.
     public func acknowledged(_ acknowledgement: Acknowledgement, now: TimeInterval,
                              lossFraction: Double, moving: Bool, resting: Bool = false) {
-        guard now.isFinite, let largest = acknowledgement.packets.first(where: { $0.number == acknowledgement.largest }) else { return }
-        let arrived = Double(acknowledgement.arrivedMicros) / 1_000_000
+        guard now.isFinite else { return }
+        let largest = acknowledgement.largest, arrived = Double(acknowledgement.arrivedMicros) / 1_000_000
         noteCrossing(arrived - largest.sent, sent: largest.sent, now: now)
         measure(arrived: arrived, bytes: acknowledgement.totalBytes, last: largest, now: now)
         let elapsed = now - (lastAdjustment ?? now)

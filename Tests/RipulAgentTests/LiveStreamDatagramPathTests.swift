@@ -18,6 +18,9 @@ final class LiveStreamDatagramPathTests: XCTestCase {
         let opened = XCTestExpectation(description: "both ends open")
         private let pictureQueue = DispatchQueue(label: "viewer.pictures")
         private let relay: LiveStreamLossyRelay?
+        /// The ends have no network in common: what an offer names leads nowhere, and how the internet
+        /// sees each end is said a moment later.
+        var hasOnlyOutside = false
         /// Changes what crosses the channel, to see how the other end takes it.
         var meddle: ((_ fromSource: Bool, _ message: [String: Any]) -> [String: Any]?)?
 
@@ -49,8 +52,14 @@ final class LiveStreamDatagramPathTests: XCTestCase {
                 let port = UInt16((place["port"] as? NSNumber)?.intValue ?? 0)
                 if fromSource { relay.setSource(port: port) } else { relay.setViewer(port: port) }
                 place["port"] = Int(fromSource ? relay.portForViewer : relay.portForSource)
-                place["addresses"] = ["127.0.0.1"]
+                place["addresses"] = hasOnlyOutside ? [String]() : ["127.0.0.1"]
                 message[key] = place
+                if hasOnlyOutside {
+                    let candidate = ["candidate": ["host": "127.0.0.1", "port": place["port"] ?? 0]]
+                    DispatchQueue.global().asyncAfter(deadline: .now() + (fromSource ? 0.03 : 0.08)) { [weak self] in
+                        if fromSource { self?.viewer?.heard(candidate) } else { self?.source.heard(candidate) }
+                    }
+                }
             }
             if fromSource {
                 if let viewer { return viewer.heard(message) }
@@ -120,6 +129,33 @@ final class LiveStreamDatagramPathTests: XCTestCase {
         XCTAssertTrue(pair.lock.withLock { pair.pictures.isEmpty })
         pair.viewer?.queue.sync { pair.viewer?.noteShown(100) }
         XCTAssertEqual(pair.waitForPictures(1, 2).map(\.micros), [101])
+        pair.stop()
+    }
+
+    /// A picture that waits for one the viewer never had, with nothing else to send: quiet, but not gone.
+    /// Each end still answers.
+    func testAPictureThatWaitsDoesNotCloseThePath() {
+        let pair = Pair()
+        pair.start()
+        wait(for: [pair.opened], timeout: 4)
+        pair.source.send(.init(micros: 101, follows: 100, payload: Data(repeating: 1, count: 3_000)))
+        usleep(2_400_000)
+        XCTAssertTrue(pair.source.reading.isOpen, "\(pair.lock.withLock { pair.states })")
+        XCTAssertTrue(pair.viewer?.reading.isOpen ?? false)
+        pair.viewer?.queue.sync { pair.viewer?.noteShown([98, 99, 100]) }
+        XCTAssertEqual(pair.waitForPictures(1, 2).map(\.micros), [101])
+        pair.stop()
+    }
+
+    /// A second path in one session, after the first was lost: the source codes from a picture the
+    /// viewer had long before, by the first path. Told what has been shown, the new path knows it.
+    func testANewPathIsToldWhatHasBeenShown() {
+        let pair = Pair()
+        pair.start()
+        wait(for: [pair.opened], timeout: 4)
+        pair.viewer?.queue.sync { pair.viewer?.noteShown((1...900).map { UInt64($0) }) }
+        pair.source.send(.init(micros: 1_000, follows: 40, refresh: true, payload: Data(repeating: 1, count: 3_000)))
+        XCTAssertEqual(pair.waitForPictures(1, 2).map(\.micros), [1_000])
         pair.stop()
     }
 
@@ -220,6 +256,28 @@ final class LiveStreamDatagramPathTests: XCTestCase {
         pair.stop()
         XCTAssertNil(LiveStreamDatagramPath.answering(["offer": ["port": 1]], asksOutside: false, queue: .main) { _ in })
         XCTAssertNil(LiveStreamDatagramPath.answering(["offer": ["key": "short"]], asksOutside: false, queue: .main) { _ in })
+    }
+
+    /// Two homes, or a home and a phone's network: each router drops what comes from anywhere it hasn't
+    /// been sent to from inside, and the two ends know of each other only how the internet sees them.
+    func testTwoRoutersThatLetNobodyInAreOpenedFromBothSides() throws {
+        let relay = try LiveStreamLossyRelay(.init(delay: 0.015, strangersDropped: true))
+        let pair = Pair(relay: relay)
+        pair.hasOnlyOutside = true
+        let began = LiveStreamDatagramPath.now()
+        pair.start()
+        wait(for: [pair.opened], timeout: 4)
+        let took = LiveStreamDatagramPath.now() - began
+        print("PATH through two routers open in \(Int(took * 1000)) ms")
+        XCTAssertLessThan(took, 0.6)
+        pair.source.send(.init(micros: 1, follows: nil, payload: Data(count: 9_000)))
+        XCTAssertEqual(pair.waitForPictures(1, 2).map(\.micros), [1])
+        XCTAssertTrue(pair.input("through"))
+        let deadline = Date().addingTimeInterval(2)
+        while pair.lock.withLock({ pair.messages.isEmpty }), Date() < deadline { usleep(5_000) }
+        XCTAssertEqual(pair.lock.withLock { pair.messages }, ["15:through"])
+        pair.stop()
+        relay.close()
     }
 
     func testAPathWithAKeyThatCantBeUsedGivesUp() {

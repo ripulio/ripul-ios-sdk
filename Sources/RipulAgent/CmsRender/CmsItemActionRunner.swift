@@ -165,6 +165,12 @@ final class CmsItemActionRunner: ObservableObject {
             #if os(iOS)
             upload = CmsFileUpload(mutation, inputs: inputs, row: row, title: title)
             #endif
+        case .gated(let need, let inner):
+            guard runtime.allows(need, row: row, then: inner, query: query) else { return nil }
+            return perform(inner, label: label, held: held, confirm: ownConfirm, confirmTitle: confirmTitle, confirmLabel: confirmLabel,
+                           destructive: destructive, row: row, query: query, runtime: runtime, openURL: openURL)
+        case .store(let action):
+            runtime.selling?.perform(action, row: row)
         case .run(let slug, let inputs, _):
             let params = CmsCards.inputs(inputs, row: row)
             let def = runtime.mutationDefs[slug]

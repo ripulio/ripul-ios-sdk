@@ -418,6 +418,10 @@ public enum CmsPrimitives {
             default: return false
             }
         }
+        if let held = CmsSubscriptions.holds(c, row: row, entitlements: {
+            if case .ready(let list) = rows(CmsSubscriptions.entitlementsQuery) { return list }
+            return nil
+        }) { return held }
         if let query = c.string("rows") {
             guard case .ready(let list) = rows(query) else { return false }
             let empty = list.isEmpty
@@ -580,38 +584,43 @@ public enum CmsPrimitives {
         func add(_ q: String?) {
             if let q, !q.isEmpty, !out.contains(q) { out.append(q) }
         }
+        /// A condition's query. One on what the person may use reads the entitlements, so a lock opens as soon as they have it.
+        func cond(_ c: [String: CmsJSON]?) {
+            add(c?.string("rows"))
+            if c?["entitled"] != nil { add(CmsSubscriptions.entitlementsQuery) }
+        }
         func walk(_ n: CmsJSON?) {
             guard let o = n?.objectValue else { return }
             if o.string("kind") == "repeat" { add(o.string("rows")) }
-            add(o.object("when")?.string("rows"))
-            add(o.object("disabled")?.string("rows"))
-            add(o.object("expanded")?.string("rows"))
-            add(o.object("underline")?.string("rows"))
-            add(o.object("strikethrough")?.string("rows"))
-            add(o.object("redacted")?.string("rows"))
-            add(o.object("checked")?.string("rows"))
-            add(o.object("rotate")?.object("when")?.string("rows"))
+            cond(o.object("when"))
+            cond(o.object("disabled"))
+            cond(o.object("expanded"))
+            cond(o.object("underline"))
+            cond(o.object("strikethrough"))
+            cond(o.object("redacted"))
+            cond(o.object("checked"))
+            cond(o.object("rotate")?.object("when"))
             if let optsArr = o["options"]?.arrayValue {
                 for opt in optsArr {
-                    add(opt.objectValue?.object("disabled")?.string("rows"))
+                    cond(opt.objectValue?.object("disabled"))
                 }
             }
             if let menuObj = o.object("menu") {
                 add(menuObj.string("rows"))
-                add(menuObj.object("filter")?.string("rows"))
+                cond(menuObj.object("filter"))
             }
             if let menuArr = o["menu"]?.arrayValue {
                 for entry in menuArr {
                     guard let mo = entry.objectValue else { continue }
-                    add(mo.object("when")?.string("rows"))
-                    add(mo.object("checked")?.string("rows"))
+                    cond(mo.object("when"))
+                    cond(mo.object("checked"))
                 }
             }
             if let ctxArr = o["contextMenu"]?.arrayValue {
                 for entry in ctxArr {
                     guard let mo = entry.objectValue else { continue }
-                    add(mo.object("when")?.string("rows"))
-                    add(mo.object("checked")?.string("rows"))
+                    cond(mo.object("when"))
+                    cond(mo.object("checked"))
                 }
             }
             o["children"]?.arrayValue?.forEach(walk)

@@ -36,6 +36,12 @@ struct CmsTabBarFeature: Equatable {
         }
     }
 
+    /// `run` before `open`, and what it `needs`. The rest of the button's keys aren't its action.
+    private static func cardAction(_ o: [String: CmsJSON]) -> CmsCardAction? {
+        let keys: Set = o.string("run")?.isEmpty == false ? ["run", "inputs", "needs"] : ["open", "needs"]
+        return CmsCardAction(.object(o.filter { keys.contains($0.key) }))
+    }
+
     /// What it does.
     enum Act: Equatable {
         case card(CmsCardAction)
@@ -43,9 +49,7 @@ struct CmsTabBarFeature: Equatable {
 
         /// `run` first, then `open`, then `menu`, as the web reads it.
         init?(_ o: [String: CmsJSON]) {
-            if let run = o.string("run"), !run.isEmpty {
-                self = .card(.run(run, inputs: o.object("inputs") ?? [:], pending: nil))
-            } else if o.object("open") != nil, let action = CmsCardAction(.object(["open": o["open"]!])) {
+            if let action = CmsTabBarFeature.cardAction(o) {
                 self = .card(action)
             } else if let menu = o["menu"], menu.objectValue != nil {
                 self = .menu(menu)
@@ -56,8 +60,7 @@ struct CmsTabBarFeature: Equatable {
 
         var kind: String {
             switch self {
-            case .card(.run): return "run"
-            case .card: return "open"
+            case .card(let action): return action.mutation == nil ? "open" : "run"
             case .menu: return "menu"
             }
         }
@@ -74,14 +77,8 @@ struct CmsTabBarFeature: Equatable {
         var act: CmsCardAction
 
         init?(_ json: CmsJSON?) {
-            guard let o = json?.objectValue else { return nil }
-            if let run = o.string("run"), !run.isEmpty {
-                act = .run(run, inputs: o.object("inputs") ?? [:], pending: nil)
-            } else if o.object("open") != nil, let a = CmsCardAction(.object(["open": o["open"]!])) {
-                act = a
-            } else {
-                return nil
-            }
+            guard let o = json?.objectValue, let action = CmsTabBarFeature.cardAction(o) else { return nil }
+            act = action
             seconds = o.double("seconds")
             ring = o.string("ring")
             label = o.string("label")
@@ -174,18 +171,15 @@ struct CmsTabBarFeature: Equatable {
         var ring: CmsPaletteRole
         var label: String
         var act: CmsCardAction
-        var kind: String { if case .run = act { return "run" } else { return "open" } }
+        var kind: String { act.mutation == nil ? "open" : "run" }
     }
 
     /// Whether a condition holds, as the web reads it: a `rows` condition on a
-    /// query still loading (nil count) does not hold; a `column` one is the cards'.
-    static func holds(_ when: CmsCardCondition?, row: [String: CmsJSON]?, rowCount: (String) -> Int?) -> Bool {
+    /// query still loading (nil rows) does not hold; a `column` one is the cards'.
+    static func holds(_ when: CmsCardCondition?, row: [String: CmsJSON]?, rows: (String) -> [[String: CmsJSON]]?) -> Bool {
         guard let when else { return false }
-        if case .rows(let q, let empty) = when {
-            guard let n = rowCount(q) else { return false }
-            return empty ? n == 0 : n > 0
-        }
-        return when.holds(row: row, rowCount: rowCount)
+        if case .rows(let q, _) = when, rows(q) == nil { return false }
+        return when.holds(row: row, rows: rows)
     }
 
     /// The look and action to draw: the first variant whose `when` holds
@@ -194,7 +188,7 @@ struct CmsTabBarFeature: Equatable {
     /// `failed`: a query it reads failed (its message), so its answer can't say
     /// "no running shift". `previous`: the variant last drawn from a good
     /// answer (`.some(nil)` the own look; `nil` none yet).
-    func resolve(row: [String: CmsJSON]?, rowCount: (String) -> Int?, failed: String? = nil, previous: String?? = nil) -> Resolved {
+    func resolve(row: [String: CmsJSON]?, rows: (String) -> [[String: CmsJSON]]?, failed: String? = nil, previous: String?? = nil) -> Resolved {
         if failed != nil {
             if let previous {
                 var kept = resolveWith(previous.flatMap { name in variants.first { $0.name == name } })
@@ -207,7 +201,7 @@ struct CmsTabBarFeature: Equatable {
             base.status = .unknown
             return base
         }
-        return resolveWith(variants.first { $0.when != nil && Self.holds($0.when, row: row, rowCount: rowCount) })
+        return resolveWith(variants.first { $0.when != nil && Self.holds($0.when, row: row, rows: rows) })
     }
 
     private func resolveWith(_ v: Variant?) -> Resolved {

@@ -235,6 +235,8 @@ struct CmsActionButtonBlockView: View {
     }
 
     private func perform() {
+        if let need = CmsNeed(act["needs"]),
+           !runtime.allows(need, row: act.object("_formRow"), then: CmsCardAction(menuRow: act)?.inner, query: nil) { return }
         if runtime.navigateFromRow(act) { return }
         if let spec = CmsRowFormSpec(act["form"]) {
             let row = act.object("_formRow")

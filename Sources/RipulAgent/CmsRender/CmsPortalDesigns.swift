@@ -29,14 +29,20 @@ public struct CmsPortalConfig: Codable, Equatable {
     public var words: CmsSiteWords?
     /// The site's own apps, and the oldest version of each that still works with it (`CmsSiteApp`).
     public var apps: CmsJSON?
+    /// What an address opens in the site's own app (`CmsSiteLinks`).
+    public var links: CmsJSON?
+    /// What the site sells and how its server confirms it (`CmsSubscriptions`).
+    public var subscriptions: CmsJSON?
 
-    private enum CodingKeys: String, CodingKey { case designs, words, apps }
+    private enum CodingKeys: String, CodingKey { case designs, words, apps, links, subscriptions }
 
     public init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
         designs = try? c.decodeIfPresent([CmsPortalDesign].self, forKey: .designs)
         words = try? c.decodeIfPresent(CmsSiteWords.self, forKey: .words)
         apps = try? c.decodeIfPresent(CmsJSON.self, forKey: .apps)
+        links = try? c.decodeIfPresent(CmsJSON.self, forKey: .links)
+        subscriptions = try? c.decodeIfPresent(CmsJSON.self, forKey: .subscriptions)
     }
 
     /// The portal's settings alone, out of a site's configuration that can't be read as a whole.

@@ -103,7 +103,7 @@ struct CmsTimedHold: Equatable {
     /// What the hold is about: the inputs it would send, or the whole row where it isn't a mutation. A refresh that
     /// leaves them as they were (a shift whose break has just ended) doesn't end a hold under the person's finger.
     func subject(_ row: [String: CmsJSON]?) -> [String: CmsJSON]? {
-        if case .run(_, let inputs, _) = action { return CmsCards.inputs(inputs, row: row) }
+        if case .run(_, let inputs, _) = action.inner { return CmsCards.inputs(inputs, row: row) }
         return row
     }
 

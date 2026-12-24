@@ -39,6 +39,8 @@ public enum CmsBlockRegistry {
         // The theme's own colours: its links followed, and `color.<own>` drawn. Without it the
         // server sends the site with every colour written out.
         "theme.tokens@1",
+        // A site that sells: the store's rows, `{ store }` actions, `needs` and `entitled`.
+        "subscriptions@1",
         "input.markdown",
         "input.tags",
         "input.fallback@1",

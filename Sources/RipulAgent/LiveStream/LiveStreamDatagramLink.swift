@@ -40,6 +40,10 @@ public final class LiveStreamDatagramLink {
     public var pacingBitsPerSecond: Double = 20_000_000 {
         didSet { pacingBitsPerSecond = pacingBitsPerSecond.isFinite ? max(1, pacingBitsPerSecond) : 300_000 }
     }
+    /// How fast it goes: `pacingBitsPerSecond`, or less where that much was thrown away on the way.
+    var pace: Double { min(pacingBitsPerSecond, paced.limit) }
+    /// What is sent on average, if that is known: a burst is paced for its own sake no slower than this.
+    public var steadyBitsPerSecond: Double = 0
     public private(set) var lastHeard: TimeInterval?
     public private(set) var lastDelivered: UInt64?
     public private(set) var peerLastDelivered: UInt64?
@@ -51,8 +55,9 @@ public final class LiveStreamDatagramLink {
         + messages.values.reduce(0) { $0 + max(0, $1.payload.count - $1.next * Self.messageChunk) }
     }
 
-    /// Pictures have gone out whole that the other end hasn't said it has.
-    public var isWaitingForPictures: Bool { pictures.values.contains { $0.fullySent != nil } }
+    /// When the oldest packet that wants an answer and has had none went out. It is asked for again
+    /// before long, so quiet long after this is an end that has gone.
+    public var unansweredSince: TimeInterval? { flight.oldest?.packet.sent }
 
     /// Every message before this one has been handed to `onMessage`.
     public var nextMessageExpected: UInt64 { expectedMessage }
@@ -74,10 +79,13 @@ public final class LiveStreamDatagramLink {
     private var receivingMessages: [UInt64: Incoming] = [:]
     private var expectedMessage: UInt64 = 0
     private var peerExpectedMessage: UInt64 = 0
+    /// The last thousand or so: the source may go back to a picture from seconds ago.
     private var deliveredHistory: [UInt64] = []
+    private static let longestHistory = 1024
     private var drainingPictures = false
     private var drainingMessages = false
-    private var sent: [UInt64: Sent] = [:]
+    private var flight = LiveStreamDatagramFlight<Fragment>()
+    private var forgotAt: TimeInterval = 0
     private var sentBytes: UInt64 = 0
     private var repairs: [Fragment] = []
     private var repairSet: Set<Fragment> = []
@@ -102,9 +110,13 @@ public final class LiveStreamDatagramLink {
     private var lastPoll: TimeInterval?
     private var lastMessageRepeat: TimeInterval = -.infinity
     private var tokens: Double = 12_000
+    private var paced = LiveStreamDatagramPace()
     private var refreshPending = false
     private var refreshReady: TimeInterval?
-    private var lossEvents: [(time: TimeInterval, lost: Int, acknowledged: Int, packet: UInt64?)] = []
+    /// What was lost, and what was answered, in the last second.
+    private var lossEvents: [(time: TimeInterval, packet: UInt64)] = []
+    private var answers: [(time: TimeInterval, count: Int)] = []
+    private var answersInWindow = 0
     /// The loss spares are made for: up at once with what is seen, and down over ten seconds or so.
     private var expectedLoss = 0.0
     private var expectedLossAt: TimeInterval = 0
@@ -161,12 +173,6 @@ public final class LiveStreamDatagramLink {
             for index in 0..<count { if let piece = pieces[index] { result.append(piece) } }
             return result
         }
-    }
-    private struct Sent {
-        let packet: LiveStreamDatagramRate.Packet
-        let fragments: [Fragment]
-        let eliciting: Bool
-        var lost = false
     }
     private struct Acknowledgement {
         let largest: UInt64
@@ -274,7 +280,8 @@ public final class LiveStreamDatagramLink {
         guard now.isFinite, now >= 0 else { return ([], nil) }
         let elapsed = max(0, now - (lastPoll ?? now))
         lastPoll = now
-        tokens = min(12_000, tokens + elapsed * pacingBitsPerSecond / 8)
+        let pace = pace
+        tokens = min(12_000, tokens + elapsed * pace / 8)
         updateLoss(now: now)
         detectLoss(now: now)
         requestRefreshIfNeeded(now: now)
@@ -331,23 +338,26 @@ public final class LiveStreamDatagramLink {
             if repaired { stats.packetsRepaired += 1 }
             if eliciting { lastElicitingSend = now }
             sentBytes &+= UInt64(datagram.count)
-            sent[number] = Sent(packet: .init(number: number, bytes: datagram.count, sent: now, total: sentBytes),
-                                fragments: references, eliciting: eliciting)
+            flight.sent(.init(number: number, bytes: datagram.count, sent: now, total: sentBytes),
+                        fragments: references, wantsAnswer: eliciting)
             output.append(datagram)
         }
         // Late acknowledgements still retire repaired fragments, but ancient
         // packet records cannot accumulate through an arbitrarily long outage.
-        sent = sent.filter { now - $0.value.packet.sent < 10 }
+        if now - forgotAt > 0.1 {
+            forgotAt = now
+            flight.forget(before: now - 10, lostBefore: now - max(3, 4 * stats.smoothedRoundTrip))
+        }
         var wake = (lastSend ?? now) + 1
         if let due = acknowledgementDue, !ranges.isEmpty { wake = min(wake, due) }
         if nextMessageFragment() != nil || nextPictureFragment() != nil || !repairs.isEmpty {
-            wake = min(wake, now + max(0.000_001, (1200 - tokens) * 8 / pacingBitsPerSecond))
+            wake = min(wake, now + max(0.000_001, (1200 - tokens) * 8 / pace))
         }
         if activeMessageIdentities().contains(where: { identity in
             guard let message = messages[identity] else { return false }
             return message.acknowledged.count < message.next
         }) {
-            wake = min(wake, max(now + 0.000_001, lastMessageRepeat + 0.010, now + (1200 - tokens) * 8 / pacingBitsPerSecond))
+            wake = min(wake, max(now + 0.000_001, lastMessageRepeat + 0.010, now + (1200 - tokens) * 8 / pace))
         }
         if let loss = lossDeadline { wake = min(wake, loss) }
         if let probe = probeDeadline { wake = min(wake, probe) }
@@ -368,7 +378,7 @@ public final class LiveStreamDatagramLink {
         return !item.acknowledged.contains(fragment.index)
     }
     private func activeMessageIdentities() -> [UInt64] {
-        messages.keys.filter { $0 >= peerExpectedMessage && $0 - peerExpectedMessage < 128 }.sorted()
+        messages.isEmpty ? [] : messages.keys.filter { $0 >= peerExpectedMessage && $0 - peerExpectedMessage < 128 }.sorted()
     }
     private func nextMessageFragment() -> Fragment? {
         for identity in activeMessageIdentities() {
@@ -523,7 +533,7 @@ public final class LiveStreamDatagramLink {
     private func remember(_ identity: UInt64) {
         lastDelivered = identity
         deliveredHistory.append(identity)
-        if deliveredHistory.count > 128 { deliveredHistory.removeFirst(deliveredHistory.count - 128) }
+        if deliveredHistory.count >= 2 * Self.longestHistory { deliveredHistory.removeFirst(Self.longestHistory) }
     }
     private func deliverPictures() {
         guard !drainingPictures else { return }
@@ -551,6 +561,11 @@ public final class LiveStreamDatagramLink {
     }
 
     private func insertRange(_ number: UInt64) {
+        // The usual one: the next after the newest.
+        if let newest = ranges.first, number == newest.upperBound + 1 {
+            ranges[0] = newest.lowerBound...number
+            return
+        }
         var all = ranges + [number...number]
         all.sort { $0.lowerBound < $1.lowerBound }
         var merged: [ClosedRange<UInt64>] = []
@@ -585,10 +600,11 @@ public final class LiveStreamDatagramLink {
             peerLastDelivered = delivered
             pictures = pictures.filter { $0.key > delivered }
         }
-        let acknowledged = sent.keys.filter { number in acknowledgement.ranges.contains { $0.contains(number) } }
-        let packets = acknowledged.compactMap { sent[$0] }
-        if let largest = sent[acknowledgement.largest], packets.contains(where: \.eliciting) {
-            let sample = max(0.000_001, now - largest.packet.sent)
+        let (had, mistaken) = flight.answered(acknowledgement.ranges)
+        // Only the first answer that names a packet says how long it took.
+        let largest = largestAcknowledged.map { acknowledgement.largest > $0 } ?? true ? flight.packet(acknowledgement.largest) : nil
+        if let largest, !had.isEmpty {
+            let sample = max(0.000_001, now - largest.sent)
             stats.latestRoundTrip = sample
             if stats.minimumRoundTrip == 0 {
                 stats.minimumRoundTrip = sample; stats.smoothedRoundTrip = sample; roundTripVariation = sample / 2
@@ -599,29 +615,29 @@ public final class LiveStreamDatagramLink {
                 stats.smoothedRoundTrip = 0.875 * stats.smoothedRoundTrip + 0.125 * adjusted
             }
         }
-        for number in acknowledged {
-            guard let packet = sent.removeValue(forKey: number) else { continue }
-            if packet.lost { mistook(number, largest: acknowledgement.largest, now: now) }
+        for late in mistaken { mistook(late.packet.number, largest: acknowledgement.largest, now: now) }
+        // A picture or message all of whose pieces have arrived is kept until the other end says
+        // it has handed it on, in order.
+        for packet in [mistaken, had].joined() {
             for fragment in packet.fragments {
                 guard let item = outgoing(fragment) else { continue }
                 item.acknowledged.insert(fragment.index)
                 item.lost.remove(fragment.index)
-                if item.acknowledged.count == item.count {
-                    if fragment.kind == 2 { /* Retain dependency metadata until delivery is reported. */ }
-                    else { /* Retained until the peer reports ordered delivery. */ }
-                }
             }
         }
-        if packets.contains(where: \.eliciting) { probeCount = 0 }
+        if !had.isEmpty || !mistaken.isEmpty { probeCount = 0 }
+        for item in had { paced.note(item.packet.number, arrived: true, newest: seal.nextPacketNumber - 1) }
         largestAcknowledged = max(largestAcknowledged ?? 0, acknowledgement.largest)
-        lossEvents.append((now, 0, packets.filter { $0.eliciting && !$0.lost }.count, nil))
+        noteAnswers(had.count, now: now)
         stats.messagesWaiting = messages.count
         discardUnwantedRepairs()
         detectLoss(now: now)
         updateLoss(now: now)
-        if !packets.isEmpty {
-            onAcknowledgement?(.init(packets: packets.map(\.packet), largest: acknowledgement.largest,
-                arrivedMicros: acknowledgement.arrived, totalBytes: acknowledgement.bytes, lastDelivered: peerLastDelivered))
+        paced.judge(asked: pacingBitsPerSecond, steady: steadyBitsPerSecond, oldest: flight.oldest?.packet.number,
+                    newest: seal.nextPacketNumber - 1, now: now)
+        if let largest, !had.isEmpty {
+            onAcknowledgement?(.init(largest: largest, arrivedMicros: acknowledgement.arrived,
+                                     totalBytes: acknowledgement.bytes, lastDelivered: peerLastDelivered))
         }
     }
 
@@ -633,7 +649,7 @@ public final class LiveStreamDatagramLink {
         // Correct this packet's event, if it is still in the rolling window.
         // A late acknowledgement must never subtract another packet's loss.
         lossEvents.removeAll { $0.packet == number }
-        lossEvents.append((now, 0, 1, nil))
+        noteAnswers(1, now: now)
         patience = min(64, max(patience + 1, largest > number ? largest - number + 1 : 3))
         patientDelay = min(0.5, patientDelay + 0.05)
         mistakenAt = now
@@ -643,12 +659,11 @@ public final class LiveStreamDatagramLink {
         max(0.001, (1 + patientDelay) * max(stats.latestRoundTrip, stats.smoothedRoundTrip))
     }
     private var lossDeadline: TimeInterval? {
-        guard let largestAcknowledged else { return nil }
-        return sent.values.filter { !$0.lost && $0.eliciting && $0.packet.number < largestAcknowledged }
-            .map { $0.packet.sent + lossDelay }.min()
+        guard let largestAcknowledged, let oldest = flight.oldest, oldest.packet.number < largestAcknowledged else { return nil }
+        return oldest.packet.sent + lossDelay
     }
     private var probeDeadline: TimeInterval? {
-        guard let lastElicitingSend, sent.values.contains(where: { !$0.lost && $0.eliciting }), lossDeadline == nil else { return nil }
+        guard let lastElicitingSend, flight.oldest != nil, lossDeadline == nil else { return nil }
         return lastElicitingSend + (stats.smoothedRoundTrip + max(0.001, 4 * roundTripVariation) + 0.010) * pow(2, Double(min(probeCount, 8)))
     }
     private func queueRepair(_ fragment: Fragment) {
@@ -665,32 +680,29 @@ public final class LiveStreamDatagramLink {
             patientDelay = max(Self.leastPatientDelay, patientDelay / 2)
             mistakenAt = now
         }
-        for number in sent.keys.sorted() {
-            guard var packet = sent[number], !packet.lost, packet.eliciting, number < largestAcknowledged else { continue }
-            if largestAcknowledged - number >= patience || now >= packet.packet.sent + lossDelay {
-                packet.lost = true; sent[number] = packet
-                stats.packetsLost += 1; lossEvents.append((now, 1, 0, number))
-                for fragment in packet.fragments {
-                    if fragment.kind == 2 { pictures[fragment.identity]?.lost.insert(fragment.index) }
-                    queueRepair(fragment)
-                }
+        // Numbers and times both go up, so the first that isn't lost ends it.
+        while let item = flight.oldest, item.packet.number < largestAcknowledged,
+              largestAcknowledged - item.packet.number >= patience || now >= item.packet.sent + lossDelay {
+            flight.giveUpOldest()
+            stats.packetsLost += 1; lossEvents.append((now, item.packet.number))
+            paced.note(item.packet.number, arrived: false, newest: seal.nextPacketNumber - 1)
+            for fragment in item.fragments {
+                if fragment.kind == 2 { pictures[fragment.identity]?.lost.insert(fragment.index) }
+                queueRepair(fragment)
             }
         }
     }
     private func probeIfNeeded(now: TimeInterval) {
         guard let deadline = probeDeadline, now >= deadline else { return }
-        let candidates = sent.values.filter { $0.eliciting && !$0.lost }.sorted { $0.packet.sent < $1.packet.sent }
-        var count = 0
-        for packet in candidates {
-            for fragment in packet.fragments where wanted(fragment) {
-                queueRepair(fragment); count += 1
-                if count == 2 { break }
-            }
-            if count == 2 { break }
+        var again: [Fragment] = []
+        flight.forEach { item in
+            again += item.fragments.filter(wanted).prefix(2 - again.count)
+            return again.count < 2
         }
+        again.forEach(queueRepair)
         // An acknowledgement of delivery can be the lost packet, too. A ping
         // prompts a fresh delivery report even when every fragment was received.
-        if count == 0 { lastSend = now - 1 }
+        if again.isEmpty { lastSend = now - 1 }
         probeCount += 1
     }
     private var refreshAge: TimeInterval { max(0.120, 2.5 * stats.smoothedRoundTrip + 0.060) }
@@ -704,16 +716,21 @@ public final class LiveStreamDatagramLink {
                 || (picture.count >= 12 && picture.lost.count * 3 > picture.count)
         }
         let backlog = repairs.filter { $0.kind == 2 }.count * Self.pictureChunk
-        guard !pictures.isEmpty, stale || Double(backlog) * 8 > pacingBitsPerSecond / 3 else { return }
+        guard !pictures.isEmpty, stale || Double(backlog) * 8 > pace / 3 else { return }
         refreshPending = true
         stats.refreshesAsked += 1
         onNeedsRefresh?(peerLastDelivered)
     }
+    private func noteAnswers(_ count: Int, now: TimeInterval) {
+        guard count > 0 else { return }
+        answersInWindow += count
+        // Fifty to a second are enough to forget them by.
+        if let last = answers.last, now - last.time < 0.020 { answers[answers.count - 1].count += count } else { answers.append((now, count)) }
+    }
     private func updateLoss(now: TimeInterval) {
-        lossEvents.removeAll { now - $0.time > 1 }
-        let lost = max(0, lossEvents.reduce(0) { $0 + $1.lost })
-        let acknowledged = lossEvents.reduce(0) { $0 + $1.acknowledged }
+        while let first = answers.first, now - first.time > 1 { answersInWindow -= first.count; answers.removeFirst() }
+        while let first = lossEvents.first, now - first.time > 1 { lossEvents.removeFirst() }
         // One lost of the first eight is no sign of a link that loses one in eight.
-        stats.fractionLost = Double(lost) / Double(max(100, lost + acknowledged))
+        stats.fractionLost = Double(lossEvents.count) / Double(max(100, lossEvents.count + answersInWindow))
     }
 }

@@ -47,7 +47,7 @@ public struct CmsSubscriptions: Equatable, Sendable {
         if let hours = o["keepOfflineHours"]?.doubleValue, (0...720).contains(hours) { keepOfflineHours = hours }
     }
 
-    static func text(_ v: CmsJSON?) -> String {
+    package static func text(_ v: CmsJSON?) -> String {
         switch v {
         case .string(let s)?: return s.trimmingCharacters(in: .whitespacesAndNewlines)
         case .number?, .bool?: return v?.displayString ?? ""
@@ -55,12 +55,12 @@ public struct CmsSubscriptions: Equatable, Sendable {
         }
     }
 
-    static func isOn(_ v: CmsJSON?) -> Bool {
+    package static func isOn(_ v: CmsJSON?) -> Bool {
         v == .bool(true) || v == .number(1) || v == .string("1") || v == .string("true")
     }
 
     /// A list a row holds: an array, or words with commas between.
-    static func listed(_ v: CmsJSON?) -> [String] {
+    package static func listed(_ v: CmsJSON?) -> [String] {
         let parts: [String]
         if case .array(let items)? = v { parts = items.map { text($0) } } else { parts = text(v).components(separatedBy: ",") }
         return parts.map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }.filter { !$0.isEmpty }
@@ -85,12 +85,22 @@ extension CmsSubscriptions {
         } ? .yes : .no
     }
 
+    /// `{ entitled: key, is?, grantedBy? }`, a condition any block can have. `is` is `yes` unless it says `no` or `unknown`.
+    /// Nil when the condition asks something else.
+    public static func holds(_ condition: Row, row: Row?, entitlements: () -> [Row]?) -> Bool? {
+        let key = text(condition["entitled"])
+        guard !key.isEmpty else { return nil }
+        let granted = condition.string("grantedBy").flatMap { CmsPrimitives.rowValue(row, $0) }
+        return answer(entitlements()?.map(CmsJSON.object), key: key, granted: granted).rawValue == condition.string("is") ?? "yes"
+    }
+
     /// Whether the last answer may still be used with no signal: until the plan's own end, or `hours` after it was read
-    /// when it has none. After that nobody can say, which is not the same as no.
+    /// when it has none. After that nobody can say, which is not the same as no. A no is never kept: they may have paid
+    /// since, on another device.
     public static func stillGood(_ rows: [Row], checkedAt: Date, now: Date, hours: Double = 72) -> Bool {
         let kept = checkedAt.addingTimeInterval(hours * 3600)
         let ends = rows.filter { isOn($0["active"]) }.map { date(text($0["ends_at"])) ?? kept }
-        return now < (ends.min() ?? kept)
+        return ends.min().map { now < $0 } ?? false
     }
 
     private static func date(_ s: String) -> Date? {
@@ -137,6 +147,12 @@ extension CmsSubscriptions {
             self.firstOffer = firstOffer
             self.group = group
         }
+    }
+
+    /// "7 days", "1 month", "3 months": how long an offer lasts, in every store's words. Weeks are said in days.
+    public static func spelled(_ unit: Product.Period, _ count: Int) -> String {
+        let n = unit == .week ? count * 7 : count
+        return "\(n) \(unit == .week ? "day" : unit.rawValue)\(n == 1 ? "" : "s")"
     }
 
     /// Whether a line promises something free. "Hassle-free" promises nothing.
@@ -203,6 +219,11 @@ extension CmsSubscriptions {
             offer["saving_percent"] = saving >= smallestSaving ? .number(Double(saving)) : .null
             offer["trial"] = s.product.trial.map(CmsJSON.string) ?? .null
             offer["first_offer"] = s.product.firstOffer.map(CmsJSON.string) ?? .null
+            // What a button has to have beside it: "7 days free, then £39.99 a year".
+            let per = s.count == 1 ? "a \(word)" : "every \(s.count) \(word)s"
+            let start = s.product.trial.map { "\($0) free, then " } ?? s.product.firstOffer.map { "\($0), then " } ?? ""
+            offer["per"] = .string(per)
+            offer["terms"] = .string("\(start)\(s.product.price) \(per)")
             offer["is_default"] = .bool(i == chosen)
 
             let names: [Product.Period: String] = [.day: "Daily", .week: "Weekly", .month: "Monthly", .year: "Yearly"]
@@ -213,19 +234,55 @@ extension CmsSubscriptions {
             offer["name"] = .string(says ? title : "\(level) · \(title)")
             let filled = offer
             for key in ["subtitle", "badge", "button"] { offer[key] = line(s.plan[key], offer: filled).map(CmsJSON.string) ?? .null }
-            offer["bullets"] = .array((s.plan["bullets"]?.arrayValue ?? []).compactMap { line($0, offer: filled).map(CmsJSON.string) })
+            // As rows, for a list in a layout to repeat (`fromColumn: 'bullets'`, `{text}`).
+            offer["bullets"] = .array((s.plan["bullets"]?.arrayValue ?? []).compactMap { line($0, offer: filled).map { .object(["text": .string($0)]) } })
             return offer
         }
     }
 
     /// How the list of plans stands. `unavailable`: there are plans and the store priced none. `none`: the server offers
     /// this person nothing.
-    public enum PlansState: String, Sendable { case loading, ready, unavailable, none }
+    /// `no_store`: nothing can be bought here, whatever is on offer.
+    public enum PlansState: String, Sendable { case loading, ready, unavailable, none, noStore = "no_store" }
 
     public static func plansState(_ plans: [CmsJSON]?, products: [Product]?) -> PlansState {
         if let plans, plans.isEmpty { return .none }
         guard let plans, let products else { return .loading }
         return offers(plans, products: products).isEmpty ? .unavailable : .ready
+    }
+}
+
+// MARK: - While a site is being designed
+
+/// Where a site is drawn to be designed there is no store, and often no server that offers this person anything. Samples
+/// stand in, so its locks and its paywall can be seen: the plans the server offers, or two when it offers none, each at a
+/// made-up price. Nobody else is ever shown one.
+extension CmsSubscriptions {
+    public static let samplePlans: [CmsJSON] = {
+        let bullets = CmsJSON.array(["What this plan opens, in your words", "Something else it opens", "And one more"].map(CmsJSON.string))
+        return [
+            .object(["product_id": "sample.yearly", "title": "Yearly", "subtitle": "{price_per_month} a month", "badge": "Save {saving_percent}%",
+                     "button": "Start {trial} free"].mapValues(CmsJSON.string)
+                .merging(["is_default": .bool(true), "entitlements": .array([.string(everything)]), "bullets": bullets]) { _, new in new }),
+            .object(["product_id": .string("sample.monthly"), "title": .string("Monthly"), "entitlements": .array([.string(everything)]), "bullets": bullets])
+        ]
+    }()
+    public static let sampleOffering: Row = ["headline": .string("Your offer’s headline"), "subheadline": .string("A line about what it gives them.")]
+    public static let sampleBuy = "This is a sample. Nothing is bought while you design."
+
+    /// What a sample of each plan costs, by how long its own name says it lasts.
+    public static func sampleProducts(_ plans: [CmsJSON], write: (Double) -> String) -> [Product] {
+        plans.compactMap { item in
+            guard let plan = item.objectValue else { return nil }
+            let id = text(plan["product_id"]), says = "\(id) \(text(plan["title"]))".lowercased()
+            guard !id.isEmpty else { return nil }
+            func named(_ pattern: String) -> Bool { says.range(of: pattern, options: .regularExpression) != nil }
+            let (period, count, amount): (Product.Period, Int, Double) = named("year|annual") ? (.year, 1, 39.99)
+                : named("quarter|3.?month") ? (.month, 3, 12.99) : named("week") ? (.week, 1, 1.99) : (.month, 1, 4.99)
+            let span = period == .year ? 12 : period == .month ? count : 0
+            return Product(id: id, price: write(amount), amount: amount, currency: "GBP", period: period, periodCount: count,
+                           perMonth: span > 1 ? write(amount / Double(span)) : nil, trial: span > 1 ? "7 days" : nil, group: "sample")
+        }
     }
 }
 

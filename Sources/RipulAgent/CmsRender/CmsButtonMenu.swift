@@ -70,12 +70,16 @@ struct CmsButtonMenu: Equatable {
                 // This is presentation only. A mutation still enforces its own access rules.
                 // While the flag is unavailable, keep the row and take its alternate action.
                 let unavailable = row["availableWhen"].map { condition -> Bool in
-                    guard let rule = condition.objectValue, rule.string("querySlug")?.isEmpty == false,
-                          rule.string("column")?.isEmpty == false else { return true }
-                    return !conditionHolds(rule)
+                    guard let rule = condition.objectValue else { return true }
+                    let asksARow = rule.string("querySlug")?.isEmpty == false && rule.string("column")?.isEmpty == false
+                    return !(asksARow || rule["entitled"] != nil) || !conditionHolds(rule)
                 } ?? false
                 let alternate = unavailable ? row.object("unavailable") : nil
                 let target = unavailable ? (alternate?.object("action") ?? [:]) : row
+                // A row that needs what this person's plan doesn't have looks locked, and keeps its own action: that
+                // opens the paywall.
+                let locked = !unavailable && CmsNeed(row["needs"]).map { conditionHolds(["entitled": .string($0.entitlement), "is": .string("no")]) } == true
+                let badge = locked ? row.object("unavailable") : alternate
                 let placeholder = target.bool("placeholder") == true || (unavailable && target.string("actionType") == nil)
                 items.append(Item(
                     id: items.count,
@@ -89,8 +93,8 @@ struct CmsButtonMenu: Equatable {
                     dividerBefore: row.bool("dividerBefore") == true,
                     visibleWhen: row.object("visibleWhen"),
                     action: placeholder ? nil : Self.action(target),
-                    badgeLabel: alternate?.string("label"),
-                    badgeSymbol: alternate?.string("symbol"),
+                    badgeLabel: badge?.string("label"),
+                    badgeSymbol: badge?.string("symbol"),
                     accessRule: unavailable ? nil : row.object("availableWhen")))
             }
         }
@@ -533,16 +537,7 @@ struct CmsButtonMenuOverlay: View {
 
     @ViewBuilder
     private func badge(_ item: CmsButtonMenu.Item) -> some View {
-        if let symbol = CmsButtonMenu.symbolName(item.badgeSymbol) {
-            Image(systemName: symbol)
-                .font(.system(size: 11, weight: .semibold))
-                .foregroundStyle(.white)
-                .frame(width: 20, height: 20)
-                .background(runtime.theme.warning, in: Circle())
-                .accessibilityHidden(true)
-        } else if let label = item.badgeLabel {
-            Text(label).font(runtime.theme.font(.caption, weight: .medium)).foregroundStyle(runtime.theme.textSecondary)
-        }
+        CmsLockMark(label: item.badgeLabel, symbol: item.badgeSymbol, theme: runtime.theme)
     }
 
     private func rowButton(_ item: CmsButtonMenu.Item) -> some View {

@@ -58,8 +58,9 @@ public final class LiveStreamDatagramPath: @unchecked Sendable {
     static let probeInterval: TimeInterval = 0.12
     /// Nothing heard for this long: the path has gone. A keep-alive comes every second.
     static let silence: TimeInterval = 3
-    /// The same for a source with pictures on their way, which can't afford to wait as long.
-    static let silenceWhileSending: TimeInterval = 0.8
+    /// The same once something that wants an answer has gone, which is asked for again four or five
+    /// times in this.
+    static let silenceWhenAsked: TimeInterval = 0.8
     static let mostCandidates = 16
     /// The internet's view of each end, asked for only when the session goes through a relay room.
     public static let stunHost = "stun.cloudflare.com"
@@ -98,7 +99,7 @@ public final class LiveStreamDatagramPath: @unchecked Sendable {
     private static let pictureShare = 0.95
     private var moving = false
     private var resting = false
-    /// How fast a burst may go out, where that is more than the target gives.
+    /// How fast the link has shown a burst may go out, if it has.
     private var burstPace: Double?
     private var candidates: [LiveStreamDatagramSocket.Address] = []
     private var peer: LiveStreamDatagramSocket.Address?
@@ -156,6 +157,7 @@ public final class LiveStreamDatagramPath: @unchecked Sendable {
             let made = try LiveStreamDatagramSocket(queue: queue)
             socket = made
             made.onReceive = { [weak self] data, from in self?.received(data, from: from) }
+            made.onBatch = { [weak self] in self?.pump() }
             link.onPicture = { [weak self] in self?.onPicture?($0) }
             link.onMessage = { [weak self] kind, payload in
                 if kind != Self.probe { self?.onMessage?(kind, payload) }
@@ -197,7 +199,11 @@ public final class LiveStreamDatagramPath: @unchecked Sendable {
             if let reason = message["closed"] as? String { return self.finish(reason, tellPeer: false) }
             for key in ["offer", "answer", "candidate"] {
                 guard let place = message[key] as? [String: Any] else { continue }
-                if self.socket == nil { self.waiting.append(place) } else { self.addCandidates(place) }
+                if self.socket == nil { self.waiting.append(place); continue }
+                let known = self.candidates.count
+                self.addCandidates(place)
+                // Somewhere new to try: now, rather than at the next look.
+                if self.candidates.count > known { self.probe() }
             }
         }
     }
@@ -287,7 +293,6 @@ public final class LiveStreamDatagramPath: @unchecked Sendable {
         // Only a packet sealed with this path's key counts as the other end's.
         guard link.lastHeard != before else { return }
         settle(on: from, now: now)
-        pump()
     }
 
     /// The first place the other end answers from is the quickest way there. One on the same
@@ -335,19 +340,21 @@ public final class LiveStreamDatagramPath: @unchecked Sendable {
         guard let link else { return }
         let now = Self.now()
         if side == .source, let rate {
-            var pace = max(burstPace ?? 0, rate.target * 2.5, 2_500_000)
+            // Fast enough for the target in any case.
+            var pace = max(burstPace.map { max($0, rate.target * 1.25) } ?? rate.target * 2.5, 2_500_000)
             // Faster than the link is known to go, packets would only wait on the way, or be thrown away.
             if let known = rate.known(now: now) { pace = min(pace, max(known, rate.target) * 1.25) }
             link.pacingBitsPerSecond = pace
+            link.steadyBitsPerSecond = rate.target * 1.25
         }
         let (datagrams, wake) = link.poll(now: now)
         datagrams.forEach(transmit)
         noteDelivered()
         publish()
         if case .open = state {
-            let quiet = now - (link.lastHeard ?? startedAt)
-            let sending = side == .source && link.queuedBytes == 0 && link.isWaitingForPictures
-            let limit = sending ? max(Self.silenceWhileSending, 6 * link.stats.smoothedRoundTrip) : Self.silence
+            let asked = link.unansweredSince
+            let quiet = now - max(link.lastHeard ?? startedAt, asked ?? 0)
+            let limit = asked == nil ? Self.silence : max(Self.silenceWhenAsked, 6 * link.stats.smoothedRoundTrip)
             if quiet > limit { return finish("nothing heard for \(Int(quiet * 1000)) ms") }
         }
         // Never later than its next keep-alive, a second off, so a path gone quiet is noticed too.
@@ -389,8 +396,8 @@ public final class LiveStreamDatagramPath: @unchecked Sendable {
     }
 
     /// The source's end: whether the picture is moving, and how fast a burst (the first picture of
-    /// movement, a step of sharpening) may go out, if the link has shown it carries more than the
-    /// target. A burst at rest measures the link but doesn't judge it.
+    /// movement, a step of sharpening) may go out, if the link has shown what it carries: more than it
+    /// takes would only be thrown away. A burst at rest measures the link but doesn't judge it.
     public func now(moving: Bool, burst: Double? = nil) {
         queue.async {
             self.moving = moving
@@ -428,9 +435,13 @@ public final class LiveStreamDatagramPath: @unchecked Sendable {
     }
 
     /// The viewer's end: this picture came over the channel, and has been shown. On `queue`.
-    public func noteShown(_ micros: UInt64) {
+    public func noteShown(_ micros: UInt64) { noteShown([micros]) }
+
+    /// These have been shown, oldest first, by whatever way they came. A path is told all it can be
+    /// when it is made: the source may code from any of them.
+    public func noteShown(_ micros: [UInt64]) {
         dispatchPrecondition(condition: .onQueue(queue))
-        link?.noteDelivered(micros: micros)
+        micros.forEach { link?.noteDelivered(micros: $0) }
         pump()
     }
 

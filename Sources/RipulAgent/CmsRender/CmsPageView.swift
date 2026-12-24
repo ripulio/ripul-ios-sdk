@@ -1814,8 +1814,10 @@ final class CmsPageLoader: ObservableObject {
         if runtime.words != words { runtime.words = words }
         let app = CmsSiteApp.running(portal?.apps)
         if runtime.siteApp != app { runtime.siteApp = app }
+        runtime.siteLinks = CmsSiteLinks(portal?.links)
         let update = app.flatMap { $0.tooOld ? $0 : nil }
         if self.update != update { self.update = update }
+        runtime.sell(CmsSubscriptions(portal?.subscriptions))
         runtime.queryDefs = Dictionary(queries.map { ($0.slug, $0) }, uniquingKeysWith: { first, _ in first })
         runtime.viewDefs = Dictionary(views.filter(\.isUsable).map { ($0.slug, $0) }, uniquingKeysWith: { first, _ in first })
         runtime.columnViews = Dictionary(columnViews.map { ($0.slug, $0) }, uniquingKeysWith: { first, _ in first })

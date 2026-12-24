@@ -9,7 +9,7 @@ targets:
   CmsAppViewHost:
     type: application
     platform: iOS
-    sources: [App.swift, DevToolsFixture.swift, SitesFixture.swift, WebSignInFixture.swift, ../PhonePreview/App/MemoryServer.swift, MuseumLaunchFixture.swift, PresentationFixture.swift, Presentation.json, FeatureTab.json, MuseumRooms.json, OrderGallery.json]
+    sources: [App.swift, DevToolsFixture.swift, SitesFixture.swift, WebSignInFixture.swift, ../PhonePreview/App/MemoryServer.swift, MuseumLaunchFixture.swift, PresentationFixture.swift, MembershipFixture.swift, Presentation.json, FeatureTab.json, MuseumRooms.json, OrderGallery.json, Membership.json]
     settings:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: io.ripul.tests.cms-app-view-host
@@ -24,10 +24,12 @@ targets:
         product: RipulSites
       - package: RipulAgent
         product: RipulDevTools
+      - package: RipulAgent
+        product: RipulSubscriptions
   CmsAppViewUITests:
     type: bundle.ui-testing
     platform: iOS
-    sources: [UITests.swift, DevToolsChecks.swift, SitesChecks.swift, WebSignInChecks.swift, PanelPictures.swift, MuseumLaunchChecks.swift, PresentationChecks.swift, FeatureTabChecks.swift]
+    sources: [UITests.swift, DevToolsChecks.swift, SitesChecks.swift, WebSignInChecks.swift, PanelPictures.swift, MuseumLaunchChecks.swift, PresentationChecks.swift, FeatureTabChecks.swift, MembershipChecks.swift, {path: Membership.storekit, buildPhase: resources}]
     info:
       path: UITests-Info.plist  # written by xcodegen
       properties:
@@ -39,11 +41,29 @@ targets:
         CODE_SIGNING_ALLOWED: NO
     dependencies:
       - target: CmsAppViewHost
+      - sdk: StoreKitTest.framework
+  # Apple's test store answers only inside an app, so these run in the host.
+  AppStoreTests:
+    type: bundle.unit-test
+    platform: iOS
+    sources: [AppStoreTests.swift, {path: Membership.storekit, buildPhase: resources}]
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: io.ripul.tests.app-store-tests
+        GENERATE_INFOPLIST_FILE: YES
+        CODE_SIGNING_ALLOWED: NO
+        TEST_HOST: "$(BUILT_PRODUCTS_DIR)/CmsAppViewHost.app/$(BUNDLE_EXECUTABLE_FOLDER_PATH)/CmsAppViewHost"
+        BUNDLE_LOADER: "$(TEST_HOST)"
+    dependencies:
+      - target: CmsAppViewHost
+      - sdk: StoreKit.framework
+      - sdk: StoreKitTest.framework
 schemes:
   CmsAppViewChecks:
     build:
       targets:
         CmsAppViewHost: all
         CmsAppViewUITests: [test]
+        AppStoreTests: [test]
     test:
-      targets: [CmsAppViewUITests]
+      targets: [CmsAppViewUITests, AppStoreTests]

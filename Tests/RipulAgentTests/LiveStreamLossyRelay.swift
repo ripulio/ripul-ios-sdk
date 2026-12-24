@@ -17,6 +17,9 @@ final class LiveStreamLossyRelay: @unchecked Sendable {
         var bandwidth = 0.0
         /// How long a packet may wait its turn before it is dropped instead.
         var queue = 0.15
+        /// As two routers do that let nobody in: a packet towards an end crosses only once that end
+        /// has sent one out.
+        var strangersDropped = false
     }
 
     private let shared = DispatchQueue(label: "lossy.relay", qos: .userInteractive)
@@ -29,6 +32,7 @@ final class LiveStreamLossyRelay: @unchecked Sendable {
     private(set) var carried = 0, lost = 0, dropped = 0
     /// Nothing crosses while set.
     private var cut = false
+    private var sourceSent = false, viewerSent = false
 
     /// The port the viewer's end reaches the source at, and the source's the viewer.
     private(set) var portForViewer: UInt16 = 0, portForSource: UInt16 = 0
@@ -43,13 +47,15 @@ final class LiveStreamLossyRelay: @unchecked Sendable {
             towardsViewer.onReceive = { [weak self] data, from in
                 guard let self else { return }
                 self.viewer = from
-                guard let source = self.source else { return }
+                self.viewerSent = true
+                guard let source = self.source, self.sourceSent || !self.weather.strangersDropped else { return }
                 self.carry(data, limited: false) { self.towardsSource.send(data, to: source) }
             }
             towardsSource.onReceive = { [weak self] data, from in
                 guard let self else { return }
                 self.source = from
-                guard let viewer = self.viewer else { return }
+                self.sourceSent = true
+                guard let viewer = self.viewer, self.viewerSent || !self.weather.strangersDropped else { return }
                 self.carry(data, limited: true) { self.towardsViewer.send(data, to: viewer) }
             }
         }

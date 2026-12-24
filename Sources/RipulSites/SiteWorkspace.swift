@@ -127,6 +127,8 @@ public final class SiteWorkspace: ObservableObject {
         var config = clientConfig
         // The rows a phone shows are the ones this site key's rules allow, as on the site itself.
         config.siteKeyId = siteKey?.id
+        // Nothing is for sale here, so a site that sells is drawn, and tried, with samples.
+        config.selling = .samples()
         showing = SiteShowing(cmsId: editor.readsFrom, config: config, key: siteKey?.publishableKey, visitorKey: visitorKey, membership: membership, doors: doors, freshToken: freshToken)
         showing.site = { [weak self] in self?.drawnSite }
         editor.$document.removeDuplicates().sink { [weak self] site in self?.draw(site) }.store(in: &watching)

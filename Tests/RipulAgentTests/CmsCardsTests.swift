@@ -205,23 +205,23 @@ final class CmsCardsTests: XCTestCase {
     """.utf8)))!
 
     func testVariantsFollowTheRow() {
-        let none: (String) -> Int? = { _ in nil }
-        XCTAssertEqual(payday.resolvedParts(row: ["state": .string("setup")], requested: nil, rowCount: none).parts.title?.text, "Set up your estimate")
-        let past = payday.resolvedParts(row: ["state": .string("payday_past")], requested: nil, rowCount: none)
+        let none: (String) -> [[String: CmsJSON]]? = { _ in nil }
+        XCTAssertEqual(payday.resolvedParts(row: ["state": .string("setup")], requested: nil, rows: none).parts.title?.text, "Set up your estimate")
+        let past = payday.resolvedParts(row: ["state": .string("payday_past")], requested: nil, rows: none)
         XCTAssertEqual(past.variant, "payday")
         XCTAssertEqual(past.parts.body?.text, "Was it a match?", "a part the variant sets replaces the card's")
-        let estimate = payday.resolvedParts(row: ["state": .string("estimate")], requested: nil, rowCount: none)
+        let estimate = payday.resolvedParts(row: ["state": .string("estimate")], requested: nil, rows: none)
         XCTAssertNil(estimate.variant, "none applies: the card's own parts")
         XCTAssertEqual(estimate.parts.body?.text, "{hours}")
-        XCTAssertEqual(payday.resolvedParts(row: ["state": .string("estimate")], requested: "change", rowCount: none).parts.title?.text,
+        XCTAssertEqual(payday.resolvedParts(row: ["state": .string("estimate")], requested: "change", rows: none).parts.title?.text,
                        "Did it match?", "a variant without when shows on request")
-        XCTAssertEqual(payday.resolvedParts(row: ["state": .string("setup")], requested: "answering", rowCount: none).parts.body?.text,
+        XCTAssertEqual(payday.resolvedParts(row: ["state": .string("setup")], requested: "answering", rows: none).parts.body?.text,
                        "{hours}", "a part the variant leaves out keeps the card's")
     }
 
     func testConditions() {
         func holds(_ c: String, _ row: [String: CmsJSON]?, rows: Int? = nil) -> Bool {
-            CmsCardCondition(json(c))!.holds(row: row, rowCount: { _ in rows })
+            CmsCardCondition(json(c))!.holds(row: row, rows: { _ in rows.map { Array(repeating: [:], count: $0) } })
         }
         XCTAssertTrue(holds(#"{ "column": "n", "equals": "1" }"#, ["n": .number(1)]), "values compare as text")
         XCTAssertTrue(holds(#"{ "column": "n", "equals": 1 }"#, ["n": .string("1")]))

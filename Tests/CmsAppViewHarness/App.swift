@@ -50,6 +50,8 @@ struct CmsAppViewHost: App {
                 MuseumLaunchFixture()
             } else if CommandLine.arguments.contains("--presentations") {
                 PresentationFixture()
+            } else if CommandLine.arguments.contains("--membership") {
+                MembershipFixture()
             } else {
                 visitorView
             }

@@ -1,0 +1,67 @@
+import RipulCmsCore
+import SwiftUI
+
+extension CmsActionForm {
+    /// The inputs that need what this person's plan doesn't have (`needs`).
+    static func locked(_ inputs: [CmsActionInputDef], answer: (CmsNeed) -> CmsSubscriptions.Answer) -> Set<String> {
+        Set(inputs.filter { input in CmsNeed(input.needs).map { answer($0) == .no } == true }.map(\.name))
+    }
+
+    /// Whether a record has anything in a field: not blank, not off (as text too, for a yes or no), not an empty list.
+    static func holds(_ input: CmsActionInputDef, _ value: CmsJSON?) -> Bool {
+        if input.type == "boolean" { return CmsSubscriptions.isOn(value) }
+        switch value {
+        case nil, .null?, .bool(false)?: return false
+        case .string(let s)?: return !s.isEmpty
+        case .array(let list)?: return !list.isEmpty
+        default: return true
+        }
+    }
+}
+
+/// The mark beside something a plan has to open: its symbol, or its words when it has none.
+struct CmsLockMark: View {
+    let label: String?
+    let symbol: String?
+    let theme: CmsPortalTheme
+
+    var body: some View {
+        if let symbol = CmsButtonMenu.symbolName(symbol) {
+            Image(systemName: symbol)
+                .font(.system(size: 11, weight: .semibold))
+                .foregroundStyle(.white)
+                .frame(width: 20, height: 20)
+                .background(theme.warning, in: Circle())
+                .accessibilityHidden(true)
+        } else if let label {
+            Text(label).font(theme.font(.caption, weight: .medium)).foregroundStyle(theme.textSecondary)
+        }
+    }
+}
+
+/// A form's field that this person's plan doesn't have: its name, the mark that says so, and a tap that opens the paywall.
+/// Under a field that shows what it holds, the mark alone.
+struct CmsLockedField: View {
+    let name: String
+    var showsName = true
+    let mark: [String: CmsJSON]?
+    let theme: CmsPortalTheme
+    let open: () -> Void
+
+    var body: some View {
+        Button(action: open) {
+            HStack(spacing: 8) {
+                if showsName { Text(name).font(theme.font(.body)).foregroundStyle(theme.textSecondary) }
+                CmsLockMark(label: mark?.string("label"), symbol: mark?.string("symbol"), theme: theme)
+                if !showsName, mark?.string("symbol") != nil, let words = mark?.string("label") {
+                    Text(words).font(theme.font(.footnote)).foregroundStyle(theme.textSecondary)
+                }
+                Spacer(minLength: 0)
+            }
+            .frame(minHeight: 44)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel([name, mark?.string("label")].compactMap { $0 }.joined(separator: ", "))
+    }
+}

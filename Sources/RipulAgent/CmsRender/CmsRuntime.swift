@@ -201,6 +201,35 @@ public final class CmsRuntime: ObservableObject {
         hostActions[name]?()
     }
 
+    /// What the site sells (`portalConfig.subscriptions`). Nil for one that sells nothing.
+    private(set) var selling: CmsSelling?
+
+    /// The site's subscriptions, as the loader read them. The same ones again change nothing. Looking at a site as
+    /// somebody who will sign out again shows their own locks, sells nothing and keeps nothing.
+    func sell(_ site: CmsSubscriptions?) {
+        guard site != selling?.site else { return }
+        selling?.stop()
+        selling = site.map { CmsSelling(site: $0, setup: client.keepsNothing ? .samples(theirOwn: true) : client.selling, runtime: self) }
+        selling?.start()
+    }
+
+    /// Whether an action that needs an entitlement may go ahead now. When it may not, the site's paywall opens, and
+    /// `action` is carried on with after a purchase. The site's server still refuses what an account can't do.
+    func allows(_ need: CmsNeed, row: [String: CmsJSON]?, then action: CmsCardAction?, query: String?) -> Bool {
+        selling?.allows(need, row: row, then: action, query: query) ?? true
+    }
+
+    /// One read of a saved query for the engine itself, shown by no block. Nil when it failed.
+    func readAside(_ slug: String, params: [String: CmsJSON]? = nil) async -> [[String: CmsJSON]]? {
+        try? await executeSavedQuery(slug, params: params).rows
+    }
+
+    /// Rows only the app can give, which it hasn't yet: not the same as none.
+    func setHostQueryWaiting(_ slug: String) {
+        if case .loading = queryStorage[slug] ?? .idle { return }
+        setQueryState(slug, .loading, bumpVersion: true)
+    }
+
     /// Publishes live in-memory rows for a `host:<slug>` query without firing a network request.
     /// Avoids publishing when the rows are unchanged so idle ticks trigger zero SwiftUI redraws.
     public func setHostQuery(_ slug: String, rows: [[String: CmsJSON]]) {
@@ -498,6 +527,8 @@ public final class CmsRuntime: ObservableObject {
     @Published public internal(set) var words = CmsSiteWords()
     /// The app this runs in, when it is one of the site's own (`portalConfig.apps`).
     public internal(set) var siteApp: CmsSiteApp?
+    /// What an address opens in it (`portalConfig.links`).
+    var siteLinks = CmsSiteLinks()
     /// Where this runtime resolves its palette and font family from (`.site` default, or `.host` to follow `RipulTheme`).
     @Published public var themeSource: CmsThemeSource = .site
     /// Current effective dark-mode flag (OS color scheme) for system-mode themes.
@@ -827,8 +858,10 @@ public final class CmsRuntime: ObservableObject {
     /// Pops a pushed record form, and the steps pushed after it.
     var closeFormPage: ((UUID, String?) -> Void)?
     var returnToPushedPage: ((String) -> Bool)?
-    /// Leaves the page on top of the stack when it is this one.
-    var closePushedPage: ((String) -> Void)?
+    /// Leaves the page on top of the stack when it is this one, and says whether it was.
+    var closePushedPage: ((String) -> Bool)?
+    /// Set by `CmsAppView`: one of the site's pages as a view, for a form in a sheet to show over itself.
+    var drawnPage: ((String) -> AnyView?)?
 
     /// Pop back to a specific pushed page in the active CMS app stack.
     /// Returns false if the destination is absent or a form is in the way.
@@ -976,6 +1009,15 @@ public final class CmsRuntime: ObservableObject {
         pendingPop = UUID()
     }
 
+    /// Closes a page that is done with, as the paywall is once somebody has bought. False when it isn't the one on top:
+    /// they have moved on.
+    func close(page slug: String) -> Bool {
+        if let closePushedPage { return closePushedPage(slug) }
+        guard currentPageSlug == slug else { return false }
+        popPage()
+        return true
+    }
+
     /// A run whose mutation has an `action.after` (a countdown, a summary, a
     /// page): CmsAppView draws it (CmsMutationAfterOverlay) and clears it.
     public struct PendingAfter: Identifiable, Equatable {
@@ -1059,6 +1101,7 @@ public final class CmsRuntime: ObservableObject {
             }
         }
         closeDrawer()
+        if let selling, slug == selling.site.paywall { selling.opening() }
         pendingNavigation = PageNavigation(pageSlug: slug, params: params)
     }
 
@@ -1676,6 +1719,7 @@ public final class CmsRuntime: ObservableObject {
     public func ensureLoaded(_ querySlug: String) {
         guard !querySlug.isEmpty else { return }
         if Self.isHostQuery(querySlug) {
+            if let selling, CmsSelling.owns(querySlug) { return selling.wanted(querySlug) }
             if case .idle = queryStorage[querySlug] ?? .idle {
                 setQueryState(querySlug, .ok(CmsQueryResult(rows: [], schema: [])), bumpVersion: true)
             }
@@ -3065,6 +3109,7 @@ public final class CmsRuntime: ObservableObject {
     public func setSelectedRows(_ querySlug: String, rows: [[String: CmsJSON]]) {
         let previous = selections[querySlug]?.first
         selections[querySlug] = rows
+        if querySlug == CmsSubscriptions.offersQuery, !rows.isEmpty { selling?.chosen() }
         // A different selected record changes ownership of the result. Retire
         // its rows and in-flight generation before the debounce window opens.
         let retired = previous != rows.first ? retireDependentRows(of: querySlug, previous: previous) : []
@@ -3165,9 +3210,14 @@ public final class CmsRuntime: ObservableObject {
     }
 
     /// Evaluate a generic `visibleWhen` object (`querySlug`, `fallbackQuery?`, `column`,
-    /// `equals?`, `notEquals?`, `in?`, `notIn?`, `truthy?`) against the current record row.
+    /// `equals?`, `notEquals?`, `in?`, `notIn?`, `truthy?`) against the current record row, or
+    /// `{ entitled, is? }` against what the person may use.
     public func conditionHolds(_ cond: [String: CmsJSON]?) -> Bool {
         guard let cond else { return true }
+        if let held = CmsSubscriptions.holds(cond, row: nil, entitlements: {
+            if case .ok(let result) = state(for: CmsSubscriptions.entitlementsQuery) { return result.rows }
+            return nil
+        }) { return held }
         if let rowsSlug = cond.string("rows") ?? (cond["empty"] != nil && cond.string("column") == nil ? cond.string("querySlug") : nil),
            !rowsSlug.isEmpty {
             let wantEmpty = cond.bool("empty") ?? false

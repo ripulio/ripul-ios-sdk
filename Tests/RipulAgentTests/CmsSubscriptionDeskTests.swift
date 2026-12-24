@@ -102,6 +102,59 @@ final class CmsSubscriptionDeskTests: XCTestCase {
         XCTAssertEqual(desk.phase, .done, "whoever was waiting is told")
     }
 
+    func testNothingIsBoughtWhileAPaymentHasNoAnswer() async {
+        shop.result = .bought(purchase())
+        let desk = desk()
+        await desk.buy(pro)
+        await desk.buy(pro)
+        await desk.buy(.init(product: "other", group: "1"))
+        XCTAssertEqual(shop.log, ["buy pro", "confirm t1", "confirm t1", "confirm t1"], "paid once, whichever button is pressed")
+        XCTAssertEqual(desk.phase, .kept)
+        answers = [said("granted")]
+        await desk.askAgain()
+        XCTAssertEqual(shop.log.suffix(2), ["confirm t1", "close t1"])
+        XCTAssertEqual(desk.phase, .done)
+    }
+
+    func testSomebodyWhoPaidBeforeTheAppClosedIsToldSo() async {
+        shop.result = .bought(purchase())
+        await desk().buy(pro, credit: ["offering_key": .string("first")])
+        let reopened = desk(kept ?? .init())
+        await reopened.sendOpen()
+        XCTAssertEqual(reopened.phase, .kept)
+        // They press the button all the same.
+        answers = [said("granted")]
+        await reopened.buy(pro, credit: ["offering_key": .string("second")])
+        XCTAssertEqual(shop.log.filter { $0.hasPrefix("buy") }, ["buy pro"])
+        XCTAssertEqual(sent.last?.credit, ["offering_key": .string("first")], "the offer that sold it")
+        XCTAssertEqual(reopened.phase, .done)
+    }
+
+    /// Apple's test store hands an unfinished payment over as the app opens, and then has none on its list.
+    func testAPaymentHandedOverOnceIsNotForgotten() async {
+        let desk = desk()
+        desk.listen()
+        shop.give(purchase())
+        for _ in 0..<200 { await Task.yield() }
+        XCTAssertEqual(sent.count, 1)
+        let listed = await shop.open()
+        XCTAssertEqual(listed, [])
+        answers = [said("granted")]
+        await desk.sendOpen()
+        XCTAssertEqual(shop.log, ["confirm t1", "confirm t1", "close t1"])
+        await desk.sendOpen()
+        XCTAssertEqual(sent.count, 2, "closed, so it is done with")
+        desk.stop()
+    }
+
+    func testARenewalWithNoAnswerIsNotNews() async {
+        shop.unclosed = [purchase("t2", first: false)]
+        let desk = desk()
+        await desk.sendOpen()
+        XCTAssertEqual(sent.count, 1)
+        XCTAssertEqual(desk.phase, .idle)
+    }
+
     func testAnAnswerNobodyAgreedNeverClosesAPayment() async {
         shop.result = .bought(purchase())
         answers = [.object(["success": .bool(true)])]
@@ -162,6 +215,36 @@ final class CmsSubscriptionDeskTests: XCTestCase {
         XCTAssertEqual(shop.log, ["buy pro"], "a change of plan in this store is for the store")
     }
 
+    func testNothingIsBoughtUntilWhatTheyHaveIsKnown() async {
+        open = nil
+        let desk = desk()
+        await desk.buy(pro)
+        XCTAssertEqual(desk.reason, .unknown)
+        XCTAssertEqual(shop.log, [], "they may be paying in another store")
+    }
+
+    func testSomebodySignedOutIsAskedToSignIn() async {
+        account = nil
+        let desk = desk()
+        await desk.buy(pro)
+        XCTAssertEqual(desk.reason, .signedOut)
+        await desk.restore()
+        XCTAssertEqual(desk.reason, .signedOut)
+        XCTAssertEqual(shop.log, [])
+    }
+
+    func testSomebodyWhoHasPaidIsNeverToldNoBecauseAReadFailed() async {
+        shop.result = .bought(purchase())
+        answers = [said("granted")]
+        let desk = desk()
+        await desk.read()
+        XCTAssertEqual(desk.entitlements, [])
+        open = nil
+        await desk.buy(pro)
+        XCTAssertEqual(desk.phase, .done)
+        XCTAssertNil(desk.entitlements, "nobody can say until it is read")
+    }
+
     func testCancellingLeavesNothingBehind() async {
         let desk = desk()
         await desk.buy(pro)
@@ -201,18 +284,17 @@ final class CmsSubscriptionDeskTests: XCTestCase {
         await desk.sendOpen()
         XCTAssertEqual(sent.count, 1)
         shop.result = .cancelled
-        await desk.buy(pro)
+        await desk.buy(.init(product: "other", group: "1"))
         XCTAssertEqual(shop.stamp, "AA", "and what they buy is stamped as theirs")
     }
 
     func testAnOfferOpenedLaterNeverTakesTheCredit() async {
         shop.result = .bought(purchase())
-        let desk = desk()
-        await desk.buy(pro, credit: ["offering_key": .string("first")])
+        await desk().buy(pro, credit: ["offering_key": .string("first")])
+        // They look at another plan, and leave it. Then the first has its answer.
         shop.result = .cancelled
-        await desk.settle()
-        let reopened = self.desk(kept ?? .init())
-        await reopened.buy(pro, credit: ["offering_key": .string("second")])
+        let reopened = desk(kept ?? .init())
+        await reopened.buy(.init(product: "other", group: "1"), credit: ["offering_key": .string("second")])
         await reopened.sendOpen()
         XCTAssertEqual(sent.map { $0.credit["offering_key"] }, [.string("first"), .string("first")])
     }

@@ -20,7 +20,20 @@ public final class LiveStreamListener: @unchecked Sendable {
     /// How long a connection has, once connected, to say hello.
     static let helloDeadline: TimeInterval = 5
 
+    /// Viewers come in by one of the system's own ports (`LiveStreamDoorway`): on a Mac, where it was
+    /// measured, unless `ripul.livestream.doorway` says otherwise.
+    static var usesDoorway: Bool {
+        #if os(macOS)
+        let usually = true
+        #else
+        let usually = false
+        #endif
+        return UserDefaults.standard.object(forKey: "ripul.livestream.doorway") == nil
+            ? usually : UserDefaults.standard.bool(forKey: "ripul.livestream.doorway")
+    }
+
     private let queue = DispatchQueue(label: "io.ripul.livestream.listener")
+    private var doorway: LiveStreamDoorway?
     private var listener: NWListener?
     private var pending: [ObjectIdentifier: NWConnection] = [:]
     private var outcome: Result<Accepted, Error>?
@@ -33,14 +46,28 @@ public final class LiveStreamListener: @unchecked Sendable {
 
     /// Starts listening on every interface; returns the port.
     public func start() async throws -> UInt16 {
-        let listener = try NWListener(using: LiveStreamTLS.parameters(key: key, session: session), on: .any)
+        let parameters = LiveStreamTLS.parameters(key: key, session: session)
+        let doorway = Self.usesDoorway ? LiveStreamDoorway(most: Self.maxPending) : nil
+        // Behind a doorway only this device can reach the listener itself.
+        if doorway != nil { parameters.requiredLocalEndpoint = .hostPort(host: .ipv4(.loopback), port: .any) }
+        let listener: NWListener
+        do {
+            listener = try doorway == nil ? NWListener(using: parameters, on: .any) : NWListener(using: parameters)
+        } catch {
+            doorway?.close()
+            throw error
+        }
         listener.newConnectionHandler = { [weak self] connection in self?.admit(connection) }
         let once = LiveStreamOnce()
         return try await withCheckedThrowingContinuation { continuation in
             listener.stateUpdateHandler = { [weak self] state in
                 switch state {
                 case .ready:
-                    once.run { continuation.resume(returning: listener.port?.rawValue ?? 0) }
+                    once.run {
+                        let port = listener.port?.rawValue ?? 0
+                        doorway?.open(to: port)
+                        continuation.resume(returning: doorway?.port ?? port)
+                    }
                 case .failed(let error), .waiting(let error):
                     once.run { continuation.resume(throwing: error) }
                     self?.finish(.failure(error), winner: nil)
@@ -52,6 +79,7 @@ public final class LiveStreamListener: @unchecked Sendable {
             }
             queue.async {
                 self.listener = listener
+                self.doorway = doorway
                 listener.start(queue: self.queue)
             }
         }
@@ -124,6 +152,8 @@ public final class LiveStreamListener: @unchecked Sendable {
             return
         }
         outcome = result
+        doorway?.close()
+        doorway = nil
         listener?.newConnectionHandler = nil
         listener?.cancel()
         listener = nil

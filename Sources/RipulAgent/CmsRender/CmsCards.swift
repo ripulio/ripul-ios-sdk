@@ -15,10 +15,14 @@ typealias CmsCardLine = CmsListRowLayout.Line
 enum CmsCardCondition: Equatable {
     case column(String, equals: CmsJSON?, oneOf: [CmsJSON]?, empty: Bool?)
     case rows(String, empty: Bool)
+    /// `{ entitled, is?, grantedBy? }`: what the person may use, on a site that sells.
+    case entitled([String: CmsJSON])
 
     init?(_ json: CmsJSON?) {
         guard let o = json?.objectValue else { return nil }
-        if let column = o.string("column"), !column.isEmpty {
+        if let key = o.string("entitled"), !key.isEmpty {
+            self = .entitled(o)
+        } else if let column = o.string("column"), !column.isEmpty {
             self = .column(column, equals: o["equals"], oneOf: o["in"]?.arrayValue, empty: o.bool("empty"))
         } else if let query = o.string("rows"), !query.isEmpty {
             self = .rows(query, empty: o.bool("empty") ?? false)
@@ -35,11 +39,13 @@ enum CmsCardCondition: Equatable {
 
     /// Values compare as text; `empty` is a missing value, null or blank text.
     /// Several tests on one column must all hold; none means "not empty".
-    func holds(row: [String: CmsJSON]?, rowCount: (String) -> Int?) -> Bool {
+    /// `rows` reads another query: nil while it loads.
+    func holds(row: [String: CmsJSON]?, rows: (String) -> [[String: CmsJSON]]?) -> Bool {
         switch self {
         case .rows(let query, let empty):
-            let count = rowCount(query) ?? 0
-            return empty ? count == 0 : count > 0
+            return (rows(query) ?? []).isEmpty == empty
+        case .entitled(let condition):
+            return CmsSubscriptions.holds(condition, row: row, entitlements: { rows(CmsSubscriptions.entitlementsQuery) }) ?? false
         case .column(let column, let equals, let oneOf, let empty):
             let value = row.flatMap { CmsColumnPresentation.field($0, column) }
             let text = CmsCards.text(value)
@@ -89,16 +95,31 @@ enum CmsCardAction: Equatable {
     case run(String, inputs: [String: CmsJSON], pending: String?)
     case show(String)
     case close
+    /// `{ store: 'purchase', plan }` and the like: the app's store, for a site that sells (`portalConfig.subscriptions`).
+    case store(CmsStoreAction)
+    /// `needs` on any of the others: only for somebody entitled. The paywall opens for anybody else.
+    indirect case gated(CmsNeed, CmsCardAction)
+
+    /// What it does, past what it needs.
+    var inner: CmsCardAction {
+        if case .gated(_, let action) = self { return action.inner }
+        return self
+    }
 
     /// The mutation it runs.
     var mutation: String? {
-        if case .run(let slug, _, _) = self { return slug }
+        if case .run(let slug, _, _) = inner { return slug }
         return nil
     }
 
     init?(_ json: CmsJSON?) {
         guard let o = json?.objectValue else { return nil }
-        if let open = o.object("open") {
+        if let need = CmsNeed(o["needs"]) {
+            guard let action = CmsCardAction(.object(o.filter { $0.key != "needs" })) else { return nil }
+            self = .gated(need, action)
+        } else if let store = CmsStoreAction(o) {
+            self = .store(store)
+        } else if let open = o.object("open") {
             if let page = open.string("page") { self = .openPage(page, params: open.object("params") ?? [:], query: open.string("query").flatMap { $0.isEmpty ? nil : $0 }) }
             else if let url = open.string("url") {
                 self = .openURL(url, inApp: open.bool("inApp") == true, copy: open.string("copy"), copyMessage: open.string("copyMessage"))
@@ -124,6 +145,23 @@ enum CmsCardAction: Equatable {
             self = .close
         } else {
             return nil
+        }
+    }
+
+    /// A menu row's or an action button's own fields (`actionType`, `targetPageSlug`…) as a card action.
+    init?(menuRow o: [String: CmsJSON]) {
+        if let need = CmsNeed(o["needs"]) {
+            guard let action = CmsCardAction(menuRow: o.filter { $0.key != "needs" }) else { return nil }
+            self = .gated(need, action)
+        } else if let form = CmsRowFormSpec(o["form"]) {
+            self = .openForm(form)
+        } else {
+            switch o.string("actionType") ?? "mutation" {
+            case "navigatePage": if let page = o.string("targetPageSlug") { self = .openPage(page, params: [:]) } else { return nil }
+            case "openUrl": if let url = o.string("url") { self = .openURL(url) } else { return nil }
+            case "mutation": if let slug = o.string("mutationSlug") { self = .run(slug, inputs: [:], pending: nil) } else { return nil }
+            default: return nil
+            }
         }
     }
 
@@ -169,7 +207,7 @@ struct CmsCardButton: Equatable {
 extension CmsCardAction {
     /// Whether this can be done here: a host action only when the app handles its name (or registers a catch-all handler).
     func available(hostActions: Set<String>, hasCatchAll: Bool = false) -> Bool {
-        if case .openHost(let name, _, _) = self { return hasCatchAll || hostActions.contains(name) }
+        if case .openHost(let name, _, _) = inner { return hasCatchAll || hostActions.contains(name) }
         return true
     }
 }
@@ -389,13 +427,13 @@ struct CmsCard: Equatable {
     /// The parts drawn: a requested variant (`show`), else the first whose
     /// `when` holds, else the card's own. A variant without `when` shows
     /// only on request.
-    func resolvedParts(row: [String: CmsJSON]?, requested: String?, rowCount: (String) -> Int?) -> (parts: CmsCardParts, variant: String?) {
+    func resolvedParts(row: [String: CmsJSON]?, requested: String?, rows: (String) -> [[String: CmsJSON]]?) -> (parts: CmsCardParts, variant: String?) {
         if let requested, let v = variants.first(where: { $0.name == requested }) {
             return (parts.applying(v.parts), v.name)
         }
         for v in variants {
             guard let when = v.when else { continue }
-            if when.holds(row: row, rowCount: rowCount) { return (parts.applying(v.parts), v.name) }
+            if when.holds(row: row, rows: rows) { return (parts.applying(v.parts), v.name) }
         }
         return (parts, nil)
     }

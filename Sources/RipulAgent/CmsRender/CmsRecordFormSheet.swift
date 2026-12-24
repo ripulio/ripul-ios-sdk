@@ -448,6 +448,8 @@ struct CmsRecordFormSheet: View {
     /// A review being undone or deleted: the whole page is on its way out, so the wait isn't Save's.
     @State private var ending = false
     @State private var failure: String?
+    /// The address being typed, whose places are suggested under it.
+    @State private var typedAddress: String?
     @State private var confirmDiscard = false
     @State private var activeAlert: FormAlert?
     @State private var durationInput: String?
@@ -462,6 +464,8 @@ struct CmsRecordFormSheet: View {
     private var reviewing: Bool { editLabel != nil && !editingRecord }
     @State private var collapsed: Set<Int>
     @State private var pickingDate: String?
+    /// The locked field the paywall is over this form for, when the form is in a sheet.
+    @State private var paywallFor: String?
     /// A tile's `floating` popover, and the tile whose `inline` picker is open under its row.
     @State private var floatingDate: String?
     @State private var proposedDate: Date?
@@ -616,7 +620,8 @@ struct CmsRecordFormSheet: View {
     }
     private var validation: CmsActionForm.Validation {
         _ = functionRevision
-        return CmsActionForm.validate(inputs, draft: draft, computedStates: values.computedStates)
+        let leftOut = leftOut
+        return CmsActionForm.validate(leftOut.isEmpty ? inputs : inputs.filter { !leftOut.contains($0.name) }, draft: draft, computedStates: values.computedStates)
     }
     private var dirty: Bool { restoreRequired || draft != baseline }
     private var interceptBack: Bool {
@@ -793,10 +798,11 @@ struct CmsRecordFormSheet: View {
     private var values: CmsFormValues {
         if let readOnly { return readOnly.values }
         _ = functionRevision
+        let leftOut = leftOut
         return CmsFormValues(
             inputs: inputs,
             computed: computed,
-            draft: publicDraft,
+            draft: leftOut.isEmpty ? publicDraft : publicDraft.filter { !leftOut.contains($0.key) },
             chosenRow: chosenRow,
             functions: runtime.functionDefs,
             siteRevision: runtime.cmsId,
@@ -819,6 +825,52 @@ struct CmsRecordFormSheet: View {
         let draft = publicDraft
         let draftSig = draft.keys.sorted().map { "\($0)=\(String(describing: draft[$0]))" }.joined(separator: ";")
         return "\(runtime.cmsId)|\(draftSig)|\(fillsKey)"
+    }
+
+    // MARK: What a plan has to open
+
+    /// Fields this person's plan doesn't have. One that holds something already shows it, can't be changed and is sent as it
+    /// was: leaving it out of an edit could take away what is there. When nobody can say, the field works, and the site's
+    /// server still refuses what the plan doesn't open.
+    private var lockedNow: Set<String> {
+        guard readOnly == nil, let selling = runtime.selling else { return [] }
+        return CmsActionForm.locked(inputs) { need in
+            selling.answer(need, granted: need.grantedBy.flatMap { path in
+                // `job.opens`: a column of what is chosen in another field, or one of the record's own.
+                let parts = path.split(separator: ".", maxSplits: 1).map(String.init)
+                return parts.count == 2 ? chosenRow(parts[0])?[parts[1]] : recordValues[path]
+            })
+        }
+    }
+
+    /// Those with nothing in them: only their name shows. They are neither required nor sent, and no part of a total.
+    private var leftOut: Set<String> {
+        let locked = lockedNow
+        return locked.isEmpty ? [] : Set(inputs.filter { locked.contains($0.name) && !CmsActionForm.holds($0, recordValues[$0.name]) }.map(\.name))
+    }
+
+    /// The field, or what stands in its place while the person's plan doesn't have it.
+    ///
+    /// The locked half is an `AnyView` on purpose. With the field named in both halves, each layer around it doubled the
+    /// form's type, and an optimised build stopped at it ("Possible non-terminating type substitution detected").
+    @ViewBuilder
+    private func unlessLocked(_ input: CmsActionInputDef, @ViewBuilder _ content: () -> some View) -> some View {
+        if let need = CmsNeed(input.needs), lockedNow.contains(input.name) {
+            let shown = CmsActionForm.holds(input, recordValues[input.name])
+            AnyView(VStack(alignment: .leading, spacing: 4) {
+                if shown { content().disabled(true) }
+                CmsLockedField(name: input.displayLabel, showsName: !shown, mark: input.unavailable?.objectValue, theme: runtime.theme) {
+                    if presentation == .page || runtime.drawnPage == nil { runtime.selling?.offer(for: need) }
+                    else {
+                        runtime.selling?.offerInPlace(for: need)
+                        paywallFor = input.name
+                    }
+                }
+                .cmsInspectorID("Cms.recordForm.locked." + input.name)
+            })
+        } else {
+            content()
+        }
     }
 
     /// The chosen option's row of a choice from a query (`job.rate`).
@@ -1033,6 +1085,13 @@ struct CmsRecordFormSheet: View {
         let prompt = dayPrompt
         confirmedEditor(prompt)
         .ripulSheet(item: $editingItem, size: .form) { edit in itemEditor(edit) }
+        .ripulSheet(isPresented: Binding(get: { paywallFor.map(lockedNow.contains) == true }, set: { if !$0 { paywallFor = nil } })) {
+            if let paywall = runtime.selling?.site.paywall, let page = runtime.drawnPage?(paywall) {
+                NavigationStack {
+                    page.toolbar { ToolbarItem(placement: .cancellationAction) { Button("Close") { paywallFor = nil } } }
+                }
+            }
+        }
         .ripulSheet(isPresented: Binding(get: { pickingDate != nil }, set: { if !$0 { pickingDate = nil } }), size: .form) {
             if let name = pickingDate { datePickerSheet(name) }
         }
@@ -3039,6 +3098,11 @@ struct CmsRecordFormSheet: View {
 
     @ViewBuilder
     private func tile(_ input: CmsActionInputDef) -> some View {
+        unlessLocked(input) { openTile(input) }
+    }
+
+    @ViewBuilder
+    private func openTile(_ input: CmsActionInputDef) -> some View {
         let control = CmsActionForm.control(for: input)
         let tileTint = reviewItem == nil ? runtime.theme.formValue(runtime.theme.accent) : runtime.theme.warning
         let borderless = (control == .date && input.look == "underline") || (control == .time && input.look == "inlineValue")
@@ -3300,8 +3364,10 @@ struct CmsRecordFormSheet: View {
 
     @ViewBuilder
     private func field(_ input: CmsActionInputDef, sharesRow: Bool = false) -> some View {
-        formField(input, sharesRow: sharesRow)
-            .disabled(input.lockWhenBound == true && !CmsCards.text(recordValues[input.name]).isEmpty)
+        unlessLocked(input) {
+            formField(input, sharesRow: sharesRow)
+                .disabled(input.lockWhenBound == true && !CmsCards.text(recordValues[input.name]).isEmpty)
+        }
     }
 
     @ViewBuilder
@@ -3619,8 +3685,24 @@ struct CmsRecordFormSheet: View {
                     }
                 } label: { Text(label) }
             }
+            #if os(iOS)
+            if control == .text, !reviewing, input.address != nil, typedAddress == input.name {
+                CmsAddressSuggestions(theme: runtime.theme, text: textBinding(input.name).wrappedValue) { choose($0, for: input) }
+                    .disabled(running || loading)
+            }
+            #endif
         }
     }
+
+    #if os(iOS)
+    /// A place chosen for an address: its words, and its parts in the inputs `address.fills` names.
+    private func choose(_ place: CmsAddress, for input: CmsActionInputDef) {
+        set(input.name, .text(place.words))
+        for (name, value) in CmsAddress.values(input.address?.fills, of: place) { draft[name] = .text(value) }
+        typedAddress = nil
+        UIApplication.shared.sendAction(#selector(UIResponder.resignFirstResponder), to: nil, from: nil, for: nil)
+    }
+    #endif
 
     @ViewBuilder
     private func dateSetField(_ input: CmsActionInputDef) -> some View {
@@ -3819,6 +3901,12 @@ struct CmsRecordFormSheet: View {
         if changed, let input = input(name), let query = input.optionsQuery, query.fills != nil, case .text(let chosen) = value {
             let row = chosen.isEmpty ? nil : choiceRows(input)?.first { $0[query.valueColumn].map { CmsCards.text($0) } == chosen }
             for (k, v) in query.fillValues(row) { draft[k] = .text(v ?? "") }
+        }
+        // An address typed by hand: where the one chosen before was no longer holds.
+        if changed {
+            let fills = input(name)?.address?.fills
+            for (k, v) in CmsAddress.values(fills, of: nil) { draft[k] = .text(v) }
+            typedAddress = input(name)?.address == nil ? nil : name
         }
         failure = nil
         guard changed else { return }
