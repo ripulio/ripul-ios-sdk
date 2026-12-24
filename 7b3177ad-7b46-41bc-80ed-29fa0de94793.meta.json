@@ -881,6 +881,12 @@
       "sha": "9d9f7c63f6069c4ddf98f9fbdeed946f8f3677c1",
       "subject": "docs: where the paywall branches stand on 24 December, and which failures are the live line's",
       "timestamp": "2026-12-24T01:57:41.000Z"
+    },
+    {
+      "repo": "1",
+      "sha": "0652f3e09b09fe2150f76cd6675d9d566910a25e",
+      "subject": "feat(cms): a plan can be sold at an offer made to one person",
+      "timestamp": "2026-12-24T02:01:24.000Z"
     }
   ],
   "composerGoal": "Releasing engine 0.8.8 for the paywall",
@@ -1119,5 +1125,5 @@
     }
   ],
   "tags": [],
-  "updatedAt": "2026-12-24T02:01:29.506Z"
+  "updatedAt": "2026-12-24T02:02:01.358Z"
 }
