@@ -1811,6 +1811,12 @@
       "sha": "0d5d65af8b6866a11193c2bc21c64da234b5d2aa",
       "subject": "Release v0.10.0 — sync from monorepo RipulAgent SDK",
       "timestamp": "2026-12-24T07:05:16.000Z"
+    },
+    {
+      "repo": "wac_next_ios",
+      "sha": "d33a7519c5911997e783023c6d6fd87de2f9c87e",
+      "subject": "Engine 0.10.0: notifications have somewhere to arrive, pages hold at larger text, and VoiceOver reads a card as one thing",
+      "timestamp": "2026-12-24T07:07:56.000Z"
     }
   ],
   "composerGoal": "Larger text, then notifications",
@@ -2409,5 +2415,5 @@
     }
   ],
   "tags": [],
-  "updatedAt": "2026-12-24T07:07:59.652Z"
+  "updatedAt": "2026-12-24T07:08:27.647Z"
 }
