@@ -1829,9 +1829,15 @@
       "sha": "dc2baad622a3b858652de8e7aa7c18c6cbdba522",
       "subject": "feat(cms): a file on a form can be the record's own and stay, and a site that didn't load says so once",
       "timestamp": "2026-12-24T07:08:04.000Z"
+    },
+    {
+      "repo": "wac_next_ios",
+      "sha": "e738eb697e5e5d096a07cc58b2984742eecaf592",
+      "subject": "wac's notifications open the right page and their buttons work, and Settings shows what the phone allows",
+      "timestamp": "2026-12-24T07:12:05.000Z"
     }
   ],
-  "composerGoal": "Larger text, then notifications",
+  "composerGoal": "A past shift's route map",
   "contributors": [
     {
       "clientId": "web-user_3AONWcmlO5RS8dj3lRzQZtYXFxA",
@@ -1991,8 +1997,8 @@
       "toolName": "Write"
     }
   ],
-  "goal": "WAC Next ready to replace wac's app: larger text, then engine 0.10.0 with wac's own notifications",
-  "goalSetAt": "2026-12-24T06:03:30.816Z",
+  "goal": "WAC Next ready to replace wac's app: a past shift's route map next, then what waits for Peter's answers",
+  "goalSetAt": "2026-12-24T07:14:20.084Z",
   "id": "cli_282e1c80-a301-4188-b124-672c5560b2a5",
   "milestones": [
     {
@@ -2372,6 +2378,32 @@
       "kind": "delivered",
       "title": "Calendar import, Share your calendar and Pay cycle are live in WAC Next",
       "updatedAt": "2026-12-24T05:22:16.707Z"
+    },
+    {
+      "anchor": {
+        "ts": 1798096458452
+      },
+      "at": "2026-12-24T07:14:18.452Z",
+      "author": "agent",
+      "createdAt": "2026-12-24T07:14:18.506Z",
+      "detail": "In phone build 202612240708 and live on the site; tried on a simulator with wac's own messages. wac's server can't reach WAC Next yet: that waits for the Firebase answer.",
+      "id": "ms_my187etw_awrq",
+      "kind": "delivered",
+      "title": "wac's notifications open the right page in WAC Next, with working buttons",
+      "updatedAt": "2026-12-24T07:14:18.506Z"
+    },
+    {
+      "anchor": {
+        "ts": 1798096460032
+      },
+      "at": "2026-12-24T07:14:20.032Z",
+      "author": "agent",
+      "createdAt": "2026-12-24T07:14:20.084Z",
+      "detail": "Phone build 202612240708. Looked at page by page on a simulator, up to the largest size. At the usual size every word of 15 pages sits where it did.",
+      "id": "ms_my187g1s_dllj",
+      "kind": "delivered",
+      "title": "WAC Next holds at larger text sizes, and VoiceOver reads it properly",
+      "updatedAt": "2026-12-24T07:14:20.084Z"
     }
   ],
   "modelHistory": [],
@@ -2427,5 +2459,5 @@
     }
   ],
   "tags": [],
-  "updatedAt": "2026-12-24T07:12:08.733Z"
+  "updatedAt": "2026-12-24T07:14:54.113Z"
 }
