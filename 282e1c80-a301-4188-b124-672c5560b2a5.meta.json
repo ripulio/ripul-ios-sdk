@@ -1709,6 +1709,12 @@
       "sha": "292cfeceb03a9094e2c16ccb4e5ad52cf1a91146",
       "subject": "Release v0.9.0 — sync from monorepo RipulAgent SDK",
       "timestamp": "2026-12-24T05:13:24.000Z"
+    },
+    {
+      "repo": "wac_next_ios",
+      "sha": "fb965c0875ef97cf34dc4840b4cd81ad22740c98",
+      "subject": "WAC Next takes engine 0.9.0, and can read the phone's calendar for an import",
+      "timestamp": "2026-12-24T05:16:41.000Z"
     }
   ],
   "composerGoal": "Releasing engine 0.9.0",
@@ -2294,5 +2300,5 @@
     }
   ],
   "tags": [],
-  "updatedAt": "2026-12-24T05:16:44.589Z"
+  "updatedAt": "2026-12-24T05:19:42.727Z"
 }
