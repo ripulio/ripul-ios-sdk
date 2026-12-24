@@ -1763,6 +1763,12 @@
       "sha": "018364df3630e35ee3003297f920ab2e7586f48a",
       "subject": "fix(cms): two device settings in the site's typeface, and how forms open says what it is about",
       "timestamp": "2026-12-24T05:46:38.000Z"
+    },
+    {
+      "repo": "wac_next_ios",
+      "sha": "3ca98f04208272d09e7b955ea30dcaeb12af8aba",
+      "subject": "Payslips, invoices, Money Manager and the wac in button have room for larger text",
+      "timestamp": "2026-12-24T06:30:22.000Z"
     }
   ],
   "composerGoal": "Larger text, then notifications",
@@ -2361,5 +2367,5 @@
     }
   ],
   "tags": [],
-  "updatedAt": "2026-12-24T06:30:25.915Z"
+  "updatedAt": "2026-12-24T06:37:50.427Z"
 }
