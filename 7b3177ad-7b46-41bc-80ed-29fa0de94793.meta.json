@@ -875,6 +875,12 @@
       "sha": "e30b2af12ab2068f413c40c6ebff062779612568",
       "subject": "test: the Premium pages' own tests wait for the pages",
       "timestamp": "2026-12-24T01:54:12.000Z"
+    },
+    {
+      "repo": "paywall-3.2-ios",
+      "sha": "9d9f7c63f6069c4ddf98f9fbdeed946f8f3677c1",
+      "subject": "docs: where the paywall branches stand on 24 December, and which failures are the live line's",
+      "timestamp": "2026-12-24T01:57:41.000Z"
     }
   ],
   "composerGoal": "Releasing engine 0.8.8 for the paywall",
@@ -1113,5 +1119,5 @@
     }
   ],
   "tags": [],
-  "updatedAt": "2026-12-24T01:57:45.320Z"
+  "updatedAt": "2026-12-24T02:01:29.506Z"
 }
