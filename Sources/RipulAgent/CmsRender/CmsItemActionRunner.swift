@@ -63,6 +63,9 @@ final class CmsItemActionRunner: ObservableObject {
     @Published var note: String?
     @Published var recordForm: CmsRecordFormRequest?
     @Published var safariLink: CmsInAppBrowserLink?
+    #if os(iOS)
+    @Published var upload: CmsFileUpload?
+    #endif
     /// The mutation a press started, until the page shows what it did.
     @Published private(set) var working: String?
 
@@ -154,6 +157,14 @@ final class CmsItemActionRunner: ObservableObject {
             }
         case .openWeb(let address, let title):
             CmsWebPage.open(address, title: title, row: row, runtime: runtime)
+        case .openFile(let address, let title):
+            #if os(iOS)
+            CmsFilePage.open(address, title: title, row: row, query: query, runtime: runtime)
+            #endif
+        case .upload(let mutation, let inputs, let title):
+            #if os(iOS)
+            upload = CmsFileUpload(mutation, inputs: inputs, row: row, title: title)
+            #endif
         case .run(let slug, let inputs, _):
             let params = CmsCards.inputs(inputs, row: row)
             let def = runtime.mutationDefs[slug]
@@ -244,6 +255,9 @@ struct CmsItemActionRunnerPresenter: ViewModifier {
             } message: {
                 Text(runner.failure ?? "")
             }
+            #if os(iOS)
+            .modifier(CmsFileUploadPresenter(runtime: runtime, request: $runner.upload))
+            #endif
             .overlay(alignment: .bottom) {
                 if let note = runner.note {
                     Text(note)

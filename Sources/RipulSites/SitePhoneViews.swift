@@ -52,6 +52,12 @@ private struct SitePhonePageMenu: View {
                 workspace.activeID = phone.id
             }
         }
+        #if !targetEnvironment(macCatalyst)
+        Section { // theme-exempt: a menu's groups, not a list's
+            Button("New Page…", systemImage: "plus") { workspace.sheet = .newPage }
+            Button("All Pages…", systemImage: "doc.on.doc") { workspace.lists = .pages }
+        }
+        #endif
     }
 }
 
@@ -144,6 +150,16 @@ struct SitePhoneButtons: View {
                 .layoutPriority(1)
                 .accessibilityLabel("Phone: \(phone.setup.name)")
                 .accessibilityIdentifier("Sites.phone.size")
+            if !isShort {
+                Button { withAnimation(.snappy) { workspace.activeID = phone.id; workspace.isFilled = true } } label: {
+                    Image(systemName: "arrow.up.left.and.arrow.down.right").font(.ripul(SiteText.label, weight: .semibold)).foregroundStyle(.ripul(.text))
+                        .frame(width: Self.height, height: Self.height)
+                        .contentShape(Circle())
+                        .ripulGlassCapsule()
+                }
+                .accessibilityLabel("Fill the Screen")
+                .accessibilityIdentifier("Sites.phone.fill")
+            }
         }
         .buttonStyle(.plain)
     }

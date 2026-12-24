@@ -697,6 +697,8 @@ struct CmsLabeledTextField: View {
     var monospace: Bool = false
     var isInteger: Bool = false
     var isFloat: Bool = false
+    /// `validation.format`, which chooses the keyboard.
+    var format: String? = nil
     var disabled: Bool = false
     var suggestions: [String] = []
     var suggestionStyle: String? = nil
@@ -813,10 +815,10 @@ struct CmsLabeledTextField: View {
                     .foregroundStyle(underlined ? theme.formValue(theme.accent) : theme.textPrimary)
                     .accessibilityLabel(label)
                     #if os(iOS)
-                    .numberPad(isInteger ? .numberPad : isFloat ? .decimalPad : .default)
-                    .textInputAutocapitalization(monospace ? .never : .sentences)
+                    .cmsTyping(CmsTyping(format: format, integer: isInteger, decimal: isFloat))
+                    .textInputAutocapitalization(monospace || format != nil ? .never : .sentences)
                     #endif
-                    .autocorrectionDisabled(monospace || isInteger || isFloat)
+                    .autocorrectionDisabled(monospace || isInteger || isFloat || format != nil)
                     .disabled(disabled)
                 if let suffix { Text(suffix).font(fieldFont).foregroundStyle(theme.formValue(theme.accent)) }
             }

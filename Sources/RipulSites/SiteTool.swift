@@ -12,6 +12,8 @@ protocol SiteTool: AnyObject {
     var id: String { get }
     /// On the switch: "Blocks".
     var title: LocalizedStringKey { get }
+    /// Beside its name on the switch, or in its place where there is no room for it.
+    var symbol: String { get }
     /// What its list is of, over it: "On This Page".
     var listTitle: LocalizedStringKey { get }
 
@@ -39,6 +41,8 @@ protocol SiteTool: AnyObject {
 }
 
 extension SiteTool {
+    /// Its name, for what takes no other kind of words.
+    var word: String { id.capitalized }
     func began(_ workspace: SiteWorkspace) {}
     func ended(_ workspace: SiteWorkspace) {}
     func appeared(_ phone: SitePhone, in workspace: SiteWorkspace) {}
@@ -51,6 +55,7 @@ extension SiteTool {
 @MainActor
 final class SiteBlocksTool: SiteTool {
     let id = "blocks"
+    let symbol = "square.on.square"
     let title: LocalizedStringKey = "Blocks"
     let listTitle: LocalizedStringKey = "On This Page"
 

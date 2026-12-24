@@ -60,6 +60,8 @@ public struct CmsMutationAfter: Equatable {
     public var countdownText: String?
     public var openPage: String?
     public var openRecord: Record?
+    /// The page this ran on, left when nothing opens in its place: a record's own page once the record is deleted.
+    public var closePage: String?
     public var summary: Summary?
     public var round: Round?
 
@@ -71,6 +73,7 @@ public struct CmsMutationAfter: Equatable {
         if let n = o.double("countdown"), n >= 1 { countdown = min(10, Int(n)) }
         countdownText = o.string("countdownText").flatMap { $0.isEmpty ? nil : $0 }
         openPage = o.object("open")?.string("page").flatMap { $0.isEmpty ? nil : $0 }
+        closePage = o.string("close").flatMap { $0.isEmpty ? nil : $0 }
         if let r = o.object("openRecord"), let page = r.string("page"), !page.isEmpty, let query = r.string("query"), !query.isEmpty {
             let params = (r.object("params") ?? [:]).compactMapValues { $0.stringValue.flatMap { $0.isEmpty ? nil : $0 } }
             if !params.isEmpty { openRecord = Record(page: page, query: query, params: params) }
@@ -97,7 +100,7 @@ public struct CmsMutationAfter: Equatable {
                           offLabel: off?.string("label").flatMap { $0.isEmpty ? nil : $0 } ?? "Turn off",
                           offPage: off?.object("open")?.string("page").flatMap { $0.isEmpty ? nil : $0 })
         }
-        if countdown == nil && openPage == nil && openRecord == nil && summary == nil && round == nil { return nil }
+        if countdown == nil && openPage == nil && openRecord == nil && closePage == nil && summary == nil && round == nil { return nil }
     }
 
     /// A dotted path into `{ result }`.

@@ -113,6 +113,93 @@ final class SitesUITests: XCTestCase {
         shot("row-4-removed")
     }
 
+    /// A Duo is folded, and a phone turned, with a site open: the page is as tall as the screen is then, both ways.
+    func testThePageFitsAScreenThatChanges() {
+        defer { XCUIDevice.shared.orientation = .portrait }
+        app.launch()
+        XCTAssertTrue(card("Scratch").waitForExistence(timeout: 30), "the list of sites")
+        card("Scratch").tap()
+        justEdit()
+        let strip = app.buttons["Side by Side"].firstMatch, phone = app.buttons["Sites.phone.size"].firstMatch
+        let stood = strip.frame.maxY
+        shot("turn-0-upright")
+        XCUIDevice.shared.orientation = .landscapeLeft
+        sleep(2)
+        shot("turn-1-side")
+        let screen = app.windows.firstMatch.frame
+        XCTAssertLessThan(screen.height, screen.width)
+        XCTAssertLessThan(strip.frame.maxY, screen.height, "what is under the phone is still on the screen")
+        XCTAssertGreaterThan(phone.frame.minY, 0)
+        XCUIDevice.shared.orientation = .portrait
+        sleep(2)
+        XCTAssertEqual(strip.frame.maxY, stood, accuracy: 2, "and back where it was")
+        shot("turn-2-back")
+    }
+
+    /// With room for them, what is under the phone has names. For a wide one on its side: `PHONE=iPhone-16-Pro-Max`.
+    func testTheStripHasNamesWhereThereIsRoom() throws {
+        XCUIDevice.shared.orientation = .landscapeLeft
+        defer { XCUIDevice.shared.orientation = .portrait }
+        app.launch()
+        XCTAssertTrue(card("Scratch").waitForExistence(timeout: 30), "the list of sites")
+        card("Scratch").tap()
+        guard app.windows.firstMatch.frame.width > 900 else { throw XCTSkip("too narrow for names") }
+        justEdit()
+        for name in ["Outline", "Undo", "Side by Side"] {
+            XCTAssertTrue(app.buttons[name].firstMatch.staticTexts[name].exists || app.staticTexts[name].firstMatch.exists, "\(name) is written on its button")
+        }
+        shot("names-0-blocks")
+        app.buttons["Sites.way.play"].firstMatch.tap()
+        sleep(1)
+        shot("names-1-play")
+    }
+
+    /// What there is to do is in sight under the phone, and the phone can have the whole screen.
+    func testThePhoneFillsTheScreen() {
+        app.launch()
+        XCTAssertTrue(card("Scratch").waitForExistence(timeout: 30), "the list of sites")
+        card("Scratch").tap()
+        justEdit()
+        let play = app.buttons["Sites.way.play"].firstMatch, blocks = app.buttons["Sites.way.blocks"].firstMatch, theme = app.buttons["Sites.way.theme"].firstMatch
+        XCTAssertTrue(play.isHittable && blocks.isHittable && theme.isHittable, "none of them is in a menu")
+        XCTAssertTrue(blocks.isSelected)
+        for name in ["Outline", "Add Block", "Side by Side"] { XCTAssertTrue(app.buttons[name].firstMatch.isHittable, name) }
+        shot("strip-0-blocks")
+        theme.tap()
+        XCTAssertTrue(theme.isSelected)
+        sleep(1)
+        shot("strip-1-theme")
+        blocks.tap()
+
+        app.buttons["Sites.phone.fill"].firstMatch.tap()
+        let shrink = element("Sites.phone.shrink")
+        XCTAssertTrue(shrink.waitForExistence(timeout: 5))
+        sleep(1)
+        XCTAssertFalse(app.buttons["Sites.back"].exists || play.exists, "nothing is around it")
+        XCTAssertFalse(app.tabBars.buttons["Elsewhere"].firstMatch.isHittable, "not the app's own tabs either")
+        shot("fill-0-whole")
+        // It is worked on there as it is anywhere.
+        said("Home row 2").tap()
+        XCTAssertTrue(element("Sites.inspector").waitForExistence(timeout: 10))
+        shot("fill-1-picked")
+        pullUpTheSettings()
+        element("SiteAppBar.closeSettings").tap()
+        XCTAssertTrue(element("Sites.inspector").waitForNonExistence(timeout: 5))
+        sleep(1)
+        // Out of the way of what is under it, and then back.
+        let before = shrink.frame
+        shrink.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)).press(forDuration: 0.05, thenDragTo: app.coordinate(withNormalizedOffset: CGVector(dx: 0.1, dy: 0.7)))
+        sleep(1)
+        XCTAssertLessThan(shrink.frame.midX, before.midX)
+        shot("fill-2-moved")
+        shrink.tap()
+        XCTAssertTrue(app.buttons["Sites.back"].waitForExistence(timeout: 5))
+        XCTAssertTrue(play.waitForExistence(timeout: 5))
+        sleep(1)
+        XCTAssertTrue(app.tabBars.buttons["Elsewhere"].firstMatch.isHittable)
+        shot("fill-3-back")
+    }
+
     /// Nothing is asked on the way in: a site opens as it was left, and its name goes to its other versions.
     func testASiteOpensAsItWasLeft() {
         app.launch()
@@ -242,12 +329,12 @@ final class SitesUITests: XCTestCase {
         shot("edit-1-pages")
         said("Home row 2").tap()
         XCTAssertTrue(element("Sites.inspector").waitForExistence(timeout: 10), "a tap picks what is under it again")
+        pullUpTheSettings()
         element("SiteAppBar.closeSettings").tap()
         // They slide away over the button pressed next.
         XCTAssertTrue(element("Sites.inspector").waitForNonExistence(timeout: 5))
         sleep(1)
-        element("Sites.tools").tap()
-        app.buttons["Use the App"].firstMatch.tap()
+        app.buttons["Sites.way.play"].firstMatch.tap()
         XCTAssertTrue(element("Sites.phone.signIn").waitForExistence(timeout: 5))
         shot("edit-2-asks-again")
     }
@@ -338,7 +425,7 @@ final class SitesUITests: XCTestCase {
         XCTAssertTrue(site.waitForExistence(timeout: 30), "the list of sites")
         site.tap()
         XCTAssertTrue(element("Sites.phone.page").waitForExistence(timeout: 20), "the site is open")
-        guard app.windows.firstMatch.frame.width > 700 else { throw XCTSkip("too narrow for the settings to stand beside the desk") }
+        guard app.windows.firstMatch.frame.width > 900 else { throw XCTSkip("too narrow for the settings to stand beside the desk") }
         justEdit()
         let words = said("Home row 2")
         XCTAssertTrue(words.waitForExistence(timeout: 15))
@@ -379,6 +466,15 @@ final class SitesUITests: XCTestCase {
         XCTAssertTrue(one.waitForExistence(timeout: 5))
         one.tap()
         XCTAssertTrue(app.buttons["Phone: \(model)"].waitForExistence(timeout: 10), "\(model) is beside the others")
+    }
+
+    /// By their grip, which lies over the phone's page and is not to lose its touches to it.
+    private func pullUpTheSettings() {
+        sleep(1)
+        let stood = element("Sites.inspector").frame.minY
+        element("Sites.grip").coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)).press(forDuration: 0.05, thenDragTo: app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.15)))
+        sleep(1)
+        XCTAssertLessThan(element("Sites.inspector").frame.minY, stood - 150, "the settings come up with their grip")
     }
 
     /// Buttons no smaller than a finger.

@@ -1747,6 +1747,15 @@ private struct CmsAppTabsView: View {
             }
             return true
         }
+        runtime.closePushedPage = { slug in
+            if var state = nav {
+                guard let path = state.paths[state.selected], let left = CmsAppRoute.leaving(slug, in: path) else { return }
+                state.paths[state.selected] = left
+                nav = state
+            } else if let left = CmsAppRoute.leaving(slug, in: singlePath) {
+                singlePath = left
+            }
+        }
         runtime.closeFormPage = { id, parent in
             if var state = nav {
                 for (tab, path) in state.paths {

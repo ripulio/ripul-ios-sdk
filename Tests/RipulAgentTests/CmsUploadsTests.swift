@@ -61,6 +61,16 @@ final class CmsUploadsTests: XCTestCase {
         XCTAssertNil(CmsUploads.picture(try file(Array("%PDF-1.4\n%%EOF".utf8), "Payslip.pdf", "application/pdf").url))
     }
 
+    /// What sharing or saving it from the phone's viewer calls it.
+    func testAFileKeepsItsNameOnThePhoneWhenThatIsAName() {
+        for (given, kept) in [("P60 2026.pdf", "P60 2026.pdf"), ("Mum’s rota – week 51.jpeg", "Mum’s rota – week 51.jpeg"), ("../../Library/x.pdf", "-..-Library-x.pdf"),
+                              (".hidden", "hidden"), ("", "File"), ("/", "-"), ("a:b\nc.pdf", "a-b-c.pdf")] {
+            XCTAssertEqual(CmsUploads.filename(given), kept, given)
+        }
+        let long = CmsUploads.filename(String(repeating: "a", count: 300) + ".pdf")
+        XCTAssertEqual([long.count, long.hasSuffix(".pdf") ? 1 : 0], [104, 1])
+    }
+
     func testAnInputSaysWhereItsRecordsFilesAre() throws {
         let input = try JSONDecoder().decode(CmsActionInputDef.self, from: Data("""
         { "name": "notes", "type": "string", "multiline": true, "look": "compact",

@@ -161,6 +161,8 @@ enum SitePanel: Identifiable, Hashable {
         }
     }
 }
+/// What a workspace on an iPhone lists in a sheet.
+enum SitePhoneList: String, Identifiable { case pages, tool; var id: String { rawValue } }
 struct SiteAddition: Identifiable { let id = UUID(); let place: SitePlace?; let index: Int? }
 
 /// Something said over the workspace until it is dismissed.

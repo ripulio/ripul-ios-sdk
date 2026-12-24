@@ -6,6 +6,7 @@ import RipulAgent
 /// as a repo's page and a file's do, and goes back by the bar's button or a swipe from the left edge.
 struct SitesPages<Page: View>: View {
     @ObservedObject var model: SitesModel
+    @ObservedObject var state: SitesBarState
     let openSidebar: (() -> Void)?
     let screenTip: ((String) -> AnyView)?
     @ViewBuilder let page: (SitesModel.Open) -> Page
@@ -18,7 +19,7 @@ struct SitesPages<Page: View>: View {
             SitesHome(model: model)
                 .allowsHitTesting(!model.isIn)
                 .accessibilityHidden(model.isIn)
-            SlidePanelOverlay(isPresented: $model.isIn, offset: $offset, showsScrim: false, topInset: 0, swipesFromStrip: true) {
+            SlidePanelOverlay(isPresented: $model.isIn, offset: $offset, showsScrim: false, topInset: 0, edgeSwipeEnabled: !isFilled, swipesFromStrip: true) {
                 content
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
                     .onDisappear { model.left() }
@@ -26,8 +27,11 @@ struct SitesPages<Page: View>: View {
             .allowsHitTesting(model.isIn)
         }
         .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { width = $0 }
-        .ripulTopBarInset { SitesBar(model: model, state: model.bar, width: width, openSidebar: openSidebar, screenTip: screenTip) }
+        .ripulTopBarInset { if !isFilled { SitesBar(model: model, state: state, width: width, openSidebar: openSidebar, screenTip: screenTip) } }
     }
+
+    /// Then the left edge is the app's on the phone, to go back in by.
+    private var isFilled: Bool { model.isIn && state.now.isFilled }
 
     @ViewBuilder
     private var content: some View {

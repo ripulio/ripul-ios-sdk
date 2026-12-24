@@ -6,6 +6,7 @@ import SwiftUI
 /// (`PretendWebsite`).
 struct SitesFixture: View {
     @State private var server: MemoryServer?
+    @State private var fills = false
 
     private var config: CmsClientConfig {
         var config = CmsClientConfig(getToken: { "admin" }, userEmail: "admin@example.invalid", origin: RipulDomain.demoURL)
@@ -17,7 +18,9 @@ struct SitesFixture: View {
         if let server {
             // Over the app's tabs, and under its bar, as in Ripul.
             TabView {
-                RipulSitesView(clientConfig: config, server: server, openSidebar: {}).tabItem { Label("Sites", systemImage: "rectangle.3.group") }
+                RipulSitesView(clientConfig: config, fillsScreen: $fills, server: server, openSidebar: {})
+                    .toolbar(fills ? .hidden : .automatic, for: .tabBar)
+                    .tabItem { Label("Sites", systemImage: "rectangle.3.group") }
                 Color.clear.tabItem { Label("Elsewhere", systemImage: "ellipsis") }
             }
         } else {

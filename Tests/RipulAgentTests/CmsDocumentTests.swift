@@ -188,6 +188,27 @@ final class CmsDocumentTests: XCTestCase {
         XCTAssertTrue(runtime.optionLists.isEmpty)
     }
 
+    /// A list that failed is not asked for again until the person says so: its message replaces the spinner,
+    /// and each change of the two asks for the list as it comes on screen.
+    @MainActor
+    func testAFailedChoiceListIsAskedForOnceUntilTryAgain() async throws {
+        var config = CmsClientConfig(getToken: { "fixture" }, baseUrl: "https://layout.invalid")
+        config.urlSession = session()
+        let runtime = CmsRuntime(cmsId: "rooms", client: CmsClient(config: config))
+        var asked = 0
+        runtime.queryExecutor = { _, _, _ in asked += 1; throw CmsApiOperationRunner.Failure.refused }
+        let params: [String: CmsJSON] = ["room": .string("2")]
+        func appear(reload: Bool = false) async throws {
+            runtime.ensureOptionList("equipment", params: params, reload: reload)
+            try await Task.sleep(nanoseconds: 60_000_000)
+            guard case .error = runtime.optionList("equipment", params: params) else { return XCTFail("The failure stays") }
+        }
+        for _ in 0..<3 { try await appear() }
+        XCTAssertEqual(asked, 1)
+        try await appear(reload: true)
+        XCTAssertEqual(asked, 2, "Try again asks once")
+    }
+
     @MainActor
     func testBoundDocumentSegmentsAndFormatSpecificAlias() async throws {
         var props: [String:CmsJSON] = [

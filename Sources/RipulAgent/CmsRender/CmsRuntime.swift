@@ -827,6 +827,8 @@ public final class CmsRuntime: ObservableObject {
     /// Pops a pushed record form, and the steps pushed after it.
     var closeFormPage: ((UUID, String?) -> Void)?
     var returnToPushedPage: ((String) -> Bool)?
+    /// Leaves the page on top of the stack when it is this one.
+    var closePushedPage: ((String) -> Void)?
 
     /// Pop back to a specific pushed page in the active CMS app stack.
     /// Returns false if the destination is absent or a form is in the way.
@@ -1557,13 +1559,10 @@ public final class CmsRuntime: ObservableObject {
     public func ensureOptionList(_ querySlug: String, params: [String: CmsJSON], reload: Bool = false) {
         guard !querySlug.isEmpty else { return }
         let key = Self.optionListKey(querySlug, params: params)
-        if !reload, !staleOptions.contains(key), let existing = optionLists[key] {
-            if case .error = existing, connectivity.isOnline {
-                // Allow retry once connectivity returns.
-            } else {
-                return
-            }
-        }
+        // A failure stays here too. Its message takes the spinner's place, which asks for the list again, so
+        // retrying on the way in asked several times a second for as long as the form was open. `reload` is
+        // the person's Try again, and `handleReconnect` forgets the failures of having had no signal.
+        if !reload, !staleOptions.contains(key), optionLists[key] != nil { return }
         guard !client.resources.isClosed else { return }
         let priorOk: CmsQueryResult? = {
             if case .ok(let res) = optionLists[key] { return res }

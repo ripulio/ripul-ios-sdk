@@ -14,7 +14,12 @@ struct SiteInspector: View {
             if let ref = editor.selection, let block = editor.document.block(ref) {
                 SiteSettings(ref: ref, block: block, item: editor.item, workspace: workspace).id(Selected(ref: ref, part: editor.item?.part))
             } else {
-                ContentUnavailableView(themed: "Nothing selected", systemImage: "hand.tap", description: Text("Click a block on a phone, or in the outline."))
+                #if targetEnvironment(macCatalyst)
+                let how = "Click a block on a phone, or in the outline."
+                #else
+                let how = "Tap a block on the phone, or in the outline."
+                #endif
+                ContentUnavailableView(themed: "Nothing selected", systemImage: "hand.tap", description: Text(how))
             }
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)

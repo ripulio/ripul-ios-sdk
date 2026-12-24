@@ -4,9 +4,6 @@ import SwiftUI
 import UIKit
 import RipulAgent
 
-/// What a workspace on an iPhone lists in a sheet.
-enum SitePhoneList: String, Identifiable { case pages, tool; var id: String { rawValue } }
-
 /// A symbol in the row of them along an iPhone's foot.
 struct SiteToolButton: View {
     let name: LocalizedStringKey

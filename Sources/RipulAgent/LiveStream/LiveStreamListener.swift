@@ -146,9 +146,10 @@ public enum LiveStreamClient {
     /// handshake within `timeout`; then says hello. The others are closed,
     /// including any that connect a moment later. Put the preferred route
     /// first: the head start is what makes Wi-Fi win over Tailscale when
-    /// both work.
+    /// both work. `asks` adds to the hello by the address that won, for a
+    /// viewer that asks for more over one route than another.
     public static func connect(to addresses: [String], port: UInt16, key: Data, session: String,
-                               hello: [String: Any] = [:], timeout: TimeInterval,
+                               hello: [String: Any] = [:], asks: [String: [String: Any]] = [:], timeout: TimeInterval,
                                stagger: TimeInterval = 0.25) async throws
         -> (channel: LiveStreamChannel, address: String) {
         guard let port = NWEndpoint.Port(rawValue: port), !addresses.isEmpty else {
@@ -197,7 +198,7 @@ public enum LiveStreamClient {
             return first
         }
         guard let (channel, address) = winner else { throw lastError }
-        var greeting = hello
+        var greeting = hello.merging(asks[address] ?? [:]) { $1 }
         greeting["session"] = session
         do {
             try await channel.send(.hello, json: greeting)
@@ -221,7 +222,11 @@ public enum LiveStreamAddresses {
 
     /// This device's IPv4 addresses a viewer might reach, Wi-Fi first: up to
     /// four private ones and one Tailscale one.
+    ///
+    /// Test switch: only those that begin like this (`-ripul.livestream.only 192.168.`), to measure a
+    /// phone on a cable over Wi-Fi.
     public static func current() -> [(address: String, route: Route)] {
+        let only = UserDefaults.standard.string(forKey: "ripul.livestream.only") ?? ""
         var interfaces: UnsafeMutablePointer<ifaddrs>?
         guard getifaddrs(&interfaces) == 0 else { return [] }
         defer { freeifaddrs(interfaces) }
@@ -236,6 +241,7 @@ public enum LiveStreamAddresses {
             guard getnameinfo(address, socklen_t(address.pointee.sa_len), &name, socklen_t(name.count),
                               nil, 0, NI_NUMERICHOST) == 0 else { continue }
             let value = String(cString: name)
+            guard value.hasPrefix(only) else { continue }
             switch route(for: value) {
             case .lan where !lan.contains(value): lan.append(value)
             case .tailnet where !tailnet.contains(value): tailnet.append(value)

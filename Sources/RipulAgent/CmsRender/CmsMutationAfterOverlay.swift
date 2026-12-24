@@ -100,7 +100,12 @@ struct CmsMutationAfterOverlay: ViewModifier {
         if let record = pending.after.openRecord, let row = record.row(pending.result) {
             runtime.setSelectedRows(record.query, rows: [row])
             runtime.navigate(toPage: record.page)
-        } else if let page = pending.after.openPage { runtime.navigate(toPage: page) }
+        } else if let page = pending.after.openPage {
+            // One that is open underneath is gone back to. Opened again, Back would lead to what was just finished with.
+            if !runtime.returnToPage(page) { runtime.navigate(toPage: page) }
+        } else if let page = pending.after.closePage {
+            runtime.closePushedPage?(page)
+        }
         pending.review?.ask()
     }
 

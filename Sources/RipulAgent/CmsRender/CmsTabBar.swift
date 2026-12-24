@@ -314,6 +314,12 @@ struct CmsAppRoute: Hashable, Identifiable {
         return Array(path[...index])
     }
 
+    /// The stack without its top page, when that is `slug`.
+    static func leaving(_ slug: String, in path: [Self]) -> [Self]? {
+        guard let top = path.last, top.isPageRoute, top.pageSlug == slug else { return nil }
+        return Array(path.dropLast())
+    }
+
     /// Return nil for a different stack or a form that has already gone away.
     /// Only the exact page immediately underneath a saved form can be skipped.
     static func closingForm(_ id: UUID, in path: [Self], dismissingParent slug: String?) -> [Self]? {

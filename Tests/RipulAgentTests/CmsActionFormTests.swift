@@ -55,6 +55,23 @@ final class CmsActionFormTests: XCTestCase {
         XCTAssertFalse(CmsActionForm.check([input], supplied: ["archive": .string(CmsActionForm.dateString(now))]).ready)
     }
 
+    func testNothingIsAskedWhenOnlyHiddenInputsAreLeft() throws {
+        func asked(_ inputs: String, _ given: [String: CmsJSON] = ["id": .number(9)]) throws -> [String] {
+            let mutation = try JSONDecoder().decode(CmsMutationDef.self, from: Data(#"{"slug":"step","action":{"enabled":true,"operation":"custom","inputs":[{"name":"id","type":"integer","hidden":true},\#(inputs)]}}"#.utf8))
+            return CmsActionForm.askedInputs(mutation, paramMap: given).map(\.name)
+        }
+        XCTAssertEqual(try asked(#"{"name":"move","type":"string","hidden":true}"#), [], "an empty form")
+        XCTAssertEqual(try asked(#"{"name":"move","type":"string","hidden":true},{"name":"note","type":"string"}"#), ["move", "note"])
+    }
+
+    func testACodeIsDigitsTheZerosAtTheFrontIncluded() throws {
+        let input = try JSONDecoder().decode(CmsActionInputDef.self, from: Data(#"{"name":"code","label":"Code","type":"string","validation":{"format":"code"}}"#.utf8))
+        for good in ["012345", "7", ""] { XCTAssertNil(CmsActionForm.columnError(input, value: .string(good), row: [:])) }
+        for bad in ["12 34", "12a", "-1"] {
+            XCTAssertEqual(CmsActionForm.columnError(input, value: .string(bad), row: [:]), "Code must be the digits of the code.")
+        }
+    }
+
     func testLatestDayUsesTheSameLocalDateAcrossClocksChangingAndLeapYears() throws {
         var calendar = Calendar(identifier: .gregorian)
         calendar.timeZone = london

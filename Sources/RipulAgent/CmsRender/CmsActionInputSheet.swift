@@ -10,13 +10,26 @@ import SwiftUI
 /// Save confirms (when the mutation asks to) and runs through `onSave`, which
 /// returns the server's refusal or nil. A refusal stays in the form with the
 /// values; success closes it.
+///
+/// With `item` it is the form of one item of a form's list: it opens with the
+/// item's values and hands them back, and nothing is sent.
 struct CmsActionInputSheet: View {
+    struct Item {
+        var values: [String: CmsJSON]
+        /// "Add" for a new one, "Done" for one that was there.
+        var saveLabel: String
+        var onDone: ([String: CmsJSON]) -> Void
+        /// Takes the item away; nil when it can't be.
+        var onRemove: (() -> Void)?
+    }
+
     @ObservedObject var runtime: CmsRuntime
     let title: String
     let inputs: [CmsActionInputDef]
     let confirmMessage: String?
     let confirmLabel: String
     let onSave: ([String: CmsJSON]) async -> String?
+    let item: Item?
 
     @Environment(\.dismiss) private var dismiss
     @State private var draft: [String: CmsActionForm.Draft]
@@ -33,17 +46,35 @@ struct CmsActionInputSheet: View {
         self.confirmMessage = confirmMessage
         self.confirmLabel = confirmLabel
         self.onSave = onSave
+        item = nil
         _draft = State(initialValue: CmsActionForm.initialDraft(inputs))
     }
 
-    private var validation: CmsActionForm.Validation { CmsActionForm.validate(inputs, draft: draft) }
+    init(runtime: CmsRuntime, title: String, inputs: [CmsActionInputDef], item: Item) {
+        self.runtime = runtime
+        self.title = title
+        self.inputs = inputs
+        self.item = item
+        confirmMessage = nil
+        confirmLabel = item.saveLabel
+        onSave = { _ in nil }
+        _draft = State(initialValue: CmsActionForm.draft(inputs, values: item.values))
+    }
+
+    /// Hidden and computed inputs are the record form's; never drawn here. An item's are also shown by their `showWhen`.
+    private var shown: [CmsActionInputDef] {
+        let kept = item == nil ? [] : CmsFormSteps.hidden(inputs, values: CmsActionForm.showValues(inputs, draft: draft))
+        return inputs.filter { $0.hidden != true && $0.fromComputed == nil && !kept.contains($0.name) }
+    }
+
+    /// An item is checked by what is drawn of it: what isn't came with it.
+    private var validation: CmsActionForm.Validation { CmsActionForm.validate(item == nil ? inputs : shown, draft: draft) }
 
     var body: some View {
         NavigationStack {
             Form {
                 Section {
-                    // Hidden and computed inputs are the record form's; never drawn here.
-                    ForEach(inputs.filter { $0.hidden != true && $0.fromComputed == nil }) { input in
+                    ForEach(shown) { input in
                         field(input)
                         if let message = validation.errors.first(where: { $0.field == input.name })?.message {
                             Text(message)
@@ -56,12 +87,22 @@ struct CmsActionInputSheet: View {
                                 .foregroundStyle(.ripul(.textSecondary))
                         }
                     }
+                    .cmsSiteLettering(runtime.theme)
                 }
                 if let failure {
                     Section {
                         Label(failure, systemImage: "exclamationmark.triangle.fill")
                             .foregroundStyle(.ripul(.danger))
                             .cmsInspectorID("Cms.actionInputSheet.failure")
+                    }
+                }
+                if let remove = item?.onRemove {
+                    Section {
+                        Button(role: .destructive) { remove(); dismiss() } label: {
+                            Label("Remove", systemImage: "trash").frame(maxWidth: .infinity)
+                        }
+                        .cmsSiteLettering(runtime.theme)
+                        .cmsInspectorID("Cms.actionInputSheet.remove")
                     }
                 }
             }
@@ -83,7 +124,7 @@ struct CmsActionInputSheet: View {
                     if running {
                         ProgressView()
                     } else {
-                        Button("Save", action: save)
+                        Button(item?.saveLabel ?? "Save", action: save)
                             .disabled(!validation.ready)
                             .cmsFormSave(runtime.theme)
                             .cmsInspectorID("Cms.actionInputSheet.save")
@@ -122,6 +163,11 @@ struct CmsActionInputSheet: View {
     private func save() {
         let check = validation
         guard check.ready else { return }
+        if let item {
+            item.onDone(CmsFormValues.item(item.values, saved: check.values, fields: inputs))
+            dismiss()
+            return
+        }
         let params = CmsActionForm.typedParams(inputs, values: check.values)
         if let confirmMessage, !confirmMessage.isEmpty { pending = params } else { run(params) }
     }
@@ -212,13 +258,15 @@ struct CmsActionInputSheet: View {
                     .font(.caption)
                     .foregroundStyle(.secondary)
             }
-        case .number, .text, .duration:
+        case .duration:
+            CmsDurationField(label: label, unit: input.unit ?? "minutes", value: textBinding(input.name))
+        case .number, .text:
             LabeledContent {
                 TextField(label, text: textBinding(input.name), prompt: Text(input.isRequired ? "Required" : "Optional"))
                     .multilineTextAlignment(.trailing)
                     .cmsFormValue(runtime.theme)
                     #if os(iOS)
-                    .keyboardType(keyboard(for: input))
+                    .cmsTyping(CmsTyping(input))
                     #endif
                     .cmsInspectorID("Cms.actionInputSheet.textField")
             } label: {
@@ -226,22 +274,6 @@ struct CmsActionInputSheet: View {
             }
         }
     }
-
-    #if os(iOS)
-    private func keyboard(for input: CmsActionInputDef) -> UIKeyboardType {
-        switch input.type {
-        case "integer": return .numberPad
-        case "float": return .decimalPad
-        default:
-            switch input.validation?.format {
-            case "email": return .emailAddress
-            case "url": return .URL
-            case "phone": return .phonePad
-            default: return .default
-            }
-        }
-    }
-    #endif
 
     /// A required date shows a picker straight away; an optional one has a
     /// toggle that adds it, as Reminders does for a due date. A date that must

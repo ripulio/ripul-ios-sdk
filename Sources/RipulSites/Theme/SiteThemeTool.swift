@@ -7,6 +7,7 @@ import RipulAgent
 @MainActor
 final class SiteThemeTool: SiteTool {
     let id = "theme"
+    let symbol = "paintpalette"
     let title: LocalizedStringKey = "Theme"
     let listTitle: LocalizedStringKey = "Colours"
 

@@ -79,6 +79,10 @@ public final class SiteWorkspace: ObservableObject {
     @Published var sheet: SitePanel?
     /// Several phones at once, each smaller, on an iPhone.
     @Published var isWide = false
+    /// One phone fills an iPhone's screen, and everything around it is out of the way.
+    @Published var isFilled = false
+    /// The pages, or what the tool in hand lists, in a sheet.
+    @Published var lists: SitePhoneList?
 
     private var lastTool: String?
     /// Take up the tool that was put down, after using the app for a moment.

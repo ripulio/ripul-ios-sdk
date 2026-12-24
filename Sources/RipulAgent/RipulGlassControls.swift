@@ -17,7 +17,7 @@ import RipulThemeKit
 
 /// Optical size scale shared across toolbars, floating editor rails, and inline headers.
 @available(iOS 16.0, macOS 14.0, *)
-enum RipulGlassControlSize {
+package enum RipulGlassControlSize {
     /// Full 44pt toolbar height matching native iOS 26 navigation glass capsules & circles.
     case regular
     /// 36pt height for tighter secondary rails and small-width fallback layouts.
@@ -286,13 +286,18 @@ struct RipulGlassCircleButton: View {
 /// with a smooth sliding translucent lens on the active option (zero solid-accent pill rows,
 /// zero nested glass-inside-glass, full VoiceOver & XCTest identifier support per option).
 @available(iOS 16.0, macOS 14.0, *)
-struct RipulGlassSegmentedControl<Option: Hashable>: View {
-    struct Segment {
+package struct RipulGlassSegmentedControl<Option: Hashable>: View {
+    package struct Segment {
         let option: Option
         let title: String?
         let systemImage: String?
         let accessibilityLabel: String
         let accessibilityIdentifier: String?
+
+        package init(option: Option, title: String?, systemImage: String?, accessibilityLabel: String, accessibilityIdentifier: String?) {
+            (self.option, self.title, self.systemImage) = (option, title, systemImage)
+            (self.accessibilityLabel, self.accessibilityIdentifier) = (accessibilityLabel, accessibilityIdentifier)
+        }
     }
 
     @Binding var selection: Option
@@ -304,7 +309,7 @@ struct RipulGlassSegmentedControl<Option: Hashable>: View {
 
     @Namespace private var lensNamespace
 
-    init(
+    package init(
         selection: Binding<Option>,
         segments: [Segment],
         size: RipulGlassControlSize = .regular,
@@ -338,7 +343,7 @@ struct RipulGlassSegmentedControl<Option: Hashable>: View {
         return denseLabels ? .ripul(.caption, weight: weight) : size.labelFont(weight: weight)
     }
 
-    var body: some View {
+    package var body: some View {
         HStack(spacing: 2) {
             ForEach(segments, id: \.option) { seg in
                 let isSelected = selection == seg.option

@@ -975,6 +975,12 @@ final class CmsTabBarFeatureRunner: ObservableObject {
             runtime.invokeCardHostAction(name, params: params, row: row)
         case .openWeb(let address, let title):
             CmsWebPage.open(address, title: title, row: row, runtime: runtime)
+        case .openFile(let address, let title):
+            #if os(iOS)
+            CmsFilePage.open(address, title: title, row: row, query: nil, runtime: runtime)
+            #endif
+        case .upload:
+            break // Files are added from a page.
         case .run(let slug, let inputs, _):
             if let reason = runtime.client.refusal { failure = reason; return }
             let params = CmsCards.inputs(inputs, row: row)

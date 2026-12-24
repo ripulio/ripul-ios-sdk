@@ -38,13 +38,15 @@ public final class CmsFormAttachment: Identifiable, Hashable, Transferable, Send
         }
         guard size <= Self.maximumBytes else { throw Problem.tooLarge }
         let key = UUID()
-        let target = manager.temporaryDirectory.appendingPathComponent("cms-note-" + key.uuidString)
-            .appendingPathExtension(given.map { ($0 as NSString).pathExtension } ?? file.pathExtension)
+        // In a folder of its own under its own name, which is what sharing or saving it from the phone's viewer shows.
+        let folder = manager.temporaryDirectory.appendingPathComponent("cms-file-" + key.uuidString, isDirectory: true)
+        let target = folder.appendingPathComponent(CmsUploads.filename(given ?? file.lastPathComponent))
         let handle = try FileHandle(forReadingFrom: file)
         defer { try? handle.close() }
         guard let bytes = try handle.read(upToCount: Self.maximumBytes + 1), !bytes.isEmpty else { throw Problem.invalid }
         guard bytes.count <= Self.maximumBytes else { throw Problem.tooLarge }
         guard bytes.count == size else { throw Problem.invalid }
+        try manager.createDirectory(at: folder, withIntermediateDirectories: true) // main-thread-ok: as below
         try bytes.write(to: target, options: [.atomic, .completeFileProtection]) // main-thread-ok: see above, called off the main thread
         id = key
         url = target
@@ -52,8 +54,8 @@ public final class CmsFormAttachment: Identifiable, Hashable, Transferable, Send
     }
 
     deinit {
-        let file = url
-        Task.detached(priority: .utility) { try? FileManager.default.removeItem(at: file) }
+        let folder = url.deletingLastPathComponent()
+        Task.detached(priority: .utility) { try? FileManager.default.removeItem(at: folder) }
     }
 
     private convenience init(_ data: Data, named name: String) throws {
@@ -73,7 +75,7 @@ public final class CmsFormAttachment: Identifiable, Hashable, Transferable, Send
         FileRepresentation(importedContentType: .image) { try CmsFormAttachment(chosen: $0.file) }
     }
 
-    fileprivate static func pickedFiles(_ urls: [URL]) async throws -> [CmsFormAttachment] {
+    static func pickedFiles(_ urls: [URL]) async throws -> [CmsFormAttachment] {
         try urls.map { url in
             let scoped = url.startAccessingSecurityScopedResource()
             defer { if scoped { url.stopAccessingSecurityScopedResource() } }
@@ -85,13 +87,13 @@ public final class CmsFormAttachment: Identifiable, Hashable, Transferable, Send
     var type: String { UTType(filenameExtension: url.pathExtension)?.preferredMIMEType ?? "application/octet-stream" }
 
     /// A photo just taken.
-    fileprivate static func taken(_ image: UIImage) async throws -> CmsFormAttachment {
+    static func taken(_ image: UIImage) async throws -> CmsFormAttachment {
         guard let data = image.jpegData(compressionQuality: 0.85) else { throw CocoaError(.fileReadCorruptFile) }
         return try CmsFormAttachment(data, named: "Photo.jpeg")
     }
 
     /// A kept file, brought back to look at.
-    fileprivate static func fetched(_ address: URL, named name: String) async throws -> CmsFormAttachment {
+    static func fetched(_ address: URL, named name: String) async throws -> CmsFormAttachment {
         let (file, response) = try await URLSession.shared.download(from: address)
         defer { try? FileManager.default.removeItem(at: file) } // main-thread-ok: an async download, off the main actor
         guard (response as? HTTPURLResponse)?.statusCode == 200 else { throw URLError(.badServerResponse) }
@@ -118,13 +120,13 @@ struct CmsWaitingFiles {
 }
 
 extension CmsRuntime {
-    /// Keeps a file with a saved record. Nil once it is there, else why it isn't.
-    func attach(_ file: CmsFormAttachment, _ spec: CmsInputAttachments, params: [String: CmsJSON]) async -> String? {
-        guard let fields = mutationDefs[spec.add]?.action?.inputs else { return "Files can't be attached here." }
+    /// Keeps a file through a mutation, as its `file`. Nil once it is there, else why it isn't.
+    func attach(_ file: CmsFormAttachment, with mutation: String, params: [String: CmsJSON]) async -> String? {
+        guard let fields = mutationDefs[mutation]?.action?.inputs else { return "Files can't be attached here." }
         let name = CmsUploads.keep(.init(url: file.url, name: file.name, type: file.type))
         defer { CmsUploads.forget(name) }
         let sent = CmsActionForm.typedParams(fields, values: params.merging(["file": .string(name)]) { $1 })
-        switch await runMutationResult(spec.add, params: sent) {
+        switch await runMutationResult(mutation, params: sent) {
         case .success: return nil
         case .failure(let refusal): return refusal.message
         }
@@ -135,7 +137,7 @@ extension CmsRuntime {
         let record = waiting.values.merging(result?.objectValue ?? [:]) { $1 }
         var left = waiting.files.count
         if case .ready(let params) = CmsFormSteps.optionsParams(waiting.spec.params, values: record) {
-            for file in waiting.files where await attach(file, waiting.spec, params: params) == nil { left -= 1 }
+            for file in waiting.files where await attach(file, with: waiting.spec.add, params: params) == nil { left -= 1 }
         }
         if left > 0 { showWarning("Saved, but \(left == 1 ? "a file" : "\(left) files") couldn't be attached. Open it again to try once more.") }
     }
@@ -150,10 +152,6 @@ struct CmsAttachmentField<Editor: View>: View {
     @Binding var preview: CmsFormAttachment?
     @ViewBuilder var editor: () -> Editor
     @State private var choosing = false
-    @State private var files = false
-    @State private var photos = false
-    @State private var camera = false
-    @State private var selected: [PhotosPickerItem] = []
     @State private var busy = false
     @State private var opening: String?
     @State private var removing: Item?
@@ -198,12 +196,6 @@ struct CmsAttachmentField<Editor: View>: View {
                 .disabled(busy)
                 .accessibilityLabel(spec.title ?? "Add attachment")
                 .cmsInspectorID("Cms.attachments.add")
-                .ripulConfirmationDialog(spec.title ?? "Add attachment", isPresented: $choosing, titleVisibility: .hidden) {
-                    if CmsCamera.isAvailable { Button("Take a photo") { camera = true } }
-                    Button("Upload a photo") { photos = true }
-                    Button("Upload PDF") { files = true }
-                    Button("Cancel", role: .cancel) {}
-                }
             }
             if !items.isEmpty {
                 ScrollView(.horizontal, showsIndicators: false) {
@@ -223,56 +215,19 @@ struct CmsAttachmentField<Editor: View>: View {
             // Its addresses last minutes, so an entry opened again asks again.
             if let params { runtime.ensureOptionList(spec.querySlug, params: params, reload: true) }
         }
-        .fileImporter(isPresented: $files, allowedContentTypes: [.pdf, .image], allowsMultipleSelection: true) { result in
-            switch result {
-            case .success(let urls): collect { try await CmsFormAttachment.pickedFiles(urls) }
-            case .failure(let error): problem = error.localizedDescription
-            }
-        }
-        .photosPicker(isPresented: $photos, selection: $selected, matching: .images)
-        .onChange(of: selected) { _, picked in
-            guard !picked.isEmpty else { return }
-            selected = []
-            collect {
-                var photos: [CmsFormAttachment] = []
-                for item in picked {
-                    guard let file = try await item.loadTransferable(type: CmsFormAttachment.self) else {
-                        throw CocoaError(.fileReadCorruptFile)
-                    }
-                    photos.append(file)
-                }
-                return photos
-            }
-        }
-        .fullScreenCover(isPresented: $camera) {
-            CmsCamera { image in
-                camera = false
-                if let image { collect { [try await CmsFormAttachment.taken(image)] } }
-            }
-            .ignoresSafeArea()
-        }
+        .modifier(CmsFilePicking(title: spec.title, choosing: $choosing, busy: $busy) { batch in
+            guard let params else { waiting += batch; return nil }
+            var refusal: String?
+            for file in batch where refusal == nil { refusal = await runtime.attach(file, with: spec.add, params: params) }
+            runtime.ensureOptionList(spec.querySlug, params: params, reload: true)
+            return refusal
+        })
         .ripulAlert("Attachments", isPresented: Binding(get: { problem != nil }, set: { if !$0 { problem = nil } })) {
             Button("OK", role: .cancel) {}
         } message: { Text(problem ?? "") }
         .ripulAlert(spec.removeMessage ?? "", isPresented: Binding(get: { removing != nil }, set: { if !$0 { removing = nil } })) {
             Button("Cancel", role: .cancel) {}
             Button("Remove", role: .destructive) { if let item = removing { remove(item) } }
-        }
-    }
-
-    private func collect(_ read: @escaping () async throws -> [CmsFormAttachment]) {
-        guard !busy else { return }
-        busy = true
-        Task { @MainActor in
-            defer { busy = false }
-            do {
-                let batch = try await read()
-                guard let params else { waiting += batch; return }
-                for file in batch {
-                    if let refusal = await runtime.attach(file, spec, params: params) { problem = refusal; break }
-                }
-                runtime.ensureOptionList(spec.querySlug, params: params, reload: true)
-            } catch { problem = error.localizedDescription }
         }
     }
 
@@ -301,7 +256,7 @@ struct CmsAttachmentField<Editor: View>: View {
 }
 
 /// The system's camera, offered only where there is one and the app says what it is for.
-private struct CmsCamera: UIViewControllerRepresentable {
+struct CmsCamera: UIViewControllerRepresentable {
     static var isAvailable: Bool {
         UIImagePickerController.isSourceTypeAvailable(.camera) && Bundle.main.object(forInfoDictionaryKey: "NSCameraUsageDescription") != nil
     }

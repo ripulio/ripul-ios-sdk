@@ -82,6 +82,10 @@ enum CmsCardAction: Equatable {
     case openHost(String, params: [String: CmsJSON] = [:], asks: CmsHostQuestion? = nil)
     /// `open: { web: address, title }`: a web page inside the app (CmsWebPage).
     case openWeb(String, title: String?)
+    /// `open: { file: address, title }`: a photo or a PDF in the phone's own viewer (CmsFilePage).
+    case openFile(String, title: String?)
+    /// `upload: { mutation, inputs?, title? }`: photos and PDFs the person chooses, each kept by the mutation (CmsFileUpload).
+    case upload(String, inputs: [String: CmsJSON], title: String?)
     case run(String, inputs: [String: CmsJSON], pending: String?)
     case show(String)
     case close
@@ -107,7 +111,11 @@ enum CmsCardAction: Equatable {
             else if let form = CmsRowFormSpec(open["form"]) { self = .openForm(form) }
             else if let host = open.string("host"), !host.isEmpty { self = .openHost(host, params: open.object("params") ?? [:], asks: CmsHostQuestion(open["confirm"])) }
             else if let web = open.string("web"), !web.isEmpty { self = .openWeb(web, title: open.string("title")) }
+            else if let file = open.string("file"), !file.isEmpty { self = .openFile(file, title: open.string("title")) }
             else { return nil }
+        } else if let upload = o.object("upload") {
+            guard let mutation = upload.string("mutation"), !mutation.isEmpty else { return nil }
+            self = .upload(mutation, inputs: upload.object("inputs") ?? [:], title: upload.string("title"))
         } else if let run = o.string("run"), !run.isEmpty {
             self = .run(run, inputs: o.object("inputs") ?? [:], pending: o.string("pending"))
         } else if let show = o.string("show"), !show.isEmpty {

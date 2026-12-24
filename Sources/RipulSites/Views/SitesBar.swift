@@ -15,6 +15,8 @@ final class SitesBarState: ObservableObject {
         var person: SiteDoor.ID?
         var held: Set<SiteDoor.ID> = []
         var isChanging = false
+        /// One phone fills the screen, and the bar with it.
+        var isFilled = false
     }
 
     @Published private(set) var now = Now()
@@ -36,7 +38,7 @@ final class SitesBarState: ObservableObject {
     private static func read(_ workspace: SiteWorkspace) -> Now {
         let editor = workspace.editor, showing = workspace.showing
         return Now(draft: editor.draft?.id, name: editor.draft?.name, save: editor.saveState, canPublish: editor.draft != nil || editor.canUndo, canRedo: editor.canRedo,
-                   person: showing.door?.id, held: showing.held, isChanging: showing.isChanging)
+                   person: showing.door?.id, held: showing.held, isChanging: showing.isChanging, isFilled: workspace.isFilled)
     }
 }
 

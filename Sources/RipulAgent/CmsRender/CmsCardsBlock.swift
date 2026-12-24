@@ -37,6 +37,9 @@ struct CmsCardsBlockView: View {
     @State private var failure: String?
     @State private var note: String?
     @State private var safariLink: CmsInAppBrowserLink?
+    #if os(iOS)
+    @State private var upload: CmsFileUpload?
+    #endif
 
     private var props: CmsCardsProps { CmsCardsProps(runtime.resolvedProps(for: block)) }
     @Environment(\.cmsBleed) private var bleed
@@ -158,6 +161,9 @@ struct CmsCardsBlockView: View {
             cardSheets[request.name]?.content(request.params, runtime.theme)
         }
         .modifier(CmsRecordFormPresenter(runtime: runtime, request: $recordForm))
+        #if os(iOS)
+        .modifier(CmsFileUploadPresenter(runtime: runtime, request: $upload))
+        #endif
         #if canImport(SafariServices) && os(iOS)
         .ripulSheet(item: $safariLink) { link in
             CmsSafariSheetView(url: link.url).ignoresSafeArea()
@@ -521,6 +527,14 @@ struct CmsCardsBlockView: View {
             }
         case .openWeb(let address, let title):
             CmsWebPage.open(address, title: title, row: card.row, runtime: runtime)
+        case .openFile(let address, let title):
+            #if os(iOS)
+            CmsFilePage.open(address, title: title, row: card.row, query: card.source, runtime: runtime)
+            #endif
+        case .upload(let mutation, let inputs, let title):
+            #if os(iOS)
+            upload = CmsFileUpload(mutation, inputs: inputs, row: card.row, title: title)
+            #endif
         case .show(let variant):
             requested[card.id] = (variant, card.row)
         case .close:

@@ -11,13 +11,14 @@ struct SitePhoneWorkspace: View {
     let panel: (SitePanel) -> AnyView
 
     @Environment(\.horizontalSizeClass) private var width
+    @Environment(\.screenIsShown) private var screenIsShown
     @State private var room = CGSize.zero
-    @State private var lists: SitePhoneList?
 
-    private var editor: SiteEditor { workspace.editor }
     private var hasSidePanel: Bool { width == .regular && room.width > 700 }
     /// Several phones at once, each smaller.
-    private var isWide: Bool { workspace.isWide }
+    private var isWide: Bool { workspace.isWide && !isFilled }
+    /// One phone, and nothing else.
+    private var isFilled: Bool { workspace.isFilled }
 
     var body: some View {
         VStack(spacing: 0) {
@@ -25,6 +26,7 @@ struct SitePhoneWorkspace: View {
                 // Under the buttons over a phone, which stay there to be pressed. They lie over its page, which would take
                 // their taps from them.
                 desk.overlay(alignment: .top) { notices.background { SiteAppSolid() }.padding(12).padding(.top, SitePhoneCard.head) }
+                    .overlay { if isFilled { SiteShrinker(room: room) { withAnimation(.snappy) { workspace.isFilled = false } }.transition(.opacity) } }
                 if hasSidePanel, let tool = workspace.tool {
                     Divider()
                     tool.panel(workspace).modifier(SiteOverKeyboard(workspace: workspace)).padding(.top, 10)
@@ -33,40 +35,18 @@ struct SitePhoneWorkspace: View {
                         .background(SiteShade.ground).frame(width: 330)
                 }
             }
-            tools
+            if !isFilled { SiteStrip(workspace: workspace).background(Color.ripul(.surfaceSunken)) }
         }
         .onGeometryChange(for: CGSize.self) { $0.size } action: { room = $0 }
-        .modifier(SitePhoneSheets(workspace: workspace, sheet: $workspace.sheet, lists: $lists, hasSidePanel: hasSidePanel, panel: panel))
-    }
-
-    // MARK: - Under the phones
-
-    private static let foot: CGFloat = 48
-
-    private var tools: some View {
-        HStack {
-            SiteToolButton("Pages", "doc.on.doc") { lists = .pages }
-            SiteToolButton("Outline", "list.bullet.indent", workspace.tool != nil) { lists = .tool }
-            SiteToolButton("Add Block", "plus.circle.fill", workspace.tool is SiteBlocksTool) { workspace.adds = SiteAddition(place: nil, index: nil) }
-            SiteToolButton("Undo", "arrow.uturn.backward", editor.canUndo) { editor.undo() }
-            // Two ways of working are a button; more are a menu of them.
-            if workspace.tools.count > 1 {
-                RipulMenu {
-                    ForEach(workspace.tools, id: \.id) { tool in Button { workspace.use(tool.id) } label: { if workspace.tool?.id == tool.id { Label(tool.title, systemImage: "checkmark") } else { Text(tool.title) } } }
-                    Button("Use the App", systemImage: workspace.tool == nil ? "checkmark" : "play") { workspace.use(nil) }
-                } label: { Image(systemName: workspace.tool == nil ? "play" : "pencil").font(.ripul(.title3)).frame(maxWidth: .infinity, minHeight: 44).contentShape(Rectangle()) }
-                    .disabled(workspace.borrowsFrom != nil)
-                    // Which way of working is in hand, for whoever can't see its symbol.
-                    .accessibilityLabel(Text(workspace.tool?.title ?? "Use the App"))
-                    .accessibilityIdentifier("Sites.tools")
-            } else {
-                SiteToolButton(workspace.tool == nil ? "Edit" : "Use", workspace.tool == nil ? "pencil" : "play", workspace.borrowsFrom == nil) { workspace.use(workspace.tool == nil ? workspace.tools.first?.id : nil) }
-            }
-            SiteToolButton(isWide ? "One Phone" : "Side by Side", isWide ? "iphone" : "rectangle.split.3x1") { withAnimation(.snappy) { workspace.isWide.toggle() } }
+        .ignoresSafeArea(.container, edges: isFilled ? .all : [])
+        .modifier(SitePhoneSheets(workspace: workspace, sheet: $workspace.sheet, lists: $workspace.lists, hasSidePanel: hasSidePanel, panel: panel))
+        // A touch on a page at rest is handed straight to it, past what SwiftUI draws over it. Nearly everything here is
+        // drawn over one: the settings, their grip and their way out, a notice, the way back from the whole screen.
+        .onChange(of: screenIsShown, initial: true) { _, isShown in CoastScrollTouchFastPath.setRestFastPathBlocked("sites", isShown) }
+        .onDisappear {
+            CoastScrollTouchFastPath.setRestFastPathBlocked("sites", false)
+            workspace.isFilled = false
         }
-        .foregroundStyle(.ripul(.text))
-        .padding(.horizontal, 8)
-        .frame(height: Self.foot, alignment: .top)
     }
 
     // MARK: - The phones
@@ -75,7 +55,7 @@ struct SitePhoneWorkspace: View {
     private static let apart: CGFloat = 14, end: CGFloat = 18
 
     private var desk: some View {
-        let height = max(1, room.height - Self.foot - SitePhoneCard.head - 16)
+        let desk = max(1, room.height - (isFilled ? 0 : SiteStrip.height)), height = max(1, desk - SitePhoneCard.head - 12)
         let width = max(1, room.width - (hasSidePanel && workspace.tool != nil ? 331 : 0))
         // Side by side, two of them fill the screen, all to one scale: an SE is as small beside a Pro Max as it is.
         let column = min(200, max(160, (width - 2 * Self.end - Self.apart) / 2))
@@ -86,10 +66,10 @@ struct SitePhoneWorkspace: View {
             HStack(alignment: .top, spacing: isWide ? Self.apart : 0) {
                 LazyHStack(alignment: .top, spacing: isWide ? Self.apart : 0) {
                     ForEach(workspace.phones) { phone in
-                        SitePhoneCard(phone: phone, workspace: workspace, room: isWide ? nil : CGSize(width: max(1, width - 40), height: height), scale: scale, column: column)
+                        SitePhoneCard(phone: phone, workspace: workspace, room: isWide ? nil : isFilled ? room : CGSize(width: max(1, width - 40), height: height), scale: scale, column: column)
                             // One at a time, each fills the desk, so a swipe brings the next.
                             .frame(width: isWide ? nil : width)
-                            .frame(height: SitePhoneCard.head + (isWide ? tallest * scale : height), alignment: isWide ? .top : .center)
+                            .frame(height: isFilled ? desk : SitePhoneCard.head + (isWide ? tallest * scale : height), alignment: isWide ? .top : .center)
                             .id(phone.id)
                     }
                 }
@@ -99,11 +79,15 @@ struct SitePhoneWorkspace: View {
             .padding(.horizontal, isWide ? Self.end : 0)
             // In the middle of the room there is.
             .padding(.top, isWide ? max(8, (height - tallest * scale) / 2) : 0)
-            .frame(height: max(1, room.height - Self.foot), alignment: isWide ? .top : .center)
+            .frame(height: desk, alignment: isWide ? .top : .center)
         }
+        // What is swiped then is the app.
+        .scrollDisabled(isFilled)
         .scrollTargetBehavior(.viewAligned(limitBehavior: isWide ? .never : .always))
         .scrollPosition(id: $workspace.activeID)
-        .frame(maxWidth: .infinity, maxHeight: .infinity)
+        // No taller than it is let be, whatever is in it. The phones are made to fit the page, and without this the page
+        // was made to fit the phones too: it never came down again when the screen did, and filling it, it grew for ever.
+        .frame(minWidth: 0, maxWidth: .infinity, minHeight: 0, maxHeight: .infinity)
         .background(Color.ripul(.surfaceSunken))
     }
 }
@@ -125,7 +109,7 @@ private struct SitePhoneCard: View {
         let scale = room.map { phone.setup.scale(fitting: $0) } ?? scale
         let size = CGSize(width: phone.setup.size.width * scale, height: phone.setup.size.height * scale)
         VStack(spacing: Self.gap) {
-            SitePhoneButtons(phone: phone, workspace: workspace, isShort: room == nil).frame(width: room?.width ?? max(column, size.width))
+            if !workspace.isFilled { SitePhoneButtons(phone: phone, workspace: workspace, isShort: room == nil).frame(width: room?.width ?? max(column, size.width)) }
             SitePhoneFrame(phone: phone, workspace: workspace, scale: scale)
                 .frame(width: size.width, height: size.height)
                 .background {

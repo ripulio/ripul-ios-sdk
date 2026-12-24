@@ -1216,6 +1216,11 @@ private final class CmsSectionScrollController<EnvSig: Equatable>: UIViewControl
         let inset = UIEdgeInsets(top: top, left: 0, bottom: bottom, right: 0)
         guard scrollView.contentInset != inset else { return }
         let atTop = !isGoingToTop && scrollView.contentOffset.y <= -scrollView.contentInset.top + 0.5
+        // The refresh control takes the offset below for somebody's pull, and the inset that follows moves nothing to
+        // tell it otherwise: it stayed in sight over the clock on every page that opened.
+        let refresh = scrollView.refreshControl.flatMap { atTop && !$0.isRefreshing ? $0 : nil }
+        if refresh != nil { scrollView.refreshControl = nil }
+        defer { if let refresh { scrollView.refreshControl = refresh } }
         if atTop {
             openTopInset = top
             // The offset first: an inset alone looks like a page scrolled by as much, and the

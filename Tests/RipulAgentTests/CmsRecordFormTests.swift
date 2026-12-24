@@ -833,6 +833,9 @@ final class CmsRecordFormTests: XCTestCase {
         XCTAssertNil(CmsAppRoute.returning(to: "elsewhere", in: path))
         XCTAssertNil(CmsAppRoute.returning(to: "start", in: [start, form, review]))
         XCTAssertNil(CmsAppRoute.returning(to: "", in: [form, step, review]))
+        XCTAssertEqual(CmsAppRoute.leaving("address", in: [start, step]), [start], "the page on top, and only that one")
+        XCTAssertNil(CmsAppRoute.leaving("start", in: [start, step]))
+        XCTAssertNil(CmsAppRoute.leaving("address", in: [start, step, form]))
     }
 
     func testSaveCanDismissAnExplicitParentPageOnly() throws {

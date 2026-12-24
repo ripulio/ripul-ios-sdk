@@ -1488,15 +1488,17 @@ struct CmsRecordFormSheet: View {
     }
 
     private var inlineFormBody: some View {
-        VStack(alignment: .leading, spacing: 12) {
-            if let failure { cardBanner(failure, retry: nil) }
+        let numbered = numberedCards && form?.submitHeading != nil
+        return VStack(alignment: .leading, spacing: 12) {
+            // What went wrong is said beside the button. A form whose button has no place for it says it here.
+            if let failure, !showSubmit || (isProgressBadges && !numbered) { cardBanner(failure, retry: nil) }
             if form?.style == "singleCard" {
                 FormLayer { AnyView(self.singleCard) }
             } else {
                 formCards
             }
             if showSubmit {
-                if numberedCards && form?.submitHeading != nil {
+                if numbered {
                     numberedSubmit
                 } else if isProgressBadges {
                     cardSaveButton(ready: canTapSave)
@@ -3155,17 +3157,34 @@ struct CmsRecordFormSheet: View {
         let items = CmsActionForm.listItems(draft[input.name])
         ForEach(Array(items.enumerated()), id: \.offset) { index, item in
             Button { editingItem = ItemEdit(list: input.name, index: index, item: item) } label: {
-                HStack {
-                    Image(systemName: "cup.and.saucer").foregroundStyle(runtime.theme.primary)
-                    Text(CmsFormValues.itemText(input.itemLabel, item: item, fields: input.fields ?? []))
-                        .foregroundStyle(.ripul(.text))
-                    Spacer()
-                    Image(systemName: "chevron.right").font(.ripul(.footnote)).foregroundStyle(.ripul(.textTertiary))
+                HStack(spacing: 10) {
+                    if let icon = CmsNavIcon.symbol(for: input.icon) {
+                        Image(systemName: icon).foregroundStyle(runtime.theme.primary)
+                    }
+                    let words = CmsFormValues.itemWords(input, item: item)
+                    Text(words.isEmpty ? "\(input.displayLabel) \(index + 1)" : words)
+                        .multilineTextAlignment(.leading)
+                    Spacer(minLength: 8)
+                    if let end = CmsFormValues.itemEnd(input, item: item, inputs: inputs, draft: draft) {
+                        Text(end).monospacedDigit()
+                    }
+                    Image(systemName: "chevron.right").font(.ripul(.footnote)).foregroundStyle(runtime.theme.textSecondary)
+                }
+                .foregroundStyle(runtime.theme.textPrimary)
+                .frame(minHeight: isCardStyle ? 44 : nil)
+                .contentShape(Rectangle())
+            }
+            .swipeActions {
+                if canRemove(item, from: input) {
+                    Button("Remove", role: .destructive) { removeItem(input.name, at: index) }
                 }
             }
-            .swipeActions { Button("Remove", role: .destructive) { removeItem(input.name, at: index) } }
             .cmsInspectorID("Cms.recordForm.listItem")
         }
+    }
+
+    private func canRemove(_ item: [String: CmsJSON], from list: CmsActionInputDef?) -> Bool {
+        list?.allowRemoveWhen.map { CmsFormSteps.holds($0, item[$0.input]) } ?? true
     }
 
     private func addItem(to input: CmsActionInputDef) {
@@ -3185,13 +3204,16 @@ struct CmsRecordFormSheet: View {
     }
 
     private func itemEditor(_ edit: ItemEdit) -> some View {
-        CmsListItemEditor(runtime: runtime, list: input(edit.list), edit: edit,
-                          onDone: { item in
-                              guard case .list(var items, let removed)? = draft[edit.list] else { return }
-                              if let index = edit.index, items.indices.contains(index) { items[index] = item } else { items.append(item) }
-                              draft[edit.list] = .list(items, removed: removed)
-                          },
-                          onRemove: edit.index.map { index in { removeItem(edit.list, at: index) } })
+        let list = input(edit.list), adding = edit.index == nil
+        return CmsActionInputSheet(
+            runtime: runtime, title: adding ? list?.addLabel ?? "Add" : list?.displayLabel ?? "Edit", inputs: list?.fields ?? [],
+            item: .init(values: edit.item, saveLabel: adding ? "Add" : "Done",
+                        onDone: { item in
+                            guard case .list(var items, let removed)? = draft[edit.list] else { return }
+                            if let index = edit.index, items.indices.contains(index) { items[index] = item } else { items.append(item) }
+                            draft[edit.list] = .list(items, removed: removed)
+                        },
+                        onRemove: canRemove(edit.item, from: list) ? edit.index.map { index in { removeItem(edit.list, at: index) } } : nil))
     }
 
     // MARK: Summary
@@ -3477,7 +3499,11 @@ struct CmsRecordFormSheet: View {
                 }
             } else {
                 listItems(input)
-                Button { addItem(to: input) } label: { Label(input.addLabel ?? "Add", systemImage: "plus.circle.fill") }
+                Button { addItem(to: input) } label: {
+                    Label(input.addLabel ?? "Add", systemImage: "plus.circle.fill")
+                        .frame(minHeight: isCardStyle ? 44 : nil)
+                        .contentShape(Rectangle())
+                }
             }
         case .dates:
             dateSetField(input)
@@ -3556,6 +3582,7 @@ struct CmsRecordFormSheet: View {
                     monospace: input.monospace == true,
                     isInteger: input.type == "integer",
                     isFloat: input.usesDecimalPad,
+                    format: input.validation?.format,
                     disabled: running || loading,
                     suggestions: control == .text || input.suggestionStyle == "menu" ? textSuggestions(for: input) : [],
                     suggestionStyle: input.suggestionStyle,
@@ -3580,7 +3607,9 @@ struct CmsRecordFormSheet: View {
                         .multilineTextAlignment(.trailing)
                         .cmsFormValue(runtime.theme)
                         #if os(iOS)
-                        .numberPad(input.type == "integer" ? .numberPad : input.usesDecimalPad ? .decimalPad : .default)
+                        .cmsTyping(CmsTyping(input))
+                        .textInputAutocapitalization(input.validation?.format == nil ? .sentences : .never)
+                        .autocorrectionDisabled(input.validation?.format != nil)
                         #endif
                     // `image` on a text input: a live picture of what's typed.
                     if let chain = input.image?.objectValue?["chain"], control == .text {
@@ -4570,75 +4599,6 @@ private struct CmsTypedPicture: View {
             if !Task.isCancelled { settled = text }
         }
         .cmsInspectorID("Cms.recordForm.typedPicture")
-    }
-}
-
-/// A list input's item, added or changed in a small form of its fields.
-private struct CmsListItemEditor: View {
-    @ObservedObject var runtime: CmsRuntime
-    let list: CmsActionInputDef?
-    let edit: CmsRecordFormSheet.ItemEdit
-    let onDone: ([String: CmsJSON]) -> Void
-    let onRemove: (() -> Void)?
-    @Environment(\.dismiss) private var dismiss
-    @State private var item: [String: CmsJSON]
-
-    init(runtime: CmsRuntime, list: CmsActionInputDef?, edit: CmsRecordFormSheet.ItemEdit,
-         onDone: @escaping ([String: CmsJSON]) -> Void, onRemove: (() -> Void)?) {
-        self.runtime = runtime
-        self.list = list
-        self.edit = edit
-        self.onDone = onDone
-        self.onRemove = onRemove
-        _item = State(initialValue: edit.item)
-    }
-
-    var body: some View {
-        NavigationStack {
-            Form {
-                ForEach((list?.fields ?? []).filter { $0.hidden != true }) { field in
-                    switch CmsActionForm.control(for: field) {
-                    case .toggle:
-                        Toggle(field.displayLabel, isOn: Binding(get: { CmsFormScope.truth(item[field.name]) },
-                                                                 set: { item[field.name] = .bool($0) }))
-                    case .duration:
-                        CmsDurationField(label: field.displayLabel, unit: field.unit ?? "minutes",
-                                         value: Binding(get: { item[field.name].map { CmsCards.text($0) } ?? "0" },
-                                                        set: { item[field.name] = .number(Double($0) ?? 0) }))
-                    default:
-                        LabeledContent(field.displayLabel) {
-                            TextField(field.displayLabel, text: Binding(
-                                get: { item[field.name].map { CmsCards.text($0) } ?? "" },
-                                set: { text in
-                                    item[field.name] = ["integer", "float"].contains(field.type)
-                                        ? (Double(text).map(CmsJSON.number) ?? .string(text)) : .string(text)
-                                }))
-                            .multilineTextAlignment(.trailing)
-                        }
-                    }
-                }
-                .cmsSiteLettering(runtime.theme)
-                if let onRemove {
-                    Section {
-                        Button(role: .destructive) { onRemove(); dismiss() } label: {
-                            Label("Remove", systemImage: "trash").frame(maxWidth: .infinity)
-                        }
-                    }
-                    .cmsSiteLettering(runtime.theme)
-                }
-            }
-            .navigationTitle(edit.index == nil ? (list?.addLabel ?? "Add") : (list?.displayLabel ?? "Edit"))
-            #if os(iOS)
-            .navigationBarTitleDisplayMode(.inline)
-            #endif
-            .toolbar {
-                ToolbarItem(placement: .cancellationAction) { Button("Cancel") { dismiss() } }
-                ToolbarItem(placement: .confirmationAction) {
-                    Button(edit.index == nil ? "Add" : "Done") { onDone(item); dismiss() }.fontWeight(.semibold)
-                }
-            }
-        }
-        .tint(runtime.theme.primary)
     }
 }
 

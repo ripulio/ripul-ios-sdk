@@ -21,6 +21,15 @@ public enum CmsUploads {
 
     static func forget(_ name: String) { lock.withLock { files[name] = nil } }
 
+    /// A name a file can have on the phone: no path in it, not hidden, and not too long, its extension kept.
+    static func filename(_ name: String) -> String {
+        let plain = name.components(separatedBy: CharacterSet(charactersIn: "/:\\").union(.controlCharacters)).joined(separator: "-")
+            .trimmingCharacters(in: CharacterSet(charactersIn: ". ").union(.whitespacesAndNewlines))
+        let ext = (plain as NSString).pathExtension, stem = (plain as NSString).deletingPathExtension
+        let short = String(stem.prefix(100))
+        return short.isEmpty ? "File" + (ext.isEmpty ? "" : "." + ext) : ext.isEmpty ? short : short + "." + ext
+    }
+
     /// A picture as its pixels alone, upright and as a JPEG: nobody chose to send where or when it was taken, and every
     /// device can open it. Nil for any other file.
     static func picture(_ file: URL) -> Data? {

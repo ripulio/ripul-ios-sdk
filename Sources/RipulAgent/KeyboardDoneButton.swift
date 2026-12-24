@@ -36,7 +36,7 @@ private struct NumberPad: ViewModifier {
         content
             .keyboardType(type)
             .focused($focused)
-            .keyboardDoneButton(when: focused && (type == .numberPad || type == .decimalPad)) { focused = false }
+            .keyboardDoneButton(when: focused && [.numberPad, .decimalPad, .phonePad].contains(type)) { focused = false }
     }
 }
 #endif

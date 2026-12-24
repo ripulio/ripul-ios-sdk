@@ -175,6 +175,12 @@ public struct CmsActionInputDef: Codable, Equatable, Identifiable {
     public var fields: [CmsActionInputDef]? = nil
     public var itemLabel: String? = nil
     public var addLabel: String? = nil
+    /// `type: 'list'`: an item's row as a sentence over its fields (`CmsFormValues.itemSentence`), what stands at
+    /// the row's end, the values worked out for it per item, and which items may be taken away.
+    public var itemTemplate: String? = nil
+    public var itemPreviewTemplate: String? = nil
+    public var itemComputed: [String: String]? = nil
+    public var allowRemoveWhen: CmsShowWhen? = nil
     /// A named native editor registered by the host for an array of draft items.
     public var listEditor: String?
     /// Ordered options and submenus for an amount list. Decode at the editor
@@ -773,11 +779,13 @@ public enum CmsActionForm {
 
     /// The mutation's declared inputs that neither its `paramSources` nor the
     /// button's `paramMap` supply. Empty without a contract: the mutation
-    /// runs exactly as before.
+    /// runs exactly as before. Empty too when only hidden ones are left: a
+    /// form of them has nothing on it to fill in.
     public static func askedInputs(_ mutation: CmsMutationDef?, paramMap: [String: CmsJSON]?) -> [CmsActionInputDef] {
         guard let inputs = mutation?.action?.inputs, !inputs.isEmpty else { return [] }
         let supplied = Set((mutation?.paramSources ?? [:]).keys).union((paramMap ?? [:]).keys)
-        return inputs.filter { !supplied.contains($0.name) }
+        let left = inputs.filter { !supplied.contains($0.name) }
+        return left.allSatisfy { $0.hidden == true } ? [] : left
     }
 
     /// The draft a form opens with: each input's default; a required date or
@@ -1350,6 +1358,8 @@ public enum CmsActionForm {
         "url": (#"^https?://\S+$"#, [.regularExpression, .caseInsensitive], "a valid URL (https://…)"),
         "phone": (#"^[+]?[\d\s().-]{7,}$"#, .regularExpression, "a valid phone number"),
         "uuid": (#"^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$"#, [.regularExpression, .caseInsensitive], "a valid UUID"),
+        "code": (#"^[0-9]+$"#, .regularExpression, "the digits of the code"),
+        "digits": (#"^[0-9]+(?:[ -][0-9]+)*$"#, .regularExpression, "digits only"),
     ]
 
     // MARK: Params

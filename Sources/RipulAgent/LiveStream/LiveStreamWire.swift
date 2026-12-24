@@ -92,6 +92,13 @@ public enum LiveStreamMessage: UInt8, Sendable {
     /// the other end comes or goes, and {event: "ended", reason} when the session is over. Only
     /// the room sends it: one from the other end is dropped on the way.
     case room = 24
+    /// source → viewer, before a keyframe, in place of `format` when the pictures aren't H.264:
+    /// [UInt8 codec (1 H.264, 2 HEVC)][UInt8 count] then, for each set, [UInt16 length][set]
+    /// (`LiveStreamWire.parameters`). Sent only to a viewer whose hello named the codec.
+    case parameters = 25
+    /// either way: setting up a datagram path beside this channel, JSON (`LiveStreamDatagramPath`).
+    /// The source offers one only to a viewer whose hello says `datagrams`.
+    case datagram = 26
 }
 
 /// Version 2 of the session: what the source is and what it takes. Version 1
@@ -504,6 +511,22 @@ public enum LiveStreamWire {
         return length <= limit ? (bytes[bytes.startIndex], length) : nil
     }
 
+    /// Messages one after another, as a picture's payload on a datagram path carries them: its
+    /// parameter sets, when it needs them, and the picture. Nil if they don't end where they should;
+    /// kinds this build doesn't know are left out.
+    public static func messages(in data: Data) -> [(type: LiveStreamMessage, payload: Data)]? {
+        var found: [(type: LiveStreamMessage, payload: Data)] = []
+        var cursor = data.startIndex
+        while cursor < data.endIndex {
+            guard let (kind, length) = rawHeader(data[cursor...].prefix(headerLength), limit: maxToViewer),
+                  data.endIndex - cursor - headerLength >= length else { return nil }
+            let start = cursor + headerLength
+            if let type = LiveStreamMessage(rawValue: kind) { found.append((type, Data(data[start..<(start + length)]))) }
+            cursor = start + length
+        }
+        return found
+    }
+
     public static func json(_ payload: Data) -> [String: Any] {
         (try? JSONSerialization.jsonObject(with: payload)) as? [String: Any] ?? [:]
     }
@@ -532,6 +555,38 @@ public enum LiveStreamWire {
             cursor += length
         }
         return cursor == payload.endIndex ? (sets[0], sets[1]) : nil
+    }
+
+    public static func parameters(_ parameters: LiveStreamParameterSets) -> Data {
+        var data = Data([parameters.codec == .hevc ? 2 : 1, UInt8(parameters.sets.count)])
+        for set in parameters.sets {
+            var length = UInt16(set.count).bigEndian
+            withUnsafeBytes(of: &length) { data.append(contentsOf: $0) }
+            data.append(set)
+        }
+        return data
+    }
+
+    public static func parseParameters(_ payload: Data) -> LiveStreamParameterSets? {
+        let bytes = [UInt8](payload)
+        guard bytes.count >= 2 else { return nil }
+        let codec: LiveStreamCodec
+        switch bytes[0] {
+        case 1: codec = .h264
+        case 2: codec = .hevc
+        default: return nil
+        }
+        var cursor = 2
+        var sets: [Data] = []
+        for _ in 0..<bytes[1] {
+            guard bytes.count - cursor >= 2 else { return nil }
+            let length = Int(bytes[cursor]) << 8 | Int(bytes[cursor + 1])
+            cursor += 2
+            guard length > 0, bytes.count - cursor >= length else { return nil }
+            sets.append(Data(bytes[cursor..<(cursor + length)]))
+            cursor += length
+        }
+        return cursor == bytes.count ? LiveStreamParameterSets(codec: codec, sets: sets) : nil
     }
 
     public static func video(keyframe: Bool, presentationMicros: UInt64, avcc: Data) -> Data {

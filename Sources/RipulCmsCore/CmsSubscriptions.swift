@@ -1,0 +1,279 @@
+import Foundation
+
+/// Selling subscriptions from a site (`portalConfig.subscriptions`): the names of the site's own queries and mutations.
+/// Twin of `cmsSubscriptions.ts`; `cmsSubscriptions.cases.json` holds the two equal.
+///
+/// The site's server alone decides what is offered to whom and who is entitled. The app asks the store for its prices
+/// and takes the payment. Nothing here works out an entitlement or a price.
+public struct CmsSubscriptions: Equatable, Sendable {
+    public typealias Row = [String: CmsJSON]
+
+    public static let offersQuery = "host:store_offers"
+    public static let entitlementsQuery = "host:entitlements"
+    public static let stateQuery = "host:store_state"
+    /// The entitlement that opens everything.
+    public static let everything = "*"
+    public static let smallestSaving = 5
+
+    /// Query: one row per plan on offer. It is told `placement`, `entitlement` and `source`.
+    public var catalogue: String
+    /// Query: one row about the plans together.
+    public var offering: String?
+    /// Query: one row per entitlement.
+    public var entitlements: String
+    /// Mutation that puts a purchase on the server's record.
+    public var confirm: String
+    /// Mutation that moves a purchase to this account from another.
+    public var transfer: String?
+    /// The page a locked action opens.
+    public var paywall: String
+    public var keepOfflineHours: Double = 72
+
+    /// Nil for a site that sells nothing, or whose entry can't be read.
+    public init?(_ json: CmsJSON?) {
+        guard let o = json?.objectValue else { return nil }
+        func name(_ key: String) -> String? {
+            let value = o[key].map(Self.text) ?? ""
+            return value.isEmpty ? nil : value
+        }
+        guard let catalogue = name("catalogue"), let entitlements = name("entitlements"),
+              let confirm = name("confirm"), let paywall = name("paywall") else { return nil }
+        self.catalogue = catalogue
+        self.entitlements = entitlements
+        self.confirm = confirm
+        self.paywall = paywall
+        offering = name("offering")
+        transfer = name("transfer")
+        if let hours = o["keepOfflineHours"]?.doubleValue, (0...720).contains(hours) { keepOfflineHours = hours }
+    }
+
+    static func text(_ v: CmsJSON?) -> String {
+        switch v {
+        case .string(let s)?: return s.trimmingCharacters(in: .whitespacesAndNewlines)
+        case .number?, .bool?: return v?.displayString ?? ""
+        default: return ""
+        }
+    }
+
+    static func isOn(_ v: CmsJSON?) -> Bool {
+        v == .bool(true) || v == .number(1) || v == .string("1") || v == .string("true")
+    }
+
+    /// A list a row holds: an array, or words with commas between.
+    static func listed(_ v: CmsJSON?) -> [String] {
+        let parts: [String]
+        if case .array(let items)? = v { parts = items.map { text($0) } } else { parts = text(v).components(separatedBy: ",") }
+        return parts.map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }.filter { !$0.isEmpty }
+    }
+}
+
+// MARK: - Who may use what
+
+extension CmsSubscriptions {
+    /// `unknown` is not `no`: somebody who may be paying is never shown a paywall because a read failed.
+    public enum Answer: String, Sendable { case yes, no, unknown }
+
+    /// Whether the person may use `key`. `rows` is the server's answer, nil while there is none. `granted` is what the
+    /// record itself opens whatever they pay for: a list, or words with commas between.
+    public static func answer(_ rows: [CmsJSON]?, key: String, granted: CmsJSON? = nil) -> Answer {
+        func opens(_ k: String) -> Bool { k == key || k == everything }
+        if listed(granted).contains(where: opens) { return .yes }
+        guard let rows else { return .unknown }
+        return rows.contains { row in
+            guard let o = row.objectValue else { return false }
+            return isOn(o["active"]) && opens(text(o["key"]))
+        } ? .yes : .no
+    }
+
+    /// Whether the last answer may still be used with no signal: until the plan's own end, or `hours` after it was read
+    /// when it has none. After that nobody can say, which is not the same as no.
+    public static func stillGood(_ rows: [Row], checkedAt: Date, now: Date, hours: Double = 72) -> Bool {
+        let kept = checkedAt.addingTimeInterval(hours * 3600)
+        let ends = rows.filter { isOn($0["active"]) }.map { date(text($0["ends_at"])) ?? kept }
+        return now < (ends.min() ?? kept)
+    }
+
+    private static func date(_ s: String) -> Date? {
+        guard !s.isEmpty else { return nil }
+        let f = ISO8601DateFormatter()
+        if let d = f.date(from: s) { return d }
+        f.formatOptions.insert(.withFractionalSeconds)
+        return f.date(from: s)
+    }
+}
+
+// MARK: - What is on offer
+
+extension CmsSubscriptions {
+    /// One product as the store describes it to this person.
+    public struct Product: Equatable, Sendable {
+        public enum Period: String, Sendable { case day, week, month, year }
+        public var id: String
+        /// What is charged each period, as the store writes it.
+        public var price: String
+        public var amount: Double
+        public var currency: String
+        public var period: Period
+        public var periodCount: Int
+        /// A longer plan's price a month, as the store would write it.
+        public var perMonth: String?
+        /// "7 days", only when the store says this person can still have one.
+        public var trial: String?
+        /// A paid first offer's terms, on the same condition.
+        public var firstOffer: String?
+        /// The store's own group: two subscriptions in different groups are two bills.
+        public var group: String?
+
+        public init(id: String, price: String, amount: Double, currency: String, period: Period, periodCount: Int,
+                    perMonth: String? = nil, trial: String? = nil, firstOffer: String? = nil, group: String? = nil) {
+            self.id = id
+            self.price = price
+            self.amount = amount
+            self.currency = currency
+            self.period = period
+            self.periodCount = periodCount
+            self.perMonth = perMonth
+            self.trial = trial
+            self.firstOffer = firstOffer
+            self.group = group
+        }
+    }
+
+    /// Whether a line promises something free. "Hassle-free" promises nothing.
+    static func promisesTrial(_ line: String) -> Bool {
+        if line.contains("{trial}") { return true }
+        let plain = line.lowercased().replacingOccurrences(of: #"[\p{L}\p{N}]+-free(?![\p{L}\p{N}_])"#, with: " ", options: .regularExpression)
+        return plain.range(of: #"\b(free|trial|trials)\b"#, options: .regularExpression) != nil
+    }
+
+    private static let slot = try! NSRegularExpression(pattern: #"\{([a-z_]+)\}"#)
+
+    /// A line of an offer with its slots filled, or nil when it can't be said: a slot has nothing in it, or it promises a
+    /// trial the store hasn't confirmed.
+    public static func line(_ template: CmsJSON?, offer: Row) -> String? {
+        let said = text(template)
+        guard !said.isEmpty, !promisesTrial(said) || !text(offer["trial"]).isEmpty else { return nil }
+        var filled = "", end = said.startIndex
+        for match in slot.matches(in: said, range: NSRange(said.startIndex..., in: said)) {
+            guard let whole = Range(match.range, in: said), let name = Range(match.range(at: 1), in: said) else { continue }
+            let value = text(offer[String(said[name])])
+            guard !value.isEmpty else { return nil }
+            filled += said[end..<whole.lowerBound] + value
+            end = whole.upperBound
+        }
+        filled += said[end...]
+        filled = filled.replacingOccurrences(of: " {2,}", with: " ", options: .regularExpression).trimmingCharacters(in: .whitespacesAndNewlines)
+        return filled.isEmpty ? nil : filled
+    }
+
+    private struct Sold { var plan: Row; var product: Product; var period: Product.Period; var count: Int }
+
+    /// The plans that can be bought now, each the site's row with the store's price on it. One the store doesn't know is
+    /// left out: a plan never shows a price from anywhere else. `first` is the product the offering would choose.
+    public static func offers(_ plans: [CmsJSON], products: [Product], first: CmsJSON? = nil) -> [Row] {
+        let byID = Dictionary(products.map { ($0.id, $0) }) { _, new in new }
+        let sold: [Sold] = plans.compactMap { item in
+            guard let plan = item.objectValue, let product = byID[text(plan["product_id"])] else { return nil }
+            let weeks = product.period == .day && product.periodCount % 7 == 0
+            return Sold(plan: plan, product: product, period: weeks ? .week : product.period,
+                        count: weeks ? product.periodCount / 7 : product.periodCount)
+        }
+        let levels = Set(sold.map { text($0.plan["level_key"]) }.filter { !$0.isEmpty })
+        let wanted = text(first)
+        let chosen = (wanted.isEmpty ? nil : sold.firstIndex { text($0.plan["product_id"]) == wanted })
+            ?? sold.firstIndex { isOn($0.plan["is_default"]) } ?? 0
+
+        return sold.enumerated().map { i, s in
+            let monthly = sold.first {
+                $0.period == .month && $0.count == 1 && $0.product.currency == s.product.currency
+                    && text($0.plan["level_key"]) == text(s.plan["level_key"])
+            }
+            let span = s.period == .year ? 12 * s.count : s.period == .month ? s.count : 0
+            var saving = 0
+            if let monthly, span > 1, monthly.product.amount > 0 {
+                saving = Int(((1 - s.product.amount / (monthly.product.amount * Double(span))) * 100).rounded())
+            }
+            let word = s.period.rawValue
+            var offer = s.plan
+            offer["price"] = .string(s.product.price)
+            offer["amount"] = .number(s.product.amount)
+            offer["currency"] = .string(s.product.currency)
+            offer["period"] = .string(s.count == 1 ? word : "\(s.count) \(word)s")
+            offer["price_per_month"] = s.product.perMonth.map(CmsJSON.string) ?? .null
+            offer["saving_percent"] = saving >= smallestSaving ? .number(Double(saving)) : .null
+            offer["trial"] = s.product.trial.map(CmsJSON.string) ?? .null
+            offer["first_offer"] = s.product.firstOffer.map(CmsJSON.string) ?? .null
+            offer["is_default"] = .bool(i == chosen)
+
+            let names: [Product.Period: String] = [.day: "Daily", .week: "Weekly", .month: "Monthly", .year: "Yearly"]
+            let title = line(s.plan["title"], offer: offer) ?? (s.count == 1 ? names[s.period] ?? "" : "Every \(s.count) \(word)s")
+            let level = text(s.plan["level_name"])
+            // Two plans never read the same: "Monthly" beside "Monthly" says nothing.
+            let says = levels.count < 2 || level.isEmpty || title.lowercased().contains(level.lowercased())
+            offer["name"] = .string(says ? title : "\(level) · \(title)")
+            let filled = offer
+            for key in ["subtitle", "badge", "button"] { offer[key] = line(s.plan[key], offer: filled).map(CmsJSON.string) ?? .null }
+            offer["bullets"] = .array((s.plan["bullets"]?.arrayValue ?? []).compactMap { line($0, offer: filled).map(CmsJSON.string) })
+            return offer
+        }
+    }
+
+    /// How the list of plans stands. `unavailable`: there are plans and the store priced none. `none`: the server offers
+    /// this person nothing.
+    public enum PlansState: String, Sendable { case loading, ready, unavailable, none }
+
+    public static func plansState(_ plans: [CmsJSON]?, products: [Product]?) -> PlansState {
+        if let plans, plans.isEmpty { return .none }
+        guard let plans, let products else { return .loading }
+        return offers(plans, products: products).isEmpty ? .unavailable : .ready
+    }
+}
+
+// MARK: - Buying
+
+extension CmsSubscriptions {
+    /// What the site's `confirm` may answer. Only `granted` and `refused` close the store's copy of the purchase.
+    public enum Outcome: String, Sendable { case granted, refused, otherAccount = "other_account", retry }
+
+    /// The server's answer to a purchase. One that can't be read is `retry`: a payment is never closed on a guess.
+    public static func outcome(_ result: CmsJSON?) -> (outcome: Outcome, message: String?) {
+        let row = result?.arrayValue?.first ?? result
+        guard let o = row?.objectValue else { return (.retry, nil) }
+        let message = text(o["message"])
+        return (Outcome(rawValue: text(o["outcome"])) ?? .retry, message.isEmpty ? nil : message)
+    }
+
+    /// A subscription the store will charge for again.
+    public struct Renewing: Equatable, Sendable {
+        public var product: String
+        public var group: String?
+        public init(product: String, group: String?) {
+            self.product = product
+            self.group = group
+        }
+    }
+
+    public enum Check: String, Sendable { case allow, secondBill = "second_bill", elsewhere, unknown }
+
+    /// Whether buying would leave somebody paying twice. `renewing` is nil when the store couldn't say; `elsewhere` names
+    /// another store they already pay through. What can't be checked is refused.
+    public static func check(_ target: Renewing, renewing: [Renewing]?, elsewhere: String? = nil) -> Check {
+        func known(_ s: String?) -> String? { s.flatMap { $0.isEmpty ? nil : $0 } }
+        if known(elsewhere) != nil { return .elsewhere }
+        guard let renewing else { return .unknown }
+        // The product they already have is the store's to refuse: it says they're subscribed.
+        if renewing.isEmpty || renewing.contains(where: { $0.product == target.product }) { return .allow }
+        guard let group = known(target.group) else { return .unknown }
+        if renewing.contains(where: { known($0.group).map { $0 != group } ?? false }) { return .secondBill }
+        return renewing.contains { known($0.group) == nil } ? .unknown : .allow
+    }
+
+    /// Whether a purchase nobody here just made may be sent as whoever is signed in. Somebody else's waits for them:
+    /// sent now, it would give this person what the other paid for.
+    public static func maySendUnasked(first: Bool, stamped: String?, mine: String?, begunBy: String?, account: String) -> Bool {
+        guard first else { return true }
+        if let stamped, !stamped.isEmpty, stamped.lowercased() != (mine ?? "").lowercased() { return false }
+        guard let begunBy, !begunBy.isEmpty else { return true }
+        return begunBy == account
+    }
+}

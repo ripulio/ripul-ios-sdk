@@ -23,6 +23,7 @@ final class CmsMutationAfterTests: XCTestCase {
             XCTAssertEqual(got?.countdown, expect["countdown"] as? Int, name)
             XCTAssertEqual(got?.countdownText, expect["countdownText"] as? String, name)
             XCTAssertEqual(got?.openPage, (expect["open"] as? [String: Any])?["page"] as? String, name)
+            XCTAssertEqual(got?.closePage, expect["close"] as? String, name)
             let record = expect["openRecord"] as? [String: Any]
             XCTAssertEqual(got?.openRecord?.page, record?["page"] as? String, name)
             XCTAssertEqual(got?.openRecord?.query, record?["query"] as? String, name)
