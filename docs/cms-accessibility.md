@@ -1,0 +1,63 @@
+# Larger text and VoiceOver on a site's pages, on iPhone
+
+## Larger text
+
+Everything a site draws follows the person's text size (Settings → Accessibility → Display & Text Size). There are seven ordinary
+sizes and five larger ones, the *accessibility sizes*, which are about two to three times the usual. Many people use an ordinary size
+above the default, so look at both.
+
+### What the engine does by itself
+
+- **Words are drawn whole.** A few short words with too little room are drawn smaller before one of them is broken over two lines: no
+  "Projecte" over "d", no "£1,874." over "84" (`CmsWholeWords`). Figures that follow one another ("56h 00m") share a line. They shrink
+  to the width they have, never to a height: to 60%, or back to their size at the default setting where that is further. It covers
+  text nodes with no `lines` or `minScale` of their own, a card's figures and totals, and a form's heading. A paragraph, a long run
+  with no space in it (an address, a code) and a script whose words have no spaces wrap as they always have. Ripul's own screens (the
+  host theme) lay theirs out themselves.
+- **What stands side by side goes one under another at the accessibility sizes**: a card's figures, totals and buttons, a
+  breakdown's label over its amounts, a section's heading over its button, two dates or times in a form's row, a choice's name over
+  what stands at the row's end, a form's heading over its chip.
+- **A choice's name takes a second line** from the first size above the default.
+- **A pinned masthead scrolls away** when it would leave too little of the page under it.
+- **A `buttonMenu`'s rows stop growing** at the largest ordinary size, since the menu has to fit the screen whole.
+
+### What a site sets
+
+| Property | On | What it does |
+|---|---|---|
+| `stackAtLargeText` | `row` | Its children go one under another at the accessibility sizes. A `width` in points on a `stack`, `row` or `text` is dropped then, because it was a column's. A picture keeps its own. So does a box (a `background` or `border`) with no `padding` at its sides, whose width is all the room its words have: give a button side padding and it grows with them |
+| `lines` with `minScale` | `text` | Held to that many lines, and drawn as small as `minScale` (0.5 to 1) to fit them. Before engine 0.10.0 such text also shrank when its stack was a point too short, at every text size, so look at it on the oldest app the site still serves |
+
+A row with a name and an amount in it needs `stackAtLargeText` unless the name may wrap beside the amount.
+
+### Looking
+
+```bash
+xcrun simctl ui <udid> content_size extra-extra-extra-large   # the largest ordinary size
+xcrun simctl ui <udid> content_size accessibility-large       # the second of the five larger ones
+xcrun simctl ui <udid> content_size large                     # back to the default
+```
+
+The app follows at once. On a phone: Control Centre → Text Size, which can also change one app alone.
+
+### Limits
+
+- A list in a form (`amountList`) works out its rows' heights before it draws them, so a long name there shrinks to 70% rather than
+  taking another line, and is cut after that.
+- The month's grid keeps its day numbers small, as iOS's own Calendar does. A day's details follow the text size.
+- The web has no text-size setting to follow: a browser's own zoom does this work.
+- Android's renderer has `stackAtLargeText` and not the rest.
+
+## VoiceOver
+
+- **A card is read as one thing** when its tap is all there is to press in its words: "Records, All 8 jobs, 1st to 31st December…,
+  button", and the whole card is the target (`CmsCardParts.saysOneThing`). Its buttons stand apart and are read after it. A card with
+  something else to press in its words (a node with a `tap`, a close button, an accessory, figures that open) is read piece by piece.
+- **It is read in the order it is drawn.** Figures in columns come out column by column ("Worked, Projected, 56h, 70h"): give that row
+  a `label` with them in order. A node's `label` replaces everything in it.
+- **A button's `label` says what it is for** where several look alike: "Wac In at {name}", not five of "wac in".
+- **A calendar's day** says its whole date, whether it is chosen, and what its markers stand for.
+- A picture without a `label` isn't read.
+
+Apple's own audit finds most of what is missing, from a UI test: `try app.performAccessibilityAudit { issue in … }`. It also lists what
+is hidden from VoiceOver on purpose (the disc over the tab bar, the words inside a labelled button) and text behind the tab bar's glass.

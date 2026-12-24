@@ -280,6 +280,9 @@ struct CmsButtonMenuOverlay: View {
                     .padding(.top, menu.items.isEmpty ? 0 : CmsButtonMenu.panelPrimaryGap - CmsButtonMenu.panelRowGap)
             }
         }
+        // The rows are as tall as they are: words as large as fit in them, and whole.
+        .dynamicTypeSize(...DynamicTypeSize.xxxLarge)
+        .minimumScaleFactor(0.7)
     }
 
     /// A solid `paper` card: the title (and subtitle) leading, the icon's

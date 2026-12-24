@@ -259,6 +259,7 @@ struct CmsSectionBlockView: View {
     @EnvironmentObject var runtime: CmsRuntime
     @Environment(\.cmsBlockHidden) private var blockHidden
     @Environment(\.cmsPanelFollowsTopCorners) private var panelFollowsTopCorners
+    @Environment(\.dynamicTypeSize) private var typeSize
     #if os(iOS)
     @Environment(\.cmsInsideSectionScrollHost) private var insideSectionScrollHost
     #endif
@@ -315,7 +316,10 @@ struct CmsSectionBlockView: View {
 
         let sectionStack = VStack(alignment: align.stack, spacing: isPanel ? 0 : (isGroupedHeading ? 6 : 12)) {
             if heading != nil || resolvedAction != nil || headerMeta != nil || stepper != nil {
-                HStack(alignment: .center, spacing: 8) {
+                // Beside a button, a heading in very large text would be broken in the middle of a word.
+                let stacked = typeSize.isAccessibilitySize && heading != nil && resolvedAction != nil
+                let line = stacked ? AnyLayout(VStackLayout(alignment: .leading, spacing: 8)) : AnyLayout(HStackLayout(alignment: .center, spacing: 8))
+                line {
                     if let heading {
                         if collapsible {
                             Button {
@@ -358,7 +362,7 @@ struct CmsSectionBlockView: View {
                                 .accessibilityAddTraits(.isHeader)
                         }
                     }
-                    Spacer(minLength: 8)
+                    if !stacked { Spacer(minLength: 8) }
                     if let headerMeta {
                         Text(headerMeta)
                             .font(runtime.theme.words(.subheadline))

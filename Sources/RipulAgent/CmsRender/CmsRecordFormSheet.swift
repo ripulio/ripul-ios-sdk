@@ -2316,7 +2316,7 @@ struct CmsRecordFormSheet: View {
                 .disabled(running || loading)
             } else if !row.isEmpty {
                 let spacing: CGFloat = panelSections ? 8 : 10
-                let stackTiles = presetTextSize.isAccessibilitySize && fields.contains { $0.type == "timestamp" }
+                let stackTiles = presetTextSize.isAccessibilitySize && fields.contains { ["timestamp", "date"].contains($0.type) }
                 let layout = stackTiles ? AnyLayout(VStackLayout(spacing: spacing)) : AnyLayout(HStackLayout(spacing: spacing))
                 layout {
                     // Keep the start and end controls in place as the duration tile appears.
@@ -5411,23 +5411,7 @@ struct CmsDropdownChoice: View {
                             showingGroupedPopover = false
                         } label: {
                             HStack(spacing: 10) {
-                                VStack(alignment: .leading, spacing: 2) {
-                                    Text(title)
-                                        .font(runtime.theme.words(.body, weight: isSelected ? .semibold : .regular))
-                                        .foregroundStyle(.ripul(.text))
-                                        .lineLimit(1)
-                                    if !hasTrailing, let description = option.description {
-                                        Text(description).font(runtime.theme.words(.footnote)).foregroundStyle(.ripul(.textSecondary)).lineLimit(1)
-                                    }
-                                }
-                                Spacer(minLength: 12)
-                                if let trailing = option.trailing {
-                                    Text(trailing)
-                                        .font(runtime.theme.words(.subheadline))
-                                        .foregroundStyle(.ripul(.textSecondary))
-                                        .monospacedDigit()
-                                        .lineLimit(1).minimumScaleFactor(0.8)
-                                }
+                                choiceWords(title, weight: isSelected ? .semibold : .regular, option, describes: !hasTrailing)
                                 Image(systemName: "checkmark")
                                     .font(.ripul(.footnote, weight: .semibold))
                                     .foregroundStyle(runtime.theme.formSelected(runtime.theme.accent))
@@ -5453,23 +5437,7 @@ struct CmsDropdownChoice: View {
                                         .resizable()
                                         .frame(width: Self.menuTileSize, height: Self.menuTileSize)
                                 }
-                                VStack(alignment: .leading, spacing: 2) {
-                                    Text(option.label)
-                                        .font(runtime.theme.words(.body, weight: .semibold))
-                                        .foregroundStyle(.ripul(.text))
-                                        .lineLimit(1)
-                                    if !hasTrailing, let description = option.description {
-                                        Text(description).font(runtime.theme.words(.footnote)).foregroundStyle(.ripul(.textSecondary)).lineLimit(1)
-                                    }
-                                }
-                                Spacer(minLength: 12)
-                                if let trailing = option.trailing {
-                                    Text(trailing)
-                                        .font(runtime.theme.words(.subheadline))
-                                        .foregroundStyle(.ripul(.textSecondary))
-                                        .monospacedDigit()
-                                        .lineLimit(1).minimumScaleFactor(0.8)
-                                }
+                                choiceWords(option.label, weight: .semibold, option, describes: !hasTrailing)
                                 Image(systemName: "checkmark")
                                     .font(.ripul(.footnote, weight: .semibold))
                                     .foregroundStyle(runtime.theme.formSelected(runtime.theme.accent))
@@ -5489,6 +5457,35 @@ struct CmsDropdownChoice: View {
         }
         .frame(minWidth: 260, idealWidth: 320, maxHeight: 360)
         .cmsInspectorID("Cms.recordForm.dropdown.popover")
+    }
+
+    /// A choice's name with what stands at the row's end. The name takes a second line at the larger text sizes, and at the
+    /// largest, where the two don't fit side by side, the other goes under it.
+    @ViewBuilder
+    private func choiceWords(_ name: String, weight: Font.Weight, _ option: CmsFormChoice, describes: Bool) -> some View {
+        let under = typeSize.isAccessibilitySize
+        let lines = typeSize > .large ? 2 : 1
+        let layout = under ? AnyLayout(VStackLayout(alignment: .leading, spacing: 2)) : AnyLayout(HStackLayout(spacing: 12))
+        layout {
+            VStack(alignment: .leading, spacing: 2) {
+                Text(name)
+                    .font(runtime.theme.words(.body, weight: weight))
+                    .foregroundStyle(.ripul(.text))
+                    .lineLimit(lines)
+                if describes, let description = option.description {
+                    Text(description).font(runtime.theme.words(.footnote)).foregroundStyle(.ripul(.textSecondary)).lineLimit(lines)
+                }
+            }
+            .multilineTextAlignment(.leading)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            if let trailing = option.trailing {
+                Text(trailing)
+                    .font(runtime.theme.words(.subheadline))
+                    .foregroundStyle(.ripul(.textSecondary))
+                    .monospacedDigit()
+                    .lineLimit(1).minimumScaleFactor(0.8)
+            }
+        }
     }
 
     private func fallbackSymbol(_ option: CmsFormChoice) -> String? {
@@ -5531,8 +5528,10 @@ struct CmsDropdownChoice: View {
                 Text(label).font(runtime.theme.font(size: 14, weight: .regular)).foregroundStyle(runtime.theme.textSecondary)
                 HStack(spacing: 6) {
                     VStack(alignment: .leading, spacing: 1) {
-                        Text(shown?.title ?? placeholder ?? "Choose")
+                        let title = shown?.title ?? placeholder ?? "Choose"
+                        Text(title)
                             .font(runtime.theme.font(size: 18, weight: .bold)).foregroundStyle(ink)
+                            .cmsWholeWords(title)
                         if let line = shown?.subtitle {
                             Text(line).font(runtime.theme.font(size: 13, weight: .regular)).foregroundStyle(runtime.theme.textSecondary)
                         }
@@ -5543,21 +5542,28 @@ struct CmsDropdownChoice: View {
                             .foregroundStyle(ink).accessibilityHidden(true)
                     }
                 }
+                // Beside it there's no room for the name.
+                if typeSize.isAccessibilitySize { chip.padding(.top, 4) }
             }
             .multilineTextAlignment(.leading)
             Spacer(minLength: 8)
-            if let badge {
-                Text(badge.text)
-                    .font(runtime.theme.font(size: 11, weight: .semibold)).foregroundStyle(badge.color)
-                    .padding(.horizontal, 9).padding(.vertical, 3)
-                    .overlay { Capsule().stroke(badge.color.opacity(0.75), lineWidth: 1) }
-                    .fixedSize()
-                    .cmsInspectorID("Cms.recordForm.badge")
-            }
+            if !typeSize.isAccessibilitySize { chip }
         }
         .frame(minHeight: 57)
         .contentShape(Rectangle())
         .cmsInspectorID("Cms.recordForm.dropdown.trigger")
+    }
+
+    @ViewBuilder
+    private var chip: some View {
+        if let badge {
+            Text(badge.text)
+                .font(runtime.theme.font(size: 11, weight: .semibold)).foregroundStyle(badge.color)
+                .padding(.horizontal, 9).padding(.vertical, 3)
+                .overlay { Capsule().stroke(badge.color.opacity(0.75), lineWidth: 1) }
+                .fixedSize()
+                .cmsInspectorID("Cms.recordForm.badge")
+        }
     }
 
     private func trigger(_ chosen: CmsFormChoice?) -> some View {

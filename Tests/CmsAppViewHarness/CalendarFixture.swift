@@ -13,6 +13,7 @@ struct CalendarFixture: View {
         client.urlSession = URLSession(configuration: session)
         client.siteKeyId = "offline"
         client.calendar = MadeUpCalendar()
+        client.account = { "guide-7" }
         config = client
         // Each check starts with a phone that has sent nothing on.
         for key in ["io.ripul.calendar.sent.diary", "io.ripul.calendar.hidesKnown"] { UserDefaults.standard.removeObject(forKey: key) }
@@ -36,9 +37,13 @@ private struct MadeUpCalendar: CmsCalendarSource {
     }
 }
 
-private final class DiaryServer: URLProtocol {
+final class DiaryServer: URLProtocol {
     private static let lock = NSLock()
     private static var tours: [[String: Any]] = []
+    private static var heard: [String] = []
+    /// What it was asked to do, as `check_in guide=7 tour=12`.
+    static var told: [String] { lock.withLock { heard } }
+    static func forget() { lock.withLock { (tours, heard) = ([], []) } }
 
     override class func canInit(with request: URLRequest) -> Bool { true }
     override class func canonicalRequest(for request: URLRequest) -> URLRequest { request }
@@ -76,6 +81,11 @@ private final class DiaryServer: URLProtocol {
                 func moment(_ day: String, _ time: String) -> String { "\(tour[day] ?? "")T\(tour[time] ?? "")" }
                 Self.tours.append(["start": moment("day", "start"), "end": moment("end_day", "end"), "place": tour["place"] ?? ""])
             }
+            return try JSONSerialization.data(withJSONObject: ["ok": true, "affectedRows": 1] as [String: Any])
+        case "/v1/cms-definitions/diary/mutations/save_phone/run", "/v1/cms-definitions/diary/mutations/check_in/run":
+            let params = (try JSONSerialization.jsonObject(with: sent()) as? [String: Any])?["params"] as? [String: Any] ?? [:]
+            Self.heard.append((path.split(separator: "/").dropLast().suffix(1).map(String.init)
+                + params.keys.sorted().map { "\($0)=\((params[$0] as? [String: Any])?["value"] ?? "")" }).joined(separator: " "))
             return try JSONSerialization.data(withJSONObject: ["ok": true, "affectedRows": 1] as [String: Any])
         default:
             throw URLError(.unsupportedURL)

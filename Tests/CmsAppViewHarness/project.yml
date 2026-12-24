@@ -42,11 +42,11 @@ targets:
     dependencies:
       - target: CmsAppViewHost
       - sdk: StoreKitTest.framework
-  # Apple's test store answers only inside an app, so these run in the host.
+  # Apple's test store answers only inside an app, and a notification is the app's own, so these run in the host.
   AppStoreTests:
     type: bundle.unit-test
     platform: iOS
-    sources: [AppStoreTests.swift, MuseumOfferKey.swift, {path: Membership.storekit, buildPhase: resources}]
+    sources: [AppStoreTests.swift, NotificationTests.swift, MuseumOfferKey.swift, {path: Membership.storekit, buildPhase: resources}]
     settings:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: io.ripul.tests.app-store-tests

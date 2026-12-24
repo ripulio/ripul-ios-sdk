@@ -223,6 +223,7 @@ public actor CmsSiteCache {
             if let apps = portal["apps"] as? [Any] { kept["apps"] = apps }
             if let links = portal["links"] as? [Any] { kept["links"] = links }
             if let places = portal["placeReminders"] as? [String: Any] { kept["placeReminders"] = places }
+            if let notifications = portal["notifications"] as? [String: Any] { kept["notifications"] = notifications }
             if let subscriptions = portal["subscriptions"] as? [String: Any] { kept["subscriptions"] = subscriptions }
             if !kept.isEmpty { result["portalConfig"] = kept }
         }

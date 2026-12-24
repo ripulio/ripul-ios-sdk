@@ -371,7 +371,7 @@ struct CmsSimpleCalendarBlockView: View {
                         .padding(CGFloat(style.border?.width ?? 0))
                         .fixedSize()
                     Text(label).font(runtime.theme.font(exactly: 16, weight: .medium))
-                        .lineLimit(1).minimumScaleFactor(0.8)
+                        .lineLimit(1).minimumScaleFactor(0.4)
                 }
                 .frame(minHeight: 40)
                 .contentShape(Rectangle())
@@ -497,7 +497,7 @@ struct CmsSimpleCalendarBlockView: View {
             if let header = CmsCalendarDecorations.headerSelection(config, rows: result.rows, selection: value) {
                 let content = HStack(spacing: 8) {
                     markerStack(header.items, config: header.style).fixedSize()
-                    Text(header.label).font(runtime.theme.font(.subheadline, weight: .medium)).lineLimit(1)
+                    Text(header.label).font(runtime.theme.font(.subheadline, weight: .medium)).lineLimit(1).minimumScaleFactor(0.4)
                 }
                 .frame(minHeight: 40)
                 .contentShape(Rectangle())
@@ -1030,6 +1030,8 @@ struct CmsSimpleCalendarBlockView: View {
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
+        .accessibilityLabel(Self.spokenDay.string(from: day))
+        .accessibilityAddTraits(selected ? .isSelected : [])
         .accessibilityValue(([look.markers?.labelColumn == nil ? "" : decoration?.markerDescription ?? ""]
             + (decoration?.ring?.labels ?? [])).filter { !$0.isEmpty }.joined(separator: ", "))
         .modifier(CmsCalendarHoldToAdd(enabled: !sizing && (!scoped || selected) && block.props.object("dayDetails")?.bool("holdToAdd") == true) {
@@ -1044,6 +1046,13 @@ struct CmsSimpleCalendarBlockView: View {
     private static func weekdayLabel(_ day: Date) -> String {
         weekdayFormatter.string(from: day)
     }
+
+    /// A day as it is said: "Thursday 24 December", in the reader's own order.
+    private static let spokenDay: DateFormatter = {
+        let formatter = DateFormatter()
+        formatter.setLocalizedDateFormatFromTemplate("EEEEdMMMM")
+        return formatter
+    }()
 
     /// One formatter for every label (a page draws up to 42 cells).
     private static let weekdayFormatter: DateFormatter = {

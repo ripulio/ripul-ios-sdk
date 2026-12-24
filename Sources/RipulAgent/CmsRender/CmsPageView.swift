@@ -1073,13 +1073,18 @@ private struct CmsFixedPageBand: ViewModifier {
     let radius: CGFloat
     @State private var place = CmsPinnedPlaceHeight()
     @State private var bandHeight: CGFloat = 0
+    @State private var viewport: CGFloat = 0
 
     func body(content: Content) -> some View {
         if let block {
             let overlap = CGFloat(block.frame?.overlap ?? 0)
-            let cut = block.frame?.pinUnder == nil ? top : max(top, bandHeight - overlap)
-            let boundary = CmsBelowLine(cut: cut, radius: block.frame?.pinUnder == "rounded" ? radius : 0, inset: 16)
+            // A band too tall for the screen, as with very large text, isn't kept: what scrolls goes over it.
+            let kept = block.frame?.pinUnder != nil
+                && (viewport == 0 || CmsPinnedGeometry.canKeep(bandHeight - overlap, viewport: viewport))
+            let cut = kept ? max(top, bandHeight - overlap) : top
+            let boundary = CmsBelowLine(cut: cut, radius: kept && block.frame?.pinUnder == "rounded" ? radius : 0, inset: 16)
             content
+                .onGeometryChange(for: CGFloat.self, of: { $0.size.height + $0.safeAreaInsets.top + $0.safeAreaInsets.bottom }) { viewport = $0 }
                 .environment(\.cmsPinnedHeight, place)
                 .mask { boundary.ignoresSafeArea() }
                 .contentShape(CmsBelowLine(cut: max(0, cut - top)))
@@ -1819,6 +1824,8 @@ final class CmsPageLoader: ObservableObject {
         runtime.siteLinks = CmsSiteLinks(portal?.links)
         let places = portal?.placeReminders ?? .null
         if runtime.placeReminders.value != places { runtime.placeReminders.value = places }
+        let notifications = portal?.notifications ?? .null
+        if runtime.notifications.value != notifications { runtime.notifications.value = notifications }
         let update = app.flatMap { $0.tooOld ? $0 : nil }
         if self.update != update { self.update = update }
         runtime.sell(CmsSubscriptions(portal?.subscriptions))

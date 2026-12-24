@@ -2,6 +2,21 @@ import XCTest
 @testable import RipulAgent
 
 final class CmsCardHostActionTests: XCTestCase {
+    /// VoiceOver reads a card's words as one thing to press when its tap is all there is in them; its buttons stand apart.
+    func testACardWithOneTapSaysOneThing() {
+        func card(_ more: String) -> CmsCardParts {
+            CmsCardParts(try! JSONDecoder().decode([String: CmsJSON].self, from: Data(#"{"title":"Records","tap":{"open":{"tab":"shifts"}}\#(more)}"#.utf8)))
+        }
+        let words = #","layout":{"kind":"stack","children":[{"kind":"row","children":[{"kind":"text","text":"Worked"},{"kind":"image","src":"a.png"}]}]}"#
+        XCTAssertTrue(card("").saysOneThing)
+        XCTAssertTrue(card(words).saysOneThing)
+        XCTAssertTrue(card(#","buttons":[{"label":"Yes, it matched","run":"answer"}]"#).saysOneThing)
+        XCTAssertFalse(card(#","close":{"remember":"device"}"#).saysOneThing)
+        XCTAssertFalse(card(#","layout":{"kind":"stack","children":[{"kind":"text","text":"wac in","tap":{"run":"start"}}]}"#).saysOneThing)
+        XCTAssertFalse(card(#","layout":{"kind":"row","children":[{"kind":"toggle"}]}"#).saysOneThing)
+        XCTAssertFalse(CmsCardParts(["title": .string("Records")]).saysOneThing)
+    }
+
     func testOnlyOneActionCanOwnTheWholeTextCard() {
         let open: CmsJSON = .object(["host": .string("choose")])
         var card: [String: CmsJSON] = ["title": .string("One"), "body": .string("Explanation")]

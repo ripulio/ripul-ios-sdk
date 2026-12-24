@@ -72,6 +72,7 @@ struct CmsCardBreakdowns: View {
         let foreground: Color
         let accent: Color?
         let theme: CmsPortalTheme
+        @Environment(\.dynamicTypeSize) private var typeSize
         @State private var open = false
         @ScaledMetric(relativeTo: .subheadline) private var size: CGFloat = 14
 
@@ -106,16 +107,16 @@ struct CmsCardBreakdowns: View {
                     Text(item.label)
                         .font(font(accent == nil ? .semibold : .regular))
                         .foregroundStyle(accent ?? foreground)
+                        .cmsWholeWords(item.label)
                     if item.canOpen {
                         Image(systemName: "chevron.right").font(.system(size: size * 0.55))
                             .foregroundStyle(.secondary).accessibilityHidden(true)
                     }
                 }
-                Text(item.value)
-                if let secondary = item.secondary { Text(secondary) }
+                Text(item.value).cmsWholeWords(item.value)
+                if let secondary = item.secondary { Text(secondary).cmsWholeWords(secondary) }
             }
             .font(font(.semibold))
-            .minimumScaleFactor(0.85)
             .foregroundStyle(foreground)
             .frame(maxWidth: .infinity, minHeight: 44)
             .contentShape(Rectangle())
@@ -128,7 +129,7 @@ struct CmsCardBreakdowns: View {
                  + Text(item.caption.map { " · " + $0 } ?? "").foregroundColor(.secondary))
                     .accessibilityAddTraits(.isHeader)
                 if item.lines.count > 6 || size > 22 {
-                    ScrollView { rows }.frame(height: 230)
+                    ScrollView { rows }.frame(height: typeSize.isAccessibilitySize ? 340 : 230)
                 } else {
                     rows
                 }
@@ -158,15 +159,29 @@ struct CmsCardBreakdowns: View {
             }
         }
 
+        @ViewBuilder
         private func row(_ label: String, _ value: String, _ secondary: String?, weight: Font.Weight? = nil) -> some View {
-            GridRow {
-                Text(label).font(font(weight ?? .regular)).frame(maxWidth: .infinity, alignment: .leading)
-                Text(value).font(font(weight ?? .medium))
-                if item.secondary != nil {
-                    Text(secondary ?? "–").font(font(weight ?? .medium))
+            if typeSize.isAccessibilitySize {
+                // Beside two figures a word would be broken in the middle: they go under it.
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(label).font(font(weight ?? .regular))
+                    HStack {
+                        Text(value).font(font(weight ?? .medium))
+                        Spacer(minLength: 8)
+                        if item.secondary != nil { Text(secondary ?? "–").font(font(weight ?? .medium)) }
+                    }
                 }
+                .accessibilityElement(children: .combine)
+            } else {
+                GridRow {
+                    Text(label).font(font(weight ?? .regular)).frame(maxWidth: .infinity, alignment: .leading)
+                    Text(value).font(font(weight ?? .medium))
+                    if item.secondary != nil {
+                        Text(secondary ?? "–").font(font(weight ?? .medium))
+                    }
+                }
+                .accessibilityElement(children: .combine)
             }
-            .accessibilityElement(children: .combine)
         }
 
         /// The site's font at the size that follows the person's text size. Each weight is a face of its

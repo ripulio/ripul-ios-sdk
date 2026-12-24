@@ -906,11 +906,17 @@ private struct CmsPrimitiveDrawnBody: View {
                                                  relativeTo: Self.textStyle(style), monospaced: node.fontFamily == "code"))
             }
         }
+        // A site's few short words are drawn whole. Ripul's own screens (the host theme) lay theirs out themselves.
+        let boxed: Bool = if case .points = node.height { true } else { false }
+        let whole = !theme.isHostTheme && !boxed && !hasWaiting && node.lines == nil && node.minScale == nil
+            && CmsWholeWords.lines(rawText) != nil
         let colored = fonted
             .foregroundStyle(resolveColor(node.color, defaultRole: .text))
             .multilineTextAlignment(node.align == "center" ? .center : node.align == "trailing" ? .trailing : .leading)
         let limited = Group {
-            if let lines = node.lines, node.reserveLines {
+            if whole {
+                colored.cmsWholeWords(rawText, relativeTo: Self.textStyle(style))
+            } else if let lines = node.lines, node.reserveLines {
                 colored.lineLimit(lines, reservesSpace: true).fixedSize(horizontal: false, vertical: true)
             } else {
                 colored.lineLimit(node.lines)
@@ -918,7 +924,8 @@ private struct CmsPrimitiveDrawnBody: View {
         }
         let scaled = Group {
             if let minScale = node.minScale {
-                limited.minimumScaleFactor(CGFloat(minScale))
+                // To the width it has. In a box of its own it may shrink to that; a stack a point too short is no reason to.
+                limited.minimumScaleFactor(CGFloat(minScale)).fixedSize(horizontal: false, vertical: node.lines != nil && !boxed)
             } else {
                 limited
             }
@@ -1589,7 +1596,9 @@ private struct CmsPrimitiveAccessibility: ViewModifier {
             } else if node.hold != nil {
                 content
             } else if let label = node.label {
+                // Its words are its label's, and what it is goes with them: the control inside isn't read.
                 content.accessibilityElement(children: .ignore).accessibilityLabel(label)
+                    .accessibilityAddTraits(node.tap != nil || node.menu != nil || node.choice != nil ? .isButton : [])
             } else if (node.tap != nil || node.menu != nil) && !hasTaggedDescendant && !node.disabled {
                 content.accessibilityElement(children: .combine)
             } else {
@@ -1848,10 +1857,21 @@ private struct CmsStackAtLargeTextRow: View {
     let perform: (CmsCardAction, [String: CmsJSON]?) -> Void
     @Environment(\.dynamicTypeSize) private var typeSize
 
+    /// Under one another, a child is no longer a column of the row: a width that was for its words at an ordinary size would
+    /// break them ("3" over "1"). A picture keeps its own, and so does a button drawn as a box with nothing round its words.
+    static func column(_ node: CmsPrimitive) -> CmsPrimitive {
+        guard case .points = node.width, ["stack", "row", "text"].contains(node.kind) else { return node }
+        let sides = (node.padding?.leading ?? 0) + (node.padding?.trailing ?? 0)
+        if sides == 0, node.background != nil || node.border != nil { return node }
+        var node = node
+        node.width = .fit
+        return node
+    }
+
     var body: some View {
         if typeSize.isAccessibilitySize {
             VStack(alignment: .leading, spacing: spacing) {
-                CmsPrimitiveChildList(items: items) { child in
+                CmsPrimitiveChildList(items: items.map(Self.column)) { child in
                     CmsPrimitiveView(node: child, theme: theme, hostActions: hostActions, hasCatchAllHostAction: hasCatchAllHostAction, hostSlots: hostSlots, standalone: standalone, perform: perform)
                 }
             }

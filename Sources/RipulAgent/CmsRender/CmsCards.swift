@@ -345,6 +345,11 @@ struct CmsCardParts: Equatable {
             && swipe == nil && accessory == nil && figures == nil && (buttons ?? []).isEmpty
     }
 
+    /// Its tap is all there is to press in what it says (its `buttons` stand apart): VoiceOver reads that whole, as one.
+    var saysOneThing: Bool {
+        tap != nil && close == nil && accessory == nil && figures == nil && !(layout.map(CmsPrimitives.hasControls) ?? false)
+    }
+
     struct Figure: Equatable {
         var label: String
         var value: CmsCardLine

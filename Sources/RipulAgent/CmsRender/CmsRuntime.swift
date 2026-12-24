@@ -533,6 +533,10 @@ public final class CmsRuntime: ObservableObject {
     /// Notifications at a person's own places (`portalConfig.placeReminders`): nil until the site is read, `null` for one
     /// with none.
     let placeReminders = CurrentValueSubject<CmsJSON?, Never>(nil)
+    /// What the notifications the site's server sends do (`portalConfig.notifications`), as `placeReminders`.
+    let notifications = CurrentValueSubject<CmsJSON?, Never>(nil)
+    /// Who is signed in, for what belongs to one person on this phone. Nil when nobody is, or the app doesn't say.
+    @MainActor var person: String? { client.account?() ?? client.selling?.account() ?? siteSignIn?.email }
     /// Where this runtime resolves its palette and font family from (`.site` default, or `.host` to follow `RipulTheme`).
     @Published public var themeSource: CmsThemeSource = .site
     /// Current effective dark-mode flag (OS color scheme) for system-mode themes.

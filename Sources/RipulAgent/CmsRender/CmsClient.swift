@@ -44,6 +44,9 @@ public struct CmsClientConfig {
     /// Lets a site sell its subscriptions through this app (`portalConfig.subscriptions`): the store, and who is signed
     /// in. Without it such a site's pages draw, and nothing can be bought.
     public var selling: CmsSellingSetup?
+    /// Who is signed in, as any text that is theirs alone, and nil when nobody is: this phone is made known to the site's
+    /// server once for each person (`CmsNotifications`). `selling`'s unless given. A site's own sign-in needs neither.
+    public var account: (@MainActor () -> String?)?
     /// Lets a form of the site pick events from the phone's calendar (`phoneCalendar` on a list input): `CmsDeviceCalendar`
     /// from the SDK's `RipulCalendar`. Without it such a list says to open the form in an app that can.
     public var calendar: (any CmsCalendarSource)?
@@ -150,6 +153,7 @@ public final class CmsClient {
     var operationHost: CmsApiOperationRunner.Host? { config.operationHost }
     var operationLibrary: (() async throws -> CmsApiOperationRunner)? { config.operationLibrary }
     var selling: CmsSellingSetup? { config.selling }
+    var account: (@MainActor () -> String?)? { config.account }
     var calendar: (any CmsCalendarSource)? { config.calendar }
     var widgetAccess: (() async -> CmsReadAccess?)? { config.widgetAccess }
     public var readOnlyReason: String? {

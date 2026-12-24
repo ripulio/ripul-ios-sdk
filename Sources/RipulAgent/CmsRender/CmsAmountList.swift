@@ -743,7 +743,8 @@ struct CmsAmountLine: View {
     var body: some View {
         HStack(alignment: .firstTextBaseline, spacing: 8) {
             VStack(alignment: .leading, spacing: 1) {
-                Text(name).lineLimit(detail == nil ? 2 : 1)
+                // The rows' heights are worked out before they are drawn: a long name shrinks rather than taking another line.
+                Text(name).lineLimit(detail == nil ? 2 : 1).minimumScaleFactor(0.7).fixedSize(horizontal: false, vertical: true)
                 if let detail {
                     Text(Self.accented(detail, end: accent, theme.accent))
                         .font(theme.font(size: 12, weight: .regular)).foregroundStyle(theme.textSecondary)

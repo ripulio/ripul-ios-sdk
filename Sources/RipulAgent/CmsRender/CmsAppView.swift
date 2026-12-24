@@ -919,6 +919,7 @@ private struct CmsAppTabsView: View {
         .modifier(CmsRunningActivitySync(runtime: runtime))
         .modifier(CmsWidgetSync(runtime: runtime))
         .modifier(CmsPlaceReminderSync(runtime: runtime))
+        .modifier(CmsNotificationSync(runtime: runtime))
         .modifier(CmsLocationTrailSync(runtime: runtime))
         .modifier(CmsOfflineBannerModifier(runtime: runtime, connectivity: runtime.connectivity, outbox: runtime.outbox))
         // Links inside pages (nav blocks, drill links) arrive here.

@@ -272,6 +272,18 @@ public enum CmsPrimitives {
     /// among `kinds`, so a page doesn't claim them: there they are their `fallback`.
     package static let widgetKinds: Set<String> = ["time", "bars"]
     package static let containers: Set<String> = ["stack", "row", "grid", "overlay", "scroll", "disclosure"]
+
+    /// Whether anything in a layout as written can be pressed, typed in or followed by itself.
+    package static func hasControls(_ tree: CmsJSON) -> Bool {
+        switch tree {
+        case .object(let node):
+            let acts = ["tap", "longPress", "menu", "contextMenu", "hold", "choice", "drag", "drop"].contains { node[$0] != nil }
+            let control = node.string("kind").map { ["toggle", "hostSlot", "markdown", "code", "diff", "searchField", "disclosure", "segmented"].contains($0) }
+            return acts || control == true || node.values.contains(where: hasControls)
+        case .array(let nodes): return nodes.contains(where: hasControls)
+        default: return false
+        }
+    }
     public static let namedTints: Set<String> = [
         "blue", "indigo", "purple", "orange", "green", "teal", "cyan", "mint", "pink", "red", "yellow", "gray", "brown"
     ]

@@ -335,8 +335,9 @@ struct CmsMastheadBand: View {
         return VStack(alignment: style.centred ? .center : .leading, spacing: useBar ? 1 : 4) {
             if !titleText.isEmpty {
                 Text(titleText)
+                    // Large already: it grows with the text size as the system's own large titles do, not as body text.
                     .font(theme.font(size: useBar ? min(maxBarSize, style.titleSize) : style.titleSize,
-                                     weight: Self.weight(style.titleWeight)))
+                                     weight: Self.weight(style.titleWeight), relativeTo: .largeTitle))
                     .foregroundStyle(text)
                     .multilineTextAlignment(style.centred ? .center : .leading)
                     // At accessibility sizes the title moves below the bar, so
@@ -402,7 +403,7 @@ struct CmsDeviceSettingBlockView: View {
         switch block.props.string("setting") {
         case "backButtonStyle":
             #if os(iOS)
-            CmsBackButtonSetting(cmsId: runtime.cmsId, props: block.props)
+            CmsBackButtonSetting(cmsId: runtime.cmsId, props: block.props, theme: runtime.theme)
             #endif
         case "rounding":
             CmsRoundingSettingView(
@@ -430,11 +431,16 @@ struct CmsDeviceSettingBlockView: View {
                 theme: runtime.theme
             )
             #endif
+        case "permissions":
+            #if os(iOS)
+            CmsPermissionsSetting(channels: CmsPermissionChannel.list(block.props.string("permissionChannels")), label: block.props.string("label"),
+                                  description: block.props.string("description"), theme: runtime.theme)
+            #endif
         case nil, "", "formPresentation":
             if CmsMasthead.viewerChoiceAllowed(runtime.themeConfig) {
                 CmsFormPresentationPicker(cmsId: runtime.cmsId,
                                           label: block.props.string("label") ?? "Forms open as",
-                                          description: block.props.string("description"))
+                                          description: block.props.string("description"), theme: runtime.theme)
             } else if runtime.canDesign {
                 Text("Viewers can't choose how forms open: turn on viewerChoice in the theme's formPresentation.")
                     .font(runtime.theme.words(.caption))
@@ -602,28 +608,32 @@ private struct CmsLocationTrackingSettingView: View {
 struct CmsFormPresentationPicker: View {
     let label: String
     let description: String?
+    let theme: CmsPortalTheme
     @AppStorage private var stored: String
 
-    init(cmsId: String, label: String, description: String?) {
+    init(cmsId: String, label: String, description: String?, theme: CmsPortalTheme) {
         self.label = label
         self.description = description
+        self.theme = theme
         _stored = AppStorage(wrappedValue: CmsMasthead.ViewerChoice.site.rawValue, CmsMasthead.storageKey(cmsId: cmsId))
     }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 6) {
-            RipulPicker(label, selection: Binding(
-                get: { CmsMasthead.ViewerChoice(stored: stored) },
-                set: { stored = $0.rawValue }
-            )) {
-                ForEach(CmsMasthead.ViewerChoice.allCases, id: \.self) { choice in
-                    Text(choice.label).tag(choice)
+            // A menu says only what is chosen, so what it is about goes beside it, or over it where there isn't the room.
+            ViewThatFits(in: .horizontal) {
+                HStack(spacing: 8) {
+                    title
+                    Spacer(minLength: 0)
+                    picker
+                }
+                VStack(alignment: .leading, spacing: 0) {
+                    title
+                    picker
                 }
             }
-            .pickerStyle(.menu)
-            .cmsInspectorID("Cms.deviceSetting.picker")
             if let description, !description.isEmpty {
-                Text(description).font(.ripul(.footnote)).foregroundStyle(.ripul(.textSecondary))
+                Text(description).font(theme.words(.footnote)).foregroundStyle(.ripul(.textSecondary))
             }
         }
         .padding(.vertical, 12)
@@ -631,6 +641,24 @@ struct CmsFormPresentationPicker: View {
         .frame(maxWidth: .infinity, alignment: .leading)
         .background(Color.ripul(system: .secondarySystemGroupedBackground), in: RoundedRectangle(cornerRadius: 12, style: .continuous))
         .cmsInspectorID("Cms.deviceSetting")
+    }
+
+    private var title: some View {
+        Text(label).font(theme.words(.body, weight: .semibold)).accessibilityHidden(true)
+    }
+
+    private var picker: some View {
+        RipulPicker(label, selection: Binding(
+            get: { CmsMasthead.ViewerChoice(stored: stored) },
+            set: { stored = $0.rawValue }
+        )) {
+            ForEach(CmsMasthead.ViewerChoice.allCases, id: \.self) { choice in
+                Text(choice.label).tag(choice)
+            }
+        }
+        .pickerStyle(.menu)
+        .font(theme.words(.body))
+        .cmsInspectorID("Cms.deviceSetting.picker")
     }
 }
 
@@ -711,6 +739,7 @@ struct CmsMastheadChrome: ViewModifier {
     var trailingInset: CGFloat = 0
     @State private var bandHeight: CGFloat = 0
     @State private var safeTop: CGFloat = 0
+    @State private var viewport: CGFloat = 0
     #if os(iOS)
     @Environment(\.cmsLeadingBack) private var leadingBack
     #endif
@@ -726,8 +755,12 @@ struct CmsMastheadChrome: ViewModifier {
         // When the band has text between navigation controls, clipping the
         // scrolling content protects it without painting over the text.
         let shared = style.sharesNavigationRow
+        // A band too tall for the screen, as with very large text, isn't kept: the list goes over it, as on a page.
+        let under = under && (viewport == 0 || CmsPinnedGeometry.canKeep(safeTop + bandHeight - style.overlap, viewport: viewport))
         content
             .onGeometryChange(for: CGFloat.self, of: { $0.safeAreaInsets.top }) { safeTop = $0 }
+            // The whole screen's, keyboard or not.
+            .onGeometryChange(for: CGFloat.self, of: { $0.size.height + $0.safeAreaInsets.top + $0.safeAreaInsets.bottom }) { viewport = $0 }
             // A fixed line on the screen: the list scrolls beneath it, so nothing is
             // worked out per frame. Its coordinates are the screen's (the mask ignores
             // the safe area), where the band's foot is the bars plus its height.

@@ -2,12 +2,30 @@
   "id": "diary",
   "landingPageId": "tours",
   "shellPageId": "shell",
+  "portalConfig": {
+    "notifications": {
+      "kindIn": "about",
+      "register": { "run": "save_phone", "inputs": { "address": "{token}" } },
+      "kinds": [
+        {
+          "kind": "tour_soon",
+          "open": { "page": "weeks" },
+          "buttons": [
+            { "label": "Check in", "open": { "page": "weeks", "run": "check_in", "inputs": { "tour": "{details.tour_id}", "guide": "{guides.id}" }, "when": { "rows": "guides" } } },
+            { "label": "Later" }
+          ]
+        }
+      ]
+    }
+  },
   "queries": [
     { "slug": "booked" },
     { "slug": "guides" },
     { "slug": "weeks", "paramSources": { "guide": { "sourceQuerySlug": "guides", "column": "id", "debounceMs": 0 } } }
   ],
   "mutations": [
+    { "slug": "save_phone", "name": "Remember this phone", "action": { "enabled": true, "operation": "custom", "inputs": [{ "name": "address", "type": "text" }] } },
+    { "slug": "check_in", "name": "Check in", "action": { "enabled": true, "operation": "custom", "inputs": [{ "name": "tour", "type": "number" }, { "name": "guide", "type": "number" }] } },
     {
       "slug": "plan_round",
       "name": "Plan a round",

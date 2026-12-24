@@ -5,7 +5,7 @@
 #   PLAYGROUND_SITE_KEY=<the scratch site's publishable key> bash run.sh <udid> [screenshot dir]
 # ONLY="<class[/test]> …" runs those alone. The museum that sells memberships needs no key:
 #   ONLY="MembershipChecks AppStoreTests" bash run.sh <udid> [screenshot dir]
-# Nor does the guide who adds tours from a calendar: ONLY="CalendarChecks NavigatorChecks"
+# Nor does the guide who adds tours from a calendar: ONLY="CalendarChecks NavigatorChecks AppStoreTests/NotificationTests"
 # RESULTS=<path>.xcresult keeps the run's pictures: xcrun xcresulttool export attachments --path … --output-path …
 set -euo pipefail
 ROOT="$(cd "$(dirname "$0")" && pwd)"

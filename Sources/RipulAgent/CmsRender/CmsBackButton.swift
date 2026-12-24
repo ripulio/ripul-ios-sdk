@@ -45,11 +45,13 @@ extension CmsMasthead {
 /// Stored separately from form presentation, sample contents and account data.
 struct CmsBackButtonSetting: View {
     let props: [String: CmsJSON]
+    let theme: CmsPortalTheme
     @Environment(\.cmsBackArrow) private var image
     @StoredDefault private var stored: String
 
-    init(cmsId: String, props: [String: CmsJSON]) {
+    init(cmsId: String, props: [String: CmsJSON], theme: CmsPortalTheme) {
         self.props = props
+        self.theme = theme
         _stored = StoredDefault(wrappedValue: "native", CmsMasthead.BackStyle.key(cmsId))
     }
 
@@ -57,7 +59,7 @@ struct CmsBackButtonSetting: View {
         if image != nil {
             let label = props.string("label") ?? "Back button"
             VStack(alignment: .leading, spacing: 10) {
-                Text(label).font(.body.weight(.semibold))
+                Text(label).font(theme.words(.body, weight: .semibold))
                 Picker(label, selection: Binding(
                     get: { CmsMasthead.BackStyle(stored: stored) },
                     set: { stored = $0.rawValue }

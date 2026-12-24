@@ -679,6 +679,7 @@ struct CmsCardFace: View {
         // body, value, figures, lines and chip); the surface, tap, buttons,
         // accessory, close and swipe stay the card's.
         let top = parts.layout == nil && parts.mediaPlacement == "top" ? parts.media : nil
+        let whole = parts.saysOneThing && tap != nil && !placeholder && !queryWaiting && failed == nil
         let content = VStack(alignment: .leading, spacing: 0) {
             // A picture across the top bleeds to the card's edges.
             if let top { mediaView(top, top: true, tone: tone) }
@@ -729,6 +730,8 @@ struct CmsCardFace: View {
                     }
                 }
             }
+            // Pressing it is a tap at its middle, which is the card's.
+            .accessibilityElement(children: whole ? .combine : .contain)
             if let failed {
                 HStack(spacing: 8) {
                     Label("Couldn't load this", systemImage: "exclamationmark.triangle")
@@ -804,15 +807,17 @@ struct CmsCardFace: View {
         if let figures = parts.figures, let summaries = breakdowns(for: figures) {
             CmsCardBreakdowns(values: summaries, foreground: tone?.text ?? style.color("figures", "valueColor"), theme: runtime.theme)
         } else if let figures = parts.figures, !figures.isEmpty {
-            HStack(alignment: .top, spacing: style.number("figures", "gap")) {
+            CmsSideBySide(spacing: style.number("figures", "gap"), alignment: .top) {
                 ForEach(figures.indices, id: \.self) { i in
                     VStack(alignment: .leading, spacing: 2) {
                         Text(figures[i].label)
+                            .cmsWholeWords(figures[i].label)
                             .modifier(CmsScaledFont(theme: style.theme, size: style.number("figures", "labelSize"),
                                                     weight: .regular, relativeTo: .caption))
                             .foregroundStyle(tone?.muted ?? style.color("figures", "labelColor"))
                         filled(figures[i].value) { text in
                             Text(text)
+                                .cmsWholeWords(String(text.characters))
                                 .modifier(CmsScaledFont(theme: style.theme, size: style.number("figures", "valueSize"),
                                                         weight: CmsTypography.weight(css: Double(style.number("figures", "valueWeight"))),
                                                         relativeTo: .headline))
@@ -1047,7 +1052,8 @@ struct CmsCardFace: View {
         let accent = tone?.accent ?? (fullWidth ? style.theme.color(role: .accent) : nil)
         let colour = accent ?? style.color("buttons", "color")
         let iconSize = style.number("buttons", "iconSize")
-        return HStack(spacing: style.number("buttons", "gap")) {
+        let centred = style.string("buttons", "align") == "center"
+        return CmsSideBySide(spacing: style.number("buttons", "gap"), centred: centred, stacks: !buttons.contains { $0.look == "icon" }) {
             ForEach(buttons.indices, id: \.self) { i in
                 let b = buttons[i]
                 if b.look == "icon" {
@@ -1078,7 +1084,7 @@ struct CmsCardFace: View {
                 }
             }
         }
-        .frame(maxWidth: .infinity, alignment: style.string("buttons", "align") == "center" ? .center : .leading)
+        .frame(maxWidth: .infinity, alignment: centred ? .center : .leading)
     }
 
     /// A button's picture as a glyph in its colour, else its symbol.
