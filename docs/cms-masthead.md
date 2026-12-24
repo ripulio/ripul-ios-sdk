@@ -60,6 +60,7 @@ What was tried and doesn't work: a clear `toolbarBackground` made visible does t
 - **Steps** are pushed on the same stack, each step presenting the next (`navigationDestination(isPresented:)`).
   - Only a step that exists builds the next one. The first build built destinations without end and crashed WAC Next.
   - On a page-form, a step's question is the band's title and its progress and title ("Step 2 of 3 · Dates") are the band's subtitle, so nothing straddles the band's edge.
+  - The arrow of a later step takes that step off the form's own list (`CmsNavigationBack(back:)`), and never by `dismiss()`. On iOS 18.3 `dismiss()` from the third step on showed the step before for a moment and then pushed this one again (24 December 2026). The second step, a list choice's pages, ordinary pages and the edge swipe were right.
 - **The runtime:** what a page-form pushes (the next step, a `list` choice's screen) is given the runtime as an environment object. A destination takes the tab stack's environment, not the form's, and a pushed room list crashed the Playground without it.
 - **The quick flip** adds “Open as page” or “Open as sheet” to the toolbar when `viewerChoice` is on. It keeps the draft and remembers the choice. Use `formPresentation.quickFlip: false` to offer this preference only in Settings.
 

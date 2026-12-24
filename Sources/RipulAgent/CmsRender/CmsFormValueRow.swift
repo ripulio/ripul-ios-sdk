@@ -56,15 +56,16 @@ struct CmsFormValueRow: View {
         case .dateTime:
             Button { open = true } label: {
                 HStack(spacing: 8) {
-                    Text(CmsFormText.show(number: nil, moment: date, format: "EEE d MMM, HH:mm"))
+                    Text(CmsFormText.show(number: nil, moment: date, format: input.asksTimeOnly ? "HH:mm" : "EEE d MMM, HH:mm"))
                         .minimumScaleFactor(0.78)
-                    Image(systemName: input.icon ?? "calendar")
+                    Image(systemName: input.icon ?? (input.asksTimeOnly ? "clock" : "calendar"))
                 }
                 .frame(minHeight: 44)
             }
             .buttonStyle(.plain)
             .cmsAnchoredPopover(isPresented: $open, tint: tint, popoverSize: CmsFloatingDatePicker.popoverSize) {
-                CmsFloatingDatePicker(label: input.displayLabel, selection: $date, lower: nil, dateOnly: false) {
+                CmsFloatingDatePicker(label: input.displayLabel, selection: $date, lower: nil, dateOnly: false,
+                                      timeOnly: input.asksTimeOnly) {
                     open = false
                 }
             }

@@ -108,16 +108,21 @@ struct CmsNavigationBack: ViewModifier {
     let words: Color?
     let busy: Bool
     let confirm: (() -> Void)?
+    /// What the arrow does on a page its own view pushed by state, such as a form's step. Before iOS 26 `dismiss` showed the step
+    /// before and then pushed this one again (seen on iOS 18.3, 24 December 2026); the edge swipe never did.
+    let back: (() -> Void)?
     @State private var dismiss = CmsDismissal()
     @Environment(\.cmsBackArrow) private var image
     @StoredDefault private var stored: String
 
-    init(cmsId: String, pushed: Bool = true, joinsTitle: Bool = false, words: Color? = nil, busy: Bool = false, confirm: (() -> Void)? = nil) {
+    init(cmsId: String, pushed: Bool = true, joinsTitle: Bool = false, words: Color? = nil, busy: Bool = false,
+         confirm: (() -> Void)? = nil, back: (() -> Void)? = nil) {
         self.pushed = pushed
         self.words = Self.isBare ? words : nil
         self.joinsTitle = joinsTitle
         self.busy = busy
         self.confirm = confirm
+        self.back = back
         _stored = StoredDefault(wrappedValue: "native", CmsMasthead.BackStyle.key(cmsId))
     }
 
@@ -162,7 +167,7 @@ struct CmsNavigationBack: ViewModifier {
 
     private func button(_ arrow: Image) -> some View {
         Button {
-            if let confirm { confirm() } else { dismiss() }
+            if let confirm { confirm() } else if let back { back() } else { dismiss() }
         } label: {
             if own == nil {
                 // As the system draws it, but from the bar's margin: the system's own stands a little further out, where a bar's item takes

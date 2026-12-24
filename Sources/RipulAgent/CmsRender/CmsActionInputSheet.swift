@@ -280,7 +280,7 @@ struct CmsActionInputSheet: View {
     @ViewBuilder
     private func dateField(_ input: CmsActionInputDef, label: String) -> some View {
         let control = CmsActionForm.control(for: input)
-        let components: DatePickerComponents = control == .date ? [.date] : control == .time ? [.hourAndMinute] : [.date, .hourAndMinute]
+        let components: DatePickerComponents = control == .date ? [.date] : input.asksTimeOnly ? [.hourAndMinute] : [.date, .hourAndMinute]
         let binding = dateBinding(input.name)
         let lower = lowerBound(for: input)
         let style = CmsDatePickerStyle.resolve(input, form: nil)
@@ -336,6 +336,7 @@ struct CmsActionInputSheet: View {
 
     /// The earliest value an input that must come after another may take.
     private func lowerBound(for input: CmsActionInputDef) -> Date? {
+        if input.type == "timestamp", input.asksTimeOnly { return nil } // any time will do: an earlier one is the next day's
         if input.type == "date", input.after == nil, let key = input.minimumDateFrom,
            case .date(let start?)? = draft[key] { return start }
         guard let rule = input.after,
@@ -345,8 +346,11 @@ struct CmsActionInputSheet: View {
 
     /// Sets a date. Moving one that others must come after moves them with it
     /// and keeps the length between, as moving an event's start does.
-    private func setDate(_ name: String, _ value: Date?) {
-        let previous: Date? = { if case .date(let d)? = draft[name] { return d } else { return nil } }()
+    private func setDate(_ name: String, _ picked: Date?) {
+        func held(_ name: String?) -> Date? { name.flatMap { if case .date(let day)? = draft[$0] { return day } else { return nil } } }
+        let previous = held(name), input = inputs.first { $0.name == name }
+        let value = picked.map { input?.type == "timestamp" && input?.asksTimeOnly == true
+            ? CmsTimeOnly.moment($0, current: previous, after: held(input?.after?.input)) : $0 }
         draft[name] = .date(value)
         failure = nil
         guard let previous, let value else { return }

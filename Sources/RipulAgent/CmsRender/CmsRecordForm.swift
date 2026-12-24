@@ -559,6 +559,8 @@ public struct CmsRowFormSpec: Equatable {
     /// Forms for some rows: the first whose `when` holds for the tapped row
     /// opens instead (`variants`, the web's `rowFormFor`).
     public var variants: [Variant] = []
+    /// The site's form for these rows is one this app can't read, so it opens nothing and says why.
+    private(set) var needsNewerApp = false
 
     /// A row form for the rows whose condition holds.
     public struct Variant: Equatable {
@@ -640,7 +642,12 @@ public struct CmsRowFormSpec: Equatable {
                     leads.opens = Opens(page: page, query: o.string("query"), params: (o.object("params") ?? [:]).compactMapValues(\.stringValue))
                     return Variant(when: when, form: leads)
                 }
-                guard var form = CmsRowFormSpec(entry) else { return nil }
+                // Kept though it can't be read: its rows would open the form that stands in its place otherwise, which is another one.
+                guard var form = CmsRowFormSpec(entry) else {
+                    var unread = CmsRowFormSpec(mutationSlug: "")
+                    unread.needsNewerApp = true
+                    return Variant(when: when, form: unread)
+                }
                 form.variants = []
                 return Variant(when: when, form: form)
             }

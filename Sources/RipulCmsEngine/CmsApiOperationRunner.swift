@@ -36,7 +36,7 @@ public struct CmsApiOperationRunner {
             switch self {
             case .invalidOperation: return "This operation is unavailable."
             case .invalidInput: return "Check the entered values."
-            case .invalidReply: return "The service returned an unexpected record."
+            case .invalidReply: return "What came back couldn’t be read. Try again in a moment."
             case .refused: return "The service declined this change."
             case .checkpoint: return "Part of the save succeeded. Retry with the same values."
             case .busy: return "A change is still in progress."
@@ -185,10 +185,10 @@ public struct CmsApiOperationRunner {
         package var root: String { self == .expanded ? "api_operations_v2" : "api_operations" }
         // Each one is read once as the library opens, off the main thread. An app refuses a library over its own
         // limit and keeps the one it had, so a site goes past an older app's (128 and 16 before SDK 0.8.4, 192 and 24
-        // before 0.10.1) only once that app is out of use. The server's twin is CATALOG_LIMITS in
+        // before 0.10.1, 256 and 32 before 0.10.5) only once that app is out of use. The server's twin is CATALOG_LIMITS in
         // cmsOperations/runner.ts.
-        package var operationLimit: Int { self == .expanded ? 256 : 64 }
-        package var importLimit: Int { self == .expanded ? 32 : 8 }
+        package var operationLimit: Int { self == .expanded ? 512 : 64 }
+        package var importLimit: Int { self == .expanded ? 64 : 8 }
         package var sessionLimit: Int { 64 }
     }
 

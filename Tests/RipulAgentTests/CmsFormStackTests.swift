@@ -25,6 +25,9 @@ final class CmsFormStackTests: XCTestCase {
         let top = Self.here()
         XCTAssertEqual(values.value("v\(deep - 1)").number, Double(2 + deep - 1))
         let each = Int(top - deepest) / deep
-        XCTAssertLessThan(each, 16_384, "one inside another took \(each) bytes of stack each time, in this build")
+        XCTAssertLessThan(each, 16_384, """
+            one inside another took \(each) bytes of stack each time, in this build. An input is \(MemoryLayout<CmsActionInputDef>.size) \
+            bytes: hold a large setting that few inputs have as `CmsHeld`, as `CmsTimeRanges` does
+            """)
     }
 }

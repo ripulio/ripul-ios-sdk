@@ -208,6 +208,20 @@ final class CmsSickHolidayPiecesTests: XCTestCase {
         }
     }
 
+    /// A site can use something newer than the app somebody has. These rows then open nothing, never the form around the one they have.
+    @MainActor
+    func testARowWhoseFormCantBeReadOpensNoOther() throws {
+        let spec = try XCTUnwrap(CmsRowFormSpec(json(["mutationSlug": "edit_event", "values": ["id": "{id}"], "variants": [
+            ["when": ["column": "kind", "equals": "waiting"], "mutationSlug": "approve", "review": ["heading": "Waiting"],
+             "actions": [["label": "Leave it", "mutationSlug": "leave"]], "load": ["querySlug": "one", "params": ["id": "{id}"]]] as [String: Any],
+            ["when": ["column": "kind", "equals": "shift"], "mutationSlug": "edit_shift"]]] as [String: Any])))
+        let runtime = CmsRuntime(cmsId: "s", client: CmsClient(config: .init(getToken: { nil })))
+        func opened(_ kind: String) -> String? { CmsRecordFormRequest.opening(spec, row: ["id": .number(1), "kind": .string(kind)], runtime: runtime)?.spec.mutationSlug }
+        XCTAssertNil(opened("waiting"))
+        XCTAssertEqual(opened("shift"), "edit_shift")
+        XCTAssertEqual(opened("event"), "edit_event")
+    }
+
     @MainActor
     func testARowThatLeadsToAPageFromTheSharedTable() throws {
         let t = try Self.table("cmsFormSteps.cases.json")

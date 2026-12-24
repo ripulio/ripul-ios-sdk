@@ -115,7 +115,12 @@ struct CmsRecordFormRequest: Identifiable {
     /// What a tapped row opens: its form, or nil where it leads to a page instead (`CmsRowFormSpec.Opens`), which opens now.
     @MainActor
     static func opening(_ spec: CmsRowFormSpec, row: [String: CmsJSON], runtime: CmsRuntime) -> CmsRecordFormRequest? {
-        guard let opens = spec.form(for: row).opens else { return CmsRecordFormRequest(spec: spec, row: row) }
+        let form = spec.form(for: row)
+        guard !form.needsNewerApp else {
+            runtime.showNotice("Update the app to open this.")
+            return nil
+        }
+        guard let opens = form.opens else { return CmsRecordFormRequest(spec: spec, row: row) }
         if let query = opens.query {
             runtime.setSelectedRows(query, rows: [row.merging(values(templates: opens.params, row: row)) { _, new in new }])
         }
@@ -603,6 +608,16 @@ struct CmsRecordFormSheet: View {
         guard let presets, let params = presetParams,
               case .ok(let result) = runtime.optionList(presets.querySlug, params: params) else { return [] }
         return result.rows.compactMap { CmsFormPreset($0, description: presets.description) }
+    }
+    /// What a row of a list of hours can start from (`timeRanges.saved`): its query's parameters, once each has a value.
+    private func savedRangeParams(_ saved: CmsTimeRanges.Saved?) -> [String: CmsJSON]? {
+        guard loaded, let saved, case .ready(let params) = CmsFormSteps.optionsParams(saved.params, values: showValues) else { return nil }
+        return params
+    }
+    private func savedRanges(_ saved: CmsTimeRanges.Saved?) -> [CmsFormPreset] {
+        guard let saved, let params = savedRangeParams(saved),
+              case .ok(let result) = runtime.optionList(saved.querySlug, params: params) else { return [] }
+        return result.rows.compactMap { CmsFormPreset($0, description: saved.description) }
     }
     private var raisedCards: Bool { form?.style == "cards" && form?.sectionStyle == "raised" && !hasSteps }
     /// Cards that hold their own headings sit closer together.
@@ -1231,6 +1246,12 @@ struct CmsRecordFormSheet: View {
         }
     }
 
+    /// The step before this one, with what was entered kept.
+    private func stepBack(from position: Int) {
+        guard position > 0, stepPath.count == position else { return }
+        stepPath.removeLast()
+    }
+
     /// One screen of the form: the whole form, or with `form.steps` the
     /// shown step at `position` (each pushed in this sheet's own stack, so
     /// the system's back button and swipe go back with what was entered).
@@ -1262,7 +1283,8 @@ struct CmsRecordFormSheet: View {
                                         && onFlip == nil && (!showSubmit || inlineSave),
                                     words: mastheadStyle.lightStatusBar ? bandText : nil,
                                     busy: position == 0 && running,
-                                    confirm: position == 0 && (interceptBack || reviewItem != nil || updates?.review != nil) ? exitReview : nil))
+                                    confirm: position == 0 && (interceptBack || reviewItem != nil || updates?.review != nil) ? exitReview : nil,
+                                    back: position > 0 ? { stepBack(from: position) } : nil))
         .navigationDestination(item: $previewAttachment) { item in
             CmsAttachmentPreview(item: item)
                 .navigationTitle(item.name)
@@ -1384,7 +1406,8 @@ struct CmsRecordFormSheet: View {
                     let question = spec.question.flatMap { values.holds($0.when) ? $0 : nil }
                     CmsDurationListPanel(input: field, spec: spec, draft: draft,
                                          anchor: proxy[anchor], theme: runtime.theme, question: question,
-                                         limit: question?.limit.flatMap { values.value($0).number }) { items, removed in
+                                         limit: question?.limit.flatMap { values.value($0).number },
+                                         timeOnly: input(spec.windowStart)?.asksTimeOnly == true) { items, removed in
                         set(name, .list(items, removed: removed))
                         durationInput = nil
                     }
@@ -1412,10 +1435,7 @@ struct CmsRecordFormSheet: View {
                                 if let summary = step.step.previousSummary {
                                     Text(values.fill(summary)).foregroundStyle(runtime.theme.textPrimary)
                                 }
-                                Button(label) {
-                                    guard stepPath.count == position else { return }
-                                    stepPath.removeLast()
-                                }
+                                Button(label) { stepBack(from: position) }
                                 .buttonStyle(.plain).foregroundStyle(runtime.theme.accent)
                                 .cmsInspectorID("Cms.recordForm.previous")
                             }
@@ -2315,7 +2335,7 @@ struct CmsRecordFormSheet: View {
                                  : AnyLayout(HStackLayout(spacing: 8))
             layout {
                 self.field(field, sharesRow: !stacked)
-                CmsPresetPicker(spec: presets, theme: runtime.theme, options: choices,
+                CmsPresetPicker(label: presets.label, day: presets.dayLabel ?? "Date", theme: runtime.theme, options: choices,
                                 selected: selectedPreset?.values == presets.values(inputs, draft: draft) ? selectedPreset?.id : nil,
                                 initialDay: presetDay(presets)) { pickPreset($0, on: $1, from: presets) }
                 // Let short labels hug their content. A long preset name must
@@ -2417,8 +2437,7 @@ struct CmsRecordFormSheet: View {
                 }
                 if readOnly == nil, let open = row.first(where: { $0.name == inlineDate }) {
                     CmsInlineDatePicker(label: open.displayLabel, selection: dateBinding(open.name), lower: lowerBound(open),
-                                        dateOnly: CmsActionForm.control(for: open) == .date,
-                                        timeOnly: CmsActionForm.control(for: open) == .time)
+                                        dateOnly: CmsActionForm.control(for: open) == .date, timeOnly: open.asksTimeOnly)
                 }
                 if readOnly == nil {
                     ForEach(row.filter { $0.type == "list" && $0.durationTile == nil }) { listItems($0) }
@@ -3125,8 +3144,7 @@ struct CmsRecordFormSheet: View {
             // A tile's `inline` picker opens straight under its row.
             if let open = row.first(where: { $0.name == inlineDate }) {
                 CmsInlineDatePicker(label: open.displayLabel, selection: dateBinding(open.name), lower: lowerBound(open),
-                                    dateOnly: CmsActionForm.control(for: open) == .date,
-                                    timeOnly: CmsActionForm.control(for: open) == .time)
+                                    dateOnly: CmsActionForm.control(for: open) == .date, timeOnly: open.asksTimeOnly)
             }
             // A list input in the row lists its items under the tiles.
             ForEach(row.filter { $0.type == "list" && $0.durationTile == nil }) { listItems($0) }
@@ -3180,7 +3198,7 @@ struct CmsRecordFormSheet: View {
                             .font(.ripul(.caption)).foregroundStyle(ink)
                     }
                 }
-                if control == .dateTime, !empty {
+                if control == .dateTime, !input.asksTimeOnly, !empty {
                     Text(values.text(input.name, format: input.detail ?? "d MMM"))
                         .font(runtime.theme.words(.caption)).foregroundStyle(ink)
                 }
@@ -3222,7 +3240,7 @@ struct CmsRecordFormSheet: View {
                         dateTileFace(input, tint: tileTint, shape: shape)
                             .accessibilityElement(children: .ignore)
                             .accessibilityLabel(input.displayLabel)
-                            .accessibilityValue(values.text(input.name, format: control == .time ? "HH:mm" :
+                            .accessibilityValue(values.text(input.name, format: input.asksTimeOnly ? "HH:mm" :
                                 control == .date ? "d MMM yyyy" : "d MMM yyyy, HH:mm"))
                     } else if input.durationTile != nil {
                         CmsDurationTileFace(input: input, text: input.displayLabel, detail: readOnly.displayText(input),
@@ -3261,14 +3279,13 @@ struct CmsRecordFormSheet: View {
             } label: {
                 dateTileFace(input, tint: tileTint, shape: shape)
             }
-            .accessibilityLabel("\(input.displayLabel), \(empty ? "Add" : values.text(input.name, format: control == .time ? "HH:mm" : control == .date ? "d MMM yyyy" : "d MMM, HH:mm"))")
+            .accessibilityLabel("\(input.displayLabel), \(empty ? "Add" : values.text(input.name, format: input.asksTimeOnly ? "HH:mm" : control == .date ? "d MMM yyyy" : "d MMM, HH:mm"))")
             .cmsAnchoredPopover(isPresented: Binding(get: { floatingDate == input.name }, set: { if !$0 { floatingDate = nil } }),
                                 tint: runtime.theme.primary, popoverSize: CmsFloatingDatePicker.popoverSize, onClose: showTimeIssue) {
                 CmsFloatingDatePicker(label: input.displayLabel, selection: floatingBinding(input),
                                       lower: checksTimeOnPick(input) ? nil : lowerBound(input),
-                                      dateOnly: control == .date,
-                                      timeOnly: control == .time) {
-                    if let proposedDate {
+                                      dateOnly: control == .date, timeOnly: input.asksTimeOnly) {
+                    if let proposedDate = proposedDate.map({ moment($0, for: input) }) {
                         if let message = CmsActionForm.timePickerIssue(input, proposed: proposedDate, draft: draft) {
                             pendingTimeIssue = message
                         } else {
@@ -3440,7 +3457,8 @@ struct CmsRecordFormSheet: View {
 
     private func datePickerSheet(_ name: String) -> some View {
         let control = input(name).map { CmsActionForm.control(for: $0) }
-        let components: DatePickerComponents = control == .date ? [.date] : control == .time ? [.hourAndMinute] : [.date, .hourAndMinute]
+        let components: DatePickerComponents = control == .date ? [.date] : input(name)?.asksTimeOnly == true ? [.hourAndMinute]
+            : [.date, .hourAndMinute]
         return NavigationStack {
             Form {
                 DatePicker(input(name)?.displayLabel ?? "", selection: dateBinding(name), displayedComponents: components)
@@ -3500,19 +3518,19 @@ struct CmsRecordFormSheet: View {
             let control = CmsActionForm.control(for: input)
             let style = CmsDatePickerStyle.resolve(input, form: form)
             if control == .dateTime, let range = localEditor?.timestampBounds[input.name] {
-                let sameDay = Calendar.current.isDate(range.lowerBound, inSameDayAs: range.upperBound)
-                DatePicker(selection: dateBinding(input.name), in: range,
-                           displayedComponents: sameDay ? [.hourAndMinute] : [.date, .hourAndMinute]) {
+                let justTime = input.asksTimeOnly || Calendar.current.isDate(range.lowerBound, inSameDayAs: range.upperBound)
+                DatePicker(selection: dateBinding(input.name), in: input.asksTimeOnly ? .distantPast ... .distantFuture : range,
+                           displayedComponents: justTime ? [.hourAndMinute] : [.date, .hourAndMinute]) {
                     Text(label).foregroundStyle(raisedCards ? runtime.theme.textPrimary : .primary)
                 }
                 .font(raisedCards ? runtime.theme.font(size: 17, weight: .regular) : runtime.theme.font(.body))
             } else if style == .sheet {
                 DatePicker(label, selection: dateBinding(input.name),
-                           displayedComponents: control == .date ? [.date] : control == .time ? [.hourAndMinute] : [.date, .hourAndMinute])
+                           displayedComponents: control == .date ? [.date] : input.asksTimeOnly ? [.hourAndMinute] : [.date, .hourAndMinute])
             } else {
                 CmsDatePickerRow(label: label, selection: dateBinding(input.name), lower: lowerBound(input),
                                  dateOnly: control == .date, style: style,
-                                 tint: runtime.theme.formSelected(runtime.theme.primary), timeOnly: control == .time)
+                                 tint: runtime.theme.formSelected(runtime.theme.primary), timeOnly: input.asksTimeOnly)
             }
         case .choice:
             if input.look == "tile" {
@@ -3634,9 +3652,13 @@ struct CmsRecordFormSheet: View {
                 CmsTimeRangeList(input: input, spec: ranges, theme: runtime.theme,
                                  excluded: excludedDays(input).union(ranges.batch == nil ? [] : rangeBatch.exclusions),
                                  overlapping: rangeOverlap?.field == input.name ? rangeOverlap?.clash.indices ?? [] : [],
+                                 saved: savedRanges(ranges.saved),
                                  rows: Binding(get: { CmsActionForm.listItems(draft[input.name]) },
                                                set: { set(input.name, .list($0, removed: [])) }),
                                  editing: $rangeDuration, visibleMonth: ranges.batch == nil ? nil : { rangeBatch.month = $0 })
+                    .task(id: savedRangeParams(ranges.saved).map { CmsRuntime.optionListKey(ranges.saved?.querySlug ?? "", params: $0) } ?? "") {
+                        if let saved = ranges.saved, let params = savedRangeParams(saved) { runtime.ensureOptionList(saved.querySlug, params: params) }
+                    }
                 #else
                 Text("Open this form on iOS to edit \(input.displayLabel).")
                 #endif
@@ -4035,6 +4057,7 @@ struct CmsRecordFormSheet: View {
 
     /// The earliest a date that must come after another (`after`) may take, as the input sheet's.
     private func lowerBound(_ input: CmsActionInputDef) -> Date? {
+        if input.type == "timestamp", input.asksTimeOnly { return nil } // any time will do: an earlier one is the next day's
         if input.type == "date", input.after == nil, let key = input.minimumDateFrom,
            case .date(let start?)? = draft[key] { return start }
         guard let rule = input.after, case .date(let start?)? = draft[rule.input] else { return nil }
@@ -4067,6 +4090,15 @@ struct CmsRecordFormSheet: View {
         DispatchQueue.main.async {
             activeAlert = .timeIssue(message)
         }
+    }
+
+    /// What was picked, on the day a `timeOnly` input has.
+    private func moment(_ picked: Date, for input: CmsActionInputDef) -> Date {
+        guard input.type == "timestamp", input.asksTimeOnly else { return picked }
+        func held(_ name: String?) -> Date? { name.flatMap { if case .date(let day)? = draft[$0] { return day } else { return nil } } }
+        // Between bounds it is the first such time in them.
+        let least = localEditor?.timestampBounds[input.name]?.lowerBound.addingTimeInterval(-60)
+        return CmsTimeOnly.moment(picked, current: held(input.name), after: held(input.after?.input) ?? least)
     }
 
     private func openFloating(_ input: CmsActionInputDef) {
@@ -4119,7 +4151,8 @@ struct CmsRecordFormSheet: View {
     private func dateBinding(_ name: String) -> Binding<Date> {
         Binding(
             get: { if case .date(let d?)? = draft[name] { return d } else { return Date() } },
-            set: { value in
+            set: { picked in
+                let value = input(name).map { moment(picked, for: $0) } ?? picked
                 let previous: Date? = { if case .date(let d)? = draft[name] { return d } else { return nil } }()
                 draft[name] = .date(value)
                 failure = nil

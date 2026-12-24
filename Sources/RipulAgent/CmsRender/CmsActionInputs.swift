@@ -95,6 +95,10 @@ public struct CmsActionInputDef: Codable, Equatable, Identifiable {
     }
     /// A required date, time or timestamp can wait for an explicit choice.
     public var startEmpty: Bool? = nil
+    /// A timestamp whose day says nothing, as in hours kept to use again: only its time is shown and asked. It still holds a day,
+    /// so that another can come `after` it and a list can measure between them (`CmsTimeOnly`).
+    public var timeOnly: Bool? = nil
+    var asksTimeOnly: Bool { type == "time" || (type == "timestamp" && timeOnly == true) }
     /// For a date in its own form card, the bound record field supplying
     /// labelled dates, a custom calendar range and optional explanatory copy.
     public var dateChoicesFrom: String?

@@ -123,23 +123,25 @@ struct CmsFormPreset: Identifiable, Equatable {
 
 /// The copies to start from, and the day they go on.
 struct CmsPresetPicker: View {
-    let spec: CmsFormPresets
+    let label: String?
+    /// The words of the row that asks for their day. None: it isn't asked.
+    let day: String?
     let theme: CmsPortalTheme
     let options: [CmsFormPreset]
     let selected: String?
-    let initialDay: Date
+    var initialDay = Date()
     /// False when the copy no longer fits the form.
     let apply: (CmsFormPreset, Date) -> Bool
 
     @State private var open = false
     @State private var pickingDate = false
-    @State private var day = Date()
+    @State private var chosen = Date()
     @State private var refused = false
 
     var body: some View {
         let current = options.first { $0.id == selected }
         Button {
-            day = initialDay
+            chosen = initialDay
             pickingDate = false
             refused = false
             open = true
@@ -147,7 +149,7 @@ struct CmsPresetPicker: View {
             HStack(spacing: 10) {
                 if let current { CmsIconTile(icon: current.icon, fill: theme.resolve(current.color), theme: theme, size: 26) }
                 else { Image(systemName: "bookmark.fill").font(.subheadline) }
-                Text(current?.name ?? spec.label ?? "Saved")
+                Text(current?.name ?? label ?? "Saved")
                     .font(theme.font(size: 17, weight: .semibold)).lineLimit(1)
                     .minimumScaleFactor(0.85)
             }
@@ -164,25 +166,12 @@ struct CmsPresetPicker: View {
 
     private var panel: some View {
         VStack(spacing: 0) {
-            row(CmsIconTile(icon: "calendar", fill: theme.formSelected(theme.accent), theme: theme, size: 30)) {
-                Text(spec.dayLabel ?? "Date").font(theme.font(size: 17, weight: .semibold)).foregroundStyle(theme.textPrimary)
-                Spacer(minLength: 8)
-                Text(day, format: .dateTime.day().month().year())
-                    .font(theme.font(size: 15, weight: .regular)).foregroundStyle(theme.textSecondary)
-                Image(systemName: "chevron.down").font(.footnote.weight(.semibold)).foregroundStyle(theme.textSecondary)
-                    .rotationEffect(.degrees(pickingDate ? 180 : 0))
-            } action: {
-                withAnimation(.easeInOut(duration: 0.25)) { pickingDate.toggle() }
-                refused = false
-            }
-            .accessibilityValue(pickingDate ? "Expanded" : "Collapsed")
-            .cmsInspectorID("Cms.presets.date")
-            Divider().padding(.horizontal, 14)
-            if pickingDate {
-                DatePicker(spec.dayLabel ?? "Date", selection: $day, displayedComponents: .date)
+            if let day { dayRow(day) }
+            if pickingDate, let day {
+                DatePicker(day, selection: $chosen, displayedComponents: .date)
                     .datePickerStyle(.graphical).labelsHidden()
                     .padding(.horizontal, 8)
-                    .onChange(of: day) { _, _ in withAnimation(.easeInOut(duration: 0.25)) { pickingDate = false } }
+                    .onChange(of: chosen) { _, _ in withAnimation(.easeInOut(duration: 0.25)) { pickingDate = false } }
             } else {
                 ScrollView {
                     LazyVStack(spacing: 0) { ForEach(options) { line($0) } }
@@ -202,6 +191,24 @@ struct CmsPresetPicker: View {
         .presentationCompactAdaptation(.popover)
     }
 
+    @ViewBuilder
+    private func dayRow(_ label: String) -> some View {
+        row(CmsIconTile(icon: "calendar", fill: theme.formSelected(theme.accent), theme: theme, size: 30)) {
+            Text(label).font(theme.font(size: 17, weight: .semibold)).foregroundStyle(theme.textPrimary)
+            Spacer(minLength: 8)
+            Text(chosen, format: .dateTime.day().month().year())
+                .font(theme.font(size: 15, weight: .regular)).foregroundStyle(theme.textSecondary)
+            Image(systemName: "chevron.down").font(.footnote.weight(.semibold)).foregroundStyle(theme.textSecondary)
+                .rotationEffect(.degrees(pickingDate ? 180 : 0))
+        } action: {
+            withAnimation(.easeInOut(duration: 0.25)) { pickingDate.toggle() }
+            refused = false
+        }
+        .accessibilityValue(pickingDate ? "Expanded" : "Collapsed")
+        .cmsInspectorID("Cms.presets.date")
+        Divider().padding(.horizontal, 14)
+    }
+
     private func line(_ item: CmsFormPreset) -> some View {
         row(CmsIconTile(icon: item.icon, fill: theme.resolve(item.color), theme: theme, size: 30)) {
             VStack(alignment: .leading, spacing: 2) {
@@ -213,7 +220,7 @@ struct CmsPresetPicker: View {
             Spacer(minLength: 0)
             if item.id == selected { Image(systemName: "checkmark").fontWeight(.semibold).foregroundStyle(theme.formSelected(theme.accent)) }
         } action: {
-            if apply(item, day) { open = false } else { refused = true }
+            if apply(item, chosen) { open = false } else { refused = true }
         }
         .accessibilityAddTraits(item.id == selected ? .isSelected : [])
         .cmsInspectorID("Cms.presets.apply")

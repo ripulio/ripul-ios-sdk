@@ -72,6 +72,8 @@ struct CmsDurationListPanel: View {
     /// The spec's question, while it applies, and the most minutes a yes may cover.
     let question: CmsDurationList.Question?
     let limit: Double?
+    /// The window is a pattern of hours with no day of its own (`timeOnly`): its times are asked as times, a night's too.
+    let timeOnly: Bool
     let commit: ([Row], [Row]) -> Void
 
     @State private var rows: [Row]
@@ -96,7 +98,7 @@ struct CmsDurationListPanel: View {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     init(input: CmsActionInputDef, spec: CmsDurationList, draft: [String: CmsActionForm.Draft],
-         anchor: CGRect, theme: CmsPortalTheme, question: CmsDurationList.Question? = nil, limit: Double? = nil,
+         anchor: CGRect, theme: CmsPortalTheme, question: CmsDurationList.Question? = nil, limit: Double? = nil, timeOnly: Bool = false,
          commit: @escaping ([Row], [Row]) -> Void) {
         self.input = input
         self.spec = spec
@@ -104,6 +106,7 @@ struct CmsDurationListPanel: View {
         self.theme = theme
         self.question = question
         self.limit = limit
+        self.timeOnly = timeOnly
         self.commit = commit
         if case .date(let from?)? = draft[spec.windowStart], case .date(let to?)? = draft[spec.windowEnd], from < to {
             window = from..<to
@@ -401,7 +404,7 @@ struct CmsDurationListPanel: View {
     private func timeButton(_ isEnd: Bool, window: Range<Date>) -> some View {
         let date = isEnd ? end : start
         let label = isEnd ? spec.endLabel : spec.startLabel
-        let sameDay = Calendar.current.isDate(window.lowerBound, inSameDayAs: window.upperBound)
+        let justTime = timeOnly || Calendar.current.isDate(window.lowerBound, inSameDayAs: window.upperBound)
         return Button {
             let last = rows.indices.filter { $0 != editing }.compactMap { spec.range(rows[$0])?.upperBound }.max()
             let first = max(last ?? window.lowerBound, window.lowerBound)
@@ -412,7 +415,7 @@ struct CmsDurationListPanel: View {
             VStack(spacing: 4) {
                 Text(label).font(theme.font(.caption))
                 Text(date.map(clock) ?? "Add").font(theme.font(.headline, weight: .semibold))
-                if !sameDay, let date { Text(date.formatted(.dateTime.day().month())).font(theme.font(.caption)) }
+                if !justTime, let date { Text(date.formatted(.dateTime.day().month())).font(theme.font(.caption)) }
             }
             .frame(maxWidth: .infinity, minHeight: 66)
             .foregroundStyle(tint)
@@ -422,8 +425,9 @@ struct CmsDurationListPanel: View {
                                                 set: { if !$0 { choosingEnd = nil } }), tint: tint,
                             popoverSize: CmsFloatingDatePicker.popoverSize) {
             CmsFloatingDatePicker(label: label, selection: $proposed, lower: nil,
-                                  dateOnly: false, timeOnly: sameDay) {
-                let minute = Calendar.current.dateInterval(of: .minute, for: proposed)?.start ?? proposed
+                                  dateOnly: false, timeOnly: justTime) {
+                var minute = Calendar.current.dateInterval(of: .minute, for: proposed)?.start ?? proposed
+                if timeOnly { minute = CmsTimeOnly.moment(minute, current: nil, after: isEnd ? start ?? window.lowerBound : window.lowerBound.addingTimeInterval(-60)) }
                 choosingEnd = nil
                 if isEnd {
                     end = minute

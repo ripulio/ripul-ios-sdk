@@ -1133,6 +1133,9 @@ private struct CmsRichListBody: View, Equatable {
                 .frame(maxWidth: .infinity, alignment: .leading)
             if effectiveSurface == "card" {
                 msg.background(CmsRoundedSurface(color: theme.paper, cornerRadius: 16))
+            } else if effectiveSurface == "cards" {
+                // On a card like the rows', which may stand on a masthead.
+                msg.background(CmsRoundedSurface(color: theme.paper, cornerRadius: cardCornerRadius))
             } else {
                 msg
             }

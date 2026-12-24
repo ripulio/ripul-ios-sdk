@@ -188,6 +188,8 @@ This is the iPhone half of `docs/plans/cms-add-job.md` (Peter, 30 October 2026: 
 
 `form.presets` lets a person keep what is on a form and start the next one from it (`CmsFormPresets.swift`). The site supplies all of it: one query, and one mutation with a form of its own.
 
+A list of hours has the same picker without its day (`timeRanges.saved`, `CmsTimeRanges.row(from:)` and `adding(_:to:)`): a copy fills the last row while it is empty, else adds one. A `timestamp` with `timeOnly` shows and asks for its time alone, everywhere a date can be picked (`CmsTimeOnly.swift`).
+
 | Key | What it is |
 |---|---|
 | `querySlug`, `params` | The copies: `id`, `name`, `icon`, `color`, and a column for each input a copy fills in, named and shaped as that input's. `params` are templates over the form, as a choice list's. |

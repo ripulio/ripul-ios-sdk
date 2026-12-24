@@ -24,6 +24,8 @@ struct CmsTimeRangeList: View {
     let theme: CmsPortalTheme
     let excluded: Set<String>
     let overlapping: Set<Int>
+    /// What a row can start from (`timeRanges.saved`).
+    var saved: [CmsFormPreset] = []
     @Binding var rows: CmsListItems
     @Binding var editing: CmsRangeDuration?
     var visibleMonth: ((Date) -> Void)?
@@ -50,15 +52,25 @@ struct CmsTimeRangeList: View {
             ForEach(current.indices, id: \.self) { index in
                 panel(current[index], index: index, days: selections[index], counts: counts)
             }
-            Button {
-                rows = visibleRows + [[:]]
-            } label: {
-                Text("+ " + (input.addLabel ?? "Add another"))
-                    .font(theme.font(size: 15, weight: .semibold))
-                    .foregroundStyle(theme.accent).frame(minHeight: 34)
+            HStack(spacing: 8) {
+                Button {
+                    rows = visibleRows + [[:]]
+                } label: {
+                    Text("+ " + (input.addLabel ?? "Add another"))
+                        .font(theme.font(size: 15, weight: .semibold))
+                        .foregroundStyle(theme.accent).frame(minHeight: 34)
+                }
+                .buttonStyle(.plain)
+                .cmsInspectorID("Cms.timeRanges.add")
+                Spacer(minLength: 0)
+                if !saved.isEmpty {
+                    CmsPresetPicker(label: spec.saved?.label, day: nil, theme: theme, options: saved, selected: nil) { copy, _ in
+                        guard let row = spec.row(from: copy.row) else { return false }
+                        rows = CmsTimeRanges.adding(row, to: rows)
+                        return true
+                    }
+                }
             }
-            .buttonStyle(.plain)
-            .cmsInspectorID("Cms.timeRanges.add")
         }
         .ripulAlert("Choose a start and end time first.", isPresented: $missingTimes) {
             Button("OK", role: .cancel) {}
