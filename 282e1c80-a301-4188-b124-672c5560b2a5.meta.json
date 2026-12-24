@@ -1745,6 +1745,12 @@
       "sha": "4998205153ea586c2ff8f610ac09316634f292f3",
       "subject": "Records: one job's Worked and Scheduled open by type of pay, as in wac's app",
       "timestamp": "2026-12-24T05:33:02.000Z"
+    },
+    {
+      "repo": "wac_next_ios",
+      "sha": "4d8b40db9f9a52865b677f05973557ee2f4a79b4",
+      "subject": "Records: a line with pay and no hours shows a dash, as the phone leaves out an empty one",
+      "timestamp": "2026-12-24T05:35:15.000Z"
     }
   ],
   "composerGoal": "Releasing engine 0.9.0",
@@ -2343,5 +2349,5 @@
     }
   ],
   "tags": [],
-  "updatedAt": "2026-12-24T05:35:19.557Z"
+  "updatedAt": "2026-12-24T05:38:08.718Z"
 }
