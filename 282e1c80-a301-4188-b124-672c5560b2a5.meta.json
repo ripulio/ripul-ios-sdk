@@ -1565,16 +1565,160 @@
       "sha": "c5823fe9142f3514dcd54d127cbb602a0b581ee7",
       "subject": "Release v0.8.9 — sync from monorepo RipulAgent SDK",
       "timestamp": "2026-12-24T03:02:07.000Z"
+    },
+    {
+      "repo": "wac_next_ios",
+      "sha": "ecacda03a894b7d966826eb5a81416c5bf92eb03",
+      "subject": "feat: reminders at work, and the site's own words when an answer says no (engine 0.8.9)",
+      "timestamp": "2026-12-24T03:09:38.000Z"
+    },
+    {
+      "repo": "wac_next_ios",
+      "sha": "5cd97a527941af700b49e930f1a329478b824438",
+      "subject": "feat: reminders at work and bulk import are live, from build 202612240309",
+      "timestamp": "2026-12-24T03:16:50.000Z"
+    },
+    {
+      "repo": "web-clock",
+      "sha": "4704c858c73697e1cfcca23dc4b5297905b6e89d",
+      "subject": "feat(cms): a form can pick events from the phone's calendar",
+      "timestamp": "2026-12-24T03:16:51.000Z"
+    },
+    {
+      "repo": "wac_next_ios",
+      "sha": "cf9c696fdc91dbbacbe90c70e4804ba764db6f91",
+      "subject": "test: Bulk import is one of Premium's pages, and a draft of the site is checked by every page test",
+      "timestamp": "2026-12-24T03:18:53.000Z"
+    },
+    {
+      "repo": "wac_next_ios",
+      "sha": "084c19e852726b374795ec507a2bc5e053de0659",
+      "subject": "feat: the library can import shifts from the phone's calendar",
+      "timestamp": "2026-12-24T03:19:59.000Z"
+    },
+    {
+      "repo": "wac_next_ios",
+      "sha": "105c3eda29eb6f322e70be7e0a83d59fdd7c783e",
+      "subject": "fix: the phone sends picked events as text, and the app is told of the import",
+      "timestamp": "2026-12-24T03:35:26.000Z"
+    },
+    {
+      "repo": "web-clock",
+      "sha": "fc747c455de65ef3b8eee10784cb6878d3fe4aa1",
+      "subject": "feat(cms): the calendar's form can hide what is added already, and knows what this phone sent on",
+      "timestamp": "2026-12-24T03:36:38.000Z"
+    },
+    {
+      "repo": "web-clock",
+      "sha": "3efcd6b69778b373ef026a75d3dbe9336adce211",
+      "subject": "feat(cms): the calendar's form can hide what is added already, and knows what this phone sent on",
+      "timestamp": "2026-12-24T03:36:40.000Z"
+    },
+    {
+      "repo": "wac_next_ios",
+      "sha": "3769245af7fccb3085edfeea1566f70cb836b284",
+      "subject": "feat: what wac has is looked up over any stretch of days, in one call",
+      "timestamp": "2026-12-24T03:47:18.000Z"
+    },
+    {
+      "repo": "web-clock",
+      "sha": "585a85b3b65556179af6cfb476cafdd3d2359fc1",
+      "subject": "feat(cms): a search over the phone's calendar comes up to the top while somebody types",
+      "timestamp": "2026-12-24T03:55:05.000Z"
+    },
+    {
+      "repo": "web-clock",
+      "sha": "4bc95864de3d17376b7a38b7cf575c199f6dec7a",
+      "subject": "docs(cms): a plan for notifications in a site's iPhone app",
+      "timestamp": "2026-12-24T04:02:15.000Z"
+    },
+    {
+      "repo": "wac_next_ios",
+      "sha": "02d177e61117dce6865b3913b9860455eca9743d",
+      "subject": "feat: the library gives the address of wac's feed of upcoming shifts",
+      "timestamp": "2026-12-24T04:06:17.000Z"
+    },
+    {
+      "repo": "wac_next_ios",
+      "sha": "58120e68d9812b986da06c2bdbe10d55b8decbda",
+      "subject": "feat: the library knows a job's pay cycles, and gives Records' own list and totals for one",
+      "timestamp": "2026-12-24T04:22:25.000Z"
+    },
+    {
+      "repo": "web-clock",
+      "sha": "c6ec73e869f1323f9deb7d5ccad58884b4e74c09",
+      "subject": "feat(cms): a search in a form rises to the top, a navigator can open on the current record",
+      "timestamp": "2026-12-24T04:25:49.000Z"
+    },
+    {
+      "repo": "web-clock",
+      "sha": "e6e2e308ce5e8cdf48ea181910d8fccab3e48f1e",
+      "subject": "feat(cms): the calendar's form can hide what is added already, and knows what this phone sent on",
+      "timestamp": "2026-12-24T04:25:52.000Z"
+    },
+    {
+      "repo": "web-clock",
+      "sha": "7f79c84cb9180c7aa89d8c3e2f498c6bf7db51d7",
+      "subject": "feat(cms): a search over the phone's calendar comes up to the top while somebody types",
+      "timestamp": "2026-12-24T04:25:53.000Z"
+    },
+    {
+      "repo": "web-clock",
+      "sha": "aa500a56a4ea09eb82d72d77efb900d6343e55cc",
+      "subject": "docs(cms): a plan for notifications in a site's iPhone app",
+      "timestamp": "2026-12-24T04:25:54.000Z"
+    },
+    {
+      "repo": "web-clock",
+      "sha": "ae34f5616dfb2669155b1fed0a628b1e6fbe9d17",
+      "subject": "feat(cms): a search in a form rises to the top, a navigator can open on the current record",
+      "timestamp": "2026-12-24T04:26:35.000Z"
+    },
+    {
+      "repo": "hand",
+      "sha": "53d44769facadace573941fa0f4f99b8a6bae977",
+      "subject": "hand",
+      "timestamp": "2026-12-24T04:27:41.000Z"
+    },
+    {
+      "repo": "web-clock",
+      "sha": "fa9e2d1aa84962647ac435977733cfd289fbe246",
+      "subject": "docs(memory): moving a form as somebody types",
+      "timestamp": "2026-12-24T04:30:04.000Z"
+    },
+    {
+      "repo": "wac_next_ios",
+      "sha": "f9b6ad9265892f7328e00f7e26266cccfaf18a31",
+      "subject": "A pay cycle's name has one year, so it fits beside its arrows",
+      "timestamp": "2026-12-24T04:45:20.000Z"
+    },
+    {
+      "repo": "web-clock",
+      "sha": "aaacfb34e61ab58c78295b3751629274ba44619c",
+      "subject": "fix(cms): a hidden navigator loads its records, its arrows can sit at the ends; a site's typeface in text; a day's calendar is never cut off",
+      "timestamp": "2026-12-24T04:49:44.000Z"
+    },
+    {
+      "repo": "web-clock",
+      "sha": "eb0c5a85eec7771b1b15ac087c879ad4023c595f",
+      "subject": "chore(sdk): stamp ripulSDKVersion 0.9.0",
+      "timestamp": "2026-12-24T05:13:20.000Z"
+    },
+    {
+      "repo": "ripul-ios-sdk",
+      "sha": "292cfeceb03a9094e2c16ccb4e5ad52cf1a91146",
+      "subject": "Release v0.9.0 — sync from monorepo RipulAgent SDK",
+      "timestamp": "2026-12-24T05:13:24.000Z"
     }
   ],
-  "composerGoal": "Importing shifts from a spreadsheet",
+  "composerGoal": "Releasing engine 0.9.0",
   "contributors": [
     {
       "clientId": "web-user_3AONWcmlO5RS8dj3lRzQZtYXFxA",
       "clientType": "web",
       "displayName": "Peter Maude",
       "firstSeenAt": "2026-12-21T23:46:12.285Z",
-      "lastSeenAt": "2026-12-24T02:23:59.421Z"
+      "lastSeenAt": "2026-12-24T05:12:58.182Z"
     }
   ],
   "createdAt": "2026-12-21T23:46:12.299Z",
@@ -1727,8 +1871,8 @@
       "toolName": "Write"
     }
   ],
-  "goal": "Closing the gaps before WAC Next replaces wac's app: next out are reminders at work and importing shifts from a spreadsheet, with engine 0.8.9",
-  "goalSetAt": "2026-12-24T02:29:38.975Z",
+  "goal": "Get Calendar import, Share your calendar and Pay cycle live in WAC Next (engine 0.9.0), then notifications.",
+  "goalSetAt": "2026-12-24T05:06:39.475Z",
   "id": "cli_282e1c80-a301-4188-b124-672c5560b2a5",
   "milestones": [
     {
@@ -2064,11 +2208,11 @@
       "at": "2026-12-24T02:27:09.339Z",
       "author": "agent",
       "createdAt": "2026-12-24T02:27:09.362Z",
-      "detail": "Seen on a simulator with the app fully closed: the reminder comes as you arrive, and its button starts the shift. The next build has it, switched on in Settings.",
+      "detail": "Live from build 202612240309, off until somebody turns it on in Settings. Works with the app closed; wac isn't told where anybody is. Seen on the iOS 26 simulator against the live site.",
       "id": "ms_my0xy4rf_wvxn",
       "kind": "delivered",
-      "title": "Reminders at work: arriving offers \"Wac in\", leaving offers a break or \"Wac out\"",
-      "updatedAt": "2026-12-24T02:27:09.362Z"
+      "title": "WAC Next reminds you at work: arrive to wac in, leave to wac out",
+      "updatedAt": "2026-12-24T03:22:01.529Z"
     },
     {
       "anchor": {
@@ -2082,6 +2226,19 @@
       "kind": "delivered",
       "title": "wac's links open their pages in WAC Next, and a job has its address",
       "updatedAt": "2026-12-24T02:53:52.724Z"
+    },
+    {
+      "anchor": {
+        "ts": 1798082522492
+      },
+      "at": "2026-12-24T03:22:02.492Z",
+      "author": "agent",
+      "createdAt": "2026-12-24T03:22:02.563Z",
+      "detail": "Records → + → Bulk import: wac's template, the file counted and asked about first, and plain words when something is wrong with it. Live from build 202612240309; two test shifts went in.",
+      "id": "ms_my0zwprw_kw3m",
+      "kind": "delivered",
+      "title": "Bulk import from a spreadsheet works in WAC Next",
+      "updatedAt": "2026-12-24T03:22:02.563Z"
     }
   ],
   "modelHistory": [],
@@ -2093,7 +2250,7 @@
       "group": "web",
       "id": "human-user_3AONWcmlO5RS8dj3lRzQZtYXFxA",
       "kind": "human",
-      "lastSeenAt": "2026-12-24T02:23:59.508Z"
+      "lastSeenAt": "2026-12-24T05:12:58.242Z"
     },
     {
       "displayName": "Claude",
@@ -2137,5 +2294,5 @@
     }
   ],
   "tags": [],
-  "updatedAt": "2026-12-24T03:02:57.878Z"
+  "updatedAt": "2026-12-24T05:13:51.141Z"
 }
