@@ -1781,6 +1781,12 @@
       "sha": "97b0105b13077ac2d27e6b66f29ee52082e4dd78",
       "subject": "The wac in button grows with its words at the largest text sizes, and a test keeps the room for larger text",
       "timestamp": "2026-12-24T06:40:22.000Z"
+    },
+    {
+      "repo": "wac_next_ios",
+      "sha": "1e81c2e3eec8c9229b0ed4aeb9b49b0786c6eeac",
+      "subject": "Home's figures are read in order by VoiceOver",
+      "timestamp": "2026-12-24T06:50:46.000Z"
     }
   ],
   "composerGoal": "Larger text, then notifications",
@@ -2379,5 +2385,5 @@
     }
   ],
   "tags": [],
-  "updatedAt": "2026-12-24T06:50:49.550Z"
+  "updatedAt": "2026-12-24T06:53:15.827Z"
 }
