@@ -1835,16 +1835,838 @@
       "sha": "e738eb697e5e5d096a07cc58b2984742eecaf592",
       "subject": "wac's notifications open the right page and their buttons work, and Settings shows what the phone allows",
       "timestamp": "2026-12-24T07:12:05.000Z"
+    },
+    {
+      "repo": "wac_next_ios",
+      "sha": "ec94408ab4c71884cdf00bf53ade4d595f159c76",
+      "subject": "A shift's map stands among its files, and wac can be told where a phone is (neither published yet)",
+      "timestamp": "2026-12-24T07:18:20.000Z"
+    },
+    {
+      "repo": "wac_next_ios",
+      "sha": "0de68aa173e7707e7717d41f1668f8a95a89d305",
+      "subject": "What a store build needs: the reasons Apple asks for, words for saving a picture, and a list of the rest",
+      "timestamp": "2026-12-24T07:20:17.000Z"
+    },
+    {
+      "repo": "web-clock",
+      "sha": "827d267b5d7d6522f855c73e0c50f2f48ae6768d",
+      "subject": "feat(sdk): the engine states why it uses what Apple asks the reason for",
+      "timestamp": "2026-12-24T07:20:18.000Z"
+    },
+    {
+      "repo": "web-clock",
+      "sha": "395b33b2f6c974d79f4a61076e93633bfa48b49d",
+      "subject": "fix(cms): the site schema compiles again",
+      "timestamp": "2026-12-24T07:27:29.000Z"
+    },
+    {
+      "repo": "wac_next_ios",
+      "sha": "1d229a33a74f39e6af25d56227eac9e68faf997f",
+      "subject": "An exclusive offer gives its own code, and archived jobs can be seen and brought back (not published yet)",
+      "timestamp": "2026-12-24T07:27:57.000Z"
+    },
+    {
+      "repo": "wac_next_ios",
+      "sha": "d4623ba1de9ab96bb3e77ed2c3b0e18cea31310c",
+      "subject": "Five more things wac's app does that WAC Next can't yet, found by going through every service it calls",
+      "timestamp": "2026-12-24T07:32:41.000Z"
+    },
+    {
+      "repo": "wac_next_ios",
+      "sha": "0be085539d4b0fd61c0b7a44ff888247d7a58eb2",
+      "subject": "Money Manager works its pay period out as wac's app does, lists every bill in it, and takes payments that happen once (not published yet)",
+      "timestamp": "2026-12-24T07:47:03.000Z"
+    },
+    {
+      "repo": "wac_next_ios",
+      "sha": "a177a49299cf97455456deb160c2a78987125fac",
+      "subject": "Money Manager: a one-off has a save and a delete of its own, so its number is never taken for a regular bill's",
+      "timestamp": "2026-12-24T07:51:12.000Z"
+    },
+    {
+      "repo": "wac_next_ios",
+      "sha": "963d07186ea44ba474ed6f0b658136a3eacd5e73",
+      "subject": "Money Manager's pages, drafted: the ring, the bills round payday, one-offs, the regular bills and the month (not published yet)",
+      "timestamp": "2026-12-24T07:52:37.000Z"
+    },
+    {
+      "repo": "web-clock",
+      "sha": "3caa0ef935f2ff6317645c9b2c0e6e6297d0f0ea",
+      "subject": "feat(cms): a review can offer the rest at once, one by one and in the site's words, and a library may hold 256 operations",
+      "timestamp": "2026-12-24T07:58:25.000Z"
+    },
+    {
+      "repo": "web-clock",
+      "sha": "edd18d975a9b722fa799b1753bac62d8a7fa4d34",
+      "subject": "feat(ios-sdk): a ring with words in it, and the rest of a review at once, as the website has them",
+      "timestamp": "2026-12-24T07:58:31.000Z"
+    },
+    {
+      "repo": "web-clock",
+      "sha": "9cd39b59b5b1285a275f785828703b7522ec9a0a",
+      "subject": "feat(cms): a review can offer the rest at once, one by one and in the site's words, and a library may hold 256 operations",
+      "timestamp": "2026-12-24T07:58:34.000Z"
+    },
+    {
+      "repo": "web-clock",
+      "sha": "de381fc54db1f4a525021bbb12f377275c0c4385",
+      "subject": "feat(ios-sdk): a ring with words in it, and the rest of a review at once, as the website has them",
+      "timestamp": "2026-12-24T07:58:34.000Z"
+    },
+    {
+      "repo": "wac_next_ios",
+      "sha": "118eecf21a5500154ce9ca2c90a2cc8ce0173125",
+      "subject": "Pending approval can approve the rest of a job's entries and switch Auto-approve on, asked as wac's app asks it (not published yet)",
+      "timestamp": "2026-12-24T07:59:29.000Z"
+    },
+    {
+      "repo": "wac_next_ios",
+      "sha": "2717ecb9531bcd0bb242db2d35bed4122c3d6c32",
+      "subject": "Jobs connected to an employer are a piece of work of their own, and wac's to decide; what is written for Money Manager and approving",
+      "timestamp": "2026-12-24T08:00:06.000Z"
+    },
+    {
+      "repo": "wac_next_ios",
+      "sha": "ab9cb348dbced18cb046c7f1c612f0e0f84936c8",
+      "subject": "Merge the route map and the phone's address into the rest that waits for engine 0.10.1",
+      "timestamp": "2026-12-24T08:03:36.000Z"
+    },
+    {
+      "repo": "wac_next_ios",
+      "sha": "470be4205b4fdad3e8dabc56b5677ba113d17b98",
+      "subject": "Memory: what wac's server gets wrong about Money Manager",
+      "timestamp": "2026-12-24T08:04:10.000Z"
+    },
+    {
+      "repo": "wac_next_ios",
+      "sha": "8ea5bc30b569a07ca4f2f1278cc2bb54d2d0ce6a",
+      "subject": "Money Manager's drafts: no limit on the bills listed",
+      "timestamp": "2026-12-24T08:05:05.000Z"
+    },
+    {
+      "repo": "web-clock",
+      "sha": "dedc1b0af82c0fb56f3e4972f1e69bc2f6820f5d",
+      "subject": "docs(cms): what became of the phone's calendar in the plan",
+      "timestamp": "2026-12-24T08:09:48.000Z"
+    },
+    {
+      "repo": "web-clock",
+      "sha": "4f8de7bbe74dc439431cc2cfd4c80558e8c32f95",
+      "subject": "test(ios-sdk): which records the rest of a review saves, and what it says",
+      "timestamp": "2026-12-24T08:10:55.000Z"
+    },
+    {
+      "repo": "web-clock",
+      "sha": "9e6c507967d5393fa4befa08a06111fb0212f95b",
+      "subject": "feat(cms): a choice can follow from what is typed, until the person makes their own",
+      "timestamp": "2026-12-24T08:18:17.000Z"
+    },
+    {
+      "repo": "web-clock",
+      "sha": "c91c399bdfbad37008d473db5b21091b9d9bd972",
+      "subject": "feat(ios-sdk): a choice can follow from what is typed, as on the website",
+      "timestamp": "2026-12-24T08:18:17.000Z"
+    },
+    {
+      "repo": "web-clock",
+      "sha": "8658f1f4cfb4e21bb22e0e773d78b6115ab92a9e",
+      "subject": "feat(cms): a choice can follow from what is typed, until the person makes their own",
+      "timestamp": "2026-12-24T08:18:19.000Z"
+    },
+    {
+      "repo": "web-clock",
+      "sha": "88d393b74e872885d6e0a94fe4474e0e017f0370",
+      "subject": "feat(ios-sdk): a ring with words in it, and the rest of a review at once, as the website has them",
+      "timestamp": "2026-12-24T08:18:21.000Z"
+    },
+    {
+      "repo": "web-clock",
+      "sha": "6d434533c33b11e68aea7ea02a86b82bcd100ce8",
+      "subject": "docs(cms): what became of the phone's calendar in the plan",
+      "timestamp": "2026-12-24T08:18:22.000Z"
+    },
+    {
+      "repo": "web-clock",
+      "sha": "12ae11d210d7df65e4033edd139c553e213aabca",
+      "subject": "test(ios-sdk): which records the rest of a review saves, and what it says",
+      "timestamp": "2026-12-24T08:18:22.000Z"
+    },
+    {
+      "repo": "web-clock",
+      "sha": "0d484ed91f5fe08dfaf11f103a597d3bf65718c5",
+      "subject": "feat(ios-sdk): a choice can follow from what is typed, as on the website",
+      "timestamp": "2026-12-24T08:18:22.000Z"
+    },
+    {
+      "repo": "wac_next_ios",
+      "sha": "4ca48dbc38dd857d9636d3120912aa14a5edd420",
+      "subject": "Adding a job: the industry follows from its name, the likely titles stand first, and one that isn't there can be added (not published yet)",
+      "timestamp": "2026-12-24T08:23:10.000Z"
+    },
+    {
+      "repo": "wac_next_ios",
+      "sha": "1418cdae0566d1db64f4def39b274e0300fe64ac",
+      "subject": "Older entries: an account from before wac's calendar of November 2025 is moved to it from a card on Home (not published yet)",
+      "timestamp": "2026-12-24T08:31:04.000Z"
+    },
+    {
+      "repo": "wac_next_ios",
+      "sha": "5cb87ad419c1cd6d23b9484dd64639c7d12b8764",
+      "subject": "The list: adding a job, entries from before November 2025, and what signing up insists on",
+      "timestamp": "2026-12-24T08:31:37.000Z"
+    },
+    {
+      "repo": "wac_next_ios",
+      "sha": "6290460affdde94676bc5b46772896ee34c1c350",
+      "subject": "Tests refuse what the phone's engine leaves out, and the job guess no longer needs it",
+      "timestamp": "2026-12-24T08:34:34.000Z"
+    },
+    {
+      "repo": "wac_next_ios",
+      "sha": "b24a39a72943271b134964fd16608f0c89164faa",
+      "subject": "The tests open the whole library with what isn't live yet in it",
+      "timestamp": "2026-12-24T08:35:51.000Z"
+    },
+    {
+      "repo": "wac_next_ios",
+      "sha": "5b30f907d018ae0a0d4153d06b5d8d0216b91afe",
+      "subject": "Older entries: the card's answer goes out as the others do",
+      "timestamp": "2026-12-24T08:36:51.000Z"
+    },
+    {
+      "repo": "wac_next_ios",
+      "sha": "7d887dfc2b32cf6a15090b9877454743b959df40",
+      "subject": "Pending approval: a waiting shift can be approved again, Records counts them, and brings up earlier ones (not published yet)",
+      "timestamp": "2026-12-24T08:47:15.000Z"
+    },
+    {
+      "repo": "wac_next_ios",
+      "sha": "3e58bcddfc40e71286e6d8fa25e19c7908c0377e",
+      "subject": "Pending approval: a review shows the server's own copy of each, and only the ones that haven't been closed",
+      "timestamp": "2026-12-24T08:49:52.000Z"
+    },
+    {
+      "repo": "wac_next_ios",
+      "sha": "354cbb8e8182aedf9979a4300658554ee350707d",
+      "subject": "Archived jobs: one can be deleted for good, as in wac's own app; the app is told of every new operation",
+      "timestamp": "2026-12-24T08:52:02.000Z"
+    },
+    {
+      "repo": "wac_next_ios",
+      "sha": "b2ebe35b17b463afed086d0b784bee9e36bcc718",
+      "subject": "The list: approving a planned shift, which job to keep when Premium ends, and the payroll rule",
+      "timestamp": "2026-12-24T08:52:18.000Z"
+    },
+    {
+      "repo": "wac_next_ios",
+      "sha": "c5d6cce2989a4c1c5ab850f5148c96fd7f9fe3b3",
+      "subject": "Which job a free account keeps when it has several, and the new operations where only newer apps read them",
+      "timestamp": "2026-12-24T08:54:29.000Z"
+    },
+    {
+      "repo": "wac_next_ios",
+      "sha": "3b044ad05c782ae6b0729b4b743556c1ef1b1648",
+      "subject": "Which job to keep: Subscribe says what for",
+      "timestamp": "2026-12-24T08:56:03.000Z"
+    },
+    {
+      "repo": "wac_next_ios",
+      "sha": "b6702585e7e35c5bf45f6169e9e0ea264848aed8",
+      "subject": "Memory: how wac's server handles shifts that wait for approval, and what Node's tests let through",
+      "timestamp": "2026-12-24T08:57:15.000Z"
+    },
+    {
+      "repo": "wac_next_ios",
+      "sha": "42b90bee6a3c3361d54e27f5ab00806fd2fadd8a",
+      "subject": "The list: connected jobs have to be there on the day, and the watch can wait (Peter, 24 December)",
+      "timestamp": "2026-12-24T09:00:06.000Z"
+    },
+    {
+      "repo": "wac_next_ios",
+      "sha": "0b025e484e7a51fed8ff2a3d68b1bb532e6a69e2",
+      "subject": "The list: Firebase is a part of the engine, set up in the CMS (Peter, 24 December)",
+      "timestamp": "2026-12-24T09:00:58.000Z"
+    },
+    {
+      "repo": "web-clock",
+      "sha": "8f9e7a7f800461f96f8d950dd132f3f8c36c1b6c",
+      "subject": "feat(cms web): a site's notifications can go through Firebase, named in the site's own settings",
+      "timestamp": "2026-12-24T09:04:55.000Z"
+    },
+    {
+      "repo": "wac_next_ios",
+      "sha": "cfaada1a9f00e7e81a3a21d5ae0ce699d5b7b9ef",
+      "subject": "Plan: jobs connected to an employer",
+      "timestamp": "2026-12-24T09:11:15.000Z"
+    },
+    {
+      "repo": "web-clock",
+      "sha": "e5dc54e07bd6c773286a500b78569727ea780ad9",
+      "subject": "fix(cms ios): the rest of a review's saves run on the main actor, as the page they belong to does",
+      "timestamp": "2026-12-24T09:20:33.000Z"
+    },
+    {
+      "repo": "wac_next_ios",
+      "sha": "7dc81a7224fbca7f0a66e70f2efec46ea69cabf2",
+      "subject": "Approving a waiting shift: the copy of its reading for a finished shift says the same, and a test of its own",
+      "timestamp": "2026-12-24T09:24:50.000Z"
+    },
+    {
+      "repo": "3",
+      "sha": "633ae889a9aef0103d5ef7acf81a73fa23f44307",
+      "subject": "feat(cms): an operation can ask another CMS site, for one that knows its people too",
+      "timestamp": "2026-12-24T09:25:40.000Z"
+    },
+    {
+      "repo": "3",
+      "sha": "f67ce62c027efb776d52e554b0be5c45554776ef",
+      "subject": "feat(cms): an operation can ask another CMS site, for one that knows its people too",
+      "timestamp": "2026-12-24T09:25:48.000Z"
+    },
+    {
+      "repo": "web-clock",
+      "sha": "7e1551a253ce28ac9a1b85d760a220b7a2749c32",
+      "subject": "feat(cms ios): a site's notifications can come through a service of its server's choosing, a part the app's build adds",
+      "timestamp": "2026-12-24T09:25:48.000Z"
+    },
+    {
+      "repo": "web-clock",
+      "sha": "b6ee808be37a34a992becf658f82c71a2564ced0",
+      "subject": "feat(cms): an operation can ask another CMS site, for one that knows its people too",
+      "timestamp": "2026-12-24T09:25:48.000Z"
+    },
+    {
+      "repo": "web-clock",
+      "sha": "b3b8dc91dfbb01b7197be4adfe0315fdc93671c4",
+      "subject": "feat(ios-sdk): a ring with words in it, and the rest of a review at once, as the website has them",
+      "timestamp": "2026-12-24T09:25:54.000Z"
+    },
+    {
+      "repo": "web-clock",
+      "sha": "c6033f17fc5537159f7aee8fdd3ff611a684bded",
+      "subject": "docs(cms): what became of the phone's calendar in the plan",
+      "timestamp": "2026-12-24T09:25:54.000Z"
+    },
+    {
+      "repo": "web-clock",
+      "sha": "57b8dd0a12f793bfaf570aa3eaacc9311ba2e481",
+      "subject": "test(ios-sdk): which records the rest of a review saves, and what it says",
+      "timestamp": "2026-12-24T09:25:55.000Z"
+    },
+    {
+      "repo": "web-clock",
+      "sha": "cf7269262527c5b71b4ade03c6e85dcf0ea5ad7a",
+      "subject": "feat(ios-sdk): a choice can follow from what is typed, as on the website",
+      "timestamp": "2026-12-24T09:25:55.000Z"
+    },
+    {
+      "repo": "web-clock",
+      "sha": "47c95c4c2ca10d39d27addb256a2d8b16bb85096",
+      "subject": "feat(cms web): a site's notifications can go through Firebase, named in the site's own settings",
+      "timestamp": "2026-12-24T09:25:55.000Z"
+    },
+    {
+      "repo": "web-clock",
+      "sha": "65ea59d7d9da63b4162aaa0b28231f1394611bad",
+      "subject": "fix(cms ios): the rest of a review's saves run on the main actor, as the page they belong to does",
+      "timestamp": "2026-12-24T09:25:56.000Z"
+    },
+    {
+      "repo": "web-clock",
+      "sha": "8724b408df29ebb10cae3fba20fe9ce59015cd51",
+      "subject": "feat(cms ios): a site's notifications can come through a service of its server's choosing, a part the app's build adds",
+      "timestamp": "2026-12-24T09:25:56.000Z"
+    },
+    {
+      "repo": "web-clock",
+      "sha": "7acc08f1eb89a654c7e63edefe6bb5983eb61ca8",
+      "subject": "feat(cms): an operation can ask another CMS site, for one that knows its people too",
+      "timestamp": "2026-12-24T09:25:56.000Z"
+    },
+    {
+      "repo": "3",
+      "sha": "347accd2afa51427981e851142ac82a3058ffbfd",
+      "subject": "fix(cms ios): the calendar's search listens to the keyboard only while somebody types, so Ripul's own app builds again",
+      "timestamp": "2026-12-24T09:29:22.000Z"
+    },
+    {
+      "repo": "web-clock",
+      "sha": "fbac997fc7985d3fd02705e14feee31413abbfbf",
+      "subject": "feat(cms ios): a site's own actions can run by themselves, as its app opens or comes back",
+      "timestamp": "2026-12-24T09:30:02.000Z"
+    },
+    {
+      "repo": "web-clock",
+      "sha": "6c5aedc9b19169159721cba4a13bde4b4c210e20",
+      "subject": "feat(ios-sdk): a ring with words in it, and the rest of a review at once, as the website has them",
+      "timestamp": "2026-12-24T09:30:04.000Z"
+    },
+    {
+      "repo": "web-clock",
+      "sha": "6c77dbacef22499289e8e310512e3a48e053a008",
+      "subject": "docs(cms): what became of the phone's calendar in the plan",
+      "timestamp": "2026-12-24T09:30:04.000Z"
+    },
+    {
+      "repo": "web-clock",
+      "sha": "54fd76fdf5391fddbbc552fdacb9b93b0f5acc09",
+      "subject": "test(ios-sdk): which records the rest of a review saves, and what it says",
+      "timestamp": "2026-12-24T09:30:04.000Z"
+    },
+    {
+      "repo": "web-clock",
+      "sha": "79a7caf42aa0de2cb2fcb11e0f49b8ffcf8f5d3d",
+      "subject": "feat(ios-sdk): a choice can follow from what is typed, as on the website",
+      "timestamp": "2026-12-24T09:30:05.000Z"
+    },
+    {
+      "repo": "web-clock",
+      "sha": "625b39b40d9ddee82010d27cf670f65c5e893a22",
+      "subject": "feat(cms web): a site's notifications can go through Firebase, named in the site's own settings",
+      "timestamp": "2026-12-24T09:30:05.000Z"
+    },
+    {
+      "repo": "web-clock",
+      "sha": "d22918b5b0a50acf27c6d4c707f75dd0a36bcc2a",
+      "subject": "fix(cms ios): the rest of a review's saves run on the main actor, as the page they belong to does",
+      "timestamp": "2026-12-24T09:30:05.000Z"
+    },
+    {
+      "repo": "web-clock",
+      "sha": "2237502c4866b03181119b5821e8b333bde28d41",
+      "subject": "feat(cms ios): a site's notifications can come through a service of its server's choosing, a part the app's build adds",
+      "timestamp": "2026-12-24T09:30:06.000Z"
+    },
+    {
+      "repo": "web-clock",
+      "sha": "d84307eae8fa1e65b1de651ef830281a98943feb",
+      "subject": "feat(cms): an operation can ask another CMS site, for one that knows its people too",
+      "timestamp": "2026-12-24T09:30:06.000Z"
+    },
+    {
+      "repo": "web-clock",
+      "sha": "90f0ffbe3fe857f88c13bb39d3712d2e94f07bdd",
+      "subject": "feat(cms ios): a site's own actions can run by themselves, as its app opens or comes back",
+      "timestamp": "2026-12-24T09:30:06.000Z"
+    },
+    {
+      "repo": "wac_next_ios",
+      "sha": "98827ff71e54e5a3249c144fc432448a50fd324b",
+      "subject": "A planned shift that wac's server has made a copy of can be approved, and kept as planned (B178)",
+      "timestamp": "2026-12-24T09:42:57.000Z"
+    },
+    {
+      "repo": "wac_next_ios",
+      "sha": "0fd645ab3ae39c0bb7f9ea0be7607982576d3e18",
+      "subject": "Test: an approved entry may have other times than its plan, one kept as planned may not",
+      "timestamp": "2026-12-24T09:43:16.000Z"
+    },
+    {
+      "repo": "wac_next_ios",
+      "sha": "b1ab9bd144115c5ba5aec083a12e2d5cfa8da8c1",
+      "subject": "The list: approving a planned shift works; bringing up what waits is still to come",
+      "timestamp": "2026-12-24T09:44:17.000Z"
+    },
+    {
+      "repo": "wac_next_ios",
+      "sha": "780ad615d614698809f79b0f8f7a58e0e7f28037",
+      "subject": "Money Manager: no money set yet is an empty field, and on a payday the date says it is the next one",
+      "timestamp": "2026-12-24T09:52:00.000Z"
+    },
+    {
+      "repo": "web-clock",
+      "sha": "c0794aba846e9f717f6906eadfbb55c42189f58b",
+      "subject": "feat(cms web): a site's own actions can run by themselves on its website too, with a tool and checks",
+      "timestamp": "2026-12-24T09:53:30.000Z"
+    },
+    {
+      "repo": "web-clock",
+      "sha": "aa6c6b6e96f0bb60faff1229d1f1ffaa26595f39",
+      "subject": "docs(cms): actions a site runs by itself",
+      "timestamp": "2026-12-24T09:55:33.000Z"
+    },
+    {
+      "repo": "web-clock",
+      "sha": "da509ed7e1f69d06dcff269e85c3241a51e879d4",
+      "subject": "test(ios-sdk): the ring among the kinds of node, and a service that has somebody to tell",
+      "timestamp": "2026-12-24T09:56:57.000Z"
+    },
+    {
+      "repo": "web-clock",
+      "sha": "dd4b019c98ada04d9f21a93a4646b650142ba9fd",
+      "subject": "feat(ios-sdk): a ring with words in it, and the rest of a review at once, as the website has them",
+      "timestamp": "2026-12-24T09:57:06.000Z"
+    },
+    {
+      "repo": "web-clock",
+      "sha": "b3ffff93b064ae57fadb9d436596f3c45982afc2",
+      "subject": "docs(cms): what became of the phone's calendar in the plan",
+      "timestamp": "2026-12-24T09:57:07.000Z"
+    },
+    {
+      "repo": "web-clock",
+      "sha": "d2ee68a8a146d47da08c1902de9e77d6eb6a21c1",
+      "subject": "test(ios-sdk): which records the rest of a review saves, and what it says",
+      "timestamp": "2026-12-24T09:57:07.000Z"
+    },
+    {
+      "repo": "web-clock",
+      "sha": "edc34059bbccb7bb57cb6bc7f6417d86ce4427c1",
+      "subject": "feat(ios-sdk): a choice can follow from what is typed, as on the website",
+      "timestamp": "2026-12-24T09:57:08.000Z"
+    },
+    {
+      "repo": "web-clock",
+      "sha": "109903d3fff10af17029f1fec831c14a3b956029",
+      "subject": "feat(cms web): a site's notifications can go through Firebase, named in the site's own settings",
+      "timestamp": "2026-12-24T09:57:09.000Z"
+    },
+    {
+      "repo": "web-clock",
+      "sha": "2f58736e0644f6a0158a6f438e95443f55579e21",
+      "subject": "fix(cms ios): the rest of a review's saves run on the main actor, as the page they belong to does",
+      "timestamp": "2026-12-24T09:57:09.000Z"
+    },
+    {
+      "repo": "web-clock",
+      "sha": "1f7d5440c832237f454cf3bcf2c22307f43e65f8",
+      "subject": "feat(cms ios): a site's notifications can come through a service of its server's choosing, a part the app's build adds",
+      "timestamp": "2026-12-24T09:57:10.000Z"
+    },
+    {
+      "repo": "web-clock",
+      "sha": "a45954c0d37bf86bd8fc53ad7d8597ba029f846a",
+      "subject": "feat(cms): an operation can ask another CMS site, for one that knows its people too",
+      "timestamp": "2026-12-24T09:57:10.000Z"
+    },
+    {
+      "repo": "web-clock",
+      "sha": "7bfcbad7eaa26c5c79193c1529418ce1e84238a2",
+      "subject": "feat(cms ios): a site's own actions can run by themselves, as its app opens or comes back",
+      "timestamp": "2026-12-24T09:57:10.000Z"
+    },
+    {
+      "repo": "web-clock",
+      "sha": "0f80ecd21ec16fee12e764214e62e13cb4219bfe",
+      "subject": "feat(cms web): a site's own actions can run by themselves on its website too, with a tool and checks",
+      "timestamp": "2026-12-24T09:57:11.000Z"
+    },
+    {
+      "repo": "web-clock",
+      "sha": "39270d3d6719b0ac0459674d56ad980f61affd19",
+      "subject": "docs(cms): actions a site runs by itself",
+      "timestamp": "2026-12-24T09:57:11.000Z"
+    },
+    {
+      "repo": "web-clock",
+      "sha": "0b053dcd5adaee070a11ab1784e7a0ba8dd054aa",
+      "subject": "test(ios-sdk): the ring among the kinds of node, and a service that has somebody to tell",
+      "timestamp": "2026-12-24T09:57:11.000Z"
+    },
+    {
+      "repo": "wac_next_ios",
+      "sha": "7397adc0d0750d289b551be18081de5e4e76c4f1",
+      "subject": "The phone build is optimised, as Ripul's own is; a bill's picture is chosen from the pictures themselves",
+      "timestamp": "2026-12-24T10:05:34.000Z"
+    },
+    {
+      "repo": "web-clock",
+      "sha": "9a5eb8756879c834708ae360ea4eec8a1fc205eb",
+      "subject": "fix(cms ios): a form whose sums use one another no longer runs out of stack; a choice of icons can be pictures",
+      "timestamp": "2026-12-24T10:05:45.000Z"
+    },
+    {
+      "repo": "web-clock",
+      "sha": "e10abff7b212cf54db8de53430215d037729b61b",
+      "subject": "feat(ios-sdk): a ring with words in it, and the rest of a review at once, as the website has them",
+      "timestamp": "2026-12-24T10:09:22.000Z"
+    },
+    {
+      "repo": "web-clock",
+      "sha": "de62328f7f21363a33d53fe4286c337cd50a6032",
+      "subject": "docs(cms): what became of the phone's calendar in the plan",
+      "timestamp": "2026-12-24T10:09:22.000Z"
+    },
+    {
+      "repo": "web-clock",
+      "sha": "021ce889a92b61177fc45f0429895476349fc491",
+      "subject": "test(ios-sdk): which records the rest of a review saves, and what it says",
+      "timestamp": "2026-12-24T10:09:23.000Z"
+    },
+    {
+      "repo": "web-clock",
+      "sha": "39745c46b55ac966ad4f0d5ebec1ec81cd952691",
+      "subject": "feat(ios-sdk): a choice can follow from what is typed, as on the website",
+      "timestamp": "2026-12-24T10:09:23.000Z"
+    },
+    {
+      "repo": "web-clock",
+      "sha": "2dd4abb27f395de4a2f1556de193426c5208150a",
+      "subject": "feat(cms web): a site's notifications can go through Firebase, named in the site's own settings",
+      "timestamp": "2026-12-24T10:09:24.000Z"
+    },
+    {
+      "repo": "web-clock",
+      "sha": "5c8986cb6d055824a1006fa0cc92242e2d03762d",
+      "subject": "fix(cms ios): the rest of a review's saves run on the main actor, as the page they belong to does",
+      "timestamp": "2026-12-24T10:09:24.000Z"
+    },
+    {
+      "repo": "web-clock",
+      "sha": "042f40e10441f828f6bc3799353892b837494576",
+      "subject": "feat(cms ios): a site's notifications can come through a service of its server's choosing, a part the app's build adds",
+      "timestamp": "2026-12-24T10:09:24.000Z"
+    },
+    {
+      "repo": "web-clock",
+      "sha": "a2cb5b515312636aca44c4e3be4e601eaaed3bd3",
+      "subject": "feat(cms): an operation can ask another CMS site, for one that knows its people too",
+      "timestamp": "2026-12-24T10:09:25.000Z"
+    },
+    {
+      "repo": "web-clock",
+      "sha": "51a3439ae458e25549262c6303ad547f8174ab2b",
+      "subject": "feat(cms ios): a site's own actions can run by themselves, as its app opens or comes back",
+      "timestamp": "2026-12-24T10:09:25.000Z"
+    },
+    {
+      "repo": "web-clock",
+      "sha": "a249e360481e317a60cc343a2f648ed97f1ad648",
+      "subject": "feat(cms web): a site's own actions can run by themselves on its website too, with a tool and checks",
+      "timestamp": "2026-12-24T10:09:25.000Z"
+    },
+    {
+      "repo": "web-clock",
+      "sha": "3c2da0540fa00aa61c9ce74a95dab1207ce62c8f",
+      "subject": "docs(cms): actions a site runs by itself",
+      "timestamp": "2026-12-24T10:09:26.000Z"
+    },
+    {
+      "repo": "web-clock",
+      "sha": "41d3f1e209d68f362d7f2ddb1dba6e096450a9ce",
+      "subject": "test(ios-sdk): the ring among the kinds of node, and a service that has somebody to tell",
+      "timestamp": "2026-12-24T10:09:26.000Z"
+    },
+    {
+      "repo": "web-clock",
+      "sha": "cf436fce9f0a5e9585cb2398a7b0699f7975d133",
+      "subject": "fix(cms ios): a form whose sums use one another no longer runs out of stack; a choice of icons can be pictures",
+      "timestamp": "2026-12-24T10:09:26.000Z"
+    },
+    {
+      "repo": "connected-jobs",
+      "sha": "76e4cad1e6feea19d85e2dec3834662eb0959920",
+      "subject": "Connected jobs: an employer's code, read, checked and worded as wac's own app does",
+      "timestamp": "2026-12-24T10:12:32.000Z"
+    },
+    {
+      "repo": "wac_next_ios",
+      "sha": "af2a4192957763a52a0f0e9ff7443ed79e5449c1",
+      "subject": "Light or dark, as each person chooses; signing in and up stay light",
+      "timestamp": "2026-12-24T10:15:15.000Z"
+    },
+    {
+      "repo": "wac_next_ios",
+      "sha": "29118778d2fe901ba8ff43f589d68558528c3920",
+      "subject": "Money Manager: the pictures to choose from have their addresses",
+      "timestamp": "2026-12-24T10:18:18.000Z"
+    },
+    {
+      "repo": "web-clock",
+      "sha": "f995b86147415cf619347e295eb04b3107f25440",
+      "subject": "feat(ios-sdk): a ring with words in it, and the rest of a review at once, as the website has them",
+      "timestamp": "2026-12-24T10:20:48.000Z"
+    },
+    {
+      "repo": "web-clock",
+      "sha": "301d450f6004ff23daaa04c43ad9ef1bb7fb49b0",
+      "subject": "docs(cms): what became of the phone's calendar in the plan",
+      "timestamp": "2026-12-24T10:20:48.000Z"
+    },
+    {
+      "repo": "web-clock",
+      "sha": "09c3d6204e667eef40c59a75840527e1e4a80784",
+      "subject": "test(ios-sdk): which records the rest of a review saves, and what it says",
+      "timestamp": "2026-12-24T10:20:49.000Z"
+    },
+    {
+      "repo": "web-clock",
+      "sha": "415c9d93843f59565d98ce571a7853306cac5f59",
+      "subject": "feat(ios-sdk): a choice can follow from what is typed, as on the website",
+      "timestamp": "2026-12-24T10:20:49.000Z"
+    },
+    {
+      "repo": "web-clock",
+      "sha": "c2b6f8c7d5f5e2a17a1fb05b5ba98ad7d1dcbcf4",
+      "subject": "feat(cms web): a site's notifications can go through Firebase, named in the site's own settings",
+      "timestamp": "2026-12-24T10:20:49.000Z"
+    },
+    {
+      "repo": "web-clock",
+      "sha": "a617327e25853632600f27d31fc726ba8c44452f",
+      "subject": "fix(cms ios): the rest of a review's saves run on the main actor, as the page they belong to does",
+      "timestamp": "2026-12-24T10:20:50.000Z"
+    },
+    {
+      "repo": "web-clock",
+      "sha": "ab7875a871645d14f05f14b8355e10c4ce423dee",
+      "subject": "feat(cms ios): a site's notifications can come through a service of its server's choosing, a part the app's build adds",
+      "timestamp": "2026-12-24T10:20:50.000Z"
+    },
+    {
+      "repo": "web-clock",
+      "sha": "2abcfec25f922517e2e9edee2873d86fabaefaf7",
+      "subject": "feat(cms): an operation can ask another CMS site, for one that knows its people too",
+      "timestamp": "2026-12-24T10:20:50.000Z"
+    },
+    {
+      "repo": "web-clock",
+      "sha": "fc9330c1447655e61f3f1a8c2cd29294b07d767e",
+      "subject": "feat(cms ios): a site's own actions can run by themselves, as its app opens or comes back",
+      "timestamp": "2026-12-24T10:20:51.000Z"
+    },
+    {
+      "repo": "web-clock",
+      "sha": "0cc6f3536f8494ebbbb8dc45ba6083865905504e",
+      "subject": "feat(cms web): a site's own actions can run by themselves on its website too, with a tool and checks",
+      "timestamp": "2026-12-24T10:20:51.000Z"
+    },
+    {
+      "repo": "web-clock",
+      "sha": "d47b6f4fbdf26617e275a86210c9b6411afce54c",
+      "subject": "docs(cms): actions a site runs by itself",
+      "timestamp": "2026-12-24T10:20:51.000Z"
+    },
+    {
+      "repo": "web-clock",
+      "sha": "ee0c12553009e4b877325702221ade893c12ec99",
+      "subject": "test(ios-sdk): the ring among the kinds of node, and a service that has somebody to tell",
+      "timestamp": "2026-12-24T10:20:51.000Z"
+    },
+    {
+      "repo": "web-clock",
+      "sha": "142e0f3dbc46758a3f41af41e29940c9ee14f587",
+      "subject": "fix(cms ios): a form whose sums use one another no longer runs out of stack; a choice of icons can be pictures",
+      "timestamp": "2026-12-24T10:20:52.000Z"
+    },
+    {
+      "repo": "wac_next_ios",
+      "sha": "0434637727c4a7d3e29d020f9def263ad627af31",
+      "subject": "Money Manager: the pictures' label is as quiet as the others",
+      "timestamp": "2026-12-24T10:27:08.000Z"
+    },
+    {
+      "repo": "web-clock",
+      "sha": "fc8783d2eda56a16fd6aa147181b85fc72fe060b",
+      "subject": "fix(cms ios): a suggested answer comes when its question is answered; no second line under an underlined input",
+      "timestamp": "2026-12-24T10:36:16.000Z"
+    },
+    {
+      "repo": "web-clock",
+      "sha": "bb502ad66f4d3ba510f03f7e50d2867708a96917",
+      "subject": "fix(cms ios): a suggested answer comes when its question is answered; no second line under an underlined input",
+      "timestamp": "2026-12-24T10:36:18.000Z"
+    },
+    {
+      "repo": "wac_next_ios",
+      "sha": "7ad76d9694cf20aa25571b555279b7ccff644b6f",
+      "subject": "fix(money manager): a one-off's due date says Select date until one is chosen, as wac's does",
+      "timestamp": "2026-12-24T10:49:05.000Z"
+    },
+    {
+      "repo": "web-clock",
+      "sha": "2cc4120b3b597ba010f173732630f323d6ae6782",
+      "subject": "fix(cms ios): a form no longer freezes as the keyboard goes away",
+      "timestamp": "2026-12-24T10:51:05.000Z"
+    },
+    {
+      "repo": "web-clock",
+      "sha": "618b4d63cc9f8dba6da8c5ef8206d942d487fe20",
+      "subject": "fix(cms ios): a form no longer freezes as the keyboard goes away",
+      "timestamp": "2026-12-24T10:51:06.000Z"
+    },
+    {
+      "repo": "web-clock",
+      "sha": "772ee359897735f792491a238eb15ca9237ef715",
+      "subject": "feat(cms): what an answer sets can be a tick box; an empty date says so; a save button's two lines stand in its middle",
+      "timestamp": "2026-12-24T11:00:19.000Z"
+    },
+    {
+      "repo": "wac_next_ios",
+      "sha": "24bb8c62d8451704e512112432857d785004c4a0",
+      "subject": "feat(records): a new entry starts with Auto-approve as the account has it",
+      "timestamp": "2026-12-24T11:05:41.000Z"
+    },
+    {
+      "repo": "wac_next_ios",
+      "sha": "90a8f1d06c4b313bc25098acdc6e379e15418d72",
+      "subject": "fix(records): what a new entry starts with is never part of what is saved",
+      "timestamp": "2026-12-24T11:11:25.000Z"
+    },
+    {
+      "repo": "wac_next_ios",
+      "sha": "d12eb6eac38c1d73e1cd9c805d66152110426e1a",
+      "subject": "fix(offers): an offer's own code is shown in its sheet",
+      "timestamp": "2026-12-24T11:19:55.000Z"
+    },
+    {
+      "repo": "web-clock",
+      "sha": "ac701211586f82ca6ce5002d6f277561bae75cea",
+      "subject": "fix(cms ios): a save refused on its form no longer puts a warning on every page",
+      "timestamp": "2026-12-24T11:20:29.000Z"
+    },
+    {
+      "repo": "web-clock",
+      "sha": "635fe17c817d9f939961a41c2c8ed35c14c0c7c8",
+      "subject": "feat(cms): what an action gives back can go into the record that is open (after.fillRecord)",
+      "timestamp": "2026-12-24T11:20:30.000Z"
+    },
+    {
+      "repo": "web-clock",
+      "sha": "901899a20185ed47b25731363897832289bdec2b",
+      "subject": "fix(cms ios): a save refused on its form no longer puts a warning on every page",
+      "timestamp": "2026-12-24T11:20:31.000Z"
+    },
+    {
+      "repo": "web-clock",
+      "sha": "bd3bceeaa898bcb4dd30847cf7b38d31a2dcbee7",
+      "subject": "feat(cms): what an action gives back can go into the record that is open (after.fillRecord)",
+      "timestamp": "2026-12-24T11:20:32.000Z"
+    },
+    {
+      "repo": "wac_next_ios",
+      "sha": "f78640875fc6efa51a261d0ac5d98db70a8f5030",
+      "subject": "fix: Scheduled counts what waits for approval, a shift that is due comes first on Home, and every save ends in words",
+      "timestamp": "2026-12-24T11:39:00.000Z"
+    },
+    {
+      "repo": "wac_next_ios",
+      "sha": "574d12aa06c98dccf05e958880c99038c70dc868",
+      "subject": "fix(shifts): a shift's files are read again with its map among them",
+      "timestamp": "2026-12-24T11:44:56.000Z"
+    },
+    {
+      "repo": "wac_next_ios",
+      "sha": "16eba409ef8e9b5ff80a190ebdc98cfd635e83a3",
+      "subject": "fix(records): Worked can be read over the totals in the dark",
+      "timestamp": "2026-12-24T11:47:42.000Z"
+    },
+    {
+      "repo": "ripul-ios-sdk",
+      "sha": "a978fe35a7f4ecd5835ac7c582fbf955d3906a1e",
+      "subject": "Release v0.10.1 — sync from monorepo RipulAgent SDK",
+      "timestamp": "2026-12-24T11:47:56.000Z"
     }
   ],
-  "composerGoal": "A past shift's route map",
+  "composerGoal": "Preparing today's WAC Next release",
   "contributors": [
     {
       "clientId": "web-user_3AONWcmlO5RS8dj3lRzQZtYXFxA",
       "clientType": "web",
       "displayName": "Peter Maude",
       "firstSeenAt": "2026-12-21T23:46:12.285Z",
-      "lastSeenAt": "2026-12-24T05:47:47.711Z"
+      "lastSeenAt": "2026-12-24T11:47:13.756Z"
     }
   ],
   "createdAt": "2026-12-21T23:46:12.299Z",
@@ -1995,10 +2817,18 @@
       "firstSeenAt": "2026-12-22T12:17:04.119Z",
       "lastSeenAt": "2026-12-22T12:17:04.119Z",
       "toolName": "Write"
+    },
+    {
+      "editCount": 2,
+      "fileName": "reference_wac_money_manager_server.md",
+      "filePath": "/Volumes/WD Black 4TB/Checkouts/wac_next_ios/.ripul/memories/reference_wac_money_manager_server.md",
+      "firstSeenAt": "2026-12-24T08:04:08.425Z",
+      "lastSeenAt": "2026-12-24T08:04:08.506Z",
+      "toolName": "Write"
     }
   ],
-  "goal": "WAC Next ready to replace wac's app: a past shift's route map next, then what waits for Peter's answers",
-  "goalSetAt": "2026-12-24T07:14:20.084Z",
+  "goal": "Releasing the rest of today's gaps in WAC Next, then notifications through Firebase and jobs connected to an employer",
+  "goalSetAt": "2026-12-24T09:44:31.900Z",
   "id": "cli_282e1c80-a301-4188-b124-672c5560b2a5",
   "milestones": [
     {
@@ -2404,6 +3234,45 @@
       "kind": "delivered",
       "title": "WAC Next holds at larger text sizes, and VoiceOver reads it properly",
       "updatedAt": "2026-12-24T07:14:20.084Z"
+    },
+    {
+      "anchor": {
+        "ts": 1798102729249
+      },
+      "at": "2026-12-24T08:58:49.249Z",
+      "author": "agent",
+      "createdAt": "2026-12-24T08:58:49.281Z",
+      "detail": "Peter's answer, 24 December: \"Yes, before it ships\". An employer's code fills the job in and keeps it in step, their published rotas arrive, holidays can be asked for, and changes to a worked shift are agreed by both sides.",
+      "id": "ms_my1bxtep_9dtn",
+      "kind": "decided",
+      "title": "Jobs connected to an employer must work before WAC Next ships",
+      "updatedAt": "2026-12-24T08:58:49.281Z"
+    },
+    {
+      "anchor": {
+        "ts": 1798102850780
+      },
+      "at": "2026-12-24T09:00:50.780Z",
+      "author": "agent",
+      "createdAt": "2026-12-24T09:00:50.813Z",
+      "detail": "Peter, 24 December: \"We need to support firebase, but ensure it is done as generically as possible via the cms\". wac's server reaches phones only through Firebase, so WAC Next's notifications wait for it.",
+      "id": "ms_my1c0f6k_ihby",
+      "kind": "decided",
+      "title": "Firebase goes into the engine for any site, set up in the CMS",
+      "updatedAt": "2026-12-24T09:00:50.813Z"
+    },
+    {
+      "anchor": {
+        "ts": 1798105468220
+      },
+      "at": "2026-12-24T09:44:28.220Z",
+      "author": "agent",
+      "createdAt": "2026-12-24T09:44:28.236Z",
+      "detail": "wac's server copies every waiting shift within ten minutes, and WAC Next then opened it as read only. Fixed for everyone at 09:42Z with no new app; seen on a real account before and after.",
+      "id": "ms_my1dkita_v0xe",
+      "kind": "delivered",
+      "title": "Planned shifts can be approved in WAC Next (B178)",
+      "updatedAt": "2026-12-24T09:44:28.236Z"
     }
   ],
   "modelHistory": [],
@@ -2415,7 +3284,7 @@
       "group": "web",
       "id": "human-user_3AONWcmlO5RS8dj3lRzQZtYXFxA",
       "kind": "human",
-      "lastSeenAt": "2026-12-24T05:47:47.779Z"
+      "lastSeenAt": "2026-12-24T11:47:13.848Z"
     },
     {
       "displayName": "Claude",
@@ -2456,8 +3325,18 @@
       "title": "Before WAC Next replaces wac's app",
       "updatedAt": "2026-12-23T18:36:23.421Z",
       "url": "https://github.com/wac-app/wac_next_ios/blob/main/docs/BEFORE_IT_REPLACES_WAC.md"
+    },
+    {
+      "author": "agent",
+      "createdAt": "2026-12-24T09:11:39.438Z",
+      "id": "sc_my1ceboe_ih6m",
+      "key": false,
+      "kind": "url",
+      "title": "Plan: jobs connected to an employer",
+      "updatedAt": "2026-12-24T09:11:39.438Z",
+      "url": "https://github.com/wac-app/wac_next_ios/blob/main/docs/plans/connected-jobs.md"
     }
   ],
   "tags": [],
-  "updatedAt": "2026-12-24T07:14:54.113Z"
+  "updatedAt": "2026-12-24T11:48:00.394Z"
 }
