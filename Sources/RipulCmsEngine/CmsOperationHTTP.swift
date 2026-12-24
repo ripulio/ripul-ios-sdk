@@ -100,7 +100,12 @@ package enum CmsOperationHTTP {
                        reject: spec.bool("rejectIfPresent") != false)
             body = fields
         }
-        return .init(method: method, path: path, query: query, body: body)
+        return .init(method: method, path: path, query: query, body: body, readsSuccess: try readsSuccess(step))
+    }
+
+    private static func readsSuccess(_ step: Row) throws -> Bool {
+        guard step["successPath"] == nil, step["extractRoot"] == nil else { return false }
+        return try (step.object("extract") ?? [:]).values.contains { try V.paths($0.objectValue?["paths"]).contains(["success"]) }
     }
 
     package static func redact(_ value: CmsJSON, path: ArraySlice<String>) -> CmsJSON {

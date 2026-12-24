@@ -421,7 +421,16 @@ struct CmsDeviceSettingBlockView: View {
                 description: block.props.string("description"),
                 theme: runtime.theme
             )
-        default:
+        case "placeReminders":
+            #if os(iOS)
+            CmsPlaceReminderSetting(
+                key: block.props.string("settingKey").map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }.flatMap { $0.isEmpty ? nil : $0 } ?? "place_reminders",
+                label: block.props.string("label") ?? "Remind me at my places",
+                description: block.props.string("description"),
+                theme: runtime.theme
+            )
+            #endif
+        case nil, "", "formPresentation":
             if CmsMasthead.viewerChoiceAllowed(runtime.themeConfig) {
                 CmsFormPresentationPicker(cmsId: runtime.cmsId,
                                           label: block.props.string("label") ?? "Forms open as",
@@ -431,6 +440,9 @@ struct CmsDeviceSettingBlockView: View {
                     .font(runtime.theme.words(.caption))
                     .foregroundStyle(.ripul(.textSecondary))
             }
+        default:
+            // A setting newer than this app. Drawing another one in its place would change the wrong thing.
+            EmptyView()
         }
     }
 }

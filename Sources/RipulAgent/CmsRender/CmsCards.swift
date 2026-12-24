@@ -67,6 +67,34 @@ enum CmsCardCondition: Equatable {
     }
 }
 
+/// `upload: { mutation, inputs?, title?, accept?, check? }`: files a person chooses, each sent to a mutation as its `file`.
+struct CmsCardUpload: Equatable {
+    let mutation: String
+    let inputs: [String: CmsJSON]
+    let title: String?
+    /// File extensions: one file of these kinds. None for photos, a picture from the camera and PDFs.
+    let accept: [String]
+    let check: Check?
+
+    /// Another mutation reads the file first, and what it answers is asked before the file goes on: "12 shifts found. Add
+    /// them?" Its words take slots from that answer, and from the card's row.
+    struct Check: Equatable {
+        let mutation, message: String
+        let title, label: String?
+    }
+
+    init(_ mutation: String, _ o: [String: CmsJSON]) {
+        self.mutation = mutation
+        inputs = o.object("inputs") ?? [:]
+        title = o.string("title")
+        accept = (o["accept"]?.arrayValue ?? []).compactMap { $0.stringValue?.lowercased() }.filter { !$0.isEmpty }
+        check = o.object("check").flatMap { c in
+            guard let mutation = c.string("mutation"), !mutation.isEmpty, let message = c.string("message"), !message.isEmpty else { return nil }
+            return Check(mutation: mutation, message: message, title: c.string("title"), label: c.string("label"))
+        }
+    }
+}
+
 /// What a card or button does.
 enum CmsCardAction: Equatable {
     /// `open: { page, params?, query? }`. The row, with the params over it, becomes the selection of `query`
@@ -91,7 +119,7 @@ enum CmsCardAction: Equatable {
     /// `open: { file: address, title }`: a photo or a PDF in the phone's own viewer (CmsFilePage).
     case openFile(String, title: String?)
     /// `upload: { mutation, inputs?, title? }`: photos and PDFs the person chooses, each kept by the mutation (CmsFileUpload).
-    case upload(String, inputs: [String: CmsJSON], title: String?)
+    case upload(CmsCardUpload)
     case run(String, inputs: [String: CmsJSON], pending: String?)
     case show(String)
     case close
@@ -136,7 +164,7 @@ enum CmsCardAction: Equatable {
             else { return nil }
         } else if let upload = o.object("upload") {
             guard let mutation = upload.string("mutation"), !mutation.isEmpty else { return nil }
-            self = .upload(mutation, inputs: upload.object("inputs") ?? [:], title: upload.string("title"))
+            self = .upload(CmsCardUpload(mutation, upload))
         } else if let run = o.string("run"), !run.isEmpty {
             self = .run(run, inputs: o.object("inputs") ?? [:], pending: o.string("pending"))
         } else if let show = o.string("show"), !show.isEmpty {

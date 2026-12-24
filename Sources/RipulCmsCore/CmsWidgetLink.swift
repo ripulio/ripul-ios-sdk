@@ -5,7 +5,7 @@ import Foundation
 /// own choice lists, and `run`, an action to run once the page is open. Its values are the widget's rows as it
 /// is drawn, so they travel in the link: a tap often starts the app, and what a page is about is usually
 /// chosen in it.
-public struct CmsWidgetLink: Equatable {
+public struct CmsWidgetLink: Codable, Equatable {
     public var page: String
     /// The query whose chosen row the page reads, and that row.
     public var query: String?
@@ -113,6 +113,18 @@ public extension CmsWidgetLink {
     }
 
     package static let waiting = CurrentValueSubject<(link: CmsWidgetLink, at: Date)?, Never>(nil)
+
+    /// A press on one of the app's own notifications (`CmsPlaceReminders`), waiting as a link does. No other app can
+    /// make one, so it needs no secret, and it says for itself when it still applies.
+    package static func pressed(_ link: CmsWidgetLink, when: CmsJSON?) { answers.send((link, when, Date())) }
+
+    package static let answers = CurrentValueSubject<(link: CmsWidgetLink, when: CmsJSON?, at: Date)?, Never>(nil)
+
+    package static func takeAnswer(now: Date = Date()) -> (link: CmsWidgetLink, when: CmsJSON?)? {
+        guard let waited = answers.value else { return nil }
+        answers.send(nil)
+        return now.timeIntervalSince(waited.at) < 600 ? (waited.link, waited.when) : nil
+    }
 
     /// What was asked for, once. After a minute only its page: whoever has just signed in isn't
     /// asking for what was tapped before.

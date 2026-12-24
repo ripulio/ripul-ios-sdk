@@ -56,7 +56,7 @@ struct CmsWidgetSync: ViewModifier {
         if let appGroup {
             content.modifier(CmsWidgetFeeder(runtime: runtime, appGroup: appGroup)).modifier(CmsWidgetPresser(runtime: runtime, appGroup: appGroup))
         } else {
-            content
+            content.modifier(CmsWidgetPresser(runtime: runtime, appGroup: nil))
         }
     }
 }
@@ -250,7 +250,7 @@ private final class CmsBackgroundTime {
 /// until it is done: it would look as if nothing had happened, and be pressed again.
 private struct CmsWidgetPresser: ViewModifier {
     let runtime: CmsRuntime
-    let appGroup: String
+    let appGroup: String?
     @StateObject private var runner = CmsItemActionRunner()
     @State private var pressing = false
 
@@ -261,18 +261,18 @@ private struct CmsWidgetPresser: ViewModifier {
             .onReceive(runtime.widgetPress) { press in
                 guard let press, let action = press.link.run else { return }
                 runtime.widgetPress.value = nil
-                Task { await run(action, press.link, when: press.when) }
+                Task { await run(action, press.link, when: press.when, ours: press.ours) }
             }
     }
 
-    private func run(_ action: String, _ link: CmsWidgetLink, when: CmsJSON?) async {
+    private func run(_ action: String, _ link: CmsWidgetLink, when: CmsJSON?, ours: Bool) async {
         guard !pressing else { return }
         pressing = true
         // Someone who has started a shift puts the phone away: this isn't left half-way.
         let time = CmsBackgroundTime("CMS widget tap")
         defer { pressing = false; time.end() }
-        let key = await Task.detached { [appGroup, siteId = runtime.cmsId] in CmsWidgetStore(appGroup: appGroup, siteId: siteId)?.key() }.value
-        guard let key, link.key == key else {
+        let key = ours ? nil : await Task.detached { [appGroup, siteId = runtime.cmsId] in appGroup.flatMap { CmsWidgetStore(appGroup: $0, siteId: siteId)?.key() } }.value
+        guard ours || (key != nil && link.key == key) else {
             CmsFeatureLog.logger.error("[CMS widget] \(action, privacy: .public) not run: the link isn't from one of this app's widgets")
             return
         }

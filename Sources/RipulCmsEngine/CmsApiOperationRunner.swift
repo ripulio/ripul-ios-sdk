@@ -10,12 +10,16 @@ public struct CmsApiOperationRunner {
         public let path: String
         public let query: [String: String]
         public let body: Row?
+        /// The step reads `success` itself, so it wants the answer that says no as well: what is wrong with a file, or
+        /// whose purchase it is. A transport that refuses `success: false` by itself leaves this one to the plan.
+        public let readsSuccess: Bool
 
-        package init(method: String, path: String, query: [String: String], body: Row?) {
+        package init(method: String, path: String, query: [String: String], body: Row?, readsSuccess: Bool = false) {
             self.method = method
             self.path = path
             self.query = query
             self.body = body
+            self.readsSuccess = readsSuccess
         }
     }
     public typealias Send = (Request) async throws -> Row

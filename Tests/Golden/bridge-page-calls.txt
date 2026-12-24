@@ -1433,7 +1433,7 @@ console: LOG [SESSION-START] stage=ios.bridge_createNewChat_no_webview ts=N
 ## createNewChat / missing
 result: nil
 page saw: []
-nslog: [AgentBridge] createNewChat: unexpected result: Optional(["success": false, "error": "not-ready: the app\'s web layer is still starting up — try again in a moment. (path=/ ready=complete age=Ns globals=0 uaNative=false | was: __ripulCreateChat is not on the page)"])
+nslog: [AgentBridge] createNewChat: unexpected result: Optional(["error": "not-ready: the app\'s web layer is still starting up — try again in a moment. (path=/ ready=complete age=Ns globals=0 uaNative=false | was: __ripulCreateChat is not on the page)", "success": false])
 console: LOG [SESSION-START] stage=ios.bridge_createNewChat_enter ts=N isConnected=false
 console: LOG [SESSION-START] stage=ios.bridge_js_call_start ts=N
 console: WARN [CONN_DIAG] __ripulCreateChat is not on the page yet: waiting while the page starts
@@ -1495,7 +1495,7 @@ console: LOG [SESSION-START] stage=ios.bridge_createNewChat_no_webview ts=N
 ## createNewChat.explicit / missing
 result: nil
 page saw: []
-nslog: [AgentBridge] createNewChat: unexpected result: Optional(["success": false, "error": "not-ready: the app\'s web layer is still starting up — try again in a moment. (path=/ ready=complete age=Ns globals=0 uaNative=false | was: __ripulCreateChat is not on the page)"])
+nslog: [AgentBridge] createNewChat: unexpected result: Optional(["error": "not-ready: the app\'s web layer is still starting up — try again in a moment. (path=/ ready=complete age=Ns globals=0 uaNative=false | was: __ripulCreateChat is not on the page)", "success": false])
 console: LOG [SESSION-START] stage=ios.bridge_createNewChat_enter ts=N isConnected=false
 console: LOG [SESSION-START] stage=ios.bridge_js_call_start ts=N
 console: WARN [CONN_DIAG] __ripulCreateChat is not on the page yet: waiting while the page starts
@@ -2749,12 +2749,12 @@ nslog: [AgentBridge] listRemoteSessions error: A JavaScript exception occurred
 ## listRemoteSessionsAnswer / scalar
 result: "(sessions: [], answered: false)"
 page saw: [["__ripulListRemoteSessions",["mac-1","<undefined>"]]]
-nslog: [AgentBridge] listRemoteSessions: unexpected result type: Optional(7)
+nslog: [AgentBridge] listRemoteSessions: malformed payload for mac-1
 
 ## listRemoteSessionsAnswer / refused
 result: "(sessions: [], answered: false)"
 page saw: [["__ripulListRemoteSessions",["mac-1","<undefined>"]]]
-nslog: [AgentBridge] listRemoteSessions: unexpected result type: Optional({
+nslog: [AgentBridge] listRemoteSessions: malformed payload for mac-1
 
 ## listRemoteSessionsAnswer / answered
 result: "(sessions: [RemoteSessionInfo(id: "s1", sourceChatId: "c1", displayName: "Remote", createdAt: date(1700000000.0), lastModified: date(1700000005.0), isRunning: true, projectName: "p", cwd: "/w", gitBranch: "main", messageCount: 3, provider: "claude-cli", providerLabel: "Claude", model: "m", hostChatId: "h1", machineId: "mac-1", teamVisibility: nil, creatorUserId: nil, startedBy: nil, customTitle: nil, customTitleRenamedAt: nil, aiTitle: nil)], answered: true)"

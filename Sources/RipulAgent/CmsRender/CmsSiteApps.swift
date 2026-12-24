@@ -37,7 +37,17 @@ public struct CmsSiteApp: Equatable, Sendable {
         public static let this = Running(
             app: Bundle.main.bundleIdentifier ?? "",
             version: Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String,
-            build: Bundle.main.object(forInfoDictionaryKey: "CFBundleVersion") as? String)
+            build: numbered(Bundle.main.object(forInfoDictionaryKey: "CFBundleVersion") as? String))
+
+        /// A simulator's build straight from Xcode is number 1, whatever is in it: it can't say how old it is, and
+        /// "Update" would shut its developer out.
+        private static func numbered(_ build: String?) -> String? {
+            #if targetEnvironment(simulator)
+            return build == "1" ? nil : build
+            #else
+            return build
+            #endif
+        }
     }
 
     /// The site's entry for the app that is running, or nil in one that isn't the site's own.

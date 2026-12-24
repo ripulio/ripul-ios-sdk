@@ -485,7 +485,8 @@ public final class CmsRuntime: ObservableObject {
     /// The site's Home Screen widgets, as it declares them (CmsWidgetSync).
     let widgets = CurrentValueSubject<[CmsJSON], Never>([])
     /// A tap on one of them that asks for an action, and when the site says that applies (`CmsWidgetPresser`).
-    let widgetPress = CurrentValueSubject<(link: CmsWidgetLink, when: CmsJSON?)?, Never>(nil)
+    /// `ours`: from one of the app's own notifications, which no other app can send.
+    let widgetPress = CurrentValueSubject<(link: CmsWidgetLink, when: CmsJSON?, ours: Bool)?, Never>(nil)
     func setWidgets(_ declared: [CmsJSON]?) {
         if widgets.value != declared ?? [] { widgets.send(declared ?? []) }
     }
@@ -529,6 +530,9 @@ public final class CmsRuntime: ObservableObject {
     public internal(set) var siteApp: CmsSiteApp?
     /// What an address opens in it (`portalConfig.links`).
     var siteLinks = CmsSiteLinks()
+    /// Notifications at a person's own places (`portalConfig.placeReminders`): nil until the site is read, `null` for one
+    /// with none.
+    let placeReminders = CurrentValueSubject<CmsJSON?, Never>(nil)
     /// Where this runtime resolves its palette and font family from (`.site` default, or `.host` to follow `RipulTheme`).
     @Published public var themeSource: CmsThemeSource = .site
     /// Current effective dark-mode flag (OS color scheme) for system-mode themes.

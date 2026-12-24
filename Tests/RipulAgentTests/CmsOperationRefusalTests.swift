@@ -50,6 +50,30 @@ final class CmsOperationRefusalTests: XCTestCase {
         }
     }
 
+    /// What is wrong with a file, or whose purchase it is, is in the answer that says no. A plan that reads `success`
+    /// itself asks its host for that answer; one that names it as its `successPath` leaves the refusing to the host.
+    func testAPlanThatReadsSuccessAsksForTheAnswerThatSaysNo() async throws {
+        var asked: [Bool] = []
+        func run(_ step: String) async throws -> CmsJSON {
+            let plan = """
+            {"schemaVersion":1,"slug":"look","kind":"write","inputs":[],"allowedOrigins":["test"],
+             "steps":[{"id":"sent","kind":"http","method":"POST","originId":"test","path":"/files","body":{},"marksAcknowledged":true,\(step)}],
+             "output":{"ref":"$steps.sent"}}
+            """
+            let runner = try Runner(functions: [], apiOperations: [json(plan)], host: .init(origin: "test", send: { request in
+                asked.append(request.readsSuccess)
+                return ["success": .bool(false), "notice": .string("Other headings"), "total": .number(0)]
+            }))
+            return try await runner.run("look", inputs: [:], writing: true)
+        }
+        let found = try await run(#""extract":{"saved":{"paths":["success"],"type":"boolean","optional":true},"why":{"paths":["notice"],"optional":true}}"#)
+        XCTAssertEqual(found, .object(["saved": .bool(false), "why": .string("Other headings")]))
+        _ = try await run(#""extract":{"total":{"paths":["total"]}}"#)
+        do { _ = try await run(#""successPath":"success","extract":{"saved":{"paths":["success"]}}"#); XCTFail("Accepted a refusal") }
+        catch { XCTAssertTrue(Runner.refused(error)) }
+        XCTAssertEqual(asked, [true, false, false])
+    }
+
     func testOnlyADefiniteAnswerIsARefusal() {
         XCTAssertTrue(Runner.refused(Runner.Failure.refused))
         for other in [Runner.Failure.uncertain, .unconfirmed, .blocked, .checkpoint] { XCTAssertFalse(Runner.refused(other)) }

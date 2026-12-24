@@ -31,10 +31,12 @@ public struct CmsPortalConfig: Codable, Equatable {
     public var apps: CmsJSON?
     /// What an address opens in the site's own app (`CmsSiteLinks`).
     public var links: CmsJSON?
+    /// Notifications at a person's own places (`CmsPlaceReminder`).
+    public var placeReminders: CmsJSON?
     /// What the site sells and how its server confirms it (`CmsSubscriptions`).
     public var subscriptions: CmsJSON?
 
-    private enum CodingKeys: String, CodingKey { case designs, words, apps, links, subscriptions }
+    private enum CodingKeys: String, CodingKey { case designs, words, apps, links, placeReminders, subscriptions }
 
     public init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
@@ -42,6 +44,7 @@ public struct CmsPortalConfig: Codable, Equatable {
         words = try? c.decodeIfPresent(CmsSiteWords.self, forKey: .words)
         apps = try? c.decodeIfPresent(CmsJSON.self, forKey: .apps)
         links = try? c.decodeIfPresent(CmsJSON.self, forKey: .links)
+        placeReminders = try? c.decodeIfPresent(CmsJSON.self, forKey: .placeReminders)
         subscriptions = try? c.decodeIfPresent(CmsJSON.self, forKey: .subscriptions)
     }
 

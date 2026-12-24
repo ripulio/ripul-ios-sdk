@@ -1,12 +1,17 @@
 #if os(iOS)
 import SwiftUI
 import PhotosUI
+import UniformTypeIdentifiers
 
-/// Choosing photos and PDFs to send: what kind, then the system's picker or its camera, and what went wrong.
+/// Choosing photos and PDFs to send: what kind, then the system's picker or its camera, and what went wrong. Given kinds
+/// of its own, one file of those, straight from the system's picker.
 struct CmsFilePicking: ViewModifier {
     let title: String?
+    var kinds: [UTType] = []
     @Binding var choosing: Bool
     @Binding var busy: Bool
+    /// What a problem is headed with: the page's own words when it has them.
+    private var titled: String? { kinds.isEmpty ? nil : title }
     /// Given what was chosen, once it is copied to the phone. Says why, when some of it wasn't taken.
     let take: @MainActor ([CmsFormAttachment]) async -> String?
     @State private var files = false
@@ -17,13 +22,15 @@ struct CmsFilePicking: ViewModifier {
 
     func body(content: Content) -> some View {
         content
-            .ripulConfirmationDialog(title ?? "Add attachment", isPresented: $choosing, titleVisibility: .hidden) {
+            .ripulConfirmationDialog(title ?? "Add attachment", isPresented: Binding(get: { choosing && kinds.isEmpty }, set: { choosing = $0 }),
+                                     titleVisibility: .hidden) {
                 if CmsCamera.isAvailable { Button("Take a photo") { camera = true } }
                 Button("Upload a photo") { photos = true }
                 Button("Upload PDF") { files = true }
                 Button("Cancel", role: .cancel) {}
             }
-            .fileImporter(isPresented: $files, allowedContentTypes: [.pdf, .image], allowsMultipleSelection: true) { result in
+            .onChange(of: choosing) { _, now in if now, !kinds.isEmpty { (choosing, files) = (false, true) } }
+            .fileImporter(isPresented: $files, allowedContentTypes: kinds.isEmpty ? [.pdf, .image] : kinds, allowsMultipleSelection: kinds.isEmpty) { result in
                 switch result {
                 case .success(let urls): collect { try await CmsFormAttachment.pickedFiles(urls) }
                 case .failure(let error): problem = error.localizedDescription
@@ -51,7 +58,7 @@ struct CmsFilePicking: ViewModifier {
                 }
                 .ignoresSafeArea()
             }
-            .ripulAlert("Attachments", isPresented: Binding(get: { problem != nil }, set: { if !$0 { problem = nil } })) {
+            .ripulAlert(titled ?? "Attachments", isPresented: Binding(get: { problem != nil }, set: { if !$0 { problem = nil } })) {
                 Button("OK", role: .cancel) {}
             } message: { Text(problem ?? "") }
     }
@@ -66,18 +73,17 @@ struct CmsFilePicking: ViewModifier {
     }
 }
 
-/// `upload: { mutation, inputs?, title? }` on a card's button, tap or corner: photos and PDFs the person chooses, each
-/// kept by the mutation as its `file`.
+/// An `upload` on a card's button, tap or corner: the files the person chooses, each kept by the mutation as its `file`.
 struct CmsFileUpload: Identifiable {
     let id = UUID()
-    let mutation: String
+    let spec: CmsCardUpload
+    let row: [String: CmsJSON]
     let params: [String: CmsJSON]
-    let title: String?
 
-    init(_ mutation: String, inputs: [String: CmsJSON], row: [String: CmsJSON]?, title: String?) {
-        self.mutation = mutation
-        self.title = title
-        params = CmsCards.resolvedInputs(inputs, row: row) // plain: each file types them as it is sent
+    init(_ spec: CmsCardUpload, row: [String: CmsJSON]?) {
+        self.spec = spec
+        self.row = row ?? [:]
+        params = CmsCards.resolvedInputs(spec.inputs, row: row) // plain: each file types them as it is sent
     }
 }
 
@@ -89,6 +95,9 @@ struct CmsFileUploadPresenter: ViewModifier {
     @State private var current: CmsFileUpload?
     @State private var choosing = false
     @State private var busy = false
+    /// A file that was read first, and what is asked before it goes on.
+    @State private var found: (file: CmsFormAttachment, title: String, message: String, label: String)?
+    @State private var problem: String?
 
     func body(content: Content) -> some View {
         content
@@ -98,18 +107,53 @@ struct CmsFileUploadPresenter: ViewModifier {
                 request = nil
                 choosing = true
             }
-            .modifier(CmsFilePicking(title: current?.title, choosing: $choosing, busy: $busy, take: send))
+            .modifier(CmsFilePicking(title: current?.spec.title, kinds: (current?.spec.accept ?? []).compactMap { UTType(filenameExtension: $0) },
+                                     choosing: $choosing, busy: $busy, take: take))
+            .ripulAlert(found?.title ?? "", isPresented: Binding(get: { found != nil }, set: { if !$0 { found = nil } })) {
+                if let found { Button(found.label) { goOn(with: found.file) } }
+                Button("Cancel", role: .cancel) {}
+            } message: { Text(found?.message ?? "") }
+            .ripulAlert(titled ?? "Attachments", isPresented: Binding(get: { problem != nil }, set: { if !$0 { problem = nil } })) {
+                Button("OK", role: .cancel) {}
+            } message: { Text(problem ?? "") }
+    }
+
+    private var titled: String? { current?.spec.accept.isEmpty == false ? current?.spec.title : nil }
+
+    private func take(_ files: [CmsFormAttachment]) async -> String? {
+        guard let upload = current, let file = files.first else { return nil }
+        guard let check = upload.spec.check else { return await send(files) }
+        runtime.showNotice("Checking your file…")
+        let checked = await runtime.send(file, with: check.mutation, params: upload.params)
+        runtime.notice = nil
+        switch checked {
+        case .failure(let refusal): return refusal.message
+        case .success(let answer):
+            let row = upload.row.merging(answer?.objectValue ?? [:]) { $1 }
+            func words(_ text: String) -> String { CmsListRowLayout.fill(text, row: row) { CmsColumnPresentation(key: $0, json: [:]) } ?? text }
+            found = (file, words(check.title ?? file.name), words(check.message), check.label ?? "Continue")
+            return nil
+        }
+    }
+
+    private func goOn(with file: CmsFormAttachment) {
+        guard !busy else { return }
+        busy = true
+        Task { @MainActor in
+            defer { busy = false }
+            problem = await send([file])
+        }
     }
 
     private func send(_ files: [CmsFormAttachment]) async -> String? {
         guard let upload = current, !files.isEmpty else { return nil }
         for (sent, file) in files.enumerated() {
             runtime.showNotice(files.count == 1 ? "Adding your file…" : "Adding \(sent + 1) of \(files.count)…")
-            if let refusal = await runtime.attach(file, with: upload.mutation, params: upload.params) {
+            if let refusal = await runtime.attach(file, with: upload.spec.mutation, params: upload.params) {
                 return sent == 0 ? refusal : "\(sent) of \(files.count) were added. " + refusal
             }
         }
-        runtime.showNotice(runtime.mutationDefs[upload.mutation]?.successMessage ?? (files.count == 1 ? "File added" : "\(files.count) files added"))
+        runtime.showNotice(runtime.mutationDefs[upload.spec.mutation]?.successMessage ?? (files.count == 1 ? "File added" : "\(files.count) files added"))
         return nil
     }
 }

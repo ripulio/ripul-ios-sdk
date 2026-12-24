@@ -538,9 +538,9 @@ struct CmsCardsBlockView: View {
             #if os(iOS)
             CmsFilePage.open(address, title: title, row: card.row, query: card.source, runtime: runtime)
             #endif
-        case .upload(let mutation, let inputs, let title):
+        case .upload(let spec):
             #if os(iOS)
-            upload = CmsFileUpload(mutation, inputs: inputs, row: card.row, title: title)
+            upload = CmsFileUpload(spec, row: card.row)
             #endif
         case .gated(let need, let inner):
             if runtime.allows(need, row: card.row, then: inner, query: card.source) {

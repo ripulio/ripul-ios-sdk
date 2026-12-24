@@ -122,14 +122,18 @@ struct CmsWaitingFiles {
 extension CmsRuntime {
     /// Keeps a file through a mutation, as its `file`. Nil once it is there, else why it isn't.
     func attach(_ file: CmsFormAttachment, with mutation: String, params: [String: CmsJSON]) async -> String? {
-        guard let fields = mutationDefs[mutation]?.action?.inputs else { return "Files can't be attached here." }
+        if case .failure(let refusal) = await send(file, with: mutation, params: params) { return refusal.message }
+        return nil
+    }
+
+    /// What a mutation answers, given a file as its `file`. One that answers `{ error }` says what is wrong with it.
+    func send(_ file: CmsFormAttachment, with mutation: String, params: [String: CmsJSON]) async -> Result<CmsJSON?, CmsMutationRefusal> {
+        guard let fields = mutationDefs[mutation]?.action?.inputs else { return .failure(.init(message: "Files can't be attached here.")) }
         let name = CmsUploads.keep(.init(url: file.url, name: file.name, type: file.type))
         defer { CmsUploads.forget(name) }
-        let sent = CmsActionForm.typedParams(fields, values: params.merging(["file": .string(name)]) { $1 })
-        switch await runMutationResult(mutation, params: sent) {
-        case .success: return nil
-        case .failure(let refusal): return refusal.message
-        }
+        let reply = await runMutationResult(mutation, params: CmsActionForm.typedParams(fields, values: params.merging(["file": .string(name)]) { $1 }))
+        if case .success(let answer) = reply, let wrong = answer?.objectValue?.string("error"), !wrong.isEmpty { return .failure(.init(message: wrong)) }
+        return reply
     }
 
     /// The record is saved: its files follow, one after another.

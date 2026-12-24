@@ -918,6 +918,7 @@ private struct CmsAppTabsView: View {
         .modifier(CmsRecordFormPresenter(runtime: runtime, request: $runtime.switchedForm))
         .modifier(CmsRunningActivitySync(runtime: runtime))
         .modifier(CmsWidgetSync(runtime: runtime))
+        .modifier(CmsPlaceReminderSync(runtime: runtime))
         .modifier(CmsLocationTrailSync(runtime: runtime))
         .modifier(CmsOfflineBannerModifier(runtime: runtime, connectivity: runtime.connectivity, outbox: runtime.outbox))
         // Links inside pages (nav blocks, drill links) arrive here.
@@ -946,6 +947,9 @@ private struct CmsAppTabsView: View {
         }
         .onReceive(CmsSiteLinks.waiting) { waited in
             if waited != nil, nav != nil || !hasTabs { followAddress() }
+        }
+        .onReceive(CmsWidgetLink.answers) { waited in
+            if waited != nil, nav != nil || !hasTabs { followAnswer() }
         }
         .onChange(of: runtime.signInGeneration) { _ in followSignIn() }
         .onChange(of: roots.featureSlug) { _ in refreshTabs() }
@@ -1186,6 +1190,7 @@ private struct CmsAppTabsView: View {
         }
         if let link = CmsWidgetLink.take() { follow(link) }
         followAddress()
+        followAnswer()
         if let nav {
             storedTab = nav.selected
             controller.selectedTabID = nav.selected
@@ -1232,8 +1237,10 @@ private struct CmsAppTabsView: View {
     private func follow(_ link: CmsWidgetLink) {
         let offer = runtime.widgets.value.lazy.compactMap { CmsWidgetDeclaration($0)?.offer(link) }.first
         if offer != nil { choose(link) }
+        // Its action goes with its page: a plan that doesn't have the one doesn't run the other.
+        if needsPlan(link.page, params: [:]) { return }
         open(link.page)
-        if let offer, link.run != nil { runtime.widgetPress.value = (link, offer["when"]) }
+        if let offer, link.run != nil { runtime.widgetPress.value = (link, offer["when"], false) }
     }
 
     /// The page an address opens (`portalConfig.links`). The site says which, and what to take from it.
@@ -1241,6 +1248,15 @@ private struct CmsAppTabsView: View {
         guard let url = CmsSiteLinks.take(), let link = runtime.siteLinks.link(for: url) else { return }
         choose(link)
         open(link.page)
+    }
+
+    /// A press on one of the app's own notifications: its page, and what its button does there.
+    private func followAnswer() {
+        guard let (link, when) = CmsWidgetLink.takeAnswer() else { return }
+        choose(link)
+        if needsPlan(link.page, params: [:]) { return }
+        open(link.page)
+        if link.run != nil { runtime.widgetPress.value = (link, when, true) }
     }
 
     /// The row a page reads, and what is picked in its choice lists.

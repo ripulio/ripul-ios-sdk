@@ -1815,6 +1815,8 @@ final class CmsPageLoader: ObservableObject {
         let app = CmsSiteApp.running(portal?.apps)
         if runtime.siteApp != app { runtime.siteApp = app }
         runtime.siteLinks = CmsSiteLinks(portal?.links)
+        let places = portal?.placeReminders ?? .null
+        if runtime.placeReminders.value != places { runtime.placeReminders.value = places }
         let update = app.flatMap { $0.tooOld ? $0 : nil }
         if self.update != update { self.update = update }
         runtime.sell(CmsSubscriptions(portal?.subscriptions))

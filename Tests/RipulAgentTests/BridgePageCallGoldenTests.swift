@@ -706,6 +706,8 @@ final class BridgePageCallGoldenTests: XCTestCase {
             (#"\bts=\d+"#, "ts=N"),
             (#""docAgeMs":\d+"#, "\"docAgeMs\":N"),
             (#"\bage=\d+s\b"#, "age=Ns"),
+            // Swift prints a dictionary in an order of its own, another in each run.
+            (#"\["success": (true|false), "error": (".*")\]"#, #"["error": $2, "success": $1]"#),
         ] {
             out = out.replacingOccurrences(of: pattern, with: replacement, options: .regularExpression)
         }

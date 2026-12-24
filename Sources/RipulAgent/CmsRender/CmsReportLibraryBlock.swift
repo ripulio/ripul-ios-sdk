@@ -37,6 +37,11 @@ struct CmsReportLibraryBlockView: View {
         )
     }
 
+    /// What the site calls the dates a report covers; blank for the dates alone.
+    private var periodLabel: String { props.string("periodLabel") ?? "Pay period" }
+    private func dates(_ k: Kept) -> String { "\(Self.day(k.from)) – \(Self.day(k.to, year: true))" }
+    private func period(_ k: Kept) -> String { periodLabel.isEmpty ? dates(k) : "\(periodLabel) · \(dates(k))" }
+
     private static func day(_ iso: String, year: Bool = false) -> String {
         let f = DateFormatter()
         f.dateFormat = "yyyy-MM-dd"
@@ -81,7 +86,7 @@ struct CmsReportLibraryBlockView: View {
         .ripulSheet(item: $open) { kept in
             NavigationStack {
                 ScrollView { CmsReportView(report: kept.report).padding(20) }
-                    .navigationTitle("Pay period · \(Self.day(kept.from)) – \(Self.day(kept.to, year: true))")
+                    .navigationTitle(period(kept))
                     #if os(iOS)
                     .navigationBarTitleDisplayMode(.inline)
                     #endif
@@ -101,9 +106,9 @@ struct CmsReportLibraryBlockView: View {
 
     private func card(_ k: Kept) -> some View {
         VStack(alignment: .leading, spacing: 6) {
-            Text("PAY PERIOD · \(Self.day(k.from).uppercased()) – \(Self.day(k.to, year: true).uppercased())")
+            Text(period(k).uppercased())
                 .font(runtime.theme.font(exactly: 11.5, weight: .bold)).tracking(1).foregroundColor(runtime.theme.textSecondary)
-            Text(k.report.title.isEmpty ? "Pay period report" : k.report.title).font(runtime.theme.font(exactly: 15, weight: .bold))
+            Text(k.report.title.isEmpty ? (periodLabel.isEmpty ? "Report" : "\(periodLabel) report") : k.report.title).font(runtime.theme.font(exactly: 15, weight: .bold))
             if !k.report.stats.isEmpty {
                 ScrollView(.horizontal, showsIndicators: false) {
                     HStack(spacing: 6) {

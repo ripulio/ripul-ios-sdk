@@ -161,9 +161,9 @@ final class CmsItemActionRunner: ObservableObject {
             #if os(iOS)
             CmsFilePage.open(address, title: title, row: row, query: query, runtime: runtime)
             #endif
-        case .upload(let mutation, let inputs, let title):
+        case .upload(let spec):
             #if os(iOS)
-            upload = CmsFileUpload(mutation, inputs: inputs, row: row, title: title)
+            upload = CmsFileUpload(spec, row: row)
             #endif
         case .gated(let need, let inner):
             guard runtime.allows(need, row: row, then: inner, query: query) else { return nil }

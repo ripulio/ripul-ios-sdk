@@ -40,7 +40,13 @@ final class CmsWebPageTests: XCTestCase {
     func testTheFileActionsReadWhatTheyNeed() {
         XCTAssertEqual(CmsCardAction(json(["open": ["file": "{url}", "title": "{name}"]])), .openFile("{url}", title: "{name}"))
         XCTAssertEqual(CmsCardAction(json(["upload": ["mutation": "keep_file", "inputs": ["folder": "{id}"], "title": "Add to {name}"]])),
-                       .upload("keep_file", inputs: ["folder": .string("{id}")], title: "Add to {name}"))
+                       .upload(CmsCardUpload("keep_file", json(["inputs": ["folder": "{id}"], "title": "Add to {name}"]).objectValue ?? [:])))
+        // One kind of file, read first: what it is asks for its own words, and one with none isn't asked.
+        guard case .upload(let sheet)? = CmsCardAction(json(["upload": ["mutation": "import", "accept": ["XLSX", "", "xls"],
+                                                                       "check": ["mutation": "look", "message": "{found} found. Add them?", "label": "Add"]]])) else { return XCTFail() }
+        XCTAssertEqual(sheet.accept, ["xlsx", "xls"])
+        XCTAssertEqual(sheet.check, .init(mutation: "look", message: "{found} found. Add them?", title: nil, label: "Add"))
+        XCTAssertNil(CmsCardUpload("import", json(["check": ["mutation": "look"]]).objectValue ?? [:]).check)
         XCTAssertNil(CmsCardAction(json(["upload": ["inputs": [:]]])), "nothing to keep it with")
         // Each file is sent with the row's own values, typed by the mutation's inputs as a form's are.
         let folder = CmsActionInputDef(name: "folder", type: "integer"), file = CmsActionInputDef(name: "file", type: "string")
