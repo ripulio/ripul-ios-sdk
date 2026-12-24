@@ -51,6 +51,9 @@ func say(_ text: String) { print(text); fflush(stdout) }
             case "words": WordsCheckView()
             case "theme": ThemeHarness()
             case "panel": PanelCheckView()
+            #if targetEnvironment(macCatalyst)
+            case "list": ListCheckView()
+            #endif
             default: PopoversView()
             }
         }

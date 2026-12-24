@@ -36,23 +36,36 @@ public struct CmsMutationAfter: Equatable {
         public var query: String
         public var params: [String: String]
 
-        /// The row to pick out: a value that is one slot keeps its own type, anything else is text. Nil when one is missing.
+        /// The row to pick out. Nil when one of its values is missing.
         func row(_ result: CmsJSON?) -> [String: CmsJSON]? {
-            let run = CmsJSON.object(["result": result ?? .null])
-            var row: [String: CmsJSON] = [:]
-            for (column, template) in params {
-                let inner = template.dropFirst().dropLast()
-                let value: CmsJSON?
-                if template.hasPrefix("{"), template.hasSuffix("}"), !inner.contains(where: { "{}|".contains($0) }) {
-                    value = CmsMutationAfter.value(run, inner.trimmingCharacters(in: .whitespaces))
-                } else {
-                    let words = CmsMutationAfter.fill(template, run: run)
-                    value = words.missing ? nil : .string(words.text)
-                }
-                guard let value, value != .null, value != .string("") else { return nil }
-                row[column] = value
+            let row = CmsMutationAfter.values(params, result)
+            return row.count == params.count ? row : nil
+        }
+    }
+
+    /// What came back, put in the record that is open: `params`, filled from the run's result, go into the selected row
+    /// of `query`, whose other values stay.
+    public struct Fill: Equatable {
+        public var query: String
+        public var params: [String: String]
+
+        /// The values the result has. One it hasn't got leaves the row's own.
+        func row(_ result: CmsJSON?) -> [String: CmsJSON] { CmsMutationAfter.values(params, result) }
+    }
+
+    /// Each value the result has: one that is a single slot keeps its own type, anything else is text.
+    private static func values(_ params: [String: String], _ result: CmsJSON?) -> [String: CmsJSON] {
+        let run = CmsJSON.object(["result": result ?? .null])
+        return params.compactMapValues { template in
+            let inner = template.dropFirst().dropLast()
+            let value: CmsJSON?
+            if template.hasPrefix("{"), template.hasSuffix("}"), !inner.contains(where: { "{}|".contains($0) }) {
+                value = CmsMutationAfter.value(run, inner.trimmingCharacters(in: .whitespaces))
+            } else {
+                let words = CmsMutationAfter.fill(template, run: run)
+                value = words.missing ? nil : .string(words.text)
             }
-            return row
+            return value == .null || value == .string("") ? nil : value
         }
     }
 
@@ -60,6 +73,7 @@ public struct CmsMutationAfter: Equatable {
     public var countdownText: String?
     public var openPage: String?
     public var openRecord: Record?
+    public var fillRecord: Fill?
     /// The page this ran on, left when nothing opens in its place: a record's own page once the record is deleted.
     public var closePage: String?
     public var summary: Summary?
@@ -77,6 +91,10 @@ public struct CmsMutationAfter: Equatable {
         if let r = o.object("openRecord"), let page = r.string("page"), !page.isEmpty, let query = r.string("query"), !query.isEmpty {
             let params = (r.object("params") ?? [:]).compactMapValues { $0.stringValue.flatMap { $0.isEmpty ? nil : $0 } }
             if !params.isEmpty { openRecord = Record(page: page, query: query, params: params) }
+        }
+        if let r = o.object("fillRecord"), let query = r.string("query"), !query.isEmpty {
+            let params = (r.object("params") ?? [:]).compactMapValues { $0.stringValue.flatMap { $0.isEmpty ? nil : $0 } }
+            if !params.isEmpty { fillRecord = Fill(query: query, params: params) }
         }
         if let s = o.object("summary"), let title = s.string("title") {
             let lines: [Line] = (s["lines"]?.arrayValue ?? []).compactMap { l in
@@ -100,7 +118,7 @@ public struct CmsMutationAfter: Equatable {
                           offLabel: off?.string("label").flatMap { $0.isEmpty ? nil : $0 } ?? "Turn off",
                           offPage: off?.object("open")?.string("page").flatMap { $0.isEmpty ? nil : $0 })
         }
-        if countdown == nil && openPage == nil && openRecord == nil && closePage == nil && summary == nil && round == nil { return nil }
+        if countdown == nil && openPage == nil && openRecord == nil && fillRecord == nil && closePage == nil && summary == nil && round == nil { return nil }
     }
 
     /// A dotted path into `{ result }`.

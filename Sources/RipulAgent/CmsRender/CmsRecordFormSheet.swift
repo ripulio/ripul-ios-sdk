@@ -283,7 +283,8 @@ struct CmsFormReviewItem {
     let spec: CmsRowFormSpec.Review
     let context: String?
     let progress: String?
-    let complete: () -> Void
+    /// Goes on to the next: whether this one was saved, or another of its actions was run.
+    let complete: (_ saved: Bool) -> Void
 }
 
 public extension CmsActionForm {
@@ -384,6 +385,8 @@ struct CmsRecordFormSheet: View {
 
     @Environment(\.dismiss) private var dismiss
     @State private var draft: [String: CmsActionForm.Draft]
+    /// Choices that follow from what is entered (`optionsQuery.suggest`), by input, until the person makes their own.
+    @State private var suggestions: [String: String] = [:]
     @State private var baseline: [String: CmsActionForm.Draft]
     private let updates: CmsRecordSource.Updates?
     @State private var receipt: CmsRecordSource.Receipt?
@@ -659,7 +662,7 @@ struct CmsRecordFormSheet: View {
 
     private func finishRecord() {
         if inline { baseline = draft; return }
-        if let reviewItem { reviewItem.complete() }
+        if let reviewItem { reviewItem.complete(true) }
         else { close(dismissingParent: form?.dismissParentOnSave) }
     }
     private var reloadAfterSave: Bool { form?.stayOpenOnSave == true && load != nil && !hasSteps }
@@ -732,6 +735,48 @@ struct CmsRecordFormSheet: View {
                 set(name, next)
             }
         }
+    }
+
+    /// Choices that follow from what else is entered (`optionsQuery.suggest`), until the person makes their own. Each is a
+    /// default: it isn't something to lose on the way out.
+    private func applySuggestions() {
+        for input in inputs {
+            guard let query = input.optionsQuery, let suggest = query.suggest, load == nil, !bound.contains(input.name) else { continue }
+            var now = ""
+            if case .text(let text)? = draft[input.name] { now = text }
+            guard now.isEmpty || now == suggestions[input.name] else { suggestions[input.name] = nil; continue }
+            var rows = CmsFormSteps.ChoiceRows.rows([])
+            if case .ready(let params) = CmsFormSteps.optionsParams(suggest.params, values: showValues) {
+                runtime.ensureOptionList(suggest.querySlug, params: params)
+                rows = CmsFormSteps.choiceRows(runtime.optionList(suggest.querySlug, params: params))
+            }
+            guard let next = CmsFormSteps.suggested(now: now, mine: suggestions[input.name], rows: rows, column: suggest.valueColumn ?? query.valueColumn) else { continue }
+            setDefault(input.name, .text(next))
+            suggestions[input.name] = next.isEmpty ? nil : next
+            guard let fills = suggest.fills, case .rows(let list) = rows else { continue }
+            for (name, column) in fills {
+                let text = next.isEmpty ? nil : list.first?[column].flatMap { $0 == .null ? nil : CmsCards.text($0) }
+                setDefault(name, CmsActionForm.filled(text, self.input(name)))
+            }
+        }
+    }
+
+    private static let answered = "\u{1}"
+    /// Changes with what each suggestion goes by, and again as its answer comes.
+    private var suggestionKey: String {
+        inputs.compactMap { input -> String? in
+            guard let query = input.optionsQuery, let suggest = query.suggest else { return nil }
+            guard case .ready(let params) = CmsFormSteps.optionsParams(suggest.params, values: showValues) else { return input.name }
+            let key = CmsRuntime.optionListKey(suggest.querySlug, params: params)
+            guard case .rows(let rows) = CmsFormSteps.choiceRows(runtime.optionList(suggest.querySlug, params: params)) else { return key }
+            return key + "=" + (rows.first?[suggest.valueColumn ?? query.valueColumn].map { CmsCards.text($0) } ?? "") + Self.answered
+        }.joined(separator: "|")
+    }
+
+    /// What stands in for an input's description while its value is a suggestion.
+    private func suggestionNote(_ input: CmsActionInputDef) -> String? {
+        guard let mine = suggestions[input.name], draft[input.name] == .text(mine) else { return nil }
+        return input.optionsQuery?.suggest?.note
     }
 
     /// Defaults must populate the same dependent fields as a manual choice.
@@ -1111,10 +1156,15 @@ struct CmsRecordFormSheet: View {
             openFloating(time)
         }
         .task(id: whenOneKey) { applyWhenOne() }
+        .task(id: suggestionKey) {
+            // What a suggestion goes by may still be being typed. An answer that has come is taken at once.
+            if !suggestionKey.hasSuffix(Self.answered) { try? await Task.sleep(nanoseconds: 350_000_000) }
+            if !Task.isCancelled { applySuggestions() }
+        }
         .task(id: presetKey) {
             if let presets, presets.beside != nil, let params = presetParams { runtime.ensureOptionList(presets.querySlug, params: params) }
         }
-        .onChange(of: runtime.optionListGeneration) { _, _ in applyWhenOne() }
+        .onChange(of: runtime.optionListGeneration) { _, _ in applyWhenOne(); applySuggestions() }
         .task(id: fillsKey) { applyLoadedChoice() }
         .task(id: functionEvalKey) {
             guard usesSiteFunctions else { return }
@@ -1444,8 +1494,11 @@ struct CmsRecordFormSheet: View {
     }
 
     private func cardsFormBody(position: Int) -> some View {
+        // A lazy stack guesses the height of cards out of sight: as the keyboard went away over a form of three it placed
+        // them again without end, and the app froze (24 December 2026).
+        // scroll-ok: a form's few cards, all of them needed; a long list inside one is a section's own
         ScrollView {
-            LazyVStack(alignment: .leading, spacing: headingsInside ? 14 : raisedCards ? 12 : panelSections ? 20 : 14) {
+            VStack(alignment: .leading, spacing: headingsInside ? 14 : raisedCards ? 12 : panelSections ? 20 : 14) {
                 if position == 0, let loadFailure {
                     cardBanner(loadFailure, retry: { Task { await runLoad() } })
                 }
@@ -1690,7 +1743,7 @@ struct CmsRecordFormSheet: View {
         return Button(action: save) {
             Group {
                 if running && !ending { ProgressView().tint(.white) }
-                else { Text(label).font(runtime.theme.font(size: 17, weight: .semibold)) }
+                else { Text(label).font(runtime.theme.font(size: 17, weight: .semibold)).multilineTextAlignment(.center) }
             }
             .foregroundStyle(runtime.theme.formSaveInk)
             .frame(minWidth: compact ? 134 : nil, maxWidth: compact ? nil : .infinity,
@@ -2836,7 +2889,7 @@ struct CmsRecordFormSheet: View {
             let refusal = await run(recordValues)
             running = false
             if let refusal { failure = refusal }
-            else if let reviewItem { reviewItem.complete() }
+            else if let reviewItem { reviewItem.complete(false) }
             else { close() }
         }
     }
@@ -3021,7 +3074,8 @@ struct CmsRecordFormSheet: View {
         switch entry {
         case .input(let name):
             if let input = input(name), input.hidden != true, !hiddenNow.contains(name) {
-                field(input)
+                // An underlined input has a line of its own already.
+                field(input).listRowSeparator(input.look == "underline" ? .hidden : .automatic, edges: .bottom)
                 if let issue = issue(name) { issueLine(issue) }
             }
         case .row(let names):
@@ -3402,7 +3456,7 @@ struct CmsRecordFormSheet: View {
         case .toggle:
             Toggle(label, isOn: boolBinding(input.name))
                 .font(runtime.theme.font(.body))
-        case .date where input.confirmsDay:
+        case .date where input.confirmsDay || opensEmpty(input.name):
             confirmedDay(input)
         case .date, .dateTime, .time:
             let control = CmsActionForm.control(for: input)
@@ -3441,7 +3495,8 @@ struct CmsRecordFormSheet: View {
                                       sharesRow: sharesRow, raised: raisedCards,
                                       badge: badge(input), fixed: reviewPage?.fixed.contains(input.name) == true,
                                       autoOpen: input.autoOpen == true && opensChoices,
-                                      stepTitle: form?.steps.first { CmsFormSteps.inputNames($0).contains(input.name) }?.title)
+                                      stepTitle: form?.steps.first { CmsFormSteps.inputNames($0).contains(input.name) }?.title,
+                                      note: suggestionNote(input))
                     // The heading belongs with the times under it, closer than a panel's other rows.
                     .padding(.bottom, panelSections && input.look == "header" ? -20 : 0)
             }
@@ -3910,7 +3965,7 @@ struct CmsRecordFormSheet: View {
         // A choice that fills other inputs (`optionsQuery.fills`: a role sets its job and rate) sets them too.
         if changed, let input = input(name), let query = input.optionsQuery, query.fills != nil, case .text(let chosen) = value {
             let row = chosen.isEmpty ? nil : choiceRows(input)?.first { $0[query.valueColumn].map { CmsCards.text($0) } == chosen }
-            for (k, v) in query.fillValues(row) { draft[k] = .text(v ?? "") }
+            for (k, v) in query.fillValues(row) { draft[k] = CmsActionForm.filled(v, self.input(k)) }
         }
         // An address typed by hand: where the one chosen before was no longer holds.
         if changed {
@@ -3993,6 +4048,11 @@ struct CmsRecordFormSheet: View {
     private func floatingBinding(_ input: CmsActionInputDef) -> Binding<Date> {
         guard let initial = proposedDate, floatingDate == input.name else { return dateBinding(input.name) }
         return Binding(get: { proposedDate ?? initial }, set: { proposedDate = $0 })
+    }
+
+    /// A day with nothing in it when the form opened. The system's picker would show today, as though it had been answered.
+    private func opensEmpty(_ name: String) -> Bool {
+        if case .date(nil)? = baseline[name] { return true } else { return false }
     }
 
     private func hasDate(_ name: String) -> Bool {
@@ -4088,6 +4148,8 @@ struct CmsRecordChoicePicker: View {
     /// Its list opens with the form, once, when there is a choice to make.
     var autoOpen = false
     var stepTitle: String? = nil
+    /// Under the choice in place of the input's description, such as where a suggested one comes from.
+    var note: String? = nil
     @State private var presentingChoices = false
     @Environment(\.dynamicTypeSize) private var typeSize
 
@@ -4298,7 +4360,7 @@ struct CmsRecordChoicePicker: View {
                               readOnly: fixed, header: input.look == "header", badge: fixed ? nil : badge,
                               placeholder: input.placeholder, autoOpen: autoOpen && !fixed && !disabled)
         case "iconGrid", "colorGrid":
-            CmsChoiceGrid(runtime: runtime, input: input, options: options, selection: $selection, disabled: disabled)
+            CmsChoiceGrid(runtime: runtime, input: input, options: options, picture: picture, selection: $selection, disabled: disabled)
         case "chips":
             CmsChipsChoicePicker(
                 theme: runtime.theme,
@@ -4404,7 +4466,7 @@ struct CmsRecordChoicePicker: View {
                     }
                 }
                 Divider()
-                if fullScreen && selection.isEmpty, let hint = input.description, !hint.isEmpty {
+                if let hint = note ?? (fullScreen && selection.isEmpty ? input.description : nil), !hint.isEmpty {
                     Text(hint).font(runtime.theme.words(.footnote)).foregroundStyle(runtime.theme.textSecondary)
                 }
             }
@@ -4827,31 +4889,6 @@ struct CmsFormPageChrome: ViewModifier {
     }
 }
 
-/// Use the original row order while each decision refreshes the source query.
-/// Each next item gets its own form state and revision. A failure stays put.
-private struct CmsReviewSequence<Content: View>: View {
-    let spec: CmsRowFormSpec
-    let review: CmsRowFormSpec.Review
-    let rows: [[String: CmsJSON]]
-    let content: (CmsRecordFormRequest, CmsFormReviewItem) -> Content
-    @Environment(\.dismiss) private var dismiss
-    @State private var index = 0
-
-    var body: some View {
-        let row = rows[index]
-        let item = CmsFormReviewItem(spec: review, context: review.contextColumn.flatMap { row.string($0) },
-            progress: review.queueColumn == nil ? nil : "\(index + 1) of \(rows.count)") {
-                if index + 1 < rows.count { index += 1 }
-                else { dismiss() }
-            }
-        NavigationStack {
-            content(CmsRecordFormRequest(spec: spec, row: row), item)
-        }
-        .id(index)
-        .interactiveDismissDisabled()
-    }
-}
-
 /// Presents a record's form for a request (a row's, a card's or an action
 /// button's) as the site sets: a sheet, or a page pushed on the tab's stack
 /// under the site's masthead (CmsMasthead.swift). Runs its mutation or its
@@ -4893,7 +4930,7 @@ struct CmsRecordFormPresenter: ViewModifier {
             .overlay(alignment: .bottom) { CmsNoticeView(runtime: runtime) }
             .environmentObject(runtime)
         } else if let review = request.spec.review {
-            CmsReviewSequence(spec: request.spec, review: review, rows: review.rows(from: request.row)) { current, item in
+            CmsReviewSequence(runtime: runtime, spec: request.spec, review: review, rows: review.rows(from: request.row)) { current, item in
                 form(current, presentation: .page, close: { _ in reviewRequest = nil }, reviewItem: item)
             }
             .environmentObject(runtime)

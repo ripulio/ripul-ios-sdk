@@ -97,6 +97,9 @@ struct CmsMutationAfterOverlay: ViewModifier {
 
     private func finish(_ pending: CmsRuntime.PendingAfter) {
         runtime.showingAfter = false
+        if let fill = pending.after.fillRecord, case let came = fill.row(pending.result), !came.isEmpty {
+            runtime.setSelectedRows(fill.query, rows: [(runtime.selectedRow(fill.query) ?? [:]).merging(came) { $1 }])
+        }
         if let record = pending.after.openRecord, let row = record.row(pending.result) {
             runtime.setSelectedRows(record.query, rows: [row])
             runtime.navigate(toPage: record.page)

@@ -31,35 +31,31 @@ extension CmsApiOperationRunner {
                 }
                 switch stepKind {
                 case "function": results[id] = try call(step, scope)
-                case "http":
-                    let request = try CmsOperationHTTP.request(step, scope, local, origin: host.origin)
-                    currentTarget = "\(request.method) \(request.path)"
-                    let mutates = request.method != "GET"
+                case "http", "site":
+                    let ask = try CmsOperationAsk(step, scope, local, host: host, sites: sites)
+                    currentTarget = ask.target
+                    let mutates = ask.mutates
                     if mutates && uncertain { throw Failure.uncertain }
                     try await state.checkOpen()
                     let previous = dispatched
                     dispatched = dispatched || mutates
                     if mutates { confirmed = false }
                     do {
-                        let reply: Row
-                        if joinReads, !mutates, request.body == nil {
-                            reply = try await state.readRequest(request, send: host.send)
-                        } else {
-                            reply = try await host.send(request)
-                        }
+                        let reply = try await ask.answer(from: host, joining: joinReads ? state : nil)
                         try Task.checkCancellation()
                         try await state.checkOpen()
-                        results[id] = try CmsOperationHTTP.project(step, scope, raw: reply)
-                        raw[id] = reply
+                        results[id] = try CmsOperationHTTP.project(ask.step, scope, raw: reply)
+                        // The host reads its own backend's replies; another site's are the plan's alone.
+                        if stepKind == "http" { raw[id] = reply }
                         if step.bool("marksAcknowledged") == true { acknowledged = true }
                     } catch where Self.refused(error) {
                         host.traces.record(.init(
                             operationSlug: plan.slug,
                             stepId: id,
-                            stepKind: "http",
+                            stepKind: stepKind,
                             target: currentTarget,
                             failureCode: step.string("onRefused") == "checkpoint" ? "checkpoint" : "refused",
-                            safeDetail: "Server declined \(request.method) \(request.path)"
+                            safeDetail: "Server declined \(ask.target)"
                         ))
                         if step.string("onRefused") == "checkpoint" {
                             let point = try CmsOperationCheckpoint(index: i, steps: results, fingerprint: CmsOperationCheckpoint.fingerprint(draft))
@@ -78,7 +74,7 @@ extension CmsApiOperationRunner {
                             host.traces.record(.init(
                                 operationSlug: plan.slug,
                                 stepId: id,
-                                stepKind: "http",
+                                stepKind: stepKind,
                                 target: currentTarget,
                                 failureCode: "offline (\(String(describing: error)))",
                                 safeDetail: String(detail.prefix(240))
@@ -89,7 +85,7 @@ extension CmsApiOperationRunner {
                         host.traces.record(.init(
                             operationSlug: plan.slug,
                             stepId: id,
-                            stepKind: "http",
+                            stepKind: stepKind,
                             target: currentTarget,
                             failureCode: mutates ? "uncertain (\(String(describing: error)))" : String(describing: error),
                             safeDetail: String(detail.prefix(240))
@@ -172,6 +168,53 @@ extension CmsApiOperationRunner {
             await state.finish(owner, keepLock: dispatched)
             if !dispatched { throw error }
             throw acknowledged ? Failure.unconfirmed : Failure.uncertain
+        }
+    }
+}
+
+/// What a step asks, and of whom: the site's own backend, or another site.
+package enum CmsOperationAsk {
+    case backend(CmsApiOperationRunner.Request, step: CmsApiRow)
+    case site(CmsSiteAsk, step: CmsApiRow)
+
+    package init(_ step: CmsApiRow, _ scope: CmsApiRow, _ local: CmsApiRow, host: CmsApiOperationRunner.Host,
+                 sites: [String: CmsSiteAsk.Site]) throws {
+        if step.string("kind") == "site" {
+            self = .site(try CmsSiteAsk(step, scope, sites: sites), step: CmsSiteAsk.reply(step))
+        } else {
+            self = .backend(try CmsOperationHTTP.request(step, scope, local, origin: host.origin), step: step)
+        }
+    }
+
+    /// The step as its answer is read.
+    package var step: CmsApiRow {
+        switch self { case .backend(_, let step), .site(_, let step): return step }
+    }
+
+    package var mutates: Bool {
+        switch self {
+        case .backend(let request, _): return request.method != "GET"
+        case .site(let ask, _): return ask.writes
+        }
+    }
+
+    /// What a trace may say of it: whom and what for, never a value.
+    package var target: String {
+        switch self {
+        case .backend(let request, _): return "\(request.method) \(request.path)"
+        case .site(let ask, let step): return "\(step.string("site") ?? "site") \(ask.slug)"
+        }
+    }
+
+    /// Reads alike and at once are one read, where the plan may share them.
+    package func answer(from host: CmsApiOperationRunner.Host, joining state: CmsOperationState?) async throws -> CmsApiRow {
+        switch self {
+        case .backend(let request, _):
+            guard let state, !mutates, request.body == nil else { return try await host.send(request) }
+            return try await state.readRequest(request, send: host.send)
+        case .site(let ask, _):
+            guard let state, !mutates else { return try await host.askSite(ask) }
+            return try await state.readSite(ask, send: host.askSite)
         }
     }
 }

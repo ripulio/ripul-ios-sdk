@@ -77,7 +77,8 @@ The padding and minimum height come from `row`.
 - **Following the device:** `CmsRuntime.theme` and `themeConfig` are published, so when the colour scheme changes while the app is open (dark mode at sunset), every block redraws in the new palette. Before 27 October 2026 only views that happened to redraw for another reason followed, which left a screen half light and half dark until relaunch.
 - **A site that forces a mode** (`mode: "light"` or `"dark"`, read as `CmsPortalThemeConfig.forcedColorScheme`):
   - `CmsAppView` sets it as the colour scheme for everything under it, and as the window's preferred scheme. So the status bar, the tab bar, the large titles and the pages agree.
-  - An embedded `CmsPageView` sets it for its own content only. Its navigation bar belongs to the host's stack, so a host embedding a page in a site that forces a mode applies `.preferredColorScheme(config.forcedColorScheme)` around its own `NavigationStack`.
+  - An embedded `CmsPageView` sets it for its own content only. Its navigation bar belongs to the host's stack, so a host embedding a page in a site that forces a mode puts `.cmsColorMode(cmsId:startsIn:)` around its own `NavigationStack`.
+- **A site that lets people choose** (Light, Dark or Automatic, over what it starts in): [cmsColorMode.md](../../chrome-extension/docs/architecture/cmsColorMode.md).
 - **How it was checked:** an iPhone 17 simulator (iOS 26.4) switched to dark while a page was open; the whole page went dark within the 6 seconds before the picture. A site forcing light on a dark phone stayed light throughout under `CmsAppView`.
 
 ## Richer rows: a grid's `listRow`

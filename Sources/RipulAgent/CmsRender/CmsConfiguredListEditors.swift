@@ -26,6 +26,7 @@ private struct CmsListEditorLoader: ViewModifier {
     @State private var loaded: EditorSite?
     @State private var library: CmsListEditorLibrary?
     @State private var attempt = 0
+    @State private var siteShown: Bool?
 
     func body(content: Content) -> some View {
         content.transformEnvironment(\.cmsListFields) { fields in
@@ -49,8 +50,14 @@ private struct CmsListEditorLoader: ViewModifier {
                 }
             }
         }
+        // The site says for itself that it couldn't load, and its own Retry tries these again too.
+        .onPreferenceChange(CmsSiteShownKey.self) { shown in
+            let arrived = shown == true && siteShown == false
+            siteShown = shown
+            if arrived, loaded == site, library == nil { attempt += 1 }
+        }
         .safeAreaInset(edge: .bottom, spacing: 0) {
-            if loaded == site && library == nil {
+            if loaded == site && library == nil && siteShown != false {
                 Button("Couldn't load form controls. Retry") { attempt += 1 }
                     .frame(maxWidth: .infinity, minHeight: 44).background(.regularMaterial)
             }

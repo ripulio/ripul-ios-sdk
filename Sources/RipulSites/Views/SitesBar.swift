@@ -54,30 +54,48 @@ struct SitesBar: View {
     private static let live = "live"
     private var workspace: SiteWorkspace? { model.isIn && model.shown != nil ? state.workspace : nil }
     private var canPublish: Bool { workspace != nil && state.now.canPublish }
+    /// The folder on screen, with no site over it.
+    private var folder: SiteFolder? { model.isIn ? nil : model.shelf.folder(model.folder) }
     /// For the word on the button, and not its arrow alone.
     private var isWide: Bool { width > 520 }
 
     var body: some View {
-        let isIn = model.isIn
+        let isIn = model.isIn, folder = folder, isList = !isIn && folder == nil
         GlassTopBar(
-            title: isIn ? model.visit?.name ?? "" : "Sites",
-            subtitle: isIn ? "Opening…" : "Your apps and websites",
+            title: isIn ? model.visit?.name ?? "" : folder?.name ?? "Sites",
+            subtitle: isIn ? "Opening…" : model.list == nil ? nil : model.shelf.contents(of: folder?.id),
             scope: versions,
-            leadingIcon: isIn ? "chevron.left" : "line.3.horizontal",
-            showLeading: isIn || openSidebar != nil,
-            leadingIdentifier: isIn ? "Sites.back" : nil,
-            screenKey: isIn ? nil : "sites",
+            leadingIcon: isList ? "line.3.horizontal" : "chevron.left",
+            showLeading: !isList || openSidebar != nil,
+            leadingIdentifier: isList ? nil : "Sites.back",
+            screenKey: isList ? "sites" : nil,
             screenTip: screenTip,
-            onLeading: { if model.isIn { model.close() } else { openSidebar?() } },
+            onLeading: { if model.isIn { model.close() } else if model.folder != nil { model.goBack() } else { openSidebar?() } },
+            // A folder's own page has this in its menu, with what can be done with the folder.
+            actionIcon: isList ? "folder.badge.plus" : nil,
+            onAction: isList ? { model.naming = .init() } : nil,
+            actionLabel: "New Folder",
             glassSpacing: 8,
-            trailingAccessory: canPublish ? { AnyView(publish) } : nil,
+            trailingAccessory: accessory,
             centerInset: canPublish && isWide ? 152 : nil,
-            showsMenu: workspace != nil,
-            menuKey: "\(isIn) \(state.now)"
+            showsMenu: workspace != nil || folder != nil,
+            menuKey: "\(isIn) \(state.now) \(folder.map { "\($0) \(model.shelf.folders)" } ?? "")"
         ) {
-            if let workspace { SiteMenu(workspace: workspace) }
+            if let workspace {
+                SiteMenu(workspace: workspace)
+            } else if let folder {
+                Button("New Folder…", systemImage: "folder.badge.plus") { model.naming = .init(parent: folder.id) }
+                SiteFolderItems(model: model, folder: folder)
+            }
         }
         .animation(.spring(response: 0.6, dampingFraction: 0.65), value: isIn)
+        .animation(.spring(response: 0.6, dampingFraction: 0.65), value: folder?.id)
+    }
+
+    /// Over the list, how it is shown.
+    private var accessory: (() -> AnyView)? {
+        guard model.isIn else { return { AnyView(RipulCollectionLayoutMenu(layout: $model.layout, identifier: "Sites.layout")) } }
+        return canPublish ? { AnyView(publish) } : nil
     }
 
     /// The live site and its drafts, under the site's name: a tap on it goes to another.

@@ -91,6 +91,15 @@ public enum CmsFormSteps {
         case rows([[String: CmsJSON]])
     }
 
+    /// What a suggested choice does now (`optionsQuery.suggest`, the web's `suggestedChoice`): the value to choose, "" to
+    /// take the last suggestion back, or nil to leave things as they are. `now` is the input's value and `mine` the
+    /// suggestion it was given, if any: anything else in it is the person's own.
+    public static func suggested(now: String, mine: String?, rows: ChoiceRows, column: String) -> String? {
+        guard now.isEmpty || now == mine, case .rows(let list) = rows else { return nil }
+        let next = list.first?[column].flatMap { $0 == .null ? nil : CmsCards.text($0) } ?? ""
+        return next == now ? nil : next
+    }
+
     public static func whenOne(_ query: CmsActionOptionsQuery?, _ rows: ChoiceRows,
                                optional: Bool = false, offline: Bool = false) -> WhenOne {
         if let query, query.whenOne != "pick", let mode = query.defaultChoice {

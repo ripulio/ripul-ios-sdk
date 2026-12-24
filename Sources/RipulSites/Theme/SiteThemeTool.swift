@@ -58,7 +58,7 @@ final class SiteThemeTool: SiteTool {
             lens.onMove = { [weak self] in self?.settle() }
             lenses[phone.id] = lens
             // Turned, resized, or put in the dark.
-            phone.$setup.map { _ in () }.merge(with: phone.$isDark.map { _ in () }).dropFirst(2).receive(on: RunLoop.main).sink { [weak self] in self?.settle() }.store(in: &watching)
+            phone.$setup.map { _ in () }.merge(with: phone.$look.map { _ in () }).dropFirst(2).receive(on: RunLoop.main).sink { [weak self] in self?.settle() }.store(in: &watching)
         }
         settle()
     }

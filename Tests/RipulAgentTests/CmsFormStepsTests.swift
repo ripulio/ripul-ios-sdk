@@ -57,6 +57,18 @@ final class CmsFormStepsTests: XCTestCase {
         }
     }
 
+    func testSuggested() throws {
+        for c in try cases("suggested") {
+            let rows: S.ChoiceRows = c["rows"] is NSNull ? .loading : .rows(json(c["rows"])?.arrayValue?.compactMap(\.objectValue) ?? [])
+            XCTAssertEqual(S.suggested(now: c["now"] as! String, mine: c["mine"] as? String, rows: rows, column: "id"),
+                           c["expect"] as? String, c["name"] as! String)
+        }
+        XCTAssertNil(S.suggested(now: "", mine: nil, rows: .error, column: "id"), "a list that failed suggests nothing")
+        let query = decode(CmsActionOptionsQuery.self, ["querySlug": "industries", "valueColumn": "id",
+                                                        "suggest": ["querySlug": "industries", "params": ["name": "{name}"], "note": "Suggested"]])
+        XCTAssertEqual(query?.suggest, .init(querySlug: "industries", params: ["name": "{name}"], note: "Suggested"))
+    }
+
     func testChoiceStyle() throws {
         for c in try cases("choiceStyle") {
             let name = c["name"] as! String
@@ -216,6 +228,16 @@ final class CmsFormStepsTests: XCTestCase {
             let expect = c["expect"] as! [String: Any]
             for (k, v) in expect { XCTAssertEqual(got[k] ?? nil, v as? String, "\(c["name"]!): \(k)") }
         }
+        for c in t["filled"] as! [[String: Any]] {
+            let inputs = (c["inputs"] as! [[String: Any]]).map { decode(CmsActionInputDef.self, $0)! }
+            q.fills = c["fills"] as? [String: String]
+            for (k, v) in q.fillValues(json(c["row"])?.objectValue) {
+                let expect = (c["expect"] as! [String: Any])[k]!
+                XCTAssertEqual(CmsActionForm.filled(v, inputs.first { $0.name == k }),
+                               (expect as? String).map { .text($0) } ?? .bool(expect as! Bool), "\(c["name"]!): \(k)")
+            }
+        }
+        q.fills = fills
         for c in t["forFills"] as! [[String: Any]] {
             let values = (c["values"] as! [String: Any]).mapValues { "\($0)" }
             XCTAssertEqual(q.choice(forValues: values, rows: rows), c["expect"] as? String, c["name"] as? String ?? "")

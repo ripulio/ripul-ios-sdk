@@ -128,9 +128,22 @@ package actor CmsOperationState {
                      send: @escaping CmsApiOperationRunner.Send) async throws -> CmsApiRow {
         try checkOpen()
         try Task.checkCancellation()
-        let key = ReadKey(path: request.path, query: request.query)
+        return try await join(ReadKey(path: request.path, query: request.query)) { try await send(request) }
+    }
+
+    /// The same, of another site.
+    package func readSite(_ ask: CmsSiteAsk, send: @escaping CmsApiOperationRunner.AskSite) async throws -> CmsApiRow {
+        try checkOpen()
+        try Task.checkCancellation()
+        let encoder = JSONEncoder() // main-thread-ok: on this actor
+        encoder.outputFormatting = .sortedKeys
+        let said = String(decoding: try encoder.encode(ask.params), as: UTF8.self) // main-thread-ok: as above
+        return try await join(ReadKey(path: ask.path, query: ["site": said])) { try await send(ask) }
+    }
+
+    private func join(_ key: ReadKey, _ send: @escaping () async throws -> CmsApiRow) async throws -> CmsApiRow {
         if let existing = reads[key] { return try await existing.task.value }
-        let read = Read(task: Task { try await send(request) })
+        let read = Read(task: Task { try await send() })
         reads[key] = read
         defer { if reads[key]?.id == read.id { reads[key] = nil } }
         return try await read.task.value

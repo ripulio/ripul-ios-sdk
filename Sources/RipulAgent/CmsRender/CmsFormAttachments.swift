@@ -166,6 +166,8 @@ struct CmsAttachmentField<Editor: View>: View {
         let id, name: String
         var url, thumb: URL?
         var file: CmsFormAttachment?
+        /// The record's own, such as a map the service drew of it: to look at, not to take away.
+        var fixed = false
     }
 
     private var items: [Item] {
@@ -173,7 +175,8 @@ struct CmsAttachmentField<Editor: View>: View {
         if let params, case .ok(let result) = runtime.optionList(spec.querySlug, params: params) {
             kept = result.rows.compactMap { row in
                 guard let id = row["id"].map({ CmsCards.text($0) }), !id.isEmpty else { return nil }
-                return Item(id: id, name: row.string("name") ?? "Attachment", url: Self.address(row.string("url")), thumb: Self.address(row.string("thumb")))
+                return Item(id: id, name: row.string("name") ?? "Attachment", url: Self.address(row.string("url")), thumb: Self.address(row.string("thumb")),
+                            fixed: row.bool("fixed") == true)
             }
         }
         return kept + waiting.map { Item(id: $0.id.uuidString, name: $0.name, file: $0) }
@@ -206,7 +209,8 @@ struct CmsAttachmentField<Editor: View>: View {
                     HStack(spacing: 10) {
                         ForEach(items) { item in
                             CmsAttachmentTile(name: item.name, thumb: item.thumb, file: item.file, theme: theme, opening: opening == item.id,
-                                              open: { open(item) }, remove: { if spec.removeMessage == nil { remove(item) } else { removing = item } })
+                                              open: { open(item) },
+                                              remove: item.fixed ? nil : { if spec.removeMessage == nil { remove(item) } else { removing = item } })
                         }
                     }
                     .padding(.top, 8).padding(.trailing, 8).padding(.bottom, 2)
@@ -294,7 +298,8 @@ private struct CmsAttachmentTile: View {
     let theme: CmsPortalTheme
     let opening: Bool
     let open: () -> Void
-    let remove: () -> Void
+    /// Nil for one that stays.
+    let remove: (() -> Void)?
     @State private var own: UIImage?
 
     var body: some View {
@@ -314,16 +319,18 @@ private struct CmsAttachmentTile: View {
         .accessibilityLabel("Open " + name)
         .cmsInspectorID("Cms.attachments.open")
         .overlay(alignment: .topTrailing) {
-            Button(action: remove) {
-                Image(systemName: "xmark.circle.fill")
-                    .font(.system(size: 18)).foregroundStyle(theme.paper, theme.textSecondary) // theme-exempt: an SF Symbol's size, not text
-                    .padding(2).background(theme.paper, in: Circle())
-                    .frame(width: 32, height: 32)
-                    .contentShape(Rectangle())
+            if let remove {
+                Button(action: remove) {
+                    Image(systemName: "xmark.circle.fill")
+                        .font(.system(size: 18)).foregroundStyle(theme.paper, theme.textSecondary) // theme-exempt: an SF Symbol's size, not text
+                        .padding(2).background(theme.paper, in: Circle())
+                        .frame(width: 32, height: 32)
+                        .contentShape(Rectangle())
+                }
+                .offset(x: 12, y: -12)
+                .accessibilityLabel("Remove " + name)
+                .cmsInspectorID("Cms.attachments.remove")
             }
-            .offset(x: 12, y: -12)
-            .accessibilityLabel("Remove " + name)
-            .cmsInspectorID("Cms.attachments.remove")
         }
         .task(id: file?.id) { own = await file?.thumbnail() }
     }

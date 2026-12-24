@@ -95,6 +95,8 @@ let package = Package(
                 .copy("Resources/CmsQuickJS-LICENSE.txt"),
                 .process("Resources/InspectorEngine.js"),
                 .process("Resources/RipulBranding.xcassets"),
+                // Why it uses what Apple asks the reason for: an app's upload is refused without one.
+                .copy("PrivacyInfo.xcprivacy"),
             ]
         ),
         .target(
@@ -114,7 +116,7 @@ let package = Package(
         // What reads a site's backend from the phone by its operations library: the same in the
         // app and in a widget extension, so it links nothing of the app.
         .target(name: "RipulCmsEngine", dependencies: ["CmsQuickJS", "RipulCmsCore"]),
-        .target(name: "RipulWidgets", dependencies: ["RipulCmsCore", "RipulCmsEngine"]),
+        .target(name: "RipulWidgets", dependencies: ["RipulCmsCore", "RipulCmsEngine"], resources: [.copy("PrivacyInfo.xcprivacy")]),
         .target(name: "RipulSubscriptions", dependencies: ["RipulCmsCore"]),
         .target(name: "RipulCalendar", dependencies: ["RipulCmsCore"]),
         .target(name: "RipulCommands"),

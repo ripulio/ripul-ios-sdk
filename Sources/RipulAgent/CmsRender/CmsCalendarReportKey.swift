@@ -97,6 +97,8 @@ struct CmsCalendarReportKeyView: View {
                 ForEach(item.symbols.indices, id: \.self) { index in
                     Image(systemName: item.symbols[index])
                         .font(.system(size: item.symbols.count == 1 ? 16 : 6, weight: .semibold))
+                        // The dot is the calendar's own colour, so it is lined where it would be lost, and never changed.
+                        .overlay { if item.symbols[index] == "circle.fill", runtime.theme.isLostOnACard(item.color) { Circle().stroke(runtime.theme.textSecondary, lineWidth: 1) } }
                 }
             }
             .foregroundStyle(runtime.color(item.color) ?? runtime.theme.textPrimary)

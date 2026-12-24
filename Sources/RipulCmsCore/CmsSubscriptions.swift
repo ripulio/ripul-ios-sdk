@@ -88,6 +88,13 @@ extension CmsSubscriptions {
         } ? .yes : .no
     }
 
+    /// Whether a plan opens what somebody tapped, so a paywall can say when the one that is chosen wouldn't (`opens_it`).
+    /// With no plan, or nothing tapped, there is nothing to say.
+    public static func opens(_ plan: Row?, _ key: String) -> Bool {
+        guard let plan, !key.isEmpty else { return true }
+        return listed(plan["entitlements"]).contains { $0 == key || $0 == everything }
+    }
+
     /// `{ entitled: key, is?, grantedBy? }`, a condition any block can have. `is` is `yes` unless it says `no` or `unknown`.
     /// Nil when the condition asks something else.
     public static func holds(_ condition: Row, row: Row?, entitlements: () -> [Row]?) -> Bool? {

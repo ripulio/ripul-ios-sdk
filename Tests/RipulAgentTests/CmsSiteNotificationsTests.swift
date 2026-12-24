@@ -96,6 +96,54 @@ final class CmsSiteNotificationsTests: XCTestCase {
         XCTAssertEqual(try CmsSiteNotifications(json(#"{"register":{"run":"save_phone"}}"#))?.telling("a1b2")?.inputs, ["token": .string("a1b2")])
     }
 
+    func testAServiceTheServerSendsThroughKnowsEachBuild() throws {
+        let site = try XCTUnwrap(CmsSiteNotifications(json(#"""
+        {"register":{"run":"save_phone"},"service":{"kind":"firebase","apps":[{"bundle":"com.example.library","appId":"1:2:ios:a"},{"bundle":"com.example.library.dev","appId":"1:2:ios:b"}]}}
+        """#)))
+        XCTAssertEqual(site.service?.kind, "firebase")
+        XCTAssertEqual(site.service?.settings(for: "com.example.library.dev")?["appId"], "1:2:ios:b")
+        XCTAssertNil(site.service?.settings(for: "com.example.other"))
+        XCTAssertNil(site.service?.settings(for: nil))
+        XCTAssertNil(try library().service, "Apple's own, unless the site says")
+    }
+
+    #if os(iOS)
+    @MainActor
+    private final class Courier: CmsPushService {
+        let kind = "courier"
+        var asked = [(apple: Data, settings: [String: String])]()
+        func register(_ apple: Data, settings: [String: String], given: @escaping @MainActor (String) -> Void) {
+            asked.append((apple, settings))
+            given("courier-\(asked.count)")
+        }
+    }
+
+    /// Apple's token would look like an address to a server that sends through a service, and nothing would ever arrive.
+    @MainActor
+    func testTheServersOwnServiceMakesTheTokenItIsTold() async throws {
+        let courier = Courier(), bundle = try XCTUnwrap(Bundle.main.bundleIdentifier), apple = Data([0xa1, 0xb2])
+        CmsNotifications.services = [courier]
+        CmsNotifications.tokens.send(nil)
+        defer { CmsNotifications.services = []; CmsNotifications.tokens.send(nil) }
+        func told(_ site: String) async throws -> String? {
+            CmsNotifications.address(apple, for: try XCTUnwrap(CmsSiteNotifications(json(site))))
+            await withCheckedContinuation { next in DispatchQueue.main.async { next.resume() } }
+            return CmsNotifications.tokens.value
+        }
+        let register = #""register":{"run":"save_phone"}"#
+        let unknown = try await told("{\(register),\"service\":{\"kind\":\"pigeon\",\"apps\":[]}}")
+        XCTAssertNil(unknown, "a build with no part for the service tells the server nothing")
+        let unlisted = try await told("{\(register),\"service\":{\"kind\":\"courier\",\"apps\":[{\"bundle\":\"com.example.other\"}]}}")
+        XCTAssertNil(unlisted, "nor does one the service doesn't know")
+        let own = try await told("{\(register),\"service\":{\"kind\":\"courier\",\"apps\":[{\"bundle\":\"\(bundle)\",\"depot\":\"north\"}]}}")
+        XCTAssertEqual(own, "courier-1")
+        XCTAssertEqual(courier.asked.first?.apple, apple)
+        XCTAssertEqual(courier.asked.first?.settings["depot"], "north")
+        let straight = try await told("{\(register)}")
+        XCTAssertEqual(straight, "a1b2", "Apple's own, where the site names no service")
+    }
+    #endif
+
     /// A signed-in app keeps a copy of its site, without anything that looks like a credential.
     func testTheCopyAPhoneKeepsHasThem() throws {
         let site: [String: Any] = ["config": ["cms": ["id": "library", "pages": [["id": "home", "slug": "home"]]],

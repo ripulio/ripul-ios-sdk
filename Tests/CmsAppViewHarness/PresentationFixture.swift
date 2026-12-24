@@ -95,7 +95,8 @@ private final class ExhibitionTransport: URLProtocol {
         case "/admin/cms-definitions/museum":
             let standard = CommandLine.arguments.contains("--feature-tab") ? "FeatureTab" : "Presentation"
             let resource = CommandLine.arguments.contains("--gallery") ? "OrderGallery"
-                : CommandLine.arguments.contains("--rooms") ? "MuseumRooms" : standard
+                : CommandLine.arguments.contains("--rooms") ? "MuseumRooms"
+                : CommandLine.arguments.contains("--appearance") ? "Appearance" : standard
             let url = Bundle.main.url(forResource: resource, withExtension: "json")!
             let data = try Data(contentsOf: url)
             if resource == "OrderGallery", let mode = CommandLine.arguments.first(where: { ["--inherit", "--opt-out"].contains($0) }) {

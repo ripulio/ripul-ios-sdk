@@ -44,6 +44,12 @@ final class CmsSubscriptionsTests: XCTestCase {
         }
     }
 
+    func testWhetherAPlanOpensWhatWasTapped() throws {
+        try cases("opens", atLeast: 7) { name, c in
+            XCTAssertEqual(Rules.opens(c["plan"]?.objectValue, c["key"]?.stringValue ?? ""), c["opens"]?.boolValue, name)
+        }
+    }
+
     func testTheLastAnswerWithNoSignal() throws {
         let clock = ISO8601DateFormatter()
         try cases("kept", atLeast: 7) { name, c in

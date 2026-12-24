@@ -11,14 +11,24 @@ public struct CmsPhonePreview: View {
     let onShowSites: (() -> Void)?
 
     @State private var setup: RipulPhoneSetup
-    @State private var look = Look.mac
+    @StateObject private var look = Look()
     /// Counts presses of Reload: each opens the site afresh.
     @State private var openings = 0
 
-    private enum Look: String, CaseIterable, Identifiable {
-        case mac = "As this Mac", light = "Light", dark = "Dark"
-        var id: Self { self }
-        var isDark: Bool? { self == .mac ? nil : self == .dark }
+    /// The phone's own light or dark, as chosen above it or with the site's setting. Nil is as the site starts.
+    @MainActor private final class Look: ObservableObject {
+        @Published var mode: CmsColorMode?
+        /// As the site is held to it, whether it starts so or somebody chose.
+        @Published var worn: ColorScheme?
+        var isDark: Bool? { (worn ?? mode?.forcedColorScheme).map { $0 == .dark } }
+    }
+
+    private struct Site<Content: View>: View {
+        @ObservedObject var look: Look
+        @ViewBuilder let content: Content
+        var body: some View {
+            content.environment(\.cmsPhoneColorMode, CmsPhoneColorMode(chosen: look.mode, choose: { [weak look] in look?.mode = $0 }, wear: { [weak look] in look?.worn = $0 }))
+        }
     }
 
     private struct Opening: Hashable {
@@ -40,9 +50,11 @@ public struct CmsPhonePreview: View {
         VStack(spacing: 0) {
             bar
             if !RipulPhoneSystemParts.missing.isEmpty { missingNote }
-            RipulPhoneStage(setup: $setup, isDark: look.isDark, id: Opening(target: target, count: openings)) { [target, clientConfig] in
-                CmsAppView(cmsId: target.cmsId, clientConfig: clientConfig, visitorSiteKey: target.visitorKey,
-                           initialPageSlug: target.pageSlug.isEmpty ? nil : target.pageSlug)
+            RipulPhoneStage(setup: $setup, isDark: look.isDark, id: Opening(target: target, count: openings)) { [target, clientConfig, look] in
+                Site(look: look) {
+                    CmsAppView(cmsId: target.cmsId, clientConfig: clientConfig, visitorSiteKey: target.visitorKey,
+                               initialPageSlug: target.pageSlug.isEmpty ? nil : target.pageSlug)
+                }
             }
         }
         .background(Color.ripul(system: .secondarySystemBackground))
@@ -75,8 +87,13 @@ public struct CmsPhonePreview: View {
             .help("Turn the phone")
             .accessibilityIdentifier("PhonePreview.turn")
             RipulMenu {
-                Picker("Appearance", selection: $look) { ForEach(Look.allCases) { Text($0.rawValue).tag($0) } }
-                    .pickerStyle(.inline)
+                Picker("Appearance", selection: $look.mode) {
+                    Text("As the site starts").tag(CmsColorMode?.none)
+                    Text("As this Mac").tag(CmsColorMode?.some(.system))
+                    Text(CmsColorMode.light.label).tag(CmsColorMode?.some(.light))
+                    Text(CmsColorMode.dark.label).tag(CmsColorMode?.some(.dark))
+                }
+                .pickerStyle(.inline)
             } label: {
                 Label("Appearance", systemImage: "circle.lefthalf.filled")
             }

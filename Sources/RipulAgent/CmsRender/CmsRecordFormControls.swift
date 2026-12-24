@@ -92,24 +92,40 @@ struct CmsRaisedLabel: View {
     }
 }
 
-/// `choiceStyle: "iconGrid"` and `"colorGrid"`: every choice in sight at once, eight to a line, as its icon or its colour.
+/// `choiceStyle: "iconGrid"` and `"colorGrid"`: every choice in sight at once, eight to a line, as its icon or its colour. Choices
+/// with pictures of their own (the query's `imageColumn`) are larger, six to a line, and a long list of them starts folded.
 struct CmsChoiceGrid: View {
     let runtime: CmsRuntime
     let input: CmsActionInputDef
     let options: [CmsFormChoice]
+    var picture: CmsColumnPresentation? = nil
     @Binding var selection: String
     let disabled: Bool
     @Environment(\.dynamicTypeSize) private var typeSize
+    @State private var unfolded = false
+
+    private var pictures: Bool { input.choiceStyle == "iconGrid" && picture != nil }
+    private var across: Int { typeSize.isAccessibilitySize ? (pictures ? 4 : 5) : (pictures ? 6 : 8) }
+
+    /// Three lines of a list that has more than four, with the chosen one among them wherever it is.
+    static func folded(_ options: [CmsFormChoice], across: Int, chosen: String) -> [CmsFormChoice] {
+        guard options.count > across * 4 else { return options }
+        let first = Array(options.prefix(across * 3))
+        guard let one = options.first(where: { $0.value == chosen }), !first.contains(where: { $0.value == chosen }) else { return first }
+        return first.dropLast() + [one]
+    }
 
     var body: some View {
         let theme = runtime.theme
-        let columns = Array(repeating: GridItem(.flexible(), spacing: 4), count: typeSize.isAccessibilitySize ? 5 : 8)
+        let columns = Array(repeating: GridItem(.flexible(), spacing: 4), count: across)
+        let shown = pictures && !unfolded ? Self.folded(options, across: across, chosen: selection) : options
         VStack(alignment: .leading, spacing: 12) {
             CmsRaisedLabel(input: input, theme: theme)
             LazyVGrid(columns: columns, spacing: 8) {
-                ForEach(options) { option in
+                ForEach(shown) { option in
                     let chosen = option.value == selection
-                    Button { selection = option.value } label: {
+                    // A picture can be taken away again where none is needed.
+                    Button { selection = chosen && pictures && !input.isRequired ? "" : option.value } label: {
                         face(option, chosen: chosen).frame(maxWidth: .infinity).contentShape(Rectangle())
                     }
                     .buttonStyle(.plain)
@@ -118,6 +134,13 @@ struct CmsChoiceGrid: View {
                     .cmsInspectorID("Cms.recordForm.grid." + option.value)
                 }
             }
+            if shown.count < options.count {
+                Button("Show all") { withAnimation { unfolded = true } }
+                    .font(theme.font(size: 15, weight: .medium)).foregroundStyle(theme.accent)
+                    .frame(maxWidth: .infinity, minHeight: 32)
+                    .buttonStyle(.plain)
+                    .cmsInspectorID("Cms.recordForm.grid.all")
+            }
         }
         .disabled(disabled)
     }
@@ -125,7 +148,13 @@ struct CmsChoiceGrid: View {
     @ViewBuilder
     private func face(_ option: CmsFormChoice, chosen: Bool) -> some View {
         let theme = runtime.theme
-        if input.choiceStyle == "iconGrid" {
+        if let candidates = pictures ? picture?.pictureCandidates(option.row) : nil, !candidates.isEmpty {
+            let tile = RoundedRectangle(cornerRadius: 10)
+            CmsColumnPicture(candidates: candidates, size: 30, cornerRadius: 4)
+                .frame(width: 44, height: 44)
+                .background(chosen ? theme.formSelected(theme.accent).opacity(0.14) : theme.surfaceMuted, in: tile)
+                .overlay { tile.strokeBorder(chosen ? theme.formSelected(theme.accent) : .clear, lineWidth: 2) }
+        } else if input.choiceStyle == "iconGrid" {
             let icon = option.icon ?? option.value
             Image(systemName: CmsNavIcon.symbol(for: icon) ?? icon)
                 .resizable().scaledToFit().frame(width: 20, height: 20)

@@ -201,7 +201,10 @@ public struct CmsPortalThemeConfig: Codable, Equatable {
         }
     }
 
+    /// What the site starts in: `light`, `dark` or `system` (as the phone is). Unset is as the phone is.
     public var mode: String?
+    /// People may choose light or dark for themselves, on their own phone (`CmsColorMode`).
+    public var modeViewerChoice: Bool?
     /// Raw colours by name (`plum`: `#4C2258`), as JSON: what the palette and `semantic` link to (CmsThemeTokens).
     public var primitives: [String: CmsJSON]?
     public var palette: Palette?
@@ -248,6 +251,7 @@ public struct CmsPortalThemeConfig: Codable, Equatable {
     public init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
         mode = c.lossyString(.mode)
+        modeViewerChoice = try? c.decodeIfPresent(Bool.self, forKey: .modeViewerChoice)
         primitives = try? c.decodeIfPresent([String: CmsJSON].self, forKey: .primitives)
         palette = try? c.decodeIfPresent(Palette.self, forKey: .palette)
         darkPalette = try? c.decodeIfPresent(Palette.self, forKey: .darkPalette)
@@ -920,6 +924,15 @@ public struct CmsPortalTheme {
         return name.variant.map(base.variant) ?? base
     }
 
+    /// In the dark, a colour so near the card's that it can't be made out on it (under 1.8 to 1): a deep purple on
+    /// black. What must keep its colour, as a key's dot must, has a thin line round it there.
+    func isLostOnACard(_ value: String?) -> Bool {
+        guard isDark, let value, let colour = lookup(value) ?? CmsRGBA(css: value) else { return false }
+        func light(_ c: CmsRGBA) -> Double { CmsCalendarDecorations.luminance(r: c.r, g: c.g, b: c.b) }
+        let (a, b) = (light(colour), light(rgba(role: .paper)))
+        return (max(a, b) + 0.05) / (min(a, b) + 0.05) < 1.8
+    }
+
     /// A role's colour, or that of any other colour a style names: `text` is the text colour,
     /// `mutedText` the secondary text colour, the rest their `color.*` token.
     public func color(role: CmsPaletteRole) -> Color { rgba(role: role).color }
@@ -1022,22 +1035,17 @@ struct CmsSiteFieldStyle: ViewModifier {
 struct CmsSiteColorScheme: ViewModifier {
     @ObservedObject var runtime: CmsRuntime
     var ownsWindow: Bool
+    /// Set on an editor's phone, for as long as it is one: the window round it is the editor's.
+    @Environment(\.cmsPhoneColorMode) private var phone
 
     func body(content: Content) -> some View {
-        let forced = runtime.themeSource == .host ? nil : runtime.themeConfig?.forcedColorScheme
-        if let forced {
-            if ownsWindow {
-                content.environment(\.colorScheme, forced).preferredColorScheme(forced)
-            } else {
-                // The navigation bar belongs to the host's stack, outside this
-                // view, and `toolbarColorScheme` from inside doesn't reach a
-                // large title at rest (checked on iOS 26.4): a host embedding
-                // a page applies `forcedColorScheme` around its own stack.
-                content.environment(\.colorScheme, forced)
-            }
-        } else {
-            content
-        }
+        let held = runtime.themeSource == .host ? nil : runtime.drawnTheme?.forcedColorScheme
+        // Without the window, the navigation bar belongs to the host's stack,
+        // outside this view, and `toolbarColorScheme` from inside doesn't reach
+        // a large title at rest (checked on iOS 26.4): a host embedding a page
+        // puts `cmsColorMode` around its own stack.
+        content.modifier(CmsHeldColorScheme(scheme: held, ownsWindow: ownsWindow && phone == nil))
+            .onChange(of: held, initial: true) { _, held in phone?.wear(held) }
     }
 }
 

@@ -11,9 +11,11 @@ struct SitePhoneScreen: View {
     @ObservedObject private var showing: SiteShowing
     @State private var theme: CmsPortalThemeConfig?
     @State private var trying: Task<Void, Never>?
+    @State private var look: CmsColorMode?
 
     init(phone: SitePhone, workspace: SiteWorkspace) {
         (self.phone, self.workspace) = (phone, workspace)
+        _look = State(initialValue: phone.look)
         _showing = ObservedObject(wrappedValue: workspace.showing)
     }
 
@@ -28,6 +30,8 @@ struct SitePhoneScreen: View {
             .allowsHitTesting(!showing.asks)
             .overlay { if showing.asks { SitePhoneSignIn(workspace: workspace, showing: showing).transition(.opacity) } }
             .animation(.default, value: showing.asks)
+            .environment(\.cmsPhoneColorMode, CmsPhoneColorMode(chosen: look, choose: { [weak phone] in phone?.look = $0 }, wear: { [weak phone] in phone?.worn = $0 }))
+            .onReceive(phone.$look.removeDuplicates()) { look = $0 }
             // Only its theme: a phone being moved or resized is not the site changing.
             .onReceive(phone.$theme.removeDuplicates()) { json in
                 trying?.cancel()
@@ -243,6 +247,21 @@ struct SitePhoneSizeMenu: View {
         #endif
     }
 
+    #if targetEnvironment(macCatalyst)
+    private static let asThis: LocalizedStringKey = "Same as This Mac"
+    #else
+    private static let asThis: LocalizedStringKey = UIDevice.current.userInterfaceIdiom == .pad ? "Same as This iPad" : "Same as This iPhone"
+    #endif
+
+    private var theme: CmsPortalThemeConfig? { phone.places.runtime?.themeConfig }
+    /// The one the phone is in: chosen on it, or what the site starts in.
+    private var inUse: CmsColorMode { phone.look ?? theme?.mode.flatMap(CmsColorMode.init(rawValue:)) ?? .system }
+
+    /// Light, dark, or as the device is.
+    private func look(_ mode: CmsColorMode, _ name: LocalizedStringKey, _ symbol: String) -> some View {
+        Button(name, systemImage: inUse == mode ? "checkmark" : symbol) { phone.look = mode }
+    }
+
     var body: some View {
         Section { // theme-exempt: a menu's groups, not a list's
             ForEach(RipulPhone.all) { model in
@@ -254,8 +273,15 @@ struct SitePhoneSizeMenu: View {
         }
         Section { // theme-exempt: a menu's groups, not a list's
             Button("Turn", systemImage: "rotate.right") { phone.setup = phone.setup.turned() }
-            Button(phone.isDark == true ? "Show in Light" : "Show in Dark", systemImage: phone.isDark == true ? "sun.max" : "moon") {
-                phone.isDark = phone.isDark == true ? false : true
+        }
+        Section { // theme-exempt: a menu's groups, not a list's
+            if let theme, !theme.letsPeopleChooseMode, let forced = theme.forcedColorScheme {
+                // Whatever is chosen here, the site would not follow it.
+                Button(forced == .dark ? "Always Dark, by the Site's Theme" : "Always Light, by the Site's Theme", systemImage: forced == .dark ? "moon" : "sun.max") {}.disabled(true)
+            } else {
+                look(.system, Self.asThis, "circle.lefthalf.filled")
+                look(.light, "Light", "sun.max")
+                look(.dark, "Dark", "moon")
             }
         }
         #if targetEnvironment(macCatalyst)

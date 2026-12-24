@@ -19,6 +19,8 @@ public struct SiteSummary: Identifiable, Equatable, Sendable {
     public var partOf: String?
     /// Kept, and out of the way.
     public var isAway: Bool
+    /// The folder it is in. Nil at the top.
+    public var folderId: SiteFolder.ID?
     /// The site's main colour, as its theme writes it.
     public var colour: String?
 
@@ -37,8 +39,32 @@ public struct SiteSummary: Identifiable, Equatable, Sendable {
         showsPagesOf = object.object("wrapperOf")?.string("baseCmsId") ?? object.object("wrapper")?.string("baseCmsId")
         partOf = object.string("partOf") ?? showsPagesOf
         isAway = object.bool("putAway") ?? false
+        folderId = object.string("folderId")
         colour = object.string("colour") ?? json[["theme", "palette", "primary"]]?.stringValue
     }
+}
+
+/// A folder that sites are kept in, and other folders. It is everybody's who manages the sites.
+public struct SiteFolder: Identifiable, Equatable, Sendable {
+    public let id: String
+    public var name: String
+    /// The folder it is in. Nil at the top.
+    public var parentId: String?
+
+    init(id: String, name: String, parentId: String? = nil) { (self.id, self.name, self.parentId) = (id, name, parentId) }
+
+    init?(json: CmsJSON?) {
+        guard let object = json?.objectValue, let id = object.string("id"), let name = object.string("name") else { return nil }
+        self.init(id: id, name: name, parentId: object.string("parentId"))
+    }
+}
+
+/// Every site, and the folders they are kept in.
+public struct SiteList: Equatable, Sendable {
+    public var sites: [SiteSummary]
+    public var folders: [SiteFolder]
+
+    public init(sites: [SiteSummary] = [], folders: [SiteFolder] = []) { (self.sites, self.folders) = (sites, folders) }
 }
 
 /// A copy of a site being worked on: a branch, in the web designer's words.
@@ -177,7 +203,7 @@ public protocol SiteServer: Sendable {
     var visitorKey: String? { get }
     /// The sign-in of whoever is working on the sites, asked for afresh. Nil when there is no asking.
     func freshToken() async -> String?
-    func sites() async throws -> [SiteSummary]
+    func list() async throws -> SiteList
     func site(_ id: String) async throws -> SiteDocument
     /// Saves the parts given, and returns when. Refuses (`changedElsewhere`) when the site is newer than `base`.
     func save(_ id: String, _ parts: [String: CmsJSON], base: String?) async throws -> String
@@ -195,11 +221,21 @@ public protocol SiteServer: Sendable {
     func restore(_ version: SiteVersion, of siteId: String) async throws
     /// Takes a site away for good, its drafts with it. Refuses one whose pages another site shows.
     func delete(_ siteId: String) async throws
+
+    /// Makes a folder in another, or at the top, with sites in it.
+    func makeFolder(named name: String, in parent: SiteFolder.ID?, holding sites: [SiteSummary.ID]) async throws -> SiteFolder
+    /// Gives a folder its name, and its place, as they are here.
+    func change(_ folder: SiteFolder) async throws
+    /// Takes a folder away. What is in it goes to where the folder was.
+    func delete(_ folder: SiteFolder) async throws
+    /// Puts sites in a folder, or at the top. It is no change to them.
+    func move(_ sites: [SiteSummary.ID], to folder: SiteFolder.ID?) async throws
 }
 
 extension SiteServer {
     public var visitorKey: String? { nil }
     public func freshToken() async -> String? { nil }
+    public func sites() async throws -> [SiteSummary] { try await list().sites }
 
     /// Gives a site another name, and leaves everything else as whoever saved last has it.
     public func rename(_ siteId: String, to name: String) async throws {

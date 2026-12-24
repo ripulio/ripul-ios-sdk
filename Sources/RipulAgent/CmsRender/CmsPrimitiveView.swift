@@ -570,8 +570,10 @@ private struct CmsPrimitiveDrawnBody: View {
 
     @ViewBuilder
     private func framed<V: View>(_ inner: V) -> some View {
-        let widthPts = points(node.width)
-        let heightPts = points(node.height)
+        // A ring round some words sizes itself: it grows with them.
+        let sizesItself = node.kind == "ring" && node.children?.isEmpty == false
+        let widthPts = sizesItself ? nil : points(node.width)
+        let heightPts = sizesItself ? nil : points(node.height)
         let minH = node.minHeight.map { CGFloat($0) }
         let maxW: CGFloat? = node.width == .fill ? .infinity : nil
         let maxH: CGFloat? = (node.height == .fill && node.kind != "spacer") || stretch ? .infinity : nil
@@ -654,7 +656,7 @@ private struct CmsPrimitiveDrawnBody: View {
         switch node.kind {
         case "text", "timer": return node.align == "center" ? .center : node.align == "trailing" ? .trailing : .leading
         case "stack": return node.align == "center" ? .top : node.align == "trailing" ? .topTrailing : .topLeading
-        case "overlay", "image", "shape", "icon", "loading": return .center
+        case "overlay", "image", "shape", "icon", "ring", "loading": return .center
         default: return .leading
         }
     }
@@ -734,6 +736,8 @@ private struct CmsPrimitiveDrawnBody: View {
             sparkline
         case "meter":
             meter
+        case "ring":
+            ring
         case "qrCode":
             if let code = node.qrCode {
                 CmsQRCodeView(code: code, ink: resolveColor(node.color, defaultRole: .text), paper: resolveColor(node.bgColor, defaultRole: .paper), label: node.label)
@@ -1243,6 +1247,15 @@ private struct CmsPrimitiveDrawnBody: View {
         let h = points(node.height) ?? 6
         CmsMeterView(fraction: frac, tint: fill, track: track)
             .frame(height: h)
+    }
+
+    @ViewBuilder
+    private var ring: some View {
+        if let ring = node.ring {
+            CmsRingView(ring: ring, side: CGFloat(node.size ?? 120), fraction: node.meterFraction ?? 0,
+                        tint: resolveColor(node.color, defaultRole: .primary), track: resolveColor(node.trackColor, defaultRole: .surfaceMuted),
+                        hasMiddle: node.children?.isEmpty == false) { children }
+        }
     }
 
     @ViewBuilder

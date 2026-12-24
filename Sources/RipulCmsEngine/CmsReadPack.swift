@@ -11,6 +11,8 @@ public struct CmsReadPack: Codable, Equatable {
     package var operations: [CmsJSON]
     package var projections: [String: CmsJSON]
     package var session: [String: CmsJSON]
+    /// Other sites the reads ask (nil in a pack from before they could).
+    package var sites: [String: CmsJSON]?
 
     /// The reads it holds.
     package var slugs: Set<String> { Set(operations.compactMap { $0.objectValue?.string("slug") }) }
@@ -20,13 +22,14 @@ extension CmsApiOperationRunner {
     /// The named reads with all they lean on. One this library hasn't got is left out; nil
     /// when that leaves none.
     public func pack(_ reads: [String]) -> CmsReadPack? {
-        var plans = [String: CmsOperationPlan](), code = Set<String>(), used = Set<String>()
+        var plans = [String: CmsOperationPlan](), code = Set<String>(), used = Set<String>(), asked = Set<String>()
         func take(_ name: String) {
             guard plans[name] == nil, let plan = operations[name], !plan.writing, plan.origins.contains(host.origin) else { return }
             plans[name] = plan
             for step in plan.steps {
                 if let slug = step.string("functionSlug") { code.insert(slug) }
                 if let slug = step.string("operationSlug") { take(slug) }
+                if let site = step.string("site") { asked.insert(site) }
             }
             try? V.refs(plan.source) { path in
                 if path.count > 1, path[0] == "session" { used.insert(path[1]) }
@@ -41,7 +44,8 @@ extension CmsApiOperationRunner {
             },
             operations: plans.keys.sorted().compactMap { plans[$0]?.source },
             projections: projections.filter { code.contains($0.key) }.mapValues(\.source),
-            session: host.session.filter { used.contains($0.key) })
+            session: host.session.filter { used.contains($0.key) },
+            sites: asked.isEmpty ? nil : sites.filter { asked.contains($0.key) }.mapValues(\.json))
     }
 
     /// Reads with a pack. `send` asks the site's backend as the person the pack was made for.
@@ -49,6 +53,8 @@ extension CmsApiOperationRunner {
         try self.init(functions: pack.functions, apiOperations: pack.operations, recordEditSessions: [], catalog: .expanded,
                       host: Host(origin: pack.origin, session: pack.session, send: send))
         try V.check(!operations.values.contains { $0.writing })
+        sites = try (pack.sites ?? [:]).mapValues(CmsSiteAsk.Site.init)
+        try checkSites()
         for (name, spec) in pack.projections {
             guard let function = functions[name] else { throw Failure.invalidOperation }
             projections[name] = try CmsOperationProjection(spec, function)

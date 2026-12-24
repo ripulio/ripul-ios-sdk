@@ -472,6 +472,24 @@ final class CmsOfflineOutboxTests: XCTestCase {
         }
     }
 
+    func testASaveRefusedWhileOnlineIsKeptForItsDetailsAndAsksForNothing() async throws {
+        let tempDir = FileManager.default.temporaryDirectory.appendingPathComponent("refused-online-\(UUID().uuidString)", isDirectory: true)
+        defer { try? FileManager.default.removeItem(at: tempDir) }
+        let connectivity = CmsConnectivityMonitor(startMonitoring: false)
+        connectivity.setTestingOverride(true)
+        let runtime = makeTestRuntime(connectivity: connectivity, outboxDir: tempDir)
+        runtime.mutationDefs["add_shift"] = try JSONDecoder().decode(CmsMutationDef.self, from: Data(#"""
+        { "slug": "add_shift", "name": "Add shift", "action": { "enabled": true, "offline": { "mode": "queue" } } }
+        """#.utf8))
+        runtime.mutationExecutor = { _, _ in throw CmsClientError.mutationFailed(message: "There is a shift then already.", diagnostics: [:]) }
+
+        let outcome = await runtime.runMutation("add_shift", params: ["job_id": .number(42)])
+        guard case .failed(let words) = outcome else { return XCTFail("Expected the refusal to reach the form") }
+        XCTAssertEqual(words, "There is a shift then already.")
+        XCTAssertEqual(runtime.outbox.errorLog.map(\.phase), [.onlineSave])
+        XCTAssertEqual(runtime.outbox.unresolvedErrorCount, 0, "the form has said so, and nothing is waiting")
+    }
+
     func testSyncErrorsRetainDetailedDiagnosticsAcrossRetryDiscardAndRestart() async throws {
         let tempDir = FileManager.default.temporaryDirectory.appendingPathComponent("sync-errors-\(UUID().uuidString)", isDirectory: true)
         defer { try? FileManager.default.removeItem(at: tempDir) }

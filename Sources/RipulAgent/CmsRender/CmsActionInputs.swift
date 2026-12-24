@@ -385,6 +385,18 @@ public struct CmsActionOptionsQuery: Codable, Equatable {
     public var triggerSubtitleColumn: String? = nil
     /// Automatic default choice on a fresh form (`first` or `singleGroup`) while keeping the input visible.
     public var defaultChoice: String? = nil
+    /// A choice that follows from what else is entered, until the person makes one of their own (`CmsFormSteps.suggested`).
+    public var suggest: Suggest? = nil
+
+    /// The first row of `querySlug`, asked with `params` (templates over the form's values), is chosen, with its `fills`;
+    /// none takes the last one back. `note` stands in for the input's description meanwhile.
+    public struct Suggest: Codable, Equatable {
+        public var querySlug: String
+        public var params: [String: String]?
+        public var valueColumn: String?
+        public var fills: [String: String]?
+        public var note: String?
+    }
 
     public struct EmptyChoice: Codable, Equatable {
         public var label: String
@@ -677,6 +689,13 @@ public enum CmsActionForm {
         }
     }
 
+    /// What a chosen row's `fills` puts in an input: yes or no in a tick box, the words in any other (the web's `filledInputs`).
+    static func filled(_ text: String?, _ input: CmsActionInputDef?) -> Draft {
+        input?.type == "boolean" ? .bool(isYes(text)) : .text(text ?? "")
+    }
+
+    private static func isYes(_ text: String?) -> Bool { ["true", "1", "yes"].contains((text ?? "").lowercased()) }
+
     /// Input types understood by this version of the SDK.
     public static let knownInputTypes: Set<String> = [
         "string", "integer", "float", "boolean", "date", "timestamp", "time", "json", "blob", "list", "dates", "markdown", "tags",
@@ -823,7 +842,7 @@ public enum CmsActionForm {
             case .dates:
                 draft[input.name] = .text(CmsDateSets.value(itemField: input.itemField, input.defaultValue).joined(separator: ","))
             case .toggle:
-                draft[input.name] = .bool(["true", "1", "yes"].contains((text ?? "").lowercased()))
+                draft[input.name] = .bool(isYes(text))
             case .date:
                 let parsed = text.flatMap { parseDate($0, calendar: calendar) }
                 let relative = input.startEmpty == true ? nil : input.defaultOffset?.resolve(from: now, calendar: calendar)

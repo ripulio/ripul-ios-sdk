@@ -250,6 +250,25 @@ final class CmsSellingTests: XCTestCase {
         XCTAssertEqual(runtime.pendingNavigation?.pageSlug, "premium", "a tap opens it all the same")
     }
 
+    /// The form a save came from can still be sliding away once the plans are read. It waits for that, and not for ever.
+    func testThePaywallWaitsForWhatIsStillClosing() async {
+        await ready()
+        var looks = 0
+        runtime.selling?.isQuiet = { looks += 1; return looks > 2 }
+        await save()
+        XCTAssertNil(runtime.pendingNavigation, "not over it")
+        await wait("it opens once the page is clear") { runtime.pendingNavigation?.pageSlug == "premium" }
+
+        runtime.pendingNavigation = nil
+        runtime.selling?.isQuiet = { false }
+        runtime.selling?.itself.takes = 0.3
+        await save()
+        try? await Task.sleep(nanoseconds: 400_000_000)
+        runtime.selling?.isQuiet = { true }
+        try? await Task.sleep(nanoseconds: 300_000_000)
+        XCTAssertNil(runtime.pendingNavigation, "what they have open themselves is left alone, and the moment passes")
+    }
+
     /// Never for somebody who has it, while nobody can say, where nothing can be bought or is on offer, or over what they
     /// have gone on to.
     func testThePaywallKeepsAwayWhereItIsNotWanted() async {
@@ -322,6 +341,26 @@ final class CmsSellingTests: XCTestCase {
         runtime.pendingNavigation = nil
         tap(export)
         XCTAssertEqual(runtime.pendingNavigation?.pageSlug, "records_export", "open from now on")
+    }
+
+    /// Plans at two levels: the paywall says so while the one that is chosen wouldn't open what somebody tapped.
+    func testACheaperPlanSaysItDoesNotOpenWhatWasTapped() async {
+        server["plans"] = rows("""
+        [{ "product_id": "basic_month", "title": "Basic", "is_default": true, "entitlements": ["overtime"] },
+         { "product_id": "pro_month", "title": "Pro", "entitlements": ["overtime", "reports_export"] }]
+        """)
+        await ready()
+        tap(export)
+        await wait("the plans are priced") { offers.count == 2 }
+        XCTAssertEqual([state["entitlement"], state["opens_it"]], [.string("reports_export"), .bool(false)])
+        tap(#"{ "store": "choose" }"#, row: offers[1])
+        XCTAssertEqual([state["name"], state["opens_it"]], [.string("Pro"), .bool(true)])
+
+        // Opened about nothing in particular, any plan will do.
+        tap(#"{ "store": "offer", "placement": "in_app" }"#)
+        await wait("the plans are priced again") { said("plans", "placement") == .string("in_app") && offers.count == 2 }
+        tap(#"{ "store": "choose" }"#, row: offers[0])
+        XCTAssertEqual([state["name"], state["entitlement"], state["opens_it"]], [.string("Basic"), .null, .bool(true)])
     }
 
     func testSomebodyWhoMovedOnIsLeftWhereTheyAre() async {
@@ -457,6 +496,11 @@ final class CmsSellingTests: XCTestCase {
         guard case .ok(let state) = plain.state(for: CmsSubscriptions.stateQuery) else { return XCTFail("the page still draws") }
         XCTAssertEqual(state.rows.first?["plans"], .string("no_store"))
         XCTAssertEqual(shop.bought, [])
+        // Changing a plan is Apple's page, which needs no store of the app's own.
+        plain.notice = nil
+        CmsItemActionRunner().perform(action(#"{ "store": "manage" }"#), label: "", row: nil, query: nil, runtime: plain, openURL: { _ in })
+        try? await Task.sleep(nanoseconds: 100_000_000)
+        XCTAssertNil(plain.notice, "nobody is sent to the app they are in")
     }
 
     /// Where a site is designed there is no store, and here no server either: the whole paywall can be seen and tried.

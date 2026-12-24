@@ -290,180 +290,229 @@ public struct CmsFormScope {
         }
     }
 
+    /// One step of an expression. It nests, a step inside a step and a computed value inside another, so each kind of step is
+    /// a function of its own: together, a debug build gives every step the room of the largest (`CmsFormValues.state`).
     private func evalState(_ e: CmsFormExpr, item: [String: CmsJSON]?) -> CmsFormEvalState {
         switch e {
         case .number(let n): return .value(.number(n))
         case .text(let t): return .value(.text(t))
         case .bool(let b): return .value(.number(b ? 1 : 0))
-        case .name(let n):
-            // Inside `sum(list, expr)`, an item's own field comes first.
-            if let item, let v = item[n] { return .value(Self.number(v).map(CmsFormValue.number) ?? .blank) }
-            if let state { return state(n) }
-            return .value(value(n))
-        case .unary(_, let a):
-            switch evalNum(a, item: item) {
-            case .failure(let st): return st
-            case .success(let n): return .value(n.map { .number(-$0) } ?? .blank)
-            }
-        case .binary(let op, let a, let b):
-            let xOpt: Double?
-            switch evalNum(a, item: item) {
-            case .failure(let st): return st
-            case .success(let n): xOpt = n
-            }
-            let yOpt: Double?
-            switch evalNum(b, item: item) {
-            case .failure(let st): return st
-            case .success(let n): yOpt = n
-            }
-            guard let x = xOpt, let y = yOpt else { return .value(.blank) }
+        case .name(let n): return name(n, item)
+        case .unary(_, let a): return negative(a, item)
+        case .binary(let op, let a, let b): return arithmetic(op, a, b, item)
+        case .compare(let op, let a, let b): return comparison(op, a, b, item)
+        case .call(let fn, let args): return call(fn, args, item)
+        case .siteFunction(let slug, let args): return site(slug, args, item)
+        }
+    }
+
+    @inline(never)
+    private func name(_ n: String, _ item: [String: CmsJSON]?) -> CmsFormEvalState {
+        // Inside `sum(list, expr)`, an item's own field comes first.
+        if let item, let v = item[n] { return .value(Self.number(v).map(CmsFormValue.number) ?? .blank) }
+        if let state { return state(n) }
+        return .value(value(n))
+    }
+
+    @inline(never)
+    private func negative(_ a: CmsFormExpr, _ item: [String: CmsJSON]?) -> CmsFormEvalState {
+        switch evalNum(a, item: item) {
+        case .failure(let st): return st
+        case .success(let n): return .value(n.map { .number(-$0) } ?? .blank)
+        }
+    }
+
+    @inline(never)
+    private func arithmetic(_ op: Character, _ a: CmsFormExpr, _ b: CmsFormExpr, _ item: [String: CmsJSON]?) -> CmsFormEvalState {
+        let xOpt: Double?
+        switch evalNum(a, item: item) {
+        case .failure(let st): return st
+        case .success(let n): xOpt = n
+        }
+        let yOpt: Double?
+        switch evalNum(b, item: item) {
+        case .failure(let st): return st
+        case .success(let n): yOpt = n
+        }
+        guard let x = xOpt, let y = yOpt else { return .value(.blank) }
+        switch op {
+        case "+": return .value(.number(x + y))
+        case "-": return .value(.number(x - y))
+        case "*": return .value(.number(x * y))
+        default: return .value(y == 0 ? .blank : .number(x / y))
+        }
+    }
+
+    @inline(never)
+    private func comparison(_ op: String, _ a: CmsFormExpr, _ b: CmsFormExpr, _ item: [String: CmsJSON]?) -> CmsFormEvalState {
+        let xState = evalState(a, item: item)
+        guard case .value(let x) = xState else { return xState }
+        let yState = evalState(b, item: item)
+        guard case .value(let y) = yState else { return yState }
+        return Self.compared(op, x, y)
+    }
+
+    @inline(never)
+    private static func compared(_ op: String, _ x: CmsFormValue, _ y: CmsFormValue) -> CmsFormEvalState {
+        // A blank side: equal only to another blank.
+        if x.isBlank || y.isBlank {
             switch op {
-            case "+": return .value(.number(x + y))
-            case "-": return .value(.number(x - y))
-            case "*": return .value(.number(x * y))
-            default: return .value(y == 0 ? .blank : .number(x / y))
-            }
-        case .compare(let op, let a, let b):
-            let xState = evalState(a, item: item)
-            guard case .value(let x) = xState else { return xState }
-            let yState = evalState(b, item: item)
-            guard case .value(let y) = yState else { return yState }
-            // A blank side: equal only to another blank.
-            if x.isBlank || y.isBlank {
-                switch op {
-                case "==": return .value(.number(x.isBlank && y.isBlank ? 1 : 0))
-                case "!=": return .value(.number(x.isBlank && y.isBlank ? 0 : 1))
-                default: return .value(.blank)
-                }
-            }
-            let order: Int
-            if case .number(let p) = x, case .number(let q) = y { order = p < q ? -1 : p > q ? 1 : 0 }
-            else { let p = x.text ?? "", q = y.text ?? ""; order = p < q ? -1 : p > q ? 1 : 0 }
-            let ok: Bool
-            switch op {
-            case "==": ok = order == 0
-            case "!=": ok = order != 0
-            case "<": ok = order < 0
-            case "<=": ok = order <= 0
-            case ">": ok = order > 0
-            default: ok = order >= 0
-            }
-            return .value(.number(ok ? 1 : 0))
-        case .call(let fn, let args):
-            switch fn {
-            case "minutes":
-                guard args.count == 2, case .name(let a) = args[0], case .name(let b) = args[1] else { return .value(.blank) }
-                if let state {
-                    let sa = state(a)
-                    if case .pending = sa { return .pending }
-                    if case .error = sa { return sa }
-                    let sb = state(b)
-                    if case .pending = sb { return .pending }
-                    if case .error = sb { return sb }
-                }
-                guard let from = moment(a), let to = moment(b) else { return .value(.blank) }
-                return .value(.number((to.timeIntervalSince(from) / 60).rounded()))
-            case "uuid":
-                // A new random id, for a backend where the client names the record.
-                return .value(.text(UUID().uuidString.lowercased()))
-            case "timezone":
-                // The viewer's IANA time zone.
-                return .value(.text(TimeZone.current.identifier))
-            case "if":
-                guard args.count == 3 else { return .value(.blank) }
-                let condState = evalState(args[0], item: item)
-                guard case .value(let condVal) = condState else { return condState }
-                return condVal.holds ? evalState(args[1], item: item) : evalState(args[2], item: item)
-            case "sum", "count":
-                guard let first = args.first, case .name(let path) = first else { return .value(.blank) }
-                // `sum(list, expr)`: the expression per item (an item's field
-                // first), totalled; one item's blank makes the total blank.
-                if fn == "sum", args.count == 2, !path.contains(".") {
-                    var total = 0.0
-                    for row in items(path) {
-                        switch evalNum(args[1], item: row) {
-                        case .failure(let st): return st
-                        case .success(let v):
-                            guard let v else { return .value(.blank) }
-                            total += v
-                        }
-                    }
-                    return .value(.number(total))
-                }
-                let dot = path.firstIndex(of: ".")
-                let list = dot.map { String(path[..<$0]) } ?? path
-                if fn == "count" { return .value(.number(Double(items(list).count))) }
-                guard let dot else { return .value(.blank) }
-                let field = String(path[path.index(after: dot)...])
-                return .value(.number(items(list).reduce(0) { $0 + (Self.number($1[field]) ?? 0) }))
-            case "round":
-                guard let first = args.first else { return .value(.blank) }
-                let xOpt: Double?
-                switch evalNum(first, item: item) {
-                case .failure(let st): return st
-                case .success(let n): xOpt = n
-                }
-                var digits = 0.0
-                if args.count > 1 {
-                    switch evalNum(args[1], item: item) {
-                    case .failure(let st): return st
-                    case .success(let dOpt):
-                        guard let d = dOpt else { return .value(.blank) }
-                        digits = max(0, min(10, d.rounded(.towardZero)))
-                    }
-                }
-                guard let x = xOpt else { return .value(.blank) }
-                let p = pow(10, digits)
-                return .value(.number((x * p).rounded() / p))
-            case "min", "max":
-                var numbers: [Double] = []
-                var hasBlank = false
-                for a in args {
-                    switch evalNum(a, item: item) {
-                    case .failure(let st): return st
-                    case .success(let n):
-                        if let n { numbers.append(n) } else { hasBlank = true }
-                    }
-                }
-                guard !args.isEmpty, !hasBlank else { return .value(.blank) }
-                return .value((fn == "min" ? numbers.min() : numbers.max()).map(CmsFormValue.number) ?? .blank)
-            case "coalesce":
-                for a in args {
-                    let st = evalState(a, item: item)
-                    switch st {
-                    case .pending, .error: return st
-                    case .value(let v):
-                        if !v.isBlank { return .value(v) }
-                    }
-                }
-                return .value(.blank)
+            case "==": return .value(.number(x.isBlank && y.isBlank ? 1 : 0))
+            case "!=": return .value(.number(x.isBlank && y.isBlank ? 0 : 1))
             default: return .value(.blank)
             }
-        case .siteFunction(let slug, let args):
-            var argJSON: [CmsJSON] = []
-            for arg in args {
-                if case .name(let path) = arg, let rawJSON, let direct = rawJSON(path) {
-                    switch direct {
-                    case .array, .object, .bool:
-                        argJSON.append(direct)
-                        continue
-                    default:
-                        break
-                    }
-                }
-                let st = evalState(arg, item: item)
-                switch st {
-                case .pending, .error: return st
-                case .value(.number(let n)): argJSON.append(.number(n))
-                case .value(.text(let s)): argJSON.append(.string(s))
-                case .value(.blank): argJSON.append(.null)
-                }
-            }
-            guard let siteFunction else {
-                return .error("Function \"fn.\(slug)\" is not available.")
-            }
-            return siteFunction(slug, argJSON)
         }
+        let order: Int
+        if case .number(let p) = x, case .number(let q) = y { order = p < q ? -1 : p > q ? 1 : 0 }
+        else { let p = x.text ?? "", q = y.text ?? ""; order = p < q ? -1 : p > q ? 1 : 0 }
+        let ok: Bool
+        switch op {
+        case "==": ok = order == 0
+        case "!=": ok = order != 0
+        case "<": ok = order < 0
+        case "<=": ok = order <= 0
+        case ">": ok = order > 0
+        default: ok = order >= 0
+        }
+        return .value(.number(ok ? 1 : 0))
+    }
+
+    @inline(never)
+    private func call(_ fn: String, _ args: [CmsFormExpr], _ item: [String: CmsJSON]?) -> CmsFormEvalState {
+        switch fn {
+        case "if": return either(args, item)
+        case "coalesce": return coalesce(args, item)
+        case "sum", "count": return sum(fn, args, item)
+        case "round": return round(args, item)
+        case "min", "max": return bound(fn, args, item)
+        case "minutes": return minutes(args)
+        // A new random id, for a backend where the client names the record.
+        case "uuid": return .value(.text(UUID().uuidString.lowercased()))
+        // The viewer's IANA time zone.
+        case "timezone": return .value(.text(TimeZone.current.identifier))
+        default: return .value(.blank)
+        }
+    }
+
+    @inline(never)
+    private func either(_ args: [CmsFormExpr], _ item: [String: CmsJSON]?) -> CmsFormEvalState {
+        guard args.count == 3 else { return .value(.blank) }
+        let condition = evalState(args[0], item: item)
+        guard case .value(let held) = condition else { return condition }
+        return evalState(held.holds ? args[1] : args[2], item: item)
+    }
+
+    @inline(never)
+    private func coalesce(_ args: [CmsFormExpr], _ item: [String: CmsJSON]?) -> CmsFormEvalState {
+        for a in args {
+            let st = evalState(a, item: item)
+            guard case .value(let v) = st else { return st }
+            if !v.isBlank { return st }
+        }
+        return .value(.blank)
+    }
+
+    @inline(never)
+    private func minutes(_ args: [CmsFormExpr]) -> CmsFormEvalState {
+        guard args.count == 2, case .name(let a) = args[0], case .name(let b) = args[1] else { return .value(.blank) }
+        if let state {
+            for one in [a, b] {
+                let st = state(one)
+                guard case .value = st else { return st }
+            }
+        }
+        guard let from = moment(a), let to = moment(b) else { return .value(.blank) }
+        return .value(.number((to.timeIntervalSince(from) / 60).rounded()))
+    }
+
+    @inline(never)
+    private func sum(_ fn: String, _ args: [CmsFormExpr], _ item: [String: CmsJSON]?) -> CmsFormEvalState {
+        guard let first = args.first, case .name(let path) = first else { return .value(.blank) }
+        // `sum(list, expr)`: the expression per item (an item's field
+        // first), totalled; one item's blank makes the total blank.
+        if fn == "sum", args.count == 2, !path.contains(".") {
+            var total = 0.0
+            for row in items(path) {
+                switch evalNum(args[1], item: row) {
+                case .failure(let st): return st
+                case .success(let v):
+                    guard let v else { return .value(.blank) }
+                    total += v
+                }
+            }
+            return .value(.number(total))
+        }
+        let dot = path.firstIndex(of: ".")
+        let list = dot.map { String(path[..<$0]) } ?? path
+        if fn == "count" { return .value(.number(Double(items(list).count))) }
+        guard let dot else { return .value(.blank) }
+        let field = String(path[path.index(after: dot)...])
+        return .value(.number(items(list).reduce(0) { $0 + (Self.number($1[field]) ?? 0) }))
+    }
+
+    @inline(never)
+    private func round(_ args: [CmsFormExpr], _ item: [String: CmsJSON]?) -> CmsFormEvalState {
+        guard let first = args.first else { return .value(.blank) }
+        let xOpt: Double?
+        switch evalNum(first, item: item) {
+        case .failure(let st): return st
+        case .success(let n): xOpt = n
+        }
+        var digits = 0.0
+        if args.count > 1 {
+            switch evalNum(args[1], item: item) {
+            case .failure(let st): return st
+            case .success(let dOpt):
+                guard let d = dOpt else { return .value(.blank) }
+                digits = max(0, min(10, d.rounded(.towardZero)))
+            }
+        }
+        guard let x = xOpt else { return .value(.blank) }
+        let p = pow(10, digits)
+        return .value(.number((x * p).rounded() / p))
+    }
+
+    /// The least or the most of several.
+    @inline(never)
+    private func bound(_ fn: String, _ args: [CmsFormExpr], _ item: [String: CmsJSON]?) -> CmsFormEvalState {
+        var numbers: [Double] = []
+        var hasBlank = false
+        for a in args {
+            switch evalNum(a, item: item) {
+            case .failure(let st): return st
+            case .success(let n):
+                if let n { numbers.append(n) } else { hasBlank = true }
+            }
+        }
+        guard !args.isEmpty, !hasBlank else { return .value(.blank) }
+        return .value((fn == "min" ? numbers.min() : numbers.max()).map(CmsFormValue.number) ?? .blank)
+    }
+
+    @inline(never)
+    private func site(_ slug: String, _ args: [CmsFormExpr], _ item: [String: CmsJSON]?) -> CmsFormEvalState {
+        var argJSON: [CmsJSON] = []
+        for arg in args {
+            if case .name(let path) = arg, let rawJSON, let direct = rawJSON(path) {
+                switch direct {
+                case .array, .object, .bool:
+                    argJSON.append(direct)
+                    continue
+                default:
+                    break
+                }
+            }
+            let st = evalState(arg, item: item)
+            switch st {
+            case .pending, .error: return st
+            case .value(.number(let n)): argJSON.append(.number(n))
+            case .value(.text(let s)): argJSON.append(.string(s))
+            case .value(.blank): argJSON.append(.null)
+            }
+        }
+        guard let siteFunction else {
+            return .error("Function \"fn.\(slug)\" is not available.")
+        }
+        return siteFunction(slug, argJSON)
     }
 
     package static func number(_ v: CmsJSON?) -> Double? {

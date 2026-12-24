@@ -17,9 +17,10 @@ public struct SitesClient: SiteServer, @unchecked Sendable {
         self.session = session
     }
 
-    public func sites() async throws -> [SiteSummary] {
+    public func list() async throws -> SiteList {
         let json = try await call("/admin/cms-definitions?summary=true")
-        return (json.objectValue?["cmsDefinitions"]?.arrayValue ?? []).compactMap(SiteSummary.init)
+        func items(_ key: String) -> [CmsJSON] { json.objectValue?[key]?.arrayValue ?? [] }
+        return SiteList(sites: items("cmsDefinitions").compactMap(SiteSummary.init), folders: items("folders").compactMap { SiteFolder(json: $0) })
     }
 
     public func site(_ id: String) async throws -> SiteDocument {
@@ -42,6 +43,27 @@ public struct SitesClient: SiteServer, @unchecked Sendable {
     }
 
     public func delete(_ siteId: String) async throws { _ = try await call(path(siteId), "DELETE") }
+
+    // MARK: - Folders
+
+    private static let folders = "/admin/cms-definitions/folders"
+
+    public func makeFolder(named name: String, in parent: SiteFolder.ID?, holding sites: [SiteSummary.ID]) async throws -> SiteFolder {
+        var body: [String: CmsJSON] = ["name": .string(name), "siteIds": .array(sites.map { .string($0) })]
+        if let parent { body["parentId"] = .string(parent) }
+        guard let folder = SiteFolder(json: try await call(Self.folders, "POST", body).objectValue?["folder"]) else { throw SiteServerError.refused("The folder could not be made.") }
+        return folder
+    }
+
+    public func change(_ folder: SiteFolder) async throws {
+        _ = try await call("\(Self.folders)/\(encoded(folder.id))", "PATCH", ["name": .string(folder.name), "parentId": folder.parentId.map { .string($0) } ?? .null])
+    }
+
+    public func delete(_ folder: SiteFolder) async throws { _ = try await call("\(Self.folders)/\(encoded(folder.id))", "DELETE") }
+
+    public func move(_ sites: [SiteSummary.ID], to folder: SiteFolder.ID?) async throws {
+        _ = try await call("\(Self.folders)/move", "POST", ["siteIds": .array(sites.map { .string($0) }), "folderId": folder.map { .string($0) } ?? .null])
+    }
 
     // MARK: - Drafts
 

@@ -143,6 +143,10 @@ public struct CmsAppView: View {
 
     /// What a dev build lays over the site (`RipulDevTools`). Nil in every other.
     @Environment(\.cmsSiteOverlay) private var overlay
+    /// An editor's phone, when this is on one: light or dark is chosen on it, not on the device.
+    @Environment(\.cmsPhoneColorMode) private var phoneColorMode
+    @StoredDefault private var storedColorMode: String
+    private var chosenColorMode: CmsColorMode? { phoneColorMode.map(\.chosen) ?? CmsColorMode(rawValue: storedColorMode) }
 
     private var activeController: CmsAppController { externalController ?? ownedController }
     private var activeChrome: CmsShellChrome { externalChrome ?? ownedChrome }
@@ -232,6 +236,7 @@ public struct CmsAppView: View {
         self.customShellContainer = customShellContainer
         self.externalController = controller
         self.externalChrome = shellChrome
+        _storedColorMode = StoredDefault(wrappedValue: "", CmsColorMode.key(cmsId))
         _loader = StateObject(wrappedValue: CmsPageLoader(
             cmsId: cmsId,
             clientConfig: clientConfig,
@@ -243,6 +248,8 @@ public struct CmsAppView: View {
             feed: feed
         ))
     }
+
+    private var siteShown: Bool { if case .loaded = loader.state { true } else { false } }
 
     public var body: some View {
         let controller = activeController
@@ -291,6 +298,7 @@ public struct CmsAppView: View {
                 }
             }
         }
+        .preference(key: CmsSiteShownKey.self, value: siteShown)
         .environment(\.cmsBlockPlaces, places)
         .environment(\.cmsShellChrome, chrome)
         // A site that forces light or dark sets it for the whole app: the
@@ -308,11 +316,13 @@ public struct CmsAppView: View {
             if let signOut = hostActions["signOut"] { loader.runtime.onSignOut = signOut }
             loader.updateHostUserRole(userRole, hasAccount: hasAccount)
             loader.runtime.updateEffectiveDark(colorScheme == .dark)
+            loader.runtime.updateColorMode(chosenColorMode)
             loader.load(pageSlug: nil)
         }
         .onChange(of: colorScheme) { newScheme in
             loader.runtime.updateEffectiveDark(newScheme == .dark)
         }
+        .onChange(of: chosenColorMode) { _, chosen in loader.runtime.updateColorMode(chosen) }
         .onChange(of: theme) { _, theme in loader.triedTheme = theme }
         .onChange(of: scenePhase) { _, phase in
             // A signed-in session refreshes what it holds itself.
@@ -330,6 +340,12 @@ public struct CmsAppView: View {
             loader.updateHostUserRole(userRole, hasAccount: signedIn)
         }
     }
+}
+
+/// Whether the site's own pages are on screen, for what stands around them. Nil where nothing says.
+struct CmsSiteShownKey: PreferenceKey {
+    static let defaultValue: Bool? = nil
+    static func reduce(value: inout Bool?, nextValue: () -> Bool?) { value = nextValue() ?? value }
 }
 
 /// While the site isn't loaded (loading, a failed load, no access) and the
@@ -920,6 +936,7 @@ private struct CmsAppTabsView: View {
         .modifier(CmsWidgetSync(runtime: runtime))
         .modifier(CmsPlaceReminderSync(runtime: runtime))
         .modifier(CmsNotificationSync(runtime: runtime))
+        .modifier(CmsAutoRunSync(runtime: runtime, tab: nav?.selected))
         .modifier(CmsLocationTrailSync(runtime: runtime))
         .modifier(CmsOfflineBannerModifier(runtime: runtime, connectivity: runtime.connectivity, outbox: runtime.outbox))
         // Links inside pages (nav blocks, drill links) arrive here.
@@ -1679,17 +1696,17 @@ private struct CmsAppTabsView: View {
                         }
                         .equatable()
                     }
-                    .cmsSiteTheme(runtime.themeConfig)
+                    .cmsSiteTheme(runtime.drawnTheme)
                 } else {
                     rootView
-                        .cmsSiteTheme(runtime.themeConfig)
+                        .cmsSiteTheme(runtime.drawnTheme)
                 }
             case .host(let host):
                 NavigationStack(path: hostPathBinding(tab.id)) {
                     host.content()
                 }
                 // The host's own screens can draw in the site's list style.
-                .cmsSiteTheme(runtime.themeConfig)
+                .cmsSiteTheme(runtime.drawnTheme)
             case .feature:
                 if let slug = roots.featureSlug {
                     pageStack(slug, tabID: tab.id, isVisible: isVisible)
@@ -1746,7 +1763,7 @@ private struct CmsAppTabsView: View {
             screen.content(ctx)
                 .environment(\.screenIsShown, isVisible)
                 .environment(\.cmsShellChrome, chrome)
-                .cmsSiteTheme(runtime.themeConfig)
+                .cmsSiteTheme(runtime.drawnTheme)
         } else if let shell = page(route.pageSlug), CmsAppSection.isSectionShell(shell, siteShellId: loader.shellPageId) {
             CmsAppSectionListView(
                 shell: shell,

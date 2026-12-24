@@ -23,6 +23,8 @@ public struct CmsApiOperationRunner {
         }
     }
     public typealias Send = (Request) async throws -> Row
+    /// Asks another CMS site (a step of kind `site`). Throws as `Send` does.
+    public typealias AskSite = (CmsSiteAsk) async throws -> Row
     public typealias PrivateReader = (_ sessionSlug: String, _ record: Row, _ raw: [String: Row]) throws -> Row?
     /// Re-encode a changed local value using the device-only receipt from its read.
     public typealias PrivateEncoder = (_ field: String, _ value: CmsJSON, _ receipt: Row) throws -> CmsJSON
@@ -133,11 +135,12 @@ public struct CmsApiOperationRunner {
         package let encodePrivate: PrivateEncoder?
         package let confirm: Confirmation?
         package let send: Send
+        package let askSite: AskSite
 
         public init(origin: String, session: Row = [:], clock: @escaping () -> Date = Date.init,
                     readPrivate: PrivateReader? = nil, encodePrivate: PrivateEncoder? = nil,
                     confirm: Confirmation? = nil, resources: CmsSessionResources = CmsSessionResources(),
-                    send: @escaping Send) {
+                    askSite: @escaping AskSite = CmsSiteService.standard.send, send: @escaping Send) {
             self.resources = resources
             self.origin = origin
             self.session = session
@@ -145,6 +148,7 @@ public struct CmsApiOperationRunner {
             self.readPrivate = readPrivate
             self.encodePrivate = encodePrivate
             self.confirm = confirm
+            self.askSite = askSite
             self.send = send
         }
     }
@@ -153,6 +157,8 @@ public struct CmsApiOperationRunner {
     package var host: Host
     package var entryOperation: String?
     public internal(set) var environment = Row()
+    /// The other sites its operations may ask, by the name a step uses.
+    package var sites = [String: CmsSiteAsk.Site]()
     package let functions: [String: CmsFunctionDef]
     package let operations: [String: CmsOperationPlan]
     package let sessions: [String: CmsEditDefinition]
@@ -176,10 +182,11 @@ public struct CmsApiOperationRunner {
         case legacy = 1, expanded = 2
         package var root: String { self == .expanded ? "api_operations_v2" : "api_operations" }
         // Each one is read once as the library opens, off the main thread. An app refuses a library over its own
-        // limit and keeps the one it had, so a site goes past an older app's (128 and 16, before SDK 0.8.4) only
-        // once that app is out of use. The server's twin is CATALOG_LIMITS in cmsOperations/runner.ts.
-        package var operationLimit: Int { self == .expanded ? 192 : 64 }
-        package var importLimit: Int { self == .expanded ? 24 : 8 }
+        // limit and keeps the one it had, so a site goes past an older app's (128 and 16 before SDK 0.8.4, 192 and 24
+        // before 0.10.1) only once that app is out of use. The server's twin is CATALOG_LIMITS in
+        // cmsOperations/runner.ts.
+        package var operationLimit: Int { self == .expanded ? 256 : 64 }
+        package var importLimit: Int { self == .expanded ? 32 : 8 }
         package var sessionLimit: Int { 64 }
     }
 

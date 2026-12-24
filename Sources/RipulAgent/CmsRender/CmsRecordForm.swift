@@ -466,6 +466,58 @@ public struct CmsRowFormSpec: Equatable {
         public let instructions: String?
         public let confirmation: String
         public let confirmLabel: String
+        public let followUp: FollowUp?
+
+        /// The rest at once (`batchFollowUp`), asked after `threshold` saves in a row: `mutationSlug` first, when there is
+        /// one, then with `restBy` the form's own save for each record still waiting that has the same value in that column.
+        /// Its words may name a column of the record on screen, and `{count}`; `…One` is for when one is left.
+        public struct FollowUp: Equatable {
+            public let threshold: Int
+            public let title: String
+            public let message: String?
+            public let messageOne: String?
+            public let confirmLabel: String
+            public let confirmLabelOne: String?
+            public let cancelLabel: String?
+            public let successMessage: String?
+            public let successMessageOne: String?
+            public let mutationSlug: String?
+            public let values: [String: String]
+            public let restBy: String?
+            public let visibleWhen: [String: CmsJSON]?
+
+            init?(_ json: CmsJSON?) {
+                guard let o = json?.objectValue, let title = o.string("title"), !title.isEmpty else { return nil }
+                func words(_ key: String) -> String? { o.string(key).flatMap { $0.isEmpty ? nil : $0 } }
+                mutationSlug = words("mutationSlug")
+                restBy = words("restBy")
+                guard mutationSlug != nil || restBy != nil else { return nil }
+                threshold = max(1, Int(o.double("threshold") ?? 2))
+                self.title = title
+                message = words("message")
+                messageOne = words("messageOne")
+                confirmLabel = words("confirmLabel") ?? "Apply to all remaining"
+                confirmLabelOne = words("confirmLabelOne")
+                cancelLabel = words("cancelLabel")
+                successMessage = words("successMessage")
+                successMessageOne = words("successMessageOne")
+                values = (o.object("values") ?? [:]).compactMapValues(\.stringValue)
+                visibleWhen = o.object("visibleWhen")
+            }
+
+            /// The places in `rows` still waiting that go with the one at `index`, itself first.
+            func rest(_ rows: [[String: CmsJSON]], from index: Int, without saved: Set<Int>) -> [Int] {
+                guard let restBy, rows.indices.contains(index) else { return [] }
+                let group = CmsCards.text(rows[index][restBy])
+                return rows.indices.filter { !saved.contains($0) && $0 >= index && CmsCards.text(rows[$0][restBy]) == group }
+            }
+
+            /// Its words with the record's own columns, and how many there are, in them.
+            func fill(_ text: String?, one: String? = nil, count: Int, row: [String: CmsJSON]) -> String? {
+                guard let text = count == 1 ? one ?? text : text else { return nil }
+                return CmsFormText.fill(text) { name, _ in name == "count" ? String(count) : row[name].map { CmsCards.text($0) } ?? "" }
+            }
+        }
 
         init?(_ json: CmsJSON) {
             guard let o = json.objectValue,
@@ -479,6 +531,7 @@ public struct CmsRowFormSpec: Equatable {
             contextColumn = o.string("contextColumn")
             instructions = o.string("instructions")
             queueColumn = o.string("queueColumn")
+            followUp = FollowUp(o["batchFollowUp"])
         }
 
         public func rows(from row: [String: CmsJSON]) -> [[String: CmsJSON]] {
@@ -1121,18 +1174,24 @@ public struct CmsFormValues {
     }
 
     /// A name's tri-state (`value` / `pending` / `error`).
+    ///
+    /// A computed value often uses another, which uses another, and all of them are on the stack at once: half a megabyte is
+    /// all there is on a background thread. So what nests (here, `number` and `CmsFormScope`) holds next to nothing, and
+    /// whatever looks at an input, a large record, is a function of its own that calls nothing further (24 December 2026:
+    /// seven deep, at 43 KB each, ended an app as somebody opened a form).
     public func state(_ name: String, depth: Int = 0) -> CmsFormEvalState {
-        if let def = computed.first(where: { $0.name == name }) {
-            guard depth < 16 else { return .value(.blank) }
-            guard let expr = CmsFormExpr.parse(def.expr) else {
-                if def.expr.contains("fn.") {
-                    return .error("Invalid expression in \"\(name)\".")
-                }
-                return .value(.blank)
-            }
-            return scope(depth: depth + 1).evaluateState(expr)
+        guard let written = computed.first(where: { $0.name == name })?.expr else { return entered(name) }
+        guard depth < 16 else { return .value(.blank) }
+        guard let expr = CmsFormExpr.parse(written) else {
+            return written.contains("fn.") ? .error("Invalid expression in \"\(name)\".") : .value(.blank)
         }
-        if let n = number(name, depth: depth) { return .value(.number(n)) }
+        return scope(depth: depth + 1).evaluateState(expr)
+    }
+
+    /// What was typed or chosen, for a name that isn't computed.
+    @inline(never)
+    private func entered(_ name: String) -> CmsFormEvalState {
+        if let n = enteredNumber(name) { return .value(.number(n)) }
         if let dot = name.firstIndex(of: "."), input(String(name[..<dot])) != nil {
             let v = chosenRow(String(name[..<dot]))?[String(name[name.index(after: dot)...])]
             return .value(v.map { CmsCards.text($0) }.map { $0.isEmpty ? CmsFormValue.blank : .text($0) } ?? .blank)
@@ -1207,10 +1266,13 @@ public struct CmsFormValues {
 
     /// A name's number: an input's, a computed value's, or a chosen option's column.
     public func number(_ name: String, depth: Int = 0) -> Double? {
-        if let def = computed.first(where: { $0.name == name }) {
-            guard depth < 16, let expr = CmsFormExpr.parse(def.expr) else { return nil }
-            return scope(depth: depth + 1).value(expr).number
-        }
+        guard let written = computed.first(where: { $0.name == name })?.expr else { return enteredNumber(name) }
+        guard depth < 16, let expr = CmsFormExpr.parse(written) else { return nil }
+        return scope(depth: depth + 1).value(expr).number
+    }
+
+    @inline(never)
+    private func enteredNumber(_ name: String) -> Double? {
         if let dot = name.firstIndex(of: "."), input(String(name[..<dot])) != nil {
             let column = String(name[name.index(after: dot)...])
             return CmsFormScope.number(chosenRow(String(name[..<dot]))?[column])

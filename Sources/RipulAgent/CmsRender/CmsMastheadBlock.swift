@@ -436,6 +436,8 @@ struct CmsDeviceSettingBlockView: View {
             CmsPermissionsSetting(channels: CmsPermissionChannel.list(block.props.string("permissionChannels")), label: block.props.string("label"),
                                   description: block.props.string("description"), theme: runtime.theme)
             #endif
+        case "colorMode":
+            CmsColorModeBlock(label: block.props.string("label"), description: block.props.string("description"), runtime: runtime)
         case nil, "", "formPresentation":
             if CmsMasthead.viewerChoiceAllowed(runtime.themeConfig) {
                 CmsFormPresentationPicker(cmsId: runtime.cmsId,

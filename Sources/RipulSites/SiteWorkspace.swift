@@ -10,8 +10,13 @@ import RipulAgent
 public final class SitePhone: ObservableObject, Identifiable {
     public nonisolated let id = UUID()
     @Published public var setup: RipulPhoneSetup
-    /// Nil follows the app.
-    @Published public var isDark: Bool?
+    /// Light, dark or as this device is, as somebody chose on it: on its menu, or with the site's own setting. Nil is
+    /// as the site starts. Each phone is a device of its own, so it changes this one alone.
+    @Published public var look: CmsColorMode?
+    /// Light or dark as the site is held to it there, whether it starts so or somebody chose: nil once it follows the device.
+    @Published var worn: ColorScheme?
+    /// What its screen is told. Nil follows the app.
+    var isDark: Bool? { (worn ?? look?.forcedColorScheme).map { $0 == .dark } }
     /// The site in another theme on this phone alone, as raw JSON; nil draws the draft's.
     @Published public var theme: CmsJSON?
     /// Its top left corner on the desk, in points at full size.
@@ -26,11 +31,11 @@ public final class SitePhone: ObservableObject, Identifiable {
     weak var glass: UIView?
     weak var overlay: UIView?
 
-    init(pageId: String, slug: String, setup: RipulPhoneSetup, isDark: Bool? = nil) {
+    init(pageId: String, slug: String, setup: RipulPhoneSetup, look: CmsColorMode? = nil) {
         self.pageId = pageId
         firstPageSlug = slug
         self.setup = setup
-        self.isDark = isDark
+        self.look = look
         places = CmsBlockPlaces()
         controller = CmsAppController()
     }
@@ -203,7 +208,7 @@ public final class SiteWorkspace: ObservableObject {
     /// Put a page on a phone of its own, beside the others, and take it in hand.
     @discardableResult
     public func open(_ page: Page, on setup: RipulPhoneSetup? = nil) -> SitePhone {
-        let phone = SitePhone(pageId: page.id, slug: page.slug, setup: setup ?? active?.setup ?? RipulPhoneSetup(), isDark: active?.isDark)
+        let phone = SitePhone(pageId: page.id, slug: page.slug, setup: setup ?? active?.setup ?? RipulPhoneSetup(), look: active?.look)
         phone.origin = SiteDeskLayout.spot(beside: phones.map(\.frame), for: phone.setup.size)
         take(phone)
         return phone

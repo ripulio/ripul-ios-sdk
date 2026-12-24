@@ -7,6 +7,7 @@
 #   run.sh theme <args…>      a site's theme editor, driven by -do (App/ThemeHarness.swift)
 #   run.sh words -cms <id> -key <key> -origin <its origin>   tap every word on every page of a public site (App/WordsCheck.swift)
 #   run.sh panel -cms <id> -key <key> -origin <its origin> -kinds <kinds>   pictures of the Mac's settings, light and dark (App/PanelCheck.swift)
+#   run.sh list               pictures of the Mac's list of sites and its folders, light and dark (App/ListCheck.swift)
 #   run.sh record <udid>      record an iPhone 17 simulator's popovers again, after an iOS that moves them
 #   run.sh model <udid>       an iPhone simulator's size, safe area, corner and tab bar, for RipulPhone.all
 #
@@ -52,9 +53,11 @@ case "${1:-check}" in
     run words 240 -mode words "$@"; grep -E "^(PAGE|KIND|MISSED|NOT|WORDS)" "$BUILD/logs/words.log"; ! grep -qE "^MISSED|NOT OPENED" "$BUILD/logs/words.log" ;;
   panel) shift; build "platform=macOS,variant=Mac Catalyst"
     for look in "" 1; do run "panel$look" 60 -mode panel -out "$BUILD/logs" -dark "$look" "$@"; grep -E "^(PANEL|none)" "$BUILD/logs/panel$look.log"; done; ls "$BUILD/logs"/panel-*.png ;;
+  list) build "platform=macOS,variant=Mac Catalyst"
+    for look in "" 1; do run "list$look" 40 -mode list -out "$BUILD/logs" -dark "$look"; grep "^LIST" "$BUILD/logs/list$look.log"; done; ls "$BUILD/logs"/list-*.png ;;
   check)
     [ -x "$APP" ] && [ -n "${RIPUL_PHONE_PREVIEW_BUILT:-}" ] || build "platform=macOS,variant=Mac Catalyst"
     for part in 0 1 2 3; do run "popovers$part" 60 -mode popovers -part "$part/4" & done; wait
     python3 compare.py iphone-17-ios-26.4.txt "$BUILD"/logs/popovers?.log ;;
-  *) sed -n '2,13p' run.sh; exit 2 ;;
+  *) sed -n '2,14p' run.sh; exit 2 ;;
 esac

@@ -171,6 +171,16 @@ public struct CmsPrimitive: Equatable, Identifiable {
     public var meterFraction: Double?
     public var trackColor: ColorSpec?
 
+    /// A ring's band: how thick it is, where it starts (in degrees, -90 at the top), how much of a circle it goes round,
+    /// and whether its ends are round.
+    public struct Ring: Equatable {
+        public var thickness: Double
+        public var startAngle: Double
+        public var sweepAngle: Double
+        public var roundEnds: Bool
+    }
+    public var ring: Ring?
+
     /// What a QR code holds, how much of it can be lost and still read (`L`, `M`, `Q` or `H`), the clear modules round
     /// it and their colour.
     public struct QRCode: Hashable {
@@ -265,7 +275,7 @@ public enum CmsPrimitives {
 
     public static let kinds = ["stack", "row", "grid", "overlay", "scroll", "spacer",
                                "text", "image", "icon", "shape", "badge", "divider",
-                               "sparkline", "meter", "qrCode", "timer", "spinner", "toggle", "hostSlot",
+                               "sparkline", "meter", "ring", "qrCode", "timer", "spinner", "toggle", "hostSlot",
                                "markdown", "code", "diff", "searchField",
                                "disclosure", "segmented", "repeat"]
     /// Kinds only a Home Screen widget draws so far (CmsWidgetTimeline.supported). Not
@@ -915,6 +925,17 @@ public enum CmsPrimitives {
                 return out
             }
             let gap = n.string("gap").flatMap { CmsPrimitives.space[$0] } ?? 0
+            /// How far along a meter or a ring is: `expr`, `valueColumn` or `value`.
+            func progress() -> Double? {
+                if let expr = n.string("expr"), case .number(let v)? = CmsPrimitives.evaluate(expr, row: row), v.isFinite { return v }
+                if let col = n.string("valueColumn"), !col.isEmpty {
+                    let rv = CmsPrimitives.rowValue(row, col)
+                    if let d = rv?.doubleValue, d.isFinite { return d }
+                    if let s = rv?.stringValue, let d = Double(s.trimmingCharacters(in: .whitespaces)), d.isFinite { return d }
+                    return nil
+                }
+                return n.double("value").flatMap { $0.isFinite ? $0 : nil }
+            }
 
             func resolveBoolFlag(_ raw: CmsJSON?) -> Bool {
                 guard let raw else { return false }
@@ -1184,22 +1205,29 @@ public enum CmsPrimitives {
                 node.color = CmsPrimitives.colorSpec(n["color"], valueOf: val) ?? .role(.primary)
                 node.showDot = n.bool("showDot") ?? true
             case "meter":
-                var num: Double?
-                if let expr = n.string("expr"), case .number(let v)? = CmsPrimitives.evaluate(expr, row: row), v.isFinite {
-                    num = v
-                } else if let col = n.string("valueColumn"), !col.isEmpty {
-                    let rv = CmsPrimitives.rowValue(row, col)
-                    if let d = rv?.doubleValue, d.isFinite { num = d }
-                    else if let s = rv?.stringValue, let d = Double(s.trimmingCharacters(in: .whitespaces)), d.isFinite { num = d }
-                } else if let d = n.double("value"), d.isFinite {
-                    num = d
-                }
-                guard let num else { count -= 1; return [] }
+                guard let num = progress() else { count -= 1; return [] }
                 let maxVal = n.double("max").flatMap { $0.isFinite && $0 > 0 ? $0 : nil } ?? 100
                 node.height = CmsPrimitives.size(n["height"], .points(6))
                 node.meterFraction = Swift.max(0, Swift.min(1, num / maxVal))
                 node.color = CmsPrimitives.colorSpec(n["color"], valueOf: val) ?? .role(.primary)
                 node.trackColor = CmsPrimitives.colorSpec(n["trackColor"], valueOf: val) ?? .role(.surfaceMuted)
+            case "ring":
+                guard let num = progress() else { count -= 1; return [] }
+                let most = n.string("maxColumn").flatMap { $0.isEmpty ? nil : positiveNumber(CmsPrimitives.rowValue(row, $0)) }
+                    ?? n.double("max").flatMap { $0.isFinite && $0 > 0 ? $0 : nil } ?? 100
+                func number(_ key: String) -> Double? { n.double(key).flatMap { $0.isFinite ? $0 : nil } }
+                let side = number("size").flatMap { $0 >= 24 ? Swift.min(480, $0) : nil } ?? 120
+                node.size = side
+                node.width = CmsPrimitives.size(n["width"], .points(side))
+                node.height = CmsPrimitives.size(n["height"], .points(side))
+                node.ring = .init(thickness: number("thickness").flatMap { $0 >= 2 ? Swift.min(side / 2, $0) : nil } ?? 10,
+                                  startAngle: number("startAngle") ?? -90,
+                                  sweepAngle: number("sweepAngle").map { Swift.max(30, Swift.min(360, $0)) } ?? 360,
+                                  roundEnds: n.string("lineCap") != "butt")
+                node.meterFraction = Swift.max(0, Swift.min(1, num / most))
+                node.color = CmsPrimitives.colorSpec(n["color"], valueOf: val) ?? .role(.primary)
+                node.trackColor = CmsPrimitives.colorSpec(n["trackColor"], valueOf: val) ?? .role(.surfaceMuted)
+                if n["children"]?.arrayValue?.isEmpty == false { node.children = kids() }
             case "qrCode":
                 let value: String
                 if let column = n.string("column"), !column.isEmpty {
@@ -1494,6 +1522,12 @@ extension CmsPrimitive {
         if let v = showDot { o["showDot"] = v }
         if let v = meterFraction { o["meterFraction"] = v }
         if let v = trackColor { o["trackColor"] = v.rawValue }
+        if let v = ring {
+            o["thickness"] = v.thickness
+            o["startAngle"] = v.startAngle
+            o["sweepAngle"] = v.sweepAngle
+            o["lineCap"] = v.roundEnds ? "round" : "butt"
+        }
         if let v = qrCode {
             o["qrValue"] = v.value
             o["qrLevel"] = v.level

@@ -33,9 +33,10 @@ struct CmsReviewRequest: Equatable {
         #if os(iOS)
         Task { @MainActor in
             guard isDue(installed: await Self.installed()) else { return }
-            // What closes or opens after the save goes first. With something still open the moment has gone; there will be another.
+            // What closes or opens after the save goes first. With something still open after that the moment has gone; there
+            // will be another.
             try? await Task.sleep(for: .seconds(1.5))
-            guard CmsMoment.isQuiet, let scene = CmsMoment.scene else { return }
+            guard await CmsMoment.comes(within: 3), let scene = CmsMoment.scene else { return }
             AppStore.requestReview(in: scene)
         }
         #endif
@@ -61,4 +62,15 @@ enum CmsMoment {
     #else
     static let isQuiet = true
     #endif
+
+    /// Waits for that, and says whether it came within the time given. The form a save came from can still be sliding away,
+    /// longer on a slow phone, and iOS tells nobody when it has gone. So this looks again, a few times, for that long only.
+    static func comes(within limit: TimeInterval, isQuiet: @MainActor () -> Bool = { CmsMoment.isQuiet }) async -> Bool {
+        let end = Date().addingTimeInterval(limit)
+        while !isQuiet() {
+            guard Date() < end, !Task.isCancelled else { return false }
+            try? await Task.sleep(nanoseconds: 200_000_000)
+        }
+        return true
+    }
 }

@@ -84,7 +84,7 @@ struct CmsTrailMapBlockView: View {
                 } else {
                     VStack(alignment: .leading, spacing: 8) {
                         if showSummary {
-                            trailSummaryStrip(row: row, count: points.count)
+                            trailSummaryStrip(row: row)
                         }
                         CmsTrailMapView(
                             points: points,
@@ -104,7 +104,7 @@ struct CmsTrailMapBlockView: View {
     }
 
     @ViewBuilder
-    private func trailSummaryStrip(row: [String: CmsJSON]?, count: Int) -> some View {
+    private func trailSummaryStrip(row: [String: CmsJSON]?) -> some View {
         let duration = row?["duration_label"]?.stringValue
         let distance = row?["distance_label"]?.stringValue
         HStack(spacing: 8) {
@@ -115,19 +115,13 @@ struct CmsTrailMapBlockView: View {
                 .font(runtime.theme.font(.footnote, weight: .semibold))
                 .foregroundStyle(runtime.theme.textPrimary)
             Spacer()
-            if let duration, !duration.isEmpty {
-                Text(duration)
+            // How long and how far. How many times the phone looked means nothing to anybody.
+            let said = [duration, distance == "0 m" ? nil : distance].compactMap { $0 }.filter { !$0.isEmpty }
+            if !said.isEmpty {
+                Text(said.joined(separator: " · "))
                     .font(runtime.theme.font(.caption, weight: .medium))
                     .foregroundStyle(runtime.theme.textSecondary)
             }
-            if let distance, !distance.isEmpty, distance != "0 m" {
-                Text("· \(distance)")
-                    .font(runtime.theme.font(.caption, weight: .medium))
-                    .foregroundStyle(runtime.theme.textSecondary)
-            }
-            Text("· \(count) pts")
-                .font(runtime.theme.font(.caption))
-                .foregroundStyle(runtime.theme.textSecondary)
         }
         .padding(.horizontal, 12)
         .padding(.vertical, 8)

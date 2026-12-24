@@ -192,6 +192,7 @@ private struct CmsTopWhileTyping: UIViewRepresentable {
     func updateUIView(_ view: Marker, context: Context) {
         view.overHeader = context.environment.cmsScrollsOver
         let started = typing && !view.typing, typed = typing && text != view.text
+        if typing != view.typing { view.listen(typing) }
         (view.typing, view.text) = (typing, text)
         if started || typed { DispatchQueue.main.asyncAfter(deadline: .now() + (started ? 0 : 0.15)) { view.rise() } }
     }
@@ -204,9 +205,15 @@ private struct CmsTopWhileTyping: UIViewRepresentable {
         init() {
             super.init(frame: .zero)
             isUserInteractionEnabled = false
-            NotificationCenter.default.addObserver(self, selector: #selector(rise), name: UIResponder.keyboardDidShowNotification, object: nil)
         }
         required init?(coder: NSCoder) { nil }
+
+        /// To the keyboard, while somebody types in it and at no other time.
+        func listen(_ on: Bool) {
+            NotificationCenter.default.removeObserver(self, name: UIResponder.keyboardDidShowNotification, object: nil)
+            // perf-ok: the keyboard's own event, heard only while somebody types in this field
+            if on { NotificationCenter.default.addObserver(self, selector: #selector(rise), name: UIResponder.keyboardDidShowNotification, object: nil) }
+        }
 
         @objc func rise() {
             guard typing, let scroll = sequence(first: self as UIView, next: \.superview).lazy.compactMap({ $0 as? UIScrollView }).first else { return }

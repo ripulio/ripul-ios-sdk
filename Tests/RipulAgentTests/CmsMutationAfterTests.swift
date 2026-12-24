@@ -28,6 +28,9 @@ final class CmsMutationAfterTests: XCTestCase {
             XCTAssertEqual(got?.openRecord?.page, record?["page"] as? String, name)
             XCTAssertEqual(got?.openRecord?.query, record?["query"] as? String, name)
             XCTAssertEqual(got?.openRecord?.params, record?["params"] as? [String: String], name)
+            let fill = expect["fillRecord"] as? [String: Any]
+            XCTAssertEqual(got?.fillRecord?.query, fill?["query"] as? String, name)
+            XCTAssertEqual(got?.fillRecord?.params, fill?["params"] as? [String: String], name)
             if let s = expect["summary"] as? [String: Any] {
                 XCTAssertEqual(got?.summary?.title, s["title"] as? String, name)
                 XCTAssertEqual(got?.summary?.lines.count, (s["lines"] as? [Any])?.count, name)
@@ -45,6 +48,14 @@ final class CmsMutationAfterTests: XCTestCase {
             } else {
                 XCTAssertNil(got?.round, name)
             }
+        }
+    }
+
+    func testWhatCameBackForTheRecordThatIsOpen() throws {
+        for c in try Self.table.get()["filled"] as! [[String: Any]] {
+            let name = c["name"] as! String
+            let after = CmsMutationAfter(json(["fillRecord": c["fillRecord"]!]))
+            XCTAssertEqual(after?.fillRecord?.row(json(c["result"])), json(c["row"])?.objectValue ?? [:], name)
         }
     }
 

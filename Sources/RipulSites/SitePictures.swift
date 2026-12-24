@@ -1,4 +1,5 @@
 #if os(iOS)
+import ImageIO
 import UIKit
 import RipulAgent
 
@@ -13,9 +14,17 @@ actor SitePictures {
 
     private func file(_ id: String) -> URL { folder.appending(path: id.filter { $0.isLetter || $0.isNumber || $0 == "_" || $0 == "-" } + ".jpg") }
 
-    func picture(of id: String) -> UIImage? { UIImage(contentsOfFile: file(id).path)?.preparingForDisplay() }
+    /// No larger than it is drawn, `width` points across: a list of many keeps them all.
+    func picture(of id: String, width: CGFloat) -> UIImage? {
+        guard let source = CGImageSourceCreateWithURL(file(id) as CFURL, nil), let size = CGImageSourceCopyPropertiesAtIndex(source, 0, nil) as? [CFString: Any],
+              let across = size[kCGImagePropertyPixelWidth] as? CGFloat, let down = size[kCGImagePropertyPixelHeight] as? CGFloat, across > 0 else { return nil }
+        let longest = min(1, width * 3 / across) * max(across, down)
+        let options: [CFString: Any] = [kCGImageSourceCreateThumbnailFromImageAlways: true, kCGImageSourceShouldCacheImmediately: true, kCGImageSourceThumbnailMaxPixelSize: longest]
+        return CGImageSourceCreateThumbnailAtIndex(source, 0, options as CFDictionary).map { UIImage(cgImage: $0) }
+    }
 
     func keep(_ picture: UIImage, of id: String) {
+        // main-thread-ok: an actor's own work
         try? FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
         try? picture.jpegData(compressionQuality: 0.75)?.write(to: file(id), options: .atomic) // main-thread-ok: an actor's own work
     }

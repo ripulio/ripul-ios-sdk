@@ -1,5 +1,6 @@
 import Combine
 import Foundation
+import OSLog
 import Observation
 import SwiftUI
 
@@ -535,6 +536,8 @@ public final class CmsRuntime: ObservableObject {
     let placeReminders = CurrentValueSubject<CmsJSON?, Never>(nil)
     /// What the notifications the site's server sends do (`portalConfig.notifications`), as `placeReminders`.
     let notifications = CurrentValueSubject<CmsJSON?, Never>(nil)
+    /// What the site runs by itself (`portalConfig.autoRuns`), as `placeReminders`.
+    let autoRuns = CurrentValueSubject<CmsJSON?, Never>(nil)
     /// Who is signed in, for what belongs to one person on this phone. Nil when nobody is, or the app doesn't say.
     @MainActor var person: String? { client.account?() ?? client.selling?.account() ?? siteSignIn?.email }
     /// Where this runtime resolves its palette and font family from (`.site` default, or `.host` to follow `RipulTheme`).
@@ -542,11 +545,24 @@ public final class CmsRuntime: ObservableObject {
     /// Current effective dark-mode flag (OS color scheme) for system-mode themes.
     public private(set) var effectiveDark: Bool = false
 
+    /// What this person chose for the site, light, dark or as the phone is. Nil until they do.
+    @Published public private(set) var chosenColorMode: CmsColorMode?
+    /// The site's theme as it is drawn here: in the mode this person chose, where the site lets them.
+    public var drawnTheme: CmsPortalThemeConfig? { themeConfig?.drawn(in: chosenColorMode) }
+
     /// Recompute the portal theme from the current config, OS color-scheme, and theme source.
     @MainActor
     public func rebuildTheme() {
         themeVersion += 1
-        theme = CmsPortalTheme(config: themeConfig, effectiveDark: effectiveDark, source: themeSource)
+        theme = CmsPortalTheme(config: drawnTheme, effectiveDark: effectiveDark, source: themeSource)
+    }
+
+    /// Draw the site in what this person chose, or as it starts when they haven't.
+    @MainActor
+    func updateColorMode(_ chosen: CmsColorMode?) {
+        guard chosenColorMode != chosen else { return }
+        chosenColorMode = chosen
+        rebuildTheme()
     }
 
     /// Recompute the portal theme with the current OS color-scheme.
@@ -3113,6 +3129,22 @@ public final class CmsRuntime: ObservableObject {
             recordDirectMutationFailure(slug, def: def, offlineSpec: offlineSpec, params: params, error: error)
             return .failure(CmsMutationRefusal(message: error.localizedDescription))
         }
+    }
+
+    /// Runs a saved mutation nobody pressed (`CmsAutoRunner`), in its turn among the person's own saves. Nothing is said of
+    /// it, done or failed, and it never waits for a connection: it is asked for again soon enough. Nil when it failed.
+    func runUnasked(_ slug: String, params: [String: CmsJSON]) async -> CmsAutoRun.Answer? {
+        guard mutationDefs[slug] != nil, connectivity.isOnline else { return nil }
+        let task: Task<CmsAutoRun.Answer?, Never> = enqueueDirectMutation({ [weak self] () async -> CmsAutoRun.Answer? in
+            guard let self else { return nil }
+            do {
+                return CmsAutoRun.Answer(try await self.executeSavedMutation(slug, params: Self.textParams(params)).result)
+            } catch {
+                Logger(subsystem: "io.ripul.sdk", category: "autoRuns").error("[CMS] \(slug, privacy: .public) ran by itself and failed")
+                return nil
+            }
+        }, cleanup: {})
+        return await task.value
     }
 
     // MARK: - Writes (control blocks)

@@ -12,16 +12,21 @@ package enum CmsOperationHTTP {
             let values = (step.object("pathParams") ?? [:]).mapValues { _ in CmsJSON.string("x") }
             _ = try expand(path, values)
         } else { try V.check(step.object("path")?["ref"] != nil && step.object("path")?.count == 1 && step["pathParams"] == nil) }
+        for field in try V.objects(step["localFields"]) {
+            guard let input = field.string("input"), declarations[input]?.bool("private") == true,
+                  step["body"] != nil else { throw CmsApiFailure.invalidOperation }
+            _ = try V.path(field["targetPath"])
+        }
+        try validateReply(step)
+    }
+
+    /// What a step makes of the answer, whoever it asked.
+    package static func validateReply(_ step: Row) throws {
         if let path = step["successPath"] { _ = try V.path(path) }
         if let root = step["extractRoot"] {
             if let fields = root.objectValue {
                 try V.check(fields.count == 1 && fields["ref"] != nil)
             } else { _ = try V.path(root) }
-        }
-        for field in try V.objects(step["localFields"]) {
-            guard let input = field.string("input"), declarations[input]?.bool("private") == true,
-                  step["body"] != nil else { throw CmsApiFailure.invalidOperation }
-            _ = try V.path(field["targetPath"])
         }
         _ = try V.paths(step["redactPaths"], wildcard: true)
         if let extract = step["extract"] {

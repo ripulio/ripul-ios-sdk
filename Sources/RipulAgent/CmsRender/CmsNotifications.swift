@@ -15,15 +15,21 @@ import UserNotifications
 public final class CmsNotifications: NSObject {
     static let shared = CmsNotifications()
 
-    public static func start() {
+    /// `through`: the services this build can be reached by, beside Apple's own, for a site whose server sends through one
+    /// (`notifications.service`): `CmsNotifications.start(through: [RipulFirebase()])`.
+    public static func start(through services: [any CmsPushService] = []) {
         started = true
+        self.services = services
         _ = shared
     }
+    static var services: [any CmsPushService] = []
     /// An app that never starts them registers with nobody, whatever its site says.
     private(set) static var started = false
 
-    /// This phone's token: Apple's, as the app's delegate is given it.
-    public nonisolated static func token(_ apple: Data) { token(apple.map { String(format: "%02x", $0) }.joined()) }
+    /// This phone's token: Apple's, as the app's delegate is given it. A service the site names makes its own of it.
+    public nonisolated static func token(_ apple: Data) {
+        DispatchQueue.main.async { if apples.value != apple { apples.send(apple) } }
+    }
 
     /// The token of whichever service the site's server sends through (Firebase's, say), as that service gives it.
     public nonisolated static func token(_ text: String) {
@@ -36,6 +42,7 @@ public final class CmsNotifications: NSObject {
         pressed.value = nil
     }
 
+    nonisolated(unsafe) static let apples = CurrentValueSubject<Data?, Never>(nil)
     nonisolated(unsafe) static let tokens = CurrentValueSubject<String?, Never>(nil)
     /// One that was pressed, until there is a site to say what it opens. It often starts the app.
     static let pressed = CurrentValueSubject<Pressed?, Never>(nil)
@@ -74,6 +81,19 @@ public final class CmsNotifications: NSObject {
     static func register() async {
         guard started, [.authorized, .provisional, .ephemeral].contains(await allowed()) else { return }
         UIApplication.shared.registerForRemoteNotifications()
+    }
+
+    /// Apple's token as the site's server can use it: as it is, or as the service it sends through has it. A build that can't
+    /// be reached the way the site says tells its server nothing: Apple's token would look like an address there.
+    static func address(_ apple: Data, for site: CmsSiteNotifications) {
+        guard let through = site.service else { return token(apple.map { String(format: "%02x", $0) }.joined()) }
+        guard let service = services.first(where: { $0.kind == through.kind }) else {
+            return CmsFeatureLog.logger.error("[CMS notifications] the site sends its notifications through \(through.kind, privacy: .public), and this build has no part for it")
+        }
+        guard let settings = through.settings(for: Bundle.main.bundleIdentifier) else {
+            return CmsFeatureLog.logger.error("[CMS notifications] the site has no \(through.kind, privacy: .public) settings for \(Bundle.main.bundleIdentifier ?? "this build", privacy: .public)")
+        }
+        service.register(apple, settings: settings) { token($0) }
     }
 
     // MARK: The site's
@@ -129,6 +149,17 @@ public final class CmsNotifications: NSObject {
     }
 }
 
+/// A service a site's server may send its notifications through, other than Apple's own. It has a token of its own for each
+/// phone, made of Apple's, so it is a part an app's build has: Firebase's is Ripul's `RipulFirebase` package.
+@MainActor
+public protocol CmsPushService: AnyObject {
+    /// What a site calls it: `notifications.service.kind`.
+    var kind: String { get }
+    /// Apple's token for this phone, and what the site says the service knows this build by. `given` takes the service's own
+    /// token, and each later one it makes.
+    func register(_ apple: Data, settings: [String: String], given: @escaping @MainActor (String) -> Void)
+}
+
 extension CmsNotifications: UNUserNotificationCenterDelegate {
     /// Answered on the main thread: UIKit ends an app that answers on another, just as somebody presses a button.
     public nonisolated func userNotificationCenter(_ center: UNUserNotificationCenter, didReceive response: UNNotificationResponse,
@@ -164,6 +195,7 @@ struct CmsNotificationSync: ViewModifier {
                 known = true
                 follow(CmsNotifications.pressed.value)
                 guard let site else { return }
+                address()
                 Task {
                     await CmsNotifications.offer(site)
                     if site.register != nil { await CmsNotifications.register() }
@@ -175,6 +207,7 @@ struct CmsNotificationSync: ViewModifier {
                 for query in site?.kind(of: said.values, category: said.category)?.refetch ?? [] { runtime.invalidate(query) }
             }
             .onReceive(CmsNotifications.tokens) { _ in tell() }
+            .onReceive(CmsNotifications.apples) { _ in address() }
             .onChange(of: runtime.signInGeneration) { _ in tell() }
             .onReceive(CmsNotifications.changed) { register() }
             .onChange(of: scenePhase) { phase in
@@ -185,6 +218,8 @@ struct CmsNotificationSync: ViewModifier {
             }
             .onDisappear { telling?.cancel() }
     }
+
+    private func address() { if let site, site.register != nil, let apple = CmsNotifications.apples.value { CmsNotifications.address(apple, for: site) } }
 
     private func register() { if site?.register != nil { Task { await CmsNotifications.register() } } }
 

@@ -807,8 +807,10 @@ public final class CmsOfflineOutbox: ObservableObject {
         items.filter { $0.status.isFailed }.count
     }
 
+    /// The failures that still need somebody. A save refused while online said so there and then, and nothing of it is
+    /// waiting: it is kept for its details alone.
     public var unresolvedErrorCount: Int {
-        errorLog.filter { !$0.resolved }.count
+        errorLog.filter { !$0.resolved && $0.phase != .onlineSave }.count
     }
 
     public var affectedQuerySlugs: Set<String> {

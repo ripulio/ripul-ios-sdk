@@ -59,7 +59,7 @@ struct LocalServer: SiteServer {
     let client: SitesClient
     let visitorKey: String?
 
-    func sites() async throws -> [SiteSummary] { try await client.sites() }
+    func list() async throws -> SiteList { try await client.list() }
     func site(_ id: String) async throws -> SiteDocument { try await client.site(id) }
     func save(_ id: String, _ parts: [String: CmsJSON], base: String?) async throws -> String { try await client.save(id, parts, base: base) }
     func drafts(of siteId: String) async throws -> [SiteDraft] { try await client.drafts(of: siteId) }
@@ -72,6 +72,10 @@ struct LocalServer: SiteServer {
     func keepVersion(of siteId: String, label: String) async throws -> SiteVersion? { try await client.keepVersion(of: siteId, label: label) }
     func restore(_ version: SiteVersion, of siteId: String) async throws { try await client.restore(version, of: siteId) }
     func delete(_ siteId: String) async throws { try await client.delete(siteId) }
+    func makeFolder(named name: String, in parent: SiteFolder.ID?, holding sites: [SiteSummary.ID]) async throws -> SiteFolder { try await client.makeFolder(named: name, in: parent, holding: sites) }
+    func change(_ folder: SiteFolder) async throws { try await client.change(folder) }
+    func delete(_ folder: SiteFolder) async throws { try await client.delete(folder) }
+    func move(_ sites: [SiteSummary.ID], to folder: SiteFolder.ID?) async throws { try await client.move(sites, to: folder) }
 }
 
 struct HarnessSize: ViewModifier {

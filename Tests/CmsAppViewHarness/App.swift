@@ -16,6 +16,7 @@ struct CmsAppViewHost: App {
         if CommandLine.arguments.contains("--fresh") {
             UserDefaults.standard.removeObject(forKey: "io.ripul.cms.app.tab.\(Self.cmsId)")
             UserDefaults.standard.removeObject(forKey: "ripul.sites.closedGroups")
+            UserDefaults.standard.removeObject(forKey: "ripul.cms.museum.colorMode")
         }
         // `--dark`: every window as on a phone set to dark, the editor's own included.
         if CommandLine.arguments.contains("--dark") {

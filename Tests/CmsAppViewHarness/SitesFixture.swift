@@ -27,6 +27,10 @@ struct SitesFixture: View {
             ProgressView().task {
                 PretendWebsite.kept = nil
                 PretendPage.serve()
+                // `--as-left`: what this device remembers of the sites is kept from the last test.
+                if !CommandLine.arguments.contains("--as-left") {
+                    UserDefaults.standard.dictionaryRepresentation().keys.filter { $0.hasPrefix("ripul.sites.") || $0 == "sites.layout" }.forEach(UserDefaults.standard.removeObject(forKey:))
+                }
                 await Task.detached { CmsKeychainAccountSessionStore.forgetAll() }.value
                 guard let url = URL(string: RipulDomain.demoURL),
                       let config = await SiteKeyValidator.validate(siteKey: CmsAppViewHost.key, baseURL: url, origin: nil).configJSON,
@@ -37,6 +41,11 @@ struct SitesFixture: View {
                 // A card for each row of a query that only somebody signed in may read.
                 site["queries"] = .array((site["queries"]?.arrayValue ?? []) + [.object(["id": .string("q_mine"), "slug": .string("mine"), "name": .string("Mine"), "sql": .string("select 1")])])
                 var document = SiteDocument(json: site)
+                // `--starts-light`: light whatever the device is, until somebody says otherwise on it.
+                if CommandLine.arguments.contains("--starts-light") {
+                    document.set(["theme", "mode"], to: .string("light"))
+                    document.set(["theme", "modeViewerChoice"], to: .bool(true))
+                }
                 if let home = document.page(slug: "home")?.string("id"), let mine = try? SiteJSON.decode(Data(#"""
                     {"id":"mine","slug":"mine","type":"cards","name":"Mine","props":{"display":"stack","items":[{"rows":{"query":"mine","key":"id","card":{"title":"{name}"}}}]}}
                     """#.utf8)).objectValue { document.insert(mine, in: SitePlace(pageId: home), at: 0) }

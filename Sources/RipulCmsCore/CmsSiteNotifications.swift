@@ -26,6 +26,16 @@ package struct CmsSiteNotifications: Equatable {
         package var inputs: [String: CmsJSON]
     }
 
+    /// A service the site's server sends through, other than Apple's own, and what it knows each build of the app by
+    /// (`bundle`, with names of the service's). None of it is a secret: every copy of an app that uses it carries it.
+    package struct Service: Equatable {
+        package var kind: String
+        package var apps: [[String: String]]
+
+        /// What it knows this build by. The first, when a build is listed twice.
+        package func settings(for bundle: String?) -> [String: String]? { apps.first { $0["bundle"] == bundle && bundle != nil } }
+    }
+
     package var kinds: [Kind] = []
     /// The value of a notification that says its kind. Its Apple `category` when the site names none.
     package var kindIn: String?
@@ -34,6 +44,7 @@ package struct CmsSiteNotifications: Equatable {
     /// Where one goes that is of no kind listed here.
     package var otherwise: CmsJSON?
     package var register: Register?
+    package var service: Service?
 
     package init?(_ raw: CmsJSON?) {
         guard let o = raw?.objectValue else { return nil }
@@ -43,6 +54,9 @@ package struct CmsSiteNotifications: Equatable {
         otherwise = o["otherwise"]
         if let r = o.object("register"), let run = r.string("run"), !run.isEmpty {
             register = Register(run: run, inputs: r.object("inputs") ?? ["token": .string("{token}")])
+        }
+        if let v = o.object("service"), let kind = v.string("kind"), !kind.isEmpty {
+            service = Service(kind: kind, apps: (v["apps"]?.arrayValue ?? []).compactMap { $0.objectValue?.compactMapValues(\.stringValue) })
         }
         kinds = (o["kinds"]?.arrayValue ?? []).flatMap { raw -> [Kind] in
             guard let k = raw.objectValue else { return [] }

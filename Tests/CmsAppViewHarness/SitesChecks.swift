@@ -9,6 +9,7 @@ final class SitesUITests: XCTestCase {
         app = XCUIApplication()
         app.launchArguments = ["--sites"]
         app.launchEnvironment["PLAYGROUND_SITE_KEY"] = ScratchSite.key
+        Settling.watch()
         // A test that failed on its side leaves it there.
         XCUIDevice.shared.orientation = .portrait
     }
@@ -134,6 +135,68 @@ final class SitesUITests: XCTestCase {
         sleep(2)
         XCTAssertEqual(strip.frame.maxY, stood, accuracy: 2, "and back where it was")
         shot("turn-2-back")
+    }
+
+    /// A phone is as light or dark as the device until it is told otherwise, says which it is, and goes back (B177).
+    /// On a device that is dark: `LOOK=dark`.
+    func testAPhoneIsLightOrDarkAsItSays() throws {
+        app.launch()
+        XCTAssertTrue(card("Scratch").waitForExistence(timeout: 30), "the list of sites")
+        card("Scratch").tap()
+        justEdit()
+        sleep(1)
+        guard brightness(ofTheApp: true) < 0.3 else { throw XCTSkip("the device is light") }
+        XCTAssertLessThan(brightness(), 0.3, "the device is dark, and so is the phone")
+        choose("Light")
+        XCTAssertGreaterThan(brightness(), 0.7, "the first press shows it light")
+        choose("Dark")
+        XCTAssertLessThan(brightness(), 0.3)
+        choose("Light")
+        choose("Same as This iPhone")
+        XCTAssertLessThan(brightness(), 0.3, "and it follows the device again")
+        shot("look-followed")
+    }
+
+    /// A site that starts light and lets people choose: its phone is light on any device, and can be shown dark, as
+    /// somebody who chose Dark has it. Otherwise nobody could see the colours it has for the dark, or change them.
+    /// On a device that is dark: `xcrun simctl ui <udid> appearance dark`.
+    func testAPhoneOfASiteThatStartsLightCanBeShownDark() throws {
+        app.launchArguments += ["--starts-light"]
+        app.launch()
+        XCTAssertTrue(card("Scratch").waitForExistence(timeout: 30), "the list of sites")
+        card("Scratch").tap()
+        justEdit()
+        sleep(1)
+        guard brightness(ofTheApp: true) < 0.3 else { throw XCTSkip("the device is light") }
+        XCTAssertGreaterThan(brightness(), 0.7, "and the site starts light")
+        choose("Dark")
+        XCTAssertLessThan(brightness(), 0.3, "as somebody who chose Dark has it")
+        choose("Same as This iPhone")
+        XCTAssertLessThan(brightness(), 0.3)
+        choose("Light")
+        XCTAssertGreaterThan(brightness(), 0.7)
+        shot("look-starts-light")
+    }
+
+    private func choose(_ look: String) {
+        app.buttons["Sites.phone.size"].firstMatch.tap()
+        let one = app.buttons[look].firstMatch
+        XCTAssertTrue(one.waitForExistence(timeout: 5), look)
+        shot("look-menu")
+        one.tap()
+        sleep(1)
+    }
+
+    /// Of the phone's page, over its title where there is nothing on it; or of the app, at the screen's edge beside it.
+    private func brightness(ofTheApp: Bool = false) -> CGFloat {
+        let picture = XCUIScreen.main.screenshot().image, button = app.buttons["Sites.phone.page"].firstMatch.frame
+        guard let whole = picture.cgImage else { return -1 }
+        let scale = CGFloat(whole.width) / app.windows.firstMatch.frame.width
+        let spot = CGRect(x: (ofTheApp ? 6 : button.midX) * scale, y: (button.maxY + 40) * scale, width: 1, height: 1)
+        var pixel: [UInt8] = [0, 0, 0, 0]
+        guard let one = whole.cropping(to: spot), let ground = CGContext(data: &pixel, width: 1, height: 1, bitsPerComponent: 8, bytesPerRow: 4, space: CGColorSpaceCreateDeviceRGB(), bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue) else { return -1 }
+        ground.draw(one, in: CGRect(x: 0, y: 0, width: 1, height: 1))
+        return CGFloat(Int(pixel[0]) + Int(pixel[1]) + Int(pixel[2])) / 765
     }
 
     /// With room for them, what is under the phone has names. For a wide one on its side: `PHONE=iPhone-16-Pro-Max`.
@@ -347,13 +410,13 @@ final class SitesUITests: XCTestCase {
         XCTAssertTrue(scratch.waitForExistence(timeout: 30), "the list of sites")
         XCTAssertTrue(scratch.label.contains("With Web Portal"), scratch.label)
         XCTAssertEqual(app.buttons.matching(NSPredicate(format: "identifier BEGINSWITH 'Sites.card'")).count, 2, "the website has no card of its own")
-        scratch.press(forDuration: 1)
+        hold(scratch)
         XCTAssertTrue(app.buttons["Open Web Portal"].firstMatch.waitForExistence(timeout: 5))
         shot("order-1-menu")
         app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.97)).tap()
 
         XCTAssertFalse(element("Sites.away").exists)
-        old.press(forDuration: 1)
+        hold(old)
         app.buttons["Put Away"].firstMatch.tap()
         XCTAssertTrue(element("Sites.away").waitForExistence(timeout: 10), "in a fold at the end")
         XCTAssertFalse(old.exists)
@@ -361,7 +424,7 @@ final class SitesUITests: XCTestCase {
         element("Sites.away").tap()
         XCTAssertTrue(old.waitForExistence(timeout: 5))
         shot("order-3-open")
-        old.press(forDuration: 1)
+        hold(old)
         app.buttons["Bring Back"].firstMatch.tap()
         XCTAssertTrue(element("Sites.away").waitForNonExistence(timeout: 10), "and back again")
         XCTAssertTrue(old.exists)
@@ -378,7 +441,7 @@ final class SitesUITests: XCTestCase {
         app.launch()
         let old = card("Old copy")
         XCTAssertTrue(old.waitForExistence(timeout: 30), "the list of sites")
-        old.press(forDuration: 1)
+        hold(old)
         XCTAssertTrue(app.buttons["Rename…"].firstMatch.waitForExistence(timeout: 5))
         shot("list-1-menu")
         app.buttons["Rename…"].firstMatch.tap()
@@ -391,7 +454,7 @@ final class SitesUITests: XCTestCase {
         XCTAssertTrue(card("Old copy 2").waitForExistence(timeout: 10), "the list says its new name")
 
         // Nobody opens it anywhere, so it is asked once.
-        card("Old copy 2").press(forDuration: 1)
+        hold(card("Old copy 2"))
         app.buttons["Delete…"].firstMatch.tap()
         let go = element("Sites.delete.go")
         XCTAssertTrue(go.waitForExistence(timeout: 10))
@@ -401,7 +464,7 @@ final class SitesUITests: XCTestCase {
         XCTAssertTrue(card("Old copy 2").waitForNonExistence(timeout: 10), "and it is gone")
 
         // One with an address of its own goes only by its name.
-        card("Scratch").press(forDuration: 1)
+        hold(card("Scratch"))
         app.buttons["Delete…"].firstMatch.tap()
         XCTAssertTrue(element("Sites.delete.warning").waitForExistence(timeout: 10))
         XCTAssertFalse(go.isEnabled)
@@ -413,6 +476,215 @@ final class SitesUITests: XCTestCase {
         app.buttons["Cancel"].firstMatch.tap()
         XCTAssertTrue(go.waitForNonExistence(timeout: 5))
         XCTAssertTrue(card("Scratch").exists, "it is still there")
+    }
+
+    /// A folder is made, filled by dragging a site onto it, gone into and back out of, and emptied by dragging the site to
+    /// the way back.
+    func testSitesAreDraggedIntoFolders() {
+        app.launch()
+        let old = card("Old copy"), scratch = card("Scratch"), customers = folder("Customers")
+        XCTAssertTrue(scratch.waitForExistence(timeout: 30), "the list of sites")
+        finger(app.buttons["Sites.layout"].firstMatch, app.buttons["GlassTopBar.actionButton"].firstMatch)
+        make("Customers")
+        XCTAssertTrue(customers.waitForExistence(timeout: 5))
+        XCTAssertTrue(customers.label.contains("Empty"), customers.label)
+        XCTAssertLessThan(customers.frame.minY, old.frame.minY + 1, "folders are first")
+        shot("folder-0-made")
+
+        drag(old, to: customers)
+        XCTAssertTrue(old.waitForNonExistence(timeout: 5), "it went in")
+        XCTAssertTrue(wait(for: customers, toSay: "1 site"))
+        XCTAssertTrue(scratch.exists)
+        shot("folder-1-in")
+
+        customers.tap()
+        XCTAssertTrue(title("Customers").waitForExistence(timeout: 5), "a page of its own, under the app's bar")
+        XCTAssertTrue(old.waitForExistence(timeout: 5))
+        XCTAssertFalse(scratch.exists, "with what is in it, and nothing else")
+        sleep(1)
+        let top = app.buttons["Sites.trail.top"].firstMatch
+        finger(top)
+        XCTAssertLessThan(top.frame.minX, 30, "the way back begins at the left")
+        shot("folder-2-page")
+        drag(old, to: top)
+        XCTAssertTrue(app.staticTexts["Nothing in this folder"].waitForExistence(timeout: 5), "and out again")
+        shot("folder-3-empty")
+        swipeFromTheEdge(to: 0.2)
+        XCTAssertTrue(title("Customers").exists, "half a swipe comes back")
+        swipeFromTheEdge(to: 0.85)
+        XCTAssertTrue(title("Sites").waitForExistence(timeout: 5), "and a whole one goes")
+        XCTAssertTrue(old.isHittable && scratch.isHittable)
+
+        // Held over it for a moment, it opens, and what is dragged can be let go of anywhere on its page.
+        drag(old, to: customers, andHold: 2.5)
+        XCTAssertTrue(title("Customers").waitForExistence(timeout: 5), "it opened under the finger")
+        XCTAssertTrue(old.waitForExistence(timeout: 5), "with the site in it")
+        shot("folder-4-opened")
+        goBack()
+        XCTAssertTrue(title("Sites").waitForExistence(timeout: 5), "back by the button")
+        XCTAssertTrue(wait(for: customers, toSay: "1 site"))
+        // A site in a folder is opened as any other, and comes back to the folder.
+        drag(scratch, to: customers)
+        XCTAssertTrue(wait(for: customers, toSay: "2 sites"))
+        customers.tap()
+        XCTAssertTrue(scratch.waitForExistence(timeout: 5))
+        sleep(1)
+        shot("folder-5-two")
+        scratch.tap()
+        justEdit()
+        goBack()
+        XCTAssertTrue(app.buttons["Sites.phone.page"].waitForNonExistence(timeout: 5))
+        XCTAssertTrue(title("Customers").waitForExistence(timeout: 5))
+        XCTAssertTrue(scratch.isHittable)
+    }
+
+    /// Without dragging: from holding down a site or a folder. A folder goes in another, and leaves what is in it behind.
+    func testFoldersArePutInOrder() {
+        app.launch()
+        let old = card("Old copy"), scratch = card("Scratch")
+        XCTAssertTrue(scratch.waitForExistence(timeout: 30), "the list of sites")
+        // A new folder for it.
+        hold(old)
+        pick("Move to Folder", "New Folder…")
+        name("Tests")
+        XCTAssertTrue(folder("Tests").waitForExistence(timeout: 5))
+        XCTAssertTrue(wait(for: folder("Tests"), toSay: "1 site"))
+        // One there already.
+        hold(scratch)
+        pick("Move to Folder", "Tests")
+        XCTAssertTrue(wait(for: folder("Tests"), toSay: "2 sites"))
+        XCTAssertFalse(scratch.exists)
+
+        // One in another: from its own page's menu.
+        folder("Tests").tap()
+        XCTAssertTrue(title("Tests").waitForExistence(timeout: 5))
+        element("GlassTopBar.trailingMenu").tap()
+        shot("order-1-folder-menu")
+        app.buttons["New Folder…"].firstMatch.tap()
+        name("Old ones")
+        XCTAssertTrue(folder("Old ones").waitForExistence(timeout: 5))
+        drag(old, to: folder("Old ones"))
+        XCTAssertTrue(wait(for: folder("Old ones"), toSay: "1 site"))
+        XCTAssertTrue(title("1 folder, 1 site").waitForExistence(timeout: 5), "the bar counts what is in it")
+        folder("Old ones").tap()
+        XCTAssertTrue(app.buttons["Sites.trail.Tests"].waitForExistence(timeout: 5), "the way back has a step for each")
+        sleep(1)
+        shot("order-2-deep")
+        app.buttons["Sites.trail.top"].firstMatch.tap()
+        XCTAssertTrue(title("Sites").waitForExistence(timeout: 5), "all the way out at once")
+        XCTAssertTrue(wait(for: folder("Tests"), toSay: "1 folder, 1 site"))
+
+        // By name, a folder is found as well, and a site says which it is in.
+        app.textFields["Find a site"].firstMatch.tap()
+        app.typeText("old")
+        XCTAssertTrue(folder("Old ones").waitForExistence(timeout: 5))
+        XCTAssertTrue(old.label.contains("Tests › Old ones"), old.label)
+        shot("order-3-found")
+        app.buttons["Clear"].firstMatch.tap()
+        app.swipeDown()
+
+        hold(folder("Tests"))
+        app.buttons["Rename…"].firstMatch.tap()
+        name(" and more", "Rename")
+        XCTAssertTrue(folder("Tests and more").waitForExistence(timeout: 5))
+        // With something in it, it is asked about first.
+        hold(folder("Tests and more"))
+        app.buttons["Delete Folder…"].firstMatch.tap()
+        let go = app.buttons["Delete Folder"].firstMatch
+        XCTAssertTrue(go.waitForExistence(timeout: 5))
+        shot("order-4-delete")
+        go.tap()
+        XCTAssertTrue(folder("Tests and more").waitForNonExistence(timeout: 5))
+        XCTAssertTrue(scratch.waitForExistence(timeout: 5), "what was in it is where it was")
+        XCTAssertTrue(folder("Old ones").exists)
+
+        // One dropped on another, the two go in a folder.
+        hold(folder("Old ones"))
+        app.buttons["Delete Folder…"].firstMatch.tap()
+        app.buttons["Delete Folder"].firstMatch.tap()
+        XCTAssertTrue(old.waitForExistence(timeout: 5))
+        sleep(1)
+        drag(old, to: scratch)
+        XCTAssertTrue(app.alerts.staticTexts["For “Scratch” and “Old copy”."].waitForExistence(timeout: 5))
+        shot("order-5-together")
+        name("Both")
+        XCTAssertTrue(folder("Both").waitForExistence(timeout: 5))
+        XCTAssertTrue(wait(for: folder("Both"), toSay: "2 sites"))
+    }
+
+    /// The sites are shown as rows, or as pictures in two sizes, as the app's other lists are. The device remembers which.
+    func testTheListIsShownThreeWays() {
+        app.launch()
+        let scratch = card("Scratch"), old = card("Old copy")
+        XCTAssertTrue(scratch.waitForExistence(timeout: 30), "the list of sites")
+        XCTAssertEqual(scratch.frame.minY, old.frame.minY, accuracy: 1, "side by side at first")
+        make("Customers")
+        XCTAssertTrue(folder("Customers").waitForExistence(timeout: 5))
+        shot("view-0-small")
+        show("Large Thumbnails")
+        XCTAssertGreaterThan(scratch.frame.width, app.windows.firstMatch.frame.width * 0.8, "one across")
+        shot("view-1-large")
+        show("List")
+        XCTAssertLessThan(scratch.frame.height, 90)
+        XCTAssertGreaterThanOrEqual(scratch.frame.height, 44)
+        shot("view-2-list")
+        drag(old, to: folder("Customers"))
+        XCTAssertTrue(wait(for: folder("Customers"), toSay: "1 site"), "a row is dragged as a picture is")
+
+        app.terminate()
+        app.launchArguments.append("--as-left")
+        app.launch()
+        XCTAssertTrue(scratch.waitForExistence(timeout: 30))
+        XCTAssertLessThan(scratch.frame.height, 90, "still a list")
+    }
+
+    /// The phones a site is left with are there the next time: which they are, their pages, and how they stand.
+    func testASiteHasItsPhonesTheNextTime() {
+        app.launch()
+        XCTAssertTrue(card("Scratch").waitForExistence(timeout: 30), "the list of sites")
+        card("Scratch").tap()
+        justEdit()
+        app.buttons["Side by Side"].firstMatch.tap()
+        put("iPhone SE")
+        app.buttons.matching(identifier: "Sites.phone.page").element(boundBy: 1).tap()
+        app.buttons["Reports"].firstMatch.tap()
+        XCTAssertTrue(wait(for: app.buttons.matching(identifier: "Sites.phone.page").element(boundBy: 1), toSay: "Reports"))
+        shot("again-0-left")
+        goBack()
+        XCTAssertTrue(app.buttons["Sites.back"].waitForNonExistence(timeout: 5))
+        sleep(1)
+
+        func asLeft(_ when: String) {
+            card("Scratch").tap()
+            justEdit()
+            XCTAssertTrue(app.buttons["Phone: iPhone SE"].waitForExistence(timeout: 10), when)
+            XCTAssertEqual(models(), ["iPhone 17", "iPhone SE"], when)
+            let pages = app.buttons.matching(identifier: "Sites.phone.page").allElementsBoundByIndex.map(\.label)
+            XCTAssertEqual(pages, ["Page: Home", "Page: Reports"], when)
+            XCTAssertTrue(app.buttons["Sites.phone.add"].exists, "\(when), side by side")
+        }
+        asLeft("gone back into")
+        sleep(1)
+        shot("again-1-back")
+
+        // One at a time, the one in hand is the one seen.
+        app.buttons["One Phone"].firstMatch.tap()
+        XCTAssertTrue(app.buttons["Sites.phone.add"].waitForNonExistence(timeout: 5))
+        let shown = app.buttons.matching(identifier: "Sites.phone.size").allElementsBoundByIndex.first(where: \.isHittable)?.label
+        XCUIDevice.shared.press(.home)
+        sleep(1)
+        app.terminate()
+        app.launchArguments.append("--as-left")
+        app.launch()
+        XCTAssertTrue(card("Scratch").waitForExistence(timeout: 30))
+        card("Scratch").tap()
+        justEdit()
+        sleep(1)
+        XCTAssertFalse(app.buttons["Sites.phone.add"].exists, "one at a time, as it was")
+        XCTAssertEqual(app.buttons.matching(identifier: "Sites.phone.size").allElementsBoundByIndex.first(where: \.isHittable)?.label, shown)
+        shot("again-2-relaunched")
+        app.buttons["Side by Side"].firstMatch.tap()
+        XCTAssertTrue(app.buttons["Phone: iPhone SE"].waitForExistence(timeout: 10), "and the other is still beside it")
     }
 
     /// A box low in the settings, where they stand beside the desk of phones (B171). For a phone wide enough on
@@ -440,6 +712,59 @@ final class SitesUITests: XCTestCase {
     // MARK: -
 
     private func card(_ name: String) -> XCUIElement { app.buttons.matching(NSPredicate(format: "identifier BEGINSWITH 'Sites.card' AND label CONTAINS %@", name)).firstMatch }
+
+    /// Hold a tile down for its menu. It can be dragged too, and iOS keeps that lift half way while the menu is up.
+    private func hold(_ tile: XCUIElement) {
+        letItRest()
+        tile.press(forDuration: 1)
+    }
+
+    /// Hold a tile down, move it there, stay a moment and let go. Held any longer its menu opens, and a finger that then
+    /// moves towards the menu picks from it, as on the Home Screen.
+    private func drag(_ tile: XCUIElement, to place: XCUIElement, andHold seconds: Double = 0.3) {
+        letItRest()
+        tile.press(forDuration: 0.6, thenDragTo: place, withVelocity: 600, thenHoldForDuration: seconds)
+    }
+
+    /// In place of XCTest's own wait for what moves, which the lift would keep for a minute at every step from here on.
+    private func letItRest() {
+        sleep(1)
+        Settling.skipsAnimations = true
+    }
+
+    private func folder(_ name: String) -> XCUIElement { app.buttons["Sites.folder.\(name)"].firstMatch }
+
+    /// A new folder where the list is, from the bar.
+    private func make(_ name: String) {
+        app.buttons["GlassTopBar.actionButton"].firstMatch.tap()
+        self.name(name)
+    }
+
+    /// Answers what a folder is to be called.
+    private func name(_ words: String, _ button: String = "Create") {
+        let box = app.alerts.textFields.firstMatch
+        XCTAssertTrue(box.waitForExistence(timeout: 5))
+        box.tap()
+        box.typeText(words)
+        app.alerts.buttons[button].tap()
+        XCTAssertTrue(box.waitForNonExistence(timeout: 5))
+    }
+
+    /// From a menu, and the one that opens in it.
+    private func pick(_ item: String, _ next: String) {
+        XCTAssertTrue(app.buttons[item].firstMatch.waitForExistence(timeout: 5))
+        app.buttons[item].firstMatch.tap()
+        XCTAssertTrue(app.buttons[next].firstMatch.waitForExistence(timeout: 5))
+        shot("order-0-move")
+        app.buttons[next].firstMatch.tap()
+    }
+
+    private func show(_ view: String) {
+        app.buttons["Sites.layout"].firstMatch.tap()
+        XCTAssertTrue(app.buttons[view].firstMatch.waitForExistence(timeout: 5))
+        app.buttons[view].firstMatch.tap()
+        sleep(1)
+    }
 
     /// A way in on the phone's own screen, for each of the site's websites.
     private func signIn() {
@@ -517,5 +842,23 @@ final class SitesUITests: XCTestCase {
         picture.name = name
         picture.lifetime = .keepAlways
         add(picture)
+    }
+}
+
+/// How long XCTest waits before each step: until nothing is animated, or a minute.
+enum Settling {
+    /// Set while iOS leaves an animation half way on purpose.
+    nonisolated(unsafe) static var skipsAnimations = false
+    nonisolated(unsafe) private static var isWatched = false
+
+    static func watch() {
+        skipsAnimations = false
+        let wait = NSSelectorFromString("waitForQuiescenceIncludingAnimationsIdle:usingActivity:isPreEvent:")
+        guard !isWatched, let process = NSClassFromString("XCUIApplicationProcess"), let method = class_getInstanceMethod(process, wait) else { return }
+        isWatched = true
+        typealias Wait = @convention(c) (AnyObject, Selector, Bool, Bool, Bool) -> Void
+        let asItWas = unsafeBitCast(method_getImplementation(method), to: Wait.self)
+        let instead: @convention(block) (AnyObject, Bool, Bool, Bool) -> Void = { asItWas($0, wait, $1 && !skipsAnimations, $2, $3) }
+        method_setImplementation(method, imp_implementationWithBlock(instead))
     }
 }

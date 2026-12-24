@@ -7,6 +7,8 @@ actor MemoryServer: SiteServer {
     private var open: [SiteDraft] = []
     private var kept: [String: SiteDocument] = [:]
     private var clock = 0
+    private var folders: [SiteFolder] = []
+    private var places: [SiteSummary.ID: SiteFolder.ID] = [:]
     nonisolated let visitorKey: String?
 
     init(live: SiteDocument, others: [SiteDocument] = [], visitorKey: String) {
@@ -16,9 +18,27 @@ actor MemoryServer: SiteServer {
 
     private func now() -> String { clock += 1; return "2026-12-22T00:00:0\(clock % 10).\(100 + clock)Z" }
 
-    func sites() async throws -> [SiteSummary] {
-        store.values.filter { site in !open.contains { $0.id == site.id } }.compactMap { SiteSummary(json: .object($0.json)) }
+    func list() async throws -> SiteList {
+        let sites = store.values.filter { site in !open.contains { $0.id == site.id } }.compactMap { site -> SiteSummary? in
+            var summary = SiteSummary(json: .object(site.json))
+            summary?.folderId = places[site.id]
+            return summary
+        }
+        return SiteList(sites: sites, folders: folders)
     }
+    func makeFolder(named name: String, in parent: SiteFolder.ID?, holding sites: [SiteSummary.ID]) async throws -> SiteFolder {
+        guard !folders.contains(where: { $0.name == name && $0.parentId == parent }) else { throw SiteServerError.refused("There is already a folder called “\(name)” there.") }
+        let folder = SiteFolder(id: "fld_\(now())", name: name, parentId: parent)
+        folders.append(folder)
+        try await move(sites, to: folder.id)
+        return folder
+    }
+    func change(_ folder: SiteFolder) async throws { folders = folders.map { $0.id == folder.id ? folder : $0 } }
+    func delete(_ folder: SiteFolder) async throws {
+        folders = folders.filter { $0.id != folder.id }.map { $0.parentId == folder.id ? SiteFolder(id: $0.id, name: $0.name, parentId: folder.parentId) : $0 }
+        places = places.compactMapValues { $0 == folder.id ? folder.parentId : $0 }
+    }
+    func move(_ sites: [SiteSummary.ID], to folder: SiteFolder.ID?) async throws { sites.forEach { places[$0] = folder } }
     func site(_ id: String) async throws -> SiteDocument {
         guard let site = store[id] else { throw SiteServerError.refused("No such site") }
         return site

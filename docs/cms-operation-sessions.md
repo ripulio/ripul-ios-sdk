@@ -91,6 +91,45 @@ pages have been joined.
 }
 ```
 
+## Asking another CMS site
+
+A person of one site is sometimes known to another: a supplier's portal that has their orders, an employer's that has their
+rota. An operation asks it with a step of kind `site`, which runs one of that site's saved queries or mutations, and gives
+its answer to the steps after it. The library's index lists the sites it may ask, by the name a step uses:
+
+```json
+{
+  "schemaVersion": 2,
+  "apiOperations": ["next_deliveries"],
+  "sites": {"supplier": {"cmsId": "cms_supplier", "siteKey": "pk_live_…", "origin": "https://supplier.example"}}
+}
+```
+
+```json
+{"id": "due", "kind": "site", "site": "supplier", "query": "deliveries_by_code",
+ "params": {"code": {"ref": "$input.code"}, "from": {"value": {"ref": "$steps.week.from"}, "type": "date"}}}
+```
+
+- **One of `query` and `mutation`**, by its name on that site, written out: never worked out as the plan runs. A mutation
+  needs a plan that writes. It has to be open to that site's public key (`exposedToSiteKey`), and the key usable from
+  `origin`. An index that lists no such site, or a step that names one it doesn't list, stops the library from opening.
+- **Nothing of the person's sign-in here goes with it**, nor any private input. The other site knows only what `params`
+  say, so its queries have to ask for something only that person has, such as a code it gave them.
+- **A value says its own type**: text, a whole number, a decimal, yes or no, or a list of them. `{value, type}` says
+  another one (`date`, `timestamp`, `float`). A missing value is sent as nothing (null), not left out: a mutation's
+  statement needs every value it names.
+- **What it gives**, unless `extract` says otherwise: a query's `rows`, or `changed`, how many a mutation changed.
+  `extract`, `extractRoot`, `assert`, `redactPaths`, `marksAcknowledged`, `onRefused` and `onUncertain` are a request's.
+- **A no** (any 4xx, or `ok: false`) is a refusal, as the site's own backend's is, and can be tried again. No answer to a
+  mutation says nothing about whether it ran.
+- The app's host asks through Ripul's service by itself (`CmsSiteService`); `Host(askSite:)` gives it another way, or a
+  made-up one. On the web the worker asks in its own process, through the same doors a page of that site uses. A
+  widget's reads take the sites they ask with them.
+
+The two are held to one table, `chrome-extension/packages/shared-types/src/cmsSiteStep.cases.json` (`CmsSiteStepTests`,
+`siteStep.test.ts`). An app from before 0.10.1 refuses a library that has such a step and keeps the one it had: publish one
+once that app is out of use (`portalConfig.apps`).
+
 ## Tests
 
 `swift test` runs them on the Mac: `CmsOperationTests` and `CmsRecordEditSessionTests`,

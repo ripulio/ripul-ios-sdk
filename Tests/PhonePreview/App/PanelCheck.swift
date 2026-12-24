@@ -25,7 +25,7 @@ struct PanelCheckView: View {
                 try? await Task.sleep(for: .seconds(1.5))
                 made.editor.selection = ref
                 try? await Task.sleep(for: .seconds(1))
-                shot("panel-\(kind)\(setting("dark").isEmpty ? "" : "-dark")")
+                shotOfApp("panel-\(kind)\(setting("dark").isEmpty ? "" : "-dark")")
                 say("PANEL \(kind) \(made.title(of: ref))")
             }
             say("END")
@@ -43,11 +43,12 @@ struct PanelCheckView: View {
         }
         return nil
     }
+}
 
-    private func shot(_ name: String) {
-        let windows = UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.flatMap(\.windows)
-        guard let window = windows.filter({ $0.traitCollection[RipulPhoneTrait.self] == nil }).max(by: { $0.bounds.width < $1.bounds.width }) else { return }
-        let picture = UIGraphicsImageRenderer(bounds: window.bounds).pngData { _ in window.drawHierarchy(in: window.bounds, afterScreenUpdates: true) }
-        try? picture.write(to: URL(fileURLWithPath: setting("out", NSTemporaryDirectory())).appendingPathComponent("\(name).png"))
-    }
+/// The app's own window, not a phone's, into the folder given by `-out`.
+@MainActor func shotOfApp(_ name: String) {
+    let windows = UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.flatMap(\.windows)
+    guard let window = windows.filter({ $0.traitCollection[RipulPhoneTrait.self] == nil }).max(by: { $0.bounds.width < $1.bounds.width }) else { return }
+    let picture = UIGraphicsImageRenderer(bounds: window.bounds).pngData { _ in window.drawHierarchy(in: window.bounds, afterScreenUpdates: true) }
+    try? picture.write(to: URL(fileURLWithPath: setting("out", NSTemporaryDirectory())).appendingPathComponent("\(name).png"))
 }

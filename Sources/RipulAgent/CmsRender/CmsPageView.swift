@@ -49,6 +49,9 @@ public struct CmsPageView: View {
     @StateObject private var loader: CmsPageLoader
     @Environment(\.colorScheme) private var colorScheme
     @Environment(\.scenePhase) private var scenePhase
+    @Environment(\.cmsPhoneColorMode) private var phoneColorMode
+    @StoredDefault private var storedColorMode: String
+    private var chosenColorMode: CmsColorMode? { phoneColorMode.map(\.chosen) ?? CmsColorMode(rawValue: storedColorMode) }
     private var navigationPath: Binding<NavigationPath>?
     private var initialSelections: [String: [[String: CmsJSON]]]
     private var embeddedInScrollView: Bool
@@ -168,6 +171,7 @@ public struct CmsPageView: View {
         self.ignoresTopSafeArea = ignoresTopSafeArea
         self.userRole = clientConfig.userRole
         self.scrollToRow = scrollToRow
+        _storedColorMode = StoredDefault(wrappedValue: "", CmsColorMode.key(cmsId))
         _loader = StateObject(wrappedValue: CmsPageLoader(
             cmsId: cmsId,
             clientConfig: clientConfig,
@@ -227,6 +231,7 @@ public struct CmsPageView: View {
             syncHostBridge()
             loader.updateHostUserRole(userRole, hasAccount: authReady)
             loader.runtime.updateEffectiveDark(colorScheme == .dark)
+            loader.runtime.updateColorMode(chosenColorMode)
             loader.runtime.seedInitialSelections(initialSelections)
             if authReady {
                 loader.load(pageSlug: pageSlug)
@@ -281,6 +286,7 @@ public struct CmsPageView: View {
         .onChange(of: colorScheme) { _, newScheme in
             loader.runtime.updateEffectiveDark(newScheme == .dark)
         }
+        .onChange(of: chosenColorMode) { _, chosen in loader.runtime.updateColorMode(chosen) }
         .onChange(of: RipulTheme.version) { _, _ in
             if themeSource == .host {
                 loader.runtime.rebuildTheme()
@@ -1836,6 +1842,8 @@ final class CmsPageLoader: ObservableObject {
         runtime.mutationDefs = Dictionary(mutations.map { ($0.slug, $0) }, uniquingKeysWith: { first, _ in first })
         runtime.functionDefs = Dictionary(functions.map { ($0.slug, $0) }, uniquingKeysWith: { first, _ in first })
         runtime.setWidgets(widgets)
+        let autoRuns = portal?.autoRuns ?? .null
+        if runtime.autoRuns.value != autoRuns { runtime.autoRuns.value = autoRuns }
     }
 
     /// The site's operations for a host that runs them on the device. False when the site's can't be run at all:

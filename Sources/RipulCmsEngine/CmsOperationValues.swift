@@ -270,6 +270,12 @@ package struct CmsOperationPlan {
                 if method == "GET" { try V.check(step["body"] == nil && step["localFields"] == nil) }
                 if step.string("onRefused") == "checkpoint" { try V.check(op.object("resume") != nil && isWrite) }
                 try CmsOperationHTTP.validate(step, declarations: decl)
+            case "site":
+                allowed = ["site","query","mutation","params","redactPaths","extractRoot","extract","assert","marksAcknowledged",
+                           "onRefused","onUncertain"]
+                if step.string("onRefused") == "checkpoint" { try V.check(op.object("resume") != nil && isWrite) }
+                try CmsSiteAsk.validate(step, writing: isWrite)
+                try CmsOperationHTTP.validateReply(step)
             case "operation":
                 allowed = ["operationSlug","inputs","cachePolicy","softFail"]
                 try V.check(step.string("operationSlug") != nil && step.object("inputs") != nil)

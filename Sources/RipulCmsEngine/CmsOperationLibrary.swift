@@ -14,7 +14,7 @@ extension CmsApiOperationRunner {
         // before any requests. Direct registries retain their original contract.
         let version: Catalog = !direct && definitions.functions[Catalog.expanded.root] != nil ? .expanded : .legacy
         var plans = apiOperations ?? [], sessions = recordEditSessions ?? []
-        var projections = Row(), forms = Row(), environment = Row()
+        var projections = Row(), forms = Row(), environment = Row(), others = Row()
         var entry: String?
 
         // One level of explicitly named indexes. Only an index can import
@@ -49,6 +49,7 @@ extension CmsApiOperationRunner {
             try merge("projections", into: &projections)
             try merge("forms", into: &forms)
             try merge("environment", into: &environment)
+            try merge("sites", into: &others)
             if let raw = index["open"] {
                 guard entry == nil, let name = raw.stringValue, V.name(name) else { throw Failure.invalidOperation }
                 entry = name
@@ -68,6 +69,8 @@ extension CmsApiOperationRunner {
             entryOperation = entry
         }
         self.environment = environment
+        sites = try others.mapValues(CmsSiteAsk.Site.init)
+        try checkSites()
         for (name, spec) in projections {
             guard let fn = functions[name] else { throw Failure.invalidOperation }
             self.projections[name] = try CmsOperationProjection(spec, fn)
@@ -77,6 +80,13 @@ extension CmsApiOperationRunner {
                   let source = form.string("source"), V.name(source), V.name(mutation),
                   self.sessions[slug]?.mutation == mutation || self.privateReceipts[slug]?.mutation == mutation else { throw Failure.invalidOperation }
             formBindings[mutation] = (source, slug)
+        }
+    }
+
+    /// Every step that asks another site names one the library lists.
+    package func checkSites() throws {
+        for plan in operations.values {
+            for step in plan.steps where step.string("kind") == "site" { try V.check(sites[step.string("site") ?? ""] != nil) }
         }
     }
 

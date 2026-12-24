@@ -114,7 +114,7 @@ struct ThemeHarness: View {
             case "sheet": studio?.sheet = last == "versions" ? .versions : last == "changes" ? .changes : nil
             case "undo": workspace.editor.undo()
             case "redo": workspace.editor.redo()
-            case "dark": phone?.isDark = true
+            case "dark": phone?.look = .dark
             case "again": workspace.showing.start(workspace.showing.run.feed, workspace.showing.run.config)
             case "fresh": if let phone { await fresh(phone) }
             case "scroll": if let phone { scroll(phone, by: numbers[1]) }

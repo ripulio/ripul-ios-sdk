@@ -45,12 +45,16 @@ struct SiteWorkspaceView: View {
         .ripulSheet(item: $workspace.adds) { SiteAddView(workspace: workspace, to: $0) }
         .ripulSheet(item: $workspace.sheet, size: workspace.sheet?.isForm == true ? .form : .page) { panel($0) }
         #endif
-        .onAppear { if workspace.phones.isEmpty, let first = workspace.pages.first(where: \.isHome) ?? workspace.pages.first { workspace.open(first) } }
+        .onAppear { workspace.openPhones() }
         .task { await keepPicture() }
         .onReceive(workspace.showing.wanted) { asked in signIn(at: asked.door, inPrivate: asked.inPrivate) }
         // Leaving must not lose the last second of typing.
-        .onDisappear { Task { await workspace.editor.save() } }
+        .onDisappear {
+            workspace.keepPhones()
+            Task { await workspace.editor.save() }
+        }
         .onChange(of: isInSight) { _, inSight in
+            if !inSight { workspace.keepPhones() }
             Task {
                 if inSight {
                     await workspace.editor.refresh()
@@ -85,9 +89,11 @@ struct SiteWorkspaceView: View {
     private func keepPicture() async {
         try? await Task.sleep(for: .seconds(3))
         // Nobody's own rows: it stays after they have signed out.
-        guard workspace.showing.held.isEmpty, !workspace.showing.isChanging, !workspace.showing.asks, workspace.app == nil, workspace.editor.draft == nil, !workspace.editor.canUndo, let phone = workspace.phones.first, workspace.page(phone.pageId)?.isHome == true,
-              let picture = phone.picture(scale: 1) else { return }
-        await SitePictures.shared.keep(picture, of: workspace.editor.siteId)
+        guard workspace.showing.held.isEmpty, !workspace.showing.isChanging, !workspace.showing.asks, workspace.app == nil, workspace.editor.draft == nil, !workspace.editor.canUndo else { return }
+        for phone in workspace.phones where workspace.page(phone.pageId)?.isHome == true && !phone.setup.isTurned {
+            guard let picture = phone.picture(scale: 2) else { continue }
+            return await SitePictures.shared.keep(picture, of: workspace.editor.siteId)
+        }
     }
 
     @ViewBuilder

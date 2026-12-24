@@ -3,7 +3,7 @@ import SwiftUI
 import RipulAgent
 
 /// The list of sites on an iPhone, and the page of the one gone to: it slides in over the list under the app's one bar,
-/// as a repo's page and a file's do, and goes back by the bar's button or a swipe from the left edge.
+/// as a repo's page and a file's do, and goes back by the bar's button or a swipe from the left edge. So does a folder's.
 struct SitesPages<Page: View>: View {
     @ObservedObject var model: SitesModel
     @ObservedObject var state: SitesBarState
@@ -17,8 +17,12 @@ struct SitesPages<Page: View>: View {
     var body: some View {
         ZStack {
             SitesHome(model: model)
-                .allowsHitTesting(!model.isIn)
-                .accessibilityHidden(model.isIn)
+                .allowsHitTesting(!model.isIn && model.folder == nil)
+                .accessibilityHidden(model.isIn || model.folder != nil)
+            ForEach(model.pages) { page in
+                SitesFolderPage(model: model, page: page, width: width)
+                    .accessibilityHidden(model.isIn || page.id != model.pages.last(where: \.isIn)?.id)
+            }
             SlidePanelOverlay(isPresented: $model.isIn, offset: $offset, showsScrim: false, topInset: 0, edgeSwipeEnabled: !isFilled, swipesFromStrip: true) {
                 content
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -44,6 +48,26 @@ struct SitesPages<Page: View>: View {
         } else {
             ProgressView().controlSize(.large).accessibilityIdentifier("Sites.opening")
         }
+    }
+}
+
+/// A folder's page, over the one it was gone into from.
+private struct SitesFolderPage: View {
+    let model: SitesModel
+    let page: SitesModel.FolderPage
+    @State private var offset: CGFloat
+
+    init(model: SitesModel, page: SitesModel.FolderPage, width: CGFloat) {
+        (self.model, self.page) = (model, page)
+        // It is made as it is gone to, and comes in from beyond the right.
+        _offset = State(initialValue: width)
+    }
+
+    var body: some View {
+        SlidePanelOverlay(isPresented: Binding(get: { page.isIn }, set: { if !$0 { model.leave(page.id) } }), offset: $offset, showsScrim: false, topInset: 0, swipesFromStrip: true) {
+            SitesHome(model: model, folder: page.folder).onDisappear { model.left(page.id) }
+        }
+        .allowsHitTesting(page.isIn)
     }
 }
 #endif

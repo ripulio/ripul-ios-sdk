@@ -99,6 +99,11 @@ private struct CmsWidgetFeeder: ViewModifier {
             .onReceive(runtime.queriesDidChange) { slug in
                 for widget in feeding where widget.queries.contains(slug) { schedule(widget) }
             }
+            // Light or dark was chosen in the app: its widgets follow it.
+            .onReceive(runtime.$chosenColorMode.dropFirst().removeDuplicates().receive(on: RunLoop.main)) { _ in
+                for widget in feeding { schedule(widget) }
+                leaveReads()
+            }
             // The app is being signed out of: a write still waiting must not follow it.
             .onDisappear { pending.values.forEach { $0.cancel() } }
             .onReceive(runtime.queryInvalidated) { slug in
@@ -195,7 +200,7 @@ private struct CmsWidgetFeeder: ViewModifier {
     }
 
     private func look(_ widget: CmsWidgetDeclaration) -> CmsWidgetLook {
-        CmsWidgetLook(theme: runtime.themeConfig, source: runtime.themeSource,
+        CmsWidgetLook(theme: runtime.drawnTheme, source: runtime.themeSource,
                       style: Bundle.main.object(forInfoDictionaryKey: "UIUserInterfaceStyle") as? String).with(widget.colors)
     }
 

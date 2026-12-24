@@ -377,7 +377,7 @@ final class FakeServer: SiteServer {
         store[id] = site
     }
 
-    func sites() async throws -> [SiteSummary] { [] }
+    func list() async throws -> SiteList { SiteList() }
     /// What every request meets first.
     private func ask() throws {
         if Task.isCancelled { throw SiteServerError.unreachable }
@@ -436,6 +436,10 @@ final class FakeServer: SiteServer {
     func keepVersion(of siteId: String, label: String) async throws -> SiteVersion? { nil }
     func restore(_ version: SiteVersion, of siteId: String) async throws { store[siteId] = versions[version.id] }
     func delete(_ siteId: String) async throws { try ask(); store[siteId] = nil }
+    func makeFolder(named name: String, in parent: SiteFolder.ID?, holding sites: [SiteSummary.ID]) async throws -> SiteFolder { SiteFolder(id: name, name: name, parentId: parent) }
+    func change(_ folder: SiteFolder) async throws {}
+    func delete(_ folder: SiteFolder) async throws {}
+    func move(_ sites: [SiteSummary.ID], to folder: SiteFolder.ID?) async throws {}
 }
 
 private extension SiteDocument { subscript(_ key: SiteKey) -> CmsJSON? { self[[key]] } }

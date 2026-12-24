@@ -1,5 +1,8 @@
 import Foundation
 import RipulCmsCore
+#if canImport(UIKit)
+import UIKit
+#endif
 
 /// What an app gives the engine so a site can sell through it (`CmsClientConfig.selling`).
 public struct CmsSellingSetup {
@@ -142,6 +145,8 @@ final class CmsSelling {
     private var isRead = false
     /// How long a paywall that opens by itself lets what follows a save settle, and how long it may take in all, in seconds.
     var itself = (settles: 1.0, takes: 6.0)
+    /// Whether nothing is open over the pages (`CmsMoment`). A check says so itself.
+    var isQuiet: @MainActor () -> Bool = { CmsMoment.isQuiet }
 
     init(site: CmsSubscriptions, setup: CmsSellingSetup?, runtime: CmsRuntime) {
         self.site = site
@@ -300,10 +305,10 @@ final class CmsSelling {
         Task {
             // What closes or opens after the save goes first, while the plans are read.
             try? await Task.sleep(nanoseconds: UInt64(itself.settles * 1_000_000_000))
-            let page = runtime.currentPageSlug
+            let page = runtime.currentPageSlug, isClear = await CmsMoment.comes(within: itself.takes - itself.settles, isQuiet: isQuiet)
             await reading?.value
             // They have gone on to something else, or it took too long: the moment has passed.
-            guard ask == its, loading == reading, runtime.currentPageSlug == page, page != site.paywall, CmsMoment.isQuiet,
+            guard isClear, ask == its, loading == reading, runtime.currentPageSlug == page, page != site.paywall, isQuiet(),
                   Date().timeIntervalSince(begun) < itself.takes else { return }
             let key = CmsSubscriptions.text(offering["key"]), name = key.isEmpty ? offer.placement : key
             let shown = CmsSellingMemory.shown(account: account, cmsId: runtime.cmsId)
@@ -443,9 +448,7 @@ final class CmsSelling {
         state["plans"] = .string(plansState.rawValue)
         state["entitlement"] = ask.entitlement.isEmpty ? .null : .string(ask.entitlement)
         state["source"] = ask.source.isEmpty ? .null : .string(ask.source)
-        // Whether the plan that is chosen opens what was tapped, so a cheaper one can say that it doesn't.
-        let opens = CmsSubscriptions.listed(plan?["entitlements"])
-        state["opens_it"] = .bool(plan == nil || ask.entitlement.isEmpty || opens.contains(ask.entitlement) || opens.contains(CmsSubscriptions.everything))
+        state["opens_it"] = .bool(CmsSubscriptions.opens(plan, ask.entitlement))
         runtime.setHostQuery(CmsSubscriptions.stateQuery, rows: [state])
     }
 
@@ -460,7 +463,9 @@ final class CmsSelling {
             return
         }
         guard store != nil else {
-            runtime?.showWarning("You can’t buy or change a plan here. Open the app itself to do that.")
+            // What somebody pays Apple for can still be changed: Apple's page for it isn't the app's.
+            if case .manage = action { Task { await desk.manage() } }
+            else { runtime?.showWarning("You can’t buy or change a plan here. Open the app itself to do that.") }
             return
         }
         switch action {
@@ -514,7 +519,8 @@ extension CmsPurchase {
     }
 }
 
-/// An app that can't take a payment.
+/// An app that can't take a payment. Somebody can still be paying Apple for what it opens (in another app of the site's), and
+/// Apple has one page for all of that.
 struct CmsNoStore: CmsSubscriptionStore {
     let name = ""
     func products(_ ids: [String]) async throws -> [CmsSubscriptions.Product] { [] }
@@ -524,7 +530,11 @@ struct CmsNoStore: CmsSubscriptionStore {
     func handedOver() -> AsyncStream<CmsPurchase> { AsyncStream { $0.finish() } }
     func owned(asking: Bool) async throws -> [CmsPurchase] { [] }
     func close(_ purchase: CmsPurchase) async {}
-    func manage() async {}
+    @MainActor func manage() async {
+        #if canImport(UIKit)
+        if let page = URL(string: "https://apps.apple.com/account/subscriptions") { _ = await UIApplication.shared.open(page) }
+        #endif
+    }
 }
 
 /// What is kept on the phone for a site that sells: who began each purchase, and the last answer about what the person
