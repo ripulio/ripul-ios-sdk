@@ -5,8 +5,9 @@ import WebKit
 /// A web page shown inside the app (`open: { web, title }` on a card, swipe or
 /// list row action), the way WAC's own app shows its FAQs, legal pages and
 /// support articles (`CustomWebViewVC`): pushed on the tab's stack with the
-/// system back and swipe back, the site's masthead with the title, the page in
-/// one card that cuts into it, a progress bar while it loads.
+/// system back and swipe back, the site's masthead with the title beside Back
+/// (as the web's), the page in one card that cuts into it, a progress bar
+/// while it loads.
 ///
 /// What it never does: run a script bridge to the app (no message handlers,
 /// no injected scripts), send the app's or the site's credentials (its own
@@ -21,7 +22,7 @@ struct CmsWebPageView: View {
     @State private var bandHeight: CGFloat = 0
 
     var body: some View {
-        let style = CmsMasthead.style(runtime.themeConfig, named: nil)
+        let style = CmsMasthead.style(runtime.themeConfig, named: nil).placingTitle("navigationBar")
         let overlap = CGFloat(style.overlap)
         let radius = runtime.theme.cardRadius
         GeometryReader { geometry in
@@ -44,6 +45,9 @@ struct CmsWebPageView: View {
         }
         .toolbarBackground(.hidden, for: .navigationBar)
         .navigationBarTitleDisplayMode(.inline)
+        .modifier(CmsMastheadBars(lightContent: style.lightStatusBar, pushed: true))
+        .modifier(CmsNavigationBack(cmsId: runtime.cmsId, joinsTitle: style.leadingTitle,
+                                    words: style.lightStatusBar ? runtime.theme.color(role: style.text) : nil))
         .task { model.load(url) }
         .cmsInspectorID("Cms.webPage")
     }

@@ -10,9 +10,31 @@ struct CmsMastheadClock: UIViewControllerRepresentable {
     func makeUIViewController(context: Context) -> Light { Light() }
     func updateUIViewController(_ controller: Light, context: Context) {}
 
+    /// In a cover that its page shows through. UIKit asks a cover in the page's place, and this one has nothing to say: the page below
+    /// it goes on saying.
+    struct OfPageBelow: UIViewControllerRepresentable {
+        func makeUIViewController(context: Context) -> Cover { Cover() }
+        func updateUIViewController(_ controller: Cover, context: Context) {}
+    }
+
+    final class Cover: UIViewController {
+        override func loadView() {
+            view = UIView()
+            view.isUserInteractionEnabled = false
+        }
+
+        override func viewWillAppear(_ animated: Bool) {
+            super.viewWillAppear(animated)
+            Light.keepsPageBelow(cmsOutermost)
+            setNeedsStatusBarAppearanceUpdate()
+        }
+    }
+
     final class Light: UIViewController {
         /// The ones on screen, or on their way to it.
         private static let all = NSHashTable<Light>.weakObjects()
+        /// The covers that a page shows through.
+        private static let covers = NSHashTable<UIViewController>.weakObjects()
         private weak var asked: UIViewController?
 
         override var preferredStatusBarStyle: UIStatusBarStyle { .lightContent }
@@ -25,8 +47,8 @@ struct CmsMastheadClock: UIViewControllerRepresentable {
         override func viewWillAppear(_ animated: Bool) {
             super.viewWillAppear(animated)
             Self.all.add(self)
-            asked = outermost
-            Self.asksPageInFront(outermost)
+            asked = cmsOutermost
+            Self.asksPageInFront(cmsOutermost)
             setNeedsStatusBarAppearanceUpdate()
         }
 
@@ -43,10 +65,14 @@ struct CmsMastheadClock: UIViewControllerRepresentable {
             asked?.setNeedsStatusBarAppearanceUpdate()
         }
 
-        private var outermost: UIViewController {
-            var top: UIViewController = self
-            while let next = top.parent { top = next }
-            return top
+        static func keepsPageBelow(_ cover: UIViewController) {
+            covers.add(cover)
+            asksPageInFront(cover)
+        }
+
+        private static func inFront(of outer: UIViewController) -> Light? {
+            if let one = all.allObjects.first(where: { $0.isInFront(of: outer) }) { return one }
+            return covers.contains(outer) ? outer.presentingViewController.flatMap { inFront(of: $0.cmsOutermost) } : nil
         }
 
         /// Whether its page is the one on top in the tab that is chosen, and reaches the top of `outer` from side to side: not a
@@ -80,12 +106,30 @@ struct CmsMastheadClock: UIViewControllerRepresentable {
             typealias Ask = @convention(c) (AnyObject, Selector) -> UIViewController?
             let before = unsafeBitCast(method_getImplementation(method), to: Ask.self)
             let now: @convention(block) (UIViewController) -> UIViewController? = { outer in
-                MainActor.assumeIsolated { all.allObjects.first { $0.isInFront(of: outer) } } ?? before(outer, asked)
+                MainActor.assumeIsolated { inFront(of: outer) } ?? before(outer, asked)
             }
             class_addMethod(made, asked, imp_implementationWithBlock(now), method_getTypeEncoding(method))
             objc_registerClassPair(made)
             return made
         }
+    }
+}
+
+private extension UIViewController {
+    var cmsOutermost: UIViewController {
+        var top: UIViewController = self
+        while let next = top.parent { top = next }
+        return top
+    }
+}
+
+extension View {
+    /// What a full-screen cover shows over its page, which goes on showing through it, clock and all.
+    func cmsSeeThroughCover() -> some View {
+        presentationBackground(.clear)
+            .background {
+                if #available(iOS 27, *) {} else { CmsMastheadClock.OfPageBelow().frame(width: 0, height: 0) }
+            }
     }
 }
 #endif

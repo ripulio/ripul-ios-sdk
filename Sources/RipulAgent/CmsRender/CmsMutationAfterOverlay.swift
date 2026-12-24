@@ -34,6 +34,7 @@ struct CmsMutationAfterOverlay: ViewModifier {
 
     func body(content: Content) -> some View {
         content
+            .onAppear { runtime.drawsAfter = true }
             .onReceive(runtime.$pendingAfter) { pending in
                 guard let pending else { return }
                 runtime.pendingAfter = nil
@@ -61,7 +62,7 @@ struct CmsMutationAfterOverlay: ViewModifier {
             .fullScreenCover(item: $counting) { pending in
                 CmsCountdownCover(runtime: runtime, pending: pending) { end(pending) }
                     .id(pending.id)
-                    .presentationBackground(.clear)
+                    .cmsSeeThroughCover()
             }
             .ripulAlert(rounding?.round.title ?? "", isPresented: Binding(get: { rounding != nil }, set: { if !$0, !applying { skipRound() } }), presenting: rounding) { stage in
                 Button("Apply") { apply(stage) }
@@ -325,7 +326,7 @@ private struct CmsCountdownCover: View {
         .onTapGesture { finish() }
         .accessibilityElement(children: .combine)
         .accessibilityAddTraits(.updatesFrequently)
-        .background { if !up { PresentationEndReader { up = true } } }
+        .background { if !up { PresentationEndReader { up = true; runtime.pageCovered() } } }
         .task(id: counting) {
             guard counting else { return }
             while !clock.completed {

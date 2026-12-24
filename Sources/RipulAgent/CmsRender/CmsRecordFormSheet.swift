@@ -395,7 +395,7 @@ struct CmsRecordFormSheet: View {
     /// Closes a pushed form and its steps. A save may name a chooser to close as well.
     var onClose: ((String?) -> Void)?
 
-    @Environment(\.dismiss) private var dismiss
+    @State private var dismiss = CmsDismissal()
     @State private var draft: [String: CmsActionForm.Draft]
     /// Choices that follow from what is entered (`optionsQuery.suggest`), by input, until the person makes their own.
     @State private var suggestions: [String: String] = [:]
@@ -1024,6 +1024,7 @@ struct CmsRecordFormSheet: View {
 
     private func editor(_ prompt: CmsDayChoice.Prompt?) -> some View {
         FormLayer { AnyView(self.root) }
+        .cmsDismisses(dismiss)
         .overlay { if ending { CmsWorkingPanel(theme: runtime.theme) } }
         // A review's own cover says them.
         .overlay(alignment: .bottom) {
@@ -4682,6 +4683,7 @@ public struct CmsChoiceListScreen: View {
             .padding(.horizontal, 20).padding(.top, -style.overlap)
         }
         .background(theme.background.ignoresSafeArea())
+        .modifier(CmsMastheadBars(lightContent: style.lightStatusBar, pushed: true))
         .tint(theme.primary)
         .onAppear { searchFocused = showSearch }
     }
@@ -5843,7 +5845,7 @@ private struct CmsRecordLookup<Content: View>: View {
     let presentation: CmsMasthead.Presentation
     let close: ((String?) -> Void)?
     @ViewBuilder let content: (CmsRecordFormRequest) -> Content
-    @Environment(\.dismiss) private var dismiss
+    @State private var dismiss = CmsDismissal()
     @State private var record: CmsRecordFormRequest.Destination?
     @State private var failed = false
     @State private var attempt = 0
@@ -5870,6 +5872,7 @@ private struct CmsRecordLookup<Content: View>: View {
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
             }
         }
+        .cmsDismisses(dismiss)
         .task(id: attempt) {
             guard record == nil, request.opened == nil, !failed else { return }
             do {

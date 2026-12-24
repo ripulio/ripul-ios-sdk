@@ -676,7 +676,7 @@ struct CmsCardFace: View {
             // A picture across the top bleeds to the card's edges.
             if let top { mediaView(top, top: true, tone: tone) }
             VStack(alignment: .leading, spacing: 10) {
-            HStack(alignment: style.number("media", "size") > 0 && style.string("media", "shape") == "none" ? .center : .top,
+            HStack(alignment: parts.isOneLine || style.number("media", "size") > 0 && style.string("media", "shape") == "none" ? .center : .top,
                    spacing: style.number("media", "gap")) {
                 if let layout = parts.layout {
                     CmsPrimitiveTree(tree: layout, row: instance.row, column: column,

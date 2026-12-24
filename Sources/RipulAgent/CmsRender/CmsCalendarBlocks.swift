@@ -1517,7 +1517,7 @@ struct CmsSimpleCalendarBlockView: View {
                     afterDetails = nil
                     action?()
                 }) { item in
-                    dayPanel(item).presentationBackground(.clear)
+                    dayPanel(item).cmsSeeThroughCover()
                 }
         } else {
             detailsPopover(grid)

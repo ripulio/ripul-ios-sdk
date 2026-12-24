@@ -1,3 +1,4 @@
+import Combine
 import XCTest
 import RipulTestSupport
 @testable import RipulAgent
@@ -13,6 +14,33 @@ final class CmsMutationAfterTests: XCTestCase {
         guard let any, !(any is NSNull) else { return nil }
         let data = try! JSONSerialization.data(withJSONObject: any, options: [.fragmentsAllowed])
         return try? JSONDecoder().decode(CmsJSON.self, from: data)
+    }
+
+    /// The page a countdown slides over stays as it was until it is covered; any other save is seen at once.
+    @MainActor
+    func testThePageIsReadAgainBehindTheCountdown() async throws {
+        let runtime = CmsRuntime(cmsId: "shop", client: CmsClient(config: CmsClientConfig(getToken: { nil })),
+                                 outboxDirectory: FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString))
+        func mutation(_ slug: String, _ after: String) throws -> CmsMutationDef {
+            try JSONDecoder().decode(CmsMutationDef.self, from: Data(#"{"id":"\#(slug)","name":"\#(slug)","slug":"\#(slug)","connectionId":"c","sql":"","invalidateQueries":["queue"],"action":{"after":\#(after)}}"#.utf8))
+        }
+        runtime.mutationDefs = try ["begin": mutation("begin", #"{"countdown":3}"#), "note": mutation("note", #"{"open":"notes"}"#)]
+        runtime.mutationExecutor = { _, _ in .init(affectedRows: 1) }
+        var reread = [String]()
+        let watching = runtime.queryInvalidated.sink { reread.append($0) }
+        defer { watching.cancel() }
+
+        _ = await runtime.runMutation("begin", params: nil)
+        XCTAssertEqual(reread, ["queue"], "nothing draws a countdown here")
+        runtime.drawsAfter = true
+        _ = await runtime.runMutation("note", params: nil)
+        XCTAssertEqual(reread, ["queue", "queue"], "no countdown")
+        _ = await runtime.runMutation("begin", params: nil)
+        XCTAssertEqual(reread.count, 2)
+        runtime.pageCovered()
+        XCTAssertEqual(reread.count, 3)
+        runtime.pageCovered()
+        XCTAssertEqual(reread.count, 3)
     }
 
     func testResolve() throws {

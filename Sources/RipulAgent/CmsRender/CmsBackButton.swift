@@ -108,7 +108,7 @@ struct CmsNavigationBack: ViewModifier {
     let words: Color?
     let busy: Bool
     let confirm: (() -> Void)?
-    @Environment(\.dismiss) private var dismiss
+    @State private var dismiss = CmsDismissal()
     @Environment(\.cmsBackArrow) private var image
     @StoredDefault private var stored: String
 
@@ -129,6 +129,7 @@ struct CmsNavigationBack: ViewModifier {
         if pushed {
             let joined = joinsTitle && own != nil && !typeSize.isAccessibilitySize
             content
+                .cmsDismisses(dismiss)
                 .environment(\.cmsLeadingBack, joined ? arrow.map { AnyView(button($0)) } : nil)
                 .modifier(CmsStableNavigationBar())
                 .navigationBarBackButtonHidden((arrow != nil && !joined) || busy || confirm != nil)

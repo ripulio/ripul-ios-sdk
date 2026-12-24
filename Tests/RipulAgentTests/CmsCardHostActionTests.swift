@@ -2,6 +2,15 @@ import XCTest
 @testable import RipulAgent
 
 final class CmsCardHostActionTests: XCTestCase {
+    /// A picture or button is centred on one line of words, as on the web, and level with the first of several.
+    func testWhatCountsAsOneLine() {
+        func card(_ json: String) -> CmsCardParts { CmsCardParts(try! JSONDecoder().decode([String: CmsJSON].self, from: Data(json.utf8))) }
+        XCTAssertTrue(card(#"{"title":"{name}","media":{"symbol":"account"},"accessory":{"label":"Sign out","open":{"host":"signOut"}}}"#).isOneLine)
+        XCTAssertFalse(card(#"{"title":"{name}","body":"Since May"}"#).isOneLine)
+        XCTAssertFalse(card(#"{"title":"{name}","chip":"status"}"#).isOneLine)
+        XCTAssertFalse(card(#"{"title":"{name}","layout":{"kind":"text","text":"{name}"}}"#).isOneLine)
+    }
+
     /// VoiceOver reads a card's words as one thing to press when its tap is all there is in them; its buttons stand apart.
     func testACardWithOneTapSaysOneThing() {
         func card(_ more: String) -> CmsCardParts {

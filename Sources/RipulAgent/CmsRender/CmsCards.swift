@@ -345,6 +345,12 @@ struct CmsCardParts: Equatable {
             && swipe == nil && accessory == nil && figures == nil && (buttons ?? []).isEmpty
     }
 
+    /// One line of words: a picture or button beside it is centred on it, as on the web. Beside several it is level with the first.
+    var isOneLine: Bool {
+        layout == nil && figures == nil && chip == nil
+            && [eyebrow, title, body, value].compactMap { $0 }.count + (lines ?? []).count <= 1
+    }
+
     /// Its tap is all there is to press in what it says (its `buttons` stand apart): VoiceOver reads that whole, as one.
     var saysOneThing: Bool {
         tap != nil && close == nil && accessory == nil && figures == nil && !(layout.map(CmsPrimitives.hasControls) ?? false)

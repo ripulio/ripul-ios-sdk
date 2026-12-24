@@ -101,3 +101,11 @@ struct CmsTabPageTint: ViewModifier {
         }
     }
 }
+
+/// The system draws a bordered button as a capsule from iOS 26. Before that a site's ask for the same, so its forms and cards look
+/// alike on every phone; one with a shape of its own keeps it.
+struct CmsButtonShape: ViewModifier {
+    func body(content: Content) -> some View {
+        if #available(iOS 26, macOS 26, *) { content } else { content.buttonBorderShape(.capsule) }
+    }
+}

@@ -856,7 +856,7 @@ private struct CmsButtonMenuPresenter: ViewModifier {
                 CmsButtonMenuOverlay(menu: menu, anchor: anchor, floating: floating, icon: icon,
                                      primaryLabel: primaryLabel, run: run, close: { open = false })
                     .environmentObject(runtime)
-                    .presentationBackground(.clear)
+                    .cmsSeeThroughCover()
             }
         }
         #else

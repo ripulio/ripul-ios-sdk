@@ -1017,6 +1017,7 @@ private struct CmsAppTabsView: View {
                     .environmentObject(runtime)
             }
         }
+        .modifier(CmsButtonShape())
     }
 
     /// The page at the top of the selected tab, for an editor (`CmsBlockPlaces`).

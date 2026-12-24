@@ -258,7 +258,7 @@ Code:
 - A page's own shell (`shellPageId`, `hideShell`) is not drawn in `CmsAppView`: every page is drawn on its own.
 - A host tab's re-tap pops its stack; scrolling a host page to the top is up to the host.
 - More's list (tabs five and later on an iPhone) does not carry the `tabbar.<slug>` identifiers; its rows are found by their labels.
-- Checked on simulators with iOS 26.4 and 27.1 only. The iOS 17 path (`.tabItem`) and the iOS 18 to 25 accessory strip compile, but no simulator with those versions was installed to run them.
+- Checked on simulators with iOS 26.4 and 27.1, and on iOS 18.3 with WAC Next (24 December 2026). The iOS 17 path (`.tabItem`) compiles, but no Mac here has a simulator with iOS 17 to run it.
 - One floating chat button and one drawer at a time, in the selected tab: they come from the shared runtime, as on the web.
 - The selected tab is restored per scene, not per account.
 

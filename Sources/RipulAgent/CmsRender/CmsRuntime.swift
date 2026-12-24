@@ -1057,6 +1057,10 @@ public final class CmsRuntime: ObservableObject {
     /// The countdown, rounding or summary after a run is on screen, or about to be: a record that opens by itself
     /// when it is ready for review (CmsReviewLauncher) waits for it.
     @Published var showingAfter = false
+    /// Whether something here draws the countdown (CmsMutationAfterOverlay).
+    var drawsAfter = false
+    /// What a run changed, to be read again once its countdown covers the page.
+    private var underCover: [String] = []
     /// Draws one of the site's pages for a sheet, set by the app that holds the pages (CmsAppView).
     var sitePage: ((String) -> AnyView)?
 
@@ -1081,6 +1085,28 @@ public final class CmsRuntime: ObservableObject {
             endWith(offer, review)
         }
     }
+    /// What a run changed is read again: at once, or behind the countdown that is about to come up. A page that read itself again
+    /// while the countdown slid over it was seen emptying.
+    private func readAgain(_ def: CmsMutationDef?) {
+        let changed = def?.invalidateQueries ?? []
+        guard drawsAfter, CmsMutationAfter(def?.action?.after)?.countdown != nil else {
+            for querySlug in changed { invalidate(querySlug) }
+            return
+        }
+        underCover += changed
+        // Should it not come up after all.
+        Task { [weak self] in
+            try? await Task.sleep(for: .seconds(2))
+            self?.pageCovered()
+        }
+    }
+
+    func pageCovered() {
+        let changed = underCover
+        underCover = []
+        for querySlug in changed { invalidate(querySlug) }
+    }
+
     /// Slug of the page currently rendered — drives nav active states.
     @Published public var currentPageSlug: String?
     /// Shell pattern: the routed page rendered inside the shell page's
@@ -3033,7 +3059,7 @@ public final class CmsRuntime: ObservableObject {
             if invalidateImmediately {
                 // What follows comes first: a countdown covers the page before the page changes under it.
                 announceAfter(slug, result: result.result)
-                for querySlug in def?.invalidateQueries ?? [] { invalidate(querySlug) }
+                readAgain(def)
             }
             let message = CmsMutationAfter.said(def?.successMessage, after: def?.action?.after, affected: affected)
             return .done(affectedRows: affected, message: message)
@@ -3104,7 +3130,7 @@ public final class CmsRuntime: ObservableObject {
             if let warning = run.warning { showWarning(warning) }
             clearDeletedSelections(mutationSlug: slug, params: params)
             announceAfter(slug, result: run.result)
-            for querySlug in def?.invalidateQueries ?? [] { invalidate(querySlug) }
+            readAgain(def)
             return .success(run.result)
         } catch CmsClientError.http(let status, let body) {
             let httpErr = CmsClientError.http(status, body)

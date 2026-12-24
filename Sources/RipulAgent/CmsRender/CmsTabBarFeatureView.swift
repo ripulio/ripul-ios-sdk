@@ -671,7 +671,7 @@ struct CmsTabBarFeatureOverlay: View {
         .onDisappear { tracker.stop() }
         .onChange(of: barHidden) { _, hidden in tracker.setBarHidden(hidden) }
         .onChange(of: selectRoot != nil) { _, _ in tracker.wake() }
-        .onReceive(tracker.$slot.map { $0 != nil }.removeDuplicates()) { placed in
+        .onChange(of: tracker.slot != nil, initial: true) { _, placed in
             guard placed else { return }
             let ready = r.image.map { CmsImageCache.shared.cached($0) != nil } ?? true
             CmsFeatureLog.logger.notice("tab bar feature disc shown, placed by \(tracker.anchor?.rawValue ?? "nothing", privacy: .public), image \(r.image == nil ? "none" : (ready ? "ready" : "loading"), privacy: .public)")
