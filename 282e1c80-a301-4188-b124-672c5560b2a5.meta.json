@@ -1727,6 +1727,12 @@
       "sha": "240b4bdf12c154734b18acd7184c9b76f6311c0d",
       "subject": "feat(cms): what the notifications of a site's own server do in its iPhone app",
       "timestamp": "2026-12-24T05:19:39.000Z"
+    },
+    {
+      "repo": "wac_next_ios",
+      "sha": "6433127b4f0cd7d907e9c99488254b83c0efb74a",
+      "subject": "Calendar import, Share your calendar and Pay cycle are live, from build 202612240516",
+      "timestamp": "2026-12-24T05:22:08.000Z"
     }
   ],
   "composerGoal": "Releasing engine 0.9.0",
@@ -2265,11 +2271,11 @@
       "at": "2026-12-24T05:22:11.304Z",
       "author": "agent",
       "createdAt": "2026-12-24T05:22:11.371Z",
-      "detail": "From phone build 202612240516 on engine 0.9.0. Records' menu has nothing left that only says \"coming soon\". Tried in the app on a small iPhone with real answers from wac's server.",
+      "detail": "From phone build 202612240516 on engine 0.9.0. Records' menu has nothing left that only says \"coming soon\". Tried on a simulator of a small iPhone, with real answers from wac's server.",
       "id": "ms_my14784o_hqrw",
       "kind": "delivered",
       "title": "Calendar import, Share your calendar and Pay cycle are live in WAC Next",
-      "updatedAt": "2026-12-24T05:22:11.371Z"
+      "updatedAt": "2026-12-24T05:22:16.707Z"
     }
   ],
   "modelHistory": [],
@@ -2325,5 +2331,5 @@
     }
   ],
   "tags": [],
-  "updatedAt": "2026-12-24T05:22:12.366Z"
+  "updatedAt": "2026-12-24T05:28:14.440Z"
 }
