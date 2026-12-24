@@ -1343,16 +1343,52 @@
       "sha": "86c792dd7baf18ed2ef213dca55e626d88b1a00f",
       "subject": "feat: the library knows a person's documents",
       "timestamp": "2026-12-23T23:40:03.000Z"
+    },
+    {
+      "repo": "web-clock",
+      "sha": "2fddf3ef74b65ccb8346e33ee384439d1579045b",
+      "subject": "fix(cms): a file added to a folder goes there, and is shared under its own name",
+      "timestamp": "2026-12-23T23:50:40.000Z"
+    },
+    {
+      "repo": "web-clock",
+      "sha": "ea5ff5df913dc2470e871a78891571b8a9673bb9",
+      "subject": "feat(cms): a form's list reads in words, and a deleted record's page closes",
+      "timestamp": "2026-12-24T00:43:35.000Z"
+    },
+    {
+      "repo": "web-clock",
+      "sha": "66660a74383b5dc751748e915115e3d3c4c92b94",
+      "subject": "feat(cms): a form's list reads in words, and a deleted record's page closes",
+      "timestamp": "2026-12-24T00:43:37.000Z"
+    },
+    {
+      "repo": "web-clock",
+      "sha": "f4ed77f1088767ada2621a2ed3bf3aae16946cf6",
+      "subject": "fix(cms,ios): no spinner stays over the clock when a page opens",
+      "timestamp": "2026-12-24T00:54:39.000Z"
+    },
+    {
+      "repo": "wac_next_ios",
+      "sha": "6277867d05761f7038b686783639efdd9f8219e2",
+      "subject": "feat: Dispute your pay, step by step",
+      "timestamp": "2026-12-24T00:57:54.000Z"
+    },
+    {
+      "repo": "ripul-ios-sdk",
+      "sha": "2c875b257922b0679d995d9f66f76e379b18ff15",
+      "subject": "Release v0.8.7 — sync from monorepo RipulAgent SDK",
+      "timestamp": "2026-12-24T00:58:36.000Z"
     }
   ],
-  "composerGoal": "Adding Dispute your pay to WAC Next",
+  "composerGoal": "Disputes, documents and invoices",
   "contributors": [
     {
       "clientId": "web-user_3AONWcmlO5RS8dj3lRzQZtYXFxA",
       "clientType": "web",
       "displayName": "Peter Maude",
       "firstSeenAt": "2026-12-21T23:46:12.285Z",
-      "lastSeenAt": "2026-12-23T23:40:01.765Z"
+      "lastSeenAt": "2026-12-24T00:45:09.927Z"
     }
   ],
   "createdAt": "2026-12-21T23:46:12.299Z",
@@ -1495,8 +1531,8 @@
       "toolName": "Write"
     }
   ],
-  "goal": "Dispute your pay in WAC Next: a step-by-step guide, wac's emails, and the report to attach",
-  "goalSetAt": "2026-12-23T22:50:25.404Z",
+  "goal": "Dispute your pay, My documents and invoices in WAC Next, and the engine release the last two need",
+  "goalSetAt": "2026-12-24T00:43:53.169Z",
   "id": "cli_282e1c80-a301-4188-b124-672c5560b2a5",
   "milestones": [
     {
@@ -1809,7 +1845,7 @@
       "group": "web",
       "id": "human-user_3AONWcmlO5RS8dj3lRzQZtYXFxA",
       "kind": "human",
-      "lastSeenAt": "2026-12-23T23:40:01.827Z"
+      "lastSeenAt": "2026-12-24T00:45:10.016Z"
     },
     {
       "displayName": "Claude",
@@ -1853,5 +1889,5 @@
     }
   ],
   "tags": [],
-  "updatedAt": "2026-12-23T23:42:51.268Z"
+  "updatedAt": "2026-12-24T00:58:39.929Z"
 }
