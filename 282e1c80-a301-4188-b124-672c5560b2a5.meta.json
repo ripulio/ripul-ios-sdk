@@ -1751,6 +1751,12 @@
       "sha": "4d8b40db9f9a52865b677f05973557ee2f4a79b4",
       "subject": "Records: a line with pay and no hours shows a dash, as the phone leaves out an empty one",
       "timestamp": "2026-12-24T05:35:15.000Z"
+    },
+    {
+      "repo": "wac_next_ios",
+      "sha": "0d604b01d09424d4670bb6440e02cc5a3be410a6",
+      "subject": "docs(memory): publish only what you named",
+      "timestamp": "2026-12-24T05:38:05.000Z"
     }
   ],
   "composerGoal": "Releasing engine 0.9.0",
@@ -2349,5 +2355,5 @@
     }
   ],
   "tags": [],
-  "updatedAt": "2026-12-24T05:38:08.718Z"
+  "updatedAt": "2026-12-24T05:46:41.619Z"
 }
