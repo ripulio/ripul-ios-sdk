@@ -863,6 +863,12 @@
       "sha": "e4a0885aea6d4cfff76c90dab9cba1c9b1c8732a",
       "subject": "docs(memory): selling subscriptions, as it stands with 0.8.8 out",
       "timestamp": "2026-12-24T01:47:38.000Z"
+    },
+    {
+      "repo": "1",
+      "sha": "08008d60f502460a92b2c5f2f7a4ba701ab9fa18",
+      "subject": "test: the app's own tests build on engine 0.8.8",
+      "timestamp": "2026-12-24T01:52:49.000Z"
     }
   ],
   "composerGoal": "Releasing engine 0.8.8 for the paywall",
@@ -1101,5 +1107,5 @@
     }
   ],
   "tags": [],
-  "updatedAt": "2026-12-24T01:53:16.758Z"
+  "updatedAt": "2026-12-24T01:54:17.168Z"
 }
