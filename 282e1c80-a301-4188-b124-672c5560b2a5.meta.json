@@ -1793,6 +1793,12 @@
       "sha": "f9973a862ef8f18f22e30635010881c541550e66",
       "subject": "feat(cms): VoiceOver reads a site's card as one thing, and a calendar's day as its date",
       "timestamp": "2026-12-24T06:53:12.000Z"
+    },
+    {
+      "repo": "wac_next_ios",
+      "sha": "32d746bd765fd231e6023085980dfb26ef36bc63",
+      "subject": "docs: a shift's route is sent to wac by its own app and not by this one, and what larger text and VoiceOver do now",
+      "timestamp": "2026-12-24T07:02:08.000Z"
     }
   ],
   "composerGoal": "Larger text, then notifications",
@@ -2391,5 +2397,5 @@
     }
   ],
   "tags": [],
-  "updatedAt": "2026-12-24T07:02:11.947Z"
+  "updatedAt": "2026-12-24T07:05:16.351Z"
 }
