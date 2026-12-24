@@ -1733,6 +1733,12 @@
       "sha": "6433127b4f0cd7d907e9c99488254b83c0efb74a",
       "subject": "Calendar import, Share your calendar and Pay cycle are live, from build 202612240516",
       "timestamp": "2026-12-24T05:22:08.000Z"
+    },
+    {
+      "repo": "wac_next_ios",
+      "sha": "197997327f759651f402cfe39dc354568154aa98",
+      "subject": "docs: a simulator is not a phone",
+      "timestamp": "2026-12-24T05:28:10.000Z"
     }
   ],
   "composerGoal": "Releasing engine 0.9.0",
@@ -2331,5 +2337,5 @@
     }
   ],
   "tags": [],
-  "updatedAt": "2026-12-24T05:28:14.440Z"
+  "updatedAt": "2026-12-24T05:33:06.116Z"
 }
