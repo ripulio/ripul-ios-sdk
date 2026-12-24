@@ -1757,16 +1757,22 @@
       "sha": "0d604b01d09424d4670bb6440e02cc5a3be410a6",
       "subject": "docs(memory): publish only what you named",
       "timestamp": "2026-12-24T05:38:05.000Z"
+    },
+    {
+      "repo": "web-clock",
+      "sha": "018364df3630e35ee3003297f920ab2e7586f48a",
+      "subject": "fix(cms): two device settings in the site's typeface, and how forms open says what it is about",
+      "timestamp": "2026-12-24T05:46:38.000Z"
     }
   ],
-  "composerGoal": "Releasing engine 0.9.0",
+  "composerGoal": "Larger text, then notifications",
   "contributors": [
     {
       "clientId": "web-user_3AONWcmlO5RS8dj3lRzQZtYXFxA",
       "clientType": "web",
       "displayName": "Peter Maude",
       "firstSeenAt": "2026-12-21T23:46:12.285Z",
-      "lastSeenAt": "2026-12-24T05:12:58.182Z"
+      "lastSeenAt": "2026-12-24T05:47:47.711Z"
     }
   ],
   "createdAt": "2026-12-21T23:46:12.299Z",
@@ -1919,8 +1925,8 @@
       "toolName": "Write"
     }
   ],
-  "goal": "Get Calendar import, Share your calendar and Pay cycle live in WAC Next (engine 0.9.0), then notifications.",
-  "goalSetAt": "2026-12-24T05:06:39.475Z",
+  "goal": "WAC Next ready to replace wac's app: larger text, then engine 0.10.0 with wac's own notifications",
+  "goalSetAt": "2026-12-24T06:03:30.816Z",
   "id": "cli_282e1c80-a301-4188-b124-672c5560b2a5",
   "milestones": [
     {
@@ -2311,7 +2317,7 @@
       "group": "web",
       "id": "human-user_3AONWcmlO5RS8dj3lRzQZtYXFxA",
       "kind": "human",
-      "lastSeenAt": "2026-12-24T05:12:58.242Z"
+      "lastSeenAt": "2026-12-24T05:47:47.779Z"
     },
     {
       "displayName": "Claude",
@@ -2355,5 +2361,5 @@
     }
   ],
   "tags": [],
-  "updatedAt": "2026-12-24T05:46:41.619Z"
+  "updatedAt": "2026-12-24T06:30:25.915Z"
 }
