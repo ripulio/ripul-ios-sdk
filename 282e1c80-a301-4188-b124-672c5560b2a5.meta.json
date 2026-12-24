@@ -1799,6 +1799,18 @@
       "sha": "32d746bd765fd231e6023085980dfb26ef36bc63",
       "subject": "docs: a shift's route is sent to wac by its own app and not by this one, and what larger text and VoiceOver do now",
       "timestamp": "2026-12-24T07:02:08.000Z"
+    },
+    {
+      "repo": "web-clock",
+      "sha": "03301b4b7e721a3bb189e312865a599e8d894c5d",
+      "subject": "chore(sdk): stamp ripulSDKVersion 0.10.0",
+      "timestamp": "2026-12-24T07:05:12.000Z"
+    },
+    {
+      "repo": "ripul-ios-sdk",
+      "sha": "0d5d65af8b6866a11193c2bc21c64da234b5d2aa",
+      "subject": "Release v0.10.0 — sync from monorepo RipulAgent SDK",
+      "timestamp": "2026-12-24T07:05:16.000Z"
     }
   ],
   "composerGoal": "Larger text, then notifications",
@@ -2397,5 +2409,5 @@
     }
   ],
   "tags": [],
-  "updatedAt": "2026-12-24T07:05:16.351Z"
+  "updatedAt": "2026-12-24T07:06:00.107Z"
 }
