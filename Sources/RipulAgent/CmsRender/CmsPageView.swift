@@ -48,6 +48,7 @@ public struct CmsPageView: View {
 
     @StateObject private var loader: CmsPageLoader
     @Environment(\.colorScheme) private var colorScheme
+    @Environment(\.cmsIsRaised) private var isRaised
     @Environment(\.scenePhase) private var scenePhase
     @Environment(\.cmsPhoneColorMode) private var phoneColorMode
     @StoredDefault private var storedColorMode: String
@@ -231,6 +232,7 @@ public struct CmsPageView: View {
             syncHostBridge()
             loader.updateHostUserRole(userRole, hasAccount: authReady)
             loader.runtime.updateEffectiveDark(colorScheme == .dark)
+            loader.runtime.updateRaised(isRaised)
             loader.runtime.updateColorMode(chosenColorMode)
             loader.runtime.seedInitialSelections(initialSelections)
             if authReady {
@@ -287,6 +289,7 @@ public struct CmsPageView: View {
         .onChange(of: colorScheme) { _, newScheme in
             loader.runtime.updateEffectiveDark(newScheme == .dark)
         }
+        .onChange(of: isRaised) { _, isRaised in loader.runtime.updateRaised(isRaised) }
         .onChange(of: chosenColorMode) { _, chosen in loader.runtime.updateColorMode(chosen) }
         .onChange(of: RipulTheme.version) { _, _ in
             if themeSource == .host {
@@ -987,6 +990,8 @@ struct CmsObservedVerticalPageBody<Fallback: View>: View {
                 let isFullBleedHostSlot = resolved.shown.count == 1
                     && resolved.shown[0].type == "hostSlot"
                     && resolved.shown[0].props.bool("fillHeight") == true
+                // What stands under the one that fills the page is a foot: clear of the screen's own, as any bar is.
+                let hasFoot = resolved.shown.last.map { !CmsPageBody.containsFillViewportBlock([$0]) } ?? false
                 let pageInsets = isFullBleedHostSlot
                     ? EdgeInsets(top: 0, leading: 0, bottom: 0, trailing: 0)
                     : (rootInsets ?? EdgeInsets(top: 8, leading: 8, bottom: 0, trailing: 8))
@@ -1001,8 +1006,8 @@ struct CmsObservedVerticalPageBody<Fallback: View>: View {
                 .padding(.trailing, pageInsets.trailing)
                 .frame(maxWidth: rootMaxWidth ?? .infinity, maxHeight: .infinity, alignment: .top)
                 .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
-                .modifier(SessionsPanelBottomPadding(enabled: !isFullBleedHostSlot))
-                .ignoresSafeArea(edges: .bottom)
+                .modifier(SessionsPanelBottomPadding(enabled: !isFullBleedHostSlot && !hasFoot))
+                .ignoresSafeArea(edges: hasFoot ? [] : .bottom)
                 .environment(\.cmsPageMargin, pageInsets.leading)
                 .environment(\.cmsScrollPerfPath, scrollPerfPath)
                 .environment(\.cmsHostRefreshAction, { [onHostRefresh, runtime] in
@@ -1833,6 +1838,10 @@ final class CmsPageLoader: ObservableObject {
         runtime.siteLinks = CmsSiteLinks(portal?.links)
         let places = portal?.placeReminders ?? .null
         if runtime.placeReminders.value != places { runtime.placeReminders.value = places }
+        let reminders = portal?.reminders ?? .null
+        if runtime.reminders.value != reminders { runtime.reminders.value = reminders }
+        let copies = portal?.calendarCopies ?? .null
+        if runtime.calendarCopies.value != copies { runtime.calendarCopies.value = copies }
         let notifications = portal?.notifications ?? .null
         if runtime.notifications.value != notifications { runtime.notifications.value = notifications }
         let update = app.flatMap { $0.tooOld ? $0 : nil }

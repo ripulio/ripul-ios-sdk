@@ -119,69 +119,6 @@ struct SiteSettingName: View {
     var body: some View { Text(verbatim: words).font(.ripul(SiteText.setting)).foregroundStyle(Color.ripul(.text)).lineLimit(2) }
 }
 
-/// A setting whose value needs the whole width: its name small, over it.
-struct SiteStackedLine<Content: View>: View {
-    let name: String
-    @ViewBuilder let content: () -> Content
-
-    var body: some View {
-        VStack(alignment: .leading, spacing: 3) {
-            Text(verbatim: name).font(.ripul(SiteText.small, weight: .medium)).foregroundStyle(.ripul(.textSecondary)).lineLimit(1)
-            content()
-        }
-    }
-}
-
-/// Points at what a line leads to, or down at what it has opened.
-struct SiteArrow: View {
-    var isOpen = false
-
-    var body: some View {
-        Image(systemName: "chevron.right")
-            .font(.ripul(SiteText.small, weight: .semibold))
-            .foregroundStyle(.ripul(.textTertiary))
-            .rotationEffect(.degrees(isOpen ? 90 : 0))
-            .accessibilityHidden(true)
-    }
-}
-
-/// A line that shows more under it when it is pressed.
-struct SiteOpener<Label: View>: View {
-    let isOpen: Bool
-    var hasArrow = true
-    let toggle: () -> Void
-    @ViewBuilder let label: () -> Label
-
-    var body: some View {
-        Button(action: toggle) {
-            HStack(spacing: 10) {
-                label()
-                if hasArrow { SiteArrow(isOpen: isOpen) }
-            }
-            .frame(maxWidth: .infinity, alignment: .leading)
-            .contentShape(Rectangle())
-        }
-        .buttonStyle(SitePressed())
-        .accessibilityValue(isOpen ? Text("Open") : Text("Closed"))
-    }
-}
-
-/// What explains a setting: its first lines, and the rest when they are pressed.
-struct SiteHelp: View {
-    let text: String
-    @State private var isWhole = false
-
-    var body: some View {
-        Text(verbatim: text)
-            .font(.ripul(SiteText.small))
-            .foregroundStyle(.ripul(.textSecondary))
-            .lineLimit(isWhole ? nil : 2)
-            .fixedSize(horizontal: false, vertical: true)
-            .contentShape(Rectangle())
-            .onTapGesture { isWhole.toggle() }
-    }
-}
-
 /// "3 items", "On", a colour's name: a closed setting in a word.
 enum SiteFieldSummary {
     static func of(_ value: CmsJSON?) -> String? {

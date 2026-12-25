@@ -95,6 +95,8 @@ public final class CmsRuntime: ObservableObject {
     private var baseQueryHashes: [String: String] = [:]
     /// Views whose current in-memory rows came from a degraded/partial fallback (e.g. soft-failed offline probe).
     private var partialViews: Set<String> = []
+    /// When each view was last asked for (`isOldView`).
+    private var viewsAsked: [String: Date] = [:]
     private var connectivitySub: AnyCancellable?
     private var launchBindSub: AnyCancellable?
     private var pagesAskedSub: AnyCancellable?
@@ -487,7 +489,7 @@ public final class CmsRuntime: ObservableObject {
     let widgets = CurrentValueSubject<[CmsJSON], Never>([])
     /// A tap on one of them that asks for an action, and when the site says that applies (`CmsWidgetPresser`).
     /// `ours`: from one of the app's own notifications, which no other app can send.
-    let widgetPress = CurrentValueSubject<(link: CmsWidgetLink, when: CmsJSON?, ours: Bool)?, Never>(nil)
+    let widgetPress = CurrentValueSubject<(link: CmsWidgetLink, when: CmsJSON?, ours: Bool, late: Bool)?, Never>(nil)
     func setWidgets(_ declared: [CmsJSON]?) {
         if widgets.value != declared ?? [] { widgets.send(declared ?? []) }
     }
@@ -531,9 +533,15 @@ public final class CmsRuntime: ObservableObject {
     public internal(set) var siteApp: CmsSiteApp?
     /// What an address opens in it (`portalConfig.links`).
     var siteLinks = CmsSiteLinks()
+    /// The form an address has asked for, over the page it opened (`CmsWidgetPresser`).
+    let formAsked = CurrentValueSubject<CmsSiteLinks.Form?, Never>(nil)
     /// Notifications at a person's own places (`portalConfig.placeReminders`): nil until the site is read, `null` for one
     /// with none.
     let placeReminders = CurrentValueSubject<CmsJSON?, Never>(nil)
+    /// Notifications before something of a person's own (`portalConfig.reminders`), as `placeReminders`.
+    let reminders = CurrentValueSubject<CmsJSON?, Never>(nil)
+    /// What is copied into the person's calendar (`portalConfig.calendarCopies`), as `placeReminders`.
+    let calendarCopies = CurrentValueSubject<CmsJSON?, Never>(nil)
     /// What the notifications the site's server sends do (`portalConfig.notifications`), as `placeReminders`.
     let notifications = CurrentValueSubject<CmsJSON?, Never>(nil)
     /// What the site runs by itself (`portalConfig.autoRuns`), as `placeReminders`.
@@ -544,6 +552,7 @@ public final class CmsRuntime: ObservableObject {
     @Published public var themeSource: CmsThemeSource = .site
     /// Current effective dark-mode flag (OS color scheme) for system-mode themes.
     public private(set) var effectiveDark: Bool = false
+    private var isRaised = false
 
     /// What this person chose for the site, light, dark or as the phone is. Nil until they do.
     @Published public private(set) var chosenColorMode: CmsColorMode?
@@ -554,7 +563,15 @@ public final class CmsRuntime: ObservableObject {
     @MainActor
     public func rebuildTheme() {
         themeVersion += 1
-        theme = CmsPortalTheme(config: drawnTheme, effectiveDark: effectiveDark, source: themeSource)
+        theme = CmsPortalTheme(config: drawnTheme, effectiveDark: effectiveDark, source: themeSource, isRaised: isRaised)
+    }
+
+    /// The page is on something that stands over others (`cmsIsRaised`), which only the app's own colours mind.
+    @MainActor
+    func updateRaised(_ isRaised: Bool) {
+        guard self.isRaised != isRaised else { return }
+        self.isRaised = isRaised
+        if themeSource == .host { rebuildTheme() }
     }
 
     /// Draw the site in what this person chose, or as it starts when they haven't.
@@ -1021,10 +1038,35 @@ public final class CmsRuntime: ObservableObject {
     public struct ScrollToRowRequest: Equatable {
         public let rowId: String
         public let token: String
-        public init(rowId: String, token: String) {
+        /// It is moved no further than it takes to see all of it, and not at all when it is in sight. Otherwise it goes to
+        /// the top.
+        public let isBroughtIntoSight: Bool
+        public init(rowId: String, token: String, isBroughtIntoSight: Bool = false) {
             self.rowId = rowId
             self.token = token
+            self.isBroughtIntoSight = isBroughtIntoSight
         }
+
+        /// Where a page that is at `now` goes for a row at `row` of it, or nil when it stays where it is. `top` and `foot`
+        /// are what lies over the page at its ends.
+        func offset(for row: ClosedRange<CGFloat>, now: CGFloat, height: CGFloat, of whole: CGFloat, top: CGFloat = 0, foot: CGFloat = 0) -> CGFloat? {
+            let room: CGFloat = 12, seen = (now + top)...max(now + top, now + height - foot)
+            var to = row.lowerBound - top - room
+            if isBroughtIntoSight {
+                if seen.contains(row.lowerBound), seen.contains(row.upperBound) { return nil }
+                // One taller than the screen is seen from its top.
+                if row.upperBound > seen.upperBound, row.upperBound - row.lowerBound + 2 * room < seen.upperBound - seen.lowerBound { to = row.upperBound + foot + room - height }
+            }
+            return min(max(-top, whole + foot - height), max(-top, to))
+        }
+
+        #if os(iOS)
+        @MainActor
+        func offset(for row: CGRect, in scroller: UIScrollView) -> CGFloat? {
+            let edge = scroller.adjustedContentInset
+            return offset(for: row.minY...max(row.minY, row.maxY), now: scroller.contentOffset.y, height: scroller.bounds.height, of: scroller.contentSize.height, top: edge.top, foot: edge.bottom)
+        }
+        #endif
     }
     @Published public var scrollToRow: ScrollToRowRequest?
 
@@ -1048,6 +1090,8 @@ public final class CmsRuntime: ObservableObject {
         public let id = UUID()
         public let after: CmsMutationAfter
         public let result: CmsJSON?
+        /// What was sent, by input.
+        var sent: [String: CmsJSON] = [:]
         /// What goes last, once the steps are done: the paywall (`after.offer`), or else the question about the app
         /// (`after.askForReview`).
         var offer: CmsAfterOffer?
@@ -1069,7 +1113,7 @@ public final class CmsRuntime: ObservableObject {
     var waitingFiles: CmsWaitingFiles?
     #endif
 
-    private func announceAfter(_ slug: String, result: CmsJSON?) {
+    private func announceAfter(_ slug: String, result: CmsJSON?, sent: [String: CmsJSON]?) {
         #if os(iOS)
         if let files = waitingFiles, files.mutation == slug {
             waitingFiles = nil
@@ -1080,7 +1124,7 @@ public final class CmsRuntime: ObservableObject {
         let offer = CmsAfterOffer(after?.objectValue?["offer"], result: result)
         let review = CmsReviewRequest(after?.objectValue?["askForReview"], result: result, app: siteApp)
         if let steps = CmsMutationAfter(after) {
-            pendingAfter = PendingAfter(after: steps, result: result, offer: offer, review: review)
+            pendingAfter = PendingAfter(after: steps, result: result, sent: (sent ?? [:]).mapValues { $0.objectValue?["value"] ?? $0 }, offer: offer, review: review)
         } else {
             endWith(offer, review)
         }
@@ -1538,9 +1582,16 @@ public final class CmsRuntime: ObservableObject {
         return merged
     }
 
+    /// How old the site lets a query's rows be. A view's may be as old as its base query's.
     private func staleTimeSeconds(for querySlug: String) -> TimeInterval {
-        guard let ms = queryDefs[querySlug]?.cache?.staleTimeMs, ms.isFinite, ms > 0 else { return 0 }
+        guard let ms = queryDefs[viewDefs[querySlug]?.base ?? querySlug]?.cache?.staleTimeMs, ms.isFinite, ms > 0 else { return 0 }
         return min(ms, 86_400_000) / 1000.0
+    }
+
+    /// Whether a view was last read longer ago than that. It isn't in `resultCache`, whose entries know their age.
+    private func isOldView(_ slug: String) -> Bool {
+        let staleTime = staleTimeSeconds(for: slug)
+        return staleTime > 0 && cacheClock().timeIntervalSince(viewsAsked[slug] ?? .distantPast) >= staleTime
     }
 
     private func cachedEntry(for querySlug: String, hash: String) -> (entry: CachedQueryEntry, isFresh: Bool)? {
@@ -1790,9 +1841,9 @@ public final class CmsRuntime: ObservableObject {
         case .idle:
             runQuery(querySlug)
         case .ok:
-            // Upgrade degraded/partial views as soon as connectivity returns.
+            // Upgrade degraded/partial views as soon as connectivity returns, and read an old one again.
             if viewDefs[querySlug] != nil {
-                if partialViews.contains(querySlug), connectivity.isOnline {
+                if partialViews.contains(querySlug) || isOldView(querySlug), connectivity.isOnline {
                     runQuery(querySlug, bypassCache: true)
                 }
                 return
@@ -2515,6 +2566,7 @@ public final class CmsRuntime: ObservableObject {
         let hadCompleteRows = hadRows && !partialViews.contains(slug)
         if !hadRows { setQueryState(slug, .loading) }
         let run = nextRun(slug)
+        viewsAsked[slug] = cacheClock()
         let hash = params.map(Self.stableHash) ?? ""
         let persistEnabled = shouldPersist(slug)
         let persistMaxAgeSeconds = persistMaxAge(slug)
@@ -2538,6 +2590,7 @@ public final class CmsRuntime: ObservableObject {
                 }
             }
             if !self.connectivity.isOnline, (hadRows || hydratedFromDisk) {
+                self.viewsAsked[slug] = nil
                 return
             }
             var result = CmsViewResult(key: view.key)
@@ -2778,9 +2831,9 @@ public final class CmsRuntime: ObservableObject {
     }
 
     /// Whether `{ rows, empty? }` holds of one of the site's queries, for an action asked for outside the page. It is
-    /// taken to hold unless rows just read say otherwise: a shift ended on another phone is still running in what the
-    /// app has kept, and with no signal nothing can say.
-    func holds(_ when: CmsJSON?, limit: TimeInterval = 5) async -> Bool {
+    /// taken to hold unless rows say otherwise, and those are read again first: a shift ended on another phone is still
+    /// running in what the app has kept. nil when they say no and can't be read again: with no signal nobody knows.
+    func holds(_ when: CmsJSON?, limit: TimeInterval = 5) async -> Bool? {
         guard let query = when?.objectValue?.string("rows") else { return true }
         func now() -> Bool? {
             guard case .ok(let result) = state(for: query) else { return nil }
@@ -2793,7 +2846,8 @@ public final class CmsRuntime: ObservableObject {
         let shown = rowsShown(query)
         invalidate(query)
         await rows(query, differFrom: shown, limit: limit)
-        return now() != false
+        if now() != false { return true }
+        return viewDefs[query] != nil || Self.isHostQuery(query) || resultCache[query] != nil ? false : nil
     }
 
     /// Waits until a refreshed query shows other rows than these, for a few seconds at most: a change can leave the
@@ -2847,6 +2901,7 @@ public final class CmsRuntime: ObservableObject {
                     CachedQueryEntry(result: $0.result, fetchedAt: .distantPast, lastAccessedAt: $0.lastAccessedAt)
                 }
             }
+            viewsAsked = [:]
         }
         guard let page, connectivity.isOnline else { return }
         for slug in queriesInUse(on: page) {
@@ -2970,7 +3025,7 @@ public final class CmsRuntime: ObservableObject {
         var touched = Set(def?.invalidateQueries ?? [])
         for rule in spec.optimistic { touched.insert(rule.targetQuery) }
         reapplyOptimisticOverlays(for: touched)
-        announceAfter(slug, result: synthetic)
+        announceAfter(slug, result: synthetic, sent: params)
         if connectivity.isOnline {
             Task { @MainActor [weak self] in await self?.drainOfflineOutbox() }
         }
@@ -3105,7 +3160,7 @@ public final class CmsRuntime: ObservableObject {
             clearDeletedSelections(mutationSlug: slug, params: params)
             if invalidateImmediately {
                 // What follows comes first: a countdown covers the page before the page changes under it.
-                announceAfter(slug, result: result.result)
+                announceAfter(slug, result: result.result, sent: params)
                 readAgain(def)
             }
             let message = CmsMutationAfter.said(def?.successMessage, after: def?.action?.after, affected: affected)
@@ -3178,7 +3233,7 @@ public final class CmsRuntime: ObservableObject {
             connectivity.noteNetworkSuccess()
             if let warning = run.warning { showWarning(warning) }
             clearDeletedSelections(mutationSlug: slug, params: params)
-            announceAfter(slug, result: run.result)
+            announceAfter(slug, result: run.result, sent: params)
             readAgain(def)
             return .success(run.result)
         } catch CmsClientError.http(let status, let body) {

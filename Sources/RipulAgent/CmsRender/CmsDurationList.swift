@@ -79,6 +79,18 @@ public struct CmsDurationList: Codable, Equatable {
         return start..<end
     }
 
+    /// Items with times of their own, on the day their period has moved to and at the same hours. Nil with nothing to move.
+    func moved(_ rows: [Row], from: Date, to: Date, calendar: Calendar = .current) -> [Row]? {
+        let days = calendar.dateComponents([.day], from: calendar.startOfDay(for: from), to: calendar.startOfDay(for: to)).day ?? 0
+        guard days != 0, rows.contains(where: { range($0) != nil }) else { return nil }
+        let iso = ISO8601DateFormatter()
+        return rows.map { row in
+            guard let time = range(row), let start = calendar.date(byAdding: .day, value: days, to: time.lowerBound) else { return row }
+            return row.merging([startField: .string(iso.string(from: start)),
+                                endField: .string(iso.string(from: start.addingTimeInterval(time.upperBound.timeIntervalSince(time.lowerBound))))]) { $1 }
+        }
+    }
+
     /// The service's own times carry a fraction of a second, those written here don't.
     private static func date(_ text: String) -> Date? {
         let iso = ISO8601DateFormatter()

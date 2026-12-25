@@ -22,8 +22,13 @@ public final class CmsPlaceReminders: NSObject {
     /// An app that never starts them has no location manager of theirs, whatever its site says.
     private(set) static var started = false
 
-    /// Forgets the places and stops watching. Call it when the person signs out.
-    public static func signedOut() { if started { shared.watch(nil) } }
+    /// Forgets the places and stops watching, and what was to be said of the person's own later (`CmsTimeReminders`). What was
+    /// copied into their calendar stays there, and is let go of (`CmsCalendarCopyKeeper`). Call it when the person signs out.
+    public static func signedOut() {
+        CmsTimeReminders.forget()
+        Task { await CmsCalendarCopyKeeper.shared.leave() }
+        if started { shared.watch(nil) }
+    }
 
     private nonisolated static let prefix = "ripul.place.", linksKey = "ripul.links"
     private let location = CLLocationManager()
@@ -164,6 +169,11 @@ public final class CmsPlaceReminders: NSObject {
         // One at a time for a place: leaving it takes away the word that somebody had arrived.
         try? await center.add(UNNotificationRequest(identifier: Self.prefix + id, content: content, trigger: nil))
         CmsFeatureLog.logger.notice("[CMS places] said something on \(arriving ? "arriving" : "leaving", privacy: .public)")
+    }
+
+    /// What a notification carries for a press on it: read again by `opened(_:)`.
+    static func pressing(_ link: CmsWidgetLink?) -> [AnyHashable: Any] {
+        link.flatMap { packed($0, when: nil) }.map { [linksKey: ["tap": $0]] } ?? [:]
     }
 
     // MARK: Answered

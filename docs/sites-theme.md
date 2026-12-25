@@ -23,8 +23,24 @@ On an iPhone the panel comes up over the page's foot and the page slides, so tha
 
 ## The panel
 
-It takes turns with a block's settings in the same place, so it is made to look like them ([sites.md](sites.md), *How the settings look*): the name of what is picked stays at the top, and under it are cards on the same ground. Both take their measures from `SitePanelRoom`, `SiteText`, `SiteRow` and `SiteShade`, so neither can drift from the other. A block's settings are a `List`; these cards (`SiteThemeCard`) are plain views, as a slider has what is in them drawn again at every step.
+It takes turns with a block's settings in the same place, so it is made to look like them ([sites.md](sites.md), *How the settings look*): the name of what is picked stays at the top, and under it are cards on the same ground. 
+**All of it is pages of Ripul's own CMS site** ([sites.md](sites.md#what-it-is-drawn-with)), changed there with the CMS's tools:
 
+| Page | What it is |
+|---|---|
+| `site_theme_list` | Every colour, and under each what follows it |
+| `site_theme_head`, `site_theme`, `site_theme_foot` | What is picked: its name, everything that can be done with it, and what stands under that once there are changes. `site_theme_mac` is the same with a pointer's measures |
+| `site_theme_versions`, `site_theme_changes` | Comparing four versions, and the review in pictures |
+
+What a page can't do is a block of the app's own in its place there: the sliders (`theme.mix`), whether it can be read (`theme.reads`), the colour beside the name (`theme.now`), what a pointer is over (`theme.under`), the button that is held (`theme.hold`), and the pictures (`theme.version`, `theme.beforeAndAfter`).
+
+- **Rows are made from what the studio had when the last slider was let go** (`SiteThemeRows`, from `listed` and `pickedRow`), never from `map` or `pick`. Those change at each step of a slider, 54 a second on an iPhone 15, and `title(of:)`, `css(of:)` and `colour` all read them: asked for while the rows are made, they would have every row made again each time. What has to keep up is one of the blocks above, which asks for itself.
+- **A colour nobody named goes by its value** (`Colour.id`), so what is picked has another name at every step. The page starts again at its top for a new `studio.turn`, and never for `pick` or a colour's id. Sliders made again under a finger are never let go of: the colour would be on the phones and not in the draft. A slider that does go under a finger now lets go by itself (`SiteColourSlider`). WAC Next can't show any of this, as all its colours have names; the Control Playground can.
+- **Nothing over the sliders changes its height while one is in hand.** What can't be read comes and goes as a colour is mixed, so it stands under them.
+- **The foot stays while the live theme is looked at**, typing or not: letting go of its button is what puts the draft back on the phones.
+- **Pages are given colours, never the site's names for them.** `color.primary` on one of these pages is Ripul's own. A link that leads nowhere has none, and is an empty square.
+- **What is picked is brought into sight in the list** unless somebody is searching it, and again when it is let go of in another family (`SitesPage.turn`): it stands somewhere else.
+- **The two sheets are real sheets**, over the panel. Something that opens in the app's own window makes a Mac's phones step aside, and the pictures would come back empty.
 - **What to change and the site's colours come first.** On an iPhone, where the panel is low, both are there without scrolling.
 - **A slider and the scroll.** On an iPhone the sliders can fill the panel. A finger going along one mixes, from wherever on it the finger is, and one going up or down scrolls (`SiteSlidePad`). A slider that took hold at the first touch, as a pointer's does on a Mac, changed the colour for whoever meant to scroll.
 - **Typing.** Beside the page, on a phone opened out, the panel is told how much of it the keyboard covers (`SiteOverKeyboard`), and brings the box being typed in into the rest. *Hold to See Live* makes way for it.
@@ -82,8 +98,9 @@ Changing a theme must not make a page again. A modifier that has one branch for 
 | `SiteColourKey`, `SiteColourPicture`, `SiteThemeCamera`, `SiteThemeLens` | Finding what coloured what, above |
 | `SiteColourTint` | A screen with some items taken out, for a slider |
 | `SiteThemeStudio` | What is picked, and every change to it. No drawing |
-| `SiteThemeTool`, `SiteThemeList`, `SiteThemePanel`, `SiteColourControls`, `SiteThemeCompare` | The tool in Sites' slot, and its screens |
-| `SiteThemeLooks` | The panel's cards, lines, chips and buttons |
+| `SiteThemeTool`, `SiteThemeList`, `SiteThemePanel`, `SiteThemeCompare` | The tool in Sites' slot, and its pages |
+| `SiteThemeRows` | What the pages are given to draw |
+| `SiteColourControls`, `SiteThemeLooks` | The sliders, and the cards and lines of what the app still draws |
 
 **A slider's drag** settles what it is changing when it begins (`SiteThemeStudio.Aim`). Otherwise a colour dragged past another's exact value would take hold of that one too.
 

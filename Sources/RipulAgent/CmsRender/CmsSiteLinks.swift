@@ -5,13 +5,21 @@ import Foundation
 /// tap, a code to scan. The web's `cmsSiteLinks.ts`, held equal by `cmsSiteLinks.cases.json`.
 ///
 /// Which addresses reach the app is settled when it is built: its scheme, and its associated domains. What each one
-/// opens is the site's. It opens a page, with what the address says chosen there, and never saves anything: any app or
-/// web page can open an address.
+/// opens is the site's. It opens a page, with what the address says chosen there, and maybe a form of it (`form`), empty,
+/// for the person to fill in and send. It never saves anything: any app or web page can open an address.
 struct CmsSiteLinks: Equatable {
     struct Link: Equatable {
         var words: [String]
         /// As a card's `open`: `{ page, query?, params?, choose? }`.
         var open: CmsJSON
+        /// What a plan has to include for its form to open.
+        var needs: CmsJSON?
+    }
+
+    /// A form to put before the person: a saved action's, and what it needs.
+    struct Form: Equatable {
+        var mutation: String
+        var needs: CmsJSON?
     }
 
     var links: [Link] = []
@@ -21,14 +29,24 @@ struct CmsSiteLinks: Equatable {
             guard let o = entry.objectValue, let open = o["open"], open.objectValue?.string("page")?.isEmpty == false else { return nil }
             let paths = o["path"]?.stringValue.map { [$0] } ?? (o["path"]?.arrayValue ?? []).compactMap(\.stringValue)
             let words = paths.map(Self.word).filter { !$0.isEmpty }
-            return words.isEmpty ? nil : Link(words: words, open: open)
+            return words.isEmpty ? nil : Link(words: words, open: open, needs: o["needs"])
         }
+    }
+
+    private func answering(_ url: URL) -> Link? {
+        let word = Self.word(of: url)
+        return word.isEmpty ? nil : links.first { $0.words.contains(word) }
+    }
+
+    /// The form an address opens on its page.
+    func form(for url: URL) -> Form? {
+        guard let link = answering(url), let form = link.open.objectValue?.string("form"), !form.isEmpty else { return nil }
+        return Form(mutation: form, needs: link.needs)
     }
 
     /// What an address asks for. Short of a value the site wanted from it, the page itself still opens.
     func link(for url: URL) -> CmsWidgetLink? {
-        let word = Self.word(of: url)
-        guard !word.isEmpty, let link = links.first(where: { $0.words.contains(word) }),
+        guard let link = answering(url),
               let page = link.open.objectValue?.string("page") else { return nil }
         let said = (URLComponents(url: url, resolvingAgainstBaseURL: false)?.queryItems ?? [])
             .compactMap { item in item.value.map { (item.name, CmsJSON.string($0)) } }
@@ -36,6 +54,13 @@ struct CmsSiteLinks: Equatable {
         found.run = nil
         found.inputs = [:]
         return found
+    }
+
+    /// Opens that action's form, where it has one with something in it for the person to fill in.
+    static func presents(_ asked: Form, _ mutation: CmsMutationDef?) -> CmsCardAction? {
+        guard let action = mutation?.action, action.enabled == true, action.form != nil, action.inputs?.contains(where: { $0.hidden != true && $0.fromComputed == nil }) == true,
+              let form = CmsRowFormSpec(.object(["mutationSlug": .string(asked.mutation)])) else { return nil }
+        return .openForm(form)
     }
 
     /// `basic_rights`, `Basic-Rights` and `basicRights` are one.

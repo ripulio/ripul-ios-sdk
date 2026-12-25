@@ -295,13 +295,6 @@ final class SiteThemeStudio {
         })
     }
 
-    /// "9 things, 143 places": how much changes with an item or a colour, and how much of that the site names.
-    func words(reachOf id: String) -> String {
-        let all = map.changes(with: id), places = uses?.count(all.map(\.id)) ?? 0
-        let things = all.count == 1 ? "1 thing" : "\(all.count) things"
-        return places == 0 ? things : things + (places == 1 ? ", 1 place" : ", \(places) places")
-    }
-
     // MARK: - Changing
 
     /// What a new value is given to. Settled when the change begins: a slider passes other colours on its

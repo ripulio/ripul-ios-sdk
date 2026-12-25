@@ -449,7 +449,8 @@ public struct CmsPortalTheme {
     /// Tracking in em — multiply by the font size for points.
     let headingLetterSpacing: Double?
 
-    public init(config: CmsPortalThemeConfig?, effectiveDark: Bool = false, source: CmsThemeSource = .site) {
+    /// `isRaised`: in the app's colours, as iOS draws them on something that stands over a page (`cmsIsRaised`).
+    public init(config: CmsPortalThemeConfig?, effectiveDark: Bool = false, source: CmsThemeSource = .site, isRaised: Bool = false) {
         let dark: Bool
         if source == .host {
             dark = effectiveDark
@@ -500,17 +501,17 @@ public struct CmsPortalTheme {
         let surfaceMutedRGBA: CmsRGBA
 
         if source == .host {
-            primaryRGBA = Self.hostRGBA(.accent, dark: dark, fallback: sitePrimaryRGBA)
-            primaryContrastRGBA = Self.hostRGBA(.onAccent, dark: dark, fallback: primaryRGBA.contrastText)
-            bgRGBA = Self.hostRGBA(.surfaceSunken, dark: dark, fallback: siteBgRGBA)
-            paperRGBA = Self.hostRGBA(.surface, dark: dark, fallback: sitePaperRGBA)
-            textRGBA = Self.hostRGBA(.text, dark: dark, fallback: siteTextRGBA)
-            mutedTextRGBA = Self.hostRGBA(.textSecondary, dark: dark, fallback: siteMutedTextRGBA)
-            dividerRGBA = Self.hostRGBA(.separator, dark: dark, fallback: siteDividerRGBA)
-            successRGBA = Self.hostRGBA(.success, dark: dark, fallback: siteSuccessRGBA)
-            warningRGBA = Self.hostRGBA(.warning, dark: dark, fallback: siteWarningRGBA)
-            errorRGBA = Self.hostRGBA(.danger, dark: dark, fallback: siteErrorRGBA)
-            infoRGBA = Self.hostRGBA(.info, dark: dark, fallback: siteInfoRGBA)
+            primaryRGBA = Self.hostRGBA(.accent, dark: dark, isRaised: isRaised, fallback: sitePrimaryRGBA)
+            primaryContrastRGBA = Self.hostRGBA(.onAccent, dark: dark, isRaised: isRaised, fallback: primaryRGBA.contrastText)
+            bgRGBA = Self.hostRGBA(.surfaceSunken, dark: dark, isRaised: isRaised, fallback: siteBgRGBA)
+            paperRGBA = Self.hostRGBA(.surface, dark: dark, isRaised: isRaised, fallback: sitePaperRGBA)
+            textRGBA = Self.hostRGBA(.text, dark: dark, isRaised: isRaised, fallback: siteTextRGBA)
+            mutedTextRGBA = Self.hostRGBA(.textSecondary, dark: dark, isRaised: isRaised, fallback: siteMutedTextRGBA)
+            dividerRGBA = Self.hostRGBA(.separator, dark: dark, isRaised: isRaised, fallback: siteDividerRGBA)
+            successRGBA = Self.hostRGBA(.success, dark: dark, isRaised: isRaised, fallback: siteSuccessRGBA)
+            warningRGBA = Self.hostRGBA(.warning, dark: dark, isRaised: isRaised, fallback: siteWarningRGBA)
+            errorRGBA = Self.hostRGBA(.danger, dark: dark, isRaised: isRaised, fallback: siteErrorRGBA)
+            infoRGBA = Self.hostRGBA(.info, dark: dark, isRaised: isRaised, fallback: siteInfoRGBA)
             accentRGBA = primaryRGBA.darkened(0.18)
             tintRGBA = primaryRGBA.withAlpha(dark ? 0.18 : 0.10)
             // Recessed fill inside `paper` cards matches Ripul's native `surfaceSunken` wells.
@@ -638,7 +639,7 @@ public struct CmsPortalTheme {
     }
 
     /// Resolve one `RipulTheme` semantic role to concrete sRGB components for the requested appearance.
-    static func hostRGBA(_ role: RipulColorRole, dark: Bool, fallback: CmsRGBA) -> CmsRGBA {
+    static func hostRGBA(_ role: RipulColorRole, dark: Bool, isRaised: Bool = false, fallback: CmsRGBA) -> CmsRGBA {
         let value = RipulTheme.color(role)
         let literal = (dark ? value.dark : nil) ?? value.light
         if case .rgba(let r, let g, let b, let a) = literal {
@@ -646,7 +647,7 @@ public struct CmsPortalTheme {
         }
         #if canImport(UIKit)
         let uiColor = RipulTheme.platformColor(value)
-            .resolvedColor(with: UITraitCollection(userInterfaceStyle: dark ? .dark : .light))
+            .resolvedColor(with: UITraitCollection { $0.userInterfaceStyle = dark ? .dark : .light; $0.userInterfaceLevel = isRaised ? .elevated : .base })
         var r: CGFloat = 0, g: CGFloat = 0, b: CGFloat = 0, a: CGFloat = 0
         if uiColor.getRed(&r, green: &g, blue: &b, alpha: &a) {
             return CmsRGBA(r: Double(r), g: Double(g), b: Double(b), a: Double(a))

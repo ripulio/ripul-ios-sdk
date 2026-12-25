@@ -67,52 +67,6 @@ struct SiteItemList {
     private func close() { context.open.wrappedValue = context.open.wrappedValue.filter { !($0.starts(with: path) && $0.count > path.count) } }
 }
 
-struct SiteItemLine: View {
-    let list: SiteItemList
-    let index: Int
-
-    var body: some View {
-        let title = list.title(index), isOpen = list.isOpen(index), press = { list.press(index) }
-        HStack(spacing: 6) {
-            SiteOpener(isOpen: isOpen, hasArrow: false, toggle: press) {
-                SiteSettingName(title).lineLimit(1)
-                Spacer(minLength: 0)
-            }
-            RipulMenu { menu } label: {
-                Image(systemName: "ellipsis").font(.ripul(SiteText.label, weight: .semibold)).foregroundStyle(.ripul(.textSecondary)).frame(width: 34, height: SiteRow.arrow).contentShape(Rectangle())
-            }
-            .modifier(SitePlainMenu())
-            .accessibilityLabel(Text(verbatim: "More for \(title)"))
-            SiteArrow(isOpen: isOpen).contentShape(Rectangle()).onTapGesture(perform: press)
-        }
-    }
-
-    @ViewBuilder
-    private var menu: some View {
-        if index > 0 { Button("Move Up", systemImage: "arrow.up") { list.move([index], to: index - 1) } }
-        if index < list.items.count - 1 { Button("Move Down", systemImage: "arrow.down") { list.move([index], to: index + 2) } }
-        Button("Duplicate", systemImage: "plus.square.on.square") { list.duplicate(index) }
-        if list.canRemove { Button("Delete", systemImage: "trash", role: .destructive) { list.remove(index) } }
-    }
-}
-
-/// The last line of a list, which makes it longer.
-struct SiteAddButton: View {
-    let title: String
-    let add: () -> Void
-
-    var body: some View {
-        Button(action: add) {
-            Label { Text(verbatim: title) } icon: { Image(systemName: "plus.circle.fill") }
-                .font(.ripul(SiteText.setting, weight: .medium))
-                .frame(maxWidth: .infinity, alignment: .leading)
-                .contentShape(Rectangle())
-        }
-        .buttonStyle(SitePressed())
-        .foregroundStyle(.ripul(.accent))
-    }
-}
-
 /// Some plain words.
 @MainActor
 struct SiteWordList {
@@ -155,27 +109,6 @@ struct SitePairList {
     func remove(_ key: String) { var next = pairs; next.removeValue(forKey: key); set(next) }
 }
 
-/// The name of another, and the button that puts it with the rest.
-struct SiteNewPair: View {
-    let list: SitePairList
-    @State private var name = ""
-
-    var body: some View {
-        let isOff = name.isEmpty || list.pairs[name] != nil
-        HStack(spacing: 8) {
-            SiteTextField(placeholder: "New name", text: $name, isCode: true)
-            Button("Add") {
-                list.add(name)
-                name = ""
-            }
-            .buttonStyle(SitePressed())
-            .font(.ripul(SiteText.setting, weight: .medium))
-            .foregroundStyle(isOff ? .ripul(.textQuaternary) : .ripul(.accent))
-            .disabled(isOff)
-        }
-    }
-}
-
 /// Any of several.
 @MainActor
 struct SiteTickList {
@@ -187,20 +120,6 @@ struct SiteTickList {
     func toggle(_ value: String) {
         let next = chosen.contains(value) ? chosen.filter { $0 != value } : chosen + [value]
         context.set(path, to: .array(next.map(CmsJSON.string)), name: "Change \(label)")
-    }
-}
-
-struct SiteRemoveButton: View {
-    let action: () -> Void
-
-    var body: some View {
-        Button("Remove", systemImage: "minus.circle.fill", action: action)
-            .labelStyle(.iconOnly)
-            .font(.ripul(SiteText.setting))
-            .foregroundStyle(.ripul(.danger))
-            .frame(width: 34, height: SiteRow.arrow)
-            .contentShape(Rectangle())
-            .buttonStyle(.plain)
     }
 }
 #endif

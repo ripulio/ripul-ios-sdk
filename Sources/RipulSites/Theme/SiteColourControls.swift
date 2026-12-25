@@ -46,7 +46,7 @@ struct SiteColourControls: View {
                 .onChange(of: isTyping) { _, typing in if !typing { use() } }
                 .accessibilityLabel("Exact colour")
                 .accessibilityIdentifier("Sites.theme.exact")
-            ColorPicker("Another colour", selection: Binding(get: { CmsCss.color(css) ?? .clear }, set: { mix(SiteColourField.hex($0)) }), supportsOpacity: false) // theme-exempt: a colour of the site's own
+            ColorPicker("Another colour", selection: Binding(get: { CmsCss.color(css) ?? .clear }, set: { mix(CmsHex.of($0)) }), supportsOpacity: false) // theme-exempt: a colour of the site's own
                 .labelsHidden()
         }
         .siteThemeLine()
@@ -135,6 +135,8 @@ private struct SiteColourSlider: View {
         }
         #endif
         .onChange(of: isHeld) { _, held in adjusting(held) }
+        // Gone from under the finger, it is let go of: what it was mixing would otherwise stay on the phones and out of the draft.
+        .onDisappear { if isHeld { adjusting(false) } }
         .accessibilityElement()
         .accessibilityValue(Text(verbatim: "\(Int((part * 100).rounded()))%"))
         .accessibilityAdjustableAction { direction in move(to: part + (direction == .increment ? 0.025 : -0.025)) }

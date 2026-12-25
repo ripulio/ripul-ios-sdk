@@ -9,7 +9,7 @@ struct SiteAppBar: View {
     @ObservedObject var workspace: SiteWorkspace
     let close: () -> Void
     @Binding var sheet: SitePanel?
-    let notices: AnyView
+    let notices: SiteNotices
     let panel: (SitePanel) -> AnyView
 
     @Environment(\.horizontalSizeClass) private var width
@@ -69,79 +69,43 @@ struct SiteAppBar: View {
         }
     }
 
+    /// Ripul's `site_app_bar` page, dragged to the top or the foot.
     private var bar: some View {
-        HStack(spacing: 0) {
-            if isEditing {
-                SiteToolButton("Use the App", "play") { workspace.use(nil) }
-                    .accessibilityIdentifier("SiteAppBar.use")
-                SiteToolButton("Outline", "list.bullet.indent") { lists = .tool }
-                    .accessibilityIdentifier("SiteAppBar.outline")
-                SiteToolButton("Add Block", "plus.circle.fill", workspace.tool is SiteBlocksTool) { workspace.adds = SiteAddition(place: nil, index: nil) }
-                    .accessibilityIdentifier("SiteAppBar.add")
-                SiteToolButton("Undo", "arrow.uturn.backward", editor.canUndo) { editor.undo() }
-                    .accessibilityIdentifier("SiteAppBar.undo")
-                more
-            } else {
-                Button("Edit", systemImage: "pencil") { workspace.carryOn() }
-                    .labelStyle(.titleAndIcon)
-                    .buttonStyle(.plain)
-                    .font(.ripul(SiteText.row, weight: .semibold))
-                    .foregroundStyle(.ripul(.text))
-                    .padding(.horizontal, 16)
-                    .frame(minHeight: 44)
-                    .accessibilityIdentifier("SiteAppBar.edit")
-            }
-            Button("Publish") { sheet = .publish }
-                .buttonStyle(.plain)
-                .font(.ripul(SiteText.row, weight: .semibold))
-                .foregroundStyle(hasChanges ? .ripul(.accent) : .ripul(.textQuaternary))
-                .disabled(!hasChanges)
-                .padding(.horizontal, 10)
-                .frame(minHeight: 44)
-                .fixedSize()
-                .accessibilityIdentifier("SiteAppBar.publish")
-            SiteToolButton("Stop Editing", "xmark") { if hasChanges { asksToStop = true } else { stop() } }
-                .frame(maxWidth: 48)
-                .accessibilityIdentifier("SiteAppBar.stop")
-        }
-        .padding(.horizontal, 6)
-        .frame(maxWidth: isEditing ? 400 : 260)
-        .background(Color.ripul(.surface), in: .capsule)
-        .overlay { Capsule().strokeBorder(Color.ripul(.separator)) }
-        .shadow(color: .black.opacity(0.22), radius: 14, y: 5) // theme-exempt: the shadow of something over the page
-        .contentShape(.capsule)
-        .simultaneousGesture(
-            DragGesture(minimumDistance: 12, coordinateSpace: .global)
-                .updating($pull) { drag, pull, _ in pull = drag.translation.height }
-                .onEnded { drag in
-                    guard abs(drag.predictedEndTranslation.height) > room.height / 4 else { return }
-                    withAnimation(.snappy) { isAtTop = drag.predictedEndTranslation.height < 0 }
-                }
-        )
-        .accessibilityElement(children: .contain)
-        .accessibilityIdentifier("SiteAppBar")
+        SitesPage(slug: "site_app_bar", rows: [SiteOpenRows.appBar: [SiteOpenRows.appBar(of: workspace)]], within: EdgeInsets(), act: act)
+            .frame(maxWidth: isEditing ? 400 : 260)
+            .contentShape(.capsule)
+            .simultaneousGesture(
+                DragGesture(minimumDistance: 12, coordinateSpace: .global)
+                    .updating($pull) { drag, pull, _ in pull = drag.translation.height }
+                    .onEnded { drag in
+                        guard abs(drag.predictedEndTranslation.height) > room.height / 4 else { return }
+                        withAnimation(.snappy) { isAtTop = drag.predictedEndTranslation.height < 0 }
+                    }
+            )
+            .accessibilityElement(children: .contain)
+            .accessibilityIdentifier("SiteAppBar")
     }
 
-    private var more: some View {
-        RipulMenu {
-            Section { // theme-exempt: a menu's groups, not a list's
-                ForEach(workspace.tools, id: \.id) { tool in Button { workspace.use(tool.id) } label: { if workspace.tool?.id == tool.id { Label(tool.title, systemImage: "checkmark") } else { Text(tool.title) } } }
+    private func act(_ name: String, _ said: [String: CmsJSON]) {
+        let id = said.string("id") ?? ""
+        switch name {
+        case "bar.use": workspace.use(nil)
+        case "bar.edit": workspace.carryOn()
+        case "bar.outline": lists = .tool
+        case "bar.publish": sheet = .publish
+        case "bar.stop": if hasChanges { asksToStop = true } else { stop() }
+        case "bar.more" where id.hasPrefix("tool:"): workspace.use(String(id.dropFirst("tool:".count)))
+        case "bar.more":
+            switch id {
+            case "redo": editor.redo()
+            case "pages": lists = .pages
+            case "newPage": workspace.isNamingPage = true
+            case "versions": sheet = .versions
+            case "refresh": Task { await editor.refresh() }
+            default: break
             }
-            Button("Redo", systemImage: "arrow.uturn.forward") { editor.redo() }.disabled(!editor.canRedo)
-            Button("Pages", systemImage: "doc.on.doc") { lists = .pages }
-            Button("New Page", systemImage: "doc.badge.plus") { workspace.isNamingPage = true }
-            Button("Versions", systemImage: "clock.arrow.circlepath") { sheet = .versions }
-            Button("Check for Changes", systemImage: "arrow.clockwise") { Task { await editor.refresh() } }
-        } label: {
-            Image(systemName: "ellipsis.circle")
-                .font(.ripul(.title3))
-                .foregroundStyle(.ripul(.text))
-                .frame(maxWidth: .infinity, minHeight: 44)
-                .contentShape(Rectangle())
+        default: SiteOpenRows.act(name, said, on: workspace)
         }
-        .tint(Color.ripul(.text))
-        .accessibilityLabel("More")
-        .accessibilityIdentifier("SiteAppBar.more")
     }
 
     /// The settings on a screen wide enough to stand them beside the page.

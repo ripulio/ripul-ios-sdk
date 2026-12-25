@@ -18,10 +18,12 @@ struct CmsHostSlotBlockView: View {
             if fillHeight {
                 builder(params)
                     .frame(maxWidth: fillsWidth ? .infinity : nil, maxHeight: .infinity)
+                    .modifier(CmsNameAround(isKept: true))
                     .cmsInspectorID("Cms.hostSlot.\(slotKey)")
             } else {
                 builder(params)
                     .frame(maxWidth: fillsWidth ? .infinity : nil, alignment: .leading)
+                    .modifier(CmsNameAround(isKept: true))
                     .cmsInspectorID("Cms.hostSlot.\(slotKey)")
             }
         } else if let fallback = block.fallbackBlock {
@@ -29,5 +31,22 @@ struct CmsHostSlotBlockView: View {
         } else {
             EmptyView()
         }
+    }
+}
+
+/// A part of the page that an app's own view draws, in the place it has for it: the buttons over each of its phones, say.
+/// The page writes it as a layout among the slot's `params`, and the app gives it the row it is for. It is drawn, and does
+/// what it does, as any layout of that page.
+package struct CmsSlotPart: View {
+    private let block: CmsBlock?
+    private let row: [String: CmsJSON]
+
+    package init(_ name: String, of params: [String: CmsJSON], row: [String: CmsJSON]) {
+        block = params[name].flatMap { $0.objectValue == nil ? nil : CmsBlock(id: "slot.\(name)", type: "layout", props: ["root": $0]) }
+        self.row = row
+    }
+
+    package var body: some View {
+        if let block { CmsLayoutBlockView(block: block, suppliedRow: row) }
     }
 }

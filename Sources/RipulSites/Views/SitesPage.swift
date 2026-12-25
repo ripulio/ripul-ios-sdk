@@ -14,13 +14,24 @@ struct SitesPage: View {
     var refresh: (() async -> Void)?
     /// In a sheet of its own, whose bar the page runs on under.
     var isSheet = false
+    /// With no scroller of its own: as tall as what is on it, in what holds it. These are its margins.
+    var within: EdgeInsets?
+    /// The row to bring into sight, by its key. Nil for a page that never does.
+    var shows: String?
+    /// Goes on to another when that row is to be brought into sight again: it stands somewhere else now.
+    var turn = ""
     let act: @MainActor (String, [String: CmsJSON]) -> Void
     @ObservedObject private var ripul = RipulFirstPartyCms.shared
 
     var body: some View {
         CmsPageView(cmsId: RipulFirstPartyCms.ripulAppCmsId, pageSlug: slug, clientConfig: ripul.clientConfig(), visitorSiteKey: ripul.isConfigured ? ripul.siteKey : nil,
-                    edgeSwipeEnabled: false, themeSource: .host, hostData: rows, hostActionHandler: act, hostSlots: slots, onHostRefresh: refresh,
-                    scrollPerfPath: slug, managesNavigationTitle: false, hidesTopEdgeEffect: !isSheet, bundledSnapshot: ripul.bundledSnapshotData, fallbackPage: Self.copies[slug])
+                    edgeSwipeEnabled: false, themeSource: .host, embeddedInScrollView: within != nil, embeddedPadding: within, hostData: rows, hostActionHandler: act, hostSlots: slots, onHostRefresh: refresh,
+                    scrollPerfPath: slug, managesNavigationTitle: false, hidesTopEdgeEffect: !isSheet, bundledSnapshot: ripul.bundledSnapshotData, fallbackPage: Self.copies[slug],
+                    scrollToRow: shows.map { .init(rowId: $0, token: "\($0)|\(turn)", isBroughtIntoSight: true) })
+            // In somebody else's scroller, and with other rows for whatever is picked next.
+            .cmsListsAreHeldByHost(within != nil)
+            // What is over an open site in a sheet of its own is a screen like any other.
+            .transformEnvironment(\.keyboardStaysOnTapAway) { if isSheet { $0 = false } }
     }
 
     /// The package's own.

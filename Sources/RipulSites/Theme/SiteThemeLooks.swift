@@ -62,12 +62,6 @@ struct SiteThemeAction<Icon: View>: View {
     }
 }
 
-extension SiteThemeAction where Icon == Image {
-    init(_ words: LocalizedStringKey, _ symbol: String, act: @escaping () -> Void) {
-        self.init(words: words, act: act) { Image(systemName: symbol) }
-    }
-}
-
 /// A button that stands on the panel itself, as those that move and hide a block do.
 struct SiteThemeTile: ViewModifier {
     var isHeld = false
@@ -99,61 +93,6 @@ struct SiteHoldButton: View {
             .accessibilityAddTraits(.isButton)
             .accessibilityAction { hold(!isHeld) }
             .accessibilityIdentifier("Sites.theme.hold")
-    }
-}
-
-/// Something the theme colours, or one of its colours: its name to press, with the colour it has.
-struct SiteChip: View {
-    let title: String
-    let css: String?
-    /// In a card, and not on the panel itself.
-    var isOnCard = false
-    let press: () -> Void
-
-    #if targetEnvironment(macCatalyst)
-    private static let height: CGFloat = 22, side: CGFloat = 7, dot: CGFloat = 11
-    #else
-    private static let height: CGFloat = 34, side: CGFloat = 10, dot: CGFloat = 16
-    #endif
-
-    var body: some View {
-        Button(action: press) {
-            HStack(spacing: 6) {
-                SiteThemeSwatch(css: css, size: Self.dot)
-                Text(verbatim: title).font(.ripul(SiteText.label)).foregroundStyle(.ripul(.text)).lineLimit(1)
-            }
-            .padding(.horizontal, Self.side)
-            .frame(minHeight: Self.height)
-            .background(isOnCard ? Color.ripul(system: .tertiarySystemFill) : SiteShade.card, in: .rect(cornerRadius: Self.height * 0.3, style: .continuous))
-            .contentShape(Rectangle())
-        }
-        .buttonStyle(SitePressed())
-    }
-}
-
-/// One after another, onto the next line when there is no room.
-struct SiteFlow: Layout {
-    var spacing: CGFloat = 6
-
-    private func places(_ subviews: Subviews, in width: CGFloat) -> (places: [CGRect], size: CGSize) {
-        var places: [CGRect] = [], x: CGFloat = 0, y: CGFloat = 0, line: CGFloat = 0, widest: CGFloat = 0
-        for view in subviews {
-            let size = view.sizeThatFits(ProposedViewSize(width: width, height: nil))
-            // Half a point to spare: it is placed in the width it asked for, which may come back rounded.
-            if x > 0, x + size.width > width + 0.5 { (x, y, line) = (0, y + line + spacing, 0) }
-            places.append(CGRect(origin: CGPoint(x: x, y: y), size: size))
-            x += size.width + spacing
-            (line, widest) = (max(line, size.height), max(widest, x - spacing))
-        }
-        return (places, CGSize(width: widest, height: y + line))
-    }
-
-    func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize { places(subviews, in: proposal.width ?? .greatestFiniteMagnitude).size }
-
-    func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
-        for (view, place) in zip(subviews, places(subviews, in: bounds.width).places) {
-            view.place(at: CGPoint(x: bounds.minX + place.minX, y: bounds.minY + place.minY), proposal: ProposedViewSize(place.size))
-        }
     }
 }
 #endif

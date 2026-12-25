@@ -31,6 +31,26 @@ public struct CmsRunningActivityState: Codable, Hashable, Sendable {
     }
 }
 
+/// A press in the activity as the Dynamic Island opens out: it leads to a page of the app, as a tap on the rest does, and
+/// what it says is done there.
+public struct CmsRunningActivityButton: Codable, Hashable, Sendable {
+    public var label: String
+    public var url: String
+    /// Only while it is paused (true) or while it runs (false); nil for both.
+    public var paused: Bool?
+
+    public init(label: String, url: String, paused: Bool? = nil) {
+        self.label = label
+        self.url = url
+        self.paused = paused
+    }
+
+    /// As many as there is room for, of those that go with how it stands. The first has the site's colour.
+    public static func shown(_ all: [Self]?, paused: Bool) -> [Self] {
+        Array((all ?? []).filter { $0.paused == nil || $0.paused == paused }.prefix(3))
+    }
+}
+
 #if os(iOS) && !targetEnvironment(macCatalyst)
 public struct CmsRunningActivityAttributes: ActivityAttributes {
     public typealias ContentState = CmsRunningActivityState
@@ -44,14 +64,17 @@ public struct CmsRunningActivityAttributes: ActivityAttributes {
     public var accentHex: String?
     /// Opened when the activity is tapped (the host app's link to the record's page).
     public var url: String?
+    /// Under it in the Dynamic Island.
+    public var buttons: [CmsRunningActivityButton]?
 
-    public init(siteId: String, query: String, recordKey: String, title: String, accentHex: String?, url: String?) {
+    public init(siteId: String, query: String, recordKey: String, title: String, accentHex: String?, url: String?, buttons: [CmsRunningActivityButton]? = nil) {
         self.siteId = siteId
         self.query = query
         self.recordKey = recordKey
         self.title = title
         self.accentHex = accentHex
         self.url = url
+        self.buttons = buttons
     }
 }
 
@@ -85,10 +108,13 @@ public struct CmsRunningActivityWidget: Widget {
                         .frame(maxWidth: 110, alignment: .trailing)
                 }
                 DynamicIslandExpandedRegion(.bottom) {
-                    if let subtitle = context.state.subtitle {
-                        Text(subtitle).font(.caption).foregroundStyle(.secondary)
-                            .frame(maxWidth: .infinity, alignment: .leading)
-                            .padding(.leading, 4)
+                    VStack(alignment: .leading, spacing: 8) {
+                        if let subtitle = context.state.subtitle {
+                            Text(subtitle).font(.caption).foregroundStyle(.secondary)
+                                .frame(maxWidth: .infinity, alignment: .leading)
+                                .padding(.leading, 4)
+                        }
+                        CmsRunningActivityButtons(buttons: CmsRunningActivityButton.shown(context.attributes.buttons, paused: context.state.paused), accent: accent)
                     }
                 }
             } compactLeading: {
@@ -104,6 +130,30 @@ public struct CmsRunningActivityWidget: Widget {
             }
             .widgetURL(context.attributes.url.flatMap(URL.init(string:)))
             .keylineTint(accent)
+        }
+    }
+}
+
+/// The presses side by side, the first in the site's colour.
+struct CmsRunningActivityButtons: View {
+    let buttons: [CmsRunningActivityButton]
+    let accent: Color
+
+    var body: some View {
+        if !buttons.isEmpty {
+            HStack(spacing: 8) {
+                ForEach(Array(buttons.enumerated()), id: \.offset) { place, button in
+                    if let url = URL(string: button.url) {
+                        Link(destination: url) {
+                            Text(button.label).font(.subheadline.weight(.semibold)).lineLimit(1).minimumScaleFactor(0.7)
+                                .foregroundStyle(Color.white) // theme-exempt: on the island, which is black whatever the theme
+                                .frame(maxWidth: .infinity, minHeight: 36)
+                                .padding(.horizontal, 8)
+                                .background(place == 0 ? accent : Color.white.opacity(0.2), in: Capsule()) // theme-exempt: as above
+                        }
+                    }
+                }
+            }
         }
     }
 }

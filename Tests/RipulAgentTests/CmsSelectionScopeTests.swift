@@ -19,6 +19,7 @@ final class CmsSelectionScopeTests: XCTestCase {
             client?.urlProtocol(self, didLoad: bytes)
             client?.urlProtocolDidFinishLoading(self)
         }
+        func lose() { client?.urlProtocol(self, didFailWithError: URLError(.notConnectedToInternet)) }
     }
 
     private func start(_ action: () -> Void) async throws -> DelayedReply {
@@ -67,21 +68,27 @@ final class CmsSelectionScopeTests: XCTestCase {
     func testAnActionAskedForOutsideThePageIsCheckedAgainstFreshRows() async throws {
         let r = runtime(), empty = CmsJSON.object(["rows": .string("rooms"), "empty": .bool(true)])
         // The app can ask again before a read is answered, and only the newest answer counts, so each gets one.
-        func asks(_ answer: String?, limit: TimeInterval) async -> Bool {
-            let server = NotificationCenter.default.publisher(for: DelayedReply.sent).sink { ($0.object as? DelayedReply)?.answer(answer) }
+        func asks(_ answer: String?, lost: Bool = false, limit: TimeInterval) async -> Bool? {
+            let server = NotificationCenter.default.publisher(for: DelayedReply.sent).sink {
+                guard let call = $0.object as? DelayedReply else { return }
+                if lost { call.lose() } else { call.answer(answer) }
+            }
             defer { server.cancel() }
             return await r.holds(empty, limit: limit)
         }
         var held = await asks("A", limit: 2)
         // The first read said there is one. It is asked again before it is believed, and still says so.
         XCTAssertEqual(r.rowsShown("rooms")?.count, 1)
-        XCTAssertFalse(held)
+        XCTAssertEqual(held, false)
+        held = await asks(nil, lost: true, limit: 1)
+        XCTAssertNil(held, "what is kept says no, and with no signal nobody knows")
+        XCTAssertEqual(r.rowsShown("rooms")?.count, 1)
         held = await asks(nil, limit: 20)
-        XCTAssertTrue(held, "it was old: the room is gone")
+        XCTAssertEqual(held, true, "it was old: the room is gone")
         held = await r.holds(empty, limit: 1)
-        XCTAssertTrue(held, "nothing says otherwise, so nothing is asked")
+        XCTAssertEqual(held, true, "nothing says otherwise, so nothing is asked")
         held = await r.holds(nil)
-        XCTAssertTrue(held)
+        XCTAssertEqual(held, true)
     }
 
     func testDelayedPreviousSelectionCannotRestoreRowsDuringDebounce() async throws {

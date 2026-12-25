@@ -332,7 +332,7 @@ struct ThemeHarness: View {
         guard let studio else { return "no studio" }
         let pick = studio.pick.map { "\($0) \(studio.title(of: $0)) \(studio.css(of: $0) ?? "-")" } ?? "nothing"
         let seen = studio.pick.flatMap { studio.find(studio.ids(of: $0), .both) }
-        return "picked \(pick); behind \(studio.behind); reach \(studio.reach); \(studio.pick.map { pick -> String in switch pick { case .item(let id), .colour(let id): return studio.words(reachOf: id) } } ?? "")"
+        return "picked \(pick); behind \(studio.behind); reach \(studio.reach); \(studio.pick.map { pick -> String in switch pick { case .item(let id), .colour(let id): return SiteThemeRows(studio).reach(of: id) } } ?? "")"
             + "\n   seen \(seen?.pieces.count ?? 0) times on \(seen.flatMap { workspace.page($0.phone.pageId)?.title } ?? "no phone"); under \(studio.under ?? "-"); missed \(studio.missed != nil); dark \(studio.isDark)"
             + "\n   changes \(studio.changes.map(\.sentence)); draft \(workspace.editor.saveState); undo \(workspace.editor.undoName ?? "-")"
     }

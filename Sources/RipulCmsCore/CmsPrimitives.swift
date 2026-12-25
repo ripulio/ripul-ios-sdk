@@ -59,6 +59,7 @@ public struct CmsPrimitive: Equatable, Identifiable {
         public var checked = false
         public var destructive = false
         public var dividerBefore = false
+        public var disabled = false
         /// Nil on one that opens `items`.
         public var action: CmsJSON?
         /// The menu behind it.
@@ -74,6 +75,8 @@ public struct CmsPrimitive: Equatable, Identifiable {
         /// Drawn in the label's place, which is then what VoiceOver says.
         public var sf: String?
         public var material: String?
+        /// The label is drawn beside the symbol all the same.
+        public var hasLabel = false
         public var action: CmsJSON?
         public var disabled = false
         /// The row its action reads, when that is not the node's: with its own `value`.
@@ -91,6 +94,13 @@ public struct CmsPrimitive: Equatable, Identifiable {
     public var background: ColorSpec?
     public var backgroundOpacity: Double?
     public var border: ColorSpec?
+    /// It is written with one, whether or not its row gives it a colour now. One that comes and goes is drawn clear
+    /// meanwhile, so that what is inside stays the same views: a box somebody is typing in kept no keyboard when the row
+    /// round it was lit.
+    package var mayHaveBackground = false
+    package var mayHaveBorder = false
+    /// It is made of iOS's glass, which a background tints.
+    public var isGlass = false
     public var borderOpacity: Double?
     public var borderWidth: Double?
     public var borderStyle: String?
@@ -109,6 +119,10 @@ public struct CmsPrimitive: Equatable, Identifiable {
     public var dropRefuses: [String]?
     /// What is held over it for a moment taps it.
     public var springLoads = false
+    /// What is dropped goes before or after it.
+    public var dropsBetween = false
+    /// Run as a pointer comes over it and as it leaves.
+    public var hover: CmsJSON?
     public var disabled = false
     public var hold: CmsJSON?
     public var choice: CmsJSON?
@@ -227,6 +241,7 @@ public struct CmsPrimitive: Equatable, Identifiable {
     public var newText: String?
     public var includesPrefix = false
     public var placeholder: String?
+    public var placeholderColor: ColorSpec?
     public var onChange: CmsJSON?
     // TextField, Stepper & ColorWell
     public var onFocus: CmsJSON?
@@ -312,7 +327,7 @@ public enum CmsPrimitives {
     package static let inputs = ["number", "url", "email", "phone", "code"]
     public static let places = ["topLeading", "top", "topTrailing", "leading", "center", "trailing", "bottomLeading", "bottom", "bottomTrailing"]
 
-    public static let kinds = ["stack", "row", "grid", "overlay", "scroll", "spacer",
+    public static let kinds = ["stack", "row", "grid", "overlay", "scroll", "fits", "spacer",
                                "text", "image", "icon", "shape", "badge", "divider",
                                "sparkline", "meter", "ring", "qrCode", "timer", "spinner", "toggle", "hostSlot",
                                "markdown", "code", "diff", "searchField",
@@ -321,7 +336,7 @@ public enum CmsPrimitives {
     /// Kinds only a Home Screen widget draws so far (CmsWidgetTimeline.supported). Not
     /// among `kinds`, so a page doesn't claim them: there they are their `fallback`.
     package static let widgetKinds: Set<String> = ["time", "bars"]
-    package static let containers: Set<String> = ["stack", "row", "grid", "overlay", "scroll", "disclosure"]
+    package static let containers: Set<String> = ["stack", "row", "grid", "overlay", "scroll", "fits", "disclosure"]
 
     /// Whether anything in a layout as written can be pressed, typed in or followed by itself.
     package static func hasControls(_ tree: CmsJSON) -> Bool {
@@ -351,10 +366,14 @@ public enum CmsPrimitives {
         "primitive.drag@1",
         "primitive.drop@1",
         "primitive.drop@2",
+        "primitive.drop@3",
         "primitive.submenu@1",
         "primitive.menuColor@1",
         "primitive.segmentedColumn@1",
         "primitive.widthColumn@1",
+        "primitive.surface@1",
+        "primitive.hover@1",
+        "primitive.menuRows@1",
         "primitive.menu@1",
         "primitive.rowWrap@1",
         "primitive.dataImage@1",
@@ -819,12 +838,15 @@ public enum CmsPrimitives {
                 ?? n.string("aspectColumn").flatMap { $0.isEmpty ? nil : positiveNumber(CmsPrimitives.rowValue(row, $0)) }
             node.padding = CmsPrimitives.insets(n["padding"])
             node.background = CmsPrimitives.colorSpec(n["background"], valueOf: val)
+            (node.mayHaveBackground, node.mayHaveBorder) = (n["background"] != nil, n["border"] != nil)
             node.backgroundOpacity = CmsPrimitives.unitOpacity(n["backgroundOpacity"])
             node.border = CmsPrimitives.colorSpec(n["border"], valueOf: val)
             node.borderOpacity = CmsPrimitives.unitOpacity(n["borderOpacity"])
             node.borderWidth = n.double("borderWidth").flatMap { $0.isFinite && $0 > 0 ? $0 : nil }
             node.borderStyle = n.string("borderStyle") == "dashed" ? "dashed" : nil
             node.radius = n.string("radius").flatMap { CmsPrimitives.radii[$0] }
+            node.isGlass = n.string("surface") == "glass"
+            node.hover = queryWaiting ? nil : n["hover"].flatMap { $0.objectValue == nil ? nil : $0 }
             if let op = CmsPrimitives.unitOpacity(n["opacity"]) {
                 node.opacity = op
             } else if let expr = n.string("opacityExpr"),
@@ -912,14 +934,14 @@ public enum CmsPrimitives {
                     let destCol = mo.string("destructiveColumn")?.nilIfEmpty
                     let colorCol = mo.string("colorColumn")?.nilIfEmpty
                     let divCol = mo.string("dividerBeforeColumn")?.nilIfEmpty
-                    var items: [CmsPrimitive.MenuItem] = []
-                    for (idx, opt) in list.prefix(maxCount).enumerated() {
+                    let itemsCol = mo.string("itemsColumn")?.nilIfEmpty, offCol = mo.string("disabledColumn")?.nilIfEmpty
+                    func options(_ list: [[String: CmsJSON]], isBehindOne: Bool) -> [CmsPrimitive.MenuItem] { list.prefix(maxCount).enumerated().compactMap { idx, opt in
                         let label = CmsPrimitives.text(CmsPrimitives.rowValue(opt, labelCol))
-                        guard !label.isEmpty else { continue }
+                        guard !label.isEmpty else { return nil }
                         let optId = CmsPrimitives.text(CmsPrimitives.rowValue(opt, keyCol))
-                        var merged = row ?? [:]
-                        for (k, v) in opt { merged[k] = v }
-                        items.append(CmsPrimitive.MenuItem(
+                        let inside = isBehind || isBehindOne ? nil : itemsCol.flatMap { CmsPrimitives.rowValue(opt, $0)?.arrayValue?.compactMap(\.objectValue) }
+                        let behind = inside.map { options($0, isBehindOne: true) } ?? []
+                        return CmsPrimitive.MenuItem(
                             id: optId.isEmpty ? "menu-\(idx)-\(label)" : optId,
                             label: label,
                             icon: iconCol.flatMap { CmsPrimitives.text(CmsPrimitives.rowValue(opt, $0)).nilIfEmpty },
@@ -929,10 +951,13 @@ public enum CmsPrimitives {
                             checked: checkedCol.map { isTruthyCell(CmsPrimitives.rowValue(opt, $0)) } ?? false,
                             destructive: destCol.map { isTruthyCell(CmsPrimitives.rowValue(opt, $0)) } ?? false,
                             dividerBefore: divCol.map { isTruthyCell(CmsPrimitives.rowValue(opt, $0)) } ?? false,
-                            action: act,
-                            row: merged
-                        ))
-                    }
+                            disabled: offCol.map { isTruthyCell(CmsPrimitives.rowValue(opt, $0)) } ?? false,
+                            action: behind.isEmpty ? act : nil,
+                            items: behind.isEmpty ? nil : behind,
+                            row: (row ?? [:]).merging(opt) { $1 }
+                        )
+                    } }
+                    let items = options(list, isBehindOne: false)
                     return items.isEmpty ? nil : items
                 }
                 return nil
@@ -947,6 +972,7 @@ public enum CmsPrimitives {
                 if dropObj["when"] == nil || CmsPrimitives.holds(dropObj["when"], row: row, rows: rows) {
                     node.drop = dropAct
                     node.springLoads = dropObj.bool("springLoad") == true
+                    node.dropsBetween = dropObj.bool("between") == true
                     if let column = dropObj.string("refuseColumn"), !column.isEmpty, let refused = CmsPrimitives.rowValue(row, column)?.arrayValue {
                         let texts = refused.map { CmsPrimitives.text($0) }.filter { !$0.isEmpty }
                         node.dropRefuses = texts.isEmpty ? nil : texts
@@ -966,7 +992,7 @@ public enum CmsPrimitives {
             if let rawTid = n.string("testId") {
                 node.testId = rawTid.contains("{") ? CmsPrimitives.fill(rawTid, valueOf: val) : rawTid
             }
-            if node.tap != nil || node.longPress != nil || node.hold != nil || node.choice != nil || node.menu != nil || node.contextMenu != nil || node.drop != nil || n["chain"] != nil {
+            if node.tap != nil || node.longPress != nil || node.hold != nil || node.choice != nil || node.menu != nil || node.contextMenu != nil || node.drop != nil || node.hover != nil || n["chain"] != nil {
                 node.row = row
             }
 
@@ -1058,6 +1084,16 @@ public enum CmsPrimitives {
                 node.gap = gap
                 node.paging = n.bool("paging") == true
                 node.children = kids()
+            case "fits":
+                if let child = n["child"], child.objectValue != nil {
+                    // One child, drawn several ways: it reads which as a column.
+                    let steps = Swift.min(8, Swift.max(2, n.double("steps").flatMap { $0.isFinite ? Int($0) : nil } ?? 2))
+                    node.children = (0..<steps).flatMap { step in
+                        resolve(child, key: "\(key).\(step)", row: (row ?? [:]).merging(["step": .number(Double(step))]) { $1 }, depth: depth + 1)
+                    }
+                } else {
+                    node.children = kids()
+                }
             case "spacer":
                 node.min = n.double("min").flatMap { $0 >= 0 ? $0 : nil } ?? 0
             case "text":
@@ -1210,6 +1246,7 @@ public enum CmsPrimitives {
                 node.material = material
                 node.waiting = iconWaiting && (name ?? "").isEmpty && (sf ?? "").isEmpty && (material ?? "").isEmpty
                 node.size = n.double("size").flatMap { $0 > 0 ? $0 : nil } ?? 20
+                node.weight = CmsPrimitives.oneOf(n["weight"], CmsPrimitives.weights)
                 node.color = CmsPrimitives.colorSpec(n["color"], valueOf: val) ?? .role(.text)
                 if let rawRotate = n["rotate"] {
                     if let d = rawRotate.doubleValue, d.isFinite {
@@ -1440,6 +1477,7 @@ public enum CmsPrimitives {
                 node.holdsTyping = true
             case "textField":
                 node.placeholder = placeholderNow()
+                node.placeholderColor = CmsPrimitives.colorSpec(n["placeholderColor"], valueOf: val)
                 node.text = valueNow()
                 node.onChange = n["onChange"].flatMap { $0.objectValue == nil ? nil : $0 }
                 node.onFocus = n["onFocus"].flatMap { $0.objectValue == nil ? nil : $0 }
@@ -1483,7 +1521,8 @@ public enum CmsPrimitives {
                 node.children = kids()
             case "segmented":
                 let fromRow = n.string("optionsColumn").flatMap { $0.isEmpty ? nil : CmsPrimitives.rowValue(row, $0)?.arrayValue }
-                let onChange = n["onChange"].flatMap { $0.objectValue == nil ? nil : $0 }
+                let onChange = n["onChange"].flatMap { $0.objectValue == nil ? nil : $0 }, labels = n.string("labels")
+                let rawVal = n.string("value") ?? "", chosen = rawVal.contains("{") ? (CmsPrimitives.fill(rawVal, valueOf: val) ?? "") : rawVal
                 var opts: [CmsPrimitive.SegmentedOption] = []
                 for item in (fromRow ?? n["options"]?.arrayValue ?? []).prefix(5) {
                     guard let obj = item.objectValue else { continue }
@@ -1495,17 +1534,16 @@ public enum CmsPrimitives {
                     let own = fromRow == nil && obj["action"]?.objectValue != nil ? obj["action"] : nil
                     let act = queryWaiting ? nil : own ?? onChange
                     opts.append(CmsPrimitive.SegmentedOption(
-                        value: v, label: lbl, sf: obj.string("sf")?.nilIfEmpty, material: obj.string("material")?.nilIfEmpty, action: act,
+                        value: v, label: lbl, sf: obj.string("sf")?.nilIfEmpty, material: obj.string("material")?.nilIfEmpty, hasLabel: labels == "all" || (labels == "chosen" && v == chosen), action: act,
                         disabled: obj["disabled"].map(resolveBoolFlag) ?? false,
                         row: act != nil && own == nil ? (row ?? [:]).merging(["value": .string(v)]) { $1 } : nil
                     ))
                 }
                 guard opts.count >= 2 else { count -= 1; return [] }
-                let rawVal = n.string("value") ?? ""
-                node.segmentedValue = rawVal.contains("{") ? (CmsPrimitives.fill(rawVal, valueOf: val) ?? "") : rawVal
+                node.segmentedValue = chosen
                 node.segmentedOptions = opts
-                let track = n.string("look") == "track"
-                node.look = track ? "track" : nil
+                let look = CmsPrimitives.oneOf(n["look"], ["track", "glass"]), track = look != nil
+                node.look = look
                 node.color = CmsPrimitives.colorSpec(n["color"], valueOf: val) ?? .role(track ? .text : .accent)
                 node.inactiveColor = CmsPrimitives.colorSpec(n["inactiveColor"], valueOf: val) ?? .role(track ? .mutedText : .text)
                 node.row = row
@@ -1652,6 +1690,7 @@ extension CmsPrimitive {
         if let v = newText { o["newText"] = v }
         if includesPrefix { o["includesPrefix"] = true }
         if let v = placeholder { o["placeholder"] = v }
+        if let v = placeholderColor { o["placeholderColor"] = v.rawValue }
         if let v = onChange { o["onChange"] = plain(v) }
         if let v = onFocus { o["onFocus"] = plain(v) }
         if commitsAtEnd { o["commit"] = "end" }

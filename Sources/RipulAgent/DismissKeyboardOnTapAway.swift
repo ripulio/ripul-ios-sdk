@@ -19,11 +19,26 @@ public extension View {
     }
 }
 
+private struct KeyboardStaysOnTapAway: EnvironmentKey {
+    static let defaultValue = false
+}
+
+extension EnvironmentValues {
+    /// For a screen where something is typed about what is tapped beside it: a tap away from the box leaves the keyboard
+    /// up, for the next thing tapped. Without it the CMS pages on that screen would lower it, as they do on any other.
+    package var keyboardStaysOnTapAway: Bool {
+        get { self[KeyboardStaysOnTapAway.self] }
+        set { self[KeyboardStaysOnTapAway.self] = newValue }
+    }
+}
+
 #if os(iOS)
 /// Installs one tap recognizer on the hosting window while the view is on
 /// screen. Window-level so taps on rows, headers and empty space all count;
 /// it never cancels or delays the touch it observes.
 struct TapAwayInstaller: UIViewRepresentable {
+    @Environment(\.keyboardStaysOnTapAway) private var stays
+
     /// System alerts own their keyboard. Ending editing from the presenting
     /// window can move an alert's button out from under the first tap.
     static func shouldDismiss(from view: UIView?) -> Bool {
@@ -42,7 +57,7 @@ struct TapAwayInstaller: UIViewRepresentable {
         view.coordinator = context.coordinator
         return view
     }
-    func updateUIView(_ uiView: InstallerView, context: Context) {}
+    func updateUIView(_ uiView: InstallerView, context: Context) { context.coordinator.isOn = !stays }
     static func dismantleUIView(_ uiView: InstallerView, coordinator: Coordinator) { coordinator.attach(to: nil) }
 
     final class InstallerView: UIView {
@@ -55,6 +70,7 @@ struct TapAwayInstaller: UIViewRepresentable {
 
     final class Coordinator: NSObject, UIGestureRecognizerDelegate {
         private weak var window: UIWindow?
+        var isOn = true
         private lazy var recognizer: UITapGestureRecognizer = {
             let tap = UITapGestureRecognizer(target: self, action: #selector(tapped))
             tap.cancelsTouchesInView = false
@@ -73,7 +89,7 @@ struct TapAwayInstaller: UIViewRepresentable {
         @objc private func tapped() { window?.endEditing(true) }
 
         func gestureRecognizer(_ gestureRecognizer: UIGestureRecognizer, shouldReceive touch: UITouch) -> Bool {
-            TapAwayInstaller.shouldDismiss(from: touch.view)
+            isOn && TapAwayInstaller.shouldDismiss(from: touch.view)
         }
 
         func gestureRecognizer(_ gestureRecognizer: UIGestureRecognizer,

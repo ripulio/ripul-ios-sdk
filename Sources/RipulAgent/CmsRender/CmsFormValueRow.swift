@@ -11,6 +11,8 @@ struct CmsFormValueRow: View {
     @Binding var date: Date
     @Binding var toggle: Bool
     let placeholder: String
+    /// What a switch says when it is on, where that is more than On: the calendar a copy goes to.
+    var on: String? = nil
     @State private var open = false
     @Environment(\.dynamicTypeSize) private var textSize
 
@@ -46,13 +48,13 @@ struct CmsFormValueRow: View {
                 .frame(minHeight: 44)
         case .toggle:
             Button { toggle.toggle() } label: {
-                Label(toggle ? "On" : "Off", systemImage: input.icon ?? (toggle ? "checkmark.circle" : "circle"))
+                Label(toggle ? on ?? "On" : "Off", systemImage: input.icon ?? (toggle ? "checkmark.circle" : "circle"))
                     .labelStyle(.titleAndIcon)
                     .frame(minHeight: 44)
             }
             .buttonStyle(.plain)
             .accessibilityLabel(input.displayLabel)
-            .accessibilityValue(toggle ? "On" : "Off")
+            .accessibilityValue(toggle ? on ?? "On" : "Off")
         case .dateTime:
             Button { open = true } label: {
                 HStack(spacing: 8) {

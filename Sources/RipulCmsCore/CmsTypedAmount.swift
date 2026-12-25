@@ -36,6 +36,12 @@ package enum CmsTypedAmount {
         return Double(figures(text).trimmingCharacters(in: .whitespacesAndNewlines).replacingOccurrences(of: ",", with: "."))
     }
 
+    /// Whether somebody has typed figures that can't be read as the amount a box holds. A start such as "£" isn't wrong yet.
+    package static func isUnread(_ text: String, format: String?) -> Bool {
+        guard let kind = format.flatMap(Kind.init), text.contains(where: \.isNumber) else { return false }
+        return read(text, as: kind) == nil
+    }
+
     /// An amount with its pennies, as it is shown: 12.5 is 12.50. What isn't one is left as it was typed.
     package static func shown(_ text: String, as kind: Kind = .amount) -> String {
         guard let read = read(text, as: kind) else { return text }

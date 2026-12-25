@@ -17,7 +17,8 @@ import ActivityKit
 ///     after: { activity: { query: "running_shift", title: "{job}",
 ///              subtitle: "WAC'd in at {wac_in_at|HH:mm}", start: "wac_in_at",
 ///              minusSeconds: "live.break_seconds", pausedAt: "live.break_started_at",
-///              label: "Worked", pausedLabel: "On break", open: { page: "shift_now" } } }
+///              label: "Worked", pausedLabel: "On break", open: { page: "shift_now" },
+///              buttons: [{ label: "End break", when: "paused", open: { page: "shift_now" } }] } }
 struct CmsRunningRecordSpec: Equatable {
     var query: String
     var key: String
@@ -25,6 +26,13 @@ struct CmsRunningRecordSpec: Equatable {
     var subtitle: String?
     var timer: CmsElapsedTimer
     var openPage: String?
+    var buttons = [Button]()
+
+    /// A press under it in the Dynamic Island, and the page it opens. `paused`: only while it is, or isn't.
+    struct Button: Equatable {
+        var label, page: String
+        var paused: Bool?
+    }
 
     init?(_ json: CmsJSON?) {
         guard let o = json?.objectValue, let query = o.string("query"), !query.isEmpty,
@@ -37,6 +45,10 @@ struct CmsRunningRecordSpec: Equatable {
         for k in ["minusSeconds", "pausedAt", "label", "pausedLabel"] { if let v = o[k] { props[k] = v } }
         timer = CmsElapsedTimer(props)
         openPage = o.object("open")?.string("page")
+        buttons = (o["buttons"]?.arrayValue ?? []).compactMap { raw in
+            guard let b = raw.objectValue, let label = b.string("label"), !label.isEmpty, let page = b.object("open")?.string("page") ?? openPage, !page.isEmpty else { return nil }
+            return .init(label: label, page: page, paused: ["paused": true, "running": false][b.string("when") ?? ""])
+        }
     }
 
     /// Every spec the site's mutations declare, one per query.
@@ -158,7 +170,10 @@ struct CmsRunningActivitySync: ViewModifier {
             let attributes = CmsRunningActivityAttributes(
                 siteId: siteId, query: spec.query, recordKey: entry.key, title: entry.title,
                 accentHex: runtime.themeConfig?.tokens.colours(dark: false)[.primary],
-                url: CmsRunningActivityLink.url(page: spec.openPage))
+                url: CmsRunningActivityLink.url(page: spec.openPage),
+                buttons: spec.buttons.compactMap { button in
+                    CmsRunningActivityLink.url(page: button.page).map { CmsRunningActivityButton(label: button.label, url: $0, paused: button.paused) }
+                })
             do {
                 _ = try Activity.request(attributes: attributes, content: ActivityContent(state: entry.state, staleDate: nil), pushType: nil)
                 CmsFeatureLog.logger.notice("running record activity started (\(spec.query, privacy: .public))")

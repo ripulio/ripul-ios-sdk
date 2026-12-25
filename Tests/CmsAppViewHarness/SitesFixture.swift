@@ -78,6 +78,15 @@ struct SitesFixture: View {
                             """#.utf8)).objectValue { document.insert(block, in: SitePlace(pageId: home), at: rows) }
                     }
                 }
+                // `--outlined`: at the head of the home page, two blocks with names, and between them one that holds another.
+                if CommandLine.arguments.contains("--outlined"), let home = document.page(slug: "home")?.string("id") {
+                    for block in [#"{"id":"last","slug":"last_words","type":"text","name":"Last","props":{"text":"Words of the last"}}"#, #"""
+                        {"id":"group","slug":"group","type":"section","name":"Group","props":{"title":"In a group"},"children":{"layout":"list","items":[
+                          {"id":"inside","slug":"inside","type":"text","name":"Inside","props":{"text":"Words of the one inside"}}]}}
+                        """#, #"{"id":"first","slug":"first_words","type":"text","name":"First","props":{"text":"Words of the first"}}"#] {
+                        if let block = try? SiteJSON.decode(Data(block.utf8)).objectValue { document.insert(block, in: SitePlace(pageId: home), at: 0) }
+                    }
+                }
                 // One that nobody opens, for the list to be cleared of.
                 let old = SiteDocument(json: ["id": .string("cms_old"), "name": .string("Old copy"), "updatedAt": .string("2026-10-31T00:00:00.000Z"), "pages": .array([])])
                 // `--with-website`: and one that shows the site's pages, which goes with it.

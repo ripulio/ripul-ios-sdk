@@ -266,11 +266,26 @@ private struct CmsWidgetPresser: ViewModifier {
             .onReceive(runtime.widgetPress) { press in
                 guard let press, let action = press.link.run else { return }
                 runtime.widgetPress.value = nil
-                Task { await run(action, press.link, when: press.when, ours: press.ours) }
+                Task { await run(action, press.link, when: press.when, ours: press.ours, late: press.late) }
+            }
+            .onReceive(runtime.formAsked) { asked in
+                guard let asked else { return }
+                runtime.formAsked.value = nil
+                present(asked)
             }
     }
 
-    private func run(_ action: String, _ link: CmsWidgetLink, when: CmsJSON?, ours: Bool) async {
+    /// The form an address asked for, empty. One that asks for nothing isn't opened: an address never does anything by itself.
+    private func present(_ asked: CmsSiteLinks.Form) {
+        guard let action = CmsSiteLinks.presents(asked, runtime.mutationDefs[asked.mutation]) else {
+            CmsFeatureLog.logger.error("[CMS links] \(asked.mutation, privacy: .public) has no form to open")
+            return
+        }
+        if let need = CmsNeed(asked.needs), !runtime.allows(need, row: nil, then: action, query: nil) { return }
+        _ = runner.perform(action, label: runtime.mutationDefs[asked.mutation]?.name ?? "", row: nil, query: nil, runtime: runtime, openURL: { _ in })
+    }
+
+    private func run(_ action: String, _ link: CmsWidgetLink, when: CmsJSON?, ours: Bool, late: Bool) async {
         guard !pressing else { return }
         pressing = true
         // Someone who has started a shift puts the phone away: this isn't left half-way.
@@ -281,14 +296,24 @@ private struct CmsWidgetPresser: ViewModifier {
             CmsFeatureLog.logger.error("[CMS widget] \(action, privacy: .public) not run: the link isn't from one of this app's widgets")
             return
         }
+        let name = runtime.mutationDefs[action]?.name ?? "OK"
+        // It never acts later by itself, and never leaves somebody thinking it did.
+        func notDone(_ why: String) {
+            CmsFeatureLog.logger.notice("[CMS widget] \(action, privacy: .public) not run, and said so")
+            runner.failure = "“\(name)” wasn’t done, because " + why
+        }
+        if late { return notDone("it was pressed a while ago. Press it again if you still want to.") }
         // The page is drawn from what the app has kept, a moment before the session can say what is true now.
         await runtime.client.launchSession?.opened()
-        guard await runtime.holds(when) else {
+        switch await runtime.holds(when) {
+        case true?: break
+        case false?:
             CmsFeatureLog.logger.notice("[CMS widget] \(action, privacy: .public) not run: it no longer applies")
             return
+        case nil: return notDone("we couldn’t check whether it still can be. Check your connection and try again.")
         }
         CmsFeatureLog.logger.notice("[CMS widget] \(action, privacy: .public) from a tap")
-        _ = await runner.perform(.run(action, inputs: link.inputs, pending: nil), label: runtime.mutationDefs[action]?.name ?? "OK",
+        _ = await runner.perform(.run(action, inputs: link.inputs, pending: nil), label: name,
                                  row: nil, query: nil, runtime: runtime, openURL: { _ in })?.value
     }
 }

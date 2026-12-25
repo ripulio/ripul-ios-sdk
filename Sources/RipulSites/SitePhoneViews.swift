@@ -53,6 +53,7 @@ struct SitePhoneScreen: View {
     }
 }
 
+#if targetEnvironment(macCatalyst)
 /// The site's pages, to put one on a phone.
 private struct SitePhonePageMenu: View {
     @ObservedObject var phone: SitePhone
@@ -65,16 +66,9 @@ private struct SitePhonePageMenu: View {
                 workspace.activeID = phone.id
             }
         }
-        #if !targetEnvironment(macCatalyst)
-        Section { // theme-exempt: a menu's groups, not a list's
-            Button("New Page…", systemImage: "plus") { workspace.isNamingPage = true }
-            Button("All Pages…", systemImage: "doc.on.doc") { workspace.lists = .pages }
-        }
-        #endif
     }
 }
 
-#if targetEnvironment(macCatalyst)
 /// What stands over a phone on a Mac's desk: its page, its model, and a way to put it away.
 struct SitePhoneTitle: View {
     @ObservedObject var phone: SitePhone
@@ -140,102 +134,6 @@ struct SitePhoneTitle: View {
     }
 }
 #else
-/// Over a phone on an iPhone's own screen: which page it is on, and which iPhone it is. Each is the app's glass button,
-/// the size of a finger.
-struct SitePhoneButtons: View {
-    static let height: CGFloat = 44
-    @ObservedObject var phone: SitePhone
-    @ObservedObject var workspace: SiteWorkspace
-    /// Side by side there is less room, and the model goes by its number.
-    let isShort: Bool
-    @ObservedObject private var float = SitePhoneFloat.shared
-
-    var body: some View {
-        RipulGlassCluster(spacing: SitePhoneNames.gap) {
-            SitePhoneNames { page; model }
-            if !isShort, !phone.isFloating {
-                button("arrow.up.left.and.arrow.down.right", "Fill the Screen", "fill") { workspace.activeID = phone.id; workspace.isFilled = true }
-                if float.hasPlace { button("pip.enter", "Float Over the App", "float") { SitePhoneFloat.shared.float(phone, of: workspace) } }
-            }
-        }
-        .buttonStyle(.plain)
-    }
-
-    private func button(_ symbol: String, _ label: LocalizedStringKey, _ id: String, _ action: @escaping () -> Void) -> some View {
-        Button { withAnimation(.snappy, action) } label: {
-            Image(systemName: symbol).font(.ripul(SiteText.label, weight: .semibold)).foregroundStyle(.ripul(.text))
-                .frame(width: Self.height, height: Self.height)
-                .contentShape(Circle())
-                .ripulGlassCapsule()
-        }
-        .accessibilityLabel(label)
-        .accessibilityIdentifier("Sites.phone.\(id)")
-    }
-
-    private var page: some View {
-        RipulMenu { SitePhonePageMenu(phone: phone, workspace: workspace) } label: { label(workspace.page(phone.pageId)?.title ?? "Page") }
-            .accessibilityLabel("Page: \(workspace.page(phone.pageId)?.title ?? "")")
-            .accessibilityIdentifier("Sites.phone.page")
-    }
-
-    private var model: some View {
-        RipulMenu {
-            SitePhoneSizeMenu(phone: phone, workspace: workspace)
-            if isShort, float.hasPlace, !phone.isFloating { Button("Float Over the App", systemImage: "pip.enter") { withAnimation(.snappy) { SitePhoneFloat.shared.float(phone, of: workspace) } } }
-            if workspace.phones.count > 1 { Button("Remove This Phone", systemImage: "xmark") { withAnimation(.snappy) { workspace.close(phone) } } }
-        } label: { label(isShort ? phone.setup.label : phone.setup.name) }
-            .accessibilityLabel("Phone: \(phone.setup.name)")
-            .accessibilityIdentifier("Sites.phone.size")
-    }
-
-    private func label(_ words: String) -> some View {
-        // Offered less than all of it takes, it goes without its arrow.
-        ViewThatFits(in: .horizontal) {
-            HStack(spacing: isShort ? 4 : 6) {
-                name(words)
-                Image(systemName: "chevron.down").font(.ripul(SiteText.tiny, weight: .semibold)).foregroundStyle(.ripul(.textSecondary))
-            }
-            name(words)
-        }
-        .padding(.horizontal, isShort ? 11 : 16)
-        .frame(height: Self.height)
-        .contentShape(Capsule())
-        .ripulGlassCapsule()
-    }
-
-    private func name(_ words: String) -> some View {
-        Text(verbatim: words).font(.ripul(isShort ? SiteText.small : SiteText.label, weight: .semibold)).foregroundStyle(.ripul(.text)).lineLimit(1)
-    }
-}
-
-/// A phone's page and its model over it, whole and with their arrows where there is room. Then both go without the arrows,
-/// and only then does the page's name give way, never so far that nothing of it can be read.
-private struct SitePhoneNames: Layout {
-    static let gap: CGFloat = 8
-    private static let least: CGFloat = 72
-
-    func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
-        CGSize(width: widths(proposal.width, subviews).reduce(Self.gap, +), height: subviews.map { $0.sizeThatFits(.unspecified).height }.max() ?? 0)
-    }
-
-    func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
-        var x = bounds.minX
-        for (name, width) in zip(subviews, widths(bounds.width, subviews)) {
-            name.place(at: CGPoint(x: x, y: bounds.minY), proposal: ProposedViewSize(width: width, height: bounds.height))
-            x += width + Self.gap
-        }
-    }
-
-    private func widths(_ room: CGFloat?, _ names: Subviews) -> [CGFloat] {
-        // A point more than each takes: offered exactly that, a name whose width is a fraction was found not to fit in it.
-        let whole = names.map { $0.sizeThatFits(.unspecified).width + 1 }
-        guard let room, whole.count == 2, whole[0] + Self.gap + whole[1] > room else { return whole }
-        let bare = zip(names, whole).map { $0.sizeThatFits(ProposedViewSize(width: $1 - 2, height: nil)).width + 1 }
-        let page = min(bare[0], max(Self.least, room - Self.gap - bare[1]))
-        return [page, max(0, min(bare[1], room - Self.gap - page))]
-    }
-}
-
 /// On a phone's corner while several stand side by side, as on Safari's tabs: this one goes.
 struct SitePhoneRemover: View {
     @ObservedObject var phone: SitePhone

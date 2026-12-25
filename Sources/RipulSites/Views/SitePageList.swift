@@ -21,6 +21,7 @@ struct SitePageList: View {
 
     var body: some View {
         SitesPage(slug: "site_pages", rows: ["host:site_pages": workspace.pages.map(line), "host:site_pages_state": [["surface": .string(Self.isMac ? "plain" : "card")]]], isSheet: !Self.isMac, act: act)
+            .siteList("Pages", adding: .init(words: "New Page") { workspace.isNamingPage = true })
             .ripulAlert("Rename Page", isPresented: Binding(get: { renames != nil }, set: { if !$0 { renames = nil } })) {
                 TextField("Name", text: $newName)
                 Button("Cancel", role: .cancel) {}

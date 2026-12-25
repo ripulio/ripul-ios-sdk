@@ -222,6 +222,42 @@ struct CmsBlockFrameModifier: ViewModifier {
     }
 }
 
+/// A row of nothing but content: each as wide as it wants to be wherever there is room for them all, as in the web's flex
+/// row. A stack offers each an equal share first, and so cuts a name in a box beside a short word with room to spare.
+struct CmsContentRowLayout<Stack: Layout>: Layout {
+    /// An `HStackLayout`.
+    let stack: Stack
+
+    static var layoutProperties: LayoutProperties { Stack.layoutProperties }
+
+    func makeCache(subviews: Subviews) -> Stack.Cache { stack.makeCache(subviews: subviews) }
+    func updateCache(_ cache: inout Stack.Cache, subviews: Subviews) { stack.updateCache(&cache, subviews: subviews) }
+    func spacing(subviews: Subviews, cache: inout Stack.Cache) -> ViewSpacing { stack.spacing(subviews: subviews, cache: &cache) }
+
+    func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout Stack.Cache) -> CGSize {
+        stack.sizeThatFits(proposal: offer(proposal, to: subviews, &cache), subviews: subviews, cache: &cache)
+    }
+
+    func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout Stack.Cache) {
+        stack.placeSubviews(in: bounds, proposal: offer(proposal, to: subviews, &cache), subviews: subviews, cache: &cache)
+    }
+
+    func explicitAlignment(of guide: HorizontalAlignment, in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout Stack.Cache) -> CGFloat? {
+        stack.explicitAlignment(of: guide, in: bounds, proposal: offer(proposal, to: subviews, &cache), subviews: subviews, cache: &cache)
+    }
+
+    func explicitAlignment(of guide: VerticalAlignment, in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout Stack.Cache) -> CGFloat? {
+        stack.explicitAlignment(of: guide, in: bounds, proposal: offer(proposal, to: subviews, &cache), subviews: subviews, cache: &cache)
+    }
+
+    /// No width at all where they all fit, so each has its own. Else the width there is, for the stack to share out.
+    private func offer(_ proposal: ProposedViewSize, to subviews: Subviews, _ cache: inout Stack.Cache) -> ProposedViewSize {
+        guard let width = proposal.width, width.isFinite, width > 0 else { return proposal }
+        let own = ProposedViewSize(width: nil, height: proposal.height)
+        return stack.sizeThatFits(proposal: own, subviews: subviews, cache: &cache).width <= width + 0.5 ? own : proposal
+    }
+}
+
 /// Children side by side, wrapping onto the next line when the next one doesn't
 /// fit: a CSS flex row with `flex-wrap: wrap`. Each child is offered the whole
 /// width, so a line of text keeps one line when it can.

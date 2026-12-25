@@ -125,7 +125,7 @@ A page left on screen is read again as somebody comes back to the app (SDK 0.10.
 - **Back means back from the background.** A notification pulled down, or the app switcher opened and closed, isn't.
 - **Midnight**, with the app open or away: everything that has an age is old, and what marks today (the calendar's day, its Today button) is drawn again.
 
-It is `CmsReturnSync`, on `CmsAppView` and on a `CmsPageView`, and `CmsRuntime.cameBack(to:)`. The website does the same as its tab is shown again or its window has the focus again (`comingBack.ts`). Views (`views`) have no age of their own yet and are left alone.
+It is `CmsReturnSync`, on `CmsAppView` and on a `CmsPageView`, and `CmsRuntime.cameBack(to:)`. The website does the same as its tab is shown again or its window has the focus again (`comingBack.ts`). A view (`views`) is as old as its base query's rows may be, on both, from SDK 0.10.8; before that it was left alone.
 
 ## Who sees which tab
 

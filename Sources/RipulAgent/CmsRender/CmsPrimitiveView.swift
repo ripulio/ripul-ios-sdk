@@ -406,6 +406,7 @@ private struct CmsPrimitiveInteractiveBody: View {
         .modifier(CmsPrimitiveDropTarget(
             action: hasDrop ? dropAction : nil,
             refuses: node.dropRefuses ?? [],
+            isBetween: node.dropsBetween,
             row: node.row,
             radius: CGFloat(node.radius ?? 0),
             isTargeted: $dropTargeted,
@@ -546,6 +547,16 @@ private struct CmsPrimitiveDrawnBody: View {
 
     // MARK: The box every node has
 
+    /// iOS's glass, in the node's own shape. It answers a finger where there is something to press.
+    private var glass: CmsOptGlass.Kind? {
+        guard node.isGlass else { return nil }
+        let corner = CGFloat(node.radius ?? 0)
+        return .init(corner: corner >= 999 ? nil : corner, tint: node.background.map { resolveColor($0).opacity(node.backgroundOpacity ?? 1) },
+                     isPressed: !node.disabled && (node.tap != nil || node.menu?.isEmpty == false))
+    }
+
+    // Named no more often than it is: each mention of `inner` here doubles the type of everything in it, and the optimiser
+    // gives up on that long before a debug build does.
     @ViewBuilder
     private func framed<V: View>(_ inner: V) -> some View {
         // A ring round some words sizes itself: it grows with them.
@@ -561,8 +572,8 @@ private struct CmsPrimitiveDrawnBody: View {
         }
         let hasBoxFrame = paddingInsets != nil || aspect != nil || widthPts != nil || heightPts != nil || minH != nil || maxW != nil || maxH != nil
 
-        let bgColor: Color? = node.background.map { resolveColor($0).opacity(node.backgroundOpacity ?? 1) }
-        let borderColor: Color? = node.border.map { resolveColor($0).opacity(node.borderOpacity ?? 1) }
+        let bgColor: Color? = node.isGlass ? nil : node.background.map { resolveColor($0).opacity(node.backgroundOpacity ?? 1) } ?? (node.mayHaveBackground ? .clear : nil)
+        let borderColor: Color? = node.border.map { resolveColor($0).opacity(node.borderOpacity ?? 1) } ?? (node.mayHaveBorder ? .clear : nil)
         let borderWidth = CGFloat(node.borderWidth ?? 1)
         let isDashed = node.borderStyle == "dashed"
         let cornerRadius = CGFloat(node.radius ?? 0)
@@ -572,10 +583,12 @@ private struct CmsPrimitiveDrawnBody: View {
         let clipCapsuleOverlay = isCapsuleOrCircle && node.kind == "overlay"
         let shouldClip = clipCapsuleOverlay || (!isCapsuleOrCircle && needsRoundedClip)
 
-        if !hasBoxFrame && bgColor == nil && borderColor == nil && !shouldClip {
+        let glass = glass
+        if !hasBoxFrame && bgColor == nil && borderColor == nil && !shouldClip && glass == nil && node.hover == nil {
             inner
         } else {
-            let overlayBorder = borderColor != nil && !isDashed && (node.kind == "overlay" || node.kind == "image" || node.kind == "hostSlot")
+            // Under them it would be hidden: they are drawn to their edges.
+            let overlayBorder = borderColor != nil && !isDashed && ["overlay", "image", "shape", "hostSlot"].contains(node.kind)
             inner.modifier(CmsPrimitiveBoxModifier(
                 padding: paddingInsets,
                 aspect: aspect,
@@ -594,7 +607,9 @@ private struct CmsPrimitiveDrawnBody: View {
                 cornerRadius: cornerRadius,
                 isCapsuleOrCircle: isCapsuleOrCircle,
                 shouldClip: shouldClip,
-                boxShape: (shouldClip || (borderColor != nil && isDashed && isCapsuleOrCircle)) ? boxShape : nil
+                boxShape: (shouldClip || (borderColor != nil && isDashed && isCapsuleOrCircle)) ? boxShape : nil,
+                glass: glass,
+                hover: node.hover == nil ? nil : { say(node.hover, ["hovering": $0 ? "true" : "false"]) }
             ))
         }
     }
@@ -644,6 +659,19 @@ private struct CmsPrimitiveDrawnBody: View {
 
     // MARK: Each kind
 
+    private var inARow: some View {
+        CmsPrimitiveChildList(items: node.children ?? []) { child in
+            CmsPrimitiveView(node: child, theme: theme, hostActions: hostActions, hasCatchAllHostAction: hasCatchAllHostAction, hostSlots: hostSlots, standalone: standalone, perform: perform)
+                .layoutPriority(Self.rowPriority(child))
+        }
+    }
+
+    /// Nothing in it takes the room that is left, and something in it is more than words: what a stack may cut with room to spare.
+    private var isOfContent: Bool {
+        guard let children = node.children, children.count > 1 else { return false }
+        return children.contains { ["row", "stack", "overlay"].contains($0.kind) } && children.allSatisfy { $0.rowPriority == 1 && !$0.holdsTyping }
+    }
+
     @ViewBuilder
     private var content: some View {
         switch node.kind {
@@ -671,15 +699,12 @@ private struct CmsPrimitiveDrawnBody: View {
                         CmsPrimitiveView(node: child, theme: theme, hostActions: hostActions, hasCatchAllHostAction: hasCatchAllHostAction, hostSlots: hostSlots, standalone: standalone, perform: perform)
                     }
                 }
+            } else if isOfContent {
+                CmsContentRowLayout(stack: HStackLayout(alignment: vertical(node.align), spacing: CGFloat(node.gap ?? 0))) { inARow }
             } else {
                 // The web's flex row: each child that fits its content takes its ideal
                 // width first, and a spacer (or a `fill` child) has what is left.
-                HStack(alignment: vertical(node.align), spacing: CGFloat(node.gap ?? 0)) {
-                    CmsPrimitiveChildList(items: node.children ?? []) { child in
-                        CmsPrimitiveView(node: child, theme: theme, hostActions: hostActions, hasCatchAllHostAction: hasCatchAllHostAction, hostSlots: hostSlots, standalone: standalone, perform: perform)
-                            .layoutPriority(Self.rowPriority(child))
-                    }
-                }
+                HStack(alignment: vertical(node.align), spacing: CGFloat(node.gap ?? 0)) { inARow }
             }
         case "grid":
             let gap = CGFloat(node.gap ?? 0)
@@ -693,6 +718,9 @@ private struct CmsPrimitiveDrawnBody: View {
             }
         case "overlay":
             overlay
+        case "fits":
+            // The fullest of them that fits, and only that one is there.
+            ViewThatFits(in: .horizontal) { children }
         case "scroll":
             scroll
         case "spacer":
@@ -738,7 +766,7 @@ private struct CmsPrimitiveDrawnBody: View {
         case "searchField":
             searchField
         case "textField":
-            CmsTextFieldControl(node: node, theme: theme, color: resolveColor(node.color, defaultRole: .text), say: say)
+            CmsTextFieldControl(node: node, theme: theme, color: resolveColor(node.color, defaultRole: .text), hint: node.placeholderColor.map { resolveColor($0) }, say: say)
         case "stepper":
             CmsStepperControl(node: node, say: say)
         case "colorWell":
@@ -853,16 +881,21 @@ private struct CmsPrimitiveDrawnBody: View {
 
     private var text: some View { text(node.text ?? "") }
 
-    @ViewBuilder
-    private func text(_ rawText: String) -> some View {
-        let style = node.style ?? "body"
-        let explicitWeight: Font.Weight? = switch node.weight {
+    /// The one written on the node, if any is.
+    private var explicitWeight: Font.Weight? {
+        switch node.weight {
         case "medium": .medium
         case "semibold": .semibold
         case "bold": .bold
         case "regular": .regular
         default: nil
         }
+    }
+
+    @ViewBuilder
+    private func text(_ rawText: String) -> some View {
+        let style = node.style ?? "body"
+        let explicitWeight = explicitWeight
         let weight: Font.Weight = explicitWeight ?? (style == "headline" ? .semibold : .regular)
         let hasWaiting = rawText.contains(CmsPrimitives.waitingMark)
         let pureWaiting = hasWaiting && rawText.replacingOccurrences(of: CmsPrimitives.waitingMark, with: "")
@@ -974,8 +1007,10 @@ private struct CmsPrimitiveDrawnBody: View {
             accent: resolveColor(node.color, defaultRole: .accent),
             inactiveColor: resolveColor(node.inactiveColor, defaultRole: .text),
             disabled: node.disabled,
-            track: node.look == "track",
+            look: node.look,
             theme: theme,
+            name: node.testId,
+            height: points(node.height),
             onSelect: { opt in
                 if let rawAction = opt.action, let act = CmsCardAction(rawAction) {
                     perform(act, opt.row ?? node.row)
@@ -1152,7 +1187,7 @@ private struct CmsPrimitiveDrawnBody: View {
             Circle().fill(theme.surfaceMuted).frame(width: size, height: size)
         } else if let symbol = node.sf ?? node.name.map({ CmsNavIcon.symbol(for: $0) ?? $0 }) {
             let glyph = Image(systemName: symbol)
-                .font(.system(size: CGFloat(node.size ?? 20)))
+                .font(.system(size: CGFloat(node.size ?? 20), weight: explicitWeight ?? .regular))
                 .foregroundStyle(resolveColor(node.color, defaultRole: .text))
             if let degrees = node.rotate {
                 CmsRotatableIcon(glyph: glyph, degrees: degrees)
@@ -1511,6 +1546,7 @@ private struct CmsPrimitiveMenuRows: View {
                 Button(role: entry.item.destructive ? .destructive : nil) {
                     if let action = entry.action { perform(action, entry.item.row ?? row) }
                 } label: { label(entry.item) }
+                    .disabled(entry.item.disabled)
             } else {
                 // Erased: a view that holds itself has no type of its own.
                 RipulMenu { MenuIcons { AnyView(CmsPrimitiveMenuRows(entries: entry.behind, row: row, perform: perform)) } } label: { label(entry.item) }
@@ -1567,25 +1603,34 @@ private struct CmsPrimitiveDropTarget: ViewModifier {
     let action: CmsCardAction?
     /// What doesn't go here.
     let refuses: [String]
+    /// What is let go of goes beside it, on the side a line is on.
+    let isBetween: Bool
     let row: [String: CmsJSON]?
     let radius: CGFloat
     @Binding var isTargeted: Bool
     let perform: (CmsCardAction, [String: CmsJSON]?) -> Void
+    @State private var height: CGFloat = 0
+    @State private var isAfter = false
 
     func body(content: Content) -> some View {
         #if canImport(UniformTypeIdentifiers)
         if let action {
             content
                 .overlay {
-                    if isTargeted {
+                    if isTargeted, !isBetween {
                         RoundedRectangle(cornerRadius: radius > 0 ? radius : 14, style: .continuous)
                             .strokeBorder(Color.accentColor, lineWidth: 2)
                             .allowsHitTesting(false)
                     }
                 }
-                .onDrop(of: Self.texts, delegate: Drop(refuses: refuses, isTargeted: $isTargeted) { text in
+                .overlay(alignment: isAfter ? .bottom : .top) {
+                    if isTargeted, isBetween { Capsule().fill(Color.accentColor).frame(height: 3).offset(y: isAfter ? 1.5 : -1.5).allowsHitTesting(false) }
+                }
+                .onGeometryChange(for: CGFloat.self) { [isBetween] in isBetween ? $0.size.height : 0 } action: { height = $0 }
+                .onDrop(of: Self.texts, delegate: Drop(refuses: refuses, isTargeted: $isTargeted, moved: { if isBetween { isAfter = $0.y > height / 2 } }) { text in
                     var nextRow = row ?? [:]
                     nextRow["payload"] = .string(text)
+                    if isBetween { nextRow["edge"] = .string(isAfter ? "after" : "before") }
                     perform(action, nextRow)
                 })
                 .animation(.snappy, value: isTargeted)
@@ -1605,17 +1650,19 @@ private extension CmsPrimitiveDropTarget {
     struct Drop: DropDelegate {
         let refuses: [String]
         @Binding var isTargeted: Bool
+        let moved: (CGPoint) -> Void
         let take: @MainActor (String) -> Void
 
         private var isRefused: Bool { CmsDragged.text.map(refuses.contains) ?? false }
 
         // One that doesn't go here is taken all the same, to say so quietly: turned away, what is dragged wears a sign.
         func validateDrop(info: DropInfo) -> Bool { info.hasItemsConforming(to: texts) }
-        func dropEntered(info: DropInfo) { isTargeted = !isRefused }
+        func dropEntered(info: DropInfo) { moved(info.location); isTargeted = !isRefused }
         func dropExited(info: DropInfo) { isTargeted = false }
-        func dropUpdated(info: DropInfo) -> DropProposal? { DropProposal(operation: isRefused ? .cancel : .move) }
+        func dropUpdated(info: DropInfo) -> DropProposal? { moved(info.location); return DropProposal(operation: isRefused ? .cancel : .move) }
 
         func performDrop(info: DropInfo) -> Bool {
+            moved(info.location)
             isTargeted = false
             guard !isRefused, let provider = info.itemProviders(for: texts).first(where: { $0.canLoadObject(ofClass: NSString.self) }) else { return false }
             _ = provider.loadObject(ofClass: NSString.self) { object, _ in
@@ -1807,6 +1854,9 @@ private struct CmsPrimitiveBoxModifier: ViewModifier {
     let isCapsuleOrCircle: Bool
     let shouldClip: Bool
     let boxShape: AnyShape?
+    let glass: CmsOptGlass.Kind?
+    /// Told as a pointer comes over it and as it leaves.
+    let hover: ((Bool) -> Void)?
 
     func body(content: Content) -> some View {
         content
@@ -1830,6 +1880,32 @@ private struct CmsPrimitiveBoxModifier: ViewModifier {
                 boxShape: boxShape
             ))
             .modifier(CmsOptClip(shape: shouldClip ? boxShape : nil))
+            .modifier(CmsOptGlass(glass: glass))
+            .modifier(CmsOptHover(over: hover))
+    }
+}
+
+/// iOS's glass behind something, in its own shape.
+private struct CmsOptGlass: ViewModifier {
+    struct Kind { let corner: CGFloat?; let tint: Color?; let isPressed: Bool }
+    let glass: Kind?
+
+    func body(content: Content) -> some View {
+        if let glass {
+            if let corner = glass.corner {
+                content.modifier(RipulGlassSurfaceModifier(shape: RoundedRectangle(cornerRadius: corner, style: .continuous), interactive: glass.isPressed, tint: glass.tint, liveGlass: true))
+            } else {
+                content.ripulGlassCapsule(interactive: glass.isPressed, tint: glass.tint)
+            }
+        } else { content }
+    }
+}
+
+private struct CmsOptHover: ViewModifier {
+    let over: ((Bool) -> Void)?
+
+    func body(content: Content) -> some View {
+        if let over { content.onHover(perform: over) } else { content }
     }
 }
 
@@ -2988,11 +3064,17 @@ private struct CmsSegmentedPrimitiveView: View {
     let accent: Color
     let inactiveColor: Color
     let disabled: Bool
-    let track: Bool
+    let look: String?
     let theme: CmsPortalTheme
+    /// What a test finds it by. Each of its options is that and its own value.
+    let name: String?
+    let height: CGFloat?
     let onSelect: (CmsPrimitive.SegmentedOption) -> Void
 
     @State private var localValue: String
+    /// What was pressed a moment ago, and over what. It shows at once, until the page says what it has now.
+    @State private var pressed: Pressed?
+    private struct Pressed: Equatable { let value: String, over: String }
 
     init(
         value: String,
@@ -3000,8 +3082,10 @@ private struct CmsSegmentedPrimitiveView: View {
         accent: Color,
         inactiveColor: Color,
         disabled: Bool,
-        track: Bool,
+        look: String?,
         theme: CmsPortalTheme,
+        name: String?,
+        height: CGFloat?,
         onSelect: @escaping (CmsPrimitive.SegmentedOption) -> Void
     ) {
         self.value = value
@@ -3009,7 +3093,9 @@ private struct CmsSegmentedPrimitiveView: View {
         self.accent = accent
         self.inactiveColor = inactiveColor
         self.disabled = disabled
-        self.track = track
+        self.look = look
+        self.name = name
+        self.height = height
         self.theme = theme
         self.onSelect = onSelect
         _localValue = State(initialValue: value)
@@ -3026,7 +3112,11 @@ private struct CmsSegmentedPrimitiveView: View {
 
     var body: some View {
         Group {
-            if track { raised } else { outlined }
+            switch look {
+            case "track": raised
+            case "glass": glass
+            default: outlined
+            }
         }
         .opacity(disabled ? 0.55 : 1)
         .onChange(of: value) { _, next in
@@ -3039,8 +3129,34 @@ private struct CmsSegmentedPrimitiveView: View {
             theme: theme,
             options: options.map { .init(value: $0.value, label: $0.label, symbol: $0.sf, disabled: $0.disabled) },
             selection: Binding(get: { activeValue }, set: { next in options.first { $0.value == next }.map(choose) }),
-            disabled: disabled, chosen: accent, other: inactiveColor
+            disabled: disabled, chosen: accent, other: inactiveColor, height: height
         )
+    }
+
+    private func identifier(of option: CmsPrimitive.SegmentedOption) -> String? { name.map { "\($0).\(option.value)" } }
+
+    /// The app's own, for what stands over other things.
+    ///
+    /// Worked out from the page's value and never kept beside it: one of several versions of a row (`fits`) is made before
+    /// it is shown and told of nothing meanwhile, so a value it kept would be the one there was when it was made.
+    private var glass: some View {
+        let named = options.filter { $0.hasLabel || $0.sf == nil }.count, acts = options.contains { $0.action != nil }
+        let shown = !acts ? localValue : pressed.flatMap { $0.over == value ? $0.value : nil } ?? value
+        return RipulGlassSegmentedControl(
+            selection: Binding(get: { shown }, set: { next in
+                guard !disabled, let option = options.first(where: { $0.value == next }), !option.disabled, next != shown else { return }
+                if option.action != nil { pressed = Pressed(value: next, over: value); onSelect(option) } else { localValue = next }
+            }),
+            segments: options.map { .init(option: $0.value, title: $0.hasLabel || $0.sf == nil ? $0.label : nil, systemImage: $0.sf, accessibilityLabel: $0.label, accessibilityIdentifier: identifier(of: $0)) },
+            denseLabels: named > 0 && named < options.count
+        )
+        // Not taken up by whoever was asked, it goes back.
+        .task(id: pressed) {
+            guard pressed != nil, (try? await Task.sleep(for: .seconds(2))) != nil else { return }
+            pressed = nil
+        }
+        // Their own names, whatever the whole of it is called.
+        .accessibilityElement(children: .contain)
     }
 
     private var outlined: some View {

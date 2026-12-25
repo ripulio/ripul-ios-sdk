@@ -937,6 +937,8 @@ private struct CmsAppTabsView: View {
         .modifier(CmsRunningActivitySync(runtime: runtime))
         .modifier(CmsWidgetSync(runtime: runtime))
         .modifier(CmsPlaceReminderSync(runtime: runtime))
+        .modifier(CmsTimeReminderSync(runtime: runtime))
+        .modifier(CmsCalendarCopySync(runtime: runtime))
         .modifier(CmsNotificationSync(runtime: runtime))
         .modifier(CmsAutoRunSync(runtime: runtime, tab: nav?.selected))
         .modifier(CmsReturnSync(runtime: runtime) { pageOnScreen })
@@ -963,8 +965,8 @@ private struct CmsAppTabsView: View {
             handle(request)
         }
         .onReceive(CmsWidgetLink.waiting) { link in
-            guard link != nil, nav != nil || !hasTabs, let link = CmsWidgetLink.take() else { return }
-            follow(link)
+            guard link != nil, nav != nil || !hasTabs, let (link, late) = CmsWidgetLink.take() else { return }
+            follow(link, late: late)
         }
         .onReceive(CmsSiteLinks.waiting) { waited in
             if waited != nil, nav != nil || !hasTabs { followAddress() }
@@ -1210,7 +1212,7 @@ private struct CmsAppTabsView: View {
             controller.pending = nil
             handle(request)
         }
-        if let link = CmsWidgetLink.take() { follow(link) }
+        if let (link, late) = CmsWidgetLink.take() { follow(link, late: late) }
         followAddress()
         followAnswer()
         if let nav {
@@ -1277,29 +1279,33 @@ private struct CmsAppTabsView: View {
     }
 
     /// Opens a link's page with what it says already chosen, so the page reads for that at once.
-    private func follow(_ link: CmsWidgetLink) {
+    private func follow(_ link: CmsWidgetLink, late: Bool) {
         let offer = runtime.widgets.value.lazy.compactMap { CmsWidgetDeclaration($0)?.offer(link) }.first
         if offer != nil { choose(link) }
         // Its action goes with its page: a plan that doesn't have the one doesn't run the other.
         if needsPlan(link.page, params: [:]) { return }
         open(link.page)
-        if let offer, link.run != nil { runtime.widgetPress.value = (link, offer["when"], false) }
+        if let offer, link.run != nil { runtime.widgetPress.value = (link, offer["when"], false, late) }
     }
 
     /// The page an address opens (`portalConfig.links`). The site says which, and what to take from it.
     private func followAddress() {
         guard let url = CmsSiteLinks.take(), let link = runtime.siteLinks.link(for: url) else { return }
         choose(link)
+        guard let form = runtime.siteLinks.form(for: url) else { return open(link.page) }
+        // Its form goes with its page: where the one can't be opened, neither is the other.
+        let opens = openableSlugs.contains(link.page) && !needsPlan(link.page, params: [:])
         open(link.page)
+        if opens { runtime.formAsked.value = form }
     }
 
     /// A press on one of the app's own notifications: its page, and what its button does there.
     private func followAnswer() {
-        guard let (link, when) = CmsWidgetLink.takeAnswer() else { return }
+        guard let (link, when, late) = CmsWidgetLink.takeAnswer() else { return }
         choose(link)
         if needsPlan(link.page, params: [:]) { return }
         open(link.page)
-        if link.run != nil { runtime.widgetPress.value = (link, when, true) }
+        if link.run != nil { runtime.widgetPress.value = (link, when, true, late) }
     }
 
     /// The row a page reads, and what is picked in its choice lists.

@@ -940,7 +940,10 @@ private struct CmsRichListBody: View, Equatable {
     @Environment(\.cmsListInPageScroll) private var listInPageScroll
     /// The page scrolls and not the list: its section host, or for a site's list a plain scroll view around the
     /// page's blocks. An app's own list keeps to the section host.
-    private var listScrollsWithPage: Bool { insideSectionScrollHost || (listInPageScroll && !theme.isHostTheme) }
+    private var listScrollsWithPage: Bool { drawsAsPagesOwn || (listInPageScroll && !theme.isHostTheme) }
+    @Environment(\.cmsListsAreHeldByHost) private var listsAreHeldByHost
+    /// Never in a lazy stack: a few rows are all there, and many come and go by the list's own hand.
+    private var drawsAsPagesOwn: Bool { insideSectionScrollHost || listsAreHeldByHost }
     @Environment(\.cmsSectionWidth) private var cmsSectionWidth
     @State private var batchBarClearance = MeasuredClearance()
     @State private var scrollPerfBox = CmsScrollPerfBox()
@@ -1338,7 +1341,7 @@ private struct CmsRichListBody: View, Equatable {
         let hideHeader = spec.grouping?.sectionHeaderHidden == true
         let spacing: CGFloat = effectiveSurface == "card" ? 18 : 0
         #if os(iOS)
-        let useEagerVStack = insideSectionScrollHost
+        let useEagerVStack = drawsAsPagesOwn
         #else
         let useEagerVStack = false
         #endif
@@ -1397,7 +1400,7 @@ private struct CmsRichListBody: View, Equatable {
             let groups = buildSectionGroups(entries: entries, sectionColumn: sectionCol)
             let hideHeader = spec.grouping?.sectionHeaderHidden == true
             #if os(iOS)
-            let useEagerVStack = insideSectionScrollHost
+            let useEagerVStack = drawsAsPagesOwn
             #else
             let useEagerVStack = false
             #endif
@@ -1585,7 +1588,7 @@ private struct CmsRichListBody: View, Equatable {
         if effectiveSurface == "cards" {
             let hasRowTap = spec.interactions?.tap != nil
             #if os(iOS)
-            let useEagerVStack = insideSectionScrollHost
+            let useEagerVStack = drawsAsPagesOwn
             #else
             let useEagerVStack = false
             #endif
@@ -1615,7 +1618,7 @@ private struct CmsRichListBody: View, Equatable {
         let verticalInset: CGFloat = spec.rowLayout != nil ? 10 : GlassRowGroupBackground.listRowInsets(for: nil).top
         let hasRowTap = spec.interactions?.tap != nil
         #if os(iOS)
-        let useEagerVStack = insideSectionScrollHost
+        let useEagerVStack = drawsAsPagesOwn
         #else
         let useEagerVStack = false
         #endif
@@ -3388,8 +3391,9 @@ private struct CmsOptionalScrollToRowAnchor: ViewModifier {
     let rowId: String
     func body(content: Content) -> some View {
         #if os(iOS)
-        if let req, req.rowId == rowId {
-            content.background { CmsScrollToRowAnchor(token: req.token) }
+        if let req {
+            // The row is the same row as it is asked for and after: a box in it keeps the keyboard.
+            content.background { if req.rowId == rowId { CmsScrollToRowAnchor(request: req) } }
         } else {
             content
         }
@@ -3403,7 +3407,25 @@ private struct CmsListInPageScroll: EnvironmentKey {
     static let defaultValue = false
 }
 
+private struct CmsListsAreHeldByHost: EnvironmentKey {
+    static let defaultValue = false
+}
+
+extension View {
+    /// For a CMS page with no scroller of its own in one of an app's (`embeddedInScrollView`), whose lists are given quite
+    /// other rows while it is there: a panel for whatever is picked.
+    ///
+    /// Its lists are drawn as they are on a page that scrolls itself. Otherwise they are SwiftUI's lazy stacks, one in
+    /// another where rows are in groups, and those lose their place when every row is another (the panel stood half way
+    /// down), and went round for ever when they were scrolled at once.
+    package func cmsListsAreHeldByHost(_ held: Bool = true) -> some View { environment(\.cmsListsAreHeldByHost, held) }
+}
+
 extension EnvironmentValues {
+    fileprivate var cmsListsAreHeldByHost: Bool {
+        get { self[CmsListsAreHeldByHost.self] }
+        set { self[CmsListsAreHeldByHost.self] = newValue }
+    }
     var cmsListInPageScroll: Bool {
         get { self[CmsListInPageScroll.self] }
         set { self[CmsListInPageScroll.self] = newValue }

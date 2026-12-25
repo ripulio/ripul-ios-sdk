@@ -161,6 +161,25 @@ final class CmsRecordFormTests: XCTestCase {
         """#)
     }
 
+    /// A shift moved to another day takes its timed breaks with it, at the same hours, over a change of the clocks too.
+    func testTimedItemsGoToTheDayTheirPeriodMovesTo() throws {
+        let spec = try XCTUnwrap(durationInput.durationList)
+        var calendar = Calendar(identifier: .gregorian)
+        calendar.timeZone = try XCTUnwrap(TimeZone(identifier: "Europe/London"))
+        func at(_ text: String) throws -> Date { try XCTUnwrap(ISO8601DateFormatter().date(from: text)) }
+        let timed: [String: CmsJSON] = ["id": .number(7), "elapsed": .number(1800), "billable": .bool(false),
+                                        "from": .string("2026-10-24T12:00:00Z"), "to": .string("2026-10-24T12:30:00Z")]
+        let plain: [String: CmsJSON] = ["elapsed": .number(900), "billable": .bool(true)]
+        let start = try at("2026-10-24T08:00:00Z"), monday = try at("2026-10-26T09:30:00Z"), later = try at("2026-10-24T10:00:00Z")
+        let moved = try XCTUnwrap(spec.moved([timed, plain], from: start, to: monday, calendar: calendar))
+        XCTAssertEqual(moved[0]["from"], .string("2026-10-26T13:00:00Z"), "one o'clock on both days")
+        XCTAssertEqual(moved[0]["to"], .string("2026-10-26T13:30:00Z"))
+        XCTAssertEqual(moved[0]["id"], .number(7))
+        XCTAssertEqual(moved[1], plain)
+        XCTAssertNil(spec.moved([timed], from: start, to: later, calendar: calendar), "the same day, so it stays at its hours")
+        XCTAssertNil(spec.moved([plain], from: start, to: monday, calendar: calendar))
+    }
+
     func testSummaryAmountPromptAcceptsZeroWithoutPermittingZeroExtras() {
         XCTAssertEqual(CmsAmountList.promptValue(" £12.5 ", prefix: "£"), "12.50")
         XCTAssertEqual(CmsAmountList.promptValue("0", prefix: "£"), "0.00")

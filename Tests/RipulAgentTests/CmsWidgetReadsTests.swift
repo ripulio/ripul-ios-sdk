@@ -293,7 +293,7 @@ final class CmsWidgetReadsTests: XCTestCase {
         XCTAssertFalse(CmsWidgetLink.open(URL(string: "com.googleusercontent.apps.1:/oauth2redirect")!))
         XCTAssertNil(CmsWidgetLink.take())
         XCTAssertTrue(CmsWidgetLink.open(URL(string: "shop://ripul-page/shift_now")!))
-        XCTAssertEqual(CmsWidgetLink.take()?.page, "shift_now")
+        XCTAssertEqual(CmsWidgetLink.take()?.link.page, "shift_now")
         XCTAssertNil(CmsWidgetLink.take(), "once")
         XCTAssertTrue(CmsWidgetLink.open(URL(string: "shop://ripul-page/shift_now")!))
         XCTAssertNil(CmsWidgetLink.take(now: Date().addingTimeInterval(700)), "not long after")
@@ -302,10 +302,27 @@ final class CmsWidgetReadsTests: XCTestCase {
         start.run = "clock_in"
         let url = start.url(base: "shop://ripul-page/")!
         CmsWidgetLink.open(url)
-        XCTAssertEqual(CmsWidgetLink.take(now: Date().addingTimeInterval(20))?.run, "clock_in")
+        XCTAssertEqual(CmsWidgetLink.take(now: Date().addingTimeInterval(20))?.late, false)
         CmsWidgetLink.open(url)
         let late = CmsWidgetLink.take(now: Date().addingTimeInterval(120))
-        XCTAssertEqual(late, CmsWidgetLink(page: "clock"), "whoever signed in meanwhile didn't ask to start a shift")
+        XCTAssertEqual(late?.link.run, "clock_in", "its page opens, and it says this wasn't done")
+        XCTAssertEqual(late?.late, true, "whoever signed in meanwhile didn't ask to start a shift")
+    }
+
+    /// A button on a notification, pressed with no signal or signed out: it never acts later by itself.
+    func testAPressOnANotificationIsGoodForAMinute() {
+        _ = CmsWidgetLink.takeAnswer()
+        var out = CmsWidgetLink(page: "clock"); out.run = "clock_out"
+        let pressed = Date(timeIntervalSince1970: 1_798_200_000)
+        for (after, late) in [(20.0, false), (59, false), (61, true), (599, true)] {
+            CmsWidgetLink.pressed(out, when: nil, at: pressed)
+            let taken = CmsWidgetLink.takeAnswer(now: pressed.addingTimeInterval(after))
+            XCTAssertEqual(taken?.late, late, "\(after) s after it was pressed")
+            XCTAssertEqual(taken?.link, out)
+            XCTAssertNil(CmsWidgetLink.takeAnswer(now: pressed), "once")
+        }
+        CmsWidgetLink.pressed(out, when: nil, at: pressed)
+        XCTAssertNil(CmsWidgetLink.takeAnswer(now: pressed.addingTimeInterval(601)))
     }
 
     func testTheWidgetsSecretIsTheAppsAlone() throws {

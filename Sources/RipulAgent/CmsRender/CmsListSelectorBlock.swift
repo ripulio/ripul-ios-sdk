@@ -202,6 +202,38 @@ extension CmsRuntime {
         listChoices[slug] = .init(selection: [value], range: nil, knownOptionIDs: listChoices[slug]?.knownOptionIDs)
         setSelectedRows(slug, rows: [["value": .string(value), "count": .number(1)]])
     }
+
+    /// Ticks one more choice in a list of several (`action.after.pick`). One nobody has narrowed has it already, and so
+    /// has one that hasn't been shown yet.
+    func tick(_ value: String, in slug: String) {
+        guard var choice = listChoices[slug], !choice.selection.isEmpty, !choice.selection.contains(value) else { return }
+        choice.selection.append(value)
+        listChoices[slug] = choice
+        setSelectedRows(slug, rows: [["value": .string(choice.selection.joined(separator: ",")), "count": .number(Double(choice.selection.count))]])
+    }
+
+    /// Whether finished times are offered rounded, and how near a planned one counts: as the person's account keeps it
+    /// (`kept`), else as this phone does.
+    func rounding(_ key: String, kept: CmsMutationAfter.Kept?) -> (on: Bool, windowMinutes: Int) {
+        let phone = CmsMutationAfter.roundingSetting(key)
+        guard let kept else { return phone }
+        ensureLoaded(kept.query)
+        return kept.setting(rowsShown(kept.query)?.first, otherwise: phone)
+    }
+
+    /// Keeps the choice on this phone, and with the account where the site says how. A refusal puts back what was there.
+    func setRounding(_ key: String, on: Bool, windowMinutes: Int, kept: CmsMutationAfter.Kept?) async -> Bool {
+        let was = CmsMutationAfter.roundingSetting(key)
+        CmsMutationAfter.setRounding(key, on: on)
+        CmsMutationAfter.setRoundingWindow(key, minutes: windowMinutes)
+        guard let run = kept?.run else { return true }
+        guard case .failure(let refusal) = await runMutationResult(run, params: ["on": .object(["value": .string(on ? "true" : "false"), "type": .string("boolean")]),
+                                                                                "window": .object(["value": .string(String(windowMinutes)), "type": .string("integer")])]) else { return true }
+        CmsMutationAfter.setRounding(key, on: was.on)
+        CmsMutationAfter.setRoundingWindow(key, minutes: was.windowMinutes)
+        showWarning(refusal.message)
+        return false
+    }
 }
 
 struct CmsListSelectorBlockView: View {

@@ -101,6 +101,7 @@ struct CmsMutationAfterOverlay: ViewModifier {
         if let fill = pending.after.fillRecord, case let came = fill.row(pending.result), !came.isEmpty {
             runtime.setSelectedRows(fill.query, rows: [(runtime.selectedRow(fill.query) ?? [:]).merging(came) { $1 }])
         }
+        if let pick = pending.after.pick, let value = pick.value(result: pending.result, sent: pending.sent) { runtime.tick(value, in: pick.list) }
         let done = pending.after.closePages
         for _ in done { guard done.contains(where: { runtime.closePushedPage?($0) == true }) else { break } }
         if let record = pending.after.openRecord, let row = record.row(pending.result) {
@@ -143,7 +144,7 @@ struct CmsMutationAfterOverlay: ViewModifier {
     /// What rounding would change, or nil when it is off or changes nothing (the web's roundPlan).
     private func roundStage(_ pending: CmsRuntime.PendingAfter) -> RoundStage? {
         guard let r = pending.after.round else { return nil }
-        let setting = CmsMutationAfter.roundingSetting(r.setting)
+        let setting = runtime.rounding(r.setting, kept: r.kept)
         guard setting.on else { return nil }
         let run = CmsJSON.object(["result": pending.result ?? .null])
         func time(_ t: String?) -> Date? { t.flatMap { Self.date(CmsMutationAfter.fill($0, run: run).text) } }
@@ -211,7 +212,7 @@ struct CmsMutationAfterOverlay: ViewModifier {
             applying = false
             var next = stage.pending
             if case .success(let saved?) = result, case .object = saved {
-                next = CmsRuntime.PendingAfter(after: stage.pending.after, result: saved, offer: stage.pending.offer, review: stage.pending.review)
+                next = CmsRuntime.PendingAfter(after: stage.pending.after, result: saved, sent: stage.pending.sent, offer: stage.pending.offer, review: stage.pending.review)
             } else if case .failure(let refusal) = result {
                 // The record is saved as it was: say so rather than show the exact times as if they were chosen.
                 runtime.showNotice(refusal.message)

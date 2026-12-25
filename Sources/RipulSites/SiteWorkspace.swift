@@ -107,6 +107,12 @@ public final class SiteWorkspace: ObservableObject {
     @Published var isFilled = false
     /// The pages, or what the tool in hand lists, in a sheet.
     @Published var lists: SitePhoneList?
+    /// The live site as it was before it was published from here, to go back to.
+    @Published var undoes: SiteVersion?
+    /// Something that was asked for and didn't happen.
+    @Published var problem: String?
+    /// Whose pages these are has been read (`borrowsFrom`).
+    @Published var saidWhose = false
 
     private var lastTool: String?
     /// Take up the tool that was put down, after using the app for a moment.

@@ -259,7 +259,7 @@ struct CmsNotificationSync: ViewModifier {
 
     private func follow(_ said: CmsNotifications.Pressed, _ site: CmsSiteNotifications) {
         switch site.press(said.button, values: said.values, category: said.category) {
-        case .page(let link, let when): CmsWidgetLink.pressed(link, when: when)
+        case .page(let link, let when): CmsWidgetLink.pressed(link, when: when, at: said.at)
         case .address(let url):
             if runtime.siteLinks.link(for: url) != nil { _ = CmsSiteLinks.open(url) } else if url.scheme?.lowercased() == "https" { UIApplication.shared.open(url) }
         case .nothing: break

@@ -18,6 +18,8 @@ struct CmsSegmentedTrack: View {
     /// The chosen label's colour and the others'. Unset = the theme's text and muted text.
     var chosen: Color? = nil
     var other: Color? = nil
+    /// How tall all of it is. Unset, each choice is as tall as a finger needs.
+    var height: CGFloat? = nil
     @Environment(\.dynamicTypeSize) private var typeSize
 
     var body: some View {
@@ -31,7 +33,7 @@ struct CmsSegmentedTrack: View {
                         .font(theme.font(size: 13, weight: .semibold, relativeTo: .footnote))
                         .foregroundStyle(selected ? chosen ?? theme.textPrimary : other ?? theme.textSecondary)
                         .multilineTextAlignment(.center)
-                        .frame(maxWidth: .infinity, minHeight: 44)
+                        .frame(maxWidth: .infinity, minHeight: height.map { max(0, $0 - 6) } ?? 44)
                         .background {
                             RoundedRectangle(cornerRadius: 8, style: .continuous)
                                 .fill(theme.paper).opacity(selected ? 1 : 0)

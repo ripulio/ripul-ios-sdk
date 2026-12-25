@@ -427,7 +427,8 @@ struct CmsDeviceSettingBlockView: View {
                 windowOptions: block.props.string("windowOptions"),
                 heading: block.props.string("heading"),
                 icons: (block.props.string("icon"), block.props.string("windowIcon")),
-                theme: runtime.theme
+                runtime: runtime,
+                kept: CmsMutationAfter.Kept(block.props["kept"])
             )
         case "locationTracking":
             CmsLocationTrackingSettingView(
@@ -444,6 +445,10 @@ struct CmsDeviceSettingBlockView: View {
                 description: block.props.string("description"),
                 theme: runtime.theme
             )
+            #endif
+        case "calendarCopies":
+            #if os(iOS)
+            CmsCalendarCopyBlock(props: block.props, runtime: runtime)
             #endif
         case "permissions":
             #if os(iOS)
@@ -481,24 +486,30 @@ private struct CmsRoundingSettingView: View {
     /// SF Symbols beside the switch and the window.
     let icons: (toggle: String?, window: String?)
     let theme: CmsPortalTheme
+    let runtime: CmsRuntime
+    /// Where the person's account keeps the choice, on a site that does.
+    let kept: CmsMutationAfter.Kept?
     @State private var enabled: Bool
     @State private var windowMinutes: Int
+    @State private var saving: Task<Void, Never>?
 
     init(key: String, label: String, description: String?, windowOptions: String?, heading: String? = nil,
-         icons: (String?, String?) = (nil, nil), theme: CmsPortalTheme) {
+         icons: (String?, String?) = (nil, nil), runtime: CmsRuntime, kept: CmsMutationAfter.Kept?) {
         self.key = key
         self.label = label
         self.description = description
         self.heading = heading.flatMap { $0.isEmpty ? nil : $0 }
         self.icons = icons
-        self.theme = theme
+        self.runtime = runtime
+        self.kept = kept
+        theme = runtime.theme
         let parsed = (windowOptions ?? "3,5,10,15")
             .split(separator: ",")
             .compactMap { Int($0.trimmingCharacters(in: .whitespaces)) }
             .filter { (1...60).contains($0) }
         self.windows = parsed.isEmpty ? [3, 5, 10, 15] : parsed
         range = Self.range(windowOptions)
-        let current = CmsMutationAfter.roundingSetting(key)
+        let current = runtime.rounding(key, kept: kept)
         _enabled = State(initialValue: current.on)
         _windowMinutes = State(initialValue: current.windowMinutes)
     }
@@ -512,9 +523,29 @@ private struct CmsRoundingSettingView: View {
     private var window: Binding<Int> {
         Binding(get: { windowMinutes }, set: { next in
             windowMinutes = next
-            CmsMutationAfter.setRoundingWindow(key, minutes: next)
+            keep()
         })
     }
+
+    private func keep() {
+        let on = enabled, minutes = windowMinutes
+        guard kept?.run != nil else {
+            CmsMutationAfter.setRounding(key, on: on)
+            return CmsMutationAfter.setRoundingWindow(key, minutes: minutes)
+        }
+        saving?.cancel()
+        saving = Task { @MainActor in
+            // Several presses of the stepper are one change.
+            try? await Task.sleep(nanoseconds: 600_000_000)
+            guard !Task.isCancelled else { return }
+            let saved = await runtime.setRounding(key, on: on, windowMinutes: minutes, kept: kept)
+            guard !Task.isCancelled else { return }
+            saving = nil
+            if !saved { show() }
+        }
+    }
+
+    private func show() { (enabled, windowMinutes) = runtime.rounding(key, kept: kept) }
 
     /// A name in the site's accent, as its other controls have it, with its symbol when there is one.
     private func name(_ text: String, _ symbol: String?) -> some View {
@@ -537,7 +568,7 @@ private struct CmsRoundingSettingView: View {
                 get: { enabled },
                 set: { next in
                     enabled = next
-                    CmsMutationAfter.setRounding(key, on: next)
+                    keep()
                 }
             )) { name(label, icons.toggle) }
             .tint(theme.accent)
@@ -577,6 +608,8 @@ private struct CmsRoundingSettingView: View {
         .frame(maxWidth: .infinity, alignment: .leading)
         .background(theme.paper, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
         .shadow(color: .black.opacity(0.08), radius: 10, y: 5)
+        // The account's own choice may come after the page has.
+        .onReceive(runtime.queriesDidChange) { if $0 == kept?.query, saving == nil { show() } }
         .cmsInspectorID("Cms.deviceSetting.rounding")
     }
 }
@@ -673,6 +706,7 @@ struct CmsFormPresentationPicker: View {
             }
         }
         .pickerStyle(.menu)
+        .tint(theme.accent)
         .font(theme.words(.body))
         .cmsInspectorID("Cms.deviceSetting.picker")
     }

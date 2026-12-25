@@ -11,9 +11,6 @@ struct SiteWorkspaceView: View {
     let close: () -> Void
     /// Open another site (nil for this one), or a draft of it.
     let open: (SiteSummary?, SiteDraft?) -> Void
-    @State private var undoes: SiteVersion?
-    @State private var problem: String?
-    @State private var saidWhose = false
     @Environment(\.screenIsShown) private var screenIsShown
     @Environment(\.scenePhase) private var scenePhase
     @Environment(\.webAuthenticationSession) private var web
@@ -29,17 +26,19 @@ struct SiteWorkspaceView: View {
         Group {
             #if targetEnvironment(macCatalyst)
             // In a row of their own: over the desk they would be behind the phones, which are windows.
-            SiteMacWorkspace(workspace: workspace, name: name, close: close, sheet: $workspace.sheet, notices: AnyView(notices))
+            SiteMacWorkspace(workspace: workspace, name: name, close: close, notices: notices)
             #else
             if workspace.app != nil {
-                SiteAppBar(workspace: workspace, close: close, sheet: $workspace.sheet, notices: AnyView(notices), panel: { AnyView(panel($0)) })
+                SiteAppBar(workspace: workspace, close: close, sheet: $workspace.sheet, notices: notices, panel: { AnyView(panel($0)) })
             } else {
                 // Over the top of the desk: whatever is up covers its foot.
-                SitePhoneWorkspace(workspace: workspace, notices: AnyView(notices), panel: { AnyView(panel($0)) })
+                SitePhoneWorkspace(workspace: workspace, notices: notices, panel: { AnyView(panel($0)) })
             }
             #endif
         }
         .background(workspace.app == nil ? Color.ripul(.canvas) : .clear)
+        // Words are typed about what is tapped beside them: the keyboard is up for the next.
+        .environment(\.keyboardStaysOnTapAway, true)
         .modifier(SiteNewPage(workspace: workspace))
         #if targetEnvironment(macCatalyst)
         // An iPhone's are all `SitePhoneWorkspace`'s: only one can be up there.
@@ -104,7 +103,7 @@ struct SiteWorkspaceView: View {
     @ViewBuilder
     private func panel(_ panel: SitePanel) -> some View {
         switch panel {
-        case .publish: SitePublishView(workspace: workspace) { undoes = $0 }
+        case .publish: SitePublishView(workspace: workspace) { workspace.undoes = $0 }
         case .versions: SiteVersionsView(workspace: workspace) { open(nil, $0) }
         case .signIn(let door):
             if let signIn = workspace.showing.signIn(at: door) {
@@ -113,26 +112,7 @@ struct SiteWorkspaceView: View {
         }
     }
 
-    @ViewBuilder
-    private var notices: some View {
-        VStack(spacing: 8) {
-            if let base = workspace.borrowsFrom, !saidWhose {
-                SiteNotice(words: "These pages belong to \(base.name). Look at them here; change them there.", action: "Open It") { open(base, nil) } dismiss: { saidWhose = true }
-            }
-            if let version = undoes {
-                SiteNotice(words: "Published.", action: "Undo") {
-                    undoes = nil
-                    Task { do { try await workspace.editor.restore(version) } catch { problem = SiteWords.of(error) } }
-                } dismiss: { undoes = nil }
-            }
-            SiteSignInEnded(showing: workspace.showing)
-            if let notice = workspace.editor.notice { SiteNotice(words: notice) { workspace.editor.notice = nil } }
-            if let problem { SiteNotice(words: problem) { self.problem = nil } }
-            if case .failed(let why) = workspace.editor.saveState {
-                SiteNotice(words: "Not saved. \(why)", action: "Try Again") { Task { await workspace.editor.save() } }
-            }
-        }
-    }
+    private var notices: SiteNotices { SiteNotices(workspace: workspace) { open($0, nil) } }
 }
 
 /// Choosing a block, to go where it was asked for.
@@ -174,72 +154,4 @@ enum SitePanel: Identifiable, Hashable {
 enum SitePhoneList: String, Identifiable { case pages, tool; var id: String { rawValue } }
 struct SiteAddition: Identifiable { let id = UUID(); let place: SitePlace?; let index: Int? }
 
-/// Something said over the workspace until it is dismissed.
-struct SiteNotice: View {
-    let words: String
-    var action: LocalizedStringKey?
-    var act: () -> Void = {}
-    var dismiss: (() -> Void)?
-
-    init(words: String, action: LocalizedStringKey? = nil, act: @escaping () -> Void, dismiss: (() -> Void)? = nil) {
-        (self.words, self.action, self.act, self.dismiss) = (words, action, act, dismiss)
-    }
-
-    var body: some View {
-        HStack(spacing: 12) {
-            Text(verbatim: words).font(.ripul(SiteText.label)).foregroundStyle(.ripul(.text)).fixedSize(horizontal: false, vertical: true)
-            if let action { Button(action, action: act).font(.ripul(SiteText.label, weight: .semibold)) }
-            if action == nil || dismiss != nil {
-                Button("Dismiss", systemImage: "xmark", action: dismiss ?? act).labelStyle(.iconOnly).font(.ripul(SiteText.small)).foregroundStyle(.ripul(.textTertiary)).buttonStyle(.plain)
-            }
-        }
-        .padding(.horizontal, 14)
-        .padding(.vertical, 10)
-        .background(Color.ripul(.surface), in: .rect(cornerRadius: 12))
-        .shadow(color: .black.opacity(0.18), radius: 12, y: 4) // theme-exempt: the shadow of something over the page
-        #if targetEnvironment(macCatalyst)
-        .padding(.vertical, 8)
-        #endif
-        .accessibilityIdentifier("Sites.notice")
-    }
-}
-
-/// Why nobody is signed in any more, when that was not asked for.
-private struct SiteSignInEnded: View {
-    @ObservedObject var showing: SiteShowing
-
-    var body: some View {
-        if let problem = showing.problem { SiteNotice(words: problem) { showing.problem = nil } }
-    }
-}
-
-/// The website somebody is signed in at, for as long as they are.
-private struct SitePersonWords: View {
-    @ObservedObject var showing: SiteShowing
-
-    var body: some View {
-        if let door = showing.door { Text("· Signed in at \(door.name)").layoutPriority(1) }
-    }
-}
-
-/// Which of the draft's states it is in, in a few words.
-struct SiteSaveLabel: View {
-    @ObservedObject var workspace: SiteWorkspace
-
-    var body: some View {
-        let editor = workspace.editor
-        HStack(spacing: 4) {
-            switch editor.saveState {
-            case .waiting, .saving: Text("Saving…")
-            case .failed: Text("Not saved").foregroundStyle(.ripul(.danger))
-            case .saved: editor.draft == nil ? Text("Live") : Text("Draft saved")
-            }
-            SitePersonWords(showing: workspace.showing)
-        }
-        .lineLimit(1)
-        .font(.ripul(SiteText.small))
-        .foregroundStyle(.ripul(.textSecondary))
-        .accessibilityIdentifier("Sites.saveState")
-    }
-}
 #endif

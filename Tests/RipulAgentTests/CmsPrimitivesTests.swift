@@ -1,3 +1,4 @@
+import SwiftUI
 import XCTest
 import RipulTestSupport
 @testable import RipulAgent
@@ -76,6 +77,8 @@ final class CmsPrimitivesTests: XCTestCase {
         XCTAssertNotNil(plain?.drop)
         XCTAssertNil(plain?.dropRefuses)
         XCTAssertEqual(plain?.springLoads, false)
+        XCTAssertEqual(plain?.dropsBetween, false)
+        XCTAssertEqual(root(["action": action, "between": true], ["name": "Customers"])?.dropsBetween, true)
     }
 
     func testCutsPastTheDepthLimit() {
@@ -111,7 +114,7 @@ final class CmsPrimitivesTests: XCTestCase {
         XCTAssertTrue(CmsPrimitives.capabilities.contains("node.segmented"))
         XCTAssertTrue(CmsPrimitives.capabilities.contains("node.timer"))
         XCTAssertTrue(CmsPrimitives.capabilities.contains("node.ring"))
-        XCTAssertEqual(CmsPrimitives.capabilities.count, 31)
+        XCTAssertEqual(CmsPrimitives.capabilities.count, 32)
         for kind in CmsPrimitives.kinds { XCTAssertTrue(CmsPrimitives.capabilities.contains("node." + kind)) }
         // What a node can do besides being drawn: said to the server with the kinds, once each.
         for feature in ["node.hold@1", "node.choice@1", "node.image.transparent@1", "node.timer.amount@1"] {
@@ -136,6 +139,38 @@ final class CmsPrimitivesTests: XCTestCase {
         let kids = CmsPrimitives.resolve(tree).root?.children ?? []
         XCTAssertEqual(kids.map(CmsPrimitiveView.rowPriority), [1, 0, 0, 1])
     }
+
+    #if os(macOS)
+    /// A name in a box beside a short word: each as wide as it wants to be where there is room for both, and no wider than
+    /// there is room for where there isn't.
+    @MainActor
+    func testNothingInARowIsCutWithRoomToSpare() throws {
+        func drawn(_ children: [Any], in width: CGFloat) throws -> CGSize {
+            let node = try XCTUnwrap(CmsPrimitives.resolve(json(["kind": "row", "gap": "xs", "children": children])).root)
+            return NSHostingController(rootView: CmsPrimitiveView(node: node, theme: CmsPortalTheme(config: nil)) { _, _ in }).sizeThatFits(in: CGSize(width: width, height: 200))
+        }
+        let word: [String: Any] = ["kind": "text", "text": "From", "style": "footnote", "lines": 1]
+        let chip: [String: Any] = ["kind": "row", "gap": "xs", "padding": ["x": "sm"], "children": [["kind": "shape", "fill": "primary", "width": 16, "height": 16], ["kind": "text", "text": "ink", "style": "subheadline", "lines": 1]]]
+        let wide = try drawn([word, chip], in: 1_000), alone = try drawn([chip], in: 1_000)
+        XCTAssertGreaterThan(alone.width, wide.width / 2, "the chip wants more than half of it")
+        XCTAssertEqual(try drawn([word, chip], in: wide.width).width, wide.width, accuracy: 0.5)
+        XCTAssertLessThanOrEqual(try drawn([word, chip], in: wide.width - 10).width, wide.width - 10 + 0.5)
+        XCTAssertLessThanOrEqual(try drawn([word, chip, ["kind": "stack", "children": [["kind": "text", "text": "A much longer line than there is any room for here"]]]], in: 160).width, 160.5)
+    }
+
+    /// The line round a shape shows, as it does on the web: a white one on a white card has nothing else.
+    @MainActor
+    func testAShapesLineIsNotUnderIt() throws {
+        let node = try XCTUnwrap(CmsPrimitives.resolve(json(["kind": "shape", "fill": "{fill}", "border": "{line}", "borderWidth": 4, "width": 40, "height": 40]), row: ["fill": .string("#ffffff"), "line": .string("#000000")]).root)
+        let picture = try XCTUnwrap(ImageRenderer(content: CmsPrimitiveView(node: node, theme: CmsPortalTheme(config: nil)) { _, _ in }).cgImage)
+        let bitmap = NSBitmapImageRep(cgImage: picture)
+        let edge = try XCTUnwrap(bitmap.colorAt(x: 1, y: picture.height / 2)?.usingColorSpace(.sRGB)), middle = try XCTUnwrap(bitmap.colorAt(x: picture.width / 2, y: picture.height / 2)?.usingColorSpace(.sRGB))
+        for (drawn, red) in [(edge, 0.0), (middle, 1.0)] {
+            XCTAssertEqual(drawn.redComponent, red, accuracy: 0.02)
+            XCTAssertEqual(drawn.alphaComponent, 1, accuracy: 0.02)
+        }
+    }
+    #endif
 
     func testQuerySlugsIncludeFallbacks() {
         let tree = json([
@@ -729,11 +764,12 @@ final class CmsPrimitivesTests: XCTestCase {
         let save: [String: Any] = ["open": ["host": "settings.set"]]
         let row: [String: Any] = ["now": "Hello {name}", "hint": "Name", "typing": true]
         let box = try XCTUnwrap(drawn(["kind": "textField", "valueColumn": "now", "placeholder": "{hint}", "onChange": save, "onFocus": save, "focusColumn": "typing",
-                                       "commit": "end", "input": "url", "lines": 4, "align": "trailing"], row))
+                                       "commit": "end", "input": "url", "lines": 4, "align": "trailing", "placeholderColor": "text"], row))
         XCTAssertEqual(box.width, .fill)
         XCTAssertEqual(box.text, "Hello {name}", "a column's words are nobody's template")
         XCTAssertEqual([box.placeholder, box.input, box.align, box.style], ["Name", "url", "trailing", "body"])
         XCTAssertEqual(box.lines, 4)
+        XCTAssertEqual(box.placeholderColor?.rawValue, "text")
         XCTAssertTrue(box.isFocused && box.commitsAtEnd && box.holdsTyping)
         XCTAssertNotNil(box.onChange)
         XCTAssertNotNil(box.onFocus)
@@ -783,6 +819,50 @@ final class CmsPrimitivesTests: XCTestCase {
         XCTAssertEqual(inks?.menu?.map(\.color), ["#0F766E", nil])
         XCTAssertEqual(inks?.width, .points(40))
         XCTAssertEqual(drawn(["kind": "text", "text": "Ink", "widthColumn": "wide"])?.width, .fit)
+    }
+
+    func testAMenuInAMenuWhereItsRowsHoldMore() {
+        let inside: [[String: Any]] = [["id": "pro", "name": "Pro", "on": true, "in": [["id": "x", "name": "Deeper"]]], ["id": "air", "name": ""]]
+        let models: [[String: Any]] = [["id": "se", "name": "iPhone SE"], ["id": "17", "name": "iPhone 17", "in": inside], ["id": "dark", "name": "Always Dark", "off": true, "first": true]]
+        let menu: [String: Any] = ["fromColumn": "models", "labelColumn": "name", "itemsColumn": "in", "checkedColumn": "on", "disabledColumn": "off", "dividerBeforeColumn": "first", "action": ["run": "choose"]]
+        let got = drawn(["kind": "text", "text": "iPhone", "menu": menu], ["key": "one", "models": models])?.menu ?? []
+        XCTAssertEqual(got.map(\.id), ["se", "17", "dark"])
+        XCTAssertEqual(got.map { $0.action != nil }, [true, false, true])
+        XCTAssertEqual(got.map(\.disabled), [false, false, true])
+        XCTAssertEqual(got.map(\.dividerBefore), [false, false, true])
+        XCTAssertEqual(got.map { $0.items?.map(\.id) }, [nil, ["pro"], nil])
+        XCTAssertEqual(got[1].items?.first?.checked, true)
+        XCTAssertNil(got[1].items?.first?.items, "one level deep")
+        XCTAssertEqual(got[1].items?.first?.row?.string("key"), "one")
+    }
+
+    func testOneRowIsDrawnSeveralWays() throws {
+        func ways(_ labels: String, _ step: Int) -> [String: Any] {
+            ["kind": "segmented", "value": "{tool}", "look": "glass", "labels": labels, "when": ["column": "step", "equals": step],
+             "options": [["value": "play", "label": "Play", "sf": "play.fill"], ["value": "blocks", "label": "Blocks", "sf": "square.stack"]]]
+        }
+        let row: [String: Any] = ["kind": "row", "children": [ways("all", 0), ways("chosen", 1), ways("", 2), ["kind": "text", "text": "Undo", "when": ["column": "step", "equals": 0]]]]
+        let versions = try XCTUnwrap(drawn(["kind": "fits", "steps": 3, "child": row], ["tool": "blocks"])?.children)
+        XCTAssertEqual(versions.map { $0.children?.map(\.kind) }, [["segmented", "text"], ["segmented"], ["segmented"]])
+        XCTAssertEqual(versions.map { $0.children?.first?.segmentedOptions?.map(\.hasLabel) }, [[true, true], [false, true], [false, false]])
+        XCTAssertEqual(versions.first?.children?.first?.look, "glass")
+        XCTAssertEqual(versions.first?.children?.first?.segmentedValue, "blocks")
+        let keys = versions.flatMap { [$0.key] + ($0.children ?? []).map(\.key) }
+        XCTAssertEqual(Set(keys).count, keys.count, "each has a name of its own")
+        XCTAssertEqual(drawn(["kind": "fits", "children": [["kind": "text", "text": "Side by side"], ["kind": "text", "text": "Side"]]])?.children?.map(\.text), ["Side by side", "Side"])
+        XCTAssertEqual(drawn(["kind": "fits", "steps": 40, "child": ["kind": "text", "text": "a"]])?.children?.count, 8)
+        XCTAssertEqual(drawn(["kind": "fits", "child": ["kind": "text", "text": "a"]])?.children?.count, 2)
+    }
+
+    func testGlassAndWhatIsPointedAt() {
+        let button = drawn(["kind": "row", "surface": "glass", "radius": "full", "background": "accent", "hover": ["open": ["host": "point"]], "children": [["kind": "text", "text": "Go"]]], ["id": 7])
+        XCTAssertEqual(button?.isGlass, true)
+        XCTAssertNotNil(button?.background)
+        XCTAssertNotNil(button?.hover)
+        XCTAssertEqual(button?.row?["id"], .number(7))
+        let plain = drawn(["kind": "row", "surface": "mud", "children": [["kind": "text", "text": "Go"]]])
+        XCTAssertEqual(plain?.isGlass, false)
+        XCTAssertNil(plain?.hover)
     }
 
     func testAnEchoIsNoNews() {

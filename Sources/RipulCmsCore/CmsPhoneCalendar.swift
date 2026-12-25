@@ -27,6 +27,18 @@ public protocol CmsCalendarSource: Sendable {
     func ask() async -> Bool
     /// The events with a start and an end that begin between these two, in any order. All-day ones have neither.
     func events(from: Date, to: Date) async -> [CmsCalendarEvent]
+    /// The calendars a copy can go to (`portalConfig.calendarCopies`). None where this only reads, and then no copies are offered.
+    func places() async -> [CmsCalendarPlace]
+    /// Makes, changes and takes out copies, a new one in this calendar or in the phone's own choice. What came of each, by its key.
+    func make(_ changes: [CmsCalendarChange], in place: String?) async -> [String: CmsCalendarOutcome]
+    /// Whether it can.
+    var copies: Bool { get }
+}
+
+public extension CmsCalendarSource {
+    var copies: Bool { false }
+    func places() async -> [CmsCalendarPlace] { [] }
+    func make(_ changes: [CmsCalendarChange], in place: String?) async -> [String: CmsCalendarOutcome] { [:] }
 }
 
 /// `phoneCalendar` on a `list` input (docs/architecture/cmsRecordForm.md): its items are events the person picks from the

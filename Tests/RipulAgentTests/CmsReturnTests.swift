@@ -78,6 +78,45 @@ final class CmsReturnTests: XCTestCase {
         XCTAssertEqual(asked, ["elsewhere"], "another page's, as it is opened")
     }
 
+    /// Work under way is often a view's rows, and it may have ended on another phone.
+    func testAViewIsAsOldAsItsBaseQueryMayBe() async throws {
+        let runtime = runtime()
+        for (slug, base) in [("running", "orders"), ("names", "shops")] {
+            runtime.viewDefs[slug] = try JSONDecoder().decode(CmsViewDef.self, from: Data(#"{"slug":"\#(slug)","base":"\#(base)","key":"id"}"#.utf8))
+        }
+        runtime.viewExecutor = { [unowned self] _, slug, _ in
+            asked.append(slug)
+            let id = asked.count, line = #"{"type":"base","key":"id","schema":[],"rows":[{"id":\#(id)}]}"#
+            return AsyncThrowingStream { stream in
+                for text in [line, #"{"type":"end"}"#] { stream.yield(try! JSONDecoder().decode(CmsJSON.self, from: Data(text.utf8))) }
+                stream.finish()
+            }
+        }
+        let page = try JSONDecoder().decode(CmsPage.self, from: Data(#"""
+        {"id":"p","slug":"clock","title":"Clock","bodyType":"blocks","blocks":{"layout":"list","items":[
+          {"id":"a","type":"cards","props":{"querySlug":"running"}},{"id":"b","type":"cards","props":{"querySlug":"names"}}]}}
+        """#.utf8))
+        for slug in ["running", "names"] { runtime.ensureLoaded(slug) }
+        await settle(runtime, 2)
+        XCTAssertEqual(runtime.rowsShown("running")?.first?["id"], .number(1))
+        now += 30
+        runtime.cameBack(to: page)
+        runtime.ensureLoaded("running")
+        await settle(runtime, 2)
+        XCTAssertEqual(asked, ["running", "names"], "half a minute is nothing")
+        now += 60
+        runtime.cameBack(to: page)
+        XCTAssertEqual(runtime.rowsShown("running")?.first?["id"], .number(1), "what it had goes on being shown")
+        // Several blocks show it, and it is asked for once.
+        runtime.ensureLoaded("running")
+        await settle(runtime, 3)
+        XCTAssertEqual(asked, ["running", "names", "running"], "and one whose base says nothing of its age is left alone")
+        XCTAssertEqual(runtime.rowsShown("running")?.first?["id"], .number(3))
+        runtime.cameBack(to: page, newDay: true)
+        await settle(runtime, 4)
+        XCTAssertEqual(asked, ["running", "names", "running", "running"])
+    }
+
     func testWhatCouldNotBeReadIsTriedAgain() async throws {
         fails = ["shops"]
         let runtime = runtime(), page = try page()

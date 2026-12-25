@@ -1,11 +1,16 @@
 import SwiftUI
 
 extension CmsBlock {
-    /// A layout whose one thing is a button that says what it is called (`testId`).
-    var keepsItsOwnName: Bool { type == "layout" && props.object("root")?.string("testId")?.isEmpty == false }
+    /// A layout with things in it that say what they are called (`testId`), or an app's own view, which names its parts itself.
+    var keepsItsOwnName: Bool { type == "hostSlot" || type == "layout" && Self.names(props["root"]) }
+
+    private static func names(_ json: CmsJSON?) -> Bool {
+        guard let node = json?.objectValue else { return false }
+        return node.string("testId")?.isEmpty == false || names(node["child"]) || node["children"]?.arrayValue?.contains(where: names) == true
+    }
 }
 
-/// The next name given is a container's. Given to a view with one thing in it, it would replace that one's own.
+/// The next name given is a container's. Given to a view that is none, it replaces the names of everything in it.
 struct CmsNameAround: ViewModifier {
     let isKept: Bool
 

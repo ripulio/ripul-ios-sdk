@@ -231,7 +231,7 @@ final class SitesUITests: XCTestCase {
         for name in ["Outline", "Add Block", "Side by Side"] { XCTAssertTrue(app.buttons[name].firstMatch.isHittable, name) }
         shot("strip-0-blocks")
         theme.tap()
-        XCTAssertTrue(theme.isSelected)
+        XCTAssertTrue(wait { theme.isSelected })
         sleep(1)
         shot("strip-1-theme")
         blocks.tap()
@@ -774,6 +774,12 @@ final class SitesUITests: XCTestCase {
         XCTAssertTrue(zip(below(), stood).allSatisfy { $0 < $1 - 20 }, "each has gone down, and says so")
         pressable("Show the rest").first?.tap()
         XCTAssertTrue(wait { each("All of it").count == 2 }, "pressed on the one that was scrolled")
+        // On the smaller of them it may still be under the app's own bar.
+        for _ in 0..<3 {
+            guard let button = pressable("Open it").last, let bar = each("Clocked in").last, button.frame.maxY > bar.frame.minY - 6 else { break }
+            first.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 8)).press(forDuration: 0.05, thenDragTo: first.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 7)), withVelocity: 120, thenHoldForDuration: 0.3)
+            sleep(1)
+        }
         pressable("Open it").last?.tap()
         XCTAssertTrue(wait { each("Opened").count == 2 }, "and on the one that followed")
         shot("together-5-rest")
@@ -798,7 +804,8 @@ final class SitesUITests: XCTestCase {
         let add = app.buttons["Sites.phone.add"].firstMatch
         XCTAssertTrue(add.waitForExistence(timeout: 5))
         for model in ["iPhone SE", "iPhone 17 Pro Max", "iPhone 16"] {
-            for _ in 0..<5 where !add.isHittable { app.swipeLeft() }
+            // Beyond the edge of the screen it is nowhere to be asked about.
+            for _ in 0..<5 where add.frame.midX > app.windows.firstMatch.frame.width - 20 { app.swipeLeft() }
             put(model)
         }
         // The app moves the row itself (`Sweep`): this tool's own look at the app takes it as long as a frame does.
@@ -876,6 +883,60 @@ final class SitesUITests: XCTestCase {
         XCTAssertTrue(back.waitForNonExistence(timeout: 10))
         openPages()
         XCTAssertFalse(line("Reports 2").exists, "as it was before")
+    }
+
+    /// What is on a page, one inside another: folded, hidden, picked, and put in another place under a finger.
+    func testTheOutlineOfAPage() {
+        app.launchArguments += ["--outlined"]
+        app.launch()
+        XCTAssertTrue(card("Scratch").waitForExistence(timeout: 30), "the list of sites")
+        card("Scratch").tap()
+        justEdit()
+        app.buttons["Outline"].firstMatch.tap()
+        let list = element("Sites.outline")
+        XCTAssertTrue(list.waitForExistence(timeout: 10))
+        func line(_ name: String) -> XCUIElement { list.buttons.matching(NSPredicate(format: "label CONTAINS %@ AND NOT label CONTAINS 'old '", name)).firstMatch }
+        let first = line("First"), group = line("Group"), inside = line("Inside"), last = line("Last")
+        XCTAssertTrue(first.waitForExistence(timeout: 10))
+        XCTAssertTrue(group.exists && inside.exists && last.exists, "everything on the page, whatever it is in")
+        shot("outline-1")
+
+        app.buttons["Fold Group"].firstMatch.tap()
+        XCTAssertTrue(inside.waitForNonExistence(timeout: 5))
+        app.buttons["Open Group"].firstMatch.tap()
+        XCTAssertTrue(inside.waitForExistence(timeout: 5))
+
+        first.press(forDuration: 1)
+        shot("outline-2-menu")
+        choose(app.buttons["Hide"].firstMatch)
+        XCTAssertTrue(wait { !app.buttons["Hide"].exists })
+        first.press(forDuration: 1)
+        XCTAssertTrue(app.buttons["Show"].firstMatch.waitForExistence(timeout: 5), "it was hidden")
+        choose(app.buttons["Show"].firstMatch)
+
+        // Over the first, and then into the group, under what is in it.
+        letItRest()
+        carry(last, to: first, 0.15)
+        XCTAssertTrue(wait { last.frame.minY < first.frame.minY }, "it is over the one it was let go of over")
+        shot("outline-3-moved")
+        carry(first, to: inside, 0.85)
+        XCTAssertTrue(wait { first.frame.minY > inside.frame.minY }, "and in the group, under what was there")
+        first.press(forDuration: 1)
+        let out = app.buttons["Move Out of Group"].firstMatch
+        XCTAssertTrue(out.waitForExistence(timeout: 5))
+        shot("outline-4-in")
+        choose(out)
+        XCTAssertTrue(wait { first.frame.minX < inside.frame.minX }, "and out of it")
+
+        inside.tap()
+        XCTAssertTrue(element("Sites.inspector").waitForExistence(timeout: 10), "a tap picks it, and its settings come up")
+        XCTAssertTrue(app.buttons.matching(NSPredicate(format: "identifier == 'Sites.holder' AND label == 'Group'")).firstMatch.exists, "with what it is in over them")
+        shot("outline-5-picked")
+    }
+
+    private func carry(_ one: XCUIElement, to place: XCUIElement, _ height: Double) {
+        one.coordinate(withNormalizedOffset: CGVector(dx: 0.3, dy: 0.5)).press(forDuration: 0.6, thenDragTo: place.coordinate(withNormalizedOffset: CGVector(dx: 0.3, dy: height)), withVelocity: 400, thenHoldForDuration: 0.4)
+        sleep(1)
     }
 
     /// The sites are shown as rows, or as pictures in two sizes, as the app's other lists are. The device remembers which.

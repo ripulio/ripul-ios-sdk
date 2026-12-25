@@ -5,14 +5,14 @@ import RipulAgent
 /// Everything that can be set on what is selected: a block, or one of its cards.
 struct SiteInspector: View {
     @ObservedObject var workspace: SiteWorkspace
-
-    private struct Selected: Hashable { let ref: SiteBlockRef, part: SitePart? }
+    @State private var memories = SiteSettingsMemories()
 
     var body: some View {
         let editor = workspace.editor
         Group {
             if let ref = editor.selection, let block = editor.document.block(ref) {
-                SiteSettings(ref: ref, block: block, item: editor.item, workspace: workspace).id(Selected(ref: ref, part: editor.item?.part))
+                // The same pages for whatever is picked next, with other rows on them.
+                SiteSettings(ref: ref, block: block, item: editor.item, workspace: workspace, memory: memories.of(ref, editor.item?.part))
             } else {
                 #if targetEnvironment(macCatalyst)
                 let how = "Click a block on a phone, or in the outline."
@@ -27,45 +27,45 @@ struct SiteInspector: View {
     }
 }
 
-/// The settings of one thing: its name, what can be done with it, its words, and then everything else, in groups.
+/// The settings of one thing, as Ripul's `site_settings` page draws them: what can be done with it, its words, and then
+/// everything else, in groups. Its name and what it is in are a page of their own over them (`site_settings_head`), and
+/// stay while they scroll.
 private struct SiteSettings: View {
     let ref: SiteBlockRef
     let block: [String: CmsJSON]
     let item: SiteItem?
     @ObservedObject var workspace: SiteWorkspace
+    @ObservedObject var memory: SiteSettingsMemory
 
     /// The groups a person turned over, whichever way they start.
     @StoredDefault("ripul.sites.closedGroups") private var closed = ""
-    /// The settings that are opened, to show what is in them.
-    @State private var open: Set<[SiteKey]> = []
-    /// Each phrase as it was found: once its box is emptied, nothing else ties the places it is kept in.
-    @State private var found: [[SiteKey]: SitePhrase] = [:]
-    @FocusState private var typing: [SiteKey]?
+    @Environment(\.siteHomeBar) private var homeBar
 
     private var editor: SiteEditor { workspace.editor }
     private var type: SiteBlockCatalogue.BlockType? { workspace.catalogue[block.string("type") ?? ""] }
+    private var isPageTitle: Bool { ref.blockId == CmsMasthead.pageBlockId }
     /// The words that were tapped, of what is shown here.
     private var touched: [SiteKey]? { workspace.seen.flatMap { $0.block == ref ? $0.touched : nil } }
 
+    #if targetEnvironment(macCatalyst)
+    private static let isMac = true
+    #else
+    private static let isMac = false
+    #endif
+
     var body: some View {
-        let type = type
-        let props = (type?.defaults ?? [:]).merging(block.object("props") ?? [:]) { _, own in own }
-        let context = SiteFieldContext(ref: ref, block: block, workspace: workspace, props: props, open: $open)
-        let words = workspace.words(of: block, ref)
+        let rows = rows()
         VStack(spacing: 0) {
-            SiteSettingsHead(ref: ref, block: block, type: type, item: item, workspace: workspace)
+            SitesPage(slug: "site_settings_head", rows: ["host:site_settings_head": [head]], within: EdgeInsets(top: 0, leading: 16, bottom: 0, trailing: 12 + SitePanelRoom.close), act: act)
             ScrollViewReader { reader in
-                List {
-                    actions
-                    self.words(words, context)
-                    if let item { settings(of: item, type, context, without: Self.listed(words)) } else { settings(type, context, without: Self.listed(words)) }
+                ScrollView {
+                    Color.clear.frame(height: 0).id(Self.top)
+                    // One of many words is brought into sight.
+                    SitesPage(slug: "site_settings", rows: ["host:site_settings_state": [state], "host:site_settings": rows.map(\.cells)],
+                              within: EdgeInsets(top: 10, leading: SitePanelRoom.side, bottom: 32 + homeBar, trailing: SitePanelRoom.side), shows: rowOfTouched ?? "", act: act)
                 }
-                .ripulThemedList()
-                .modifier(SiteSettingsList())
-                .animation(.snappy, value: closed)
-                .animation(.snappy, value: open)
-                // One of many words is brought into sight.
-                .onChange(of: touched, initial: true) { _, path in if let path { reader.scrollTo(path) } }
+                .scrollDismissesKeyboard(.interactively)
+                .onChange(of: memory.name) { reader.scrollTo(Self.top, anchor: .top) }
                 .accessibilityIdentifier("Sites.inspector")
                 // They go under the name, and not up against it.
                 .overlay(alignment: .top) {
@@ -73,158 +73,162 @@ private struct SiteSettings: View {
                 }
             }
         }
-        .onChange(of: (words.showing + words.hidden.flatMap(\.phrases)).map(\.path), initial: true) {
-            for phrase in words.showing + words.hidden.flatMap(\.phrases) where found[phrase.path] == nil { found[phrase.path] = phrase }
-        }
     }
 
-    // MARK: - What can be done with it
-
-    @ViewBuilder
-    private var actions: some View {
-        if item != nil || editor.document.place(of: ref) != nil {
-            // Over a section, and not a row of one: iOS rounds the corners of whatever is in a row.
-            Section {} header: { SiteActions(actions: item.map(actions(on:)) ?? actionsOnBlock).textCase(nil).listRowInsets(EdgeInsets()) } // theme-exempt: buttons, and no heading
-        }
-        if let query = item?.query { note("One is drawn for each row of \(workspace.title(ofQuery: query)).", "square.stack") }
-        if let use = type?.replacedBy, item == nil { note(use.isEmpty ? "An older block, kept for sites that have it." : use, "clock.arrow.circlepath") }
-        if let foreign = workspace.seen?.foreign, workspace.seen?.block == ref {
-            note("“\(foreign)” isn’t written in the site. It comes from its data, or from the app.", "info.circle", id: "Sites.foreign")
-        }
+    private static let top = "Sites.settings.top"
+    private var rowOfTouched: String? {
+        touched.flatMap { words in memory.rows.keys.first { $0.hasSuffix("|\(SiteSettingsRows.name(words))") } }
     }
 
-    private var actionsOnBlock: [SiteActions.Action] {
-        let title = workspace.title(of: ref), isHidden = block.bool("hidden") ?? false
+    // MARK: - What it is, and what can be done with it
+
+    private struct Holder { let title: String, pick: () -> Void }
+
+    /// What holds it, outermost first: a tap that went too deep is a tap from being put right.
+    private var holders: [Holder] {
+        let editor = editor, blocks = editor.document.ancestors(of: ref) + (item == nil ? [] : [ref])
+        let parts = item?.part.holders(in: block).compactMap { SiteItem($0, in: block) } ?? []
+        return blocks.map { holder in Holder(title: workspace.title(of: holder)) { (editor.selection, editor.selectedPart) = (holder, nil) } }
+            + parts.map { part in Holder(title: workspace.title(of: part, in: ref)) { editor.selectedPart = part.part } }
+    }
+
+    private var head: [String: CmsJSON] {
+        let title = item.map { workspace.title(of: $0, in: ref) } ?? workspace.title(of: ref), holders = holders
+        // "Card in", "Cards in", "Cards". A block with no name of its own goes by its kind already.
+        var kind = item.map { $0.cardPath == nil ? type?.itemName(at: $0.path) ?? "Item" : "Card" } ?? type?.label ?? block.string("type") ?? ""
+        if item == nil, kind == title { kind = "Block" }
         return [
-            .init(name: "Move Up", word: "Up", symbol: "arrow.up", isOff: !editor.canNudge(ref, by: -1)) { editor.nudge(ref, by: -1, called: title) },
-            .init(name: "Move Down", word: "Down", symbol: "arrow.down", isOff: !editor.canNudge(ref, by: 1)) { editor.nudge(ref, by: 1, called: title) },
-            .init(name: "Duplicate", word: "Duplicate", symbol: "plus.square.on.square") { editor.duplicate(ref, called: title) },
-            .init(name: isHidden ? "Show" : "Hide", word: isHidden ? "Show" : "Hide", symbol: isHidden ? "eye" : "eye.slash") {
+            "sf": .string(SiteBlockLooks.symbol(type?.type ?? "")), "material": .string("widgets"), "title": .string(title), "name": .string(block.string("name") ?? ""),
+            "canName": SiteSettingsRows.yes(item == nil && !isPageTitle), "kindWords": .string(isPageTitle ? "The page’s own title" : holders.isEmpty ? kind : kind + " in"),
+            "holder": .string(holders.last?.title ?? ""), "holderId": .string("\(holders.count - 1)"),
+            "holders": .array(holders.count > 1 ? holders.enumerated().map { .object(["id": .string("\($0)"), "label": .string($1.title)]) } : []),
+        ]
+    }
+
+    private struct Action { let id: String, name: String, word: String, sf: String, material: String, isOff: Bool, act: () -> Void }
+
+    private var actions: [Action] {
+        guard item != nil || editor.document.place(of: ref) != nil else { return [] }
+        let title = item.map { workspace.title(of: $0, in: ref) } ?? workspace.title(of: ref), isHidden = block.bool("hidden") ?? false, isItem = item != nil
+        let up = isItem ? editor.canMoveItem(by: -1) : editor.canNudge(ref, by: -1), down = isItem ? editor.canMoveItem(by: 1) : editor.canNudge(ref, by: 1)
+        var all = [
+            Action(id: "up", name: "Move Up", word: "Up", sf: "arrow.up", material: "arrow_upward", isOff: !up) { if isItem { editor.moveItem(by: -1, called: title) } else { editor.nudge(ref, by: -1, called: title) } },
+            Action(id: "down", name: "Move Down", word: "Down", sf: "arrow.down", material: "arrow_downward", isOff: !down) { if isItem { editor.moveItem(by: 1, called: title) } else { editor.nudge(ref, by: 1, called: title) } },
+            Action(id: "duplicate", name: "Duplicate", word: "Duplicate", sf: "plus.square.on.square", material: "content_copy", isOff: false) { if isItem { editor.duplicateItem(called: title) } else { editor.duplicate(ref, called: title) } },
+        ]
+        if !isItem {
+            all.append(Action(id: "hide", name: isHidden ? "Show" : "Hide", word: isHidden ? "Show" : "Hide", sf: isHidden ? "eye" : "eye.slash", material: isHidden ? "visibility" : "visibility_off", isOff: false) {
                 editor.set(ref, ["hidden"], to: isHidden ? nil : .bool(true), name: isHidden ? "Show \(title)" : "Hide \(title)")
-            },
-            .init(name: "Delete", word: "Delete", symbol: "trash", isGrave: true) { editor.remove(ref, called: title) },
-        ]
-    }
-
-    private func actions(on item: SiteItem) -> [SiteActions.Action] {
-        let title = workspace.title(of: item, in: ref)
-        return [
-            .init(name: "Move Up", word: "Up", symbol: "arrow.up", isOff: !editor.canMoveItem(by: -1)) { editor.moveItem(by: -1, called: title) },
-            .init(name: "Move Down", word: "Down", symbol: "arrow.down", isOff: !editor.canMoveItem(by: 1)) { editor.moveItem(by: 1, called: title) },
-            .init(name: "Duplicate", word: "Duplicate", symbol: "plus.square.on.square") { editor.duplicateItem(called: title) },
-            .init(name: "Delete", word: "Delete", symbol: "trash", isGrave: true) { editor.removeItem(called: title) },
-        ]
-    }
-
-    private func note(_ words: String, _ symbol: String, id: String = "Sites.note") -> some View {
-        Section {
-            HStack(alignment: .firstTextBaseline, spacing: 10) {
-                Image(systemName: symbol).foregroundStyle(.ripul(.accent)).accessibilityHidden(true)
-                Text(verbatim: words).foregroundStyle(.ripul(.textSecondary)).fixedSize(horizontal: false, vertical: true)
-            }
-            .font(.ripul(SiteText.small))
-            .accessibilityElement(children: .combine)
-            .accessibilityIdentifier(id)
-            .modifier(SiteSettingLine())
+            })
         }
-        .ripulThemedListRows()
+        all.append(Action(id: "delete", name: "Delete", word: "Delete", sf: "trash", material: "delete", isOff: false) { if isItem { editor.removeItem(called: title) } else { editor.remove(ref, called: title) } })
+        return all
     }
 
-    // MARK: - Words
+    private var state: [String: CmsJSON] {
+        func note(_ words: String, _ sf: String, _ material: String, id: String = "Sites.note") -> CmsJSON { .object(["id": .string(sf), "words": .string(words), "sf": .string(sf), "material": .string(material), "testId": .string(id)]) }
+        var notes: [CmsJSON] = []
+        if let query = item?.query { notes.append(note("One is drawn for each row of \(workspace.title(ofQuery: query)).", "square.stack", "layers")) }
+        if let use = type?.replacedBy, item == nil { notes.append(note(use.isEmpty ? "An older block, kept for sites that have it." : use, "clock.arrow.circlepath", "history")) }
+        if let foreign = workspace.seen?.foreign, workspace.seen?.block == ref {
+            notes.append(note("“\(foreign)” isn’t written in the site. It comes from its data, or from the app.", "info.circle", "info", id: "Sites.foreign"))
+        }
+        let actions = actions
+        return [
+            "isMac": SiteSettingsRows.yes(Self.isMac), "hasActions": SiteSettingsRows.yes(!actions.isEmpty), "hasNotes": SiteSettingsRows.yes(!notes.isEmpty), "notes": .array(notes),
+            "actions": .array(actions.map { action in
+                .object(["id": .string(action.id), "name": .string(action.name), "word": .string(Self.isMac ? "" : action.word), "sf": .string(action.sf), "material": .string(action.material),
+                         "ink": .string(action.isOff ? "mutedText" : action.id == "delete" ? "error" : "primary"), "isOff": SiteSettingsRows.yes(action.isOff)])
+            }),
+        ]
+    }
 
-    private typealias Words = (showing: [SitePhrase], hidden: [(name: String, phrases: [SitePhrase])])
+    private func act(_ name: String, _ said: [String: CmsJSON]) {
+        func word(_ key: String) -> String { said.string(key) ?? "" }
+        switch name {
+        case "settings.do": memory.rows[word("key")]?.act(word("what"), word("to"))
+        case "settings.act": actions.first { $0.id == word("id") }?.act()
+        case "settings.holder": if let index = Int(word("id")), holders.indices.contains(index) { holders[index].pick() }
+        case "settings.name": if word("to") != block.string("name") ?? "" { editor.set(ref, ["name"], to: word("to").isEmpty ? nil : .string(word("to")), name: "Rename") }
+        default: break
+        }
+    }
 
-    /// What it says comes first: that is what most people want to change.
-    @ViewBuilder
-    private func words(_ words: Words, _ context: SiteFieldContext) -> some View {
+    // MARK: - Its settings, a line each
+
+    private func rows() -> [SiteSettingRow] {
+        let type = type, props = (type?.defaults ?? [:]).merging(block.object("props") ?? [:]) { _, own in own }
+        let context = SiteFieldContext(ref: ref, block: block, workspace: workspace, props: props, open: Binding(get: { [memory] in memory.open }, set: { [memory] in memory.open = $0 }))
+        let words = workspace.words(of: block, ref), hidden = words.hidden.flatMap(\.phrases)
+        for phrase in words.showing + hidden where memory.found[phrase.path] == nil { memory.found[phrase.path] = phrase }
+        /// Settings that are all in the lists of words, and need no place further down.
+        let listed = Set((words.showing + hidden).flatMap { [$0.path] + $0.copies })
+        func lines(_ add: (inout SiteLines) -> Void) -> [SiteLine] {
+            var lines = SiteLines(context)
+            add(&lines)
+            return lines.all
+        }
+        var rows = SiteSettingsRows(context, memory)
+        func group(_ title: String, _ symbol: String, key: String, startsClosed: Bool, isHeldOpen: Bool = false, _ add: (inout SiteSettingsRows) -> Void) {
+            let isShut = !isHeldOpen && closed.split(separator: "|").contains(Substring(key)) != startsClosed
+            rows.group(title, symbol, key: key, isShut: isShut, fold: { fold(key) }, add)
+        }
+
+        // What it says comes first: that is what most people want to change.
         if words.showing.count > 8 {
             // A calendar picked whole has many small ones. Shut by a person or not, a tap on words is answered with them.
-            group("Words", "character.cursor.ibeam", key: "words", startsClosed: true, isHeldOpen: touched != nil) { phrases(words.showing, context) }
-        } else if !words.showing.isEmpty {
-            Section { phrases(words.showing, context) }.ripulThemedListRows()
+            group("Words", "character.cursor.ibeam", key: "words", startsClosed: true, isHeldOpen: touched != nil) { $0.add(words.showing, touched: touched) }
+        } else {
+            rows.plain("words") { $0.add(words.showing, touched: touched) }
         }
-        if !words.hidden.isEmpty {
+        if !hidden.isEmpty {
             // An empty state, a question asked first, a card's other looks.
             group("Words not showing now", "character.bubble", key: "hiddenWords", startsClosed: true) {
-                phrases(words.hidden.flatMap(\.phrases), context, isShowing: false,
-                        looks: Dictionary(words.hidden.flatMap { look in look.phrases.map { ($0.path, look.name) } }) { first, _ in first })
+                $0.add(hidden, isShowing: false, looks: Dictionary(words.hidden.flatMap { look in look.phrases.map { ($0.path, look.name) } }) { first, _ in first })
             }
         }
-    }
-
-    private func phrases(_ phrases: [SitePhrase], _ context: SiteFieldContext, isShowing: Bool = true, looks: [[SiteKey]: String] = [:]) -> some View {
-        ForEach(phrases) { phrase in
-            SitePhraseRow(phrase: found[phrase.path] ?? phrase, look: looks[phrase.path] ?? "", context: context, isShowing: isShowing,
-                          isTouched: isShowing && phrases.count > 1 && touched == phrase.path, isAsked: workspace.types == phrase.path, typing: $typing)
-        }
-    }
-
-    /// Settings that are all in the lists of words, and need no place further down.
-    private static func listed(_ words: Words) -> Set<[SiteKey]> {
-        Set((words.showing + words.hidden.flatMap(\.phrases)).flatMap { [$0.path] + $0.copies })
-    }
-
-    // MARK: - Everything else
-
-    private func lines(_ context: SiteFieldContext, _ add: (inout SiteLines) -> Void) -> [SiteLine] {
-        var lines = SiteLines(context)
-        add(&lines)
-        return lines.all
-    }
-
-    @ViewBuilder
-    private func settings(_ type: SiteBlockCatalogue.BlockType?, _ context: SiteFieldContext, without listed: Set<[SiteKey]>) -> some View {
-        let sections = (type?.sections(for: block.object("props") ?? [:]) ?? []).map { section in (group: section.group, fields: section.fields.filter { !listed.contains(["props", .key($0.key)]) }) }
-        ForEach(Array(sections.enumerated()).filter { !$0.element.fields.isEmpty }, id: \.offset) { _, section in
-            let id = section.group?.id ?? "", name = section.group?.label
-            group(name ?? "Settings", SiteBlockLooks.symbol(ofGroup: "\(name ?? "") \(id)"), key: "\(type?.type ?? "").\(id)", startsClosed: section.group?.startsClosed ?? false) {
-                SiteLineRows(lines: lines(context) { lines in
-                    if let only = section.fields.first, section.fields.count == 1 {
-                        lines.addOnly(only, at: ["props", .key(only.key)], fallback: type?.defaults[only.key])
-                    } else {
-                        lines.add(section.fields, at: ["props"], fallbacks: type?.defaults ?? [:])
-                    }
-                }, context: context)
-            }
-        }
-        if type == nil { undescribed(context) }
-        // A page's header is no block of its own: it can't be put elsewhere, or anywhere else but there.
-        if editor.document.place(of: ref) != nil {
-            group("Size and spacing", "arrow.up.left.and.arrow.down.right", key: "frame", startsClosed: true) {
-                SiteLineRows(lines: lines(context) { $0.add(Self.frame, at: ["frame"]) }, context: context)
-            }
-            group("Where it shows", "eye", key: "where", startsClosed: true) { whereItShows }
-        }
-    }
-
-    @ViewBuilder
-    private func settings(of item: SiteItem, _ type: SiteBlockCatalogue.BlockType?, _ context: SiteFieldContext, without listed: Set<[SiteKey]>) -> some View {
-        if let type {
-            ForEach(item.settings(in: type, without: listed), id: \.title) { group in
-                self.group(group.title, SiteBlockLooks.symbol(ofGroup: group.title), key: "item.\(group.title)", startsClosed: group.title == "Rows") {
-                    SiteLineRows(lines: lines(context) { lines in for setting in group.settings { lines.add(setting.field, at: setting.path) } }, context: context)
+        if let item {
+            for part in type.map({ item.settings(in: $0, without: listed) }) ?? [] {
+                group(part.title, SiteBlockLooks.symbol(ofGroup: part.title), key: "item.\(part.title)", startsClosed: part.title == "Rows") {
+                    $0.add(lines { lines in for setting in part.settings { lines.add(setting.field, at: setting.path) } })
                 }
             }
+        } else {
+            for part in type?.sections(for: block.object("props") ?? [:]) ?? [] {
+                let fields = part.fields.filter { !listed.contains(["props", .key($0.key)]) }
+                guard !fields.isEmpty else { continue }
+                let id = part.group?.id ?? "", name = part.group?.label
+                group(name ?? "Settings", SiteBlockLooks.symbol(ofGroup: "\(name ?? "") \(id)"), key: "\(type?.type ?? "").\(id)", startsClosed: part.group?.startsClosed ?? false) {
+                    $0.add(lines { lines in
+                        if let only = fields.first, fields.count == 1 {
+                            lines.addOnly(only, at: ["props", .key(only.key)], fallback: type?.defaults[only.key])
+                        } else {
+                            lines.add(fields, at: ["props"], fallbacks: type?.defaults ?? [:])
+                        }
+                    })
+                }
+            }
+            if type == nil {
+                // A kind this app has never heard of: its settings, read from the ones it has.
+                group("Settings", SiteBlockLooks.symbol(ofGroup: ""), key: "undescribed", startsClosed: false) {
+                    $0.add(lines { $0.add((block.object("props") ?? [:]).keys.sorted().map { SiteBlockCatalogue.Field(key: $0, label: SiteFieldShape.words($0), kind: .value(shape: nil)) }, at: ["props"]) })
+                }
+            }
+            // A page's header is no block of its own: it can't be put elsewhere, or anywhere else but there.
+            if editor.document.place(of: ref) != nil {
+                group("Size and spacing", "arrow.up.left.and.arrow.down.right", key: "frame", startsClosed: true) { $0.add(lines { $0.add(Self.frame, at: ["frame"]) }) }
+                group("Where it shows", "eye", key: "where", startsClosed: true) { $0.addWhereItShows() }
+            }
         }
+        let all = rows.finished
+        memory.rows = Dictionary(all.map { ($0.key, $0) }) { first, _ in first }
+        return all
     }
 
-    /// A kind this app has never heard of: its settings, read from the ones it has.
-    private func undescribed(_ context: SiteFieldContext) -> some View {
-        group("Settings", SiteBlockLooks.symbol(ofGroup: ""), key: "undescribed", startsClosed: false) {
-            let fields = (block.object("props") ?? [:]).keys.sorted().map { SiteBlockCatalogue.Field(key: $0, label: SiteFieldShape.words($0), kind: .value(shape: nil)) }
-            SiteLineRows(lines: lines(context) { $0.add(fields, at: ["props"]) }, context: context)
-        }
-    }
-
-    @ViewBuilder
-    private var whereItShows: some View {
-        let on = block["visibleOn"]?.arrayValue?.compactMap(\.stringValue) ?? []
-        SitePopUp(title: "Devices", options: [("mobile", "Phones only"), ("desktop", "Computers only")], current: on.count == 1 ? on[0] : "", none: "All", isSet: on.count == 1) { new in
-            editor.set(ref, ["visibleOn"], to: new.isEmpty ? nil : .array([.string(new)]), name: "Change Devices")
-        }
-        .modifier(SiteSettingLine())
-        Toggle(isOn: Binding(get: { block.bool("hidden") ?? false }, set: { editor.set(ref, ["hidden"], to: $0 ? .bool(true) : nil, name: $0 ? "Hide" : "Show") })) { SiteSettingName("Hidden") }
-            .modifier(SiteSettingLine())
+    private func fold(_ key: String) {
+        var keys = closed.split(separator: "|").map(String.init)
+        if let index = keys.firstIndex(of: key) { keys.remove(at: index) } else { keys.append(key) }
+        withAnimation(.snappy) { closed = keys.joined(separator: "|") }
     }
 
     /// The box around a block, the same for every kind (`BlockFrame`).
@@ -240,43 +244,5 @@ private struct SiteSettings: View {
         .init(key: "borderWidth", label: "Border width", kind: .size),
         .init(key: "bleed", label: "Edge to edge", kind: .toggle),
     ]
-
-    // MARK: - A group
-
-    private func isClosed(_ key: String, _ startsClosed: Bool) -> Bool { closed.split(separator: "|").contains(Substring(key)) != startsClosed }
-
-    private func group<Content: View>(_ title: String, _ symbol: String, key: String, startsClosed: Bool, isHeldOpen: Bool = false, @ViewBuilder content: () -> Content) -> some View {
-        let isShut = !isHeldOpen && isClosed(key, startsClosed)
-        return Section {
-            SiteOpener(isOpen: !isShut) {
-                var keys = closed.split(separator: "|").map(String.init)
-                if let index = keys.firstIndex(of: key) { keys.remove(at: index) } else { keys.append(key) }
-                closed = keys.joined(separator: "|")
-            } label: {
-                SiteSymbolTile(symbol: symbol)
-                Text(verbatim: title).font(.ripul(SiteText.setting, weight: .semibold)).foregroundStyle(.ripul(.text))
-                Spacer(minLength: 0)
-            }
-            .modifier(SiteSettingLine())
-            .accessibilityIdentifier("Sites.group.\(title)")
-            if !isShut { content() }
-        }
-        .ripulThemedListRows()
-    }
-}
-
-/// How a list of settings stands in its panel.
-private struct SiteSettingsList: ViewModifier {
-    func body(content: Content) -> some View {
-        content
-            .scrollContentBackground(.hidden)
-            .listSectionSpacing(SitePanelRoom.gap)
-            .contentMargins(.horizontal, SitePanelRoom.side, for: .scrollContent)
-            .contentMargins(.top, 10, for: .scrollContent)
-            .contentMargins(.bottom, 32, for: .scrollContent)
-            .environment(\.defaultMinListRowHeight, 1)
-            .environment(\.defaultMinListHeaderHeight, 0)
-            .scrollDismissesKeyboard(.interactively)
-    }
 }
 #endif

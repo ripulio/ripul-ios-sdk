@@ -115,27 +115,29 @@ public extension CmsWidgetLink {
     package static let waiting = CurrentValueSubject<(link: CmsWidgetLink, at: Date)?, Never>(nil)
 
     /// A press on one of the app's own notifications (`CmsPlaceReminders`), waiting as a link does. No other app can
-    /// make one, so it needs no secret, and it says for itself when it still applies.
-    package static func pressed(_ link: CmsWidgetLink, when: CmsJSON?) { answers.send((link, when, Date())) }
+    /// make one, so it needs no secret, and it says for itself when it still applies. `at`: when it was pressed.
+    package static func pressed(_ link: CmsWidgetLink, when: CmsJSON?, at: Date = Date()) { answers.send((link, when, at)) }
 
     package static let answers = CurrentValueSubject<(link: CmsWidgetLink, when: CmsJSON?, at: Date)?, Never>(nil)
 
-    package static func takeAnswer(now: Date = Date()) -> (link: CmsWidgetLink, when: CmsJSON?)? {
+    package static func takeAnswer(now: Date = Date()) -> (link: CmsWidgetLink, when: CmsJSON?, late: Bool)? {
         guard let waited = answers.value else { return nil }
         answers.send(nil)
-        return now.timeIntervalSince(waited.at) < 600 ? (waited.link, waited.when) : nil
+        return late(waited.at, now).map { (waited.link, waited.when, $0) }
     }
 
-    /// What was asked for, once. After a minute only its page: whoever has just signed in isn't
-    /// asking for what was tapped before.
-    package static func take(now: Date = Date()) -> CmsWidgetLink? {
+    /// What was asked for, once.
+    package static func take(now: Date = Date()) -> (link: CmsWidgetLink, late: Bool)? {
         guard let waited = waiting.value else { return nil }
         waiting.send(nil)
-        let age = now.timeIntervalSince(waited.at)
-        guard age < 600 else { return nil }
-        var link = waited.link
-        if age > 60 { link.run = nil }
-        return link
+        return late(waited.at, now).map { (waited.link, $0) }
+    }
+
+    /// After a minute only the page is opened: whoever has just signed in, or has a signal again, may have carried on
+    /// since, so an action from before is said not to be done. nil after ten: nobody is waiting for the page either.
+    private static func late(_ at: Date, _ now: Date) -> Bool? {
+        let age = now.timeIntervalSince(at)
+        return age < 600 ? age > 60 : nil
     }
 }
 

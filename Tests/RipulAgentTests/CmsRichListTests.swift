@@ -774,4 +774,20 @@ final class CmsRichListTests: XCTestCase {
         XCTAssertEqual(engine.cardGroups[0].maxY, 2_680)
         XCTAssertEqual(engine.visibleIndexRange(minY: 2_670, maxY: 2_680), 37..<38)
     }
+
+    /// A row asked for goes to the top, or no further than it takes to see it.
+    @MainActor
+    func testARowIsBroughtIntoSight() {
+        func to(_ row: ClosedRange<CGFloat>, from now: CGFloat, isBroughtIntoSight: Bool = true) -> CGFloat? {
+            CmsRuntime.ScrollToRowRequest(rowId: "a", token: "a", isBroughtIntoSight: isBroughtIntoSight).offset(for: row, now: now, height: 500, of: 2000, top: 10, foot: 40)
+        }
+        XCTAssertNil(to(100...150, from: 0), "it is in sight")
+        XCTAssertNil(to(410...460, from: 0), "just")
+        XCTAssertEqual(to(430...480, from: 0), 32, "under the foot")
+        XCTAssertEqual(to(300...350, from: 400), 278, "over the top")
+        XCTAssertEqual(to(0...50, from: 400), -10, "no further than the page goes")
+        XCTAssertEqual(to(1950...2000, from: 0), 1540)
+        XCTAssertEqual(to(600...1400, from: 0), 578, "one taller than the screen, from its top")
+        XCTAssertEqual(to(100...150, from: 0, isBroughtIntoSight: false), 78, "at the top, wherever it was")
+    }
 }

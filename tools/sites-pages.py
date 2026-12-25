@@ -9,13 +9,16 @@ somebody else's that has the editor in it has no key to that site, and draws thi
 `ripul-native-app/scripts/refresh-ripul-app-snapshot.sh` first: this reads what that wrote.
 """
 import json
+import re
 import sys
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
 SNAPSHOT = ROOT / "shared" / "ripul-app-snapshot.json"
 COPY = ROOT / "ripul-ios-sdk" / "Sources" / "RipulSites" / "Resources" / "sites-pages.json"
-SLUGS = ["sites", "site_pages", "site_versions", "site_publish", "site_add_block"]
+# Every page the section draws, by the names its code has for them.
+SLUGS = sorted({slug for file in (ROOT / "ripul-ios-sdk" / "Sources" / "RipulSites").rglob("*.swift")
+                for slug in re.findall(r'"(sites|site_[a-z_]+)"', file.read_text())})
 
 pages = {page["slug"]: page for page in json.loads(SNAPSHOT.read_text())["cms"]["pages"]}
 missing = [slug for slug in SLUGS if slug not in pages]

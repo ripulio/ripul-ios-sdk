@@ -27,6 +27,43 @@ public struct CmsMutationAfter: Equatable {
         /// stay exact and that page opens, where the setting is, before the steps that follow.
         public var offLabel = "Turn off"
         public var offPage: String?
+        public var kept: Kept?
+    }
+
+    /// A rounding choice kept with the person's account, so another phone of theirs has it too: the columns of a query's
+    /// first row that hold it, and the action that saves it, given `on` and `window`. While the row says nothing, this
+    /// phone's own choice stands.
+    public struct Kept: Equatable {
+        public var query: String
+        public var on: String?
+        public var window: String?
+        public var run: String?
+
+        init?(_ json: CmsJSON?) {
+            guard let o = json?.objectValue, let query = o.string("query"), !query.isEmpty else { return nil }
+            self.query = query
+            on = o.string("on")
+            window = o.string("window")
+            run = o.string("run").flatMap { $0.isEmpty ? nil : $0 }
+        }
+
+        func setting(_ row: [String: CmsJSON]?, otherwise phone: (on: Bool, windowMinutes: Int)) -> (on: Bool, windowMinutes: Int) {
+            func text(_ column: String?) -> String { column.flatMap { row?[$0] }.map { CmsPrimitives.text($0) } ?? "" }
+            let minutes = Int(text(window)) ?? 0
+            return (["true": true, "false": false][text(on)] ?? phone.on, minutes > 0 ? min(60, minutes) : phone.windowMinutes)
+        }
+    }
+
+    /// What was saved shows in a list somebody had narrowed: `list`, a choice list of several, takes `value` too, from
+    /// what was sent (`{input.shop}`) or what came back (`{result.shop}`).
+    public struct Pick: Equatable {
+        public var list: String
+        public var value: String
+
+        func value(result: CmsJSON?, sent: [String: CmsJSON]) -> String? {
+            let filled = CmsMutationAfter.fill(value, run: .object(["result": result ?? .null, "input": .object(sent)]))
+            return filled.missing || filled.text.isEmpty ? nil : filled.text
+        }
     }
 
     /// The page of the record just saved, in place of `open`: `params`, filled from the run's result, become the
@@ -77,6 +114,7 @@ public struct CmsMutationAfter: Equatable {
     /// The page this ran on, left once it is done with: a record's own page once the record is deleted. Several are left from the
     /// top down, as long as the one on top is among them, before anything opens: what opens on another tab would leave them behind.
     public var closePages: [String] = []
+    public var pick: Pick?
     public var summary: Summary?
     public var round: Round?
 
@@ -96,6 +134,9 @@ public struct CmsMutationAfter: Equatable {
         countdownText = o.string("countdownText").flatMap { $0.isEmpty ? nil : $0 }
         openPage = o.object("open")?.string("page").flatMap { $0.isEmpty ? nil : $0 }
         closePages = (o["close"]?.arrayValue ?? [o["close"] ?? .null]).compactMap(\.stringValue).filter { !$0.isEmpty }
+        if let p = o.object("pick"), let list = p.string("list"), !list.isEmpty, let value = p.string("value"), !value.isEmpty {
+            pick = Pick(list: list, value: value)
+        }
         if let r = o.object("openRecord"), let page = r.string("page"), !page.isEmpty, let query = r.string("query"), !query.isEmpty {
             let params = (r.object("params") ?? [:]).compactMapValues { $0.stringValue.flatMap { $0.isEmpty ? nil : $0 } }
             if !params.isEmpty { openRecord = Record(page: page, query: query, params: params) }
@@ -124,9 +165,10 @@ public struct CmsMutationAfter: Equatable {
                           title: r.string("title").flatMap { $0.isEmpty ? nil : $0 } ?? "Round the times?",
                           applyRun: run, applyInputs: inputs,
                           offLabel: off?.string("label").flatMap { $0.isEmpty ? nil : $0 } ?? "Turn off",
-                          offPage: off?.object("open")?.string("page").flatMap { $0.isEmpty ? nil : $0 })
+                          offPage: off?.object("open")?.string("page").flatMap { $0.isEmpty ? nil : $0 },
+                          kept: Kept(r["kept"]))
         }
-        if countdown == nil && openPage == nil && openRecord == nil && fillRecord == nil && closePages.isEmpty && summary == nil && round == nil { return nil }
+        if countdown == nil && openPage == nil && openRecord == nil && fillRecord == nil && closePages.isEmpty && pick == nil && summary == nil && round == nil { return nil }
     }
 
     /// A dotted path into `{ result }`.

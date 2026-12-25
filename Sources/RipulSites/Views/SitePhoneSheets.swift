@@ -4,29 +4,6 @@ import SwiftUI
 import UIKit
 import RipulAgent
 
-/// A symbol in the row of them along an iPhone's foot.
-struct SiteToolButton: View {
-    let name: LocalizedStringKey
-    let symbol: String
-    let isOn: Bool
-    let action: () -> Void
-
-    init(_ name: LocalizedStringKey, _ symbol: String, _ isOn: Bool = true, _ action: @escaping () -> Void) {
-        (self.name, self.symbol, self.isOn, self.action) = (name, symbol, isOn, action)
-    }
-
-    var body: some View {
-        Button(name, systemImage: symbol, action: action)
-            .labelStyle(.iconOnly)
-            .font(.ripul(.title3))
-            .frame(maxWidth: .infinity, minHeight: 44)
-            .contentShape(Rectangle())
-            .buttonStyle(.plain)
-            .foregroundStyle(isOn ? .ripul(.text) : .ripul(.textQuaternary))
-            .disabled(!isOn)
-    }
-}
-
 /// What comes up over the page while a site is edited on an iPhone: the settings of what is picked, at
 /// its foot, and a sheet for anything else asked for.
 struct SitePhoneSheets: ViewModifier {
@@ -123,7 +100,8 @@ struct SitePhoneSheets: ViewModifier {
             }
         }
         .presentationDetents([.medium, .large])
-        .presentationBackground(Color.ripul(.canvas))
+        // The pages are on a card, and a tool's own list is plain.
+        .presentationBackground(Color.ripul(list == .pages ? .surfaceSunken : .canvas))
     }
 }
 #endif

@@ -158,6 +158,8 @@ public struct CmsActionInputDef: Codable, Equatable, Identifiable {
     public var address: CmsAddressInput? = nil
     /// A list of events picked from the person's own calendar (`CmsPhoneCalendarList.swift`).
     public var phoneCalendar: CmsPhoneCalendarSpec? = nil
+    /// A switch for whether this one has a copy in the person's own calendar (`portalConfig.calendarCopies`).
+    public var calendarCopy: CmsCalendarCopyInput? = nil
     public var prefix: String?
     public var suffix: String?
     /// The input or computed value that holds this number's prefix, such as the account's currency sign.
@@ -279,6 +281,14 @@ public struct CmsInputToggle: Codable, Equatable {
     public var label: String
 
     public init(input: String, label: String) { self.input = input; self.label = label }
+}
+
+/// `CmsActionInputDef.calendarCopy`: which kind of copy it is about (the first, unless named), and the input with the record's key.
+public struct CmsCalendarCopyInput: Codable, Equatable {
+    public var copies: String?
+    public var key: String?
+
+    public init(copies: String? = nil, key: String? = nil) { self.copies = copies; self.key = key }
 }
 
 /// A picture beside a text input: the icon and the colour chosen by two other inputs of the form.

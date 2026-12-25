@@ -1,3 +1,4 @@
+import RipulLiveActivity
 import XCTest
 @testable import RipulAgent
 
@@ -35,6 +36,17 @@ final class CmsRunningActivityTests: XCTestCase {
         XCTAssertTrue(c.state.paused)
         XCTAssertEqual(c.state.label, "On break")
         XCTAssertEqual(c.state.timerStart, ISO8601DateFormatter().date(from: "2026-10-30T12:00:00Z"))
+    }
+
+    func testButtonsOpenAPageAndGoWithHowItStands() throws {
+        let raw = #"{"query":"q","start":"s","open":{"page":"shift_now"},"buttons":[{"label":"Out"},{"label":"Break","when":"running","open":{"page":"breaks"}},{"label":"End break","when":"paused"},{"when":"paused"}]}"#
+        let spec = try XCTUnwrap(CmsRunningRecordSpec(JSONDecoder().decode(CmsJSON.self, from: Data(raw.utf8))))
+        XCTAssertEqual(spec.buttons, [.init(label: "Out", page: "shift_now", paused: nil), .init(label: "Break", page: "breaks", paused: false), .init(label: "End break", page: "shift_now", paused: true)])
+        let all = spec.buttons.map { CmsRunningActivityButton(label: $0.label, url: "shop://ripul-page/" + $0.page, paused: $0.paused) }
+        XCTAssertEqual(CmsRunningActivityButton.shown(all, paused: false).map(\.label), ["Out", "Break"])
+        XCTAssertEqual(CmsRunningActivityButton.shown(all, paused: true).map(\.label), ["Out", "End break"])
+        XCTAssertEqual(CmsRunningActivityButton.shown(nil, paused: true), [])
+        XCTAssertEqual(CmsRunningActivityButton.shown(Array(repeating: all[0], count: 5), paused: true).count, 3)
     }
 
     func testNoRowOrStartIsNothing() {

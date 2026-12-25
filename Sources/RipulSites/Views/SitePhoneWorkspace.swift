@@ -3,16 +3,62 @@ import Combine
 import SwiftUI
 import RipulAgent
 
-/// The iPhone's workspace: a phone at a time, or several side by side to compare, with the pages,
-/// the outline and the settings a tap away. On an iPhone wide enough the settings stand beside it.
-/// The bar over it is the app's (`SitesBar`).
+/// The iPhone's workspace, Ripul's `site_open` page: a phone at a time, or several side by side to compare, with the pages,
+/// the outline and the settings a tap away. The phones are live, and are what a page can't draw (`SitePhoneDesk`). The bar
+/// over it is the app's (`SitesBar`).
 struct SitePhoneWorkspace: View {
     @ObservedObject var workspace: SiteWorkspace
-    let notices: AnyView
+    let notices: SiteNotices
     let panel: (SitePanel) -> AnyView
 
     @Environment(\.horizontalSizeClass) private var width
     @Environment(\.screenIsShown) private var screenIsShown
+    @State private var room: CGFloat = 0
+    /// What iOS keeps for itself at the screen's edges, which a phone that fills it lies over.
+    @State private var edges = EdgeInsets()
+
+    private var hasSidePanel: Bool { SitePhoneDesk.hasSidePanel(width, room) }
+
+    var body: some View {
+        SitesPage(slug: "site_open", rows: [SiteOpenRows.strip: [SiteOpenRows.strip(of: workspace)]],
+                  slots: ["sites.phones": { [workspace] part in AnyView(SitePhoneDesk(workspace: workspace, part: part)) }]) { SiteOpenRows.act($0, $1, on: workspace) }
+            .environment(\.siteScreenEdges, edges)
+            // Under the buttons over a phone, which stay there to be pressed. They lie over its page, which would take
+            // their taps from them.
+            .overlay(alignment: .top) {
+                notices.background { SiteAppSolid() }.padding(12).padding(.top, SitePhoneCard.head)
+                    .padding(.trailing, SitePhoneDesk.panelWidth(of: workspace, hasSidePanel: hasSidePanel, edges))
+            }
+            .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { room = $0 }
+            .ignoresSafeArea(.container, edges: workspace.isFilled ? .all : [])
+            .onGeometryChange(for: EdgeInsets.self) { $0.safeAreaInsets } action: { edges = $0 }
+            .background(Color.ripul(.surfaceSunken).ignoresSafeArea())
+            .modifier(SitePhoneSheets(workspace: workspace, sheet: $workspace.sheet, lists: $workspace.lists, hasSidePanel: hasSidePanel, panel: panel))
+            // A touch on a page at rest is handed straight to it, past what SwiftUI draws over it. Nearly everything here is
+            // drawn over one: the settings, their grip and their way out, a notice, the way back from the whole screen.
+            .onChange(of: screenIsShown, initial: true) { _, isShown in CoastScrollTouchFastPath.setRestFastPathBlocked("sites", isShown) }
+            .onDisappear {
+                CoastScrollTouchFastPath.setRestFastPathBlocked("sites", false)
+                workspace.isFilled = false
+            }
+    }
+}
+
+private struct SiteScreenEdges: EnvironmentKey { static let defaultValue = EdgeInsets() }
+
+extension EnvironmentValues {
+    /// What iOS keeps for itself round an open site.
+    var siteScreenEdges: EdgeInsets { get { self[SiteScreenEdges.self] } set { self[SiteScreenEdges.self] = newValue } }
+}
+
+/// The open site's phones, live, and beside them the settings on an iPhone wide enough: the page's one part of its own.
+struct SitePhoneDesk: View {
+    @ObservedObject var workspace: SiteWorkspace
+    /// What the page has in its slot for them: the buttons over each phone.
+    let part: [String: CmsJSON]
+
+    @Environment(\.horizontalSizeClass) private var width
+    @Environment(\.siteScreenEdges) private var edges
     @State private var room = CGSize.zero
     /// The phone the row has come to. It is in hand once the row is still: taking up each one passed drew everything again
     /// in the middle of the scroll.
@@ -21,46 +67,33 @@ struct SitePhoneWorkspace: View {
     @State private var built: Set<SitePhone.ID> = []
     /// Whether the row is moving, for who waits for it to stop. Nothing is drawn again for it.
     @State private var moves = CurrentValueSubject<Bool, Never>(false)
-    /// What iOS keeps for itself at the screen's edges, which a phone that fills it lies over.
-    @State private var edges = EdgeInsets()
 
-    private var hasSidePanel: Bool { width == .regular && room.width > 700 }
+    static func hasSidePanel(_ width: UserInterfaceSizeClass?, _ room: CGFloat) -> Bool { width == .regular && room > 700 }
+    /// The settings beside the desk, and clear of a Duo's clock where a phone fills the screen.
+    static func panelWidth(of workspace: SiteWorkspace, hasSidePanel: Bool, _ edges: EdgeInsets) -> CGFloat {
+        hasSidePanel && workspace.tool != nil ? 331 + (workspace.isFilled ? edges.trailing : 0) : 0
+    }
+
+    private var hasSidePanel: Bool { Self.hasSidePanel(width, room.width) }
+    private var panelWidth: CGFloat { Self.panelWidth(of: workspace, hasSidePanel: hasSidePanel, edges) }
     /// Several phones at once, each smaller.
     private var isWide: Bool { workspace.isWide && !isFilled }
-    /// The settings beside the desk, and clear of a Duo's clock where a phone fills the screen.
-    private var panelWidth: CGFloat { hasSidePanel && workspace.tool != nil ? 331 + (isFilled ? edges.trailing : 0) : 0 }
     /// One phone, and nothing else.
     private var isFilled: Bool { workspace.isFilled }
 
     var body: some View {
-        VStack(spacing: 0) {
-            HStack(spacing: 0) {
-                // Under the buttons over a phone, which stay there to be pressed. They lie over its page, which would take
-                // their taps from them.
-                desk.overlay(alignment: .top) { notices.background { SiteAppSolid() }.padding(12).padding(.top, SitePhoneCard.head) }
-                    .overlay { if isFilled { SiteShrinker(room: room) { withAnimation(.snappy) { workspace.isFilled = false } }.transition(.opacity) } }
-                if hasSidePanel, let tool = workspace.tool {
-                    Divider()
-                    tool.panel(workspace).modifier(SiteOverKeyboard(workspace: workspace)).padding(.top, 10)
-                        // Up against the inset of a screen on its side, its lines would run on under it.
-                        .padding(.trailing, 1 + (isFilled ? edges.trailing : 0))
-                        .padding(.top, isFilled ? edges.top : 0)
-                        .background(SiteShade.ground).frame(width: panelWidth - 1)
-                }
+        HStack(spacing: 0) {
+            desk.overlay { if isFilled { SiteShrinker(room: room) { withAnimation(.snappy) { workspace.isFilled = false } }.transition(.opacity) } }
+            if hasSidePanel, let tool = workspace.tool {
+                Divider()
+                tool.panel(workspace).modifier(SiteOverKeyboard(workspace: workspace)).padding(.top, 10)
+                    // Up against the inset of a screen on its side, its lines would run on under it.
+                    .padding(.trailing, 1 + (isFilled ? edges.trailing : 0))
+                    .padding(.top, isFilled ? edges.top : 0)
+                    .background(SiteShade.ground).frame(width: panelWidth - 1)
             }
-            if !isFilled { SiteStrip(workspace: workspace).background(Color.ripul(.surfaceSunken)) }
         }
         .onGeometryChange(for: CGSize.self) { $0.size } action: { room = $0 }
-        .ignoresSafeArea(.container, edges: isFilled ? .all : [])
-        .onGeometryChange(for: EdgeInsets.self) { $0.safeAreaInsets } action: { edges = $0 }
-        .modifier(SitePhoneSheets(workspace: workspace, sheet: $workspace.sheet, lists: $workspace.lists, hasSidePanel: hasSidePanel, panel: panel))
-        // A touch on a page at rest is handed straight to it, past what SwiftUI draws over it. Nearly everything here is
-        // drawn over one: the settings, their grip and their way out, a notice, the way back from the whole screen.
-        .onChange(of: screenIsShown, initial: true) { _, isShown in CoastScrollTouchFastPath.setRestFastPathBlocked("sites", isShown) }
-        .onDisappear {
-            CoastScrollTouchFastPath.setRestFastPathBlocked("sites", false)
-            workspace.isFilled = false
-        }
     }
 
     // MARK: - The phones
@@ -92,7 +125,7 @@ struct SitePhoneWorkspace: View {
     private static let apart: CGFloat = 14, end: CGFloat = 18
 
     private var desk: some View {
-        let desk = max(1, room.height - (isFilled ? 0 : SiteStrip.height)), height = max(1, desk - SitePhoneCard.head - 12)
+        let desk = max(1, room.height), height = max(1, desk - SitePhoneCard.head - 12)
         let width = max(1, room.width - panelWidth)
         // Side by side, two of them fill the screen, all to one scale: an SE is as small beside a Pro Max as it is.
         let column = min(200, max(160, (width - 2 * Self.end - Self.apart) / 2))
@@ -103,7 +136,7 @@ struct SitePhoneWorkspace: View {
             HStack(alignment: .top, spacing: isWide ? Self.apart : 0) {
                 HStack(alignment: .top, spacing: isWide ? Self.apart : 0) {
                     ForEach(workspace.phones) { phone in
-                        SitePhoneCard(phone: phone, workspace: workspace, isBuilt: phone.id == workspace.active?.id || built.contains(phone.id), room: isWide ? nil : isFilled ? filled(CGSize(width: width, height: room.height), by: phone) : CGSize(width: max(1, width - 40), height: height), scale: scale, column: column)
+                        SitePhoneCard(phone: phone, workspace: workspace, part: part, isBuilt: phone.id == workspace.active?.id || built.contains(phone.id), room: isWide ? nil : isFilled ? filled(CGSize(width: width, height: room.height), by: phone) : CGSize(width: max(1, width - 40), height: height), scale: scale, column: column)
                             // One at a time, each fills the desk, so a swipe brings the next.
                             .frame(width: isWide ? nil : width)
                             .frame(height: isFilled ? desk : SitePhoneCard.head + (isWide ? tallest * scale : height), alignment: isWide ? .top : .center)
@@ -153,6 +186,8 @@ private struct TellsMoves: ViewModifier {
 private struct SitePhoneCard: View {
     @ObservedObject var phone: SitePhone
     @ObservedObject var workspace: SiteWorkspace
+    @ObservedObject private var float = SitePhoneFloat.shared
+    let part: [String: CmsJSON]
     let isBuilt: Bool
     /// The room there is for one phone at a time. Nil, they stand side by side, to `scale` and no narrower than `column`.
     let room: CGSize?
@@ -161,13 +196,16 @@ private struct SitePhoneCard: View {
 
     private static let gap: CGFloat = 12
     /// What stands over a phone takes this much.
-    static let head = SitePhoneButtons.height + gap
+    static let head = SitePhoneHead.height + gap
 
     var body: some View {
         let scale = room.map { phone.setup.scale(fitting: $0) } ?? scale
         let size = CGSize(width: phone.setup.size.width * scale, height: phone.setup.size.height * scale)
         VStack(spacing: Self.gap) {
-            if !workspace.isFilled { SitePhoneButtons(phone: phone, workspace: workspace, isShort: room == nil).frame(width: room?.width ?? max(column, size.width)) }
+            if !workspace.isFilled {
+                SitePhoneHead(part: part, row: SiteOpenRows.head(of: phone, in: workspace, isShort: room == nil, canFloat: float.hasPlace)).equatable()
+                    .frame(width: room?.width ?? max(column, size.width))
+            }
             Group {
                 if phone.isFloating { SitePhoneAway(phone: phone, corner: phone.setup.phone.corner * scale) }
                 else if isBuilt { SitePhoneFrame(phone: phone, workspace: workspace, scale: scale) }

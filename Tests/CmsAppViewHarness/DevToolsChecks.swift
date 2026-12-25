@@ -126,7 +126,7 @@ final class DevToolsUITests: XCTestCase {
         let group = element("Sites.group.Size and spacing")
         for _ in 0..<6 where !group.isHittable { settings.swipeUp(velocity: .slow) }
         group.tap()
-        let width = element("Sites.field.width").textFields.firstMatch
+        let width = app.textFields["Sites.field.width"].firstMatch
         for _ in 0..<4 where !width.isHittable { settings.swipeUp(velocity: .slow) }
         width.tap()
         XCTAssertTrue(app.keyboards.firstMatch.waitForExistence(timeout: 5), "it takes the keyboard")
@@ -233,7 +233,7 @@ final class DevToolsUITests: XCTestCase {
         element("Sites.theme.hold").press(forDuration: 1.5)
         changes.tap()
         XCTAssertTrue(words("Ink goes from #2B2140 to #C2410C").waitForExistence(timeout: 10))
-        XCTAssertTrue(app.images.firstMatch.waitForExistence(timeout: 10), "in pictures of the app itself")
+        XCTAssertTrue(words("Live").waitForExistence(timeout: 10) && words("This change").exists, "in pictures of the app itself")
         shot("theme-4-review")
         app.buttons["Done"].firstMatch.tap()
         element("SiteAppBar.closeSettings").tap()
@@ -415,7 +415,7 @@ extension XCUIApplication {
     func typeInTheLastBox(_ shot: (String) -> Void, whileUp: () -> Void = {}) {
         let settings = descendants(matching: .any)["Sites.inspector"].firstMatch
         let group = descendants(matching: .any)["Sites.group.Size and spacing"].firstMatch
-        let box = descendants(matching: .any)["Sites.field.borderWidth"].firstMatch.textFields.firstMatch
+        let box = textFields["Sites.field.borderWidth"].firstMatch
         for _ in 0..<20 where !group.isHittable && !box.isHittable { settings.swipeUp() }
         // As a person left it the last time.
         if !box.isHittable, group.value as? String == "Closed" { group.tap() }

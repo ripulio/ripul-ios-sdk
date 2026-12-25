@@ -1529,21 +1529,19 @@ private final class CmsRichListVirtualController: UIViewController {
         else { return }
         lastAppliedScrollToken = req.token
         pendingScrollToRow = nil
-        let targetOrigin = view.convert(CGPoint(x: 0, y: engine.originsY[idx] + yRenderOffset), to: scroller).y
-        let minOffset = -scroller.adjustedContentInset.top
-        let maxOffset = max(minOffset, scroller.contentSize.height + scroller.adjustedContentInset.bottom - scroller.bounds.height)
-        let clamped = min(maxOffset, max(minOffset, targetOrigin - scroller.adjustedContentInset.top - 12))
-        scroller.setContentOffset(CGPoint(x: scroller.contentOffset.x, y: clamped), animated: false)
+        func place(of index: Int) -> CGRect {
+            view.convert(CGRect(x: 0, y: engine.originsY[index] + yRenderOffset, width: measuredWidth, height: engine.heights[index]), to: scroller)
+        }
+        if let to = req.offset(for: place(of: idx), in: scroller) {
+            scroller.setContentOffset(CGPoint(x: scroller.contentOffset.x, y: to), animated: false)
+        }
         syncVisibleWindow(fromScroll: false)
         DispatchQueue.main.async { [weak self] in
             guard let self, let scroller = self.enclosingScrollView,
                   let settledIdx = self.engine.items.firstIndex(where: { $0.id == "row:\(req.rowId)" }) else { return }
-            let settledOrigin = self.view.convert(CGPoint(x: 0, y: self.engine.originsY[settledIdx] + self.yRenderOffset), to: scroller).y
-            let minOff = -scroller.adjustedContentInset.top
-            let maxOff = max(minOff, scroller.contentSize.height + scroller.adjustedContentInset.bottom - scroller.bounds.height)
-            let nextClamped = min(maxOff, max(minOff, settledOrigin - scroller.adjustedContentInset.top - 12))
-            if abs(nextClamped - scroller.contentOffset.y) > 2 {
-                scroller.setContentOffset(CGPoint(x: scroller.contentOffset.x, y: nextClamped), animated: false)
+            let settled = self.view.convert(CGRect(x: 0, y: self.engine.originsY[settledIdx] + self.yRenderOffset, width: self.measuredWidth, height: self.engine.heights[settledIdx]), to: scroller)
+            if let to = req.offset(for: settled, in: scroller), abs(to - scroller.contentOffset.y) > 2 {
+                scroller.setContentOffset(CGPoint(x: scroller.contentOffset.x, y: to), animated: false)
                 self.syncVisibleWindow(fromScroll: false)
             }
         }
@@ -1566,7 +1564,7 @@ private final class CmsRichListVirtualController: UIViewController {
 /// Zero-size one-shot anchor attached only to the single non-virtualized `richList` row
 /// matching `runtime.scrollToRow?.rowId` so enclosing `UIScrollView`s scroll it into view.
 struct CmsScrollToRowAnchor: UIViewRepresentable {
-    let token: String
+    let request: CmsRuntime.ScrollToRowRequest
 
     func makeCoordinator() -> Coordinator { Coordinator() }
 
@@ -1576,16 +1574,16 @@ struct CmsScrollToRowAnchor: UIViewRepresentable {
         v.isAccessibilityElement = false
         v.backgroundColor = .clear
         v.onMovedToWindow = { [weak coordinator = context.coordinator] view in
-            coordinator?.scrollIfNeeded(from: view, token: token)
+            coordinator?.scrollIfNeeded(from: view, request)
         }
         return v
     }
 
     func updateUIView(_ uiView: AnchorView, context: Context) {
         uiView.onMovedToWindow = { [weak coordinator = context.coordinator] view in
-            coordinator?.scrollIfNeeded(from: view, token: token)
+            coordinator?.scrollIfNeeded(from: view, request)
         }
-        context.coordinator.scrollIfNeeded(from: uiView, token: token)
+        context.coordinator.scrollIfNeeded(from: uiView, request)
     }
 
     final class AnchorView: UIView {
@@ -1604,22 +1602,19 @@ struct CmsScrollToRowAnchor: UIViewRepresentable {
     final class Coordinator {
         private var appliedToken: String?
 
-        func scrollIfNeeded(from view: UIView, token: String) {
-            guard appliedToken != token, view.window != nil else { return }
+        func scrollIfNeeded(from view: UIView, _ request: CmsRuntime.ScrollToRowRequest) {
+            guard appliedToken != request.token, view.window != nil else { return }
             guard let scroller = findEnclosingScrollView(from: view), scroller.bounds.height > 0 else { return }
-            appliedToken = token
-            performScroll(from: view, in: scroller)
+            appliedToken = request.token
+            performScroll(request, from: view, in: scroller)
             DispatchQueue.main.async { [weak view, weak scroller] in
                 guard let view, let scroller else { return }
-                self.performScroll(from: view, in: scroller)
+                self.performScroll(request, from: view, in: scroller)
             }
         }
 
-        private func performScroll(from view: UIView, in scroller: UIScrollView) {
-            let originY = view.convert(CGPoint.zero, to: scroller).y
-            let minOffset = -scroller.adjustedContentInset.top
-            let maxOffset = max(minOffset, scroller.contentSize.height + scroller.adjustedContentInset.bottom - scroller.bounds.height)
-            let targetY = min(maxOffset, max(minOffset, originY - scroller.adjustedContentInset.top - 12))
+        private func performScroll(_ request: CmsRuntime.ScrollToRowRequest, from view: UIView, in scroller: UIScrollView) {
+            guard let targetY = request.offset(for: view.convert(view.bounds, to: scroller), in: scroller) else { return }
             if abs(targetY - scroller.contentOffset.y) > 1 {
                 scroller.setContentOffset(CGPoint(x: scroller.contentOffset.x, y: targetY), animated: false)
             }

@@ -31,6 +31,15 @@ final class CmsTypedAmountTests: XCTestCase {
         for typed in ["", "12,345.67", "12h", "-"] { XCTAssertNil(CmsTypedAmount.number(typed), typed) }
     }
 
+    /// What keeps Save off says so as it is typed, and not before there is a figure to read.
+    func testAnAmountThatCannotBeReadIsKnownAsItIsTyped() {
+        for (typed, format, unread) in [("1,250", "rate", true), ("1,250", "amount", false), ("12.345", "amount", true), ("1,2", "rate", false),
+                                        ("£", "amount", false), ("-", "amount", false), ("", "rate", false), ("12.345", "decimal", false)] {
+            XCTAssertEqual(CmsTypedAmount.isUnread(typed, format: format), unread, typed + " as " + format)
+        }
+        XCTAssertFalse(CmsTypedAmount.isUnread("1,250", format: nil))
+    }
+
     private func field(_ json: String) throws -> CmsActionInputDef {
         try JSONDecoder().decode(CmsActionInputDef.self, from: Data(json.utf8))
     }

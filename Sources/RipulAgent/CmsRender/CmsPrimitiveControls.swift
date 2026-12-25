@@ -25,13 +25,15 @@ struct CmsTextFieldControl: View {
     let node: CmsPrimitive
     let theme: CmsPortalTheme
     let color: Color
+    /// Nil: the system's grey.
+    let hint: Color?
     let say: CmsControlSay
     @State private var typed: String
     @State private var echo = CmsEcho()
     @FocusState private var isTyping: Bool
 
-    init(node: CmsPrimitive, theme: CmsPortalTheme, color: Color, say: @escaping CmsControlSay) {
-        (self.node, self.theme, self.color, self.say) = (node, theme, color, say)
+    init(node: CmsPrimitive, theme: CmsPortalTheme, color: Color, hint: Color?, say: @escaping CmsControlSay) {
+        (self.node, self.theme, self.color, self.hint, self.say) = (node, theme, color, hint, say)
         _typed = State(initialValue: node.text ?? "")
     }
 
@@ -74,10 +76,11 @@ struct CmsTextFieldControl: View {
 
     @ViewBuilder
     private var field: some View {
+        let words = node.placeholder ?? "", prompt = hint.map { Text(verbatim: words).foregroundStyle($0) }
         if let lines = node.lines {
-            TextField(node.placeholder ?? "", text: $typed, axis: .vertical).lineLimit(1...lines)
+            TextField(words, text: $typed, prompt: prompt, axis: .vertical).lineLimit(1...lines)
         } else {
-            TextField(node.placeholder ?? "", text: $typed).onSubmit { isTyping = false }
+            TextField(words, text: $typed, prompt: prompt).onSubmit { isTyping = false }
         }
     }
 

@@ -27,7 +27,7 @@ struct SiteFootPanel: View {
     var body: some View {
         VStack(spacing: 0) {
             grip
-            tool.panel(workspace).environment(\.siteHomeBar, isTyping ? 0 : foot)
+            tool.panel(workspace).environment(\.siteHomeBar, isTyping ? 0 : foot).environment(\.cmsIsRaised, true)
         }
         .frame(height: max(80, min(room * 0.94, height - pull)))
         .clipShape(shape)

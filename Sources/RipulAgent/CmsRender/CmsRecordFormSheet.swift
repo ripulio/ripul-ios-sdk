@@ -412,6 +412,8 @@ struct CmsRecordFormSheet: View {
     @State private var draft: [String: CmsActionForm.Draft]
     /// Choices that follow from what is entered (`optionsQuery.suggest`), by input, until the person makes their own.
     @State private var suggestions: [String: String] = [:]
+    /// The calendar a copy goes to, by name.
+    @State private var copyPlace: String?
     @State private var baseline: [String: CmsActionForm.Draft]
     private let updates: CmsRecordSource.Updates?
     @State private var receipt: CmsRecordSource.Receipt?
@@ -724,8 +726,58 @@ struct CmsRecordFormSheet: View {
     }
     /// Inputs a `showWhen` keeps out now: not drawn, not required, not sent.
     private var hiddenNow: Set<String> {
-        CmsFormSteps.hidden(inputs, values: showValues).union(whenOneNow.filter { $0.value.hide }.map(\.key))
+        CmsFormSteps.hidden(inputs, values: showValues).union(whenOneNow.filter { $0.value.hide }.map(\.key)).union(copiesNowhere)
     }
+
+    /// The switches for a copy in a calendar that this app can't write to.
+    private var copiesNowhere: [String] {
+        #if os(iOS)
+        inputs.filter { $0.calendarCopy != nil && runtime.calendarKind($0.calendarCopy?.copies) == nil }.map(\.name)
+        #else
+        inputs.filter { $0.calendarCopy != nil }.map(\.name)
+        #endif
+    }
+
+    #if os(iOS)
+    /// Each such switch as the phone has it: as it was chosen for this record, else as new ones have it.
+    private func readCalendarCopies() async {
+        for input in inputs {
+            guard let copy = input.calendarCopy, let kind = runtime.calendarKind(copy.copies), let calendar = runtime.client.calendar else { continue }
+            let key = copy.key.map { CmsCards.text(recordValues[$0]) }, book = await CmsCalendarCopyKeeper.shared.book(runtime.cmsId, kind.id)
+            let places = await calendar.places()
+            copyPlace = (places.first { $0.id == book.place } ?? places.first(where: \.isDefault))?.title
+            guard draft[input.name] == baseline[input.name] else { continue }
+            let wanted = CmsActionForm.Draft.bool(calendar.allowed == true && book.wants(key))
+            (draft[input.name], baseline[input.name]) = (wanted, wanted)
+        }
+    }
+
+    /// Asked for as it is turned on, and turned off again where it isn't allowed.
+    private func askForCalendar(_ name: String) {
+        guard let calendar = runtime.client.calendar, calendar.allowed != true else { return }
+        Task {
+            if calendar.allowed == nil, await calendar.ask() { return await readCalendarPlace(calendar) }
+            draft[name] = .bool(false)
+            failure = "Allow this app to use your calendar in Settings first, with Full Access."
+        }
+    }
+    private func readCalendarPlace(_ calendar: any CmsCalendarSource) async {
+        copyPlace = await calendar.places().first(where: \.isDefault)?.title
+    }
+
+    /// What was chosen, once it is saved. The copy itself follows the site's rows (`CmsCalendarCopyWork`).
+    private func keepCalendarCopies(_ params: [String: CmsJSON]) async {
+        var any = false
+        for input in inputs {
+            guard let copy = input.calendarCopy, let kind = runtime.calendarKind(copy.copies), let name = copy.key, case .bool(let wanted)? = draft[input.name] else { continue }
+            let sent = params[name], key = CmsCards.text(sent?.objectValue?["value"] ?? sent ?? recordValues[name])
+            guard !key.isEmpty else { continue }
+            await CmsCalendarCopyKeeper.shared.change(runtime.cmsId, kind.id) { $0.choose(key, wanted) }
+            any = true
+        }
+        if any { CmsCalendarCopyKeeper.changed.send() }
+    }
+    #endif
 
     /// `optionsQuery.whenOne: 'pick'` for each input that has it, from its
     /// choices as they stand (`CmsFormSteps.whenOne`).
@@ -1184,6 +1236,9 @@ struct CmsRecordFormSheet: View {
             if let sq = input.suggestionsQuery { ensureOrRetry(sq.querySlug) }
         }
         await runLoad()
+        #if os(iOS)
+        await readCalendarCopies()
+        #endif
     }
 
     var body: some View {
@@ -2515,11 +2570,12 @@ struct CmsRecordFormSheet: View {
         runtime.navigate(toPage: open.page)
     }
 
-    /// An action works from the record as it is saved, so a link to one waits until everything on the form is.
+    /// An action works from the record as it is saved, so a link to one waits until everything on the form is. One still under
+    /// review isn't saved yet.
     private func shows(_ link: CmsFormDef.Link) -> Bool {
         if let when = link.when, !CmsFormSteps.holds(when, showValues[when.input]) { return false }
         guard let slug = link.run else { return true }
-        return loaded && !dirty && !reviewing && runtime.mutationDefs[slug]?.action?.enabled == true
+        return loaded && !dirty && !reviewing && updates?.review == nil && runtime.mutationDefs[slug]?.action?.enabled == true
     }
 
     private func follow(_ link: CmsFormDef.Link) {
@@ -2709,13 +2765,19 @@ struct CmsRecordFormSheet: View {
         if position >= count - 1 { save() } else { stepPath.append(position + 1) }
     }
 
-    /// Why an input flagged by Next is wanting, while it still is.
+    /// Why an input flagged by Next is wanting, while it still is. An amount that can't be read says so at once: it
+    /// keeps Save off, and looks right to whoever typed it.
     private func issue(_ name: String) -> String? {
-        guard flagged.contains(name) || input(name)?.look == "valueRow" else { return nil }
+        guard flagged.contains(name) || input(name)?.look == "valueRow" || unread(name) else { return nil }
         let check = validation
         if let error = check.errors.first(where: { $0.field == name }) { return error.message }
         guard flagged.contains(name) else { return nil }
         return check.missing.contains(name) ? "\(input(name)?.displayLabel ?? name) is required." : nil
+    }
+
+    private func unread(_ name: String) -> Bool {
+        guard case .text(let typed)? = draft[name] else { return false }
+        return CmsTypedAmount.isUnread(typed, format: input(name)?.validation?.format)
     }
 
     // MARK: Incremental record updates
@@ -2974,6 +3036,7 @@ struct CmsRecordFormSheet: View {
                 await CmsSentEvents.shared.add(CmsActionForm.listItems(draft[field.name]), site: runtime.cmsId)
             }
             #if os(iOS)
+            if refusal == nil { await keepCalendarCopies(params) }
             if runtime.waitingFiles?.mutation == mutation.slug {
                 // Nothing was saved to put them with, or it waits for a connection.
                 runtime.waitingFiles = nil
@@ -3550,7 +3613,7 @@ struct CmsRecordFormSheet: View {
            [.text, .choice, .dateTime, .toggle].contains(CmsActionForm.control(for: input)) {
             CmsFormValueRow(theme: runtime.theme, input: input, tint: runtime.theme.formValue(runtime.theme.accent), selection: textBinding(input.name),
                             date: dateBinding(input.name), toggle: boolBinding(input.name),
-                            placeholder: values.fill(input.placeholder ?? "None"))
+                            placeholder: values.fill(input.placeholder ?? "None"), on: input.calendarCopy == nil ? nil : copyPlace)
         } else {
             standardField(input, sharesRow: sharesRow)
         }
@@ -4085,6 +4148,9 @@ struct CmsRecordFormSheet: View {
            choice.suggestions != nil {
             CmsActionForm.suggest(choice, in: inputs, draft: &draft)
         }
+        #if os(iOS)
+        if changed, value == .bool(true), input(name)?.calendarCopy != nil { askForCalendar(name) }
+        #endif
         // A choice that fills other inputs (`optionsQuery.fills`: a role sets its job and rate) sets them too.
         if changed, let input = input(name), let query = input.optionsQuery, query.fills != nil, case .text(let chosen) = value {
             let row = chosen.isEmpty ? nil : choiceRows(input)?.first { $0[query.valueColumn].map { CmsCards.text($0) } == chosen }
@@ -4229,6 +4295,10 @@ struct CmsRecordFormSheet: View {
                     let shift = value.timeIntervalSince(previous)
                     for later in inputs where later.after?.input == name {
                         if case .date(let d?)? = draft[later.name] { draft[later.name] = .date(d.addingTimeInterval(shift)) }
+                    }
+                    for list in inputs where list.durationList?.windowStart == name {
+                        if case .list(let items, let removed)? = draft[list.name],
+                           let moved = list.durationList?.moved(items, from: previous, to: value) { draft[list.name] = .list(moved, removed: removed) }
                     }
                 }
             })
