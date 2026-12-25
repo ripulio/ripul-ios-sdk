@@ -97,6 +97,16 @@ public final class CmsPlaceReminders: NSObject {
         }
     }
 
+    /// Stops watching the places an app of this one's name left behind (`CmsEarlierApp`): every one that isn't a site's own. iOS
+    /// lets an app watch twenty, and goes on starting it for each of them. `moves`: for somebody on the move as well.
+    static func letGoOfOthers(moves: Bool) {
+        let location = started ? shared.location : CLLocationManager()
+        let others = location.monitoredRegions.filter { !$0.identifier.hasPrefix(prefix) }
+        for region in others { location.stopMonitoring(for: region) }
+        if moves { location.stopMonitoringSignificantLocationChanges() }
+        if !others.isEmpty { CmsFeatureLog.logger.notice("[CMS places] let go of \(others.count, privacy: .public) an earlier app watched") }
+    }
+
     /// What an earlier launch kept, once.
     private func read() async {
         guard !known else { return }

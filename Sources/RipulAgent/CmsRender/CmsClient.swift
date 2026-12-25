@@ -50,6 +50,10 @@ public struct CmsClientConfig {
     /// Lets a form of the site pick events from the phone's calendar (`phoneCalendar` on a list input): `CmsDeviceCalendar`
     /// from the SDK's `RipulCalendar`. Without it such a list says to open the form in an app that can.
     public var calendar: (any CmsCalendarSource)?
+    /// This app takes the place of another that had its name, as an update does. The site may then say what becomes of what that one
+    /// left on the phone (`portalConfig.earlierApp`): notifications it scheduled, places it watched, copies it made in the calendar,
+    /// and settings of its own. Only for a site's own app: in one that shows other people's sites they would be that app's.
+    public var followsEarlierApp = false
 
     /// Fresh Clerk JWT, refreshed by the host app (AuthTokenStore in the
     /// reference implementation).
@@ -155,6 +159,7 @@ public final class CmsClient {
     var selling: CmsSellingSetup? { config.selling }
     var account: (@MainActor () -> String?)? { config.account }
     var calendar: (any CmsCalendarSource)? { config.calendar }
+    var followsEarlierApp: Bool { config.followsEarlierApp && !config.keepsNothing }
     var widgetAccess: (() async -> CmsReadAccess?)? { config.widgetAccess }
     public var readOnlyReason: String? {
         if let launchSession { return launchSession.reason(fallback: config.readOnlyReason) }

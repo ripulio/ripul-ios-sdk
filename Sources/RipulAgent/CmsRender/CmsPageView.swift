@@ -1842,6 +1842,8 @@ final class CmsPageLoader: ObservableObject {
         if runtime.reminders.value != reminders { runtime.reminders.value = reminders }
         let copies = portal?.calendarCopies ?? .null
         if runtime.calendarCopies.value != copies { runtime.calendarCopies.value = copies }
+        let earlier = portal?.earlierApp ?? .null
+        if runtime.earlierApp.value != earlier { runtime.earlierApp.value = earlier }
         let notifications = portal?.notifications ?? .null
         if runtime.notifications.value != notifications { runtime.notifications.value = notifications }
         let update = app.flatMap { $0.tooOld ? $0 : nil }

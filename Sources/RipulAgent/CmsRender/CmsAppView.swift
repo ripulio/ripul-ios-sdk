@@ -939,6 +939,7 @@ private struct CmsAppTabsView: View {
         .modifier(CmsPlaceReminderSync(runtime: runtime))
         .modifier(CmsTimeReminderSync(runtime: runtime))
         .modifier(CmsCalendarCopySync(runtime: runtime))
+        .modifier(CmsEarlierAppSync(runtime: runtime))
         .modifier(CmsNotificationSync(runtime: runtime))
         .modifier(CmsAutoRunSync(runtime: runtime, tab: nav?.selected))
         .modifier(CmsReturnSync(runtime: runtime) { pageOnScreen })

@@ -542,6 +542,8 @@ public final class CmsRuntime: ObservableObject {
     let reminders = CurrentValueSubject<CmsJSON?, Never>(nil)
     /// What is copied into the person's calendar (`portalConfig.calendarCopies`), as `placeReminders`.
     let calendarCopies = CurrentValueSubject<CmsJSON?, Never>(nil)
+    /// What an app of the same name before this one left on the phone (`portalConfig.earlierApp`), as `placeReminders`.
+    let earlierApp = CurrentValueSubject<CmsJSON?, Never>(nil)
     /// What the notifications the site's server sends do (`portalConfig.notifications`), as `placeReminders`.
     let notifications = CurrentValueSubject<CmsJSON?, Never>(nil)
     /// What the site runs by itself (`portalConfig.autoRuns`), as `placeReminders`.

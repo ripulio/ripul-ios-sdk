@@ -45,6 +45,8 @@ final class CmsListRowsTests: XCTestCase {
         XCTAssertEqual(CmsFormatValue.apply("3", pattern: "0 'km'"), "3 km", "single quotes too")
         XCTAssertFalse(CmsFormatValue.isDurationPattern(#"0.##"h""#), "an h in quotes is not a duration token")
         XCTAssertFalse(CmsFormatValue.isDatePattern(#"0 "days""#), "a d in quotes is not a date token")
+        XCTAssertEqual(CmsFormatValue.apply("2026-12-25", pattern: "EEEE"), "Friday", "a weekday alone is a date pattern")
+        XCTAssertFalse(CmsFormatValue.isDatePattern("0.0E0"))
         XCTAssertEqual(CmsFormatValue.apply("125", pattern: "mm:ss"), "02:05", "durations unchanged")
         XCTAssertEqual(CmsFormatValue.apply("1234.5", pattern: "#,##0.00"), "1,234.50", "plain numbers unchanged")
     }

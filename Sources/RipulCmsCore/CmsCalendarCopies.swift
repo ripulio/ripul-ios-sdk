@@ -134,6 +134,8 @@ package struct CmsCalendarBook: Codable, Equatable, Sendable {
     package var place: String?
     /// Turned on, and the rows not read since: what there is already was there before, and stays as it is.
     package var settling = false
+    /// What the app before this one had copied has been taken over (`CmsEarlierApp`). Nil in a book from before there was any.
+    package var adopted: Bool?
 
     package init() {}
 
@@ -154,6 +156,20 @@ package struct CmsCalendarBook: Codable, Equatable, Sendable {
         entry.asked = wanted
         entry.theirs = true
         entries[key] = entry
+    }
+
+    /// Takes over what the app before this one had copied, once: its copies by the rows they are of, whether new ones had one, and
+    /// the calendar they went to. A row with no copy there stays without. What the person has set here stands.
+    package mutating func adopt(_ links: [String: String], on: Bool, place: String?) {
+        guard adopted != true else { return }
+        adopted = true
+        if !self.on, self.place == nil {
+            self.place = place.flatMap { $0.isEmpty ? nil : $0 }
+            turn(on: on)
+        }
+        for (key, event) in links where !key.isEmpty && !event.isEmpty && entries[key]?.event == nil && entries[key]?.asked != true {
+            entries[key] = Entry(wanted: true, event: event)
+        }
     }
 
     /// What a form's switch shows for one: as it was chosen, or as new ones have it.

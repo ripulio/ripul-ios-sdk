@@ -22,12 +22,15 @@ public struct CmsRunningActivityState: Codable, Hashable, Sendable {
     /// "Worked", "On break": over the timer.
     public var label: String
     public var subtitle: String?
+    /// The moment the time stands still at while it is paused, where it is to say the time so far and not the pause's own.
+    public var heldAt: Date?
 
-    public init(timerStart: Date, paused: Bool, label: String, subtitle: String?) {
+    public init(timerStart: Date, paused: Bool, label: String, subtitle: String?, heldAt: Date? = nil) {
         self.timerStart = timerStart
         self.paused = paused
         self.label = label
         self.subtitle = subtitle
+        self.heldAt = heldAt
     }
 }
 
@@ -164,7 +167,8 @@ public struct CmsRunningActivityTimer: View {
     public init(state: CmsRunningActivityState) { self.state = state }
 
     public var body: some View {
-        Text(timerInterval: state.timerStart...state.timerStart.addingTimeInterval(7 * 24 * 3600), countsDown: false, showsHours: true)
+        Text(timerInterval: state.timerStart...state.timerStart.addingTimeInterval(7 * 24 * 3600), pauseTime: state.heldAt.map { max($0, state.timerStart) },
+             countsDown: false, showsHours: true)
             .multilineTextAlignment(.trailing)
     }
 }

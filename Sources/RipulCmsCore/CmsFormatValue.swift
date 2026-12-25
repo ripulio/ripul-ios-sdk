@@ -30,9 +30,10 @@ public enum CmsFormatValue {
         return unit(absSec / (86400 * 365), "y")
     }
 
-    /// Any y/M/d/H token marks a date pattern — twin of `isDatePattern`.
+    /// A y, M, d or H, or a weekday (EEE, EEEE), which may stand alone, marks a date pattern. Twin of `isDatePattern`.
     public static func isDatePattern(_ pattern: String) -> Bool {
-        !isRelativePattern(pattern) && unquoted(pattern).contains(where: { "yMdH".contains($0) })
+        let tokens = unquoted(pattern)
+        return !isRelativePattern(pattern) && (tokens.contains(where: { "yMdH".contains($0) }) || tokens.contains("EEE"))
     }
 
     /// The pattern without its quoted text (`"h"`, `'km'`): words kept as

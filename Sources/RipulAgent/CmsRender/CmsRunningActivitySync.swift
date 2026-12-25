@@ -42,7 +42,7 @@ struct CmsRunningRecordSpec: Equatable {
         title = o.string("title") ?? ""
         subtitle = o.string("subtitle").flatMap { $0.isEmpty ? nil : $0 }
         var props: [String: CmsJSON] = ["querySlug": .string(query), "start": .string(start)]
-        for k in ["minusSeconds", "pausedAt", "label", "pausedLabel"] { if let v = o[k] { props[k] = v } }
+        for k in ["minusSeconds", "pausedAt", "pausedTime", "label", "pausedLabel"] { if let v = o[k] { props[k] = v } }
         timer = CmsElapsedTimer(props)
         openPage = o.object("open")?.string("page")
         buttons = (o["buttons"]?.arrayValue ?? []).compactMap { raw in
@@ -84,15 +84,12 @@ struct CmsRunningRecordSpec: Equatable {
     }
 
     /// What the activity shows for a row, from the elapsedTimer block's rules:
-    /// running counts from the start plus finished pauses; paused counts the pause.
+    /// running counts from the start plus finished pauses; paused counts the pause, or stands still (`held`).
     func content(_ row: [String: CmsJSON]?, offsetMinutes: Int = TimeZone.current.secondsFromGMT() / 60) -> (title: String, state: CmsRunningActivityState)? {
         guard let row, let start = timer.start, let started = CmsElapsedTimer.time(row[start]) else { return nil }
         let run = Self.run(row)
         let title = CmsMutationAfter.fill(title, run: run, offsetMinutes: offsetMinutes).text
         let subtitle = subtitle.map { CmsMutationAfter.fill($0, run: run, offsetMinutes: offsetMinutes) }.flatMap { $0.missing ? nil : $0.text }
-        if let pausedAt = timer.pausedAt, let paused = CmsElapsedTimer.time(row[pausedAt]) {
-            return (title, CmsRunningActivityState(timerStart: paused, paused: true, label: timer.pausedLabel ?? "Paused", subtitle: subtitle))
-        }
         var minus = 0.0
         if let m = timer.minusSeconds {
             switch row[m] {
@@ -101,7 +98,12 @@ struct CmsRunningRecordSpec: Equatable {
             default: break
             }
         }
-        return (title, CmsRunningActivityState(timerStart: started.addingTimeInterval(minus), paused: false, label: timer.label ?? "", subtitle: subtitle))
+        let running = started.addingTimeInterval(minus)
+        if let pausedAt = timer.pausedAt, let paused = CmsElapsedTimer.time(row[pausedAt]) {
+            return (title, CmsRunningActivityState(timerStart: timer.held ? running : paused, paused: true, label: timer.pausedLabel ?? "Paused", subtitle: subtitle,
+                                                   heldAt: timer.held ? paused : nil))
+        }
+        return (title, CmsRunningActivityState(timerStart: running, paused: false, label: timer.label ?? "", subtitle: subtitle))
     }
 }
 

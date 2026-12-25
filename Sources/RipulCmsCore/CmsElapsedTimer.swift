@@ -15,6 +15,8 @@ package struct CmsElapsedTimer: Equatable {
     package var end: String?
     package var minusSeconds: String?
     package var pausedAt: String?
+    /// `pausedTime: "held"`: while paused, the time so far stands still. Without it, the pause's own time counts up.
+    package var held: Bool
     /// `stopped: { start?, at, label? }`: while `at` has a value the timer stands still at the time from its start to then.
     package var stoppedStart: String?
     package var stoppedAt: String?
@@ -44,6 +46,7 @@ package struct CmsElapsedTimer: Equatable {
         end = text("end")
         minusSeconds = text("minusSeconds")
         pausedAt = text("pausedAt")
+        held = props.string("pausedTime") == "held"
         let stopped = props.object("stopped")
         stoppedAt = stopped?.string("at").flatMap { $0.isEmpty ? nil : $0 }
         stoppedStart = stopped?.string("start").flatMap { $0.isEmpty ? nil : $0 } ?? start
@@ -172,9 +175,9 @@ package struct CmsElapsedTimer: Equatable {
         }
         guard let row, let start, let started = Self.time(row[start]) else { return .empty(emptyText ?? "") }
         if let pausedAt, let paused = Self.time(row[pausedAt]) {
-            let seconds = max(0, Int(floor(now.timeIntervalSince(paused))))
             let worked = max(0, Int(floor(paused.timeIntervalSince(started) - minus)))
-            return face(.paused, seconds: seconds, label: pausedLabel ?? (format == "amount" ? "" : "Paused"),
+            let seconds = held ? worked : max(0, Int(floor(now.timeIntervalSince(paused))))
+            return face(.paused, seconds: seconds, label: pausedLabel ?? (format == "amount" || held ? "" : "Paused"),
                         accrued: accrued(row, seconds: worked))
         }
         let seconds = max(0, Int(floor(now.timeIntervalSince(started) - minus)))

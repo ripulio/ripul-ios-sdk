@@ -38,6 +38,36 @@ final class CmsRunningActivityTests: XCTestCase {
         XCTAssertEqual(c.state.timerStart, ISO8601DateFormatter().date(from: "2026-10-30T12:00:00Z"))
     }
 
+    /// `pausedTime: "held"`: the time so far stands still at the pause's start, earlier pauses already off it.
+    func testAPausedTimeMayStandStill() throws {
+        func spec(_ held: String?) -> CmsRunningRecordSpec {
+            CmsRunningRecordSpec(.object(["query": .string("q"), "start": .string("in"), "minusSeconds": .string("breaks"), "pausedAt": .string("since"),
+                                          "label": .string("Worked"), "pausedLabel": .string("On break")].merging(held.map { ["pausedTime": .string($0)] } ?? [:]) { $1 }))!
+        }
+        let time = ISO8601DateFormatter()
+        let row: [String: CmsJSON] = ["in": .string("2026-10-30T09:00:00Z"), "breaks": .number(600), "since": .string("2026-10-30T12:00:00Z")]
+        let held = try XCTUnwrap(spec("held").content(row, offsetMinutes: 0)).state
+        XCTAssertTrue(held.paused)
+        XCTAssertEqual(held.label, "On break")
+        XCTAssertEqual(held.timerStart, time.date(from: "2026-10-30T09:10:00Z"))
+        XCTAssertEqual(held.heldAt, time.date(from: "2026-10-30T12:00:00Z"), "2 hours 50 minutes, standing still")
+        // Going again, it runs as it always has.
+        let going = try XCTUnwrap(spec("held").content(row.merging(["since": .null]) { $1 }, offsetMinutes: 0)).state
+        XCTAssertNil(going.heldAt)
+        XCTAssertFalse(going.paused)
+        XCTAssertEqual(going.timerStart, held.timerStart)
+        // Not asked for: the pause's own time, as before.
+        let counted = try XCTUnwrap(spec(nil).content(row, offsetMinutes: 0)).state
+        XCTAssertNil(counted.heldAt)
+        XCTAssertEqual(counted.timerStart, time.date(from: "2026-10-30T12:00:00Z"))
+    }
+
+    /// An activity begun by an app from before `heldAt` is read by the one put over it.
+    func testAStateFromAnEarlierAppIsRead() throws {
+        let earlier = Data(#"{"timerStart":0,"paused":true,"label":"On break"}"#.utf8)
+        XCTAssertNil(try JSONDecoder().decode(CmsRunningActivityState.self, from: earlier).heldAt)
+    }
+
     func testButtonsOpenAPageAndGoWithHowItStands() throws {
         let raw = #"{"query":"q","start":"s","open":{"page":"shift_now"},"buttons":[{"label":"Out"},{"label":"Break","when":"running","open":{"page":"breaks"}},{"label":"End break","when":"paused"},{"when":"paused"}]}"#
         let spec = try XCTUnwrap(CmsRunningRecordSpec(JSONDecoder().decode(CmsJSON.self, from: Data(raw.utf8))))

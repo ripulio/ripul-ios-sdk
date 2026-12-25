@@ -37,6 +37,8 @@ public struct CmsPortalConfig: Codable, Equatable {
     public var reminders: CmsJSON?
     /// What is copied into the person's own calendar (`CmsCalendarCopies`).
     public var calendarCopies: CmsJSON?
+    /// What an app of the same name before this one left on the phone (`CmsEarlierApp`).
+    public var earlierApp: CmsJSON?
     /// What the notifications its own server sends do (`CmsSiteNotifications`).
     public var notifications: CmsJSON?
     /// Saved actions the site runs by itself (`CmsAutoRun`).
@@ -44,7 +46,7 @@ public struct CmsPortalConfig: Codable, Equatable {
     /// What the site sells and how its server confirms it (`CmsSubscriptions`).
     public var subscriptions: CmsJSON?
 
-    private enum CodingKeys: String, CodingKey, CaseIterable { case designs, words, apps, links, placeReminders, reminders, calendarCopies, notifications, autoRuns, subscriptions }
+    private enum CodingKeys: String, CodingKey, CaseIterable { case designs, words, apps, links, placeReminders, reminders, calendarCopies, earlierApp, notifications, autoRuns, subscriptions }
 
     /// The settings above by name: what the copy of a site a phone keeps has of them.
     static let read = Set(CodingKeys.allCases.map(\.rawValue))
@@ -58,6 +60,7 @@ public struct CmsPortalConfig: Codable, Equatable {
         placeReminders = try? c.decodeIfPresent(CmsJSON.self, forKey: .placeReminders)
         reminders = try? c.decodeIfPresent(CmsJSON.self, forKey: .reminders)
         calendarCopies = try? c.decodeIfPresent(CmsJSON.self, forKey: .calendarCopies)
+        earlierApp = try? c.decodeIfPresent(CmsJSON.self, forKey: .earlierApp)
         notifications = try? c.decodeIfPresent(CmsJSON.self, forKey: .notifications)
         autoRuns = try? c.decodeIfPresent(CmsJSON.self, forKey: .autoRuns)
         subscriptions = try? c.decodeIfPresent(CmsJSON.self, forKey: .subscriptions)

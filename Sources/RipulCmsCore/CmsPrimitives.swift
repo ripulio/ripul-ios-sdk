@@ -1134,6 +1134,7 @@ public enum CmsPrimitives {
                 guard counted != nil, let row else { count -= 1; return [] }
                 var props: [String: CmsJSON] = ["direction": .string(down ? "down" : "up"),
                                                 "format": .string(n.string("format") ?? "hms")]
+                props["pausedTime"] = n["pausedTime"]
                 for (key, name) in [("start", "startColumn"), ("end", "endColumn"), ("minusSeconds", "minusSecondsColumn"),
                                     ("pausedAt", "pausedAtColumn"), ("rate", "rateColumn"), ("baseAmount", "baseAmountColumn"),
                                     ("currencySymbol", "currencySymbol"), ("currencySymbolColumn", "currencySymbolColumn")] {
