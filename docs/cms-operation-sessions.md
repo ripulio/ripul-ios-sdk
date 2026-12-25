@@ -123,6 +123,9 @@ contains `parent` even when no children exist. Optional `presence` paths return
 booleans in `present` on this row. A child row has `parent`, `collection` and
 `item`. Only selected paths appear, with dots preserved in the keys. An empty
 required collection is valid. Missing or malformed required collections fail.
+The input list itself may be missing only where the step that reads it marks it
+`optional`: it is then an empty list (from SDK 0.10.11), since some servers leave
+a list out when there is nothing in it.
 Optional `dates` converts selected ISO instants to the specified time zones
 using system daylight-saving rules. Run totals and duplicate checks after all
 pages have been joined.

@@ -251,7 +251,14 @@ package struct CmsOperationProjection {
     }
 
     package func run(_ args: Row, evaluate: (Row) throws -> CmsJSON) throws -> CmsJSON {
-        guard case .array(let items) = args[input], items.count <= (maxRows ?? Int.max) else { throw CmsApiFailure.invalidReply }
+        // A list the plan says may be missing (`optional`) is an empty one: some servers leave a list out when there is nothing in it.
+        let items: [CmsJSON]
+        switch args[input] {
+        case .array(let list)?: items = list
+        case .null?: items = []
+        default: throw CmsApiFailure.invalidReply
+        }
+        guard items.count <= (maxRows ?? Int.max) else { throw CmsApiFailure.invalidReply }
         var constants = args
         constants[input] = nil
         var output = Dictionary(uniqueKeysWithValues: outputs.map { ($0, [CmsJSON]()) })

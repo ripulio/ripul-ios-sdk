@@ -564,6 +564,32 @@ extension CmsOperationTests {
         XCTAssertEqual(requests, 1)
     }
 
+    /// Some servers leave a list out of the answer when there is nothing in it. One the plan says may be missing is then empty; one it
+    /// doesn't say that of still stops the plan.
+    func testAListThatWasLeftOutIsEmptyWhereItMayBeMissing() async throws {
+        let catalog = index("api_operations_v2", """
+        input.key === 'index' ? {schemaVersion:2,apiOperations:['bills','needed'],
+          projections:{lines:{input:'items',size:2,outputs:['rows'],scalars:['id']}}} :
+          {schemaVersion:1,slug:input.key,kind:'read',inputs:[],allowedOrigins:[input.origin],
+           steps:[{kind:'http',method:'GET',id:'get',originId:input.origin,path:'/bills',
+               extract:{all:{paths:['bills'],type:'array',optional:input.key==='bills'}}},
+              {kind:'function',id:'lines',functionSlug:'lines',inputs:{items:{ref:'$steps.get.all'}}}],
+           output:{ref:'$steps.lines'}}
+        """)
+        let lines = CmsFunctionDef(id: "lines", slug: "lines", name: "Lines", inputs: [.init(name: "items", type: "json")], resultType: "string",
+            code: "function compute(input){ if(!input.items.length) throw Error(); return JSON.stringify({rows:input.items}); }")
+        var reply: Row = [:]
+        let runner = try Runner(siteFunctions: [catalog, lines], host: .init(origin: "test") { _ in reply })
+        let none = try await runner.run("bills", inputs: [:], writing: false)
+        XCTAssertEqual(none, .object(["rows": .array([])]))
+        do { _ = try await runner.run("needed", inputs: [:], writing: false); XCTFail("it was needed") } catch {}
+        reply = ["bills": .array([.object(["id": .number(7)])])]
+        let one = try await runner.run("bills", inputs: [:], writing: false)
+        XCTAssertEqual(one, .object(["rows": .array([.object(["id": .number(7)])])]))
+        reply = ["bills": .string("none")]
+        do { _ = try await runner.run("bills", inputs: [:], writing: false); XCTFail("that is no list") } catch {}
+    }
+
     func testNestedLiteralColumnsSelectOnlyTheRequestedValues() throws {
         let map = CmsFunctionDef(id: "map", slug: "map", name: "Map", inputs: [.init(name: "items", type: "json")],
                                  resultType: "string", code: "function compute(input){return '{}'}")
