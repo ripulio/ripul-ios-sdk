@@ -3948,8 +3948,9 @@ struct CmsRecordFormSheet: View {
     #if os(iOS)
     /// A place chosen for an address: its words, and its parts in the inputs `address.fills` names.
     private func choose(_ place: CmsAddress, for input: CmsActionInputDef) {
-        set(input.name, .text(place.words))
-        for (name, value) in CmsAddress.values(input.address?.fills, of: place) { draft[name] = .text(value) }
+        let changes = CmsAddress.changes(of: input, among: inputs, to: place)
+        if let own = changes[input.name] { set(input.name, .text(own)) }
+        for (name, value) in changes where name != input.name { draft[name] = .text(value) }
         typedAddress = nil
         UIApplication.shared.sendAction(#selector(UIResponder.resignFirstResponder), to: nil, from: nil, for: nil)
     }
@@ -4163,8 +4164,9 @@ struct CmsRecordFormSheet: View {
         }
         // An address typed by hand: where the one chosen before was no longer holds.
         if changed {
-            let fills = input(name)?.address?.fills
-            for (k, v) in CmsAddress.values(fills, of: nil) { draft[k] = .text(v) }
+            if let input = input(name) {
+                for (k, v) in CmsAddress.changes(of: input, among: inputs, to: nil) { draft[k] = .text(v) }
+            }
             typedAddress = input(name)?.address == nil ? nil : name
         }
         failure = nil
@@ -4525,12 +4527,11 @@ struct CmsRecordChoicePicker: View {
     @ViewBuilder
     private func choices(options: [CmsFormChoice], picture: CmsColumnPresentation?,
                          query: CmsActionOptionsQuery?, params: [String: CmsJSON]) -> some View {
-        let needsList = picture != nil || input.searchable == true || query?.create != nil
         let resolved = CmsActionForm.choiceStyle(input, themeInputs: runtime.themeConfig?.inputs)
-        // A dropdown can't search or add: those keep the pushed list.
-        let style = (resolved == "dropdown" && (input.searchable == true || query?.create != nil) ? nil : resolved)
-            ?? (needsList ? "list" : "menu")
-        switch style == "menu" && (input.searchable == true || query?.create != nil) ? "list" : style {
+        // A dropdown can't search, and adds only by asking for a name: else those keep the list.
+        let listed = input.searchable == true || (query?.create != nil && !(resolved == "dropdown" && query?.create?.ask != nil))
+        let style = (resolved == "dropdown" && listed ? nil : resolved) ?? (picture != nil || listed ? "list" : "menu")
+        switch style == "menu" && listed ? "list" : style {
         case "menu" where input.look == "inlineValue" && inCard && input.isRequired:
             LabeledContent {
                 RipulPicker(label, selection: $selection) {
@@ -4567,7 +4568,8 @@ struct CmsRecordChoicePicker: View {
                               capsule: input.look == "capsule" || input.look == "compactCapsule",
                               underlined: input.look == "underline", fallbackIcon: input.icon, sharesRow: sharesRow,
                               readOnly: fixed, header: input.look == "header", badge: badge,
-                              placeholder: input.placeholder, autoOpen: autoOpen && !fixed && !disabled)
+                              placeholder: input.placeholder, autoOpen: autoOpen && !fixed && !disabled,
+                              adding: query?.create?.ask.map { .init(ask: $0, listParams: params, added: $added) })
         case "iconGrid", "colorGrid":
             CmsChoiceGrid(runtime: runtime, input: input, options: options, picture: picture, selection: $selection, disabled: disabled)
         case "chips":
@@ -4629,15 +4631,12 @@ struct CmsRecordChoicePicker: View {
             let fullScreen = input.choicePresentation == "fullScreen"
             let destination = CmsChoiceListScreen(runtime: runtime, title: fullScreen ? input.placeholder ?? label : label,
                                     options: options, picture: picture,
-                                    searchable: input.searchable == true, create: query?.create,
-                                    listParams: params, selection: $selection,
-                                    fullScreen: fullScreen, subtitle: stepTitle) { created in
-                    added = created
-                    if let query {
-                        if (query.params ?? [:]).isEmpty { runtime.invalidate(query.querySlug) }
-                        else { runtime.ensureOptionList(query.querySlug, params: params, reload: true) }
-                    }
-                }
+                                    searchable: input.searchable == true, query: query,
+                                    listParams: params, selection: $selection, added: $added,
+                                    empty: CmsActionForm.emptyChoice(input).map {
+                                        .init(value: "", label: empty?.label ?? $0.label, description: empty?.description, row: [:])
+                                    },
+                                    fullScreen: fullScreen, subtitle: stepTitle)
                 .environmentObject(runtime)
             #if os(iOS)
             if fullScreen {
@@ -4765,8 +4764,8 @@ extension CmsChoiceListScreen {
     public init(runtime: CmsRuntime, title: String, choices: [CmsColumnChoice],
                 selection: Binding<String>, searchable: Bool = false) {
         self.init(runtime: runtime, title: title, options: choices.map(CmsFormChoice.init(column:)),
-                  picture: nil, searchable: searchable, create: nil, listParams: [:],
-                  selection: selection, fullScreen: true, onCreated: { _ in })
+                  picture: nil, searchable: searchable, query: nil, listParams: [:],
+                  selection: selection, fullScreen: true)
     }
 }
 
@@ -4779,16 +4778,25 @@ public struct CmsChoiceListScreen: View {
     let options: [CmsFormChoice]
     let picture: CmsColumnPresentation?
     let searchable: Bool
-    let create: CmsOptionsCreate?
+    /// The list's own query, for one that can be added to (`create`).
+    let query: CmsActionOptionsQuery?
     let listParams: [String: CmsJSON]
     @Binding var selection: String
+    /// One that was added, shown until the list has it. A binding, and nothing here is a closure: with one of those this screen
+    /// looked new each time the form was drawn, and on iOS 18 that drew the form again, for good (25 December 2026, `ChoiceChecks`).
+    var added: Binding<CmsFormChoice?>?
+    /// What an optional input offers to take its choice back.
+    var empty: CmsFormChoice? = nil
     var fullScreen = false
     var subtitle: String? = nil
-    let onCreated: (CmsFormChoice) -> Void
-    @Environment(\.dismiss) private var dismiss
+    @State private var dismiss = CmsDismissal()
     @State private var search = ""
     @State private var creating = false
     @State private var failure: String?
+    /// There was a choice to take back as the list opened.
+    @State private var hadChoice = false
+
+    private var create: CmsOptionsCreate? { query?.create }
 
     private var shown: [CmsFormChoice] {
         let t = search.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -4796,14 +4804,24 @@ public struct CmsChoiceListScreen: View {
         return options.filter { $0.label.localizedCaseInsensitiveContains(t) || ($0.description?.localizedCaseInsensitiveContains(t) ?? false) }
     }
 
+    /// The rows: the empty choice first, unless something is searched for.
+    private var offered: [CmsFormChoice] {
+        guard hadChoice, let empty, search.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return shown }
+        return [empty] + shown
+    }
+
     @FocusState private var searchFocused: Bool
 
     public var body: some View {
-        #if os(iOS)
-        if fullScreen { fullScreenBody } else { pushedList }
-        #else
-        pushedList
-        #endif
+        Group {
+            #if os(iOS)
+            if fullScreen { fullScreenBody } else { pushedList }
+            #else
+            pushedList
+            #endif
+        }
+        .onAppear { hadChoice = !selection.isEmpty }
+        .cmsDismisses(dismiss)
     }
 
     private var pushedList: some View {
@@ -4861,7 +4879,7 @@ public struct CmsChoiceListScreen: View {
             }
             if let create, CmsFormSteps.offersCreate(search, labels: options.map(\.label)) {
                 Section {
-                    Button { add(create) } label: {
+                    Button(action: add) {
                         HStack {
                             Label(CmsFormSteps.createLabel(create, text: search), systemImage: "plus.circle.fill")
                             Spacer()
@@ -4873,7 +4891,7 @@ public struct CmsChoiceListScreen: View {
                 }
             }
             Section {
-                ForEach(shown) { option in
+                ForEach(offered) { option in
                     Button {
                         selection = option.value
                         dismiss()
@@ -4899,26 +4917,43 @@ public struct CmsChoiceListScreen: View {
 
     /// Runs the create mutation with the searched text, chooses what it made,
     /// and closes; a failure keeps the list open and says why.
-    private func add(_ create: CmsOptionsCreate) {
+    private func add() {
+        guard let query else { return }
         let text = search
         creating = true
         failure = nil
         Task {
-            let params = CmsFormSteps.createParams(create, listParams: listParams, text: text)
-            let outcome = await runtime.runMutationResult(create.mutationSlug, params: CmsRuntime.textParams(params))
+            let made = await CmsFormChoice.make(text, in: query, listParams: listParams, runtime: runtime)
             creating = false
-            switch outcome {
+            switch made {
             case .failure(let refusal):
                 failure = refusal.message
-            case .success(let result):
-                guard let chosen = CmsFormSteps.createdChoice(create, result: result, text: text) else {
-                    failure = "It was added, but its new choice couldn't be read."
-                    return
-                }
-                onCreated(CmsFormChoice(value: chosen.value, label: chosen.label, description: nil, row: [:]))
-                selection = chosen.value
+            case .success(let choice):
+                added?.wrappedValue = choice
+                selection = choice.value
                 dismiss()
             }
+        }
+    }
+}
+
+extension CmsFormChoice {
+    /// Adds `text` to a list that can grow, has the list read again, and gives the choice it became.
+    @MainActor
+    static func make(_ text: String, in query: CmsActionOptionsQuery, listParams: [String: CmsJSON],
+                     runtime: CmsRuntime) async -> Result<CmsFormChoice, CmsMutationRefusal> {
+        guard let create = query.create else { return .failure(.init(message: "Nothing can be added here.")) }
+        let params = CmsFormSteps.createParams(create, listParams: listParams, text: text)
+        switch await runtime.runMutationResult(create.mutationSlug, params: CmsRuntime.textParams(params)) {
+        case .failure(let refusal):
+            return .failure(refusal)
+        case .success(let result):
+            guard let made = CmsFormSteps.createdChoice(create, result: result, text: text) else {
+                return .failure(.init(message: "It was added, but its new choice couldn't be read."))
+            }
+            if (query.params ?? [:]).isEmpty { runtime.invalidate(query.querySlug) }
+            else { runtime.ensureOptionList(query.querySlug, params: listParams, reload: true) }
+            return .success(CmsFormChoice(value: made.value, label: made.label, description: nil, row: [:]))
         }
     }
 }
@@ -5447,8 +5482,23 @@ struct CmsDropdownChoice: View {
     /// With nothing chosen and more than one to choose from, the list opens by itself, once. Only the list the app
     /// draws can: the system's menu opens on a touch alone.
     var autoOpen = false
+    /// A choice that isn't there yet can be added, by its name.
+    var adding: Adding?
     @State private var offered = false
+    @State private var asking = false
+    @State private var newName = ""
+    @State private var making = false
+    @State private var refusal: String?
     @Environment(\.dynamicTypeSize) private var typeSize
+
+    /// `optionsQuery.create` with an `ask`.
+    struct Adding {
+        /// The row at the menu's foot, and the question's title.
+        let ask: String
+        let listParams: [String: CmsJSON]
+        /// Shown until the list, read again, has it.
+        let added: Binding<CmsFormChoice?>
+    }
 
     struct Badge: Equatable {
         let text: String
@@ -5519,7 +5569,7 @@ struct CmsDropdownChoice: View {
 
     var body: some View {
         let chosen = options.first { $0.value == selection }
-        let singleLocked = (compact || header) && !allowsNone && options.count == 1 && chosen != nil
+        let singleLocked = (compact || header) && !allowsNone && options.count == 1 && chosen != nil && adding == nil
         let layout = horizontal ? AnyLayout(HStackLayout(spacing: 8)) : AnyLayout(VStackLayout(alignment: .leading, spacing: 6))
         layout {
             if (!capsule || compact) && !underlined && !header {
@@ -5561,6 +5611,10 @@ struct CmsDropdownChoice: View {
                             if let tile = tiles[option.value] { Image(cmsPlatformImage: tile) }
                         }
                     }
+                    if let adding {
+                        Divider()
+                        Button(action: ask) { Label(adding.ask, systemImage: "plus") }
+                    }
                 } label: {
                     dropdownFace(chosen)
                 }
@@ -5571,6 +5625,13 @@ struct CmsDropdownChoice: View {
         }
         // In the form's own card, as WAC's capsule sits in its white card.
         .padding(.vertical, capsule ? 0 : 4)
+        .ripulAlert(adding?.ask ?? "", isPresented: $asking) {
+            TextField("Name", text: $newName)
+            Button("Cancel", role: .cancel) {}
+            Button("Add", action: add).disabled(newName.allSatisfy(\.isWhitespace))
+        } message: {
+            if let refusal { Text(refusal) }
+        }
         .task(id: opensItself) {
             guard opensItself else { return }
             // Nothing is presented over a page that is still arriving.
@@ -5585,6 +5646,35 @@ struct CmsDropdownChoice: View {
                     pictureCandidates: picture?.pictureCandidates(option.row) ?? [])
         }) {
             await loadTiles()
+        }
+    }
+
+    private func ask() {
+        (newName, refusal) = ("", nil)
+        guard showingGroupedPopover else { asking = true; return }
+        showingGroupedPopover = false
+        // One thing is presented at a time: the question waits until the list has gone.
+        Task {
+            try? await Task.sleep(for: .milliseconds(450))
+            asking = true
+        }
+    }
+
+    /// Adds what was typed and chooses it. Refused, the question comes back with the reason, and what was typed.
+    private func add() {
+        guard let adding, let query, !making else { return }
+        making = true
+        Task {
+            let made = await CmsFormChoice.make(newName, in: query, listParams: adding.listParams, runtime: runtime)
+            making = false
+            switch made {
+            case .success(let choice):
+                adding.added.wrappedValue = choice
+                selection = choice.value
+            case .failure(let why):
+                refusal = why.message
+                asking = true
+            }
         }
     }
 
@@ -5699,6 +5789,19 @@ struct CmsDropdownChoice: View {
                         .buttonStyle(.plain)
                         .cmsInspectorID("Cms.recordForm.dropdown.option")
                     }
+                }
+                if let adding {
+                    Divider().padding(.horizontal, 14).padding(.vertical, 4)
+                    Button(action: ask) {
+                        Label(adding.ask, systemImage: "plus")
+                            .font(runtime.theme.words(.body, weight: .medium))
+                            .foregroundStyle(runtime.theme.accent)
+                            .padding(.horizontal, 14).padding(.vertical, 10)
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                            .contentShape(Rectangle())
+                    }
+                    .buttonStyle(.plain)
+                    .cmsInspectorID("Cms.recordForm.dropdown.add")
                 }
             }
             .padding(.vertical, 6)
@@ -5855,7 +5958,9 @@ struct CmsDropdownChoice: View {
                 }
             }
             Spacer(minLength: paired ? 0 : 8)
-            if !readOnly && (!single || capsule) {
+            if making {
+                ProgressView().controlSize(.small)
+            } else if !readOnly && (!single || capsule) {
                 Image(systemName: "chevron.up.chevron.down")
                     .font(.ripul(.footnote, weight: .semibold))
                     .foregroundStyle(.ripul(.textSecondary))

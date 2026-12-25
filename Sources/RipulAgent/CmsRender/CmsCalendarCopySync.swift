@@ -197,7 +197,8 @@ struct CmsCalendarCopySetting: View {
                     HStack(spacing: 8) {
                         title
                         Spacer(minLength: 0)
-                        picker
+                        // On one line, or under its name: a menu's label would sooner break than say how wide it is.
+                        picker.fixedSize()
                     }
                     VStack(alignment: .leading, spacing: 0) {
                         title

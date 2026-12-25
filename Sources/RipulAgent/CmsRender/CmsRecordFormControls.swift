@@ -691,16 +691,12 @@ struct CmsPropertyTileChoice: View {
                     options: options,
                     picture: picture,
                     searchable: input.searchable == true,
-                    create: query?.create,
+                    query: query,
                     listParams: params,
-                    selection: $selection
-                ) { created in
-                    added = created
-                    if let query {
-                        if (query.params ?? [:]).isEmpty { runtime.invalidate(query.querySlug) }
-                        else { runtime.ensureOptionList(query.querySlug, params: params, reload: true) }
-                    }
-                }
+                    selection: $selection,
+                    added: $added,
+                    empty: CmsActionForm.emptyChoice(input).map { .init(value: "", label: $0.label, description: nil, row: [:]) }
+                )
                 .environmentObject(runtime)
             } label: {
                 tileLabel

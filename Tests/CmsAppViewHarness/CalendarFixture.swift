@@ -41,6 +41,7 @@ final class DiaryServer: URLProtocol {
     private static let lock = NSLock()
     private static var tours: [[String: Any]] = []
     private static var heard: [String] = []
+    private static var schools = ["Hillside"]
     /// What it was asked to do, as `check_in guide=7 tour=12`.
     static var told: [String] { lock.withLock { heard } }
     static func forget() { lock.withLock { (tours, heard) = ([], []) } }
@@ -68,6 +69,15 @@ final class DiaryServer: URLProtocol {
             return try JSONSerialization.data(withJSONObject: ["ok": true, "rows": Self.tours] as [String: Any])
         case "/v1/cms-definitions/diary/queries/guides/run":
             return try JSONSerialization.data(withJSONObject: ["ok": true, "rows": [["id": 7, "name": "Ada"]]] as [String: Any])
+        case "/v1/cms-definitions/diary/queries/schools/run":
+            return try JSONSerialization.data(withJSONObject: ["ok": true, "rows": Self.schools.map { ["id": $0.lowercased(), "name": $0] }] as [String: Any])
+        case "/v1/cms-definitions/diary/mutations/add_guide/run":
+            return try JSONSerialization.data(withJSONObject: ["ok": true, "affectedRows": 1, "result": ["id": 8, "name": said("name")]] as [String: Any])
+        case "/v1/cms-definitions/diary/mutations/add_school/run":
+            let name = try said("name")
+            if name == "Nowhere" { return try JSONSerialization.data(withJSONObject: ["ok": false, "error": "There is no such school."] as [String: Any]) }
+            Self.schools.append(name)
+            return try JSONSerialization.data(withJSONObject: ["ok": true, "affectedRows": 1, "result": ["id": name.lowercased(), "name": name]] as [String: Any])
         case "/v1/cms-definitions/diary/queries/weeks/run":
             // Asked for once the guide is known.
             let asked = String(decoding: sent(), as: UTF8.self).contains("7")
@@ -90,6 +100,12 @@ final class DiaryServer: URLProtocol {
         default:
             throw URLError(.unsupportedURL)
         }
+    }
+
+    /// One value it was sent.
+    private func said(_ name: String) throws -> String {
+        let params = (try JSONSerialization.jsonObject(with: sent()) as? [String: Any])?["params"] as? [String: Any]
+        return (params?[name] as? [String: Any])?["value"] as? String ?? ""
     }
 
     /// The body: a session hands it over as a stream.

@@ -21,11 +21,64 @@
   "queries": [
     { "slug": "booked" },
     { "slug": "guides" },
+    { "slug": "schools" },
     { "slug": "weeks", "paramSources": { "guide": { "sourceQuerySlug": "guides", "column": "id", "debounceMs": 0 } } }
   ],
   "mutations": [
     { "slug": "save_phone", "name": "Remember this phone", "action": { "enabled": true, "operation": "custom", "inputs": [{ "name": "address", "type": "text" }] } },
     { "slug": "check_in", "name": "Check in", "action": { "enabled": true, "operation": "custom", "inputs": [{ "name": "tour", "type": "number" }, { "name": "guide", "type": "number" }] } },
+    {
+      "slug": "book_guide",
+      "name": "Book a guide",
+      "successMessage": "Booked.",
+      "action": {
+        "enabled": true,
+        "operation": "insert",
+        "inputs": [
+          {
+            "name": "guide", "label": "Guide", "type": "integer", "required": true, "look": "underline", "searchable": true, "placeholder": "Choose a guide",
+            "optionsQuery": {
+              "querySlug": "guides", "valueColumn": "id", "labelColumn": "name",
+              "create": { "label": "Add “{text}”", "mutationSlug": "add_guide", "input": "name", "valuePath": "id", "labelPath": "name" }
+            }
+          },
+          {
+            "name": "helper", "label": "Helper", "type": "integer", "look": "underline", "searchable": true,
+            "optionsQuery": { "querySlug": "guides", "valueColumn": "id", "labelColumn": "name", "emptyChoice": { "label": "Nobody" } }
+          },
+          {
+            "name": "school", "label": "School", "type": "string", "choiceStyle": "dropdown", "look": "compactCapsule", "placeholder": "Choose (optional)",
+            "optionsQuery": {
+              "querySlug": "schools", "valueColumn": "id", "labelColumn": "name", "emptyChoice": { "label": "No school" },
+              "create": { "ask": "Add a school", "mutationSlug": "add_school", "input": "name", "valuePath": "id", "labelPath": "name" }
+            }
+          }
+        ],
+        "form": {
+          "title": "Book a guide",
+          "submitLabel": "Book",
+          "presentation": "page",
+          "style": "cards",
+          "titlePlacement": "navigationBar",
+          "sections": [{ "items": ["guide"] }, { "items": ["helper"] }, { "items": ["school"] }]
+        }
+      }
+    },
+    {
+      "slug": "ask_guide",
+      "name": "Ask a guide",
+      "action": {
+        "enabled": true,
+        "operation": "insert",
+        "inputs": [
+          {
+            "name": "guide", "label": "Guide", "type": "integer", "required": true, "searchable": true,
+            "optionsQuery": { "querySlug": "guides", "valueColumn": "id", "labelColumn": "name" }
+          }
+        ],
+        "form": { "title": "Ask a guide", "submitLabel": "Ask", "presentation": "page", "sections": [{ "items": ["guide"] }] }
+      }
+    },
     {
       "slug": "plan_round",
       "name": "Plan a round",
@@ -95,7 +148,9 @@
       "blocks": {
         "layout": "list",
         "items": [
-          { "id": "add", "type": "cards", "props": { "items": [{ "card": { "id": "calendar", "title": "From my calendar", "body": "Pick events to add as tours", "tap": { "open": { "form": { "mutationSlug": "add_tours" } } } } }] } }
+          { "id": "add", "type": "cards", "props": { "items": [{ "card": { "id": "calendar", "title": "From my calendar", "body": "Pick events to add as tours", "tap": { "open": { "form": { "mutationSlug": "add_tours" } } } } },
+            { "card": { "id": "guide", "title": "Book a guide", "body": "And who helps", "tap": { "open": { "form": { "mutationSlug": "book_guide" } } } } },
+            { "card": { "id": "ask", "title": "Ask a guide", "body": "In the system's own form", "tap": { "open": { "form": { "mutationSlug": "ask_guide" } } } } }] } }
         ]
       }
     },

@@ -43,6 +43,9 @@ public struct CmsOptionsCreate: Codable, Equatable {
     public var valuePath: String
     public var labelPath: String?
     public var label: String?
+    /// On a `dropdown`: the row at its foot that asks for a name, and that question's title ("Add a school"). Without
+    /// it a list that can grow is a searched one, on a page of its own.
+    public var ask: String?
 }
 
 /// One step of `form.steps`.

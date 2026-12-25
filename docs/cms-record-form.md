@@ -139,6 +139,8 @@ This is the iPhone half of `docs/plans/cms-add-job.md` (Peter, 30 October 2026: 
 - **`choiceStyle`:**
   - **`menu`:** the system's pop-up menu. It's the default without pictures.
   - **`list`:** a pushed list of the system's rows with a checkmark. It's the default with pictures, a search field or an add row; a `menu` that is searchable or creatable is drawn as a list.
+    - An optional input's list begins with its empty choice once something is chosen, so it can be taken back.
+    - The screen (`CmsChoiceListScreen`) holds no closure. With one, its value looked new each time the form was drawn, and on iOS 18.3 that drew the form again: the app stopped at the tap (25 December 2026, `ChoiceChecks`).
   - **`inline`:** the system's inline picker, rows in place with a checkmark. An optional input's first row is its empty choice: its `optionsQuery.emptyChoice` with the filled line, else "None". This lets a choice be taken back, as the web's inline list does (`CmsActionForm.emptyChoice`, held to the `emptyChoice` cases).
 - **`searchable: true`:** the list gets the system's search field (`.searchable`), matching labels and descriptions.
 - **Descriptions** show under a choice's label: static `options.choices[].description`, or `optionsQuery.descriptionColumn`.
@@ -147,6 +149,7 @@ This is the iPhone half of `docs/plans/cms-add-job.md` (Peter, 30 October 2026: 
   - In a pushed list, a searched text that matches no choice shows a row labelled `create.label` (`Add "<text>"`).
   - Tapping it runs `create.mutationSlug` with the list's params and the text as `create.input`. Then it reads the run's `result` at `valuePath` (and `labelPath`), chooses that, refreshes the options and closes the list.
   - A failure shows its message and keeps the list open.
+  - On a `dropdown`, `create.ask` ("Add a school") is a row at the menu's foot instead. It asks for the name in an alert with that title; a refusal brings the alert back with the reason and what was typed. A dropdown that can grow and has no `ask` is drawn as a list, as in an app older than 0.10.9.
   - `CmsClient.runSavedMutationResult` now hands back the run's `result`, through `CmsRuntime.runMutationResult`.
 - **`image` on a text input:** `{ chain, shape }`, the chain choice pictures use, read from a row of `{ value: <typed text>, <input name>: <typed text> }`. A picture shows beside the field about half a second after typing stops, through the site's image sources. Nothing shows when none matches.
 - **Sidebar parts with `form`:** a choice list's `rowAction`, an `addRow`, a section's `headerAction` or a calendar's header button can carry `form`, the row form shape `openRowForm` uses. A tap opens that record form, filled from the choice's row (`values`, `load`, `deleteMutationSlug` as usual). An add row or a header button has no row, so its form opens empty.

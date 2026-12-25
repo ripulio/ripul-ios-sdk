@@ -18,6 +18,16 @@ struct CmsAddress: Equatable {
     static func values(_ fills: [String: String]?, of place: CmsAddress?) -> [String: String] {
         (fills ?? [:]).mapValues { place?.parts[$0] ?? "" }
     }
+
+    /// What changes in the form as a place is chosen for `input`, and as it is typed by hand (no place). An input the person can see
+    /// is theirs: typing leaves it alone, and a place writes only the parts it has. The address itself takes its words, or a part
+    /// where it fills itself.
+    static func changes(of input: CmsActionInputDef, among inputs: [CmsActionInputDef], to place: CmsAddress?) -> [String: String] {
+        let seen = Set(inputs.lazy.filter { $0.hidden != true }.map(\.name))
+        var changes = values(input.address?.fills, of: place).filter { !$0.value.isEmpty || !seen.contains($0.key) }
+        if let place, changes[input.name] == nil { changes[input.name] = place.words }
+        return changes
+    }
 }
 
 #if os(iOS)
@@ -36,7 +46,9 @@ extension CmsAddress {
         set("name", name == line ? nil : name)
         set("line1", line)
         set("city", place.locality)
-        set("county", place.subAdministrativeArea ?? place.administrativeArea)
+        // London's is London: written once.
+        let county = place.subAdministrativeArea ?? place.administrativeArea
+        set("county", county == place.locality ? nil : county)
         set("postcode", place.postalCode)
         set("country", place.country)
     }

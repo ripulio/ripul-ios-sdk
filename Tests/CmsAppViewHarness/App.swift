@@ -13,6 +13,7 @@ struct CmsAppViewHost: App {
         #if DEBUG
         TouchDispatchProbe.setLogsEveryTouch(true)  // [TOUCHCUT]: a touch that what is over the page never heard
         #endif
+        endsWhenFrozen()
         if CommandLine.arguments.contains("--fresh") {
             UserDefaults.standard.removeObject(forKey: "io.ripul.cms.app.tab.\(Self.cmsId)")
             UserDefaults.standard.removeObject(forKey: "ripul.sites.closedGroups")
@@ -23,6 +24,18 @@ struct CmsAppViewHost: App {
             NotificationCenter.default.addObserver(forName: UIWindow.didBecomeVisibleNotification, object: nil, queue: .main) { note in
                 let window = note.object as? UIWindow
                 MainActor.assumeIsolated { window?.overrideUserInterfaceStyle = .dark }
+            }
+        }
+    }
+
+    /// A check on an app that has stopped answering waits minutes for it at each step. It ends here instead, with where it was in its report.
+    private func endsWhenFrozen() {
+        Thread.detachNewThread {
+            while true {
+                let answered = DispatchSemaphore(value: 0)
+                DispatchQueue.main.async { answered.signal() }
+                if answered.wait(timeout: .now() + 10) == .timedOut { fatalError("The main thread has not answered for ten seconds.") }
+                Thread.sleep(forTimeInterval: 1)
             }
         }
     }
