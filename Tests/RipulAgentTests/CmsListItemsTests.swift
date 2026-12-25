@@ -72,8 +72,8 @@ final class CmsListItemsTests: XCTestCase {
         for good in ["12", "12.5", "12.50", "-3.20"] { XCTAssertNil(issue(good), good) }
         XCTAssertNotNil(issue("12.505"))
         for (typed, shown) in ["12": "12.00", "12.": "12.00", "12.5": "12.50", "12.50": "12.50", " 7.1 ": "7.10", "-3.2": "-3.20",
-                               "12.505": "12.505", "1,000": "1,000", "": "", "-": "-"] {
-            XCTAssertEqual(CmsActionForm.shownAmount(typed), shown)
+                               "12.505": "12.505", "1,000": "1000.00", "": "", "-": "-"] {
+            XCTAssertEqual(CmsActionForm.shownAmount(typed, format: "amount"), shown)
         }
         XCTAssertEqual(CmsActionForm.draft([field], values: ["rate": .number(12.5)])["rate"], .text("12.50"))
         XCTAssertEqual(CmsActionForm.validate([field], draft: ["rate": .text("12.50")]).values["rate"], .number(12.5), "it is sent as it was")

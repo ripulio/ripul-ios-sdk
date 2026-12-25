@@ -185,4 +185,65 @@ final class CmsChatBlocksTests: XCTestCase {
         XCTAssertEqual(slices[0].fraction, 10.0 / 30.0, accuracy: 0.0001)
         XCTAssertEqual(slices[1].fraction, 20.0 / 30.0, accuracy: 0.0001)
     }
+
+    @MainActor
+    func testTerminalBlockOversizedCommandRejectedAndMachineSelectionPrefersOwnerMac() {
+        let oversized = String(repeating: "a", count: CmsChatBlocks.maxTerminalCommandBytes + 1)
+        let badSource = "{\"type\":\"terminal\",\"command\":\"\(oversized)\"}"
+        if case .invalid(let reason) = CmsChatBlocks.parse(badSource) {
+            XCTAssertTrue(reason.contains("16 KB"))
+        } else {
+            XCTFail("Expected oversized terminal command to be rejected")
+        }
+
+        let now = ISO8601DateFormatter().string(from: Date())
+        let studio = RemoteMachine(
+            machineId: "mac-studio",
+            displayName: "Studio",
+            userId: "u1",
+            roomId: "r1",
+            registeredAt: now,
+            lastSeenAt: now,
+            meta: ["hostKind": "native", "caps": "cli,files"]
+        )
+        let sharedMac = RemoteMachine(
+            machineId: "mac-team",
+            displayName: "Team Mac",
+            userId: "u2",
+            roomId: "r2",
+            registeredAt: now,
+            lastSeenAt: now,
+            meta: ["hostKind": "native", "caps": "cli,files"],
+            shared: true
+        )
+        let browser = RemoteMachine(
+            machineId: "chrome-1",
+            displayName: "Chrome",
+            userId: "u1",
+            roomId: "r3",
+            registeredAt: now,
+            lastSeenAt: now,
+            meta: ["hostKind": "browser", "caps": "tabs"]
+        )
+        let mini = RemoteMachine(
+            machineId: "mac-mini",
+            displayName: "Mac mini",
+            userId: "u1",
+            roomId: "r4",
+            registeredAt: now,
+            lastSeenAt: now,
+            meta: ["hostKind": "native", "caps": "cli,files"]
+        )
+
+        let owners = CmsTerminalSessionState.ownerTerminalMachines(from: [sharedMac, browser, mini, studio])
+        XCTAssertEqual(owners.map(\.machineId), ["mac-mini", "mac-studio"])
+        XCTAssertEqual(
+            CmsTerminalSessionState.pickInitialMachineId(requested: "Studio", defaultMachineId: "mac-mini", machines: owners),
+            "mac-studio"
+        )
+        XCTAssertEqual(
+            CmsTerminalSessionState.pickInitialMachineId(requested: nil, defaultMachineId: "mac-mini", machines: owners),
+            "mac-mini"
+        )
+    }
 }

@@ -81,8 +81,7 @@ extension CmsAmountList {
             if let amount = values.double("amount") {
                 guard supportsAmount, values.bool("manual") != false, values.double("quantity") == nil,
                       values.double("unitRateMinor") == nil,
-                      let units = Self.minorUnits(CmsActionForm.numberString(amount),
-                                                  locale: Locale(identifier: "en_US_POSIX")) else { return nil }
+                      let units = Self.minorUnits(CmsActionForm.numberString(amount)) else { return nil }
                 return Item(id: id, kind: option.id, name: name, minorUnits: units)
             }
             guard supportsQuantity, values.bool("manual") != true, let pricing = UnitPrice(values) else { return nil }

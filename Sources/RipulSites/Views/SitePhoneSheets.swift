@@ -118,7 +118,7 @@ struct SitePhoneSheets: ViewModifier {
             .navigationTitle(list == .pages ? "Pages" : workspace.tool?.listTitle ?? "")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
-                if list == .pages { ToolbarItem(placement: .primaryAction) { Button("New Page", systemImage: "plus") { lists = nil; sheet = .newPage } } }
+                if list == .pages { ToolbarItem(placement: .primaryAction) { Button("New Page", systemImage: "plus") { lists = nil; Task { try? await Task.sleep(for: .milliseconds(450)); workspace.isNamingPage = true } } } }
                 ToolbarItem(placement: .cancellationAction) { Button("Done", systemImage: "xmark") { lists = nil } }
             }
         }

@@ -1026,6 +1026,80 @@ final class CmsOfflineOutboxTests: XCTestCase {
         XCTAssertEqual(next.items.map(\.id), [item.id])
     }
 
+    /// The request went and no answer came, for a save that looks at what is there first (`connection` in what the host says of it).
+    /// It waits as one made with no signal does, with the time it was pressed, and is sent again by itself until it is answered.
+    func testASaveWhoseAnswerWasLostWaitsAsOneMadeWithNoSignal() async throws {
+        let tempDir = FileManager.default.temporaryDirectory.appendingPathComponent("lost-answer-\(UUID().uuidString)", isDirectory: true)
+        defer { try? FileManager.default.removeItem(at: tempDir) }
+        let connectivity = CmsConnectivityMonitor(startMonitoring: false)
+        connectivity.retryDelaysNs = [30_000_000, 30_000_000, 30_000_000]
+        let runtime = makeTestRuntime(connectivity: connectivity, outboxDir: tempDir)
+        runtime.mutationDefs["clock_in"] = try JSONDecoder().decode(CmsMutationDef.self, from: Data(#"""
+        { "slug": "clock_in", "name": "Clock in", "action": { "enabled": true, "offline": {
+            "mode": "queue", "stampParam": "at", "queuedMessage": "Clocked in. It will sync." } } }
+        """#.utf8))
+        var sent = [[String: CmsJSON]]()
+        runtime.mutationExecutor = { _, params in
+            sent.append(params ?? [:])
+            if sent.count < 3 {
+                try await Task.sleep(nanoseconds: 60_000_000)
+                throw CmsClientError.mutationFailed(message: "No answer. Press again.", diagnostics: ["connection": .bool(true), "unsure": .bool(true)])
+            }
+            return CmsClient.MutationRunResult(affectedRows: 1, result: .object(["id": .number(77)]))
+        }
+        let pressed = Date()
+        let outcome = await runtime.runMutation("clock_in", params: ["job_id": .number(1)])
+        guard case .done(_, let said) = outcome else { return XCTFail("It should wait: \(outcome)") }
+        XCTAssertEqual(said, "Clocked in. It will sync.")
+        let waiting = try XCTUnwrap(runtime.outbox.items.first)
+        XCTAssertLessThan(waiting.createdAt.timeIntervalSince(pressed), 0.05, "when it was pressed, not when it was given up on")
+        let stamp = try XCTUnwrap(waiting.params["at"])
+        for _ in 0..<200 where !runtime.outbox.items.isEmpty { try await Task.sleep(nanoseconds: 10_000_000) }
+        XCTAssertTrue(runtime.outbox.items.isEmpty)
+        XCTAssertEqual(sent.count, 3, "asked again by itself, though the last may have arrived")
+        XCTAssertEqual(sent.map { $0["at"] }, [nil, stamp, stamp])
+        XCTAssertEqual(runtime.outbox.unresolvedErrorCount, 0)
+    }
+
+    /// One that can't wait says so in its own words, and what the page shows is read again: it may have got through. So does one that
+    /// got an answer that settled nothing.
+    func testAPageIsReadAgainAfterASaveThatMayHaveGotThrough() async throws {
+        for (diagnostics, again) in [(["connection": CmsJSON.bool(true)], true), (["unsure": .bool(true)], true), (["errorCode": .string("refused")], false)] {
+            let tempDir = FileManager.default.temporaryDirectory.appendingPathComponent("unsure-\(UUID().uuidString)", isDirectory: true)
+            defer { try? FileManager.default.removeItem(at: tempDir) }
+            let connectivity = CmsConnectivityMonitor(startMonitoring: false)
+            connectivity.retryDelaysNs = []
+            let runtime = makeTestRuntime(connectivity: connectivity, outboxDir: tempDir)
+            runtime.queryDefs = ["bills": CmsQueryDef(slug: "bills", cache: CmsQueryCachePolicy(staleTimeMs: 300_000))]
+            runtime.mutationDefs["add_bill"] = try JSONDecoder().decode(CmsMutationDef.self, from: Data(#"""
+            { "slug": "add_bill", "name": "Add bill", "invalidateQueries": ["bills"], "action": { "enabled": true } }
+            """#.utf8))
+            var asked = 0
+            runtime.queryExecutor = { _, _, _ in
+                asked += 1
+                return CmsQueryResult(rows: [["id": .number(Double(asked))]], schema: [])
+            }
+            runtime.mutationExecutor = { _, _ in
+                throw CmsClientError.mutationFailed(message: "No answer. Press Save again.", diagnostics: diagnostics)
+            }
+            runtime.ensureLoaded("bills")
+            for asForm in [false, true] {
+                try await Task.sleep(nanoseconds: 60_000_000)
+                let before = asked
+                if asForm {
+                    guard case .failure(let refusal) = await runtime.runMutationResult("add_bill", params: [:]) else { return XCTFail("It has nowhere to wait") }
+                    XCTAssertEqual(refusal.message, "No answer. Press Save again.")
+                } else {
+                    guard case .failed(let said) = await runtime.runMutation("add_bill", params: [:]) else { return XCTFail("It has nowhere to wait") }
+                    XCTAssertEqual(said, "No answer. Press Save again.")
+                }
+                try await Task.sleep(nanoseconds: 60_000_000)
+                XCTAssertEqual(asked - before, again ? 1 : 0, "\(diagnostics)")
+            }
+            XCTAssertTrue(runtime.outbox.items.isEmpty)
+        }
+    }
+
     func testPreSendErrorClassificationAndTransientReconnectAutoRetry() async throws {
         // Strictly pre-send errors never reached the server.
         XCTAssertTrue(CmsOfflineError.isPreSendNetworkError(URLError(.notConnectedToInternet)))

@@ -16,7 +16,7 @@ struct CmsTyping: Equatable {
         case "phone": (keyboard, offers) = (.phonePad, .telephoneNumber)
         case "code": (keyboard, offers) = (.numberPad, .oneTimeCode)
         case "digits": keyboard = .numbersAndPunctuation
-        case "amount": keyboard = .decimalPad
+        case "amount", "rate": keyboard = .decimalPad
         default: break
         }
     }
@@ -30,15 +30,17 @@ struct CmsTyping: Equatable {
     }
 }
 
-/// An amount of money has its pennies once it is typed: 12.5 becomes 12.50 as the field is left.
+/// An amount of money has its pennies once it is typed: 12.5 becomes 12.50 as the field is left, and 1,250 becomes 1250.00,
+/// so that a wrong reading is seen before it is saved.
 private struct CmsAmountTyped: ViewModifier {
+    let format: String?
     @Binding var text: String
     @FocusState private var typing: Bool
 
     func body(content: Content) -> some View {
         content.focused($typing).onChange(of: typing) { _, typing in
             guard !typing else { return }
-            let shown = CmsActionForm.shownAmount(text)
+            let shown = CmsActionForm.shownAmount(text, format: format)
             if shown != text { text = shown }
         }
     }
@@ -51,7 +53,7 @@ extension View {
 
     /// For a text field whose `format` may be an amount.
     @ViewBuilder func cmsAmount(_ format: String?, text: Binding<String>) -> some View {
-        if format == "amount" { modifier(CmsAmountTyped(text: text)) } else { self }
+        if format.flatMap(CmsTypedAmount.Kind.init) != nil { modifier(CmsAmountTyped(format: format, text: text)) } else { self }
     }
 }
 #endif

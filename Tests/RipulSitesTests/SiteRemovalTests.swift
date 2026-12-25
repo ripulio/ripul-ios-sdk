@@ -19,6 +19,8 @@ final class SiteRemovalTests: XCTestCase {
         XCTAssertFalse(removal.asksForItsName)
         XCTAssertTrue(removal.isAgreed(""))
         XCTAssertTrue(removal.contents.hasPrefix("1 page and 2 drafts go with it"))
+        XCTAssertEqual(removal.question, "Delete “Old copy”?")
+        XCTAssertEqual(removal.words, removal.contents, "nothing to warn of, and no name to type")
     }
 
     func testWhatGoesWithIt() {
@@ -35,6 +37,7 @@ final class SiteRemovalTests: XCTestCase {
         XCTAssertTrue(removal.warning?.contains("book.example") == true)
         for typed in ["", "Book", "Bookings 2"] { XCTAssertFalse(removal.isAgreed(typed), typed) }
         XCTAssertTrue(removal.isAgreed(" bookings "))
+        XCTAssertTrue(removal.words.hasPrefix("People open it at ") && removal.words.hasSuffix("\n\nTo delete it, type its name."), removal.words)
     }
 
     func testOneThatCouldNotBeLookedUpGoesByItsName() {
@@ -50,6 +53,8 @@ final class SiteRemovalTests: XCTestCase {
         XCTAssertEqual(removal.shownBy, ["Bookings for shops"])
         XCTAssertFalse(removal.isAgreed("Bookings"))
         XCTAssertFalse(removal.asksForItsName)
+        XCTAssertEqual(removal.question, "“Bookings” has to stay")
+        XCTAssertEqual(removal.words, "Bookings for shops shows its pages. Delete that one first.")
         XCTAssertTrue(SiteRemoval(of: other, among: [base, other], keys: []).isAgreed(""), "the one that shows them may go")
     }
 

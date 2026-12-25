@@ -120,7 +120,8 @@ extension View {
     /// A CMS page whose screen is not shown (`screenIsShown`) hides its sections, and lays out
     /// and catches up when it is shown. One kept in place stays laid out and up to date while
     /// it is not shown, and the host sees to it that it is not drawn (its opacity). Its rows
-    /// are told the same as any page's, so nothing in them runs meanwhile.
+    /// are told the same as any page's, so nothing in them runs meanwhile, and VoiceOver
+    /// passes over it.
     ///
     /// Without this the Ripul app's drawer came out from under the page with no rows until the
     /// swipe had landed. Told instead that it was shown as the page began to move, it cost that
@@ -985,6 +986,9 @@ private final class CmsSectionScrollController<EnvSig: Equatable>: UIViewControl
         let screenShown = isVisible && !isDisappeared
         let changed = scrollView.isViewportScreenShown != inPlace
         scrollView.isViewportScreenShown = inPlace
+        // One kept in place stands behind another while it isn't shown, and VoiceOver reads only what can be seen.
+        // SwiftUI's `accessibilityHidden` doesn't reach these sections: each is a UIKit view of its own.
+        if isViewLoaded, view.accessibilityElementsHidden == screenShown { view.accessibilityElementsHidden = !screenShown }
         syncRestTouchFastPathRegistration()
         for entry in entries {
             if entry.visibility.isVisible != screenShown {

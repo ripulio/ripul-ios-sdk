@@ -1702,6 +1702,7 @@ struct NativeChatRowContainerView: View, Equatable {
         rowContent
             .nativeChatRowStateRoot(registry: actions.rowStateRegistry, rowId: row.id)
             .environment(\.nativeChatInsertPrompt, actions.onInsertPrompt)
+            .environment(\.nativeChatBridge, bridge)
     }
 
     @ViewBuilder

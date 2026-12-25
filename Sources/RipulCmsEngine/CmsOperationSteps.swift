@@ -16,6 +16,8 @@ extension CmsApiOperationRunner {
         var currentStepId: String?
         var currentStepKind: String?
         var currentTarget: String?
+        // The connection ended it; and something may have changed that no invalidate step was reached for.
+        var disconnected = false, changed = false
         do {
             for (i, step) in plan.steps.enumerated().dropFirst(offset) {
                 try Task.checkCancellation()
@@ -72,6 +74,7 @@ extension CmsApiOperationRunner {
                         throw error
                     } catch {
                         if mutates { await state.forgetReads() }
+                        if CmsOfflineError.isConnectionError(error) { disconnected = true }
                         let detail = (error as? LocalizedError)?.errorDescription ?? String(describing: error)
                         // A strictly pre-send network failure (e.g. DNS not ready yet right
                         // after Wi-Fi reconnect) means zero bytes reached the server: safe
@@ -132,8 +135,12 @@ extension CmsApiOperationRunner {
                         if aside { results[id] = .object(["ok": .bool(false)]); continue }
                         // A save that starts afresh each time holds nothing once it was turned away, so the plan may go on
                         // without it. After a lost reply there is no saying what it did.
-                        guard step.bool("softFail") == true, !child.writing || (child.fresh && Self.refused(error))
-                        else { throw error }
+                        guard step.bool("softFail") == true, !child.writing || (child.fresh && Self.refused(error)) else {
+                            let ended = host.traces.get(name)
+                            changed = changed || ended?.sent == true
+                            disconnected = CmsOfflineError.isConnectionError(error) || ended?.connection == true
+                            throw error
+                        }
                         results[id] = .object(["ok": .bool(false)])
                     }
                 case "confirm":
@@ -175,8 +182,12 @@ extension CmsApiOperationRunner {
                 stepKind: currentStepKind,
                 target: currentTarget,
                 failureCode: worded ? "refused" : String(describing: error),
-                safeDetail: String(fallbackDetail.prefix(240))
+                safeDetail: String(fallbackDetail.prefix(240)),
+                connection: !worded && disconnected,
+                sent: plan.writing && (dispatched || changed)
             ))
+            // What it sent may have got through, so what it was about to clear is as out of date as if it had been answered.
+            if plan.writing && (dispatched || changed) { queries.formUnion(await forgetRest(of: plan, base, results)) }
             if !queries.isEmpty {
                 host.resources.invalidateChoices()
                 await invalidate(queries.sorted())
@@ -184,8 +195,26 @@ extension CmsApiOperationRunner {
             if !plan.writing { throw error }
             await state.finish(owner, keepLock: dispatched && !plan.fresh)
             if !dispatched || (stopped && plan.fresh) { throw error }
+            // Turned away part of the way: what went before that is saved, and there is nothing in doubt.
+            if plan.fresh && Self.refused(error) { throw Failure.checkpoint }
             throw acknowledged ? Failure.unconfirmed : Failure.uncertain
         }
+    }
+
+    /// Clears what the invalidate steps this run never reached would have, as far as it is known what they name. The pages to read again.
+    private func forgetRest(of plan: CmsOperationPlan, _ base: Row, _ results: Row) async -> Set<String> {
+        let scope = withSteps(base, results)
+        var keys = Set<CmsOperationKey>(), queries = Set(plan.queries)
+        for step in plan.steps where step.string("kind") == "invalidate" && results[step.string("id") ?? ""] == nil {
+            for item in (try? V.objects(step["scopes"])) ?? [] {
+                guard let name = item.string("cache"), let expr = item["key"], let key = try? V.resolve(expr, scope, missing: true),
+                      let known = try? CmsOperationKey(name, key) else { continue }
+                keys.insert(known)
+            }
+            queries.formUnion((try? V.strings(step["queries"])) ?? [])
+        }
+        await state.invalidate(keys)
+        return queries
     }
 }
 

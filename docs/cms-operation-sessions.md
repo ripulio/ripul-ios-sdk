@@ -45,13 +45,13 @@ app had asked wac's server about 200 things, a job's roles alone 54 times.
   receipt. A cached projection then needs a fresh read. Use an explicit JSON
   null for an observed empty value. Only `localFields` can attach private values.
 - Use `confirm` for additional local checks on a matched row. A failed check
-  after dispatch keeps the write unresolved. A fresh read during Cancel can
-  reconcile that edit. Locks, partial-operation checkpoints and read caches
-  live in memory for the current definitions. There is no replay after restart.
-- An operation that runs by itself (`portalConfig.autoRuns`) has nobody there to try again or to open the app once more.
-  When it looks at what is there before it changes anything, give it and the operations it calls
+  after dispatch keeps the write unresolved, as a lost reply does (see below).
+  Locks, partial-operation checkpoints and read caches live in memory for the
+  current definitions. There is no replay after restart.
+- When a save looks at what is there before it changes anything, give it and the operations it calls
   `"resume": {"fresh": true}`: after a refusal or a lost reply the next run starts from the first step, and nothing stays
-  locked. No step of it can then have `onRefused: "checkpoint"`. An operation that calls such a one with `softFail` goes
+  locked. One that runs by itself (`portalConfig.autoRuns`) needs it most, with nobody there to open the app once more.
+  No step of it can then have `onRefused: "checkpoint"`. An operation that calls such a one with `softFail` goes
   on when the service turns it away (its answer is `{"ok": false}`), and stops at a lost reply. Apps from before 0.10.2
   take no notice of it: they keep the lock until they are opened again, and stop at a refusal too.
 - A save that has something else to do beside it, such as telling another service of it, calls that with `"aside": true` on
@@ -68,6 +68,34 @@ app had asked wac's server about 200 things, a job's roles alone 54 times.
 - Use `project` to run independent rows through a named QuickJS function in
   bounded batches. Choose a size within the sandbox input and output limits.
   Run reconciliation across the complete result.
+
+## When no answer comes
+
+A change can go out and its answer never arrive: the signal drops, or the service takes too long. Nobody can say then
+whether it was made. Without more, a save keeps its lock until the app is opened again, so that nothing is sent twice,
+and the person is told to check the record. Nobody should have to: say how each save finds out.
+
+- **An edit session finds out by itself** (from SDK 0.10.7). Whatever is pressed next reads the record first. With the
+  change in it, it is not sent again, and the form gets what the service gave it, such as the ids of what was added. As it
+  was before, the change is sent. Anything else there is somebody else's: it is left alone, and the form says that the
+  record has changed. With no signal to look with, it says so and looks again at the next press.
+- **A review's last command** (save, undo or delete) that has `"resume": {"fresh": true}` may be sent again, or another
+  one pressed in its place. The record says what became of it: still there, it never arrived; gone, it got through, and it
+  isn't sent twice. So the session's read has to say when there is none, with nothing at its `recordPath` (null) or no row
+  in its `collectionPath`. A last command without it holds the record until the app is opened again.
+- **Any other save** looks first in its own steps, and has `"resume": {"fresh": true}`. A step reads what is there; when it
+  is already as asked, `when` passes over the step that sends, and the answer is made from what was read.
+- **It can wait, as one made with no signal does.** `runner.lostToConnection(slug)` is true when the connection ended a save
+  that may be sent again. Answer the mutation with `"diagnostics": {"connection": true}`, and one with `action.offline`
+  goes into the queue with the time it was pressed, and is sent again until it is answered. One that can't wait shows its
+  words. For any save that may have changed something without saying so (`runner.mayHaveChanged(slug)`), answer
+  `"unsure": true`: the queries it names are read again.
+- **What it was about to clear is cleared**: the cache keys and queries of the `invalidate` steps it never reached, as far
+  as their names are known, and its `invalidateQueries`.
+- **Turned away part of the way**, one that starts afresh is told apart from one that got no answer: something before that
+  step was saved. It fails as `checkpoint`, and its `feedback.checkpoint` says so.
+- **In its own words.** An operation's `feedback` (`uncertain`, `unconfirmed`, `refused`, `blocked`, `checkpoint`) is what
+  a form shows of it too, an edit session's included. Say what to press, not what to check.
 
 ## Separate layout and data sites
 

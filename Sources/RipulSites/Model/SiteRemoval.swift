@@ -25,6 +25,11 @@ struct SiteRemoval: Identifiable, Equatable {
         canGo && (!asksForItsName || typed.trimmingCharacters(in: .whitespaces).localizedCaseInsensitiveCompare(site.name.trimmingCharacters(in: .whitespaces)) == .orderedSame)
     }
 
+    var question: String { canGo ? "Delete “\(site.name)”?" : "“\(site.name)” has to stay" }
+
+    /// All there is to say as it is asked about.
+    var words: String { [warning, canGo ? contents : nil, asksForItsName ? "To delete it, type its name." : nil].compactMap { $0 }.joined(separator: "\n\n") }
+
     /// What it is, for whoever is about to lose it.
     var contents: String {
         func some(_ count: Int, _ word: String) -> String? { count == 0 ? nil : count == 1 ? "1 \(word)" : "\(count) \(word)s" }
@@ -36,7 +41,7 @@ struct SiteRemoval: Identifiable, Equatable {
     /// Who would notice.
     var warning: String? {
         guard canGo else {
-            return "\(shownBy.formatted(.list(type: .and))) \(shownBy.count == 1 ? "shows" : "show") its pages, so it has to stay. Delete \(shownBy.count == 1 ? "that one" : "those") first."
+            return "\(shownBy.formatted(.list(type: .and))) \(shownBy.count == 1 ? "shows" : "show") its pages. Delete \(shownBy.count == 1 ? "that one" : "those") first."
         }
         guard let addresses else { return "Ripul couldn't check whether it has an address people open it at." }
         return addresses.isEmpty ? nil : "People open it at \(addresses.formatted(.list(type: .and))). Nothing will be there any more."

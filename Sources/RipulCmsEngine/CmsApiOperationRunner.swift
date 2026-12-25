@@ -68,17 +68,39 @@ public struct CmsApiOperationRunner {
         public let target: String?
         public let failureCode: String
         public let safeDetail: String?
+        /// It ended because the connection did.
+        public let connection: Bool
+        /// Something had gone to the service by then that wasn't turned away.
+        public let sent: Bool
 
         public init(operationSlug: String, stepId: String?, stepKind: String?, target: String?,
-                    failureCode: String, safeDetail: String?) {
+                    failureCode: String, safeDetail: String?, connection: Bool = false, sent: Bool = false) {
             self.operationSlug = operationSlug
             self.stepId = stepId
             self.stepKind = stepKind
             self.target = target
             self.failureCode = failureCode
             self.safeDetail = safeDetail
+            self.connection = connection
+            self.sent = sent
+        }
+
+        /// The same, with what the end of the run knows as well.
+        fileprivate func ended(_ last: Self) -> Self {
+            .init(operationSlug: operationSlug, stepId: stepId, stepKind: stepKind, target: target, failureCode: failureCode,
+                  safeDetail: safeDetail, connection: connection || last.connection, sent: sent || last.sent)
         }
     }
+
+    /// The last run of this save ended because the connection did, and it may be sent again as it is: it looks at what
+    /// is there before it changes anything (`resume: { fresh: true }`). So a host may let it wait for a connection, as it
+    /// does one that never left the phone.
+    public func lostToConnection(_ slug: String) -> Bool {
+        operations[slug]?.fresh == true && host.traces.get(slug)?.connection == true
+    }
+
+    /// The last run of this save failed after something of it had gone to the service, so what a page shows may be out of date.
+    public func mayHaveChanged(_ slug: String) -> Bool { host.traces.get(slug)?.sent == true }
 
     package final class TraceStore: @unchecked Sendable {
         private let lock = NSLock()
@@ -92,11 +114,10 @@ public struct CmsApiOperationRunner {
             lock.unlock()
         }
 
+        /// The first of a run says most. A later one only adds what it ended with.
         package func record(_ trace: FailureTrace, overwrite: Bool = false) {
             lock.lock()
-            if overwrite || traces[trace.operationSlug] == nil {
-                traces[trace.operationSlug] = trace
-            }
+            traces[trace.operationSlug] = overwrite ? trace : traces[trace.operationSlug]?.ended(trace) ?? trace
             lock.unlock()
         }
 

@@ -3,12 +3,20 @@ import OSLog
 import SwiftUI
 
 /// Runs what a site runs by itself (`portalConfig.autoRuns`): as its app opens or comes back, as another tab is opened, as
-/// somebody signs in and as its condition comes true, and never sooner than the site says. Nothing here asks on a clock.
+/// somebody signs in and as its condition comes true or gains a row, and otherwise never sooner than the site says. Nothing here
+/// asks on a clock.
 @MainActor
 final class CmsAutoRunner {
     private(set) var runs = [CmsAutoRun]()
     private var last = [String: Date]()
+    /// Which rows each one's condition had as it last ran, by id. With one more it is due at once, however lately it ran for the
+    /// others: a shop just added has its orders straight away.
+    private var met = [String: Set<String>]()
+    /// How often that has been so since its last ordinary turn. One that adds to its own condition can't go on for ever.
+    private var early = [String: Int]()
+    private static let earlyRuns = 3
     private(set) var going: Task<Void, Never>?
+    private var askedMeanwhile = false
     private static let log = Logger(subsystem: "io.ripul.sdk", category: "autoRuns")
 
     func follow(_ raw: CmsJSON?) { runs = CmsAutoRun.list(raw) }
@@ -17,22 +25,39 @@ final class CmsAutoRunner {
     func forget() {
         going?.cancel()
         going = nil
-        last = [:]
+        (last, met, early, askedMeanwhile) = ([:], [:], [:], false)
     }
 
+    private func due(_ run: CmsAutoRun, _ runtime: CmsRuntime, _ now: Date) -> Bool {
+        if run.due(after: last[run.run], now: now) { return true }
+        guard early[run.run, default: 0] < Self.earlyRuns, let query = run.query, let seen = met[run.run],
+              let rows = runtime.rowsShown(query) else { return false }
+        return !Self.names(rows).isSubset(of: seen)
+    }
+    private static func names(_ rows: [CmsApiRow]) -> Set<String> { Set(rows.map { CmsCards.text($0["id"] ?? .null) }) }
+
     func look(_ runtime: CmsRuntime, settling: UInt64 = 500_000_000, now: @escaping () -> Date = Date.init) {
-        guard going == nil, !runtime.client.keepsNothing, runs.contains(where: { $0.due(after: last[$0.run], now: now()) }) else { return }
+        guard going == nil else { askedMeanwhile = true; return }
+        guard !runtime.client.keepsNothing, runs.contains(where: { due($0, runtime, now()) }) else { return }
         going = Task { @MainActor [weak self, weak runtime] in
             // Several of the things this waits on often happen together.
             try? await Task.sleep(nanoseconds: settling)
             await runtime?.client.launchSession?.opened()
             for run in self?.runs ?? [] {
                 guard !Task.isCancelled, let self, let runtime else { return }
-                guard run.due(after: last[run.run], now: now()), await Self.stands(run, runtime), !Task.isCancelled else { continue }
+                guard due(run, runtime, now()), await Self.stands(run, runtime), !Task.isCancelled else { continue }
+                early[run.run] = run.due(after: last[run.run], now: now()) ? 0 : early[run.run, default: 0] + 1
+                met[run.run] = run.query.flatMap { runtime.rowsShown($0) }.map(Self.names)
                 last[run.run] = now()
                 await Self.go(run, runtime)
             }
-            if !Task.isCancelled { self?.going = nil }
+            guard !Task.isCancelled, let self else { return }
+            going = nil
+            // Somebody changed something while these ran.
+            if askedMeanwhile, let runtime {
+                askedMeanwhile = false
+                look(runtime, settling: settling, now: now)
+            }
         }
     }
 

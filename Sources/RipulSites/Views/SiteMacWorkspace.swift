@@ -135,7 +135,7 @@ struct SiteMacWorkspace: View {
             HStack {
                 Text("Pages").font(.ripul(SiteText.label, weight: .semibold)).foregroundStyle(.ripul(.textSecondary))
                 Spacer()
-                Button("New Page", systemImage: "plus") { sheet = .newPage }.labelStyle(.iconOnly).buttonStyle(.plain).foregroundStyle(.ripul(.accent)).font(.ripul(SiteText.label))
+                Button("New Page", systemImage: "plus") { workspace.isNamingPage = true }.labelStyle(.iconOnly).buttonStyle(.plain).foregroundStyle(.ripul(.accent)).font(.ripul(SiteText.label))
             }
             .padding(.horizontal, 14).padding(.top, 12).padding(.bottom, 4)
             SitePageList(workspace: workspace).frame(maxHeight: workspace.tool == nil ? .infinity : 280)

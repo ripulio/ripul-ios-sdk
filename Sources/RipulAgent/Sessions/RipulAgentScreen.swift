@@ -2488,6 +2488,36 @@ public struct RipulAgentScreen: View {
                     Label("Fork Conversation", systemImage: "arrow.triangle.branch")
                 }
                 .uiKitIdentifier("AgentScreen.contextMenu.forkButton")
+
+                let currentProviderKey = currentCliProviderKey(for: session)
+                let otherProviders = Self.migratableProviders.filter { $0.key != currentProviderKey }
+                if !otherProviders.isEmpty {
+                    Menu {
+                        ForEach(otherProviders, id: \.key) { target in
+                            Button {
+                                Task { await migrateProvider(session, to: target.key, mode: "move") }
+                            } label: {
+                                Label(target.label, systemImage: target.symbol)
+                            }
+                        }
+                    } label: {
+                        Label("Move to Provider", systemImage: "arrow.left.arrow.right")
+                    }
+                    .uiKitIdentifier("AgentScreen.contextMenu.moveProviderMenu")
+
+                    Menu {
+                        ForEach(otherProviders, id: \.key) { target in
+                            Button {
+                                Task { await migrateProvider(session, to: target.key, mode: "fork") }
+                            } label: {
+                                Label(target.label, systemImage: target.symbol)
+                            }
+                        }
+                    } label: {
+                        Label("Fork to Provider", systemImage: "arrow.triangle.swap")
+                    }
+                    .uiKitIdentifier("AgentScreen.contextMenu.forkProviderMenu")
+                }
             }
             }
         }
@@ -2606,6 +2636,57 @@ public struct RipulAgentScreen: View {
             }
         } else {
             forkError = result.error ?? "Fork failed"
+            showForkError = true
+        }
+    }
+
+    private static let migratableProviders: [(key: String, label: String, symbol: String)] = [
+        ("claude-cli", "Claude Code", "sparkles"),
+        ("codex-shared-cli", "Codex", "chevron.left.forwardslash.chevron.right"),
+        ("antigravity-cli", "Antigravity", "bolt.horizontal.circle"),
+    ]
+
+    private func currentCliProviderKey(for session: ChatSession) -> String? {
+        if let modelId = sessionModelIds[session.id] {
+            if modelId.hasPrefix("claude-cli") { return "claude-cli" }
+            if modelId.hasPrefix("codex-shared-cli") || modelId.hasPrefix("codex-cli") { return "codex-shared-cli" }
+            if modelId.hasPrefix("antigravity-cli") { return "antigravity-cli" }
+        }
+        let label = (sessionProviders[session.id] ?? "").lowercased()
+        if label.contains("claude") { return "claude-cli" }
+        if label.contains("codex") { return "codex-shared-cli" }
+        if label.contains("antigravity") || label.contains("gemini") { return "antigravity-cli" }
+        return nil
+    }
+
+    private func migrateProvider(_ session: ChatSession, to targetProvider: String, mode: String) async {
+        let currentKey = currentCliProviderKey(for: session)
+        let outcome = await bridge.migrateChatProvider(
+            sourceChatId: session.sourceChatId,
+            targetProvider: targetProvider,
+            targetModelId: nil,
+            mode: mode,
+            displayName: session.displayName,
+            sourceMachineId: nil,
+            sourceProvider: currentKey
+        )
+        if outcome.success {
+            await bridge.fetchSessions()
+            let targetLabel = Self.migratableProviders.first(where: { $0.key == targetProvider })?.label ?? targetProvider
+            let targetChatId = outcome.newChatId ?? session.sourceChatId
+            if let updated = bridge.sessions.first(where: { $0.sourceChatId == targetChatId || $0.id == targetChatId }) {
+                rawModeSessions.insert(updated.id)
+                sessionProviders[updated.id] = targetLabel
+                if let modelId = outcome.targetModelId, !modelId.isEmpty {
+                    sessionModelIds[updated.id] = modelId
+                }
+                var providers = cache.dictionary(forKey: "ripulSessionProviders") as? [String: String] ?? [:]
+                providers[updated.id] = targetLabel
+                cache.set(providers, forKey: "ripulSessionProviders")
+                cache.set(sessionModelIds, forKey: "ripulSessionModelIds")
+            }
+        } else {
+            forkError = outcome.error ?? "Could not move conversation to provider"
             showForkError = true
         }
     }

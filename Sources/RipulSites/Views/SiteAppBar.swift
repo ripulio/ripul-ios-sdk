@@ -129,7 +129,7 @@ struct SiteAppBar: View {
             }
             Button("Redo", systemImage: "arrow.uturn.forward") { editor.redo() }.disabled(!editor.canRedo)
             Button("Pages", systemImage: "doc.on.doc") { lists = .pages }
-            Button("New Page", systemImage: "doc.badge.plus") { sheet = .newPage }
+            Button("New Page", systemImage: "doc.badge.plus") { workspace.isNamingPage = true }
             Button("Versions", systemImage: "clock.arrow.circlepath") { sheet = .versions }
             Button("Check for Changes", systemImage: "arrow.clockwise") { Task { await editor.refresh() } }
         } label: {

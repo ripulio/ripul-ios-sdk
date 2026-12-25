@@ -425,7 +425,7 @@ final class SitesUITests: XCTestCase {
         XCTAssertFalse(element("Sites.away").exists)
         hold(old)
         choose(app.buttons["Put Away"].firstMatch)
-        XCTAssertTrue(element("Sites.away").waitForExistence(timeout: 10), "in a fold at the end")
+        XCTAssertTrue(element("Sites.away").waitForExistence(timeout: 10), "in a folder of their own, at the end")
         XCTAssertFalse(old.exists)
         shot("order-2-away")
         element("Sites.away").tap()
@@ -463,24 +463,23 @@ final class SitesUITests: XCTestCase {
         // Nobody opens it anywhere, so it is asked once.
         hold(card("Old copy 2"))
         choose(app.buttons["Delete…"].firstMatch)
-        let go = element("Sites.delete.go")
+        let go = app.alerts.buttons["Delete Site"].firstMatch, typed = app.alerts.textFields.firstMatch
         XCTAssertTrue(go.waitForExistence(timeout: 10))
-        XCTAssertFalse(element("Sites.delete.warning").exists)
+        XCTAssertFalse(typed.exists)
         shot("list-2-delete")
-        go.tap()
+        choose(go)
         XCTAssertTrue(card("Old copy 2").waitForNonExistence(timeout: 10), "and it is gone")
 
         // One with an address of its own goes only by its name.
         hold(card("Scratch"))
         choose(app.buttons["Delete…"].firstMatch)
-        XCTAssertTrue(element("Sites.delete.warning").waitForExistence(timeout: 10))
+        XCTAssertTrue(said("People open it at").waitForExistence(timeout: 10))
         XCTAssertFalse(go.isEnabled)
-        let typed = app.textFields["Sites.delete.name"].firstMatch
         typed.tap()
         typed.typeText("scratch")
         XCTAssertTrue(go.isEnabled)
         shot("list-3-by-name")
-        app.buttons["Cancel"].firstMatch.tap()
+        app.alerts.buttons["Cancel"].firstMatch.tap()
         XCTAssertTrue(go.waitForNonExistence(timeout: 5))
         XCTAssertTrue(card("Scratch").exists, "it is still there")
     }
@@ -507,7 +506,7 @@ final class SitesUITests: XCTestCase {
         customers.tap()
         XCTAssertTrue(title("Customers").waitForExistence(timeout: 5), "a page of its own, under the app's bar")
         XCTAssertTrue(old.waitForExistence(timeout: 5))
-        XCTAssertFalse(scratch.exists, "with what is in it, and nothing else")
+        XCTAssertFalse(scratch.isHittable, "with what is in it, and nothing else")
         sleep(1)
         let top = app.buttons["Sites.trail.top"].firstMatch
         finger(top)
@@ -587,7 +586,7 @@ final class SitesUITests: XCTestCase {
         XCTAssertTrue(folder("Old ones").waitForExistence(timeout: 5))
         XCTAssertTrue(old.label.contains("Tests › Old ones"), old.label)
         shot("order-3-found")
-        app.buttons["Clear"].firstMatch.tap()
+        app.buttons["Clear search"].firstMatch.tap()
         app.swipeDown()
 
         hold(folder("Tests"))
@@ -805,6 +804,78 @@ final class SitesUITests: XCTestCase {
         // The app moves the row itself (`Sweep`): this tool's own look at the app takes it as long as a frame does.
         sleep(20)
         shot("scroll-1-after")
+    }
+
+    /// What comes up over an open site: its pages, a new one, the blocks to add, what publishing does, and going back.
+    func testTheSheetsOfASite() {
+        app.launch()
+        XCTAssertTrue(card("Scratch").waitForExistence(timeout: 30), "the list of sites")
+        card("Scratch").tap()
+        justEdit()
+        let page = app.buttons["Sites.phone.page"].firstMatch
+        func line(_ name: String) -> XCUIElement { app.buttons.matching(NSPredicate(format: "identifier == 'Sites.pages.page' AND label CONTAINS %@", name)).firstMatch }
+        func openPages() { page.tap(); choose(app.buttons["All Pages…"].firstMatch); XCTAssertTrue(line("Reports").waitForExistence(timeout: 10)) }
+
+        openPages()
+        XCTAssertTrue(line("Home").exists && line("Jobs").exists)
+        XCTAssertGreaterThanOrEqual(line("Home").frame.height, 44)
+        shot("sheet-1-pages")
+        line("Reports").press(forDuration: 1)
+        shot("sheet-1-menu")
+        choose(app.buttons["Rename…"].firstMatch)
+        name(" 2", "Rename")
+        XCTAssertTrue(line("Reports 2").waitForExistence(timeout: 5))
+        line("Reports 2").tap()
+        XCTAssertTrue(wait(for: page, toSay: "Reports 2"), "a page is gone to by a tap")
+
+        // A new page is asked for by its name.
+        page.tap()
+        choose(app.buttons["New Page…"].firstMatch)
+        name("Fresh", "Add")
+        XCTAssertTrue(wait(for: page, toSay: "Fresh"), "and is on the phone")
+        openPages()
+        line("Fresh").press(forDuration: 1)
+        choose(app.buttons["Delete…"].firstMatch)
+        choose(app.buttons["Delete Page"].firstMatch)
+        XCTAssertTrue(line("Fresh").waitForNonExistence(timeout: 5))
+        line("Jobs").tap()
+        XCTAssertTrue(wait(for: page, toSay: "Jobs"))
+
+        // The blocks to add, found by what they are for.
+        app.buttons["Add Block"].firstMatch.tap()
+        let words = app.textFields["What do you need?"].firstMatch
+        XCTAssertTrue(words.waitForExistence(timeout: 10))
+        shot("sheet-2-blocks")
+        words.tap()
+        words.typeText("divider")
+        let divider = app.buttons["Sites.addBlock.divider"].firstMatch
+        XCTAssertTrue(divider.waitForExistence(timeout: 5))
+        shot("sheet-2-found")
+        divider.tap()
+        XCTAssertTrue(element("Sites.inspector").waitForExistence(timeout: 10), "it is on the page, and picked")
+        element("SiteAppBar.closeSettings").tap()
+
+        // What publishing does, and then it is done.
+        let publish = app.buttons["Sites.publishButton"].firstMatch
+        XCTAssertTrue(publish.waitForExistence(timeout: 10))
+        publish.tap()
+        XCTAssertTrue(said("Changes").waitForExistence(timeout: 15))
+        XCTAssertTrue(app.buttons["Sites.publish.discard"].firstMatch.exists)
+        shot("sheet-3-publish")
+        app.buttons["Sites.publish.go"].firstMatch.tap()
+        XCTAssertTrue(said("Published.").waitForExistence(timeout: 10))
+        XCTAssertTrue(publish.waitForNonExistence(timeout: 10), "nothing left to publish")
+
+        element("GlassTopBar.trailingMenu").tap()
+        choose(app.buttons["Versions"].firstMatch)
+        let back = app.buttons["Sites.versions.goBack"].firstMatch
+        XCTAssertTrue(back.waitForExistence(timeout: 10))
+        shot("sheet-4-versions")
+        back.tap()
+        choose(app.buttons["Go Back to It"].firstMatch)
+        XCTAssertTrue(back.waitForNonExistence(timeout: 10))
+        openPages()
+        XCTAssertFalse(line("Reports 2").exists, "as it was before")
     }
 
     /// The sites are shown as rows, or as pictures in two sizes, as the app's other lists are. The device remembers which.

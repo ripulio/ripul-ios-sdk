@@ -10,15 +10,31 @@ Peter, 22 December 2026: "A 'sites' section first class top level app section â€
 
 - **The list** has every site, the last changed first, each with its home page as it last looked on this device (`SitePictures`; a letter until it has been opened here). A Mac asks which of a site's drafts to carry on with; [an iPhone](#a-sites-page-on-an-iphone) opens it as it was left. A wrapper's pages belong to its base: it opens to look at, and says whose they are.
 - **What only serves a site is on its card, and not beside it** (`SiteShelf`; Peter, 23 December 2026, with six WAC Next sites in the list and no way to tell which to open). A website that shows its pages goes with it, and so does the site its server calls on (`operationLibrary`), unless two call on it: the server's light list says which (`partOf`, `siteSummaries.ts`). A long press opens a part. Searching finds each by itself.
-- **Three views of it**, by the button the app's other lists have (`RipulCollectionLayoutMenu`, in the bar; `sites.layout` on the device): rows, small pictures, large ones. A site is drawn as itself in each (`SiteTiles`), and its picture is read no larger than it is drawn.
+- **Three views of it**, by the button the app's other lists have (`RipulCollectionLayoutMenu`, in the bar; `sites.layout` on the device): rows, small pictures, large ones. A site is drawn as itself in each, and its picture is read no larger than it is drawn.
 - **[Folders](#folders)** come first, then the sites that are in none.
-- **Put Away** on a long press keeps a site and takes it out of the way, into a fold at the list's end, for everybody and on every device (`putAway` on the site). Nothing changes for whoever uses it.
-- **A long press on a site's card** (a right click on a Mac) renames or deletes it (`SiteRemoval`, `SiteRemovalView`; Peter, 23 December 2026: the list was full of old versions). A rename changes the name and nothing else, whoever saved last. Delete always asks. A site that a site key opens says at which addresses, and goes only when its name is typed; so does one whose keys couldn't be read. One whose pages another site shows can't go: the server refuses it too (409). Its drafts go with it. Its versions and its picture files stay on the server, with nothing here to bring them back by.
+- **Put Away** on a long press keeps a site and takes it out of the way, for everybody and on every device (`putAway` on the site). They are in a folder of that name at the list's end, there while anything is in it (`SiteShelf.awayFolder`). Nothing changes for whoever uses a site.
+- **A long press on a site's card** (a right click on a Mac) renames or deletes it (`SiteRemoval`; Peter, 23 December 2026: the list was full of old versions). A rename changes the name and nothing else, whoever saved last. Delete always asks. A site that a site key opens says at which addresses, and goes only when its name is typed; so does one whose keys couldn't be read. One whose pages another site shows can't go: the server refuses it too (409). Its drafts go with it. Its versions and its picture files stay on the server, with nothing here to bring them back by.
 - **On a Mac** a site opens on a desk. Its pages and what is on the one in hand are on the left, the selected block's settings on the right, and the phones between. Each phone is running the site. Drag one by its title, size it by its corner, choose its model, turn it, or choose Light, Dark or Same as This Mac: it starts as the site does ([cmsColorMode.md](../../chrome-extension/docs/architecture/cmsColorMode.md#in-sites)). *On Every Size* puts one page on all six models.
 - **On an iPhone** a site has [a page of its own](#a-sites-page-on-an-iphone): a phone at a time, or several smaller ones side by side, with the pages, the outline and the settings in sheets. The settings of what is picked come up over the page's foot, in a panel of the app's own, and a picked block slides clear of them.
 - **Blocks** and **Use**: with Blocks in hand [a tap picks what is under it](#a-tap-gives-the-words-that-were-tapped) and a drag moves its block; in Use the phones work as the app does. The bars, tabs and scrolling work in both. Blocks is the first of the desk's [tools](#a-tool-of-your-own).
 
 **Theme**, beside Blocks on the switch, changes the site's colours: click anything on a phone to see what colours it. It has [its own page](sites-theme.md).
+
+## What it is drawn with
+
+Peter, 25 December 2026: "let's get what we have built moved to first class cms, using custom blocks only when they are needed." So Sites' own screens are pages of Ripul's own CMS site (`ripul-app`), as Ripul's others are, and are changed there with the CMS's own tools:
+
+| Page | What it is |
+|---|---|
+| `sites` | The list, or one folder of it: the steps back up, the search, and the sites and folders in each of the three views |
+| `site_pages` | An open site's pages |
+| `site_versions` | Its drafts, and the versions of the live site |
+| `site_publish` | What publishing does, and what to choose between |
+| `site_add_block` | The kinds of block, by what they are for |
+
+- **The app gives a page its rows and does what its buttons ask** (`SitesPage`). `SitesListRows` works the list's out, and is where to look for what `{letter}` or `{places}` is; the others' are worked out in the view that shows them. A question that iOS asks well (a name, whether to delete) is iOS's, and no page.
+- **Changing one:** make a branch of the site, change the page, `check_site`, merge. Then `ripul-native-app/scripts/refresh-ripul-app-snapshot.sh` writes the copy Ripul's apps start with, and `python3 ripul-ios-sdk/tools/sites-pages.py` the one in this package, for somebody else's app with the editor in it, which has no key to Ripul's site. A page may use only what the apps already out draw: ship the renderer first.
+- **What is still drawn by hand** is what a page can't do: the phones, and what is done on them. A block's settings, the outline and the theme's lists are next.
 
 ## Folders
 

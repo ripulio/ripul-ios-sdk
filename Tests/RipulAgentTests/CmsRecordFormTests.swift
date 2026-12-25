@@ -162,13 +162,13 @@ final class CmsRecordFormTests: XCTestCase {
     }
 
     func testSummaryAmountPromptAcceptsZeroWithoutPermittingZeroExtras() {
-        let english = Locale(identifier: "en_GB")
-        XCTAssertEqual(CmsAmountList.promptValue(" £12.5 ", prefix: "£", locale: english), "12.50")
-        XCTAssertEqual(CmsAmountList.promptValue("0", prefix: "£", locale: english), "0.00")
-        XCTAssertEqual(CmsAmountList.promptValue("1,25", prefix: nil, locale: Locale(identifier: "fr_FR")), "1.25")
+        XCTAssertEqual(CmsAmountList.promptValue(" £12.5 ", prefix: "£"), "12.50")
+        XCTAssertEqual(CmsAmountList.promptValue("0", prefix: "£"), "0.00")
+        XCTAssertEqual(CmsAmountList.promptValue("1,25", prefix: nil), "1.25")
+        XCTAssertEqual(CmsAmountList.promptValue("1,200", prefix: "£"), "1200.00")
         XCTAssertNil(CmsAmountList.minorUnits("0.00"))
-        for bad in ["", "£", "-", "-0.01", "££1", "£ 2.001", "1.0.1", "1,200", "2e3", "21474836.48"] {
-            XCTAssertNil(CmsAmountList.promptValue(bad, prefix: "£", locale: english), bad)
+        for bad in ["", "£", "-", "-0.01", "££1", "£ 2.001", "1.0.1", "1.200", "2e3", "21474836.48"] {
+            XCTAssertNil(CmsAmountList.promptValue(bad, prefix: "£"), bad)
         }
     }
 
@@ -1418,6 +1418,74 @@ final class CmsRecordFormTests: XCTestCase {
         XCTAssertNil(try note(#","note":"{why}""#, row.merging(["why": .null]) { _, new in new }))
         XCTAssertNil(try note("", row))
         XCTAssertNil(try spec(#","note":5"#), "a note is words")
+    }
+
+    /// A link in a form opens a page, or runs an action on its record while a value says so. One that does neither is left out.
+    func testALinkInAFormOpensAPageOrRunsAnAction() throws {
+        let form = try XCTUnwrap(json(CmsActionConfigDef.self, #"""
+        { "form": { "sections": [ { "items": [
+          { "link": { "title": "Opening hours", "icon": "clock", "open": { "page": "hours" } } },
+          { "link": { "title": "Bill this visit", "run": "bill_visit", "inputs": { "from": "{starts_at|yyyy-MM-dd}" },
+                      "needs": { "entitlement": "billing" }, "when": { "input": "status", "in": ["done"] } } },
+          { "link": { "title": "Nowhere" } } ] } ] } }
+        """#).form)
+        let links = form.sections[0].items.compactMap { if case .link(let link) = $0 { return link } else { return nil } }
+        XCTAssertEqual(links.map(\.title), ["Opening hours", "Bill this visit"])
+        XCTAssertEqual([links[0].open?.page, links[0].run], ["hours", nil])
+        XCTAssertEqual([links[1].open?.page, links[1].run], [nil, "bill_visit"])
+        XCTAssertEqual(links[1].inputs, ["from": "{starts_at|yyyy-MM-dd}"])
+        XCTAssertEqual(links[1].when, CmsShowWhen(input: "status", in: ["done"]))
+        XCTAssertEqual(CmsNeed(links[1].needs)?.entitlement, "billing")
+        XCTAssertEqual(json(CmsActionConfigDef.self, String(decoding: try JSONEncoder().encode(["form": form]), as: UTF8.self)).form, form, "and is written as it was read")
+    }
+
+    /// Somebody else's lines in a note are over the field and stay as they are, whatever is typed under them.
+    func testLinesOfSomebodyElsesInANoteStay() {
+        let came = "Studio: bring an apron\nRunning late\nStudio: kiln is off"
+        let kept = CmsKeptLines.found(in: came, beginning: "Studio: ")
+        XCTAssertEqual(kept, ["Studio: bring an apron", "Studio: kiln is off"])
+        XCTAssertEqual(CmsKeptLines.own(came, without: kept), "Running late")
+        // As it is typed: the end of a line, an empty one and a space are the person's to have.
+        for own in ["", "Running late ", "Running late\n", "Running late\n\nsorry", "Studio: is that you?"] {
+            let text = CmsKeptLines.text(kept, own: own)
+            XCTAssertEqual(CmsKeptLines.own(text, without: kept), own)
+            XCTAssertTrue(text.hasPrefix(kept.joined(separator: "\n")))
+        }
+        XCTAssertEqual(CmsKeptLines.found(in: came, beginning: nil), [])
+        XCTAssertEqual(CmsKeptLines.found(in: "Running late", beginning: "Studio: "), [])
+        XCTAssertEqual(CmsKeptLines.own(came, without: []), came)
+        XCTAssertEqual(json(CmsActionInputDef.self, #"{"name":"note","type":"string","keptLines":"Studio: "}"#).keptLines, "Studio: ")
+    }
+
+    /// One that somebody else keeps can leave a note open: the form is drawn whole, with the rest of it shut.
+    func testAFormCanBeShutButForSomeOfItsInputs() throws {
+        func json(_ text: String) throws -> CmsJSON { try JSONDecoder().decode(CmsJSON.self, from: Data(text.utf8)) }
+        func spec(_ open: String) throws -> CmsRowFormSpec? {
+            CmsRowFormSpec(try json("""
+            {"mutationSlug":"edit_visit","values":{"id":"{id}","title":"{title}","note":"{note}"},"source":"visit","deleteMutationSlug":"drop_visit",
+             "deleteLabel":"Delete","editLabel":"Edit","actions":[{"label":"Copy","mutationSlug":"copy_visit"}],
+             "readOnly":{"when":{"column":"theirs","equals":true},"values":{"title":"{title}"},"note":"{why}"\(open)}}
+            """))
+        }
+        let theirs: [String: CmsJSON] = ["id": .number(1), "title": .string("Pots"), "theirs": .bool(true), "why": .string("Ask the studio to move it.")]
+        let request = CmsRecordFormRequest(spec: try XCTUnwrap(spec(#","open":["note"]"#)), row: theirs)
+        XCTAssertFalse(request.spec.isReadOnly)
+        XCTAssertEqual(request.locked, .init(open: ["note"], note: "Ask the studio to move it."))
+        XCTAssertEqual([request.locked?.shuts("title"), request.locked?.shuts("note")], [true, false])
+        XCTAssertEqual(request.spec.values, ["id": "{id}", "title": "{title}", "note": "{note}"], "as for editing, not as for reading")
+        XCTAssertEqual(request.spec.source, "visit")
+        XCTAssertNil(request.spec.deleteMutationSlug)
+        XCTAssertNil(request.spec.editLabel)
+        XCTAssertEqual(request.spec.actions, [])
+        // A row of the person's own is edited as ever, and without `open` one of theirs is only read.
+        let own = CmsRecordFormRequest(spec: try XCTUnwrap(spec(#","open":["note"]"#)), row: theirs.merging(["theirs": .bool(false)]) { _, new in new })
+        XCTAssertNil(own.locked)
+        XCTAssertEqual(own.spec.deleteMutationSlug, "drop_visit")
+        let read = CmsRecordFormRequest(spec: try XCTUnwrap(spec("")), row: theirs)
+        XCTAssertTrue(read.spec.isReadOnly)
+        XCTAssertNil(read.locked)
+        XCTAssertEqual(CmsRecordFormRequest(spec: try XCTUnwrap(spec(#","open":[]"#)), row: theirs).locked?.open, [])
+        XCTAssertNil(try spec(#","open":["note",5]"#), "inputs by name")
     }
 
     func testGroupedDropdownChoicesAndReadOnlyWhen() throws {

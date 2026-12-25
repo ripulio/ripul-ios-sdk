@@ -16,12 +16,9 @@ struct SitesPages<Page: View>: View {
 
     var body: some View {
         ZStack {
-            SitesHome(model: model)
-                .allowsHitTesting(!model.isIn && model.folder == nil)
-                .accessibilityHidden(model.isIn || model.folder != nil)
+            SitesHome(model: model).modifier(SitesBehind(isBehind: model.isIn || model.folder != nil))
             ForEach(model.pages) { page in
-                SitesFolderPage(model: model, page: page, width: width)
-                    .accessibilityHidden(model.isIn || page.id != model.pages.last(where: \.isIn)?.id)
+                SitesFolderPage(model: model, page: page, width: width, isBehind: model.isIn || page.id != model.pages.last(where: \.isIn)?.id)
             }
             SlidePanelOverlay(isPresented: $model.isIn, offset: $offset, showsScrim: false, topInset: 0, edgeSwipeEnabled: !isFilled, swipesFromStrip: true) {
                 content
@@ -51,21 +48,37 @@ struct SitesPages<Page: View>: View {
     }
 }
 
+/// A list with another page over it: no finger reaches it, VoiceOver passes over it and nothing in it runs. It stays
+/// drawn, as a swipe from the left edge can uncover it at any moment.
+private struct SitesBehind: ViewModifier {
+    let isBehind: Bool
+    @Environment(\.screenIsShown) private var isShown
+
+    func body(content: Content) -> some View {
+        content
+            .cmsKeepsSectionsInPlace(isShown)
+            .environment(\.screenIsShown, isShown && !isBehind)
+            .allowsHitTesting(!isBehind)
+            .accessibilityHidden(isBehind)
+    }
+}
+
 /// A folder's page, over the one it was gone into from.
 private struct SitesFolderPage: View {
     let model: SitesModel
     let page: SitesModel.FolderPage
+    let isBehind: Bool
     @State private var offset: CGFloat
 
-    init(model: SitesModel, page: SitesModel.FolderPage, width: CGFloat) {
-        (self.model, self.page) = (model, page)
+    init(model: SitesModel, page: SitesModel.FolderPage, width: CGFloat, isBehind: Bool) {
+        (self.model, self.page, self.isBehind) = (model, page, isBehind)
         // It is made as it is gone to, and comes in from beyond the right.
         _offset = State(initialValue: width)
     }
 
     var body: some View {
         SlidePanelOverlay(isPresented: Binding(get: { page.isIn }, set: { if !$0 { model.leave(page.id) } }), offset: $offset, showsScrim: false, topInset: 0, swipesFromStrip: true) {
-            SitesHome(model: model, folder: page.folder).onDisappear { model.left(page.id) }
+            SitesHome(model: model, folder: page.folder).modifier(SitesBehind(isBehind: isBehind)).onDisappear { model.left(page.id) }
         }
         .allowsHitTesting(page.isIn)
     }

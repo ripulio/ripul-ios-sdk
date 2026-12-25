@@ -56,7 +56,7 @@ public struct CmsFormDef: Codable, Equatable {
         /// `{ message: true }`: what a local editor says about the values so far, here instead of above Save.
         /// `"error"` keeps to its refusals and `"note"` to the rest, so each can have its own place.
         case message(Message)
-        /// `{ link: {…} }`: a row that closes the form, unsaved, and opens a page.
+        /// `{ link: {…} }`: a row that closes the form, unsaved, and opens a page, or runs an action on the record.
         case link(Link)
     }
 
@@ -66,7 +66,15 @@ public struct CmsFormDef: Codable, Equatable {
         public var icon: String?
         public var title: String
         public var detail: String?
-        public var open: Open
+        public var open: Open?
+        /// In place of a page: a saved action, its inputs templates over the form's values. The form closes once it has run. It works from
+        /// the record as it is saved, so it isn't there while something on the form isn't.
+        public var run: String?
+        public var inputs: [String: String]?
+        /// The plan the action needs, as on a button.
+        public var needs: CmsJSON?
+        /// Only while this holds of the form's values.
+        public var when: CmsShowWhen?
 
         /// Pages take no parameters: `params` becomes the selected row of `query`, as when a card opens one.
         public struct Open: Codable, Equatable {
@@ -234,7 +242,7 @@ public struct CmsFormDef: Codable, Equatable {
                         } else if let message = io["message"] {
                             if message == .bool(true) { items.append(.message(.any)) }
                             else if let kind = message.stringValue.flatMap(Message.init) { items.append(.message(kind)) }
-                        } else if let link: Link = Self.decoded(io["link"]) {
+                        } else if let link: Link = Self.decoded(io["link"]), link.open != nil || link.run?.isEmpty == false {
                             items.append(.link(link))
                         }
                     }
@@ -419,9 +427,20 @@ public struct CmsRowFormSpec: Equatable {
         public let placeholders: [String: String]
         /// Why it can't be changed, under "Read only": a template over the row.
         public let note: String?
+        /// With this the form is drawn whole, as it is for editing, and only these inputs can be changed: a note on a shift that
+        /// somebody else moves. Without it, the record's values alone.
+        public let open: [String]?
     }
     public private(set) var readOnly: ReadOnly?
     public private(set) var isReadOnly = false
+
+    /// A form drawn whole with its inputs shut, all but a few (`readOnly.open`), and why.
+    public struct Locked: Equatable {
+        public let open: Set<String>
+        public let note: String?
+        public func shuts(_ input: String) -> Bool { !open.contains(input) }
+    }
+    public private(set) var locked: Locked?
     /// Resolve the same local record in both modes, independently of its actions.
     public private(set) var source: String?
     public private(set) var deleteWhen: CmsRowCondition?
@@ -605,8 +624,13 @@ public struct CmsRowFormSpec: Equatable {
                       !key.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty &&
                           value.stringValue?.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty == false
                   }), view["note"] == nil || view.string("note") != nil else { return nil }
+            var open: [String]?
+            if let raw = view["open"] {
+                guard case .array(let names) = raw, names.allSatisfy({ $0.stringValue?.isEmpty == false }) else { return nil }
+                open = names.compactMap(\.stringValue)
+            }
             readOnly = ReadOnly(when: rule, mutationSlug: name, values: map.compactMapValues(\.stringValue),
-                                source: source, placeholders: placeholders.compactMapValues(\.stringValue), note: view.string("note"))
+                                source: source, placeholders: placeholders.compactMapValues(\.stringValue), note: view.string("note"), open: open)
         }
         unavailableMessageColumn = o.string("unavailableMessageColumn")
         if let condition = o["onlyWhen"] {
@@ -686,6 +710,15 @@ public struct CmsRowFormSpec: Equatable {
             selected = match.form
         }
         selected.variants = []
+        if !selected.isReadOnly, let view = selected.readOnly, let open = view.open, view.when.holds(row) {
+            // The form as it is for editing. What is still open is saved as any change is, and nothing else can be sent.
+            selected.locked = Locked(open: Set(open), note: view.note)
+            selected.readOnly = nil
+            selected.source = view.source ?? selected.source
+            (selected.deleteMutationSlug, selected.deleteLabel, selected.editLabel, selected.review) = (nil, nil, nil, nil)
+            selected.actions = []
+            return selected
+        }
         if selected.isReadOnly || selected.readOnly?.when.holds(row) == true {
             // Retain the form and its data source. Strip the entire write surface.
             let view = selected.readOnly
@@ -788,6 +821,8 @@ public struct CmsRecordSource {
 
     public struct Updates {
         var review: Review?
+        /// Why a change failed, for the person.
+        var words: (Error) async -> String = { $0.localizedDescription }
         public let watching: Set<String>
         public let initial: Receipt
         public let change: (Row) async throws -> Receipt
@@ -1056,7 +1091,7 @@ extension CmsActionForm {
             case .date: draft[input.name] = .date(parseDate(String(text.prefix(10)), calendar: calendar))
             case .dateTime: draft[input.name] = .date(parseTimestamp(text) ?? parseLooseTimestamp(text))
             case .time: draft[input.name] = .date(parseTime(text, on: now, calendar: calendar))
-            default: draft[input.name] = .text(input.validation?.format == "amount" ? shownAmount(text) : text)
+            default: draft[input.name] = .text(shownAmount(text, format: input.validation?.format))
             }
         }
         return draft
@@ -1141,6 +1176,8 @@ public struct CmsFormValues {
     }
 
     private func input(_ name: String) -> CmsActionInputDef? { inputs.first { $0.name == name } }
+    /// Whether there is one, without a copy of it on the stack: values inside one another are worked out all at once.
+    private func has(_ name: some StringProtocol) -> Bool { inputs.contains { $0.name == name } }
 
     public var scope: CmsFormScope { scope(depth: 0) }
 
@@ -1158,7 +1195,7 @@ public struct CmsFormValues {
 
     private func rawJSON(_ name: String) -> CmsJSON? {
         if computed.contains(where: { $0.name == name }) { return nil }
-        if let dot = name.firstIndex(of: "."), input(String(name[..<dot])) != nil {
+        if let dot = name.firstIndex(of: "."), has(name[..<dot]) {
             return chosenRow(String(name[..<dot]))?[String(name[name.index(after: dot)...])]
         }
         guard let d = draft[name] else { return nil }
@@ -1220,7 +1257,7 @@ public struct CmsFormValues {
     @inline(never)
     private func entered(_ name: String) -> CmsFormEvalState {
         if let n = enteredNumber(name) { return .value(.number(n)) }
-        if let dot = name.firstIndex(of: "."), input(String(name[..<dot])) != nil {
+        if let dot = name.firstIndex(of: "."), has(name[..<dot]) {
             let v = chosenRow(String(name[..<dot]))?[String(name[name.index(after: dot)...])]
             return .value(v.map { CmsCards.text($0) }.map { $0.isEmpty ? CmsFormValue.blank : .text($0) } ?? .blank)
         }
@@ -1300,13 +1337,16 @@ public struct CmsFormValues {
     }
 
     @inline(never)
+    private func typedNumber(_ text: String, in name: String) -> Double? { CmsTypedAmount.number(text, format: input(name)?.validation?.format) }
+
+    @inline(never)
     private func enteredNumber(_ name: String) -> Double? {
-        if let dot = name.firstIndex(of: "."), input(String(name[..<dot])) != nil {
+        if let dot = name.firstIndex(of: "."), has(name[..<dot]) {
             let column = String(name[name.index(after: dot)...])
             return CmsFormScope.number(chosenRow(String(name[..<dot]))?[column])
         }
         switch draft[name] {
-        case .text(let t)?: return Double(t.trimmingCharacters(in: .whitespaces).replacingOccurrences(of: ",", with: "."))
+        case .text(let t)?: return typedNumber(t, in: name)
         case .bool(let b)?: return b ? 1 : 0
         case .list(let items, _)?: return Double(items.count)
         case .tags(let items)?: return Double(items.count)
@@ -1324,7 +1364,7 @@ public struct CmsFormValues {
             if case .text(let t) = state.formValue, Double(t) == nil { return t }
             return CmsFormText.show(number: state.formValue.number, format: format ?? def.format)
         }
-        if let dot = name.firstIndex(of: "."), input(String(name[..<dot])) != nil {
+        if let dot = name.firstIndex(of: "."), has(name[..<dot]) {
             let value = chosenRow(String(name[..<dot]))?[String(name[name.index(after: dot)...])]
             if let n = CmsFormScope.number(value), format != nil { return CmsFormText.show(number: n, format: format) }
             return value.map { CmsCards.text($0) } ?? ""

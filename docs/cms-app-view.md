@@ -114,6 +114,19 @@ A host tab's content sits in a navigation stack of its own, so `.navigationTitle
 
 `tools/no-signal` takes the signal away from an app in a simulator, to try all this by hand. Tests: `CmsOfflineOutboxTests`, `CmsConnectionRetryTests`.
 
+## Coming back to it
+
+A page left on screen is read again as somebody comes back to the app (SDK 0.10.7), as it is when it is opened:
+
+- **What is old.** The page's queries whose rows are older than their own `cache.staleTimeMs`. One that says nothing of its age is left alone, and so is one still fresh, so a glance at another app asks for nothing.
+- **What failed** is tried again.
+- **Nothing blinks.** The rows it had stay until the answer is in, and a form somebody is filling in isn't touched.
+- **Only the page on screen.** Another tab's are read as it is opened.
+- **Back means back from the background.** A notification pulled down, or the app switcher opened and closed, isn't.
+- **Midnight**, with the app open or away: everything that has an age is old, and what marks today (the calendar's day, its Today button) is drawn again.
+
+It is `CmsReturnSync`, on `CmsAppView` and on a `CmsPageView`, and `CmsRuntime.cameBack(to:)`. The website does the same as its tab is shown again or its window has the focus again (`comingBack.ts`). Views (`views`) have no age of their own yet and are left alone.
+
 ## Who sees which tab
 
 The same rules as the other nav blocks, and the same as the web:

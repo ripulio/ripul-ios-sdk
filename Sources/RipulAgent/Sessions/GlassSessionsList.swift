@@ -1559,6 +1559,44 @@ public struct GlassSessionsList: View {
             }
             .uiKitIdentifier("GlassSessionsList.contextMenu.moveMenu")
         }
+        let allMigratable: [(key: String, label: String, symbol: String)] = [
+            ("claude-cli", "Claude Code", "sparkles"),
+            ("codex-shared-cli", "Codex", "chevron.left.forwardslash.chevron.right"),
+            ("antigravity-cli", "Antigravity", "bolt.horizontal.circle"),
+        ]
+        let normalizedCurrentProvider: String? = {
+            if session.provider == "claude-cli" { return "claude-cli" }
+            if session.provider == "codex-shared-cli" || session.provider == "codex-cli" { return "codex-shared-cli" }
+            if session.provider == "antigravity-cli" { return "antigravity-cli" }
+            return nil
+        }()
+        if let normalizedCurrentProvider, !session.isSharedGuest {
+            let providerTargets = allMigratable.filter { $0.key != normalizedCurrentProvider }
+            RipulMenu { MenuIcons {
+                ForEach(providerTargets, id: \.key) { target in
+                    Button {
+                        Task {
+                            _ = await bridge.migrateChatProvider(
+                                sourceChatId: session.ripulSession?.sourceChatId ?? session.id,
+                                targetProvider: target.key,
+                                targetModelId: nil,
+                                mode: "move",
+                                displayName: session.title,
+                                sourceMachineId: session.machineId,
+                                sourceProvider: normalizedCurrentProvider
+                            )
+                            await bridge.fetchSessions()
+                        }
+                    } label: {
+                        Label(target.label, systemImage: target.symbol)
+                    }
+                    .uiKitIdentifier("GlassSessionsList.contextMenu.moveProviderTarget")
+                }
+            }} label: {
+                Label("Move to Provider…", systemImage: "arrow.left.arrow.right")
+            }
+            .uiKitIdentifier("GlassSessionsList.contextMenu.moveProviderMenu")
+        }
         }
         // A host's own item for this row, after the list's own (a project's Take Out).
         if let extra = rowMenuAction?(session) {

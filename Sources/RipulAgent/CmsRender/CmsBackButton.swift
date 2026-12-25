@@ -96,6 +96,13 @@ private extension View {
     }
 }
 
+private extension View {
+    /// In this colour, or in the one it had.
+    @ViewBuilder func cmsTinted(_ color: Color?) -> some View {
+        if let color { tint(color) } else { self }
+    }
+}
+
 /// Applies only to pushed destinations. A form's discard guard wins in both styles.
 struct CmsNavigationBack: ViewModifier {
     /// Whether the system's Back is a bare arrow in the app's tint, and not on glass of its own.
@@ -106,6 +113,9 @@ struct CmsNavigationBack: ViewModifier {
     let pushed: Bool
     /// The colour of the words on a dark band behind the bar.
     let words: Color?
+    /// The same from iOS 26 too, for a Back of our own where the system's would be: that one takes the bar's colour by itself, and a button
+    /// of ours the app's tint, which can't be seen on the band.
+    private let band: Color?
     let busy: Bool
     let confirm: (() -> Void)?
     /// What the arrow does on a page its own view pushed by state, such as a form's step. Before iOS 26 `dismiss` showed the step
@@ -119,6 +129,7 @@ struct CmsNavigationBack: ViewModifier {
          confirm: (() -> Void)? = nil, back: (() -> Void)? = nil) {
         self.pushed = pushed
         self.words = Self.isBare ? words : nil
+        band = words
         self.joinsTitle = joinsTitle
         self.busy = busy
         self.confirm = confirm
@@ -151,6 +162,7 @@ struct CmsNavigationBack: ViewModifier {
                         ToolbarItem(placement: .cancellationAction) {
                             Button(action: confirm) { Label("Back", systemImage: "chevron.backward") }
                                 .disabled(busy)
+                                .cmsTinted(band)
                                 .cmsInspectorID("Cms.recordForm.back")
                         }
                     }

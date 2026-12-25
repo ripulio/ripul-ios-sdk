@@ -148,4 +148,47 @@ final class CmsAutoRunTests: XCTestCase {
         await site.look()
         XCTAssertEqual(site.asked, ["bring_in"], "at once when it comes true, not at its next time")
     }
+
+    /// A second shop has its orders at once too, though the first one's have just been brought in.
+    @MainActor
+    func testANewRowInItsConditionIsNotKeptWaiting() async throws {
+        let site = try Site(#"[{"run":"bring_in","every":15,"when":{"rows":"my_shops"}}]"#)
+        site.answers = Array(repeating: .object(["changed": .number(0)]), count: 20)
+        func shops(_ ids: Int...) { site.runtime.setHostQuery("my_shops", rows: ids.map { ["id": .number(Double($0)), "name": .string("Shop \($0) of \(ids.count)")] }) }
+        shops(1)
+        await site.look()
+        await site.look()
+        XCTAssertEqual(site.asked.count, 1)
+        shops(1, 2)
+        await site.look()
+        XCTAssertEqual(site.asked.count, 2, "one it hasn't seen")
+        shops(2)
+        await site.look()
+        shops(2, 1)
+        await site.look()
+        XCTAssertEqual(site.asked.count, 2, "one gone and back, renamed or in another order, waits its turn")
+        // One that adds a row to its own condition each time it runs stops until its next ordinary turn.
+        for n in 3...12 { shops(1, 2, n); await site.look() }
+        XCTAssertEqual(site.asked.count, 4)
+        site.clock.addTimeInterval(900)
+        await site.look()
+        XCTAssertEqual(site.asked.count, 5)
+        shops(1, 2, 13)
+        await site.look()
+        XCTAssertEqual(site.asked.count, 6)
+    }
+
+    /// What changes while the runs are under way is looked at as they end.
+    @MainActor
+    func testAShopAddedMeanwhileIsSeenAsTheyEnd() async throws {
+        let site = try Site(#"[{"run":"bring_in","when":{"rows":"my_shops"}}]"#)
+        site.answers = Array(repeating: .object([:]), count: 5)
+        site.runtime.setHostQuery("my_shops", rows: [["id": .number(1)]])
+        site.runner.look(site.runtime, settling: 0, now: { site.clock })
+        while site.asked.isEmpty { await Task.yield() }
+        site.runtime.setHostQuery("my_shops", rows: [["id": .number(1)], ["id": .number(2)]])
+        site.runner.look(site.runtime, settling: 0, now: { site.clock })
+        while let going = site.runner.going { await going.value; await Task.yield() }
+        XCTAssertEqual(site.asked.count, 2)
+    }
 }

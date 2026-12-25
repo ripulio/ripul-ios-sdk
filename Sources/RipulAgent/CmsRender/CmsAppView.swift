@@ -939,6 +939,7 @@ private struct CmsAppTabsView: View {
         .modifier(CmsPlaceReminderSync(runtime: runtime))
         .modifier(CmsNotificationSync(runtime: runtime))
         .modifier(CmsAutoRunSync(runtime: runtime, tab: nav?.selected))
+        .modifier(CmsReturnSync(runtime: runtime) { pageOnScreen })
         .modifier(CmsLocationTrailSync(runtime: runtime))
         .modifier(CmsOfflineBannerModifier(runtime: runtime, connectivity: runtime.connectivity, outbox: runtime.outbox))
         // Links inside pages (nav blocks, drill links) arrive here.
@@ -1020,7 +1021,7 @@ private struct CmsAppTabsView: View {
         .modifier(CmsButtonShape())
     }
 
-    /// The page at the top of the selected tab, for an editor (`CmsBlockPlaces`).
+    /// The page at the top of the selected tab, for an editor (`CmsBlockPlaces`) and as somebody comes back.
     private var pageOnScreen: CmsPage? {
         let slug: String?
         if let nav {

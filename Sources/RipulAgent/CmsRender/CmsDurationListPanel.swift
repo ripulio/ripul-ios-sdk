@@ -42,21 +42,25 @@ struct CmsDurationListTile: View {
     let tint: Color
     @Binding var active: String?
     var minimumHeight: CGFloat = 72
+    /// Shown and not changed: what it holds, with no offer to add to it.
+    var shut = false
 
     var body: some View {
         let flags = Set(rows.compactMap { $0.bool(spec.flag) })
-        let text = rows.isEmpty ? (input.addLabel ?? "Add") : CmsFormText.duration(Double(spec.minutes(rows)))
-        let detail = flags.count > 1 ? "\(spec.onLabel)/\(spec.offLabel)" :
+        let text = rows.isEmpty ? (shut ? "None" : input.addLabel ?? "Add") : CmsFormText.duration(Double(spec.minutes(rows)))
+        let detail = rows.isEmpty ? (shut ? input.displayLabel : nil) : flags.count > 1 ? "\(spec.onLabel)/\(spec.offLabel)" :
             (flags.contains(true) ? spec.onLabel : spec.offLabel)
-        Button {
-            active = input.name
-        } label: {
-            CmsDurationTileFace(input: input, text: text, detail: rows.isEmpty ? nil : detail,
-                                theme: theme, tint: tint, minimumHeight: minimumHeight)
+        let face = CmsDurationTileFace(input: input, text: text, detail: detail, theme: theme, tint: tint, minimumHeight: minimumHeight)
+        if shut {
+            face.accessibilityElement(children: .ignore)
+                .accessibilityLabel(input.displayLabel)
+                .accessibilityValue(text)
+        } else {
+            Button { active = input.name } label: { face }
+                .accessibilityLabel(input.displayLabel)
+                .accessibilityValue(text)
+                .anchorPreference(key: CmsDurationTileAnchor.self, value: .bounds) { active == input.name ? $0 : nil }
         }
-        .accessibilityLabel(input.displayLabel)
-        .accessibilityValue(text)
-        .anchorPreference(key: CmsDurationTileAnchor.self, value: .bounds) { active == input.name ? $0 : nil }
     }
 }
 

@@ -102,7 +102,7 @@ let package = Package(
         .target(
             name: "RipulSites",
             dependencies: ["RipulAgent", "RipulCmsCore", "RipulThemeKit"],
-            resources: [.process("Resources/cms-block-catalogue.json")]
+            resources: [.process("Resources/cms-block-catalogue.json"), .process("Resources/sites-pages.json")]
         ),
         .target(name: "RipulDevTools", dependencies: ["RipulAgent", "RipulCmsCore", "RipulSites", "RipulThemeKit"]),
         .testTarget(name: "RipulSitesTests", dependencies: ["RipulAgent", "RipulCmsCore", "RipulSites", "RipulDevTools"]),

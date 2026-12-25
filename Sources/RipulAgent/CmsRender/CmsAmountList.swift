@@ -218,12 +218,10 @@ public struct CmsAmountList {
         return menu.isEmpty ? nil : menu
     }
 
-    /// Check the complete text before splitting, so that a prefix, exponent
-    /// or thousands separator cannot turn into a different amount on Save.
-    public static func minorUnits(_ text: String, locale: Locale = .current, allowZero: Bool = false) -> Int? {
-        let value = text.trimmingCharacters(in: .whitespacesAndNewlines)
-            .replacingOccurrences(of: locale.decimalSeparator ?? ".", with: ".")
-        guard value.range(of: #"^[0-9]+(?:\.[0-9]{1,2})?$"#, options: .regularExpression) != nil else { return nil }
+    /// The complete text is read as one amount or not at all (`CmsTypedAmount`), so that an exponent or a third
+    /// decimal cannot turn into a different amount on Save.
+    public static func minorUnits(_ text: String, allowZero: Bool = false) -> Int? {
+        guard let value = CmsTypedAmount.read(text), !value.hasPrefix("-") else { return nil }
         let parts = value.split(separator: ".")
         let fraction = parts.count == 2 ? String(parts[1]) : ""
         guard let amount = Int32(String(parts[0]) + (fraction + "00").prefix(2)),
@@ -233,10 +231,13 @@ public struct CmsAmountList {
 
     /// A summary can set a rate to zero. Keep that distinct from clearing a
     /// field, and do not relax the positive-amount rule for extra line items.
-    static func promptValue(_ text: String, prefix: String?, locale: Locale = .current) -> String? {
+    static func promptValue(_ text: String, prefix: String?) -> String? {
         var raw = text.trimmingCharacters(in: .whitespacesAndNewlines)
-        if let prefix, !prefix.isEmpty, raw.hasPrefix(prefix) { raw.removeFirst(prefix.count) }
-        guard let amount = minorUnits(raw, locale: locale, allowZero: true) else { return nil }
+        if let prefix, !prefix.isEmpty, raw.hasPrefix(prefix) {
+            raw.removeFirst(prefix.count)
+            guard raw.first?.isCurrencySymbol != true else { return nil }
+        }
+        guard let amount = minorUnits(raw, allowZero: true) else { return nil }
         return String(format: "%d.%02d", amount / 100, amount % 100)
     }
 
@@ -377,6 +378,7 @@ public struct CmsAmountList {
 public struct CmsAmountListEditor<Actions: View>: View {
     @EnvironmentObject private var runtime: CmsRuntime
     @Environment(\.cmsAmountMenu) private var amountMenu
+    @Environment(\.cmsListShut) private var shut
     @Binding private var items: CmsListItems
     private let spec: CmsAmountList
     private let theme: CmsPortalTheme
@@ -482,7 +484,7 @@ public struct CmsAmountListEditor<Actions: View>: View {
             switch result {
             case .success(let receipt):
                 lines(receipt.lines, rows: receipt.rows)
-                addMenu(calculation)
+                if !shut { addMenu(calculation) }
             case .failure(let problem):
                 Text(problem.localizedDescription).font(theme.font(.subheadline)).foregroundStyle(theme.error)
                 if let calculation { recovery(original, option: calculation.option) }
@@ -644,7 +646,7 @@ public struct CmsAmountListEditor<Actions: View>: View {
 
     private func itemLine(_ item: CmsAmountList.Item) -> some View {
         let calculated = item.kind == calculation?.option.id
-        let editable = !calculated || calculation?.editor != nil
+        let editable = !shut && (!calculated || calculation?.editor != nil)
         return Button {
             if calculated, let calculation {
                 entry = .init(calculation, rows: items, editing: item)
@@ -656,15 +658,15 @@ public struct CmsAmountListEditor<Actions: View>: View {
             // What a tap changes is in the accent colour: the amount, or the part of the detail it is worked out from.
             CmsAmountLine(name: item.name, detail: item.detail, accent: item.accent,
                           amount: spec.symbol + CmsFormText.show(number: Double(item.minorUnits) / 100, format: "#,##0.00"),
-                          accentsAmount: others != nil && !calculated, editable: editable, theme: theme)
+                          accentsAmount: others != nil && !calculated && !shut, editable: editable, theme: theme)
             .frame(minHeight: height(.item(item)))
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
         .disabled(!editable)
         .cmsInspectorID("Cms.amountList.line")
-        .swipeActions(edge: .trailing, allowsFullSwipe: true) {
-            Button("Delete", role: .destructive) { remove(item) }
+        .swipeActions(edge: .trailing, allowsFullSwipe: !shut) {
+            if !shut { Button("Delete", role: .destructive) { remove(item) } }
         }
     }
 

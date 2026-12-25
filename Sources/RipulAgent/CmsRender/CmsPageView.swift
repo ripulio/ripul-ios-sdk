@@ -283,6 +283,7 @@ public struct CmsPageView: View {
             loader.runtime.tryAgain()
             loader.refreshDefinitionIfStale(pageSlug: pageSlug, minInterval: 15)
         }
+        .modifier(CmsReturnSync(runtime: loader.runtime) { [weak loader] in loader?.loadedPage })
         .onChange(of: colorScheme) { _, newScheme in
             loader.runtime.updateEffectiveDark(newScheme == .dark)
         }

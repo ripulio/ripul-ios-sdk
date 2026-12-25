@@ -2,7 +2,7 @@ import XCTest
 @testable import RipulAgent
 @testable import RipulSites
 
-/// The list of sites: one card for each that stands by itself, in its folder, and a fold for what was put away.
+/// The list of sites: one card for each that stands by itself, in its folder, and a folder of their own for those put away.
 final class SiteShelfTests: XCTestCase {
     private func site(_ id: String, _ name: String? = nil, with main: String? = nil, showing base: String? = nil, away: Bool = false, in folder: String? = nil) -> SiteSummary {
         var json: [String: CmsJSON] = ["id": .string(id), "name": .string(name ?? id)]
@@ -34,6 +34,17 @@ final class SiteShelfTests: XCTestCase {
         XCTAssertEqual(told(shelf.away), ["old+oldWeb"])
         // Put away by itself, a part is with its own site all the same: there is no card of its own to hide.
         XCTAssertEqual(told(SiteShelf(SiteList(sites: [site("app"), site("web", with: "app", away: true)])).out), ["app+web"])
+    }
+
+    func testThosePutAwayHaveAFolderWhileThereIsOne() {
+        let shelf = SiteShelf(SiteList(sites: [site("app"), site("old", away: true)]))
+        XCTAssertEqual(shelf.folder("away")?.name, "Put Away")
+        XCTAssertEqual(told(shelf.rows(in: "away")), ["old"])
+        XCTAssertEqual(shelf.path(to: "away").map(\.id), ["away"])
+        XCTAssertEqual(shelf.contents(of: "away"), "1 site")
+        XCTAssertEqual(shelf.contents(of: nil), "1 site", "and is not one of anybody's")
+        XCTAssertFalse(shelf.destinations().contains { $0.id == "away" })
+        XCTAssertNil(SiteShelf(SiteList(sites: [site("app")])).folder("away"))
     }
 
     // MARK: - Folders

@@ -149,12 +149,14 @@ struct NativeMarkdownCmsBlockView: View {
             case .layout(let l): return l.title
             case .bugForm(let b): return b.title ?? (b.bugId == nil ? "File a Bug" : "Edit Bug")
             case .finding: return nil
+            case .terminal(let t): return t.title ?? "Terminal"
             }
         }()
         let subtitle: String? = {
             switch block {
             case .chart(let c): return c.subtitle
             case .bugForm(let b): return b.subtitle
+            case .terminal(let t): return t.subtitle
             default: return nil
             }
         }()
@@ -288,6 +290,10 @@ struct NativeMarkdownCmsBlockView: View {
         case .finding(let finding):
             CmsFindingView(finding: finding, hideBadges: true)
                 .accessibilityIdentifier("NativeMarkdown.cmsBlock.finding")
+
+        case .terminal(let terminal):
+            CmsTerminalView(block: terminal, cacheKey: String(source.hashValue))
+                .accessibilityIdentifier("NativeMarkdown.cmsBlock.terminal")
         }
     }
 }

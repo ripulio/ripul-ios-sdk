@@ -271,7 +271,9 @@ final class CmsFormStepsTests: XCTestCase {
             }
             let got: [[String: String]] = query.groupChoices(choices, label: \.label, row: \.row).map { entry in
                 switch entry {
-                case .single(let ch, _): return ["kind": "single", "value": ch.value]
+                case .single(let ch, let k):
+                    let detail = query.singleDetail(label: ch.label, row: ch.row, groupKey: k)
+                    return ["kind": "single", "value": ch.value].merging(detail.map { ["detail": $0] } ?? [:]) { a, _ in a }
                 case .header(let k, let l, let rep): return ["kind": "header", "groupKey": k, "label": l, "representative": rep.value]
                 case .child(let k, let l, let ch): return ["kind": "child", "groupKey": k, "label": l, "value": ch.value]
                 }

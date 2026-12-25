@@ -32,6 +32,10 @@ final class CmsRecordEditSessionTests: XCTestCase {
         var failReadback = false, refuse = false, dropReply = false
         var changeNoteAfterWrite = false
         var refusalOnClose = false, loseClose = false, wrongCloseKey = false
+        /// The next change never reaches the service.
+        var loseRequest = false
+        /// A last command that was accepted takes the order out of reach, as a real one does.
+        var closes = false, closed = false
         var breaks: [CmsJSON] = []
         var nextID = 500.0
         let shift: Bool
@@ -84,6 +88,7 @@ final class CmsRecordEditSessionTests: XCTestCase {
                 if !shift {
                     XCTAssertTrue(["/api/v1/orders/501","/api/v1/orders/502"].contains(request.path))
                     let subtotal = quantity * 2000
+                    if closed { return ["success": .bool(true)] }
                     return ["success": .bool(true), "order": .object([
                         "id": .number(501), "version": .number(version), "quantity": .number(quantity),
                         "po_number": .string(po), "discount_code": .string("SAVE10"), "internal_note": .string(note),
@@ -111,10 +116,13 @@ final class CmsRecordEditSessionTests: XCTestCase {
                 XCTAssertEqual(request.body?["version"], .number(version))
                 XCTAssertEqual(Set(request.body?.keys.map { $0 } ?? []), ["version"])
                 if refusalOnClose { return ["success": .bool(false)] }
-                if loseClose { throw URLError(.networkConnectionLost) }
+                if loseRequest { loseRequest = false; throw URLError(.timedOut) }
+                closed = closes
+                if loseClose { loseClose = false; throw URLError(.networkConnectionLost) }
                 return ["success": .bool(true), "id": .number(wrongCloseKey ? 502 : 501), "done": .bool(true)]
             }
             if refuse { return ["success": .bool(false)] }
+            if loseRequest { loseRequest = false; throw URLError(.timedOut) }
             if shift {
                 XCTAssertEqual(request.method, "PUT")
                 XCTAssertEqual(request.path, "/api/v1/track_hours/226/update_v2_track_hour.json")
@@ -380,24 +388,112 @@ final class CmsRecordEditSessionTests: XCTestCase {
         XCTAssertEqual(service.quantity, 4)
     }
 
+    /// A change the service took, whose answer was lost: whatever is pressed next reads the record first, with the numbers the
+    /// service gave what was added, and never sends it twice.
     @MainActor
-    func testLostReadbackBlocksReplayThenCancelReconcilesServerAssignedChildID() async throws {
-        let service = try Service(shift: true)
+    func testALostReadbackIsSettledByReadingAgainWhateverIsPressedNext() async throws {
+        for cancelling in [false, true] {
+            let service = try Service(shift: true)
+            let (initial, updates) = try await open(service, bind(service))
+            var draft = initial
+            draft["breaks"] = .array([.object(["total_break_time": .number(900), "is_paid_break": .bool(false),
+                                              "break_type": .string("quick_break")])])
+            service.failReadback = true
+            do { _ = try await updates.change(draft); XCTFail("Expected an unconfirmed edit") }
+            catch {
+                XCTAssertEqual(error as? Failure, .unconfirmed)
+                let said = await updates.words(error)
+                XCTAssertEqual(said, "There was no answer, so this may not have been saved. Try again.")
+            }
+            XCTAssertEqual(service.breaks.count, 1)
+            if cancelling {
+                let receipt = try await updates.restore()
+                XCTAssertEqual(receipt.numbers["totalPence"], 5000)
+                XCTAssertTrue(service.breaks.isEmpty)
+                XCTAssertEqual(service.methods, ["GET","PUT","GET","GET","PUT","GET"])
+            } else {
+                let saved = try await updates.save?(draft)
+                XCTAssertEqual(saved?.numbers["totalPence"], 4688)
+                XCTAssertEqual(service.breaks.count, 1)
+                XCTAssertEqual(service.methods, ["GET","PUT","GET","GET"])
+            }
+        }
+    }
+
+    /// The same of an order, whose draft still has the version from before: it got through and is not sent again, or it never
+    /// arrived and is. Either way the form, and any other of the order, goes on.
+    @MainActor
+    func testALostChangeIsSentAgainOnlyIfItNeverArrived() async throws {
+        for (arrived, live) in [(true, false), (true, true), (false, false), (false, true)] {
+            let service = try Service(shift: false)
+            let context = try bind(service)
+            let (initial, updates) = try await open(service, context)
+            var draft = initial
+            draft["quantity"] = .number(4)
+            draft["poNumber"] = .string("PO-2")
+            service.dropReply = arrived
+            service.failReadback = arrived
+            service.loseRequest = !arrived
+            let press = live ? updates.change : try XCTUnwrap(updates.save)
+            do { _ = try await press(draft); XCTFail("Nothing was lost") }
+            catch { XCTAssertEqual(error as? Failure, .uncertain) }
+            let before = service.calls.count
+            let receipt = try await press(draft)
+            XCTAssertEqual(receipt.numbers["totalPence"], 7200)
+            XCTAssertEqual(receipt.fields["version"], .number(2))
+            XCTAssertEqual(service.quantity, 4)
+            XCTAssertEqual(service.version, 2, "it is made once")
+            XCTAssertEqual(Array(service.methods.dropFirst(before)), arrived ? ["GET"] : ["GET","PATCH","GET"])
+            let (_, second) = try await open(service, context)
+            _ = try await second.change(["quantity": .number(5)])
+            XCTAssertEqual(service.quantity, 5)
+        }
+    }
+
+    /// Somebody else has changed it since. It is left as it is, and opened again it can be changed.
+    @MainActor
+    func testALostChangeNeverGoesOverSomebodyElses() async throws {
+        let service = try Service(shift: false)
+        let context = try bind(service)
+        let (_, updates) = try await open(service, context)
+        service.loseRequest = true
+        do { _ = try await updates.change(["quantity": .number(4)]); XCTFail("Nothing was lost") }
+        catch { XCTAssertEqual(error as? Failure, .uncertain) }
+        service.quantity = 9
+        service.version += 1
+        for _ in 1...2 {
+            do { _ = try await updates.save?(["quantity": .number(4)]); XCTFail("Went over another change") }
+            catch { XCTAssertEqual(error as? Failure, .conflict) }
+        }
+        XCTAssertEqual(service.quantity, 9)
+        XCTAssertEqual(service.methods.filter { $0 != "GET" }, ["PATCH"])
+        let (reopened, edit) = try await open(service, context)
+        XCTAssertEqual(reopened["quantity"], .number(9))
+        _ = try await edit.change(["quantity": .number(4)])
+        XCTAssertEqual(service.quantity, 4)
+    }
+
+    /// With no connection to look with, it says so, and looks again at the next press.
+    @MainActor
+    func testALostChangeWaitsForTheConnectionToLookWith() async throws {
+        let service = try Service(shift: false)
         let (initial, updates) = try await open(service, bind(service))
         var draft = initial
-        draft["breaks"] = .array([.object(["total_break_time": .number(900), "is_paid_break": .bool(false),
-                                          "break_type": .string("quick_break")])])
+        draft["quantity"] = .number(4)
+        service.dropReply = true
         service.failReadback = true
-        do { _ = try await updates.change(draft); XCTFail("Expected an unconfirmed edit") }
-        catch { XCTAssertEqual(error as? Failure, .unconfirmed) }
-        do { _ = try await updates.save?(draft); XCTFail("Unexpected replay") }
-        catch { XCTAssertEqual(error as? Failure, .blocked) }
-        XCTAssertEqual(service.methods, ["GET","PUT","GET"])
-        XCTAssertEqual(service.breaks.count, 1)
-        let receipt = try await updates.restore()
-        XCTAssertEqual(receipt.numbers["totalPence"], 5000)
-        XCTAssertTrue(service.breaks.isEmpty)
-        XCTAssertEqual(service.methods, ["GET","PUT","GET","GET","PUT","GET"])
+        do { _ = try await updates.save?(draft); XCTFail("Nothing was lost") }
+        catch { XCTAssertEqual(error as? Failure, .uncertain) }
+        service.failReadback = true
+        do { _ = try await updates.save?(draft); XCTFail("There was no answer") }
+        catch {
+            XCTAssertEqual((error as? URLError)?.code, .timedOut)
+            let said = await updates.words(error)
+            XCTAssertEqual(said, URLError(.timedOut).localizedDescription)
+        }
+        _ = try await updates.save?(draft)
+        XCTAssertEqual(service.quantity, 4)
+        XCTAssertEqual(service.version, 2)
     }
 
     @MainActor
@@ -485,8 +581,9 @@ final class CmsRecordEditSessionTests: XCTestCase {
 
     /// Use the exact same layout mutation for the regular order and the page
     /// review. Only the data definition knows the terminal commands.
+    /// `fresh`: its last commands look at what is there first, and its read says when there is nothing.
     @MainActor
-    private func reviewContext(_ service: Service, key: String = "$key.id", version: String = "$current.version")
+    private func reviewContext(_ service: Service, key: String = "$key.id", version: String = "$current.version", fresh: Bool = false)
         throws -> (CmsRuntime, CmsMutationDef, CmsRecordFormRequest) {
         var (runtime, mutation) = try bind(service)
         mutation.action?.form?.stepButtonPlacement = "inCard"
@@ -514,11 +611,28 @@ final class CmsRecordEditSessionTests: XCTestCase {
              "output":{"id":{"ref":"$steps.command.id"},"confirmed":{"ref":"$steps.command.done"}}}
             """.utf8))
             plan["conflictLock"] = lock
+            if fresh {
+                plan["resume"] = .object(["fresh": .bool(true)])
+                plan["feedback"] = .object(["uncertain": .string("No answer yet. Press \(label) again.")])
+            }
             operations.append(.object(plan))
         }
         pending["review"] = .object(review)
         edits.append(.object(pending))
-        try runtime.bindOperations(operations, sessions: edits, functions: service.definition.functions)
+        var functions = service.definition.functions ?? []
+        if fresh {
+            let at = try XCTUnwrap(functions.firstIndex { $0.slug == "order_map_record" })
+            functions[at].code += "\ncompute=(map=>input=>input.order?'{\"record\":'+map(input)+'}':'{\"record\":null}')(compute)"
+            operations = try operations.map { operation in
+                guard var plan = operation.objectValue, plan.string("slug") == "read_order" else { return operation }
+                var steps = try CmsOperationValues.objects(plan["steps"])
+                steps[0]["extract"] = .object(["order": .object(["paths": .array([.string("order")]), "type": .string("object"), "optional": .bool(true)])])
+                plan["steps"] = .array(steps.map(CmsJSON.object))
+                plan["output"] = .object(["record": ref("$steps.map_order.record"), "entries": .array([ref("$steps.map_order.record")])])
+                return .object(plan)
+            }
+        }
+        try runtime.bindOperations(operations, sessions: edits, functions: functions)
         var row = service.row
         row["state"] = .string("Packed")
         let trigger = try XCTUnwrap(CmsReviewTrigger(["sourceQuerySlug": .string("cart"), "pendingReview": .object([
@@ -689,5 +803,64 @@ final class CmsRecordEditSessionTests: XCTestCase {
             catch { XCTAssertEqual(error as? Failure, .blocked) }
             XCTAssertEqual(service.methods.filter { $0 != "GET" }, ["POST"])
         }
+    }
+
+    /// A last command that looks at what is there first may be sent again. The order is there still, so it never arrived; or it has
+    /// gone, so it got through, and it isn't sent twice. Whatever else is pressed is settled the same way, and nothing stays locked.
+    @MainActor
+    func testALastCommandThatLooksFirstIsSettledByWhetherTheOrderIsStillThere() async throws {
+        for arrived in [true, false] {
+            for next in ["save", "undo", "delete", "restore"] {
+                let service = try Service(shift: false)
+                let context = try reviewContext(service, fresh: true)
+                let updates = try await pending(context)
+                service.closes = true
+                service.loseClose = arrived
+                service.loseRequest = !arrived
+                do { _ = try await updates.save?([:]); XCTFail("Nothing was lost") }
+                catch {
+                    XCTAssertEqual(error as? Failure, .uncertain)
+                    let said = await updates.words(error)
+                    XCTAssertEqual(said, "No answer yet. Press Submit order again.")
+                }
+                XCTAssertEqual(service.closed, arrived)
+                let before = service.calls.count
+                func press() async throws {
+                    switch next {
+                    case "save": _ = try await updates.save?([:])
+                    case "undo": try await updates.review?.undo()
+                    case "delete": try await updates.review?.delete()
+                    default: _ = try await updates.restore()
+                    }
+                }
+                if arrived && ["undo", "delete"].contains(next) {
+                    // The order was submitted: too late for another command, and the form can be left.
+                    do { try await press(); XCTFail("The order is gone") }
+                    catch { XCTAssertEqual(error as? Failure, .conflict) }
+                    _ = try await updates.restore()
+                } else { try await press() }
+                let sent = service.calls.dropFirst(before).filter { $0.method != "GET" }.map(\.path)
+                XCTAssertEqual(sent, arrived || next == "restore" ? [] : ["/api/v1/orders/501/" + next], "\(arrived) \(next)")
+                service.closed = false
+                let another = try await pending(context)
+                _ = try await another.change(["quantity": .number(3)])
+                XCTAssertEqual(service.quantity, 3, "nothing is locked")
+            }
+        }
+    }
+
+    /// What was changed in the form after the save that got through can't go to an order that is gone.
+    @MainActor
+    func testAChangeAfterALastCommandThatGotThroughIsTooLate() async throws {
+        let service = try Service(shift: false)
+        let updates = try await pending(reviewContext(service, fresh: true))
+        service.closes = true
+        service.loseClose = true
+        do { _ = try await updates.save?([:]); XCTFail("Nothing was lost") }
+        catch { XCTAssertEqual(error as? Failure, .uncertain) }
+        do { _ = try await updates.save?(["quantity": .number(6)]); XCTFail("The order is gone") }
+        catch { XCTAssertEqual(error as? Failure, .conflict) }
+        XCTAssertEqual(service.quantity, 2)
+        XCTAssertEqual(service.methods.filter { $0 != "GET" }, ["POST"])
     }
 }

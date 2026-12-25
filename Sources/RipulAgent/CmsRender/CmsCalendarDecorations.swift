@@ -808,3 +808,16 @@ extension Image {
         #endif
     }
 }
+
+private struct CmsTodayKey: EnvironmentKey {
+    static var defaultValue: Date { Date() }
+}
+
+extension EnvironmentValues {
+    /// The day a page is drawn for. The app moves it on at midnight and as somebody comes back (`CmsReturnSync`), and what
+    /// marks today is drawn again.
+    var cmsToday: Date {
+        get { self[CmsTodayKey.self] }
+        set { self[CmsTodayKey.self] = newValue }
+    }
+}

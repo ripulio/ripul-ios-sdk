@@ -134,6 +134,13 @@ struct CmsRecordFormRequest: Identifiable {
         self.row = row
     }
 
+    /// What is shut on the form, and why, in this record's words.
+    var locked: CmsRowFormSpec.Locked? {
+        spec.locked.map { lock in
+            .init(open: lock.open, note: lock.note.map { CmsFormText.fill($0) { name, _ in row[name].map { CmsCards.text($0) } ?? "" } })
+        }
+    }
+
     func readOnlyRecord(_ mutation: CmsMutationDef) -> CmsReadOnlyRecord? {
         guard spec.isReadOnly, spec.mutationSlug == mutation.slug else { return nil }
         return CmsReadOnlyRecord(mutation, bindings: sessionFields ?? Self.values(spec, row: row),
@@ -370,6 +377,8 @@ struct CmsRecordFormSheet: View {
     @ObservedObject var runtime: CmsRuntime
     let mutation: CmsMutationDef
     private let readOnly: CmsReadOnlyRecord?
+    /// Drawn whole, with only some of its inputs open (`readOnly.open`).
+    private let locked: CmsRowFormSpec.Locked?
     /// The inputs the form asks for (the button's supplied ones left out).
     let inputs: [CmsActionInputDef]
     let deleteMutation: CmsMutationDef?
@@ -536,6 +545,7 @@ struct CmsRecordFormSheet: View {
 
     init(runtime: CmsRuntime, mutation: CmsMutationDef, inputs: [CmsActionInputDef], values: [String: CmsJSON],
          readOnly: CmsReadOnlyRecord? = nil,
+         locked: CmsRowFormSpec.Locked? = nil,
          updates: CmsRecordSource.Updates? = nil,
          deleteMutation: CmsMutationDef? = nil,
          deleteLabel: String? = nil,
@@ -562,6 +572,7 @@ struct CmsRecordFormSheet: View {
         self.runtime = runtime
         self.mutation = mutation
         self.readOnly = readOnly
+        self.locked = readOnly == nil ? locked : nil
         self.updates = readOnly == nil && (updates?.save != nil || mutation.action?.form?.revertOnCancel == true) ? updates : nil
         self.inputs = inputs
         self.deleteMutation = deleteMutation
@@ -596,7 +607,8 @@ struct CmsRecordFormSheet: View {
 
     private var form: CmsFormDef? { readOnly?.form ?? mutation.action?.form }
     /// None on a page that finishes a record: there is nothing to start from, or to keep, until it is one.
-    private var presets: CmsFormPresets? { panelSections && readOnly == nil && updates?.review == nil ? form?.presets : nil }
+    private var presets: CmsFormPresets? { panelSections && readOnly == nil && locked == nil && updates?.review == nil ? form?.presets : nil }
+    private func shut(_ input: CmsActionInputDef) -> Bool { locked?.shuts(input.name) == true }
     /// The mutation whose form names a copy of what is on this one.
     private var presetSave: (spec: CmsFormPresets.Save, mutation: CmsMutationDef)? {
         guard let spec = presets?.save, let target = runtime.mutationDefs[spec.mutationSlug], target.action?.enabled == true else { return nil }
@@ -866,7 +878,7 @@ struct CmsRecordFormSheet: View {
     private var offersRevert: Bool {
         form?.revertOnCancel == true && !hasSteps && inlineSave && !inCardSave && !numberedCards
     }
-    private var showSubmit: Bool { readOnly == nil && !hasSteps && (updates?.review != nil || form?.submitWhenChanged != true || dirty || running) }
+    private var showSubmit: Bool { readOnly == nil && !hasSteps && (updates?.review != nil || form?.submitWhenChanged != true && locked == nil || dirty || running) }
     private var shownSteps: [CmsFormSteps.VisibleStep] {
         CmsFormSteps.visible(inputs, form: form, values: showValues, fixed: bound)
     }
@@ -1457,6 +1469,7 @@ struct CmsRecordFormSheet: View {
                     }
                 }
             } else {
+                if locked?.note?.isEmpty == false { Section { lockNote }.cmsSiteLettering(runtime.theme) }
                 if let form {
                     ForEach(Array(form.sections.enumerated()), id: \.offset) { index, section in
                         if summaryVisible(section) { sectionView(section, index: index) }
@@ -1531,6 +1544,7 @@ struct CmsRecordFormSheet: View {
                 .font(runtime.theme.font(.subheadline)).foregroundStyle(runtime.theme.textSecondary)
                 .padding(.horizontal, 24).padding(.top, 16)
             }
+            lockNote.padding(.horizontal, 24).padding(.top, 16)
             formCards.disabled(reviewing)
             if reviewing, let editLabel {
                 editButton(editLabel)
@@ -1555,6 +1569,15 @@ struct CmsRecordFormSheet: View {
         }
     }
 
+    /// Why most of the form can't be changed, over it.
+    private var lockNote: CmsFormLockNote { CmsFormLockNote(note: locked?.note, theme: runtime.theme) }
+
+    /// A text as the record came.
+    private func baselineText(_ name: String) -> String {
+        if case .text(let text)? = baseline[name] { return text }
+        return ""
+    }
+
     private func cardsFormBody(position: Int) -> some View {
         // A lazy stack guesses the height of cards out of sight: as the keyboard went away over a form of three it placed
         // them again without end, and the app froze (24 December 2026).
@@ -1571,6 +1594,7 @@ struct CmsRecordFormSheet: View {
                     if form?.style == "singleCard" {
                         FormLayer { AnyView(self.singleCard) }
                     } else {
+                        if position == 0 { lockNote.padding(.horizontal, 4) }
                         formCards
                     }
                 }
@@ -2228,8 +2252,10 @@ struct CmsRecordFormSheet: View {
             return inp.hidden != true && !hiddenNow.contains(name) && !CmsActionForm.asksNothing(inp, showValues)
         case .row(let names):
             return names.compactMap(input).contains { $0.hidden != true && !hiddenNow.contains($0.name) }
-        case .summary, .link:
+        case .summary:
             return true
+        case .link(let link):
+            return shows(link)
         case .message(let kind):
             return message(kind) != nil
         }
@@ -2489,20 +2515,47 @@ struct CmsRecordFormSheet: View {
         runtime.navigate(toPage: open.page)
     }
 
+    /// An action works from the record as it is saved, so a link to one waits until everything on the form is.
+    private func shows(_ link: CmsFormDef.Link) -> Bool {
+        if let when = link.when, !CmsFormSteps.holds(when, showValues[when.input]) { return false }
+        guard let slug = link.run else { return true }
+        return loaded && !dirty && !reviewing && runtime.mutationDefs[slug]?.action?.enabled == true
+    }
+
+    private func follow(_ link: CmsFormDef.Link) {
+        if let need = CmsNeed(link.needs), !runtime.allows(need, row: recordValues, then: nil, query: nil) { return }
+        guard let slug = link.run, let target = runtime.mutationDefs[slug] else {
+            if let open = link.open { leave(for: open) }
+            return
+        }
+        let inputs = target.action?.inputs ?? [], given = (link.inputs ?? [:]).mapValues { CmsJSON.string(values.fill($0)) }
+        let params = CmsActionForm.typedParams(inputs, values: CmsActionForm.validate(inputs, draft: CmsActionForm.draft(inputs, values: given)).values)
+        runAction { _ in
+            switch await runtime.runMutation(slug, params: params) {
+            case .done(_, let text):
+                runtime.showNotice(text)
+                return nil
+            case .failed(let refusal): return refusal
+            }
+        }
+    }
+
     private func linkRow(_ link: CmsFormDef.Link) -> some View {
-        Button { leave(for: link.open) } label: {
-            HStack(spacing: 12) {
+        // One that runs an action has the look of the form's own "＋ Add"; one that opens a page, that of a row in a list.
+        let runs = link.run != nil
+        return Button { follow(link) } label: {
+            HStack(spacing: runs ? 8 : 12) {
                 if let symbol = CmsNavIcon.symbol(for: link.icon) {
                     Image(systemName: symbol)
-                        .font(.system(size: 18, weight: .semibold)) // theme-exempt: an SF Symbol's size, not text
-                        .foregroundStyle(runtime.theme.primary)
-                        .frame(width: 28)
+                        .font(.system(size: runs ? 15 : 18, weight: runs ? .medium : .semibold)) // theme-exempt: an SF Symbol's size, not text
+                        .foregroundStyle(runs ? runtime.theme.accent : runtime.theme.primary)
+                        .frame(width: runs ? nil : 28)
                         .accessibilityHidden(true)
                 }
                 VStack(alignment: .leading, spacing: 2) {
                     Text(link.title)
-                        .font(runtime.theme.font(size: 16, weight: .semibold))
-                        .foregroundStyle(runtime.theme.textPrimary)
+                        .font(runs ? runtime.theme.font(size: 14, weight: .medium) : runtime.theme.font(size: 16, weight: .semibold))
+                        .foregroundStyle(runs ? runtime.theme.accent : runtime.theme.textPrimary)
                     if let detail = link.detail, !detail.isEmpty {
                         Text(detail)
                             .font(runtime.theme.font(size: 13, weight: .regular))
@@ -2513,10 +2566,11 @@ struct CmsRecordFormSheet: View {
                 .fixedSize(horizontal: false, vertical: true)
                 Spacer(minLength: 8)
                 Image(systemName: "chevron.right")
-                    .font(.system(size: 13, weight: .semibold)) // theme-exempt: an SF Symbol's size, not text
+                    .font(.system(size: runs ? 11 : 13, weight: .semibold)) // theme-exempt: an SF Symbol's size, not text
                     .foregroundStyle(runtime.theme.textSecondary)
                     .accessibilityHidden(true)
             }
+            .frame(minHeight: runs ? 44 : nil)
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
@@ -2702,7 +2756,7 @@ struct CmsRecordFormSheet: View {
                 accept(result, restoring: false)
             } catch {
                 // Nobody pressed Save, so the line at the page's foot may be out of sight.
-                let message = error.localizedDescription
+                let message = await updates.words(error)
                 failure = message
                 activeAlert = .changeFailure(message)
             }
@@ -2747,7 +2801,7 @@ struct CmsRecordFormSheet: View {
                 accept(try await updates.restore(), restoring: true)
                 finish()
             } catch {
-                let message = error.localizedDescription
+                let message = await updates.words(error)
                 failure = message
                 activeAlert = .restoreFailure(message)
             }
@@ -2906,7 +2960,7 @@ struct CmsRecordFormSheet: View {
                     if let receipt = await updates?.review?.lastUpdate() {
                         accept(receipt, restoring: false)
                     }
-                    failure = error.localizedDescription
+                    failure = await updates?.words(error) ?? error.localizedDescription
                 }
                 return
             }
@@ -2977,7 +3031,7 @@ struct CmsRecordFormSheet: View {
                 finishRecord()
                 follow(next)
             } catch {
-                failure = error.localizedDescription
+                failure = await updates?.words(error) ?? error.localizedDescription
                 refused()
             }
         }
@@ -3197,7 +3251,7 @@ struct CmsRecordFormSheet: View {
                         .font((compact ? runtime.theme.font(empty ? .body : .subheadline, weight: .medium)
                                : runtime.theme.font(.title3, weight: .semibold)).monospacedDigit())
                         .foregroundStyle(compact ? ink : (inlineDate == input.name ? Color.accentColor : runtime.theme.formValue(Color.ripul(.text))))
-                    if readOnly == nil && style == .floating {
+                    if readOnly == nil && !shut(input) && style == .floating {
                         Image(systemName: "chevron.up.chevron.down")
                             .font(.ripul(.caption)).foregroundStyle(ink)
                     }
@@ -3239,14 +3293,15 @@ struct CmsRecordFormSheet: View {
         } else {
             let shape = RoundedRectangle(cornerRadius: 14, style: .continuous)
             Group {
-                if let readOnly {
-                    if [.date, .dateTime, .time].contains(control), values.moment(input.name) != nil {
-                        dateTileFace(input, tint: tileTint, shape: shape)
-                            .accessibilityElement(children: .ignore)
-                            .accessibilityLabel(input.displayLabel)
-                            .accessibilityValue(values.text(input.name, format: input.asksTimeOnly ? "HH:mm" :
-                                control == .date ? "d MMM yyyy" : "d MMM yyyy, HH:mm"))
-                    } else if input.durationTile != nil {
+                // One face for a date that can't be changed here, read or shut. Named once for each it doubled the form's type (`unlessLocked`).
+                if readOnly == nil ? shut(input) : values.moment(input.name) != nil, [.date, .dateTime, .time].contains(control) {
+                    dateTileFace(input, tint: readOnly == nil ? runtime.theme.textPrimary : tileTint, shape: shape)
+                        .accessibilityElement(children: .ignore)
+                        .accessibilityLabel(input.displayLabel)
+                        .accessibilityValue(values.text(input.name, format: input.asksTimeOnly ? "HH:mm" :
+                            control == .date ? "d MMM yyyy" : "d MMM yyyy, HH:mm"))
+                } else if let readOnly {
+                    if input.durationTile != nil {
                         CmsDurationTileFace(input: input, text: input.displayLabel, detail: readOnly.displayText(input),
                                             theme: runtime.theme, tint: tileTint, minimumHeight: panelSections ? 69 : 72)
                             .accessibilityElement(children: .combine)
@@ -3254,7 +3309,8 @@ struct CmsRecordFormSheet: View {
                         recordedField(input, in: readOnly)
                     }
                 } else {
-                    editableTile(input, tint: tileTint, shape: shape)
+                    editableTile(input, tint: shut(input) ? runtime.theme.textPrimary : tileTint, shape: shape)
+                        .disabled(shut(input))
                 }
             }
             .buttonStyle(.plain)
@@ -3303,7 +3359,7 @@ struct CmsRecordFormSheet: View {
             if let spec = input.durationTile {
                 CmsDurationListTile(input: input, spec: spec, rows: CmsActionForm.listItems(draft[input.name]),
                                     theme: runtime.theme, tint: tileTint, active: $durationInput,
-                                    minimumHeight: panelSections ? 69 : 72)
+                                    minimumHeight: panelSections ? 69 : 72, shut: shut(input))
             }
         case .list:
             Button { addItem(to: input) } label: {
@@ -3401,7 +3457,7 @@ struct CmsRecordFormSheet: View {
         let target = line.input.flatMap(input)
         let isPrompt = target?.look == "amountPrompt"
         let editable = target.flatMap { field -> CmsActionInputDef? in
-            if hiddenNow.contains(field.name) { return nil }
+            if hiddenNow.contains(field.name) || shut(field) { return nil }
             if let rule = field.readOnlyWhen, CmsFormSteps.holds(rule, showValues[rule.input]) { return nil }
             return field
         }
@@ -3482,7 +3538,8 @@ struct CmsRecordFormSheet: View {
     private func field(_ input: CmsActionInputDef, sharesRow: Bool = false) -> some View {
         unlessLocked(input) {
             formField(input, sharesRow: sharesRow)
-                .disabled(input.lockWhenBound == true && !CmsCards.text(recordValues[input.name]).isEmpty)
+                .environment(\.cmsListShut, shut(input))
+                .disabled(shut(input) || input.lockWhenBound == true && !CmsCards.text(recordValues[input.name]).isEmpty)
         }
     }
 
@@ -3553,7 +3610,8 @@ struct CmsRecordFormSheet: View {
                                       formValues: showValues, labelFor: { self.input($0)?.displayLabel ?? $0 },
                                       fill: { values.fill($0) }, disabled: running || loading, inCard: isCardStyle,
                                       sharesRow: sharesRow, raised: raisedCards,
-                                      badge: badge(input), fixed: reviewPage?.fixed.contains(input.name) == true,
+                                      badge: reviewPage?.fixed.contains(input.name) == true ? nil : badge(input),
+                                      fixed: reviewPage?.fixed.contains(input.name) == true || shut(input),
                                       autoOpen: input.autoOpen == true && opensChoices,
                                       stepTitle: form?.steps.first { CmsFormSteps.inputNames($0).contains(input.name) }?.title,
                                       note: suggestionNote(input))
@@ -3963,7 +4021,7 @@ struct CmsRecordFormSheet: View {
                     .frame(maxWidth: .infinity, alignment: .leading)
                     .fixedSize(horizontal: false, vertical: true)
             } else {
-                CmsGrowingField(input: input, theme: runtime.theme, text: textBinding(input.name))
+                CmsKeptLinesField(input: input, theme: runtime.theme, before: baselineText(input.name), text: textBinding(input.name))
             }
         }
         .font(runtime.theme.font(size: 16, weight: .regular))
@@ -3972,7 +4030,7 @@ struct CmsRecordFormSheet: View {
         .background(runtime.theme.surfaceMuted, in: RoundedRectangle(cornerRadius: 8, style: .continuous))
         .cmsInspectorID("Cms.recordForm.multiline")
         #if os(iOS)
-        if readOnly == nil, let spec = input.attachments, runtime.mutationDefs[spec.add]?.action?.enabled == true {
+        if readOnly == nil, locked == nil, let spec = input.attachments, runtime.mutationDefs[spec.add]?.action?.enabled == true {
             CmsAttachmentField(spec: spec, runtime: runtime, params: attachmentParams(spec), waiting: $waitingFiles,
                                preview: $previewAttachment) { editor }
         } else { editor }
@@ -4438,7 +4496,7 @@ struct CmsRecordChoicePicker: View {
                               compact: input.look == "compact" || input.look == "compactCapsule",
                               capsule: input.look == "capsule" || input.look == "compactCapsule",
                               underlined: input.look == "underline", fallbackIcon: input.icon, sharesRow: sharesRow,
-                              readOnly: fixed, header: input.look == "header", badge: fixed ? nil : badge,
+                              readOnly: fixed, header: input.look == "header", badge: badge,
                               placeholder: input.placeholder, autoOpen: autoOpen && !fixed && !disabled)
         case "iconGrid", "colorGrid":
             CmsChoiceGrid(runtime: runtime, input: input, options: options, picture: picture, selection: $selection, disabled: disabled)
@@ -5115,7 +5173,7 @@ struct CmsRecordFormPresenter: ViewModifier {
             let delete = request.spec.deleteMutationSlug.flatMap { runtime.mutationDefs[$0] }
             CmsRecordFormSheet(
                 runtime: runtime, mutation: mutation, inputs: mutation.action?.inputs ?? [], values: values,
-                updates: request.updates,
+                locked: request.locked, updates: request.updates,
                 deleteMutation: delete,
                 deleteLabel: request.spec.deleteLabel,
                 editLabel: request.spec.editLabel,
@@ -5544,8 +5602,9 @@ struct CmsDropdownChoice: View {
                         }
                         .buttonStyle(.plain)
                         .cmsInspectorID("Cms.recordForm.dropdown.childOption")
-                    case .single(let option, _):
+                    case .single(let option, let groupKey):
                         let isSelected = selection == option.value
+                        let detail = query?.singleDetail(label: option.label, row: option.row, groupKey: groupKey)
                         Button {
                             selection = option.value
                             showingGroupedPopover = false
@@ -5556,7 +5615,7 @@ struct CmsDropdownChoice: View {
                                         .resizable()
                                         .frame(width: Self.menuTileSize, height: Self.menuTileSize)
                                 }
-                                choiceWords(option.label, weight: .semibold, option, describes: !hasTrailing)
+                                choiceWords(option.label, weight: .semibold, option, describes: !hasTrailing, detail: detail)
                                 Image(systemName: "checkmark")
                                     .font(.ripul(.footnote, weight: .semibold))
                                     .foregroundStyle(runtime.theme.formSelected(runtime.theme.accent))
@@ -5581,7 +5640,7 @@ struct CmsDropdownChoice: View {
     /// A choice's name with what stands at the row's end. The name takes a second line at the larger text sizes, and at the
     /// largest, where the two don't fit side by side, the other goes under it.
     @ViewBuilder
-    private func choiceWords(_ name: String, weight: Font.Weight, _ option: CmsFormChoice, describes: Bool) -> some View {
+    private func choiceWords(_ name: String, weight: Font.Weight, _ option: CmsFormChoice, describes: Bool, detail: String? = nil) -> some View {
         let under = typeSize.isAccessibilitySize
         let lines = typeSize > .large ? 2 : 1
         let layout = under ? AnyLayout(VStackLayout(alignment: .leading, spacing: 2)) : AnyLayout(HStackLayout(spacing: 12))
@@ -5591,7 +5650,7 @@ struct CmsDropdownChoice: View {
                     .font(runtime.theme.words(.body, weight: weight))
                     .foregroundStyle(.ripul(.text))
                     .lineLimit(lines)
-                if describes, let description = option.description {
+                if let description = detail ?? (describes ? option.description : nil) {
                     Text(description).font(runtime.theme.words(.footnote)).foregroundStyle(.ripul(.textSecondary)).lineLimit(lines)
                 }
             }

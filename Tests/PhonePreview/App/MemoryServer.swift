@@ -87,7 +87,9 @@ actor MemoryServer: SiteServer {
         return SiteVersion(json: .object(["versionId": .string("v1"), "seq": .number(1)]))
     }
     func discard(_ draft: SiteDraft) async throws { open.removeAll { $0.id == draft.id }; store[draft.id] = nil }
-    func versions(of siteId: String) async throws -> [SiteVersion] { [] }
+    func versions(of siteId: String) async throws -> [SiteVersion] {
+        kept.keys.sorted().compactMap { SiteVersion(json: .object(["versionId": .string($0), "seq": .number(1), "label": .string("Before the last one was published"), "createdAt": .string("2026-12-22T00:00:00.000Z")])) }
+    }
     func keepVersion(of siteId: String, label: String) async throws -> SiteVersion? { nil }
     func restore(_ version: SiteVersion, of siteId: String) async throws { store[siteId] = kept[version.id] }
     func delete(_ siteId: String) async throws { store[siteId] = nil; say("DELETED \(siteId)") }

@@ -93,12 +93,22 @@ public struct CmsChatFindingBlock: Equatable {
     public let defaultExpanded: Bool?
 }
 
+public struct CmsChatTerminalBlock: Equatable {
+    public let title: String?
+    public let subtitle: String?
+    public let command: String?
+    public let cwd: String?
+    public let machine: String?
+    public let runLabel: String?
+}
+
 public enum CmsChatBlock: Equatable {
     case chart(CmsChatChartBlock)
     case kpiStrip(CmsChatKpiStripBlock)
     case layout(CmsChatLayoutBlock)
     case bugForm(CmsChatBugFormBlock)
     case finding(CmsChatFindingBlock)
+    case terminal(CmsChatTerminalBlock)
 
     /// JSON dictionary representation matching `cmsChatBlocks.cases.json` expectations.
     public var caseJSON: [String: Any] {
@@ -190,6 +200,15 @@ public enum CmsChatBlock: Equatable {
             if let v = f.nextStep { out["nextStep"] = v }
             if let v = f.defaultExpanded { out["defaultExpanded"] = v }
             return out
+        case .terminal(let t):
+            var out: [String: Any] = ["type": "terminal"]
+            if let v = t.title { out["title"] = v }
+            if let v = t.subtitle { out["subtitle"] = v }
+            if let v = t.command { out["command"] = v }
+            if let v = t.cwd { out["cwd"] = v }
+            if let v = t.machine { out["machine"] = v }
+            if let v = t.runLabel { out["runLabel"] = v }
+            return out
         }
     }
 
@@ -224,6 +243,7 @@ public enum CmsChatBlocks {
     public static let maxKpiItems = 12
     public static let maxLayoutRows = 50
     public static let maxFindingFiles = 20
+    public static let maxTerminalCommandBytes = 16_384
 
     private static let paletteNames: Set<String> = Set(CmsPaletteRole.allCases.map(\.rawValue))
     private static let hexRegex = try! NSRegularExpression(pattern: #"^#(?:[0-9a-fA-F]{3}|[0-9a-fA-F]{6})$"#)
@@ -265,6 +285,8 @@ public enum CmsChatBlocks {
             return parseBugForm(raw)
         case "finding":
             return parseFinding(raw)
+        case "terminal":
+            return parseTerminal(raw)
         default:
             return .invalid("Unsupported block type: \(raw.string("type") ?? "")")
         }
@@ -565,6 +587,31 @@ public enum CmsChatBlocks {
             files: cleanStringList(raw["files"], maxItems: maxFindingFiles),
             nextStep: nonEmpty(raw["nextStep"]),
             defaultExpanded: raw.bool("defaultExpanded")
+        )))
+    }
+
+    private static func parseTerminal(_ raw: [String: CmsJSON]) -> CmsChatBlockParseResult {
+        var command: String?
+        if let rawCommand = raw["command"], rawCommand != .null {
+            guard case .string(let s) = rawCommand else {
+                return .invalid("command must be a string")
+            }
+            if s.utf8.count > maxTerminalCommandBytes {
+                return .invalid("command exceeds 16 KB limit")
+            }
+            let trimmed = s.trimmingCharacters(in: .whitespacesAndNewlines)
+            if !trimmed.isEmpty {
+                command = trimmed
+            }
+        }
+
+        return .ok(.terminal(CmsChatTerminalBlock(
+            title: nonEmpty(raw["title"]),
+            subtitle: nonEmpty(raw["subtitle"]),
+            command: command,
+            cwd: nonEmpty(raw["cwd"]),
+            machine: nonEmpty(raw["machine"]),
+            runLabel: nonEmpty(raw["runLabel"])
         )))
     }
 }

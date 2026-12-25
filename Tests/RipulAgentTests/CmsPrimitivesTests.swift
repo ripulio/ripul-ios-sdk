@@ -40,6 +40,44 @@ final class CmsPrimitivesTests: XCTestCase {
         }
     }
 
+    /// The web's test has the same tree.
+    func testAMenuBehindAnEntry() {
+        let tree = json([
+            "kind": "text", "text": "{name}",
+            "contextMenu": [
+                ["label": "Rename…", "action": ["open": ["host": "sites.rename"]]],
+                ["label": "Move to Folder", "sf": "folder",
+                 "menu": ["fromColumn": "places", "sfColumn": "sf", "checkedColumn": "here", "action": ["open": ["host": "sites.move", "params": ["to": "{id}"]]]]],
+                ["label": "More", "menu": [["label": "Copy", "action": ["open": ["host": "sites.copy"]]], ["label": "Deeper", "menu": [["label": "No", "action": ["close": true]]]]]],
+                ["label": "Nothing here", "menu": ["fromColumn": "none", "action": ["open": ["host": "x"]]]],
+            ],
+        ])
+        let row = json(["id": "s1", "name": "WAC", "places": [["id": "f1", "label": "Customers", "sf": "folder", "here": true], ["id": "f2", "label": "Tests"]]])?.objectValue
+        let menu = CmsPrimitives.resolve(tree, row: row).root?.contextMenu ?? []
+        XCTAssertEqual(menu.map(\.label), ["Rename…", "Move to Folder", "More"])
+        XCTAssertNil(menu.first?.items)
+        XCTAssertNil(menu[1].action)
+        XCTAssertEqual(menu[1].items?.map(\.label), ["Customers", "Tests"])
+        XCTAssertEqual(menu[1].items?.map(\.checked), [true, false])
+        XCTAssertEqual(menu[1].items?.map { $0.row?.string("id") }, ["f1", "f2"])
+        XCTAssertEqual(menu[1].items?.first?.row?.string("name"), "WAC", "with the card's own row under it")
+        XCTAssertEqual(menu[2].items?.map(\.label), ["Copy"], "one level deep")
+    }
+
+    func testWhatADropRefuses() {
+        func root(_ drop: [String: Any], _ row: [String: Any]) -> CmsPrimitive? {
+            CmsPrimitives.resolve(json(["kind": "text", "text": "{name}", "drop": drop]), row: json(row)?.objectValue).root
+        }
+        let action = ["open": ["host": "sites.drop"]]
+        let folder = root(["action": action, "refuseColumn": "has", "springLoad": true], ["name": "Customers", "has": ["site:1", "", "folder:9"]])
+        XCTAssertEqual(folder?.dropRefuses, ["site:1", "folder:9"])
+        XCTAssertEqual(folder?.springLoads, true)
+        let plain = root(["action": action], ["name": "Customers"])
+        XCTAssertNotNil(plain?.drop)
+        XCTAssertNil(plain?.dropRefuses)
+        XCTAssertEqual(plain?.springLoads, false)
+    }
+
     func testCutsPastTheDepthLimit() {
         var tree: CmsJSON = .object(["kind": .string("text"), "text": .string("deep")])
         for _ in 0..<(CmsPrimitives.maxDepth + 2) { tree = .object(["kind": .string("stack"), "children": .array([tree])]) }
@@ -73,7 +111,7 @@ final class CmsPrimitivesTests: XCTestCase {
         XCTAssertTrue(CmsPrimitives.capabilities.contains("node.segmented"))
         XCTAssertTrue(CmsPrimitives.capabilities.contains("node.timer"))
         XCTAssertTrue(CmsPrimitives.capabilities.contains("node.ring"))
-        XCTAssertEqual(CmsPrimitives.capabilities.count, 28)
+        XCTAssertEqual(CmsPrimitives.capabilities.count, 31)
         for kind in CmsPrimitives.kinds { XCTAssertTrue(CmsPrimitives.capabilities.contains("node." + kind)) }
         // What a node can do besides being drawn: said to the server with the kinds, once each.
         for feature in ["node.hold@1", "node.choice@1", "node.image.transparent@1", "node.timer.amount@1"] {
@@ -681,5 +719,84 @@ final class CmsPrimitivesTests: XCTestCase {
         XCTAssertEqual(left.label, "Ends in")
         XCTAssertTrue(CmsPrimitives.capabilities.contains("node.timer"))
         XCTAssertTrue(CmsPrimitives.featureCapabilities.contains("node.timer.amount@1"))
+    }
+
+    // MARK: - Controls that say what they now have
+
+    private func drawn(_ tree: [String: Any], _ row: [String: Any] = [:]) -> CmsPrimitive? { CmsPrimitives.resolve(json(tree), row: json(row)?.objectValue).root }
+
+    func testABoxToTypeInIsFilledFromItsRow() throws {
+        let save: [String: Any] = ["open": ["host": "settings.set"]]
+        let row: [String: Any] = ["now": "Hello {name}", "hint": "Name", "typing": true]
+        let box = try XCTUnwrap(drawn(["kind": "textField", "valueColumn": "now", "placeholder": "{hint}", "onChange": save, "onFocus": save, "focusColumn": "typing",
+                                       "commit": "end", "input": "url", "lines": 4, "align": "trailing"], row))
+        XCTAssertEqual(box.width, .fill)
+        XCTAssertEqual(box.text, "Hello {name}", "a column's words are nobody's template")
+        XCTAssertEqual([box.placeholder, box.input, box.align, box.style], ["Name", "url", "trailing", "body"])
+        XCTAssertEqual(box.lines, 4)
+        XCTAssertTrue(box.isFocused && box.commitsAtEnd && box.holdsTyping)
+        XCTAssertNotNil(box.onChange)
+        XCTAssertNotNil(box.onFocus)
+        let plain = try XCTUnwrap(drawn(["kind": "textField", "value": "{none}", "commit": "typing", "input": "text", "lines": 1, "focusColumn": "none"], row))
+        XCTAssertEqual(plain.text, "")
+        XCTAssertFalse(plain.isFocused || plain.commitsAtEnd)
+        XCTAssertNil(plain.input)
+        XCTAssertNil(plain.lines)
+        XCTAssertEqual(drawn(["kind": "textField", "lines": 400])?.lines, 20)
+        XCTAssertEqual(drawn(["kind": "stack", "children": [["kind": "row", "children": [["kind": "textField"]]]]])?.holdsTyping, true, "what it is in knows")
+        XCTAssertEqual(drawn(["kind": "stack", "children": [["kind": "text", "text": "a"]]])?.holdsTyping, false)
+    }
+
+    func testANumberIsSteppedWithinItsEnds() throws {
+        func at(_ tree: [String: Any], _ row: [String: Any] = [:]) throws -> CmsPrimitive { try XCTUnwrap(drawn(["kind": "stepper"].merging(tree) { $1 }, row)) }
+        var seats = try at(["valueColumn": "seats", "minColumn": "least", "max": 4], ["seats": "3", "least": 1])
+        XCTAssertEqual([seats.number, seats.low, seats.high, seats.step], [3, 1, 4, 1])
+        XCTAssertEqual([seats.stepped(by: 1), seats.stepped(by: -1)], [4, 2])
+        seats.number = 4
+        XCTAssertEqual(seats.stepped(by: 1), 4)
+        XCTAssertEqual(try at(["value": "0.2", "step": 0.1]).stepped(by: 1), 0.3)
+        XCTAssertEqual(try at(["value": "1.25", "step": 0.5]).stepped(by: -1), 0.75)
+        let unset = try at(["value": "{none}", "min": 100, "step": 0])
+        XCTAssertNil(unset.number)
+        XCTAssertEqual(unset.step, 1)
+        XCTAssertEqual([unset.stepped(by: 1), unset.stepped(by: -1)], [101, 100])
+    }
+
+    func testTheChoicesAndColoursOfARow() throws {
+        let save: [String: Any] = ["open": ["host": "settings.set"]]
+        XCTAssertEqual(drawn(["kind": "colorWell", "valueColumn": "ink", "alpha": true], ["ink": "#0F766E80"])?.text, "#0F766E80")
+        XCTAssertNil(drawn(["kind": "colorWell", "value": "{ink}"])?.text)
+
+        let ways: [[String: Any]] = [["value": "", "label": "Auto {x}"], ["value": "left", "label": "Left", "sf": "text.alignleft", "material": "format_align_left"], ["value": "right"]]
+        let choices = try XCTUnwrap(drawn(["kind": "segmented", "value": "{now}", "optionsColumn": "ways", "onChange": save], ["key": "align", "now": "left", "ways": ways])?.segmentedOptions)
+        XCTAssertEqual(choices.map(\.value), ["", "left"], "none of them may be one to choose")
+        XCTAssertEqual(choices.map(\.label), ["Auto {x}", "Left"])
+        XCTAssertEqual(choices.map(\.sf), [nil, "text.alignleft"])
+        XCTAssertEqual(choices.first?.row?.string("key"), "align")
+        XCTAssertEqual(choices.last?.row?.string("value"), "left")
+        let own = drawn(["kind": "segmented", "value": "a", "onChange": save, "options": [["value": "a", "label": "A", "action": ["run": "go"]], ["value": "b", "label": "B"], ["value": "", "label": "None"]]])
+        XCTAssertEqual(own?.segmentedOptions?.map { $0.action?.objectValue?.string("run") }, ["go", nil])
+        XCTAssertEqual(own?.segmentedOptions?.map { $0.row?.string("value") }, [nil, "b"])
+
+        let menu: [String: Any] = ["fromColumn": "inks", "key": "name", "labelColumn": "name", "colorColumn": "hex", "action": save]
+        let inks = drawn(["kind": "text", "text": "Ink", "menu": menu, "widthColumn": "wide"], ["wide": 40, "inks": [["name": "Brand", "hex": "#0F766E"], ["name": "None"]]])
+        XCTAssertEqual(inks?.menu?.map(\.color), ["#0F766E", nil])
+        XCTAssertEqual(inks?.width, .points(40))
+        XCTAssertEqual(drawn(["kind": "text", "text": "Ink", "widthColumn": "wide"])?.width, .fit)
+    }
+
+    func testAnEchoIsNoNews() {
+        var echo = CmsEcho()
+        echo.say("a")
+        echo.say("ab")
+        XCTAssertFalse(echo.isNews("a"), "a letter ago")
+        XCTAssertEqual(echo.said, ["ab"])
+        XCTAssertFalse(echo.isNews("ab"))
+        XCTAssertTrue(echo.isNews("Theirs"))
+        echo.say("b")
+        XCTAssertTrue(echo.isNews("Theirs, again"))
+        XCTAssertEqual(echo.said, [], "what was on its way when somebody else set it is over")
+        XCTAssertEqual(CmsHex.of(.init(red: 1, green: 0, blue: 0.5)), "#FF0080")
+        XCTAssertEqual(CmsHex.of(.init(red: 1, green: 0, blue: 0.5, opacity: 0.5)), "#FF008080")
     }
 }

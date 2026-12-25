@@ -284,6 +284,7 @@ struct CmsBlockView: View {
                 .modifier(CmsPinnedPlaceModifier(block: block))
                 // View Explorer: every block reports `Cms.<type>.<slug>` so the
                 // inspector can name it (the native twin of `data-ui`).
+                .modifier(CmsNameAround(isKept: block.keepsItsOwnName))
                 .cmsInspectorID("Cms.\(block.type).\(block.slug ?? block.id)")
                 .modifier(CmsBlockPlaceModifier(blockId: block.id))
             if runtime.isDesignMode {

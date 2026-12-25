@@ -15,6 +15,58 @@ extension AgentBridge {
         return (true, newChatId, nil)
     }
 
+    public struct MigrateProviderOutcome: Sendable {
+        public let success: Bool
+        public let mode: String
+        public let newChatId: String?
+        public let targetProvider: String?
+        public let targetModelId: String?
+        public let transferredTurns: Int?
+        public let seamMessage: String?
+        public let error: String?
+    }
+
+    /// Move (in place) or fork a CLI conversation onto a different CLI provider
+    /// (`claude-cli`, `codex-shared-cli`, or `antigravity-cli`) on the same Mac.
+    public func migrateChatProvider(
+        sourceChatId: String,
+        targetProvider: String,
+        targetModelId: String? = nil,
+        mode: String = "move",
+        displayName: String? = nil,
+        sourceMachineId: String? = nil,
+        sourceProvider: String? = nil
+    ) async -> MigrateProviderOutcome {
+        let reply = await callPage(
+            "__ripulMigrateChatProvider",
+            [sourceChatId, targetProvider, targetModelId, mode, displayName, sourceMachineId, sourceProvider],
+            .orElse("{success:false, error:'not ready'}")
+        )
+        if let reason = reply.failure() {
+            return MigrateProviderOutcome(
+                success: false, mode: mode, newChatId: nil, targetProvider: targetProvider,
+                targetModelId: targetModelId, transferredTurns: nil, seamMessage: nil, error: reason
+            )
+        }
+        let dict = reply.dictionary ?? [:]
+        let ok = reply.succeeded
+        let outcome = MigrateProviderOutcome(
+            success: ok,
+            mode: (dict["mode"] as? String) ?? mode,
+            newChatId: (dict["newChatId"] as? String) ?? (dict["chatId"] as? String),
+            targetProvider: (dict["targetProvider"] as? String) ?? targetProvider,
+            targetModelId: dict["targetModelId"] as? String,
+            transferredTurns: (dict["transferredTurns"] as? NSNumber)?.intValue,
+            seamMessage: dict["seamMessage"] as? String,
+            error: ok ? nil : (dict["error"] as? String ?? "Provider move failed")
+        )
+        if outcome.success {
+            NSLog("[AgentBridge] migrateChatProvider (%@): %@ → %@ (chat=%@)",
+                  outcome.mode, sourceChatId, targetProvider, outcome.newChatId ?? sourceChatId)
+        }
+        return outcome
+    }
+
     /// Move a CLI session from its machine to a different one. Once the target
     /// holds it, the original is removed from its Mac. `progressId` names the
     /// move so `moveProgress(id:)` can read where it is while this awaits.

@@ -17,22 +17,23 @@ struct SitePublishView: View {
 
     private var editor: SiteEditor { workspace.editor }
 
+    private var isReady: Bool {
+        guard let report else { return false }
+        return !report.changes.isEmpty && report.problems.isEmpty && report.clashes.allSatisfy { choices[$0.id] != nil }
+    }
+
     var body: some View {
         NavigationStack {
-            Group {
-                if let report { content(report) }
-                else if let problem { ContentUnavailableView(themed: "Couldn't compare it", systemImage: "exclamationmark.triangle", description: Text(verbatim: problem)) }
-                else { ProgressView("Comparing with the live site…").frame(maxWidth: .infinity, maxHeight: .infinity) }
-            }
-            .background(Color.ripul(.canvas))
-            .navigationTitle("Publish")
-            .navigationBarTitleDisplayMode(.inline)
-            .toolbar {
-                ToolbarItem(placement: .cancellationAction) { Button("Cancel", systemImage: "xmark") { dismiss() } }
-                ToolbarItem(placement: .destructiveAction) {
-                    if editor.draft != nil { Button("Discard Draft", role: .destructive) { asksToDiscard = true } }
+            SitesPage(slug: "site_publish", rows: rows, isSheet: true, act: act)
+                .background(Color.ripul(.surfaceSunken))
+                .navigationTitle("Publish")
+                .navigationBarTitleDisplayMode(.inline)
+                .toolbar {
+                    ToolbarItem(placement: .cancellationAction) { Button("Cancel", systemImage: "xmark") { dismiss() } }
+                    ToolbarItem(placement: .confirmationAction) {
+                        if isPublishing { ProgressView() } else { Button("Publish", action: publish).disabled(!isReady).accessibilityIdentifier("Sites.publish.go") }
+                    }
                 }
-            }
         }
         .task { await compare() }
         .ripulConfirmationDialog("Throw this draft away?", isPresented: $asksToDiscard, titleVisibility: .visible) {
@@ -42,85 +43,40 @@ struct SitePublishView: View {
         .accessibilityIdentifier("Sites.publish")
     }
 
-    private func content(_ report: SiteReport) -> some View {
-        VStack(spacing: 0) {
-            List {
-                if !report.problems.isEmpty {
-                    Section(themed: "To put right first") {
-                        ForEach(report.problems, id: \.self) { Label($0, systemImage: "exclamationmark.triangle").foregroundStyle(.ripul(.danger)) }
-                    }
-                    .ripulThemedListRows()
-                }
-                if !report.clashes.isEmpty {
-                    Section {
-                        ForEach(report.clashes) { clash($0) }
-                    } header: { RipulSectionHeader { Text("Also changed on the live site") } } footer: {
-                        RipulSectionFooter { Text("Someone published a change to the same thing since this draft was made. Choose which to keep.") }
-                    }
-                    .ripulThemedListRows()
-                }
-                Section(themed: report.changes.isEmpty ? "Nothing to publish yet" : "Changes") {
-                    ForEach(report.changes) { line($0) }
-                }
-                .ripulThemedListRows()
-            }
-            .ripulThemedList()
-            if let problem { Text(verbatim: problem).font(.ripul(SiteText.label)).foregroundStyle(.ripul(.danger)).padding(.horizontal, 20).padding(.top, 8) }
-            Button { publish() } label: {
-                HStack(spacing: 8) {
-                    if isPublishing { ProgressView().controlSize(.small) }
-                    Text("Publish to the Live Site")
-                }
-                .frame(maxWidth: .infinity)
-            }
-            .ripulProminentButtonStyle()
-            .disabled(report.changes.isEmpty || !report.problems.isEmpty || !report.clashes.allSatisfy { choices[$0.id] != nil } || isPublishing)
-            .padding(16)
+    // MARK: - Ripul's `site_publish` page
+
+    /// What has to be put right, what to choose between, and what changes.
+    private var rows: [String: SitesListRows.Rows] {
+        func yes(_ holds: Bool) -> CmsJSON { .string(holds ? "true" : "false") }
+        func line(_ key: String, _ section: String, _ kind: String, _ title: String, _ look: (sf: String, material: String, ink: String, sign: String), _ details: [String] = [],
+                  foot: String = "", _ more: [String: CmsJSON] = [:]) -> [String: CmsJSON] {
+            let shown = details.prefix(6) + (details.count > 6 ? ["and \(details.count - 6) more"] : [])
+            return ["key": .string(key), "section": .string(section), "kind": .string(kind), "title": .string(title),
+                    "sf": .string(look.sf), "material": .string(look.material), "ink": .string(look.ink), "sign": .string(look.sign), "foot": .string(foot),
+                    "details": .array(shown.enumerated().map { .object(["id": .string("\($0)"), "words": .string($1)]) })].merging(more) { $1 }
         }
+        let problems = (report?.problems ?? []).enumerated().map { line("problem \($0)", "To put right first", "problem", $1, ("exclamationmark.triangle", "warning", "error", "Problem")) }
+        let clashes = (report?.clashes ?? []).map { clash in
+            line(clash.id, "Also changed on the live site", "clash", clash.title, ("arrow.triangle.branch", "call_split", "warning", "Changed twice"), clash.place.map { [$0] } ?? [],
+                 foot: "Someone published a change to the same thing since this draft was made. Choose which to keep.",
+                 ["mine": .string(clash.mine), "live": .string(clash.live), "chosen": .string(choices[clash.id].map { $0 == .mine ? "mine" : "live" } ?? "")])
+        }
+        let changes = (report?.changes ?? []).map { change in
+            line(change.id, "Changes", "change", change.title, change.kind == .added ? ("plus.circle.fill", "add_circle", "success", "Added")
+                : change.kind == .removed ? ("minus.circle.fill", "remove_circle", "error", "Deleted") : ("pencil.circle.fill", "edit", "primary", "Changed"), change.details,
+                 foot: "Published, they are on the live site at once.")
+        }
+        let isEmpty = report != nil && problems.isEmpty && clashes.isEmpty && changes.isEmpty
+        return ["host:site_publish": problems + clashes + changes,
+                "host:site_publish_state": [["isWaiting": yes(report == nil && problem == nil), "isBroken": yes(problem != nil), "problem": .string(problem ?? ""), "isEmpty": yes(isEmpty), "hasDraft": yes(editor.draft != nil)]]]
     }
 
-    private func line(_ change: SiteReport.Change) -> some View {
-        HStack(alignment: .firstTextBaseline, spacing: 10) {
-            Image(systemName: change.kind == .added ? "plus.circle.fill" : change.kind == .removed ? "minus.circle.fill" : "pencil.circle.fill")
-                .foregroundStyle(change.kind == .added ? .ripul(.success) : change.kind == .removed ? .ripul(.danger) : .ripul(.accent))
-                .accessibilityLabel(change.kind == .added ? "Added" : change.kind == .removed ? "Deleted" : "Changed")
-            VStack(alignment: .leading, spacing: 3) {
-                Text(verbatim: change.title).font(.ripul(SiteText.row)).foregroundStyle(.ripul(.text))
-                ForEach(Array(change.details.prefix(6).enumerated()), id: \.offset) { Text(verbatim: $1).font(.ripul(SiteText.small)).foregroundStyle(.ripul(.textSecondary)) }
-                if change.details.count > 6 { Text("and \(change.details.count - 6) more").font(.ripul(SiteText.small)).foregroundStyle(.ripul(.textSecondary)) }
-            }
-            Spacer(minLength: 0)
+    private func act(_ name: String, _ said: [String: CmsJSON]) {
+        switch name {
+        case "publish.keep": if let id = said.string("id") { choices[id] = said.string("side") == "mine" ? .mine : .live }
+        case "publish.discard": asksToDiscard = true
+        default: break
         }
-        .accessibilityElement(children: .combine)
-    }
-
-    /// What it is, then each side's version as a row to choose.
-    @ViewBuilder
-    private func clash(_ clash: SiteReport.Clash) -> some View {
-        VStack(alignment: .leading, spacing: 2) {
-            Text(verbatim: clash.title).font(.ripul(SiteText.row, weight: .semibold)).foregroundStyle(.ripul(.text))
-            if let place = clash.place { Text(verbatim: place).font(.ripul(SiteText.small)).foregroundStyle(.ripul(.textSecondary)) }
-        }
-        side("Yours", clash.mine, .mine, of: clash)
-        side("The live site's", clash.live, .live, of: clash)
-    }
-
-    private func side(_ whose: LocalizedStringKey, _ words: String, _ preference: SitePreference, of clash: SiteReport.Clash) -> some View {
-        let isChosen = choices[clash.id] == preference
-        return Button { choices[clash.id] = preference } label: {
-            HStack(alignment: .firstTextBaseline, spacing: 8) {
-                Image(systemName: isChosen ? "checkmark.circle.fill" : "circle").foregroundStyle(isChosen ? .ripul(.accent) : .ripul(.textTertiary))
-                VStack(alignment: .leading, spacing: 1) {
-                    Text(whose).font(.ripul(SiteText.small)).foregroundStyle(.ripul(.textSecondary))
-                    Text(verbatim: words).font(.ripul(SiteText.label)).foregroundStyle(.ripul(.text)).fixedSize(horizontal: false, vertical: true)
-                }
-                Spacer(minLength: 0)
-            }
-            .contentShape(Rectangle())
-        }
-        .buttonStyle(.plain)
-        .accessibilityAddTraits(isChosen ? .isSelected : [])
-        .accessibilityIdentifier("Sites.publish.\(preference == .mine ? "mine" : "live")")
     }
 
     private func compare() async {

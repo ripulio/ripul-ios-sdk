@@ -26,6 +26,11 @@ struct SiteShelf: Equatable, Sendable {
     /// Those that weren't put away, in the order they come in.
     private(set) var out: [Row] = []
     private(set) var away: [Row] = []
+    /// The card each site is on, its own or that of the site it goes with.
+    private var cards: [SiteSummary.ID: Row] = [:]
+    /// Those that were put away have a folder too, for as long as there is one. Nobody made it: it has this name, and stays
+    /// where it is.
+    static let awayFolder = SiteFolder(id: "away", name: "Put Away")
     /// By name.
     let folders: [SiteFolder]
     /// The folder each folder is in, for those that are in one.
@@ -50,6 +55,7 @@ struct SiteShelf: Equatable, Sendable {
             guard mains[site.id].map({ mains[$0] != nil }) ?? true else { continue }
             let row = Row(site: site, parts: mains[site.id] == nil ? parts[site.id] ?? [] : [], folder: folder(of: site))
             if site.isAway { away.append(row) } else { out.append(row) }
+            for one in [site] + row.parts { cards[one.id] = row }
         }
     }
 
@@ -70,12 +76,14 @@ struct SiteShelf: Equatable, Sendable {
 
     // MARK: - Folders
 
-    func folder(_ id: SiteFolder.ID?) -> SiteFolder? { id.flatMap { id in folders.first { $0.id == id } } }
+    func folder(_ id: SiteFolder.ID?) -> SiteFolder? {
+        id == Self.awayFolder.id ? away.isEmpty ? nil : Self.awayFolder : id.flatMap { id in folders.first { $0.id == id } }
+    }
 
     /// The folders in one, or at the top.
     func folders(in parent: SiteFolder.ID?) -> [SiteFolder] { folders.filter { above[$0.id] == parent } }
 
-    func rows(in folder: SiteFolder.ID?) -> [Row] { out.filter { $0.folder == folder } }
+    func rows(in folder: SiteFolder.ID?) -> [Row] { folder == Self.awayFolder.id ? away : out.filter { $0.folder == folder } }
 
     /// The folder a site is seen in: its own, or that of the site it goes with.
     func place(of site: SiteSummary.ID) -> SiteFolder.ID? { card(of: site)?.folder }
@@ -121,6 +129,15 @@ struct SiteShelf: Equatable, Sendable {
             case .folder(let id): "ripul.siteFolder:\(id)"
             }
         }
+
+        init?(text: String) {
+            guard let spot = Spot(text: text) else { return nil }
+            switch spot {
+            case .site(let id): self = .site(id)
+            case .folder(let id?): self = .folder(id)
+            case .folder(nil), .away: return nil
+            }
+        }
     }
 
     /// Where it is let go of.
@@ -130,6 +147,22 @@ struct SiteShelf: Equatable, Sendable {
         case site(SiteSummary.ID)
         /// With those that were put away.
         case away
+
+        /// As the page has it: the words of the thing that stands there, or of a folder with no name for the top.
+        var text: String {
+            switch self {
+            case .site(let id): Thing.site(id).text
+            case .folder(let id): Thing.folder(id ?? "").text
+            case .away: Thing.folder(SiteShelf.awayFolder.id).text
+            }
+        }
+
+        init?(text: String) {
+            func after(_ start: String) -> String? { text.hasPrefix(start) ? String(text.dropFirst(start.count)) : nil }
+            if let id = after(Thing.site("").text), !id.isEmpty { self = .site(id) }
+            else if let id = after(Thing.folder("").text) { self = .folder(id.isEmpty ? nil : id) }
+            else { return nil }
+        }
     }
 
     /// What then happens to it.
@@ -140,12 +173,18 @@ struct SiteShelf: Equatable, Sendable {
         case away
     }
 
-    /// The card a site is on, its own or that of the site it goes with.
-    private func card(of site: SiteSummary.ID) -> Row? { (out + away).first { $0.id == site || $0.parts.contains { $0.id == site } } }
+    private func card(of site: SiteSummary.ID) -> Row? { cards[site] }
+
+    /// Whatever can't be let go of there, or would change nothing.
+    func refused(at spot: Spot) -> [Thing] {
+        ((out + away).map { .site($0.id) } + folders.map { .folder($0.id) }).filter { landing(of: $0, on: spot) == nil }
+    }
 
     /// Nil where it changes nothing, or can't go.
     func landing(of thing: Thing, on spot: Spot) -> Landing? {
         switch (thing, spot) {
+        case (_, .folder(Self.awayFolder.id)):
+            return landing(of: thing, on: .away)
         case (.site(let id), .folder(let target)):
             guard let row = card(of: id), row.site.isAway || row.folder != target, target == nil || folder(target) != nil else { return nil }
             return .into(target)

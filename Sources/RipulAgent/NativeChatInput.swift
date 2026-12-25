@@ -4745,9 +4745,11 @@ public enum ComposerFrost {
     public static let defaultsKey = "ripul.composerFrost"
     /// Where the slider starts: the ultra-thin material at 0.6, as before the setting.
     public static let standard = 0.3
-    /// The lower half of the slider fades the material in, from clear to fully
-    /// blurred; the upper half lays the theme's card colour over it, up to `maxCard`.
+    /// Where a composer still draws a material under clear glass (`oneGlass` false), it fades
+    /// in up to here. With one glass, anything above 0 is the glass's own frosting, which has
+    /// no steps, so the card colour is what makes each step past `standard` count.
     static let materialSpan = 0.5
+    /// The theme's card colour at the end of the slider.
     static let maxCard = 0.9
 
     static func materialOpacity(_ frost: Double) -> Double {
@@ -4755,10 +4757,10 @@ public enum ComposerFrost {
     }
 
     static func cardOpacity(_ frost: Double) -> Double {
-        max(min(frost, 1) - materialSpan, 0) / (1 - materialSpan) * maxCard
+        max(min(frost, 1) - standard, 0) / (1 - standard) * maxCard
     }
 
-    /// The card colour over the glass, as far as `frost` takes it: nothing in the lower half.
+    /// The card colour over the glass, as far as `frost` takes it: nothing up to `standard`.
     @ViewBuilder static func card<S: Shape>(_ frost: Double, in shape: S) -> some View {
         let opacity = cardOpacity(frost)
         if opacity > 0 { shape.fill(.ripul(.surface)).opacity(opacity) }

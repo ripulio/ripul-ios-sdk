@@ -40,6 +40,7 @@ struct SiteWorkspaceView: View {
             #endif
         }
         .background(workspace.app == nil ? Color.ripul(.canvas) : .clear)
+        .modifier(SiteNewPage(workspace: workspace))
         #if targetEnvironment(macCatalyst)
         // An iPhone's are all `SitePhoneWorkspace`'s: only one can be up there.
         .ripulSheet(item: $workspace.adds) { SiteAddView(workspace: workspace, to: $0) }
@@ -104,7 +105,6 @@ struct SiteWorkspaceView: View {
     private func panel(_ panel: SitePanel) -> some View {
         switch panel {
         case .publish: SitePublishView(workspace: workspace) { undoes = $0 }
-        case .newPage: SiteNewPageView(workspace: workspace)
         case .versions: SiteVersionsView(workspace: workspace) { open(nil, $0) }
         case .signIn(let door):
             if let signIn = workspace.showing.signIn(at: door) {
@@ -149,12 +149,11 @@ struct SiteAddView: View {
 }
 
 enum SitePanel: Identifiable, Hashable {
-    case publish, newPage, versions, signIn(SiteDoor)
+    case publish, versions, signIn(SiteDoor)
 
     var id: String {
         switch self {
         case .publish: "publish"
-        case .newPage: "newPage"
         case .versions: "versions"
         case .signIn(let door): "signIn " + door.id
         }
@@ -166,7 +165,7 @@ enum SitePanel: Identifiable, Hashable {
     /// A few boxes to fill in, and not a page to read.
     var isForm: Bool {
         switch self {
-        case .newPage, .signIn: true
+        case .signIn: true
         case .publish, .versions: false
         }
     }

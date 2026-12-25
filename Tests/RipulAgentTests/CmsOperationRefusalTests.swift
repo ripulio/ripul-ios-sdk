@@ -190,6 +190,102 @@ final class CmsOperationRefusalTests: XCTestCase {
         XCTAssertEqual(asked, [true, false, false])
     }
 
+    /// The connection ended it, and it looks at what is there first: a host may let it wait and send it again, as one that never left
+    /// the phone. The words the trace has already are kept.
+    func testAHostIsToldWhenASaveThatMayBeSentAgainLostItsConnection() async throws {
+        struct Broken: Error {}
+        let fresh = #","resume":{"fresh":true}"#
+        let cases: [(String, Error, Bool)] = [(fresh, URLError(.timedOut), true), (fresh, URLError(.networkConnectionLost), true),
+                                              (fresh, URLError(.notConnectedToInternet), true), (fresh, Broken(), false),
+                                              (fresh, Runner.Failure.refused, false), ("", URLError(.timedOut), false)]
+        for (plan, trouble, waits) in cases {
+            var fails = true
+            let child = write(plan).replacingOccurrences(of: #""slug":"write""#, with: #""slug":"one""#)
+            let parent = #"{"schemaVersion":1,"slug":"all","kind":"write","inputs":[],"allowedOrigins":["test"],"resume":{"fresh":true},"steps":[{"id":"do","kind":"operation","operationSlug":"one","inputs":{"id":3}}],"output":true}"#
+            let runner = try Runner(functions: [], apiOperations: [json(write(plan)), json(child), json(parent)], host: .init(origin: "test", send: { _ in
+                if fails { throw trouble }
+                return ["ok": .bool(true)]
+            }))
+            do { _ = try await runner.run("write", inputs: ["id": .number(1)], writing: true); XCTFail("Nothing went wrong") } catch {}
+            XCTAssertEqual(runner.lostToConnection("write"), waits, "\(plan) \(trouble)")
+            let sent = !Runner.refused(trouble) && !CmsOfflineError.isPreSendNetworkError(trouble)
+            XCTAssertEqual(runner.mayHaveChanged("write"), sent, "\(trouble)")
+            XCTAssertEqual(runner.lastFailureTrace(for: "write")?.stepId, "change")
+            do { _ = try await runner.run("all", inputs: [:], writing: true); XCTFail("Nothing went wrong") } catch {}
+            XCTAssertEqual(runner.lostToConnection("all"), CmsOfflineError.isConnectionError(trouble), "through what it calls")
+            XCTAssertEqual(runner.mayHaveChanged("all"), sent, "\(trouble)")
+            fails = false
+            guard waits else { continue }
+            _ = try await runner.run("write", inputs: ["id": .number(1)], writing: true)
+            XCTAssertFalse(runner.lostToConnection("write"), "it is done")
+        }
+        XCTAssertFalse(CmsOfflineError.isConnectionError(URLError(.badServerResponse)))
+        XCTAssertFalse(CmsOfflineError.isConnectionError(Broken()))
+    }
+
+    /// The same when what came back was lost as it was read again, after the save itself was answered.
+    func testALostReadingBackIsTheConnectionsToo() async throws {
+        let plan = """
+        {"schemaVersion":1,"slug":"save","kind":"write","inputs":[],"allowedOrigins":["test"],"resume":{"fresh":true},
+         "steps":[{"id":"change","kind":"http","method":"PUT","originId":"test","path":"/records","body":{},"successPath":"ok","marksAcknowledged":true},
+          {"id":"again","kind":"http","method":"GET","originId":"test","path":"/records","extract":{"rows":{"type":"array","paths":["rows"]}}}],"output":true}
+        """
+        let runner = try Runner(functions: [], apiOperations: [json(plan)], host: .init(origin: "test", send: { request in
+            if request.method == "GET" { throw URLError(.timedOut) }
+            return ["ok": .bool(true)]
+        }))
+        do { _ = try await runner.run("save", inputs: [:], writing: true); XCTFail("Nothing was lost") }
+        catch { XCTAssertEqual(error as? Runner.Failure, .unconfirmed) }
+        XCTAssertTrue(runner.lostToConnection("save"))
+    }
+
+    /// What it sent may have got through, so what it was about to clear is read again, as after an answer. A refusal changed nothing.
+    func testASaveWhoseAnswerIsLostClearsWhatItWasAboutTo() async throws {
+        let read = """
+        {"schemaVersion":1,"slug":"list","kind":"read","inputs":[{"name":"id","type":"integer","required":true}],"allowedOrigins":["test"],
+         "cache":{"scope":"list","key":{"ref":"$input.id"},"ttlSeconds":300},
+         "steps":[{"id":"rows","kind":"http","method":"GET","originId":"test","path":"/records","query":{"id":{"ref":"$input.id"}}}],"output":true}
+        """
+        // The second of what it clears is named by an answer that never came.
+        let clear = #",{"id":"clear","kind":"invalidate","queries":["records"],"scopes":[{"cache":"list","key":{"ref":"$input.id"}},{"cache":"other","key":{"ref":"$steps.change.id"}}]}"#
+        let save = write(#","resume":{"fresh":true}"#).replacingOccurrences(of: #""successPath":"ok"}"#,
+                                                                           with: #""successPath":"ok","extract":{"id":{"paths":["id"]}}}"# + clear)
+        for (trouble, asks, told) in [(URLError(.timedOut) as Error, 2, [["records"]]), (Runner.Failure.refused, 1, []), (URLError(.cannotFindHost), 1, [])] {
+            var reads = 0, invalidated = [[String]]()
+            let runner = try Runner(functions: [], apiOperations: [json(read), json(save)], host: .init(origin: "test", send: { request in
+                guard request.method == "GET" else { throw trouble }
+                reads += 1
+                return ["ok": .bool(true)]
+            }), invalidate: { invalidated.append($0) })
+            _ = try await runner.run("list", inputs: ["id": .number(1)], writing: false)
+            do { _ = try await runner.run("write", inputs: ["id": .number(1)], writing: true); XCTFail("Nothing went wrong") } catch {}
+            _ = try await runner.run("list", inputs: ["id": .number(1)], writing: false)
+            XCTAssertEqual(reads, asks, "\(trouble)")
+            XCTAssertEqual(invalidated, told, "\(trouble)")
+        }
+    }
+
+    /// Two saves in a row, and the service turns the second away. The first is there, so it isn't that nothing was done, nor that nobody
+    /// knows. One that keeps its place says it is in doubt, as before.
+    func testOneThatIsTurnedAwayPartOfTheWaySaysSo() async throws {
+        for (plan, expected) in [(#","resume":{"fresh":true}"#, Runner.Failure.checkpoint), ("", .uncertain)] {
+            let both = """
+            {"schemaVersion":1,"slug":"both","kind":"write","inputs":[],"allowedOrigins":["test"]\(plan),"feedback":{"checkpoint":"Part of it was saved."},
+             "steps":[{"id":"first","kind":"http","method":"PUT","originId":"test","path":"/first","body":{},"successPath":"ok"},
+              {"id":"second","kind":"http","method":"PUT","originId":"test","path":"/second","body":{},"successPath":"ok"}],"output":true}
+            """
+            let runner = try Runner(functions: [], apiOperations: [json(both)], host: .init(origin: "test", send: { request in
+                if request.path == "/second" { throw Runner.Refusal("Not that.") }
+                return ["ok": .bool(true)]
+            }))
+            do { _ = try await runner.run("both", inputs: [:], writing: true); XCTFail("The second was turned away") }
+            catch { XCTAssertEqual(error as? Runner.Failure, expected) }
+            XCTAssertFalse(runner.lostToConnection("both"))
+            XCTAssertTrue(runner.mayHaveChanged("both"))
+            XCTAssertEqual(runner.feedback(for: "both", failure: .checkpoint), "Part of it was saved.")
+        }
+    }
+
     func testOnlyADefiniteAnswerIsARefusal() {
         XCTAssertTrue(Runner.refused(Runner.Failure.refused))
         for other in [Runner.Failure.uncertain, .unconfirmed, .blocked, .checkpoint] { XCTAssertFalse(Runner.refused(other)) }

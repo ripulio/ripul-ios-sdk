@@ -90,6 +90,8 @@ public final class SiteWorkspace: ObservableObject {
     @Published var adds: SiteAddition?
     /// The sheet that is up: the bar over the page asks for one as the page itself does.
     @Published var sheet: SitePanel?
+    /// The name of a new page is being asked for (`SiteNewPage`).
+    @Published var isNamingPage = false
     /// Several phones at once, each smaller, on an iPhone.
     @Published var isWide = false { didSet { if isWide != oldValue { together() } } }
     /// What is done on one of them is done on the others (`SitePhoneSync`).

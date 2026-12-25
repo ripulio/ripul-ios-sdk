@@ -32,8 +32,6 @@ final class SitesModel: ObservableObject {
     /// The folder being given a name, and the one asked to be deleted.
     @Published var naming: FolderNaming?
     @Published var folderRemoval: SiteFolder?
-    /// What a finger or a pointer picked up last (`SitesSpot`).
-    var lifted: SiteShelf.Thing?
 
     /// The folders gone into, the outermost first. On an iPhone each has a page, which slides in over the one before.
     struct FolderPage: Identifiable, Equatable {
@@ -330,10 +328,11 @@ final class SitesModel: ObservableObject {
         Task { removal = SiteRemoval(of: site, among: sites ?? [], keys: await keys()) }
     }
 
-    func delete(_ site: SiteSummary) async throws {
-        try await server.delete(site.id)
-        list?.sites.removeAll { $0.id == site.id }
-        siteKeys = nil
+    func delete(_ site: SiteSummary) {
+        change { $0.sites.removeAll { $0.id == site.id } } _: { [weak self, server] in
+            try await server.delete(site.id)
+            self?.siteKeys = nil
+        }
     }
 
     func close() {

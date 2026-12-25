@@ -257,8 +257,14 @@ struct CmsAttachmentField<Editor: View>: View {
         opening = item.id
         Task { @MainActor in
             defer { opening = nil }
-            do { preview = try await CmsFormAttachment.fetched(url, named: item.name) }
-            catch { problem = "This attachment couldn't be opened. Check your connection and try again." }
+            do {
+                do { preview = try await CmsFormAttachment.fetched(url, named: item.name) } catch URLError.badServerResponse {
+                    // Its address lasts minutes, and the form may have been open for longer: the new one is asked for, once.
+                    guard let params, let row = await runtime.freshOptions(spec.querySlug, params: params)?.first(where: { $0["id"].map(CmsCards.text) == item.id }),
+                          let now = Self.address(row.string("url")), now != url else { throw URLError(.badServerResponse) }
+                    preview = try await CmsFormAttachment.fetched(now, named: item.name)
+                }
+            } catch { problem = "This attachment couldn't be opened. Check your connection and try again." }
         }
     }
 }

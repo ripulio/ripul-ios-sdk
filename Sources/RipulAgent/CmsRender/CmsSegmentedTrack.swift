@@ -6,6 +6,7 @@ struct CmsSegmentedTrack: View {
     struct Option: Identifiable {
         let value: String
         let label: String
+        var symbol: String? = nil
         var disabled = false
         var id: String { value }
     }
@@ -26,7 +27,7 @@ struct CmsSegmentedTrack: View {
             ForEach(options) { option in
                 let selected = selection == option.value
                 Button { selection = option.value } label: {
-                    Text(option.label)
+                    CmsSegmentFace(label: option.label, symbol: option.symbol)
                         .font(theme.font(size: 13, weight: .semibold, relativeTo: .footnote))
                         .foregroundStyle(selected ? chosen ?? theme.textPrimary : other ?? theme.textSecondary)
                         .multilineTextAlignment(.center)
@@ -46,5 +47,15 @@ struct CmsSegmentedTrack: View {
         .background(theme.surfaceMuted, in: RoundedRectangle(cornerRadius: 10, style: .continuous))
         .disabled(disabled)
         .accessibilityElement(children: .contain)
+    }
+}
+
+/// A choice's words, or a symbol that VoiceOver says them for.
+struct CmsSegmentFace: View {
+    let label: String
+    let symbol: String?
+
+    var body: some View {
+        if let symbol { Image(systemName: symbol).accessibilityLabel(Text(verbatim: label)) } else { Text(verbatim: label) }
     }
 }

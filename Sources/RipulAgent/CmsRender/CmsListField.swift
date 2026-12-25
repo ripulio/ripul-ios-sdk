@@ -133,6 +133,7 @@ struct CmsListStart {
 
 private struct CmsListStartKey: EnvironmentKey { static var defaultValue: CmsListStart? { nil } }
 private struct CmsRaisedCardsKey: EnvironmentKey { static let defaultValue = false }
+private struct CmsListShutKey: EnvironmentKey { static let defaultValue = false }
 private struct CmsThemedTitleKey: EnvironmentKey { static let defaultValue = false }
 
 extension EnvironmentValues {
@@ -144,6 +145,11 @@ extension EnvironmentValues {
     var cmsRaisedCards: Bool {
         get { self[CmsRaisedCardsKey.self] }
         set { self[CmsRaisedCardsKey.self] = newValue }
+    }
+    /// The list is shown and not changed: a form whose `readOnly.open` leaves it out.
+    var cmsListShut: Bool {
+        get { self[CmsListShutKey.self] }
+        set { self[CmsListShutKey.self] = newValue }
     }
     /// A page in a raised form's sheet writes its title in the site's typeface, as the form's own sheets do.
     var cmsThemedTitle: Bool {

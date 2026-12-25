@@ -217,14 +217,8 @@ struct CmsPrimitiveView: View {
         let tap = node.tap.flatMap(CmsCardAction.init).flatMap(available)
         let longPress = node.longPress.flatMap(CmsCardAction.init).flatMap(available)
         let dropAction = node.drop.flatMap(CmsCardAction.init).flatMap(available)
-        let tapMenuItems: [(item: CmsPrimitive.MenuItem, action: CmsCardAction)] = (node.menu ?? []).compactMap { item in
-            guard let act = CmsCardAction(item.action).flatMap(available) else { return nil }
-            return (item, act)
-        }
-        let menuItems: [(item: CmsPrimitive.MenuItem, action: CmsCardAction)] = (node.contextMenu ?? []).compactMap { item in
-            guard let act = CmsCardAction(item.action).flatMap(available) else { return nil }
-            return (item, act)
-        }
+        let tapMenuItems = CmsPrimitiveMenuEntry.all(node.menu, available)
+        let menuItems = CmsPrimitiveMenuEntry.all(node.contextMenu, available)
         let drawn = drawnBody
         let preview = node.kind == "image" ? standalone?.imagePreviews[node.key] : nil
         let isTapButton = preview == nil && tapMenuItems.isEmpty && node.kind != "toggle" && tap != nil
@@ -362,8 +356,8 @@ private struct CmsPrimitiveInteractiveBody: View {
     let tap: CmsCardAction?
     let longPress: CmsCardAction?
     let dropAction: CmsCardAction?
-    let tapMenuItems: [(item: CmsPrimitive.MenuItem, action: CmsCardAction)]
-    let menuItems: [(item: CmsPrimitive.MenuItem, action: CmsCardAction)]
+    let tapMenuItems: [CmsPrimitiveMenuEntry]
+    let menuItems: [CmsPrimitiveMenuEntry]
     let isTapButton: Bool
     let hasDrag: Bool
     let hasContextMenu: Bool
@@ -385,25 +379,7 @@ private struct CmsPrimitiveInteractiveBody: View {
                     .accessibilityHint("Opens a larger view with zoom")
             } else if !tapMenuItems.isEmpty {
                 RipulMenu {
-                    MenuIcons {
-                        ForEach(tapMenuItems, id: \.item.id) { entry in
-                            if entry.item.dividerBefore {
-                                Divider()
-                            }
-                            let symbol = entry.item.checked
-                                ? "checkmark"
-                                : (entry.item.sf ?? entry.item.icon.map { CmsNavIcon.symbol(for: $0) ?? $0 })
-                            Button(role: entry.item.destructive ? .destructive : nil) {
-                                perform(entry.action, entry.item.row ?? node.row)
-                            } label: {
-                                if let symbol, !symbol.isEmpty {
-                                    Label(entry.item.label, systemImage: symbol)
-                                } else {
-                                    Text(entry.item.label)
-                                }
-                            }
-                        }
-                    }
+                    MenuIcons { CmsPrimitiveMenuRows(entries: tapMenuItems, row: node.row, perform: perform) }
                 } label: {
                     drawn.contentShape(Rectangle())
                 }
@@ -426,8 +402,10 @@ private struct CmsPrimitiveInteractiveBody: View {
         }
         .modifier(CmsPrimitiveDragSource(payload: hasDrag ? node.drag : nil))
         .modifier(CmsPrimitiveContextMenu(items: hasContextMenu ? menuItems : [], row: node.row, perform: perform))
+        .modifier(CmsPrimitiveSpringLoad(isOn: hasDrop && node.springLoads))
         .modifier(CmsPrimitiveDropTarget(
             action: hasDrop ? dropAction : nil,
+            refuses: node.dropRefuses ?? [],
             row: node.row,
             radius: CGFloat(node.radius ?? 0),
             isTargeted: $dropTargeted,
@@ -607,6 +585,7 @@ private struct CmsPrimitiveDrawnBody: View {
                 maxW: maxW,
                 maxH: maxH,
                 boxAlignment: boxAlignment,
+                fixedAlignment: node.kind == "overlay" ? boxAlignment : .center,
                 bgColor: bgColor,
                 borderColor: borderColor,
                 borderWidth: borderWidth,
@@ -656,7 +635,9 @@ private struct CmsPrimitiveDrawnBody: View {
         switch node.kind {
         case "text", "timer": return node.align == "center" ? .center : node.align == "trailing" ? .trailing : .leading
         case "stack": return node.align == "center" ? .top : node.align == "trailing" ? .topTrailing : .topLeading
-        case "overlay", "image", "shape", "icon", "ring", "loading": return .center
+        // What is taller than an overlay is cut at the far end, and not at both.
+        case "overlay": return alignment(node.align) ?? .center
+        case "image", "shape", "icon", "ring", "loading": return .center
         default: return .leading
         }
     }
@@ -756,6 +737,12 @@ private struct CmsPrimitiveDrawnBody: View {
             diff
         case "searchField":
             searchField
+        case "textField":
+            CmsTextFieldControl(node: node, theme: theme, color: resolveColor(node.color, defaultRole: .text), say: say)
+        case "stepper":
+            CmsStepperControl(node: node, say: say)
+        case "colorWell":
+            CmsColorWellControl(node: node, say: say)
         case "disclosure":
             disclosure
         case "segmented":
@@ -827,7 +814,9 @@ private struct CmsPrimitiveDrawnBody: View {
             ScrollView(.horizontal, showsIndicators: false) {
                 Group {
                     if useEagerHStack {
-                        HStack(alignment: .top, spacing: CGFloat(node.gap ?? 0)) { children }
+                        // At its own width: with room to spare, iOS gave a row inside this one less than its words need,
+                        // and "Tests" was drawn "T…".
+                        HStack(alignment: .top, spacing: CGFloat(node.gap ?? 0)) { children }.fixedSize(horizontal: true, vertical: false)
                     } else {
                         LazyHStack(alignment: .top, spacing: CGFloat(node.gap ?? 0)) { children }
                     }
@@ -989,7 +978,7 @@ private struct CmsPrimitiveDrawnBody: View {
             theme: theme,
             onSelect: { opt in
                 if let rawAction = opt.action, let act = CmsCardAction(rawAction) {
-                    perform(act, node.row)
+                    perform(act, opt.row ?? node.row)
                 }
             }
         )
@@ -1370,18 +1359,18 @@ private struct CmsPrimitiveDrawnBody: View {
 
     @ViewBuilder
     private var searchField: some View {
-        let action = node.onChange.flatMap(CmsCardAction.init).flatMap(available)
         CmsSearchFieldPrimitiveView(
             placeholder: node.placeholder ?? "Search",
             value: node.text ?? "",
             identifier: node.testId ?? "CmsPrimitive.searchField",
-            onValueChange: { next in
-                guard let action else { return }
-                var nextRow = node.row ?? [:]
-                nextRow["value"] = .string(next)
-                perform(action, nextRow)
-            }
+            onValueChange: { say(node.onChange, ["value": $0]) }
         )
+    }
+
+    /// Runs what a control asks for, on the node's row with what it says in it.
+    private func say(_ action: CmsJSON?, _ said: [String: String]) {
+        guard let action = action.flatMap({ CmsCardAction($0) }).flatMap(available) else { return }
+        perform(action, (node.row ?? [:]).merging(said.mapValues(CmsJSON.string)) { $1 })
     }
 
     private func available(_ action: CmsCardAction) -> CmsCardAction? {
@@ -1482,7 +1471,7 @@ private struct CmsPrimitiveDrawnBody: View {
 
 /// Native SwiftUI context menu attached when a primitive defines `contextMenu` items.
 private struct CmsPrimitiveContextMenu: ViewModifier {
-    let items: [(item: CmsPrimitive.MenuItem, action: CmsCardAction)]
+    let items: [CmsPrimitiveMenuEntry]
     let row: [String: CmsJSON]?
     let perform: (CmsCardAction, [String: CmsJSON]?) -> Void
 
@@ -1490,27 +1479,62 @@ private struct CmsPrimitiveContextMenu: ViewModifier {
         if items.isEmpty {
             content
         } else {
-            content.contextMenu {
-                ForEach(items, id: \.item.id) { entry in
-                    if entry.item.dividerBefore {
-                        Divider()
-                    }
-                    let symbol = entry.item.checked
-                        ? "checkmark"
-                        : (entry.item.sf ?? entry.item.icon.map { CmsNavIcon.symbol(for: $0) ?? $0 })
-                    Button(role: entry.item.destructive ? .destructive : nil) {
-                        perform(entry.action, entry.item.row ?? row)
-                    } label: {
-                        if let symbol, !symbol.isEmpty {
-                            Label(entry.item.label, systemImage: symbol)
-                        } else {
-                            Text(entry.item.label)
-                        }
-                    }
-                }
+            content.contextMenu { MenuIcons { CmsPrimitiveMenuRows(entries: items, row: row, perform: perform) } }
+        }
+    }
+}
+
+/// An entry of a node's menu that this app can carry out: what it does, or the menu behind it.
+struct CmsPrimitiveMenuEntry: Identifiable {
+    let item: CmsPrimitive.MenuItem
+    let action: CmsCardAction?
+    let behind: [CmsPrimitiveMenuEntry]
+    var id: String { item.id }
+
+    static func all(_ items: [CmsPrimitive.MenuItem]?, _ available: (CmsCardAction) -> CmsCardAction?) -> [CmsPrimitiveMenuEntry] {
+        (items ?? []).compactMap { item in
+            let action = item.action.flatMap { CmsCardAction($0) }.flatMap(available), behind = all(item.items, available)
+            return action == nil && behind.isEmpty ? nil : CmsPrimitiveMenuEntry(item: item, action: action, behind: behind)
+        }
+    }
+}
+
+private struct CmsPrimitiveMenuRows: View {
+    let entries: [CmsPrimitiveMenuEntry]
+    let row: [String: CmsJSON]?
+    let perform: (CmsCardAction, [String: CmsJSON]?) -> Void
+
+    var body: some View {
+        ForEach(entries) { entry in
+            if entry.item.dividerBefore { Divider() }
+            if entry.behind.isEmpty {
+                Button(role: entry.item.destructive ? .destructive : nil) {
+                    if let action = entry.action { perform(action, entry.item.row ?? row) }
+                } label: { label(entry.item) }
+            } else {
+                // Erased: a view that holds itself has no type of its own.
+                RipulMenu { MenuIcons { AnyView(CmsPrimitiveMenuRows(entries: entry.behind, row: row, perform: perform)) } } label: { label(entry.item) }
             }
         }
     }
+
+    @ViewBuilder
+    private func label(_ item: CmsPrimitive.MenuItem) -> some View {
+        let symbol = item.checked ? "checkmark" : item.sf ?? item.icon.map { CmsNavIcon.symbol(for: $0) ?? $0 }
+        if let colour = CmsCss.color(item.color) {
+            #if canImport(UIKit)
+            Label { Text(item.label) } icon: { Image(uiImage: CmsMenuDot.image(colour, isChosen: item.checked)) }
+            #else
+            Label { Text(item.label) } icon: { Image(systemName: item.checked ? "checkmark.circle.fill" : "circle.fill").foregroundStyle(colour) }
+            #endif
+        } else if let symbol, !symbol.isEmpty { Label(item.label, systemImage: symbol) } else { Text(item.label) }
+    }
+}
+
+/// The words of what was picked up last on a page. iOS doesn't say what is held over a place until it is let go of there.
+@MainActor
+package enum CmsDragged {
+    package static var text: String?
 }
 
 /// Plain-text drag source attached when a primitive defines `drag`.
@@ -1520,7 +1544,8 @@ private struct CmsPrimitiveDragSource: ViewModifier {
     func body(content: Content) -> some View {
         if let payload, !payload.isEmpty {
             content.onDrag {
-                NSItemProvider(object: payload as NSString)
+                CmsDragged.text = payload
+                return NSItemProvider(object: payload as NSString)
             }
         } else {
             content
@@ -1528,9 +1553,20 @@ private struct CmsPrimitiveDragSource: ViewModifier {
     }
 }
 
+/// What is held over a button for a moment presses it: a folder opens to be dropped into.
+private struct CmsPrimitiveSpringLoad: ViewModifier {
+    let isOn: Bool
+
+    func body(content: Content) -> some View {
+        if isOn { content.springLoadingBehavior(.enabled) } else { content }
+    }
+}
+
 /// Plain-text drag-and-drop target attached when a primitive defines `drop`.
 private struct CmsPrimitiveDropTarget: ViewModifier {
     let action: CmsCardAction?
+    /// What doesn't go here.
+    let refuses: [String]
     let row: [String: CmsJSON]?
     let radius: CGFloat
     @Binding var isTargeted: Bool
@@ -1547,21 +1583,11 @@ private struct CmsPrimitiveDropTarget: ViewModifier {
                             .allowsHitTesting(false)
                     }
                 }
-                .onDrop(of: [.utf8PlainText, .plainText, .text], isTargeted: $isTargeted) { providers in
-                    guard let provider = providers.first(where: { $0.canLoadObject(ofClass: NSString.self) }) else {
-                        return false
-                    }
-                    _ = provider.loadObject(ofClass: NSString.self) { object, _ in
-                        guard let payload = object as? NSString else { return }
-                        let text = payload as String
-                        Task { @MainActor in
-                            var nextRow = row ?? [:]
-                            nextRow["payload"] = .string(text)
-                            perform(action, nextRow)
-                        }
-                    }
-                    return true
-                }
+                .onDrop(of: Self.texts, delegate: Drop(refuses: refuses, isTargeted: $isTargeted) { text in
+                    var nextRow = row ?? [:]
+                    nextRow["payload"] = .string(text)
+                    perform(action, nextRow)
+                })
                 .animation(.snappy, value: isTargeted)
         } else {
             content
@@ -1571,6 +1597,36 @@ private struct CmsPrimitiveDropTarget: ViewModifier {
         #endif
     }
 }
+
+#if canImport(UniformTypeIdentifiers)
+private extension CmsPrimitiveDropTarget {
+    static let texts: [UTType] = [.utf8PlainText, .plainText, .text]
+
+    struct Drop: DropDelegate {
+        let refuses: [String]
+        @Binding var isTargeted: Bool
+        let take: @MainActor (String) -> Void
+
+        private var isRefused: Bool { CmsDragged.text.map(refuses.contains) ?? false }
+
+        // One that doesn't go here is taken all the same, to say so quietly: turned away, what is dragged wears a sign.
+        func validateDrop(info: DropInfo) -> Bool { info.hasItemsConforming(to: texts) }
+        func dropEntered(info: DropInfo) { isTargeted = !isRefused }
+        func dropExited(info: DropInfo) { isTargeted = false }
+        func dropUpdated(info: DropInfo) -> DropProposal? { DropProposal(operation: isRefused ? .cancel : .move) }
+
+        func performDrop(info: DropInfo) -> Bool {
+            isTargeted = false
+            guard !isRefused, let provider = info.itemProviders(for: texts).first(where: { $0.canLoadObject(ofClass: NSString.self) }) else { return false }
+            _ = provider.loadObject(ofClass: NSString.self) { object, _ in
+                guard let text = object as? NSString as String?, !refuses.contains(text) else { return }
+                Task { @MainActor in take(text) }
+            }
+            return true
+        }
+    }
+}
+#endif
 
 /// Only applies `.disabled(true)` when actually disabled, avoiding redundant `.disabled(false)` on nested labels.
 private struct CmsPrimitiveDisabled: ViewModifier {
@@ -1600,7 +1656,7 @@ private struct CmsPrimitiveAccessibility: ViewModifier {
             }
             return walk(node.children)
         }()
-        let ownsOwnAccessibility = hasPreview || ["toggle", "code", "diff", "markdown", "searchField"].contains(node.kind)
+        let ownsOwnAccessibility = hasPreview || ["toggle", "code", "diff", "markdown", "searchField", "textField", "stepper", "colorWell"].contains(node.kind)
         let labelled = Group {
             if ownsOwnAccessibility {
                 content
@@ -1625,7 +1681,7 @@ private struct CmsPrimitiveAccessibility: ViewModifier {
                 labelled
             }
         }
-        if let testId = node.testId, !["code", "diff", "markdown", "searchField"].contains(node.kind) {
+        if let testId = node.testId, !["code", "diff", "markdown", "searchField", "textField"].contains(node.kind) {
             if hasTaggedDescendant && !ownsOwnAccessibility && node.tap == nil && node.menu == nil && node.label == nil {
                 withValue.accessibilityElement(children: .contain).accessibilityIdentifier(testId)
             } else {
@@ -1633,6 +1689,24 @@ private struct CmsPrimitiveAccessibility: ViewModifier {
             }
         } else {
             withValue
+        }
+    }
+}
+
+/// A node's words in the site's type, or in Ripul's own on its own screens.
+struct CmsPrimitiveFont: ViewModifier {
+    let theme: CmsPortalTheme
+    let style: String
+    let weight: String?
+    let isCode: Bool
+
+    func body(content: Content) -> some View {
+        let own: Font.Weight? = switch weight { case "medium": .medium; case "semibold": .semibold; case "bold": .bold; case "regular": .regular; default: nil }
+        if theme.isHostTheme {
+            content.font(.ripul(CmsPrimitiveDrawnBody.ripulTextRole(style), weight: own, family: isCode ? .code : nil))
+        } else {
+            content.modifier(CmsScaledFont(theme: theme, size: CGFloat(CmsPrimitives.textStyles[style] ?? 17), weight: own ?? (style == "headline" ? .semibold : .regular),
+                                           relativeTo: CmsPrimitiveDrawnBody.textStyle(style), monospaced: isCode))
         }
     }
 }
@@ -1645,6 +1719,17 @@ private struct CmsPrimitiveChildList<Content: View>: View {
     @ViewBuilder let content: (CmsPrimitive) -> Content
 
     var body: some View {
+        if items.contains(where: \.holdsTyping) {
+            // Each by its name. Counted, as below, one that comes or goes beside a box to type in would make the box
+            // anew, and take the keyboard from whoever is typing in it.
+            ForEach(items) { content($0) }
+        } else {
+            counted
+        }
+    }
+
+    @ViewBuilder
+    private var counted: some View {
         switch items.count {
         case 0:
             EmptyView()
@@ -1712,6 +1797,7 @@ private struct CmsPrimitiveBoxModifier: ViewModifier {
     let maxW: CGFloat?
     let maxH: CGFloat?
     let boxAlignment: Alignment
+    let fixedAlignment: Alignment
     let bgColor: Color?
     let borderColor: Color?
     let borderWidth: CGFloat
@@ -1726,7 +1812,7 @@ private struct CmsPrimitiveBoxModifier: ViewModifier {
         content
             .modifier(CmsOptPadding(insets: padding))
             .modifier(CmsOptAspect(aspect: aspect))
-            .modifier(CmsOptFixedFrame(width: widthPts, height: heightPts))
+            .modifier(CmsOptFixedFrame(width: widthPts, height: heightPts, alignment: fixedAlignment))
             .modifier(CmsOptFlexFrame(maxWidth: maxW, minHeight: minH, maxHeight: maxH, alignment: boxAlignment))
             .modifier(CmsOptSurfaceBg(
                 bgColor: bgColor,
@@ -1768,8 +1854,9 @@ private struct CmsOptAspect: ViewModifier {
 private struct CmsOptFixedFrame: ViewModifier {
     let width: CGFloat?
     let height: CGFloat?
+    let alignment: Alignment
     func body(content: Content) -> some View {
-        if width != nil || height != nil { content.frame(width: width, height: height) } else { content }
+        if width != nil || height != nil { content.frame(width: width, height: height, alignment: alignment) } else { content }
     }
 }
 
@@ -2950,7 +3037,7 @@ private struct CmsSegmentedPrimitiveView: View {
     private var raised: some View {
         CmsSegmentedTrack(
             theme: theme,
-            options: options.map { .init(value: $0.value, label: $0.label, disabled: $0.disabled) },
+            options: options.map { .init(value: $0.value, label: $0.label, symbol: $0.sf, disabled: $0.disabled) },
             selection: Binding(get: { activeValue }, set: { next in options.first { $0.value == next }.map(choose) }),
             disabled: disabled, chosen: accent, other: inactiveColor
         )
@@ -2964,7 +3051,7 @@ private struct CmsSegmentedPrimitiveView: View {
                 let isFirst = idx == 0
                 let isLast = idx == options.count - 1
                 Button { choose(opt) } label: {
-                    Text(opt.label)
+                    CmsSegmentFace(label: opt.label, symbol: opt.sf)
                         .font(theme.font(size: 13, weight: selected ? .semibold : .medium))
                         .foregroundStyle(selected ? Color.white : inactiveColor)
                         .lineLimit(1)

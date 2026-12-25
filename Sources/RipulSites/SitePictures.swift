@@ -23,6 +23,18 @@ actor SitePictures {
         return CGImageSourceCreateThumbnailAtIndex(source, 0, options as CFDictionary).map { UIImage(cgImage: $0) }
     }
 
+    /// The same, as a page takes one with its rows.
+    func words(of id: String, width: CGFloat) -> String? {
+        let url = file(id), kept = try? url.resourceValues(forKeys: [.contentModificationDateKey]).contentModificationDate
+        guard let kept else { return nil }
+        let name = "\(id) \(width)"
+        if let made = made[name], made.kept == kept { return made.words }
+        guard let words = picture(of: id, width: width)?.jpegData(compressionQuality: 0.8)?.base64EncodedString() else { return nil } // main-thread-ok: an actor's own work
+        made[name] = (kept, "data:image/jpeg;base64," + words)
+        return made[name]?.words
+    }
+    private var made: [String: (kept: Date, words: String)] = [:]
+
     func keep(_ picture: UIImage, of id: String) {
         // main-thread-ok: an actor's own work
         try? FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)

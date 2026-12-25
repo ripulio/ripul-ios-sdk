@@ -16,37 +16,27 @@ import AppKit
 /// to send again (`isPreSendNetworkError`) is in the engine, beside what makes the calls.
 extension CmsOfflineError {
     public static func isNetworkError(_ error: Error) -> Bool {
-        if let urlError = error as? URLError {
-            return isOfflineCode(urlError.code)
-        }
+        if isConnectionError(error) { return true }
         let ns = error as NSError
-        if ns.domain == NSURLErrorDomain {
-            return isOfflineCode(URLError.Code(rawValue: ns.code))
-        }
-        if let underlying = ns.userInfo[NSUnderlyingErrorKey] as? Error {
+        if ns.domain != NSURLErrorDomain, let underlying = ns.userInfo[NSUnderlyingErrorKey] as? Error {
             return isNetworkError(underlying)
         }
-        if case CmsClientError.http(let status, _) = error {
+        switch error {
+        case CmsClientError.http(let status, _):
             return status == 0 || status == 408 || status == 502 || status == 503 || status == 504
-        }
-        return false
-    }
-
-    private static func isOfflineCode(_ code: URLError.Code) -> Bool {
-        switch code {
-        case .notConnectedToInternet,
-             .networkConnectionLost,
-             .timedOut,
-             .cannotFindHost,
-             .cannotConnectToHost,
-             .dnsLookupFailed,
-             .dataNotAllowed,
-             .internationalRoamingOff,
-             .cannotLoadFromNetwork:
-            return true
+        case CmsClientError.mutationFailed(_, let diagnostics):
+            return diagnostics?.bool("connection") == true
         default:
             return false
         }
+    }
+
+    /// Whether a save that failed may have changed something all the same: the host says no answer came, or none that settled it.
+    /// With `connection` it is one that looks at what is there first (`CmsApiOperationRunner.lostToConnection`), so it is sent again
+    /// as one that never left the phone is.
+    static func isUnsure(_ error: Error) -> Bool {
+        guard case CmsClientError.mutationFailed(_, let diagnostics) = error else { return false }
+        return diagnostics?.bool("unsure") == true || diagnostics?.bool("connection") == true
     }
 }
 
@@ -1119,7 +1109,7 @@ public final class CmsOfflineOutbox: ObservableObject {
                     )
                     if CmsOfflineError.isNetworkError(error) {
                         self.lastDrainHitNetworkError = true
-                        self.lastDrainMayHaveArrived = !CmsOfflineError.isPreSendNetworkError(error)
+                        self.lastDrainMayHaveArrived = !CmsOfflineError.isPreSendNetworkError(error) && !CmsOfflineError.isUnsure(error)
                         if let currentIdx = self.items.firstIndex(where: { $0.id == item.id }) {
                             self.items[currentIdx].status = .pending
                         }

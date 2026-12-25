@@ -21,6 +21,10 @@ actor CmsRecordEditSession {
     private var closed = false
     private var wrote = false
     private var unresolvedFinal = false
+    /// The last command whose answer never came, of a kind that looks at what is there first and so may be sent again.
+    private var unanswered: String?
+    /// The operation that was sent last, whose words a failure is told in.
+    private var sent: String?
     private var pendingReceipt: Receipt?
 
     private init(runner: CmsApiOperationRunner, spec: CmsEditDefinition, key: Row, row: Row, opened: Version) {
@@ -61,6 +65,7 @@ actor CmsRecordEditSession {
             change: { try await controller.commit($0, live: true) },
             restore: { try await controller.cancel() },
             save: { try await controller.commit($0, live: false) })
+        updates.words = { await controller.words($0) }
         if let review = spec.review {
             updates.review = .init(definition: review,
                 undo: { try await controller.end(review.undo) },
@@ -84,7 +89,11 @@ actor CmsRecordEditSession {
             guard let match = matches.first else { return nil }
             guard matches.count == 1 else { throw Failure.invalidReply }
             record = match
-        } else { record = try extract(spec.read, result) }
+        } else {
+            // An operation that says there is none says so with nothing in the record's place.
+            if let path = spec.read["recordPath"], V.lookup(result.data, try V.path(path)) == .null { return nil }
+            record = try extract(spec.read, result)
+        }
         do { return try spec.version(record, key: key, result: result, host: runner.host) }
         catch where result.cached && !fresh && !spec.local.isEmpty {
             // Cached projections exclude private receipts. Re-read when the
@@ -131,15 +140,44 @@ actor CmsRecordEditSession {
         guard !unresolvedFinal else { throw Failure.blocked }
         guard !busy else { throw Failure.busy }
         busy = true
+        sent = nil
+    }
+
+    /// What became of a change whose answer was lost. The record says: it got through, or it never arrived, and either way the next
+    /// one may go. Anything else there is somebody else's, and the record has to be opened again.
+    private func settle() async throws {
+        guard let change = attempted else { return }
+        let found = try await find()
+        // It has been looked for, so nothing else waits for it, whatever was found.
+        await runner.state.finish(owner)
+        guard let now = found else { throw Failure.conflict }
+        if try same(now, change) { wrote = true }
+        else if try !isCurrent(now) { throw Failure.conflict }
+        current = now
+        attempted = nil
+    }
+
+    /// Why it failed, for the person: in the words the definition has for the operation that was sent.
+    private func words(_ error: Error) -> String {
+        guard let failure = error as? Failure else {
+            // A host's own error with no words for a person would only name its type.
+            return error is LocalizedError || error is URLError ? error.localizedDescription : Failure.invalidReply.localizedDescription
+        }
+        let said = sent.map { runner.feedback(for: $0, failure: failure) } ?? failure.localizedDescription
+        guard said == failure.localizedDescription, failure == .uncertain || failure == .unconfirmed, !unresolvedFinal else { return said }
+        // Whatever is pressed next looks first, so there is nothing for the person to go and check.
+        return "There was no answer, so this may not have been saved. Try again."
     }
 
     private func commit(_ draft: Row, live: Bool) async throws -> Receipt {
         try begin()
         defer { busy = false }
         try await runner.state.checkOpen()
-        guard attempted == nil else { throw Failure.blocked }
         for (name, value) in key where draft[name] != nil && draft[name] != value { throw Failure.invalidInput }
-        if let rev = spec.revision, let version = draft[rev], version != current.fields[rev] {
+        // What the form was last told. A change that got through without an answer has moved the record on since.
+        let known = current, lost = attempted != nil
+        try await settle()
+        if let rev = spec.revision, let version = draft[rev], version != known.fields[rev], version != current.fields[rev] {
             throw Failure.staleRevision
         }
         var target = current
@@ -153,17 +191,23 @@ actor CmsRecordEditSession {
         }
         let mode = live ? "live" : "save"
         pendingReceipt = nil
-        if spec.review != nil { try await checkCurrent() }
         let before = current
         let env = scope(mode, target: target, base: before)
-        let changed = live ? target.fields != before.fields || target.local != before.local : try !same(target, before)
+        // One that got through is there with what the service gave it, such as the ids of what was added.
+        let changed = live && !lost ? target.fields != before.fields || target.local != before.local : try !same(target, before)
+        var there = true
+        if let review = spec.review {
+            there = try await isThere(for: live ? nil : review.save)
+            // Changed since the command that got through: too late for this form.
+            if !there && changed { throw Failure.conflict }
+        }
         if changed {
             current = try await write(spec.update, base: before, target: target, env: env)
             wrote = true
         }
-        var receipt = try spec.receipt(for: current.fields, scope: env, previous: live ? before.fields : nil, draft: draft)
+        var receipt = try spec.receipt(for: current.fields, scope: env, previous: live ? known.fields : nil, draft: draft)
         if !live {
-            if let review = spec.review {
+            if let review = spec.review, there {
                 if changed { pendingReceipt = receipt }
                 receipt.reply = try await finish(review.save)
             }
@@ -179,11 +223,20 @@ actor CmsRecordEditSession {
         return pendingReceipt
     }
 
-    private func checkCurrent() async throws {
-        let fresh = try await latest()
-        guard try same(current, fresh),
-              spec.revision.map({ current.fields[$0] == fresh.fields[$0] }) ?? true
-        else { throw Failure.conflict }
+    private func isCurrent(_ version: Version) throws -> Bool {
+        guard try same(current, version) else { return false }
+        return spec.revision.map { current.fields[$0] == version.fields[$0] } ?? true
+    }
+
+    /// Before a last command: the record is still what this form shows. False when it has gone since that same command was sent and
+    /// no answer came, so it got through.
+    private func isThere(for command: CmsPendingReview.Action?) async throws -> Bool {
+        guard let fresh = try await find() else {
+            guard let command, unanswered == command.operation else { throw Failure.conflict }
+            return false
+        }
+        guard try isCurrent(fresh) else { throw Failure.conflict }
+        return true
     }
 
     /// An explicit secondary command operates on the last confirmed state.
@@ -192,9 +245,9 @@ actor CmsRecordEditSession {
         try begin()
         defer { busy = false }
         try await runner.state.checkOpen()
-        guard attempted == nil, let action else { throw Failure.blocked }
-        try await checkCurrent()
-        try await finish(action)
+        guard let action else { throw Failure.blocked }
+        try await settle()
+        if try await isThere(for: action) { try await finish(action) }
         closed = true
     }
 
@@ -204,15 +257,18 @@ actor CmsRecordEditSession {
         let env: Row = ["key": .object(key), "current": .object(current.fields), "session": .object(runner.context())]
         let inputs = try action.inputs.mapValues { try V.resolve($0, env) }
         let identity = key
+        sent = action.operation
         do {
-            return try await runner.execute(plan, inputs: inputs, writing: true, owner: owner) { result in
+            let reply = try await runner.execute(plan, inputs: inputs, writing: true, owner: owner) { result in
                 guard let reply = result.data.objectValue, reply["confirmed"] == .bool(true),
                       identity.allSatisfy({ reply[$0.key] == $0.value }) else { throw Failure.unconfirmed }
             }.data
+            unanswered = nil
+            return reply
         } catch {
             if let failure = error as? Failure, failure == .uncertain || failure == .unconfirmed {
-                // A fresh Cancel must not unlock an ambiguous terminal command.
-                unresolvedFinal = true
+                // One that looks first may be sent again, or another in its place. A fresh Cancel must not unlock any other.
+                if plan.fresh { unanswered = action.operation } else { unresolvedFinal = true }
             }
             throw error
         }
@@ -232,6 +288,7 @@ actor CmsRecordEditSession {
             } else { inputs[name] = try V.resolve(expr, env) }
         }
         attempted = target
+        sent = slug
         let definition = spec, identity = key, host = runner.host
         var confirmed: Version?
         do {
@@ -246,13 +303,15 @@ actor CmsRecordEditSession {
             attempted = nil
             return confirmed
         } catch {
-            if let failure = error as? Failure, failure == .unconfirmed || failure == .uncertain { throw failure }
+            // Part of it may be there after any of these, so the record is read again before anything more is sent.
+            if let failure = error as? Failure, failure == .unconfirmed || failure == .uncertain || failure == .checkpoint { throw failure }
             attempted = nil
             throw error
         }
     }
 
-    private func latest() async throws -> Version {
+    /// The record as the service has it now. Nil when it isn't there any more.
+    private func find() async throws -> Version? {
         let env = scope("restore", target: original, base: current)
         let candidates = try V.objects(spec.read["candidateScopes"])
         var seen = [Row]()
@@ -264,17 +323,23 @@ actor CmsRecordEditSession {
                 return found
             }
         }
-        throw Failure.conflict
+        return nil
     }
 
     private func cancel() async throws -> Receipt {
         try begin()
         defer { busy = false }
         try await runner.state.checkOpen()
-        if wrote || attempted != nil {
-            let latest = try await latest()
+        if wrote || attempted != nil || unanswered != nil {
+            let found = try await find()
+            await runner.state.finish(owner) // as in settle()
+            guard let latest = found else {
+                guard unanswered != nil else { throw Failure.conflict }
+                // The last command got through after all, so there is nothing left here to put back.
+                closed = true
+                return try spec.receipt(for: current.fields, scope: scope("restore", target: current, base: current))
+            }
             if try same(latest, original) {
-                await runner.state.finish(owner)
                 current = latest
                 attempted = nil
             } else {
@@ -282,7 +347,6 @@ actor CmsRecordEditSession {
                 let revisionOK = spec.revision.map { current.fields[$0] == latest.fields[$0] } ?? true
                 let matchesAttempt = try attempted.map { try same(latest, $0) } ?? false
                 guard (unchanged && (attempted != nil || revisionOK)) || matchesAttempt else { throw Failure.conflict }
-                await runner.state.finish(owner)
                 let env = scope("restore", target: original, base: latest)
                 current = try await write(spec.restore, base: latest, target: original, env: env)
             }

@@ -67,7 +67,7 @@ private struct SitePhonePageMenu: View {
         }
         #if !targetEnvironment(macCatalyst)
         Section { // theme-exempt: a menu's groups, not a list's
-            Button("New Page…", systemImage: "plus") { workspace.sheet = .newPage }
+            Button("New Page…", systemImage: "plus") { workspace.isNamingPage = true }
             Button("All Pages…", systemImage: "doc.on.doc") { workspace.lists = .pages }
         }
         #endif

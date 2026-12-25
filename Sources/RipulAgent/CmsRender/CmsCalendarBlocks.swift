@@ -36,6 +36,8 @@ struct CmsSimpleCalendarBlockView: View {
     /// Light or dark, in the pages' signature (the pager hands the pages the
     /// rest of the environment).
     @Environment(\.colorScheme) private var colorScheme
+    /// Read, so that the calendar is drawn again once midnight has passed.
+    @Environment(\.cmsToday) private var today
     /// Set when the calendar is pinned behind the page's list.
     @Environment(\.cmsPinnedLiveResize) private var liveResize
     /// Which slim-row date chip is picking (drives the picker sheet).
@@ -273,7 +275,7 @@ struct CmsSimpleCalendarBlockView: View {
             } label: {
                 Group {
                     if config.string("todayIcon") == "date" {
-                        Text(Date.now, format: .dateTime.day())
+                        Text(today, format: .dateTime.day())
                             .font(runtime.theme.font(exactly: 11, weight: .semibold))
                             .frame(width: 21, height: 21)
                             .overlay { RoundedRectangle(cornerRadius: 3).strokeBorder(lineWidth: 1.7) }
@@ -745,6 +747,7 @@ struct CmsSimpleCalendarBlockView: View {
         h.combine(selEnd)
         h.combine(operatorValue.rawValue)
         h.combine(CmsCalendarDecorations.dayKey(Date()))
+        h.combine(CmsCalendarDecorations.dayKey(today))
         h.combine(gridWidth)
         h.combine(colorScheme == .dark)
         h.combine(String(describing: block.props))

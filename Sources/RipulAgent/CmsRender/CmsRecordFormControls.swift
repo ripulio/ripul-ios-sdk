@@ -39,6 +39,60 @@ struct CmsCircleChoices: View {
     }
 }
 
+/// A text some of whose lines are somebody else's (`keptLines`), apart from the person's own words.
+enum CmsKeptLines {
+    /// Those a record came with. One the person begins that way themselves is their own.
+    static func found(in text: String, beginning: String?) -> [String] {
+        guard let beginning, !beginning.isEmpty else { return [] }
+        return text.components(separatedBy: "\n").filter { $0.hasPrefix(beginning) }
+    }
+    static func own(_ text: String, without kept: [String]) -> String {
+        kept.isEmpty ? text : text.components(separatedBy: "\n").filter { !kept.contains($0) }.joined(separator: "\n")
+    }
+    static func text(_ kept: [String], own: String) -> String { (kept + (own.isEmpty ? [] : [own])).joined(separator: "\n") }
+}
+
+/// A longer text, with the lines that are somebody else's over the field and the person's own in it.
+struct CmsKeptLinesField: View {
+    let input: CmsActionInputDef
+    let theme: CmsPortalTheme
+    /// The text as the record came.
+    let before: String
+    @Binding var text: String
+
+    var body: some View {
+        let kept = CmsKeptLines.found(in: before, beginning: input.keptLines)
+        VStack(alignment: .leading, spacing: 4) {
+            ForEach(kept.indices, id: \.self) { index in
+                Text(kept[index]).foregroundStyle(theme.textSecondary).fixedSize(horizontal: false, vertical: true)
+            }
+            CmsGrowingField(input: input, theme: theme, text: kept.isEmpty ? $text :
+                Binding(get: { CmsKeptLines.own(text, without: kept) }, set: { text = CmsKeptLines.text(kept, own: $0) }))
+        }
+        .padding(.vertical, kept.isEmpty ? 0 : 11)
+        .frame(maxWidth: .infinity, alignment: .leading)
+    }
+}
+
+/// Why most of a form can't be changed (`readOnly.note` of one drawn whole), beside a padlock. Nothing without words.
+struct CmsFormLockNote: View {
+    let note: String?
+    let theme: CmsPortalTheme
+
+    var body: some View {
+        if let note = note?.trimmingCharacters(in: .whitespacesAndNewlines), !note.isEmpty {
+            HStack(alignment: .firstTextBaseline, spacing: 8) {
+                Image(systemName: "lock.fill").accessibilityHidden(true)
+                Text(note).fixedSize(horizontal: false, vertical: true)
+            }
+            .accessibilityElement(children: .combine)
+            .font(theme.font(.subheadline)).foregroundStyle(theme.textSecondary)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .cmsInspectorID("Cms.recordForm.lockNote")
+        }
+    }
+}
+
 /// Text that grows with its lines. Its return key starts a new one, so the keyboard has a Done of its own.
 struct CmsGrowingField: View {
     let input: CmsActionInputDef

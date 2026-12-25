@@ -56,6 +56,8 @@ struct SitesBar: View {
     private var canPublish: Bool { workspace != nil && state.now.canPublish }
     /// The folder on screen, with no site over it.
     private var folder: SiteFolder? { model.isIn ? nil : model.shelf.folder(model.folder) }
+    /// Those that were put away: nothing is done with that one itself.
+    private var isAway: Bool { folder?.id == SiteShelf.awayFolder.id }
     /// For the word on the button, and not its arrow alone.
     private var isWide: Bool { width > 520 }
 
@@ -78,7 +80,7 @@ struct SitesBar: View {
             glassSpacing: 8,
             trailingAccessory: accessory,
             centerInset: canPublish && isWide ? 152 : nil,
-            showsMenu: workspace != nil || folder != nil,
+            showsMenu: workspace != nil || folder != nil && !isAway,
             menuKey: "\(isIn) \(state.now) \(folder.map { "\($0) \(model.shelf.folders)" } ?? "")"
         ) {
             if let workspace {
@@ -136,6 +138,34 @@ struct SitesBar: View {
     }
 }
 
+/// What can be done with the folder on screen: its own page's menu.
+private struct SiteFolderItems: View {
+    @ObservedObject var model: SitesModel
+    let folder: SiteFolder
+
+    var body: some View {
+        let shelf = model.shelf, here = shelf.path(to: folder.id).dropLast().last?.id, places = shelf.destinations(for: folder.id)
+        Button("Rename…", systemImage: "pencil") { model.naming = .init(folder: folder) }
+        if !places.isEmpty || here != nil {
+            RipulMenu { MenuIcons { SiteDestinations(model: model, folders: places, here: here) { model.move(folder, to: $0) } }} label: { Label("Move to Folder", systemImage: "folder") }
+        }
+        Button("Delete Folder…", systemImage: "trash", role: .destructive) { model.askToDelete(folder) }
+    }
+}
+
+private struct SiteDestinations: View {
+    let model: SitesModel
+    let folders: [SiteFolder]
+    let here: SiteFolder.ID?
+    let move: (SiteFolder.ID?) -> Void
+
+    var body: some View {
+        if here != nil { Button("Out of “\(here.map { model.shelf.name(of: $0) } ?? "")”", systemImage: "arrow.up.left") { move(nil) } }
+        ForEach(folders) { place in
+            Button(model.shelf.name(of: place.id), systemImage: place.id == here ? "checkmark" : "folder") { move(place.id) }.disabled(place.id == here)
+        }
+    }
+}
 /// What else there is to do with the open site.
 private struct SiteMenu: View {
     @ObservedObject var workspace: SiteWorkspace

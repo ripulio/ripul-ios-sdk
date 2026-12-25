@@ -1,5 +1,19 @@
 import SwiftUI
 
+extension CmsBlock {
+    /// A layout whose one thing is a button that says what it is called (`testId`).
+    var keepsItsOwnName: Bool { type == "layout" && props.object("root")?.string("testId")?.isEmpty == false }
+}
+
+/// The next name given is a container's. Given to a view with one thing in it, it would replace that one's own.
+struct CmsNameAround: ViewModifier {
+    let isKept: Bool
+
+    func body(content: Content) -> some View {
+        if isKept { content.accessibilityElement(children: .contain) } else { content }
+    }
+}
+
 /// The `layout` block: a primitives tree (CmsPrimitives) as a page block, for
 /// a screen's own composition. `query`'s first row fills its slots; a tap runs
 /// through the cards' action rules (CmsItemActionRunner), on the row its node reads.
@@ -39,6 +53,7 @@ struct CmsLayoutBlockView: View {
         .frame(maxWidth: fillsWidth ? .infinity : nil, alignment: .leading)
         .task(id: query) { if let query { runtime.ensureLoaded(query) } }
         .modifier(CmsItemActionRunnerPresenter(runner: runner, runtime: runtime))
+        .modifier(CmsNameAround(isKept: block.keepsItsOwnName))
         .cmsInspectorID("Cms.layout")
     }
 

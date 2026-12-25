@@ -138,6 +138,9 @@ public struct CmsActionInputDef: Codable, Equatable, Identifiable {
     public var autoOpen: Bool? = nil
     /// Placeholder text shown inside empty text, markdown, or tags inputs (falls back to `description`), and on a dropdown with nothing chosen.
     public var placeholder: String? = nil
+    /// Lines of a longer text that begin with this are somebody else's ("Employer: "). They are shown over the field and stay in the
+    /// text as they are.
+    public var keptLines: String? = nil
     /// Optional leading icon key (CMS nav icon key or SF Symbol name) for labeled inputs, tag fields, and property tiles.
     public var icon: String? = nil
     /// Render text or tags in a monospace/code font (paths, SHAs, repository keys).
@@ -379,6 +382,8 @@ public struct CmsActionOptionsQuery: Codable, Equatable {
     public var groupLabelColumn: String? = nil
     /// Column supplying each child row's label inside a multi-item group (falls back to `labelColumn`).
     public var itemLabelColumn: String? = nil
+    /// Column for a line under a choice that is its group's only one: the role of a job that has one.
+    public var singleDetailColumn: String? = nil
     /// Column rendered right-aligned on each selectable menu row beside the checkmark slot.
     public var trailingColumn: String? = nil
     /// Optional cell format pattern for `trailingColumn` (e.g. `"£#,##0.00"`).
@@ -557,6 +562,12 @@ public struct CmsActionOptionsQuery: Codable, Equatable {
             }
         }
         return out
+    }
+
+    /// The line under a choice that is its group's only one, when it says more than the choice's own label.
+    public func singleDetail(label: String, row: [String: CmsJSON], groupKey: String?) -> String? {
+        guard groupKey != nil, let text = singleDetailColumn.flatMap({ Self.nonEmpty(row[$0]) }) else { return nil }
+        return text == label ? nil : text
     }
 
     public init(querySlug: String, valueColumn: String, labelColumn: String? = nil) {
@@ -1077,8 +1088,7 @@ public enum CmsActionForm {
                 let trimmed = t.trimmingCharacters(in: .whitespacesAndNewlines)
                 if trimmed.isEmpty { value = nil }
                 else if [.number, .duration].contains(control(for: input)) {
-                    let normal = trimmed.replacingOccurrences(of: ",", with: ".")
-                    value = Double(normal).map(CmsJSON.number) ?? .string(t)
+                    value = CmsTypedAmount.number(t, format: input.validation?.format).map(CmsJSON.number) ?? .string(t)
                 } else { value = .string(t) }
             case .none:
                 value = nil
@@ -1169,8 +1179,14 @@ public enum CmsActionForm {
             }
             var value = raw
             var invalid: String?
-            let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
+            // Money is read as it was typed: 12,50 is 12.50, and 1,250 is 1250.
+            let rules = resolvedRules(input, supplied).validation, given = text.trimmingCharacters(in: .whitespacesAndNewlines)
+            let money = given.isEmpty ? nil : rules?.format.flatMap(CmsTypedAmount.Kind.init)
+            let read = money.map { CmsTypedAmount.read(given, as: $0) } ?? given, trimmed = read ?? given
+            if money != nil, let read, input.type == "string" { value = .string(read) }
             switch input.type {
+            case _ where money != nil && read == nil:
+                invalid = rules?.message ?? "\(label) must be \(formatRules[money!.rawValue]!.expects)."
             case "integer", "float":
                 if let n = Double(trimmed), n.isFinite,
                    input.type == "float" || (n.rounded() == n && abs(n) <= 9_007_199_254_740_991) {
@@ -1411,14 +1427,12 @@ public enum CmsActionForm {
         "digits": (#"^[0-9]+(?:[ -][0-9]+)*$"#, .regularExpression, "digits only"),
         "reference": (#"^[A-Za-z0-9][A-Za-z0-9 ./_-]*$"#, .regularExpression, "letters, numbers and dashes"),
         "amount": (#"^-?[0-9]+(?:\.[0-9]{1,2})?$"#, .regularExpression, "an amount, with up to two decimal places"),
+        "rate": (#"^-?[0-9]+(?:\.[0-9]{1,2})?$"#, .regularExpression, "a number like 12.50"),
     ]
 
-    /// An amount of money as it is read, with its pennies: 12.5 is 12.50. What isn't one is left as it was typed.
-    static func shownAmount(_ text: String) -> String {
-        let typed = text.trimmingCharacters(in: .whitespaces)
-        guard typed.range(of: #"^-?[0-9]+(\.[0-9]?)?$"#, options: .regularExpression) != nil else { return text }
-        let parts = typed.split(separator: ".", omittingEmptySubsequences: false)
-        return parts[0] + "." + (parts.count > 1 ? String(parts[1]) : "").padding(toLength: 2, withPad: "0", startingAt: 0)
+    /// An amount of money, or a rate, as it is read, with its pennies: 12.5 is 12.50. Any other text is left as it is.
+    static func shownAmount(_ text: String, format: String?) -> String {
+        format.flatMap(CmsTypedAmount.Kind.init).map { CmsTypedAmount.shown(text, as: $0) } ?? text
     }
 
     // MARK: Params

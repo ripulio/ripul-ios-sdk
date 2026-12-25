@@ -74,8 +74,9 @@ public struct CmsMutationAfter: Equatable {
     public var openPage: String?
     public var openRecord: Record?
     public var fillRecord: Fill?
-    /// The page this ran on, left when nothing opens in its place: a record's own page once the record is deleted.
-    public var closePage: String?
+    /// The page this ran on, left once it is done with: a record's own page once the record is deleted. Several are left from the
+    /// top down, as long as the one on top is among them, before anything opens: what opens on another tab would leave them behind.
+    public var closePages: [String] = []
     public var summary: Summary?
     public var round: Round?
 
@@ -85,7 +86,7 @@ public struct CmsMutationAfter: Equatable {
     /// What a run says once it is done: the site's own words. With none it says nothing where a page follows, which is the answer.
     public static func said(_ words: String?, after: CmsJSON?, affected: Int) -> String {
         if let words, !words.isEmpty { return words }
-        if let next = CmsMutationAfter(after), next.hasSteps || next.openPage != nil || next.openRecord != nil || next.closePage != nil { return "" }
+        if let next = CmsMutationAfter(after), next.hasSteps || next.openPage != nil || next.openRecord != nil || !next.closePages.isEmpty { return "" }
         return "Done — \(affected) row(s) affected"
     }
 
@@ -94,7 +95,7 @@ public struct CmsMutationAfter: Equatable {
         if let n = o.double("countdown"), n >= 1 { countdown = min(10, Int(n)) }
         countdownText = o.string("countdownText").flatMap { $0.isEmpty ? nil : $0 }
         openPage = o.object("open")?.string("page").flatMap { $0.isEmpty ? nil : $0 }
-        closePage = o.string("close").flatMap { $0.isEmpty ? nil : $0 }
+        closePages = (o["close"]?.arrayValue ?? [o["close"] ?? .null]).compactMap(\.stringValue).filter { !$0.isEmpty }
         if let r = o.object("openRecord"), let page = r.string("page"), !page.isEmpty, let query = r.string("query"), !query.isEmpty {
             let params = (r.object("params") ?? [:]).compactMapValues { $0.stringValue.flatMap { $0.isEmpty ? nil : $0 } }
             if !params.isEmpty { openRecord = Record(page: page, query: query, params: params) }
@@ -125,7 +126,7 @@ public struct CmsMutationAfter: Equatable {
                           offLabel: off?.string("label").flatMap { $0.isEmpty ? nil : $0 } ?? "Turn off",
                           offPage: off?.object("open")?.string("page").flatMap { $0.isEmpty ? nil : $0 })
         }
-        if countdown == nil && openPage == nil && openRecord == nil && fillRecord == nil && closePage == nil && summary == nil && round == nil { return nil }
+        if countdown == nil && openPage == nil && openRecord == nil && fillRecord == nil && closePages.isEmpty && summary == nil && round == nil { return nil }
     }
 
     /// A dotted path into `{ result }`.

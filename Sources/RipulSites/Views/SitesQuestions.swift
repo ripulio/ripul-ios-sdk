@@ -44,7 +44,15 @@ struct SitesQuestions: ViewModifier {
             .ripulAlert("Couldn't change it", isPresented: isUp(\.changeProblem)) {
                 Button("OK") {}
             } message: { Text(verbatim: model.changeProblem ?? "") }
-            .ripulSheet(item: $model.removal, size: .form) { removal in SiteRemovalView(removal: removal) { try await model.delete(removal.site) } }
+            .ripulAlert(model.removal?.question ?? "", isPresented: isUp(\.removal)) {
+                if let removal = model.removal, removal.canGo {
+                    if removal.asksForItsName { TextField(removal.site.name, text: name(nil)).autocorrectionDisabled().textInputAutocapitalization(.never) }
+                    Button("Cancel", role: .cancel) {}
+                    Button("Delete Site", role: .destructive) { if removal.isAgreed(typed ?? "") { model.delete(removal.site) } }.disabled(!removal.isAgreed(typed ?? ""))
+                } else {
+                    Button("OK") {}
+                }
+            } message: { Text(verbatim: model.removal?.words ?? "") }
     }
 
     /// The sites a new folder is made for.

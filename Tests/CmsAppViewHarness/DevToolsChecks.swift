@@ -37,7 +37,7 @@ final class DevToolsUITests: XCTestCase {
 
         // Published, the app shows it at once, with the card back on Settings.
         element("SiteAppBar.publish").tap()
-        let publish = app.buttons["Publish to the Live Site"]
+        let publish = app.buttons["Sites.publish.go"].firstMatch
         XCTAssertTrue(publish.waitForExistence(timeout: 10))
         publish.tap()
         XCTAssertTrue(app.descendants(matching: .any)["Sites.notice"].firstMatch.waitForExistence(timeout: 10), "says it is published, with a way back")
