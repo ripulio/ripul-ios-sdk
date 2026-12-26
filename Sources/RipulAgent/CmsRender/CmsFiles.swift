@@ -53,6 +53,7 @@ struct CmsFilePicking: ViewModifier {
                     return photos
                 }
             }
+            // real-screen-ok: the camera is the device's
             .fullScreenCover(isPresented: $camera) {
                 CmsCamera { image in
                     camera = false

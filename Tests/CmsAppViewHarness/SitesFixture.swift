@@ -97,14 +97,18 @@ struct SitesFixture: View {
                         {"id":"m_shift","slug":"add_shift","name":"Add a shift","sql":"select 1","action":{"enabled":true,"operation":"insert","inputs":[
                           {"name":"title","label":"Title","type":"string"},{"name":"place","label":"Place","type":"string"},
                           {"name":"kind","label":"Kind","type":"string","choiceStyle":"list","choicePresentation":"fullScreen","options":{"choices":[{"value":"early","label":"Early"},{"value":"late","label":"Late"}]}},
-                          {"name":"day","label":"Day","type":"date","defaultOffset":{"value":0,"unit":"day"}},
+                          {"name":"day","label":"Day","type":"date","picker":"floating","defaultOffset":{"value":0,"unit":"day"}},
                           {"name":"breaks","label":"Breaks","type":"list","addLabel":"Add a break","fields":[{"name":"note","label":"Note","type":"string"}]}],
                           "form":{"title":"Add a shift","submitLabel":"Save","presentation":"sheet","sections":[{"title":"What","items":["title","place","kind"]},{"title":"When","items":["day","breaks"]}]}}}
                         """#.utf8)) { document.set(["mutations"], to: .array((document.json["mutations"]?.arrayValue ?? []) + [form])) }
+                    for asks in [#"{"id":"m_holiday","slug":"holiday","name":"Holiday","sql":"select 1","confirmTitle":"Book this holiday?","confirmMessage":"Your manager is told at once.","confirmLabel":"Book it","invalidateQueries":["mine"],"action":{"enabled":true}}"#,
+                                 #"{"id":"m_refused","slug":"refused","name":"Multi-add","sql":"select 1","action":{"enabled":true}}"#] {
+                        if let one = try? SiteJSON.decode(Data(asks.utf8)) { document.set(["mutations"], to: .array((document.json["mutations"]?.arrayValue ?? []) + [one])) }
+                    }
                     for block in [#"""
                         {"id":"add","slug":"add","type":"actionButton","name":"Add","props":{"label":"Add","icon":"plus","placement":"floating","actionType":"navigatePage","targetPageSlug":"shifts","menu":{
                           "items":[{"label":"Add a shift","media":{"symbol":"clock"},"actionType":"mutation","mutationSlug":"add_shift"},{"label":"Sick day","media":{"symbol":"face.dashed"},"placeholder":true},
-                            {"label":"Holiday","media":{"symbol":"sun.max"},"placeholder":true},{"label":"Multi-add","media":{"symbol":"square.grid.2x2"},"placeholder":true},
+                            {"label":"Holiday","media":{"symbol":"sun.max"},"actionType":"mutation","mutationSlug":"holiday"},{"label":"Multi-add","media":{"symbol":"square.grid.2x2"},"actionType":"mutation","mutationSlug":"refused"},
                             {"label":"Bulk import","media":{"symbol":"square.and.arrow.down.on.square"},"placeholder":true},
                             {"label":"To the jobs","media":{"symbol":"briefcase"},"actionType":"navigatePage","pageSlug":"jobs"}],
                           "primary":{"label":"Add an entry","subtitle":"Worked or scheduled"}}}}
@@ -296,6 +300,7 @@ final class PretendWebsite: URLProtocol {
     nonisolated(unsafe) static var kept: String?
     /// How often anybody has pressed the button of `--together`, as the server counts it.
     nonisolated(unsafe) static var presses = 0
+    nonisolated(unsafe) static var isBooked = false
 
     static let session: URLSession = {
         let config = URLSessionConfiguration.ephemeral
@@ -373,10 +378,12 @@ final class PretendWebsite: URLProtocol {
                 let today = Date().formatted(.iso8601.year().month().day())
                 return (200, #"{"ok":true,"rows":[{"id":1,"name":"Early shift","symbol":"sunrise","date":"\#(today)"},{"id":2,"name":"Late shift","symbol":"moon","date":"\#(today)"}],"schema":[{"name":"id","type":"number"},{"name":"name","type":"string"},{"name":"symbol","type":"string"},{"name":"date","type":"date"}]}"#)
             }
+            if path.hasSuffix("/mutations/refused/run") { return (422, #"{"ok":false,"error":"The rota is closed for that week."}"#) }
+            if path.hasSuffix("/mutations/holiday/run") { Self.isBooked = true; return (200, #"{"ok":true,"affectedRows":1}"#) }
             if path.hasSuffix("/mutations/add_shift/run") { return (200, #"{"ok":true,"affectedRows":1}"#) }
             if path.hasSuffix("/mutations/press/run") { Self.presses += 1; return (200, #"{"ok":true,"affectedRows":1}"#) }
             guard path.hasSuffix("/queries/mine/run") else { return (200, #"{"ok":true,"rows":[],"schema":[]}"#) }
-            return (200, #"{"ok":true,"rows":[{"id":1,"name":"Ada's own shift"}],"schema":[{"name":"id","type":"number"},{"name":"name","type":"string"}]}"#)
+            return (200, #"{"ok":true,"rows":[{"id":1,"name":"Ada's own \#(Self.isBooked ? "holiday" : "shift")"}],"schema":[{"name":"id","type":"number"},{"name":"name","type":"string"}]}"#)
         }
     }
 

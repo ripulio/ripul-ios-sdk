@@ -1474,6 +1474,18 @@ struct CmsSimpleCalendarBlockView: View {
             }
             return
         }
+        // Where no page holds it, on a phone in Sites: over that phone.
+        if let layer = runtime.phoneLayer {
+            if let item {
+                layer.show(.init(id: panelOwner, slides: false, view: AnyView(dayPanel(item).environmentObject(runtime)), close: { setDetails(nil) }))
+            } else {
+                layer.take(panelOwner)
+                let action = afterDetails
+                afterDetails = nil
+                action?()
+            }
+            return
+        }
         #endif
         // The panel animates from the date. Its transparent host never slides.
         var transaction = Transaction()
@@ -1513,6 +1525,7 @@ struct CmsSimpleCalendarBlockView: View {
                 .onDisappear {
                     if panelHost?.wrappedValue?.owner == panelOwner { panelHost?.wrappedValue = nil }
                 }
+                // real-screen-ok: a phone in Sites is asked for its own first, where the day is opened
                 .fullScreenCover(item: $detailsDay, onDismiss: {
                     let action = afterDetails
                     afterDetails = nil
@@ -1530,7 +1543,7 @@ struct CmsSimpleCalendarBlockView: View {
 
     private func detailsPopover<V: View>(_ grid: V) -> some View {
         let rect = detailsDay.map { detailsAnchor(for: $0.day) } ?? .zero
-        return grid.popover(item: $detailsDay, attachmentAnchor: .rect(.rect(rect))) { item in
+        return grid.cmsPopover(item: $detailsDay, from: rect) { item in
             detailsContent(item)
         }
     }
@@ -1993,15 +2006,6 @@ private struct DateChipPickerPresenter<PickerContent: View>: ViewModifier {
     }
 
     func body(content: Content) -> some View {
-        if #available(iOS 16.4, macOS 13.3, *) {
-            content.popover(item: $target, arrowEdge: .bottom) { t in
-                picker(t)
-                    .presentationCompactAdaptation(.popover)
-            }
-        } else {
-            content.cmsSheet(item: $target) { t in
-                picker(t)
-            }
-        }
+        content.cmsPopover(item: $target, arrowEdge: .bottom) { picker($0) }
     }
 }

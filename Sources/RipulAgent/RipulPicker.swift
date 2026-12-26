@@ -52,7 +52,7 @@ public struct RipulPicker<Label: View, SelectionValue: Hashable, Content: View>:
         if inPointerMenu {
             // Inside the pointer's menu: its choices in line, as a picker inside a menu shows them.
             RipulMenuPicker(selection: selection, content: content, label: label)
-        } else if let presenter {
+        } else if let presenter, presenter.opensMenus {
             Button {
                 presenter(AnyView(RipulMenuPicker(selection: selection, content: content, label: label)),
                           from: anchor.frame)

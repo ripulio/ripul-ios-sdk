@@ -60,6 +60,7 @@ struct CmsGalleryBlockView: View {
         .task(id: querySlug) {
             if let querySlug { runtime.ensureLoaded(querySlug) }
         }
+        // real-screen-ok: a phone in Sites is asked for its own first, in `open(_:of:)`
         .fullScreenCover(item: $viewing) { viewing in
             CmsGalleryViewer(items: gallery.items, start: viewing.index)
         }

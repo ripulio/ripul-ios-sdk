@@ -161,7 +161,7 @@ struct CmsPresetPicker: View {
         }
         .buttonStyle(.plain)
         .cmsInspectorID("Cms.presets.open")
-        .popover(isPresented: $open) { panel }
+        .cmsPopover(isPresented: $open) { panel }
     }
 
     private var panel: some View {
@@ -188,7 +188,6 @@ struct CmsPresetPicker: View {
         }
         .frame(width: 320)
         .tint(theme.formSelected(theme.accent))
-        .presentationCompactAdaptation(.popover)
     }
 
     @ViewBuilder

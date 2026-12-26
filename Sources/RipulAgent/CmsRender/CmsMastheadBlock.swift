@@ -133,47 +133,6 @@ struct CmsMastheadBlockView: View {
     }
 }
 
-#if os(iOS)
-/// On a direct push the system can resolve the new status style while the
-/// previous controller still owns the bar. Apply it when the destination
-/// appears, also after Back from a preview. Leave the app's colour scheme alone.
-@available(iOS 27, *)
-private struct CmsMastheadAppearance: UIViewControllerRepresentable {
-    @Binding var visible: Bool
-
-    func makeUIViewController(context: Context) -> Observer {
-        let observer = Observer()
-        observer.visible = $visible
-        return observer
-    }
-
-    func updateUIViewController(_ controller: Observer, context: Context) {
-        controller.visible = $visible
-    }
-
-    final class Observer: UIViewController {
-        var visible: Binding<Bool>?
-
-        override func loadView() {
-            view = UIView()
-            view.isUserInteractionEnabled = false
-        }
-
-        override func viewDidAppear(_ animated: Bool) {
-            super.viewDidAppear(animated)
-            visible?.wrappedValue = true
-            navigationController?.setNeedsStatusBarAppearanceUpdate()
-            tabBarController?.setNeedsStatusBarAppearanceUpdate()
-        }
-
-        override func viewDidDisappear(_ animated: Bool) {
-            super.viewDidDisappear(animated)
-            visible?.wrappedValue = false
-        }
-    }
-}
-#endif
-
 extension View {
     /// Before iOS 26 a bar's buttons are bare and in the app's tint, which is lost on a band of that colour: there they take the
     /// band's own `words`. nil where no band is behind the bar.
@@ -190,23 +149,11 @@ extension View {
 /// can use light symbols while the fields, tab bar and sheets stay light.
 struct CmsMastheadBars: ViewModifier {
     let lightContent: Bool
-    var pushed = false
-    @State private var appeared = false
 
     func body(content: Content) -> some View {
         #if os(iOS)
-        if #available(iOS 27, *), pushed && lightContent {
-            content
-                .toolbarColorScheme(.dark, for: .navigationBar)
-                .toolbarColorScheme(appeared ? .dark : nil, for: .statusBar)
-                .background { CmsMastheadAppearance(visible: $appeared).frame(width: 0, height: 0) }
-        } else if lightContent {
-            if #available(iOS 27, *) {
-                content.toolbarColorScheme(.dark, for: .statusBar, .navigationBar)
-            } else {
-                content.toolbarColorScheme(.dark, for: .navigationBar)
-                    .background { CmsMastheadClock().frame(width: 0, height: 0) }
-            }
+        if lightContent {
+            content.toolbarColorScheme(.dark, for: .navigationBar).cmsLightClock()
         } else {
             content
         }
@@ -880,7 +827,7 @@ struct CmsMastheadChrome: ViewModifier {
             #if os(iOS)
             .modifier(CmsHostScrollEdgeEffectModifier(hide: true))
             .toolbarBackground(.hidden, for: .navigationBar)
-            .modifier(CmsMastheadBars(lightContent: style.lightStatusBar, pushed: true))
+            .modifier(CmsMastheadBars(lightContent: style.lightStatusBar))
             #endif
     }
 }

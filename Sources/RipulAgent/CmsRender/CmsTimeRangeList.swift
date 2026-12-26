@@ -274,7 +274,7 @@ private struct CmsRangeDays: View {
             }
             .scrollBounceBehavior(.basedOnSize)
             .tint(tint)
-            .presentationDetents([.height(540), .large])
+            .cmsSheetHeights([.height(540), .large])
             .presentationDragIndicator(.visible)
         }
     }

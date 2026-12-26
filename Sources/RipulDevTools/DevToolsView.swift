@@ -3,14 +3,11 @@ import SwiftUI
 import RipulAgent
 import RipulSites
 
-/// Who reads `dismiss` is drawn again whenever anything is pushed over it, and a view that is, and that pushes the page itself
-/// (`navigationDestination`), can go round for good: a tap on Sign In stopped the app (25 December 2026). So the button reads it.
-private struct DoneButton: View {
-    @Environment(\.dismiss) private var dismiss
-    var body: some View { Button("Done") { dismiss() } }
-}
-
 /// What the card opens: the tools, and which build this is.
+///
+/// Nothing here reads `dismiss`, not even in the bar. SwiftUI draws whoever does again as a page is pushed over it, and that has
+/// sent a screen like this round for good on iOS 18. This one stopped as Sign In was pushed on iOS 27, on a Mac short of memory
+/// (25 December 2026); whether that was why isn't known.
 struct DevToolsView: View {
     @ObservedObject var tools: DevTools
     @ObservedObject var account: DevAccount
@@ -26,7 +23,7 @@ struct DevToolsView: View {
             .ripulThemedList()
             .navigationTitle("Developer tools")
             .navigationBarTitleDisplayMode(.inline)
-            .toolbar { ToolbarItem(placement: .confirmationAction) { DoneButton() } }
+            .toolbar { ToolbarItem(placement: .confirmationAction) { Button("Done") { tools.isOpen = false } } }
             .navigationDestination(isPresented: $signsIn) {
                 DevSignInPage(account: account)
                     .ignoresSafeArea(edges: .bottom)

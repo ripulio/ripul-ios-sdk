@@ -7,11 +7,26 @@ import SwiftUI
 public final class RipulPointerMenuPresenter {
     private let present: (AnyView, CGRect?) -> Void
     private let showAlert: (AnyView?, AnyHashable, (() -> Void)?) -> Void
+    /// Menus open here. Else they are the system's.
+    let opensMenus: Bool
+    #if os(iOS)
+    /// A phone that is a view in an app (`RipulPhoneLayer`): its alerts are drawn on it.
+    private(set) weak var phone: RipulPhoneLayer?
+    private(set) var outer: RipulPointerMenuPresenter?
+
+    /// `outer` is whoever has the pointer over the app that phone is in, if anybody does.
+    init(phone: RipulPhoneLayer, outer: RipulPointerMenuPresenter?) {
+        (self.phone, self.outer, opensMenus) = (phone, outer, outer?.opensMenus ?? false)
+        present = { outer?.present($0, $1) }
+        showAlert = { _, _, _ in }
+    }
+    #endif
 
     public init(_ present: @escaping (AnyView, CGRect?) -> Void,
                 alert: @escaping (AnyView?, AnyHashable, (() -> Void)?) -> Void = { _, _, _ in }) {
         self.present = present
         self.showAlert = alert
+        opensMenus = true
     }
 
     /// Shows `content`, a menu's items, in the pointer's own menu: under `anchor` (the frame of the
@@ -64,7 +79,7 @@ public struct RipulMenu<Content: View, Label: View>: View {
     }
 
     public var body: some View {
-        if let presenter {
+        if let presenter, presenter.opensMenus {
             Button {
                 presenter(AnyView(content()), from: anchor.frame)
             } label: {

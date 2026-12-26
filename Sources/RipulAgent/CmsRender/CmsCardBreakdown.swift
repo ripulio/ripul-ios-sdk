@@ -88,9 +88,7 @@ struct CmsCardBreakdowns: View {
                         .accessibilityHint("Shows the breakdown")
                         // A pinned card may be near either edge as the chart folds.
                         // Let the system choose the side with room for the whole breakdown.
-                        .popover(isPresented: $open) {
-                            breakdown.presentationCompactAdaptation(.popover)
-                        }
+                        .cmsPopover(isPresented: $open) { breakdown }
                         .onChange(of: item) { _, _ in open = false }
                 } else {
                     content

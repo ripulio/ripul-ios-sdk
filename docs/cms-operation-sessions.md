@@ -127,8 +127,17 @@ The input list itself may be missing only where the step that reads it marks it
 `optional`: it is then an empty list (from SDK 0.10.11), since some servers leave
 a list out when there is nothing in it.
 Optional `dates` converts selected ISO instants to the specified time zones
-using system daylight-saving rules. Run totals and duplicate checks after all
+using system daylight-saving rules. `"device"` is the zone the phone is in as it
+is read (from SDK 0.10.13; an older app refuses the whole library, so raise the
+oldest version of the app first). Run totals and duplicate checks after all
 pages have been joined.
+
+**What time it is.** A plan has `$session.nowIso`, in UTC, for comparing moments,
+and `$session.nowLocal`, the same moment on the phone's own clock with its offset,
+for what day it is there (from SDK 0.10.13). A site function has no clock and no
+time-zone rules of its own. An answer that is kept (`cache`) is kept for the zone
+it was read in: after a flight it is asked for again, and so is what is on screen
+where its rows are older than their query's `staleTimeMs`.
 
 ```json
 {

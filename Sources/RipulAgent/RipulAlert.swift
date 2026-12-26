@@ -12,6 +12,8 @@ import SwiftUI
 private enum RipulAlertKind {
     case alert
     case dialog(Visibility)
+
+    var isDialog: Bool { if case .dialog = self { true } else { false } }
 }
 
 public extension View {
@@ -185,7 +187,7 @@ private struct RipulAlertModifier<A: View, M: View>: ViewModifier {
 
     func body(content: Content) -> some View {
         if let presenter {
-            content.modifier(RipulPointerAlertPresentation(presenter: presenter, id: id,
+            content.modifier(RipulPointerAlertPresentation(presenter: presenter, isDialog: kind.isDialog, id: id,
                                                            shown: isPresented.wrappedValue,
                                                            dismiss: { isPresented.wrappedValue = false }) {
                 RipulPointerAlertPanel(kind: kind, title: title, actions: actions, message: message) {
@@ -225,7 +227,7 @@ private struct RipulAlertPresentingModifier<A: View, M: View, T>: ViewModifier {
 
     func body(content: Content) -> some View {
         if let presenter {
-            content.modifier(RipulPointerAlertPresentation(presenter: presenter, id: id,
+            content.modifier(RipulPointerAlertPresentation(presenter: presenter, isDialog: kind.isDialog, id: id,
                                                            shown: isPresented.wrappedValue && data != nil,
                                                            dismiss: { isPresented.wrappedValue = false }) {
                 if let data {
@@ -299,12 +301,28 @@ private struct RipulDeferredConfirmationDialog<A: View, M: View>: View {
 /// Puts the panel up through the presenter while `shown`, and takes it down after.
 private struct RipulPointerAlertPresentation<Panel: View>: ViewModifier {
     let presenter: RipulPointerMenuPresenter
+    let isDialog: Bool
     let id: UUID
     let shown: Bool
     let dismiss: () -> Void
     @ViewBuilder let panel: () -> Panel
 
     func body(content: Content) -> some View {
+        #if os(iOS) && !targetEnvironment(macCatalyst)
+        if let phone = presenter.phone {
+            let isUp = Binding(get: { shown }, set: { if !$0 { dismiss() } })
+            content.background {
+                if isDialog { CmsPopoverOnPhone(isPresented: isUp, layer: phone, inside: panel) } else { RipulPhoneSheetOpener(isPresented: isUp, layer: phone, stance: .alert, onDismiss: nil, inside: panel) }
+            }
+        } else {
+            drawn(content)
+        }
+        #else
+        drawn(content)
+        #endif
+    }
+
+    private func drawn(_ content: Content) -> some View {
         content
             .onChange(of: shown, initial: true) { _, shown in
                 presenter.alert(shown ? AnyView(panel()) : nil, id: id, dismiss: dismiss)
@@ -336,7 +354,21 @@ private struct RipulPointerAlertPanel<A: View, M: View>: View {
         return false
     }
 
+    @Environment(\.ripulPointerMenuPresenter) private var presenter
+
     var body: some View {
+        #if os(iOS) && !targetEnvironment(macCatalyst)
+        if presenter?.phone != nil {
+            RipulPhoneAlertPanel(isDialog: isDialog, title: showsTitle ? title : nil, actions: actions, message: message, dismiss: dismiss)
+        } else {
+            drawn
+        }
+        #else
+        drawn
+        #endif
+    }
+
+    private var drawn: some View {
         VStack(spacing: 16) {
             if showsTitle {
                 title

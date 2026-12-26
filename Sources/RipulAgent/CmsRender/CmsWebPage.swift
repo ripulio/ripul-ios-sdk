@@ -45,7 +45,7 @@ struct CmsWebPageView: View {
         }
         .toolbarBackground(.hidden, for: .navigationBar)
         .navigationBarTitleDisplayMode(.inline)
-        .modifier(CmsMastheadBars(lightContent: style.lightStatusBar, pushed: true))
+        .modifier(CmsMastheadBars(lightContent: style.lightStatusBar))
         .modifier(CmsNavigationBack(cmsId: runtime.cmsId, joinsTitle: style.leadingTitle,
                                     words: style.lightStatusBar ? runtime.theme.color(role: style.text) : nil))
         .task { model.load(url) }

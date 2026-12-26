@@ -112,7 +112,8 @@ struct CmsRecordFormRequest: Identifiable {
         )
     }
 
-    /// What a tapped row opens: its form, or nil where it leads to a page instead (`CmsRowFormSpec.Opens`), which opens now.
+    /// What a tapped row opens: its form, or nil where it leads to a page instead (`CmsRowFormSpec.Opens`), which opens now,
+    /// or to the paywall (`CmsRowFormSpec.needs`), which opens the form once they have bought it.
     @MainActor
     static func opening(_ spec: CmsRowFormSpec, row: [String: CmsJSON], runtime: CmsRuntime) -> CmsRecordFormRequest? {
         let form = spec.form(for: row)
@@ -120,6 +121,7 @@ struct CmsRecordFormRequest: Identifiable {
             runtime.showNotice("Update the app to open this.")
             return nil
         }
+        if let need = CmsNeed(form.needs), !runtime.allows(need, row: row, then: .openForm(spec), query: nil) { return nil }
         guard let opens = form.opens else { return CmsRecordFormRequest(spec: spec, row: row) }
         if let query = opens.query {
             runtime.setSelectedRows(query, rows: [row.merging(values(templates: opens.params, row: row)) { _, new in new }])
@@ -4991,7 +4993,7 @@ public struct CmsChoiceListScreen: View {
             .padding(.horizontal, 20).padding(.top, -style.overlap)
         }
         .background(theme.background.ignoresSafeArea())
-        .modifier(CmsMastheadBars(lightContent: style.lightStatusBar, pushed: true))
+        .modifier(CmsMastheadBars(lightContent: style.lightStatusBar))
         .tint(theme.primary)
         .onAppear { searchFocused = showSearch }
     }
@@ -5720,10 +5722,7 @@ struct CmsDropdownChoice: View {
                     .buttonStyle(.plain)
                     .disabled(singleLocked)
                     .opacity(compact && capsule && singleLocked ? 0.45 : 1)
-                    .popover(isPresented: $showingGroupedPopover, arrowEdge: .top) {
-                        groupedPopoverContent()
-                            .presentationCompactAdaptation(.popover)
-                    }
+                    .cmsPopover(isPresented: $showingGroupedPopover, arrowEdge: .top) { groupedPopoverContent() }
                     .cmsInspectorID("Cms.recordForm.dropdown")
             } else {
                 RipulMenu {

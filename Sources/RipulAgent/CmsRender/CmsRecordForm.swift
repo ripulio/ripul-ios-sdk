@@ -574,6 +574,9 @@ public struct CmsRowFormSpec: Equatable {
         public var params: [String: String]
     }
     public var opens: Opens?
+    /// What a plan has to open (`CmsNeed`), for these rows: anybody else gets the paywall, and the form after they buy.
+    /// `grantedBy` is a column of the row. A row that is only read is open to everybody.
+    public var needs: CmsJSON?
 
     /// Forms for some rows: the first whose `when` holds for the tapped row
     /// opens instead (`variants`, the web's `rowFormFor`).
@@ -632,6 +635,7 @@ public struct CmsRowFormSpec: Equatable {
             readOnly = ReadOnly(when: rule, mutationSlug: name, values: map.compactMapValues(\.stringValue),
                                 source: source, placeholders: placeholders.compactMapValues(\.stringValue), note: view.string("note"), open: open)
         }
+        needs = o["needs"]
         unavailableMessageColumn = o.string("unavailableMessageColumn")
         if let condition = o["onlyWhen"] {
             guard let rule = CmsRowCondition(condition) else { return nil }
@@ -665,6 +669,7 @@ public struct CmsRowFormSpec: Equatable {
                     guard let page = o.string("page"), !page.isEmpty else { return nil }
                     var leads = CmsRowFormSpec(mutationSlug: "")
                     leads.opens = Opens(page: page, query: o.string("query"), params: (o.object("params") ?? [:]).compactMapValues(\.stringValue))
+                    leads.needs = v["needs"]
                     return Variant(when: when, form: leads)
                 }
                 // Kept though it can't be read: its rows would open the form that stands in its place otherwise, which is another one.

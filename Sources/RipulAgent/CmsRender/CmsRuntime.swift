@@ -1116,7 +1116,7 @@ public final class CmsRuntime: ObservableObject {
     var drawsAfter = false
     #if os(iOS)
     /// On a phone in Sites, where what this opens over everything is drawn. Nil in an app of its own, where iOS opens it.
-    var phoneLayer: RipulPhoneLayer?
+    weak var phoneLayer: RipulPhoneLayer?
     #endif
     /// What a run changed, to be read again once its countdown covers the page.
     private var underCover: [String] = []

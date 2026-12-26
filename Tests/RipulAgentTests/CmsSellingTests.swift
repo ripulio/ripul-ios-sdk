@@ -389,6 +389,39 @@ final class CmsSellingTests: XCTestCase {
         XCTAssertNil(runtime.pendingNavigation)
     }
 
+    /// A row's form, or the page in its place, can need a plan. A row can open itself, and one that is only read is open to all.
+    func testARowsFormCanNeedAPlan() async throws {
+        let spec = try XCTUnwrap(CmsRowFormSpec(json(#"""
+        { "mutationSlug": "edit", "variants": [
+          { "when": { "column": "kind", "equals": "old" }, "mutationSlug": "fill_in", "values": { "id": "{id}" },
+            "readOnly": { "when": { "column": "shut", "equals": "yes" } },
+            "needs": { "entitlement": "reports_export", "source": "records", "grantedBy": "opens" } },
+          { "when": { "column": "kind", "equals": "elsewhere" }, "opens": { "page": "records_export" }, "needs": { "entitlement": "reports_export" } }] }
+        """#)))
+        func opens(_ row: String) -> String? { CmsRecordFormRequest.opening(spec, row: json(row).objectValue!, runtime: runtime)?.spec.mutationSlug }
+        await wait("what they may use is read") { runtime.conditionHolds(json(#"{ "entitled": "reports_export", "is": "no" }"#).objectValue) }
+        XCTAssertEqual(opens(#"{ "kind": "new", "id": 1 }"#), "edit")
+        XCTAssertEqual(opens(#"{ "kind": "old", "id": 2, "opens": "*" }"#), "fill_in", "a row that opens itself")
+        XCTAssertEqual(opens(#"{ "kind": "old", "id": 3, "shut": "yes" }"#), "fill_in", "to be read")
+        XCTAssertNil(runtime.pendingNavigation)
+        XCTAssertNil(opens(#"{ "kind": "elsewhere" }"#))
+        XCTAssertEqual(runtime.pendingNavigation?.pageSlug, "premium", "a page in its place too")
+        runtime.pendingNavigation = nil
+        XCTAssertNil(opens(#"{ "kind": "old", "id": 4 }"#))
+        XCTAssertEqual(runtime.pendingNavigation?.pageSlug, "premium")
+        await wait("the plans are priced") { !offers.isEmpty && said("offering", "source") == .string("records") }
+
+        runtime.closePushedPage = { _ in true }
+        tap(#"{ "store": "purchase" }"#, row: offers[0])
+        await wait("the form is asked for") { runtime.formAsked.value != nil }
+        XCTAssertEqual(runtime.formAsked.value?.pressed, spec)
+        XCTAssertEqual(runtime.formAsked.value?.row?["id"], .number(4), "the row they tapped")
+        XCTAssertEqual(opens(#"{ "kind": "old", "id": 4 }"#), "fill_in")
+        runtime.pendingNavigation = nil
+        XCTAssertNil(opens(#"{ "kind": "elsewhere" }"#))
+        XCTAssertEqual(runtime.pendingNavigation?.pageSlug, "records_export")
+    }
+
     /// A list where a plan has to open some of the choices, and a row can open itself. Those out of reach say so, and none is
     /// chosen for anybody.
     func testAChoiceTheirPlanDoesNotHaveIsMarkedAndNotChosenForThem() async throws {

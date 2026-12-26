@@ -41,6 +41,15 @@ package final class RipulPhoneLayer: ObservableObject {
 
     package init() {}
 
+    /// Who draws the alerts of what is on this. One, however often it is asked for: SwiftUI compares it.
+    func presenter(under outer: RipulPointerMenuPresenter?) -> RipulPointerMenuPresenter {
+        if let made, made.outer === outer { return made }
+        let new = RipulPointerMenuPresenter(phone: self, outer: outer)
+        made = new
+        return new
+    }
+    private var made: RipulPointerMenuPresenter?
+
     package func show(_ cover: Cover) {
         if let over { return over.show(cover) }
         withAnimation(cover.slides ? .smooth(duration: 0.4) : nil) { covers = covers.filter { $0.id != cover.id } + [cover] }
@@ -77,7 +86,7 @@ package struct RipulPhoneLayerPlace: ViewModifier {
             .allowsHitTesting(layer.covers.isEmpty)
             .accessibilityHidden(!layer.covers.isEmpty)
             .overlay { RipulPhoneCovers(layer: layer) }
-            .environment(\.ripulPhoneLayer, layer)
+            .modifier(RipulPhoneLayerSaid(layer: layer))
     }
 }
 
@@ -87,7 +96,18 @@ struct RipulPhoneCovers: View {
 
     var body: some View {
         ZStack { ForEach(layer.covers) { $0.view.transition($0.slides ? .move(edge: .bottom) : .identity) } }
+            .modifier(RipulPhoneLayerSaid(layer: layer))
+    }
+}
+
+/// Tells whatever is on a phone where that phone's own things are drawn.
+struct RipulPhoneLayerSaid: ViewModifier {
+    let layer: RipulPhoneLayer
+
+    func body(content: Content) -> some View {
+        content
             .environment(\.ripulPhoneLayer, layer)
+            .transformEnvironment(\.ripulPointerMenuPresenter) { $0 = layer.presenter(under: $0?.phone == nil ? $0 : $0?.outer) }
     }
 }
 #endif

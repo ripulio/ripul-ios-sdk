@@ -577,6 +577,7 @@ private struct CmsOfferSheet: View {
         }
         .cmsInspectorID("Cms.offerGrid.sheet")
         #if canImport(SafariServices) && os(iOS)
+        // real-screen-ok: Safari is the device's
         .fullScreenCover(item: $browsing) { link in
             CmsOfferSafariView(url: link.url).ignoresSafeArea()
         }

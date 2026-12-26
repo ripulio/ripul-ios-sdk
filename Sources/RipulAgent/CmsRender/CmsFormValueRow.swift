@@ -109,7 +109,7 @@ struct CmsFormValueRow: View {
                     }
                 }
                 .padding(.horizontal, 16).padding(.top, 24)
-                .presentationDetents([.medium, .large])
+                .cmsSheetHeights([.medium, .large])
                 .presentationDragIndicator(.visible)
             }
         } else if input.choiceStyle == "actions" {

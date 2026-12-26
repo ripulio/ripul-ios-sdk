@@ -673,7 +673,7 @@ struct CmsPageBody: View {
         .modifier(CmsPageBackground(runtime: runtime, pageFill: rootFrame?.background))
         .modifier(CmsDynamicNavTitleModifier(page: page, titleHidden: titleHidden, skip: !managesNavigationTitle || embeddedInScrollView || (titleHidden && runtime.themeSource == .host), runtime: runtime))
         .modifier(CmsPageTitleDisplay(hidden: managesNavigationTitle && titleHidden && !embeddedInScrollView, pushedPage: pushedPage))
-        .modifier(CmsMastheadBars(lightContent: lightBars, pushed: isStackDestination))
+        .modifier(CmsMastheadBars(lightContent: lightBars))
         #if os(iOS)
         // An app that gives its site an arrow of its own; any other's bar is the system's.
         .modifier(CmsNavigationBack(cmsId: runtime.cmsId, pushed: isStackDestination && (backArrow != nil || lightBars && CmsNavigationBack.isBare),

@@ -837,18 +837,92 @@ final class SitesUITests: XCTestCase {
     private var roundButton: XCUIElement { app.buttons.matching(NSPredicate(format: "label == 'Add'")).firstMatch }
 
     /// As in an app that has one: from its round button's menu.
-    private func openTheForm(line: UInt = #line) {
+    private func openTheForm(line: UInt = #line) { fromTheMenu("Add a shift", line: line) }
+
+    private func fromTheMenu(_ words: String, line: UInt = #line) {
         XCTAssertTrue(roundButton.waitForExistence(timeout: 10), line: line)
         roundButton.tap()
-        XCTAssertTrue(any("Add a shift").waitForExistence(timeout: 10), line: line)
+        XCTAssertTrue(any(words).waitForExistence(timeout: 10), line: line)
         sleep(1)
-        any("Add a shift").tap()
+        any(words).tap()
+    }
+
+    /// An alert is iOS's, in the middle of the real screen, and so is a question with several answers. On a phone here each is in
+    /// the middle of that phone, says what iOS's was to say, and does what its buttons do.
+    func testAQuestionIsAskedOnItsPhone() {
+        let phone = openWhatOpens(on: "iPhone 17", turned: false)
+        fromTheMenu("Holiday")
+        let ask = app.staticTexts["Book this holiday?"].firstMatch, book = app.buttons["Book it"].firstMatch
+        isOn(phone, "Book this holiday?")
+        isOn(phone, "Your manager is told at once.")
+        XCTAssertTrue(wait { abs(book.frame.maxX + self.app.buttons["Cancel"].firstMatch.frame.minX - 2 * phone.frame.midX) < 3 }, "in the middle, its two answers side by side")
+        sleep(1)
+        shot("ask-0-alert")
+        app.buttons["Cancel"].firstMatch.tap()
+        XCTAssertTrue(ask.waitForNonExistence(timeout: 5))
+        XCTAssertFalse(any("Ada's own holiday").exists, "not done")
+        fromTheMenu("Holiday")
+        XCTAssertTrue(book.waitForExistence(timeout: 10))
+        sleep(1)
+        book.tap()
+        // The page says so once it has read itself again.
+        isOn(phone, "Ada's own holiday")
+
+        fromTheMenu("Multi-add")
+        isOn(phone, "That didn’t work")
+        sleep(1)
+        shot("ask-1-refused")
+        app.buttons["OK"].firstMatch.tap()
+        XCTAssertTrue(any("That didn’t work").waitForNonExistence(timeout: 5))
+
+        // From a form, over the form.
+        openTheForm()
+        let box = app.textFields.matching(NSPredicate(format: "placeholderValue == 'Optional'")).firstMatch, save = app.buttons["Save"].firstMatch
+        XCTAssertTrue(box.waitForExistence(timeout: 10))
+        box.tap()
+        box.typeText("Opening up")
+        app.buttons["Cancel"].firstMatch.tap()
+        isOn(phone, "Discard your changes?")
+        sleep(1)
+        shot("ask-2-several")
+        // As iOS has it: a bubble with what can be done, and a tap beside it to leave things as they are.
+        XCTAssertFalse(app.buttons["Keep editing"].exists)
+        phone.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.95)).tap()
+        XCTAssertTrue(any("Discard your changes?").waitForNonExistence(timeout: 5))
+        XCTAssertEqual(box.value as? String, "Opening up", "still there")
+        app.buttons["Cancel"].firstMatch.tap()
+        putAside()
+        XCTAssertTrue(save.waitForNonExistence(timeout: 10))
+        XCTAssertTrue(roundButton.isHittable)
     }
 
     /// Asked whether what was typed may go, yes.
     private func putAside() {
         let discard = app.buttons.matching(NSPredicate(format: "label BEGINSWITH 'Discard'")).firstMatch
         if discard.waitForExistence(timeout: 3) { discard.tap() }
+    }
+
+    /// The calendar a date opens is a pop-over beside it. On a phone here it is beside it there, at the phone's scale.
+    func testADateIsPickedOnItsPhone() {
+        let phone = openWhatOpens(on: "iPhone 17", turned: false)
+        openTheForm()
+        let day = element("Cms.datePicker.row"), done = element("Cms.datePicker.done")
+        XCTAssertTrue(day.waitForExistence(timeout: 10))
+        sleep(1)
+        day.tap()
+        XCTAssertTrue(done.waitForExistence(timeout: 10))
+        let calendar = element("Cms.datePicker.floating")
+        XCTAssertTrue(wait { phone.frame.insetBy(dx: -1, dy: -1).contains(calendar.frame) }, "\(calendar.frame), its phone at \(phone.frame)")
+        sleep(1)
+        shot("pick-0-calendar")
+        done.tap()
+        XCTAssertTrue(done.waitForNonExistence(timeout: 5))
+        day.tap()
+        XCTAssertTrue(done.waitForExistence(timeout: 10))
+        sleep(1)
+        phone.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.97)).tap()
+        XCTAssertTrue(done.waitForNonExistence(timeout: 5), "a tap beside it puts it away")
+        XCTAssertTrue(app.buttons["Save"].firstMatch.exists, "and the form is still there")
     }
 
     /// On its side a phone has no room for a sheet: iOS gives it the whole screen, and here the whole of the phone.

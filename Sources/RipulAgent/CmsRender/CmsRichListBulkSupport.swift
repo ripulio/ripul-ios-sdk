@@ -778,7 +778,7 @@ struct CmsRichListBulkAlertModifier: ViewModifier {
 
     func body(content: Content) -> some View {
         content
-            .alert(
+            .ripulAlert(
                 bulk.pendingConfirm?.title ?? "Confirm",
                 isPresented: Binding(
                     get: { bulk.pendingConfirm != nil },
@@ -793,7 +793,7 @@ struct CmsRichListBulkAlertModifier: ViewModifier {
             } message: { confirm in
                 Text(confirm.message)
             }
-            .alert(
+            .ripulAlert(
                 bulk.pendingOfflineDiscard?.label ?? "Delete",
                 isPresented: Binding(
                     get: { bulk.pendingOfflineDiscard != nil },
@@ -806,7 +806,7 @@ struct CmsRichListBulkAlertModifier: ViewModifier {
             } message: { item in
                 Text(item.message)
             }
-            .alert(
+            .ripulAlert(
                 "Couldn’t finish bulk action",
                 isPresented: Binding(
                     get: { bulk.failureMessage != nil },

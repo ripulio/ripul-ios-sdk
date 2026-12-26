@@ -328,7 +328,7 @@ extension View {
                                            onClose: (() -> Void)? = nil,
                                            @ViewBuilder content: @escaping () -> Content) -> some View {
         #if os(iOS)
-        background(CmsPopoverAnchor(isPresented: isPresented, tint: tint, popoverSize: popoverSize, onClose: onClose, content: content))
+        modifier(CmsAnchoredPopover(isPresented: isPresented, tint: tint, popoverSize: popoverSize, onClose: onClose, content: content))
         #else
         popover(isPresented: isPresented) { content().tint(tint) }
             .onChange(of: isPresented.wrappedValue) { _, shown in if !shown { onClose?() } }
@@ -354,6 +354,27 @@ enum CmsPickerPlacement: Equatable {
         if safe.maxY - anchor.maxY >= needed { return .below }
         if anchor.minY - safe.minY >= needed { return .above }
         return .sheet
+    }
+}
+
+/// iOS's pop-over, and on a phone in Sites one drawn there.
+private struct CmsAnchoredPopover<Inside: View>: ViewModifier {
+    @Binding var isPresented: Bool
+    let tint: Color?
+    let popoverSize: CGSize?
+    let onClose: (() -> Void)?
+    let content: () -> Inside
+    #if !targetEnvironment(macCatalyst)
+    @Environment(\.ripulPhoneLayer) private var layer
+    #endif
+
+    func body(content view: Content) -> some View {
+        #if targetEnvironment(macCatalyst)
+        view.background(CmsPopoverAnchor(isPresented: $isPresented, tint: tint, popoverSize: popoverSize, onClose: onClose, content: content))
+        #else
+        view.background(CmsPopoverAnchor(isPresented: layer == nil ? $isPresented : .constant(false), tint: tint, popoverSize: popoverSize, onClose: onClose, content: content))
+            .background { if let layer { CmsPopoverOnPhone(isPresented: $isPresented, layer: layer, orSheet: popoverSize != nil, onClose: onClose) { content().tint(tint) } } }
+        #endif
     }
 }
 
