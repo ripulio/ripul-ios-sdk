@@ -200,7 +200,7 @@ private struct ConfiguredCollection: View {
             started = true
             open(nil)
         }
-        .ripulSheet(item: $target, onDismiss: {
+        .cmsSheet(item: $target, onDismiss: {
             selected = nil
             guard let start else { return }
             if applied { start.commit() } else if items.isEmpty { start.cancel() }

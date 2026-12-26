@@ -1204,7 +1204,13 @@ private struct CmsPrimitiveDrawnBody: View {
         let colour = resolveColor(node.fill, defaultRole: .surfaceMuted)
         switch node.shape {
         case "capsule", "circle": CmsCapsuleSurface(color: colour)
-        default: CmsRoundedSurface(color: colour, cornerRadius: CGFloat(node.radius ?? 0))
+        // `radius: 'full'` on a box is a capsule: a layer isn't held to half its shorter side by itself.
+        default:
+            if (node.radius ?? 0) >= 999 {
+                CmsCapsuleSurface(color: colour)
+            } else {
+                CmsRoundedSurface(color: colour, cornerRadius: CGFloat(node.radius ?? 0))
+            }
         }
     }
 
@@ -2754,7 +2760,9 @@ struct CmsLeafDataImageView: UIViewRepresentable {
         private func updateGeometry() {
             let bw = bounds.width
             let bh = bounds.height
-            let effectiveRadius = isCircle ? min(bw, bh) * 0.5 : radius
+            let effectiveRadius = isCircle
+                ? min(bw, bh) * 0.5
+                : CGFloat(CmsPrimitives.layerRadius(Double(radius), width: Double(bw), height: Double(bh)))
             layer.cornerRadius = effectiveRadius
             layer.masksToBounds = isCircle || effectiveRadius > 0 || !fit
 

@@ -54,10 +54,10 @@ struct CmsRotaBuilderBlockView: View {
         .onAppear { model.attach(runtime: runtime, block: block) }
         .task(id: m.rangeKey) { await model.reload() }
         .onChange(of: m.period.start) { _ in day = "" }
-        .ripulSheet(isPresented: $planOpen) {
+        .cmsSheet(isPresented: $planOpen) {
             CmsRotaPlanSheet(model: model, theme: t) { planOpen = false }
         }
-        .ripulSheet(item: $model.edit) { e in
+        .cmsSheet(item: $model.edit) { e in
             CmsRotaShiftEditor(model: model, theme: t, editing: e)
         }
         .ripulAlert(model.confirm?.title ?? "", isPresented: Binding(get: { model.confirm != nil }, set: { if !$0 { model.confirm = nil } }), presenting: model.confirm) { c in

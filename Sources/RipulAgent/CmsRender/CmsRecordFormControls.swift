@@ -611,10 +611,10 @@ struct CmsPropertyTileChoice: View {
     private func queryTile(state: CmsRuntime.QueryState, query: CmsActionOptionsQuery, params: [String: CmsJSON]) -> some View {
         switch state {
         case .ok(let result):
-            var options = CmsActionForm.options(from: result.rows, query: query).map { choice in
+            var options = runtime.marked(CmsActionForm.options(from: result.rows, query: query).map { choice in
                 let row = result.rows.first { $0[query.valueColumn].map { CmsCards.text($0) } == choice.value } ?? [:]
                 return CmsFormChoice(value: choice.value, label: choice.label, description: query.describe(row), row: row)
-            }
+            }, of: input)
             let _ = {
                 if let added, !options.contains(where: { $0.value == added.value }) { options.append(added) }
             }()
@@ -713,9 +713,9 @@ struct CmsPropertyTileChoice: View {
                     }
                     ForEach(options) { option in
                         if let sym = CmsNavIcon.symbol(for: option.icon) {
-                            Label(option.label, systemImage: sym).tag(option.value)
+                            Label(option.menuLabel, systemImage: sym).tag(option.value)
                         } else {
-                            Text(option.label).tag(option.value)
+                            Text(option.menuLabel).tag(option.value)
                         }
                     }
                 }

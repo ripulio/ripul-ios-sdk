@@ -53,7 +53,7 @@ struct CmsModalBlockView: View {
             .frame(width: 0, height: 0)
             .onAppear { sync(hasSelection) }
             .onChange(of: hasSelection) { has in sync(has) }
-            .ripulSheet(isPresented: $sheetPresented, onDismiss: clearSelection) {
+            .cmsSheet(isPresented: $sheetPresented, onDismiss: clearSelection) {
                 sheetBody
             }
     }
@@ -142,10 +142,10 @@ private struct CmsModalSheetChrome: ViewModifier {
         if #available(iOS 16.0, macOS 13.0, *) {
             content
                 .ripulSheet(.page, detents: [.medium, .large])
-                .interactiveDismissDisabled(!backdropCloses)
+                .cmsInteractiveDismissDisabled(!backdropCloses)
         } else {
             content
-                .interactiveDismissDisabled(!backdropCloses)
+                .cmsInteractiveDismissDisabled(!backdropCloses)
         }
     }
 }

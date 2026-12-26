@@ -31,6 +31,16 @@ private struct RipulSheetPresentation: ViewModifier {
 
     @ViewBuilder
     func body(content: Content) -> some View {
+        #if os(iOS) && !targetEnvironment(macCatalyst)
+        // For a sheet drawn on a phone in Sites, where iOS's own is not there to be told.
+        declared(content).preference(key: RipulPhoneSheetAsks.self, value: .init(detents: detents))
+        #else
+        declared(content)
+        #endif
+    }
+
+    @ViewBuilder
+    private func declared(_ content: Content) -> some View {
         if let detents {
             if let selection {
                 sized(content.presentationDetents(detents, selection: selection))

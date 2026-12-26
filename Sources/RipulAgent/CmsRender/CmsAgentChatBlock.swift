@@ -125,7 +125,7 @@ struct CmsFloatingChatHost: View {
 
     var body: some View {
         button
-            .ripulSheet(item: $runtime.chatAsk) { ask in
+            .cmsSheet(item: $runtime.chatAsk) { ask in
                 CmsFloatingChatSheet(block: ask.block, ask: ask.prompt, open: Binding(get: { true }, set: { if !$0 { runtime.chatAsk = nil } }))
                     .environmentObject(runtime)
             }
@@ -156,7 +156,7 @@ struct CmsFloatingChatHost: View {
             .padding(.trailing, 16)
             .padding(.bottom, 72)
             .cmsInspectorID("Cms.agentChat.fab")
-            .ripulSheet(isPresented: $open) {
+            .cmsSheet(isPresented: $open) {
                 CmsFloatingChatSheet(block: block, open: $open)
                     .environmentObject(runtime)
             }

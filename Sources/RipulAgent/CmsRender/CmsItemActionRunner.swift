@@ -235,7 +235,7 @@ struct CmsItemActionRunnerPresenter: ViewModifier {
             } message: {
                 Text(runner.confirm?.message ?? "")
             }
-            .ripulSheet(isPresented: Binding(get: { runner.asking != nil }, set: { if !$0 { runner.asking = nil } })) {
+            .cmsSheet(isPresented: Binding(get: { runner.asking != nil }, set: { if !$0 { runner.asking = nil } })) {
                 if let ask = runner.asking {
                     let def = runtime.mutationDefs[ask.slug]
                     let save: ([String: CmsJSON]) async -> String? = { form in
@@ -277,7 +277,7 @@ struct CmsItemActionRunnerPresenter: ViewModifier {
             }
             .modifier(CmsRecordFormPresenter(runtime: runtime, request: $runner.recordForm))
             #if canImport(SafariServices) && os(iOS)
-            .ripulSheet(item: $runner.safariLink) { link in
+            .cmsSheet(item: $runner.safariLink) { link in
                 CmsSafariSheetView(url: link.url).ignoresSafeArea()
             }
             #endif

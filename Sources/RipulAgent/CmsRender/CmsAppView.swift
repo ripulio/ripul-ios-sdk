@@ -306,6 +306,9 @@ public struct CmsAppView: View {
         .modifier(CmsSiteColorScheme(runtime: loader.runtime, ownsWindow: true))
         .onAppear {
             places?.runtime = loader.runtime
+            #if os(iOS)
+            loader.runtime.phoneLayer = places?.layer
+            #endif
             overlay?.controller = controller
             loader.follow(overlay)
             loader.triedTheme = theme
@@ -842,7 +845,7 @@ private struct CmsAppTabsView: View {
                     }
                 ))
                 .overlay { CmsDrawerOverlay(runtime: runtime) }
-                .ripulSheet(item: $dynamicSheetRoute) { route in
+                .cmsSheet(item: $dynamicSheetRoute) { route in
                     NavigationStack {
                         destination(route, isVisible: true)
                             .toolbar {
@@ -978,7 +981,7 @@ private struct CmsAppTabsView: View {
         .onChange(of: runtime.signInGeneration) { _ in followSignIn() }
         .onChange(of: roots.featureSlug) { _ in refreshTabs() }
         // The shell's CMS-driven overflow More sheet (`morePageSlug`).
-        .ripulSheet(isPresented: $chrome.isMoreSheetOpen) {
+        .cmsSheet(isPresented: $chrome.isMoreSheetOpen) {
             if let morePage = shellSupportPage(tabBar?.morePageSlug) {
                 NavigationStack {
                     CmsPageBody(
@@ -1004,7 +1007,7 @@ private struct CmsAppTabsView: View {
             }
         }
         // The site's own sign-in, for a page that needs a signed-in member.
-        .ripulSheet(item: $runtime.signInRequest, size: .form) { request in
+        .cmsSheet(item: $runtime.signInRequest, size: .form) { request in
             if let signIn = runtime.siteSignIn {
                 CmsSiteSignInSheet(signIn: signIn, formProps: signInFormProps) { signedIn in
                     if signedIn { afterSignIn = request.returnTo }
@@ -1015,7 +1018,7 @@ private struct CmsAppTabsView: View {
         }
         // The shell's chat opened from the tab bar's accessory: a sheet inside the
         // system's accessory never presents, so the app presents it.
-        .ripulSheet(isPresented: $runtime.shellChatOpen) {
+        .cmsSheet(isPresented: $runtime.shellChatOpen) {
             if let chat = runtime.shellChat {
                 CmsFloatingChatSheet(block: chat, open: $runtime.shellChatOpen)
                     .environmentObject(runtime)

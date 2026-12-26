@@ -548,7 +548,7 @@ struct CmsActionListBlockView: View {
                 if let list = actions { await checkGrid(list) }
             }
         }
-        .ripulSheet(item: $messageFor, size: .form) { a in
+        .cmsSheet(item: $messageFor, size: .form) { a in
             CmsActionMessageSheet(action: a, message: Self.suggestedMessage(a, copy: copy)) { message in
                 let first = a.person.split(whereSeparator: \.isWhitespace).first.map(String.init) ?? "them"
                 let company = resolved("companyName")

@@ -492,7 +492,7 @@ struct CmsRecordCardsBlockView: View {
             }
             .buttonStyle(.plain)
         }
-        .ripulSheet(isPresented: $showPickerSheet) {
+        .cmsSheet(isPresented: $showPickerSheet) {
             pickerSheet(rows: rows, schema: schema)
         }
     }

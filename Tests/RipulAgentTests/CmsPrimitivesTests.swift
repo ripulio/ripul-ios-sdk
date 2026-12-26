@@ -865,6 +865,16 @@ final class CmsPrimitivesTests: XCTestCase {
         XCTAssertNil(plain?.hover)
     }
 
+    /// A layer that clips isn't held to half its side by itself: a picture with `radius: "full"` was clipped away.
+    func testALayersRadiusIsAtMostHalfItsShorterSide() {
+        let full = CmsPrimitives.radii["full"]!
+        XCTAssertEqual(CmsPrimitives.layerRadius(full, width: 40, height: 40), 20)
+        XCTAssertEqual(CmsPrimitives.layerRadius(full, width: 120, height: 40), 20)
+        XCTAssertEqual(CmsPrimitives.layerRadius(10, width: 120, height: 40), 10, "one that fits stays")
+        XCTAssertEqual(CmsPrimitives.layerRadius(10, width: 0, height: 0), 0, "before it has a size")
+        XCTAssertEqual(CmsPrimitives.layerRadius(-4, width: 40, height: 40), 0)
+    }
+
     func testAnEchoIsNoNews() {
         var echo = CmsEcho()
         echo.say("a")

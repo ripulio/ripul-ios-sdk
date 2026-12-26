@@ -533,7 +533,8 @@ public final class CmsRuntime: ObservableObject {
     public internal(set) var siteApp: CmsSiteApp?
     /// What an address opens in it (`portalConfig.links`).
     var siteLinks = CmsSiteLinks()
-    /// The form an address has asked for, over the page it opened (`CmsWidgetPresser`).
+    /// The form an address has asked for, over the page it opened, or the one somebody pressed and has now bought
+    /// (`CmsWidgetPresser`).
     let formAsked = CurrentValueSubject<CmsSiteLinks.Form?, Never>(nil)
     /// Notifications at a person's own places (`portalConfig.placeReminders`): nil until the site is read, `null` for one
     /// with none.
@@ -1105,6 +1106,10 @@ public final class CmsRuntime: ObservableObject {
     @Published var showingAfter = false
     /// Whether something here draws the countdown (CmsMutationAfterOverlay).
     var drawsAfter = false
+    #if os(iOS)
+    /// On a phone in Sites, where what this opens over everything is drawn. Nil in an app of its own, where iOS opens it.
+    var phoneLayer: RipulPhoneLayer?
+    #endif
     /// What a run changed, to be read again once its countdown covers the page.
     private var underCover: [String] = []
     /// Draws one of the site's pages for a sheet, set by the app that holds the pages (CmsAppView).

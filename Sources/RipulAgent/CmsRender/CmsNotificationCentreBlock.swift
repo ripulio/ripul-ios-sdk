@@ -104,7 +104,7 @@ struct CmsNotificationCentreBlockView: View {
             runtime.ensureLoaded(querySlug)
             runtime.ensureLoaded(readsSlug)
         }
-        .ripulSheet(isPresented: $open) {
+        .cmsSheet(isPresented: $open) {
             list.environmentObject(runtime)
         }
         .onChange(of: open) { isOpen in

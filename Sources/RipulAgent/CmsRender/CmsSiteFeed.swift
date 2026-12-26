@@ -80,6 +80,10 @@ public final class CmsBlockPlaces {
     public private(set) var page: String?
     /// The site as it is running here: its rows and its colours.
     package internal(set) weak var runtime: CmsRuntime?
+    #if os(iOS)
+    /// Where what the site opens over everything is drawn, on a phone that is a view in an app.
+    package var layer: RipulPhoneLayer?
+    #endif
 
     public init() {}
 

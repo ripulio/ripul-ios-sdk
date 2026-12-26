@@ -154,7 +154,7 @@ struct CmsActionInputSheet: View {
                 Text(pendingConflict?.conflict.summaryText() ?? "Matching items already exist.")
             }
         }
-        .interactiveDismissDisabled(running)
+        .cmsInteractiveDismissDisabled(running)
         .tint(runtime.theme.primary)
     }
 
@@ -429,7 +429,8 @@ private struct DateDraftBinding {
 private func choicePicker(_ input: CmsActionInputDef, label: String, choices: [(value: String, label: String)],
                           selection: Binding<String>) -> some View {
     let picker = RipulPicker(label, selection: selection) {
-        Text(input.isRequired ? "Choose" : "None").tag("")
+        // Something that has to be answered isn't put back to nothing: "Choose" is there until it is (as in a form's page).
+        if !input.isRequired || selection.wrappedValue.isEmpty { Text(input.isRequired ? "Choose" : "None").tag("") }
         ForEach(choices, id: \.value) { choice in
             Text(choice.label).tag(choice.value)
         }

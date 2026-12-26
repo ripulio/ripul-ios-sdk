@@ -648,8 +648,9 @@ final class BridgePageCallGoldenTests: XCTestCase {
         "logs", "lastPathFingerprint", "startupBudget", "startupLoadState", "startupLastStage",
     ]
 
+    /// How far a start has got ("[STARTUP_LOAD]") is said about a second in, by whichever probe is slow enough to hear it.
     private static func isNoise(_ message: String) -> Bool {
-        message.hasPrefix("[CPU") || message.hasPrefix("[PERF")
+        message.hasPrefix("[CPU") || message.hasPrefix("[PERF") || message.hasPrefix("[STARTUP_LOAD]")
     }
 
     private static func snapshot(_ bridge: AgentBridge) -> LabelledText {

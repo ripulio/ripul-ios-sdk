@@ -24,6 +24,10 @@ The iOS sample preview also exercises three optional style properties. `barTitle
 
 Check long titles, unsaved changes, the presentation menu and a scrolled return before enabling it on a site.
 
+### A button of the page's own at the trailing edge
+
+A page's `masthead.trailing` is a primitives node, such as a gear with a `tap`, filled from the masthead's `record`. It stands at the end of the title's row. Where the title is beside the system's Back, the system's bar lies over that row and takes every press on it, so there the node is an item of the bar (SDK 0.10.12). Before that a press did nothing, and it worked only for somebody who had chosen the app's own arrow, which hides the bar (found in WAC Next's payslip settings, 25 December 2026). One whose own `when` doesn't hold takes no place in either.
+
 ### Choosing a Back button on iPhone
 
 An iOS host can supply its own arrow with `.cmsBackArrow(Image("BackArrow"))` on `CmsAppView`. Put a `deviceSetting` block in Settings with `setting` set to `backButtonStyle`. Its optional `label`, `nativeLabel` and `arrowLabel` name the control and its two choices. The control appears only when the host supplies artwork.

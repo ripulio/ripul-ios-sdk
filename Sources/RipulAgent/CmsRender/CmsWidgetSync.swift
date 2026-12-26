@@ -275,14 +275,15 @@ private struct CmsWidgetPresser: ViewModifier {
             }
     }
 
-    /// The form an address asked for, empty. One that asks for nothing isn't opened: an address never does anything by itself.
+    /// The form an address asked for, empty, or the one a purchase was for. One that asks for nothing isn't opened: an
+    /// address never does anything by itself, and neither does a purchase.
     private func present(_ asked: CmsSiteLinks.Form) {
-        guard let action = CmsSiteLinks.presents(asked, runtime.mutationDefs[asked.mutation]) else {
+        guard let action = asked.pressed.map(CmsCardAction.openForm) ?? CmsSiteLinks.presents(asked, runtime.mutationDefs[asked.mutation]) else {
             CmsFeatureLog.logger.error("[CMS links] \(asked.mutation, privacy: .public) has no form to open")
             return
         }
         if let need = CmsNeed(asked.needs), !runtime.allows(need, row: nil, then: action, query: nil) { return }
-        _ = runner.perform(action, label: runtime.mutationDefs[asked.mutation]?.name ?? "", row: nil, query: nil, runtime: runtime, openURL: { _ in })
+        _ = runner.perform(action, label: runtime.mutationDefs[asked.mutation]?.name ?? "", row: asked.row, query: nil, runtime: runtime, openURL: { _ in })
     }
 
     private func run(_ action: String, _ link: CmsWidgetLink, when: CmsJSON?, ours: Bool, late: Bool) async {

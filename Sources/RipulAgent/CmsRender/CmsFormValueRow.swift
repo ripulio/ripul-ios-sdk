@@ -90,7 +90,7 @@ struct CmsFormValueRow: View {
         .accessibilityLabel(input.displayLabel)
         .accessibilityValue(selected?.label ?? selected?.value ?? placeholder)
         if symbols {
-            trigger.ripulSheet(isPresented: $open, size: .form) {
+            trigger.cmsSheet(isPresented: $open, size: .form) {
                 VStack(spacing: 12) {
                     Text(input.detail ?? input.displayLabel).font(theme.font(.headline, weight: .semibold))
                     ScrollView {

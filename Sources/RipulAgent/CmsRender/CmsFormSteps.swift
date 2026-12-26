@@ -103,8 +103,16 @@ public enum CmsFormSteps {
         return next == now ? nil : next
     }
 
-    public static func whenOne(_ query: CmsActionOptionsQuery?, _ rows: ChoiceRows,
-                               optional: Bool = false, offline: Bool = false) -> WhenOne {
+    /// `locked`: a choice that a plan has to open (`optionsQuery.needs`), for somebody without it. It is never chosen for
+    /// them, and with one among them the choices are always shown.
+    public static func whenOne(_ query: CmsActionOptionsQuery?, _ rows: ChoiceRows, optional: Bool = false, offline: Bool = false,
+                               locked: ([String: CmsJSON]) -> Bool = { _ in false }) -> WhenOne {
+        if query?.needs != nil, case .rows(let list) = rows {
+            let open = list.filter { !locked($0) }
+            if open.count < list.count {
+                return query?.whenOne == "pick" || open.isEmpty ? WhenOne(hide: false, value: nil) : whenOne(query, .rows(open), optional: optional, offline: offline)
+            }
+        }
         if let query, query.whenOne != "pick", let mode = query.defaultChoice {
             guard case .rows(let list) = rows, !list.isEmpty else { return WhenOne(hide: false, value: nil) }
             let first = list[0][query.valueColumn].flatMap { $0 == .null ? nil : CmsCards.text($0) }

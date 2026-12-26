@@ -165,6 +165,9 @@
           { "id": "below", "type": "text", "props": { "content": "Below" } },
           { "id": "week", "type": "recordNavigator", "props": { "querySlug": "weeks", "keyColumn": "id", "labelColumn": "label", "startColumn": "current", "align": "spread", "showCount": false, "showEdges": false } },
           { "id": "which", "type": "text", "props": { "content": "Tours on @weeks.label" } },
+          { "id": "add", "type": "actionButton", "props": { "label": "Add", "icon": "plus", "placement": "floating", "actionType": "navigatePage", "targetPageSlug": "tours", "menu": {
+            "items": [{ "label": "Event", "media": { "symbol": "calendar.badge.plus" }, "placeholder": true }, { "label": "To the tours", "media": { "symbol": "flag" }, "actionType": "navigatePage", "pageSlug": "tours" }],
+            "primary": { "label": "Add an entry", "subtitle": "Worked or scheduled" } } } },
           { "id": "plan", "type": "cards", "props": { "items": [{ "card": { "id": "round", "title": "Plan a round", "tap": { "open": { "form": { "mutationSlug": "plan_round" } } } } }] } }
         ]
       }

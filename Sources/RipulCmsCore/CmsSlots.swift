@@ -24,7 +24,9 @@ package enum CmsSlots {
             return f.string(from: now)
         case "timeOfDay":
             let hour = calendar.component(.hour, from: now)
-            return hour < 12 ? "morning" : hour < 18 ? "afternoon" : "evening"
+            // `{timeOfDay|17}`: the hour evening begins, 18 when the site doesn't say.
+            let evening = format.flatMap { Int($0.trimmingCharacters(in: .whitespaces)) }.flatMap { (13...23).contains($0) ? $0 : nil } ?? 18
+            return hour < 12 ? "morning" : hour < evening ? "afternoon" : "evening"
         default:
             return nil
         }

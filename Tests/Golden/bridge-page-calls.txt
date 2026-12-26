@@ -2381,7 +2381,6 @@ result: []
 ## discoverRemoteActions / refused
 result: []
 page saw: [["__ripulDiscoverRemoteActions",["mac-1"]],["__ripulDiscoverRemoteActions",["mac-1"]],["__ripulDiscoverRemoteActions",["mac-1"]]]
-console: LOG [STARTUP_LOAD] Loading app…
 
 ## discoverRemoteActions / answered
 result: [["id": "a1", "title": "Action"]]

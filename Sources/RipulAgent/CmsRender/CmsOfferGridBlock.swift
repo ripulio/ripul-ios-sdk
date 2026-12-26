@@ -272,7 +272,7 @@ struct CmsOfferGridBlockView: View {
             for section in sections { runtime.ensureLoaded(section.slug) }
             if !unlockSlug.isEmpty { runtime.ensureLoaded(unlockSlug) }
         }
-        .ripulSheet(item: $open, size: .form) { offer in
+        .cmsSheet(item: $open, size: .form) { offer in
             CmsOfferSheet(offer: offer, logoCandidates: Self.logoCandidates(offer, chain: logoChain), actionLabel: text("actionLabel", "Get the offer"),
                           interestLabel: text("interestLabel", "Register interest"),
                           lockedText: text("lockedText", "This offer is for members only."),

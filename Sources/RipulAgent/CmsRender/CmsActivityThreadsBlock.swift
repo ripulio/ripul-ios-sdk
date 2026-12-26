@@ -213,7 +213,7 @@ struct CmsActivityThreadsBlockView: View {
             runtime.ensureLoaded(peopleSlug)
             runtime.ensureLoaded(logSlug)
         }
-        .ripulSheet(item: $selected) { person in
+        .cmsSheet(item: $selected) { person in
             CmsActivityConversation(person: person, viewer: email).environmentObject(runtime)
         }
     }

@@ -69,7 +69,7 @@ struct CmsWebsiteBookingsBlockView: View {
             }
         }
         .task { await load() }
-        .ripulSheet(item: $cancelling, size: .form) { order in
+        .cmsSheet(item: $cancelling, size: .form) { order in
             CmsCancelOrderSheet(order: order) { refund in
                 cancelling = nil
                 Task { await cancel(order, refund: refund) }

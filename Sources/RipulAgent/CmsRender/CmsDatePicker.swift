@@ -131,6 +131,7 @@ public struct CmsDatePickerRow: View {
     var timeOnly: Bool = false
 
     private var confirms = false
+    private var wheels = false
     private var upper: Date?
     private var placeholder: String?
     @State private var presented: CmsDatePickerStyle?
@@ -156,6 +157,7 @@ public struct CmsDatePickerRow: View {
                                      set: { selection.wrappedValue = $0 }),
                   lower: lower, dateOnly: true, style: .resolve(input, form: form), tint: tint)
         self.confirms = true
+        self.wheels = input.isYearsAway
         self.upper = upper
         self.placeholder = selection.wrappedValue == nil ? input.placeholder ?? "Select date" : nil
     }
@@ -213,8 +215,10 @@ public struct CmsDatePickerRow: View {
                                       timeOnly: timeOnly, done: close)
             }
         }
-        .ripulSheet(isPresented: showing(.sheet), size: .fitted) {
+        .cmsSheet(isPresented: showing(.sheet), size: .fitted) {
+            // Wheels are as tall whatever the month and the text size: a whole page around them would be empty.
             editor.padding(.horizontal, 12).tint(tint)
+                .ripulSheet(.fitted, detents: wheels ? [.height(320)] : nil)
         }
         .onChange(of: lower) { _, _ in if confirms { close() } }
         .onChange(of: upper) { _, _ in if confirms { close() } }
@@ -232,7 +236,7 @@ public struct CmsDatePickerRow: View {
             VStack(spacing: 0) {
                 let calendar = CmsInlineDatePicker(label: label, selection: day,
                                                    lower: pending.range.lowerBound, dateOnly: true,
-                                                   upper: pending.range.upperBound)
+                                                   upper: pending.range.upperBound, wheels: wheels)
                     .confirmationGrid
                 ViewThatFits(in: .vertical) {
                     calendar
@@ -273,12 +277,14 @@ struct CmsInlineDatePicker: View {
     /// A time of day: the time wheels alone.
     var timeOnly: Bool = false
     var upper: Date? = nil
+    /// Day, month and year on wheels, for a day years away.
+    var wheels = false
 
     /// Give the native date picker the same bounds above Cancel and Done
     /// whether the editor opens inline, in a popover or in a wider sheet.
     var confirmationGrid: some View {
         frame(maxWidth: CmsCalendarGrid.width,
-              minHeight: CmsCalendarGrid.minimumHeight(at: CmsCalendarGrid.width))
+              minHeight: wheels ? nil : CmsCalendarGrid.minimumHeight(at: CmsCalendarGrid.width))
             .fixedSize(horizontal: false, vertical: true)
             .padding(.bottom, 4)
     }
@@ -294,18 +300,18 @@ struct CmsInlineDatePicker: View {
                 DatePicker(label, selection: $selection, displayedComponents: components)
             }
         }
-        .modifier(CmsInlinePickerStyle(timeOnly: timeOnly))
+        .modifier(CmsInlinePickerStyle(wheels: timeOnly || wheels))
         .labelsHidden()
         .cmsInspectorID("Cms.datePicker.inline")
     }
 }
 
-/// The inline picker's style: the graphical calendar, or a time's wheels.
+/// The inline picker's style: the graphical calendar, or wheels for a time and for a day years away.
 private struct CmsInlinePickerStyle: ViewModifier {
-    let timeOnly: Bool
+    let wheels: Bool
     func body(content: Content) -> some View {
         #if os(iOS)
-        if timeOnly { content.datePickerStyle(.cmsWheel) } else { content.datePickerStyle(.graphical) }
+        if wheels { content.datePickerStyle(.cmsWheel) } else { content.datePickerStyle(.graphical) }
         #else
         content.datePickerStyle(.graphical)
         #endif

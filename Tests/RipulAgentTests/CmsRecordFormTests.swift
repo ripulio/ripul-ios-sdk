@@ -1581,4 +1581,40 @@ final class CmsRecordFormTests: XCTestCase {
         XCTAssertEqual(CmsFormSteps.whenOne(query, .rows(oneGroup)), .init(hide: false, value: .some("g1:a")))
         XCTAssertEqual(CmsFormSteps.whenOne(query, .rows(rows)), .init(hide: false, value: nil))
     }
+
+    /// A press of a Save that isn't ready goes to the first field that keeps it off, in the order of the form.
+    func testWhatKeepsSaveOffIsFoundInTheFormsOwnOrder() throws {
+        let inputs = try JSONDecoder().decode([CmsActionInputDef].self, from: Data(#"""
+        [{"name":"name","type":"string","required":true},{"name":"line1","type":"string","required":true},{"name":"amount","type":"float","validation":{"min":1}}]
+        """#.utf8))
+        let check = CmsActionForm.validate(inputs, draft: ["name": .text("Sam"), "line1": .text(""), "amount": .text("0")])
+        XCTAssertFalse(check.ready)
+        XCTAssertEqual(check.firstWanting(in: ["name", "line1", "amount"]), "line1")
+        XCTAssertEqual(check.firstWanting(in: ["name", "amount", "line1"]), "amount", "one that can't be read counts too")
+        XCTAssertNil(CmsActionForm.validate(inputs, draft: ["name": .text("Sam"), "line1": .text("1 High Street"), "amount": .text("2")])
+            .firstWanting(in: ["name", "line1", "amount"]))
+    }
+
+    func testADayYearsAwayIsTurnedToOnWheels() throws {
+        func input(_ rest: String) throws -> CmsActionInputDef {
+            try JSONDecoder().decode(CmsActionInputDef.self, from: Data("{\"name\":\"day\",\"type\":\"date\"\(rest)}".utf8))
+        }
+        XCTAssertTrue(try input(#","defaultOffset":{"unit":"year","value":-20},"maximumDateOffset":{"unit":"year","value":-13}"#).isYearsAway, "a date of birth")
+        XCTAssertFalse(try input(#","defaultOffset":{"unit":"day","value":30}"#).isYearsAway)
+        XCTAssertFalse(try input(#","maximumDateOffset":{"unit":"year","value":1}"#).isYearsAway)
+        XCTAssertFalse(try input("").isYearsAway)
+    }
+
+    func testALongListStandsUnderTheSitesHeadings() throws {
+        func query(_ rest: String) throws -> CmsActionOptionsQuery {
+            try JSONDecoder().decode(CmsActionOptionsQuery.self, from: Data("{\"querySlug\":\"titles\",\"valueColumn\":\"id\"\(rest)}".utf8))
+        }
+        let rows: [[String: CmsJSON]] = [("1", "likely"), ("2", "likely"), ("3", "all"), ("4", "")].map { ["id": .string($0.0), "part": .string($0.1), "said": .string($0.1.capitalized)] }
+        func parts(_ query: CmsActionOptionsQuery) -> [String] {
+            query.headed(rows, row: { $0 }).map { "\($0.heading ?? "-"): \($0.choices.compactMap { $0["id"]?.stringValue }.joined())" }
+        }
+        XCTAssertEqual(parts(try query(#","groupBy":"part","groupLabelColumn":"said""#)), ["Likely: 12", "All: 3", "-: 4"])
+        XCTAssertEqual(parts(try query(#","groupBy":"part""#)), ["likely: 12", "all: 3", "-: 4"])
+        XCTAssertEqual(parts(try query("")), ["-: 1234"], "one list, as before")
+    }
 }

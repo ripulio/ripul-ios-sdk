@@ -45,7 +45,8 @@ final class CmsFormStepsTests: XCTestCase {
             case "error": rows = .error
             default: rows = .loading
             }
-            let got = S.whenOne(query, rows)
+            let locked = (c["locked"] as? [Int] ?? []).map(Double.init)
+            let got = S.whenOne(query, rows) { row in row["id"]?.doubleValue.map(locked.contains) == true }
             let expect = c["expect"] as! [String: Any]
             XCTAssertEqual(got.hide, expect["hide"] as! Bool, name)
             if expect.keys.contains("value") {

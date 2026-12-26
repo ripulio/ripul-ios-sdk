@@ -69,7 +69,7 @@ struct CmsAvailabilityCalendarBlockView: View {
         }
         // From the calendar's root, not inside the stay panel, whose navy text style
         // a sheet would inherit (its prominent button lost its white label).
-        .ripulSheet(isPresented: $signingIn) {
+        .cmsSheet(isPresented: $signingIn) {
             if let signIn = runtime.siteSignIn {
                 // The app's own sign-in sheet; the dates and choices stay as they are.
                 CmsSiteSignInSheet(signIn: signIn, formProps: [:], wording: .returningGuest) { _ in signingIn = false }

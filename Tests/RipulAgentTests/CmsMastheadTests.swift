@@ -111,4 +111,15 @@ final class CmsMastheadTests: XCTestCase {
         XCTAssertEqual(CmsMastheadBand.fill("Hi {unknown}"), "Hi {unknown}")
         XCTAssertFalse(CmsMastheadBand.fill("{today|yyyy}").contains("{"))
     }
+
+    /// What stands at the trailing edge is a button of the system's bar where that lies over the band, so one that isn't to be shown
+    /// may not leave an empty one.
+    @MainActor func testATrailingPartThatIsNotToBeShownTakesNoPlace() throws {
+        let runtime = CmsRuntime(cmsId: "test", client: CmsClient(config: CmsClientConfig(getToken: { nil }, baseUrl: "https://example.invalid", origin: "https://example.invalid")))
+        let node = try JSONDecoder().decode(CmsJSON.self, from: Data(#"{"kind":"row","when":{"column":"can_change","equals":true},"children":[]}"#.utf8))
+        XCTAssertTrue(CmsMastheadBlockView.shows(node, row: ["can_change": .bool(true)], runtime: runtime))
+        XCTAssertFalse(CmsMastheadBlockView.shows(node, row: ["can_change": .bool(false)], runtime: runtime))
+        XCTAssertFalse(CmsMastheadBlockView.shows(node, row: [:], runtime: runtime))
+        XCTAssertTrue(CmsMastheadBlockView.shows(.object(["kind": .string("row")]), row: [:], runtime: runtime))
+    }
 }

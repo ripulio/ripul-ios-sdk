@@ -66,6 +66,12 @@ struct CmsGalleryBlockView: View {
         .cmsInspectorID("Cms.gallery")
     }
 
+    private func open(_ index: Int, of gallery: CmsGallery) {
+        guard let layer = runtime.phoneLayer else { return viewing = CmsGalleryViewing(index: index) }
+        let id = UUID(), close = { [weak layer] in layer?.take(id) ?? () }
+        layer.show(.init(id: id, slides: true, view: AnyView(CmsGalleryViewer(items: gallery.items, start: index, close: close).environmentObject(runtime)), close: close))
+    }
+
     private func radius(_ gallery: CmsGallery) -> CGFloat {
         switch gallery.radius {
         case .number(let n)?: return CGFloat(max(0, n))
@@ -80,7 +86,7 @@ struct CmsGalleryBlockView: View {
         let gap = CGFloat(gallery.gap)
         switch gallery.layout {
         case .carousel:
-            CmsGalleryCarousel(gallery: gallery, radius: r) { viewing = CmsGalleryViewing(index: $0) }
+            CmsGalleryCarousel(gallery: gallery, radius: r) { open($0, of: gallery) }
         case .row:
             HStack(spacing: gap) {
                 ForEach(gallery.rowItems.indices, id: \.self) { i in
@@ -165,7 +171,7 @@ struct CmsGalleryBlockView: View {
     private func tile(_ gallery: CmsGallery, _ index: Int, radius r: CGFloat, natural: Bool = false, aspect: CGFloat? = nil) -> some View {
         let item = gallery.items[index]
         let shape = RoundedRectangle(cornerRadius: r, style: .continuous)
-        return Button { viewing = CmsGalleryViewing(index: index) } label: {
+        return Button { open(index, of: gallery) } label: {
             Group {
                 if natural {
                     CmsGalleryMedia(item: item, fill: false, natural: true)
@@ -384,10 +390,13 @@ struct CmsGalleryViewer: View {
     @State private var current: Int
     @State private var zoomed = false
     @State private var drag: CGFloat = 0
-    @Environment(\.dismiss) private var dismiss
+    /// On a phone in Sites, where what it was opened from would hear `dismiss`.
+    private let close: (() -> Void)?
+    @Environment(\.dismiss) private var dismissed
 
-    init(items: [CmsGallery.Item], start: Int) {
+    init(items: [CmsGallery.Item], start: Int, close: (() -> Void)? = nil) {
         self.items = items
+        self.close = close
         _current = State(initialValue: start)
     }
 
@@ -431,6 +440,8 @@ struct CmsGalleryViewer: View {
         .accessibilityAction(.escape) { dismiss() }
         .cmsInspectorID("Cms.gallery.viewer")
     }
+
+    private func dismiss() { if let close { close() } else { dismissed() } }
 
     @ViewBuilder
     private func page(_ item: CmsGallery.Item, showing: Bool) -> some View {

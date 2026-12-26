@@ -87,6 +87,38 @@ struct SitesFixture: View {
                         if let block = try? SiteJSON.decode(Data(block.utf8)).objectValue { document.insert(block, in: SitePlace(pageId: home), at: 0) }
                     }
                 }
+                // `--opens`: on the home page, what a site opens over everything: a round button's menu, as long as WAC's; a picture;
+                // a day's details; and a count down once something is saved.
+                if CommandLine.arguments.contains("--opens"), let home = document.page(slug: "home")?.string("id") {
+                    document.set(["queries"], to: .array((document.json["queries"]?.arrayValue ?? []) + [.object(["id": .string("q_days"), "slug": .string("days"), "name": .string("Days"), "sql": .string("select 1")])]))
+                    document.set(["mutations"], to: .array((document.json["mutations"]?.arrayValue ?? []) + [.object(["id": .string("m_begin"), "slug": .string("press"), "name": .string("Begin"), "sql": .string("select 1"),
+                                                                                                                     "action": .object(["enabled": .bool(true), "after": .object(["countdown": .number(4), "countdownText": .string("Get ready")])])])]))
+                    if let form = try? SiteJSON.decode(Data(#"""
+                        {"id":"m_shift","slug":"add_shift","name":"Add a shift","sql":"select 1","action":{"enabled":true,"operation":"insert","inputs":[
+                          {"name":"title","label":"Title","type":"string"},{"name":"place","label":"Place","type":"string"},
+                          {"name":"kind","label":"Kind","type":"string","choiceStyle":"list","choicePresentation":"fullScreen","options":{"choices":[{"value":"early","label":"Early"},{"value":"late","label":"Late"}]}},
+                          {"name":"day","label":"Day","type":"date","defaultOffset":{"value":0,"unit":"day"}},
+                          {"name":"breaks","label":"Breaks","type":"list","addLabel":"Add a break","fields":[{"name":"note","label":"Note","type":"string"}]}],
+                          "form":{"title":"Add a shift","submitLabel":"Save","presentation":"sheet","sections":[{"title":"What","items":["title","place","kind"]},{"title":"When","items":["day","breaks"]}]}}}
+                        """#.utf8)) { document.set(["mutations"], to: .array((document.json["mutations"]?.arrayValue ?? []) + [form])) }
+                    for block in [#"""
+                        {"id":"add","slug":"add","type":"actionButton","name":"Add","props":{"label":"Add","icon":"plus","placement":"floating","actionType":"navigatePage","targetPageSlug":"shifts","menu":{
+                          "items":[{"label":"Add a shift","media":{"symbol":"clock"},"actionType":"mutation","mutationSlug":"add_shift"},{"label":"Sick day","media":{"symbol":"face.dashed"},"placeholder":true},
+                            {"label":"Holiday","media":{"symbol":"sun.max"},"placeholder":true},{"label":"Multi-add","media":{"symbol":"square.grid.2x2"},"placeholder":true},
+                            {"label":"Bulk import","media":{"symbol":"square.and.arrow.down.on.square"},"placeholder":true},
+                            {"label":"To the jobs","media":{"symbol":"briefcase"},"actionType":"navigatePage","pageSlug":"jobs"}],
+                          "primary":{"label":"Add an entry","subtitle":"Worked or scheduled"}}}}
+                        """#, #"""
+                        {"id":"pictures","slug":"pictures","type":"gallery","name":"Pictures","props":{"items":[
+                          {"src":"data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAADwAAAAoCAIAAAAt2Q6oAAAAQklEQVR4nO3OAQkAIBAAMeOYyUyGNob3MFiArX3POOv7QDpMWlo6QFpaOkBaWjpAWlo6QFpaOkBaWjpAWlo6YGT6Ae4h48gA3wnmAAAAAElFTkSuQmCC","alt":"A green picture"},
+                          {"src":"data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAACgAAAA8CAIAAACb22+3AAAAOElEQVR4nO3NQQkAAAgEsItjOnMayxgiDPZfputExGKxWCwWi8VisVgsFovFYrFYLBaLxWLxp3gBuP3R9c1JVdcAAAAASUVORK5CYII=","alt":"An orange picture"}]}}
+                        """#, #"""
+                        {"id":"days","slug":"days_calendar","type":"simpleCalendar","name":"Days","props":{"view":"week","querySlug":"days","dateColumn":"date","onDayTap":"details",
+                          "dayDetails":{"title":"On this day","row":{"title":"{name}"},"tiles":{"titleColumn":"name","iconColumn":"symbol"}}}}
+                        """#, #"{"id":"begin","slug":"begin","type":"actionButton","name":"Begin","props":{"label":"Begin","actionType":"mutation","mutationSlug":"press"}}"#] {
+                        if let block = try? SiteJSON.decode(Data(block.utf8)).objectValue { document.insert(block, in: SitePlace(pageId: home), at: 0) }
+                    }
+                }
                 // One that nobody opens, for the list to be cleared of.
                 let old = SiteDocument(json: ["id": .string("cms_old"), "name": .string("Old copy"), "updatedAt": .string("2026-10-31T00:00:00.000Z"), "pages": .array([])])
                 // `--with-website`: and one that shows the site's pages, which goes with it.
@@ -337,6 +369,11 @@ final class PretendWebsite: URLProtocol {
             // Asked as the person: only their session gets here.
             guard bearer == Self.kept.map({ "Bearer " + $0 }) else { return (401, #"{"error":"Signed out"}"#) }
             if path.hasSuffix("/queries/presses/run") { return (200, #"{"ok":true,"rows":[{"id":1,"count":\#(Self.presses)}],"schema":[{"name":"id","type":"number"},{"name":"count","type":"number"}]}"#) }
+            if path.hasSuffix("/queries/days/run") {
+                let today = Date().formatted(.iso8601.year().month().day())
+                return (200, #"{"ok":true,"rows":[{"id":1,"name":"Early shift","symbol":"sunrise","date":"\#(today)"},{"id":2,"name":"Late shift","symbol":"moon","date":"\#(today)"}],"schema":[{"name":"id","type":"number"},{"name":"name","type":"string"},{"name":"symbol","type":"string"},{"name":"date","type":"date"}]}"#)
+            }
+            if path.hasSuffix("/mutations/add_shift/run") { return (200, #"{"ok":true,"affectedRows":1}"#) }
             if path.hasSuffix("/mutations/press/run") { Self.presses += 1; return (200, #"{"ok":true,"affectedRows":1}"#) }
             guard path.hasSuffix("/queries/mine/run") else { return (200, #"{"ok":true,"rows":[],"schema":[]}"#) }
             return (200, #"{"ok":true,"rows":[{"id":1,"name":"Ada's own shift"}],"schema":[{"name":"id","type":"number"},{"name":"name","type":"string"}]}"#)

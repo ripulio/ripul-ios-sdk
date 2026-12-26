@@ -262,7 +262,7 @@ public struct RipulCmsQuestionsListView: View {
                 guard !Task.isCancelled else { return }
                 await model.reload(filter)
             }
-            .ripulSheet(item: $deciding, size: .form) { item in
+            .cmsSheet(item: $deciding, size: .form) { item in
                 MakeDecisionSheet(item: item) { kept in
                     deciding = nil
                     if kept != nil {

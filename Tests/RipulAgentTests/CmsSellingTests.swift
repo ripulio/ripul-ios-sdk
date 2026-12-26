@@ -343,6 +343,92 @@ final class CmsSellingTests: XCTestCase {
         XCTAssertEqual(runtime.pendingNavigation?.pageSlug, "records_export", "open from now on")
     }
 
+    /// A form that was tapped is put before them, as the press had it. Nothing is saved by itself.
+    func testAFormThatWasTappedOpensAfterBuying() async throws {
+        runtime.mutationDefs = try ["add_many", "share"].reduce(into: [:]) { defs, slug in
+            let action = slug == "share" ? #"{ "enabled": true }"# : #"{ "enabled": true, "form": {}, "inputs": [{ "name": "days", "type": "string" }] }"#
+            defs[slug] = try JSONDecoder().decode(CmsMutationDef.self, from: Data(#"{ "slug": "\#(slug)", "action": \#(action) }"#.utf8))
+        }
+        let needs = #""needs": { "entitlement": "reports_export" }"#, day: [String: CmsJSON] = ["day": .string("2026-12-28")]
+        let its = #"{ "mutationSlug": "add_many", "values": { "days": "{day}" } }"#
+        let presses: [(String, CmsSiteLinks.Form?)] = [
+            (#"{ "run": "add_many", \#(needs) }"#, .init(mutation: "add_many")),
+            (#"{ "open": { "form": \#(its) }, \#(needs) }"#, .init(mutation: "add_many", pressed: CmsRowFormSpec(json(its)), row: day)),
+            (#"{ "run": "add_many", "inputs": { "days": "{day}" }, \#(needs) }"#, nil), // it would open without its day
+            (#"{ "run": "share", \#(needs) }"#, nil), // it asks for nothing, so it would be done at once
+        ]
+        runtime.closePushedPage = { _ in true }
+        for (press, form) in presses {
+            runtime.sell(nil)
+            forget()
+            server["my_entitlements"] = []
+            told = [:]
+            shop.closed = []
+            runtime.formAsked.value = nil
+            runtime.sell(CmsSubscriptions(json(site)))
+            await wait("what they may use is read") { runtime.conditionHolds(json(#"{ "entitled": "reports_export", "is": "no" }"#).objectValue) }
+            tap(press, row: day)
+            await wait("the plans are priced") { !offers.isEmpty }
+            XCTAssertNil(runtime.formAsked.value, "not before they have bought: \(press)")
+            tap(#"{ "store": "purchase" }"#, row: offers[0])
+            await wait("it is theirs") { shop.closed == ["t1"] && state["phase"] == .string("idle") }
+            XCTAssertEqual(runtime.formAsked.value, form, press)
+            XCTAssertNil(told["add_many"] ?? told["share"], "nothing is saved: \(press)")
+        }
+
+        // Somebody who pays, tapping before the app knows: the form opens as soon as it does, and no paywall.
+        runtime.sell(nil)
+        forget()
+        server["my_entitlements"] = nil
+        runtime.formAsked.value = nil
+        runtime.pendingNavigation = nil
+        runtime.sell(CmsSubscriptions(json(site)))
+        server["my_entitlements"] = rows(#"[{ "key": "*", "active": 1 }]"#)
+        tap(#"{ "run": "add_many", \#(needs) }"#)
+        await wait("the form opens") { runtime.formAsked.value == .init(mutation: "add_many") }
+        XCTAssertNil(runtime.pendingNavigation)
+    }
+
+    /// A list where a plan has to open some of the choices, and a row can open itself. Those out of reach say so, and none is
+    /// chosen for anybody.
+    func testAChoiceTheirPlanDoesNotHaveIsMarkedAndNotChosenForThem() async throws {
+        func field(_ more: String) throws -> CmsActionInputDef {
+            try JSONDecoder().decode(CmsActionInputDef.self, from: Data(#"""
+            { "name": "job", "type": "string", "required": true, "unavailable": { "label": "Premium", "symbol": "crown.fill" },
+              "optionsQuery": { "querySlug": "jobs", "valueColumn": "id", "labelColumn": "name", \#(more),
+                "needs": { "entitlement": "reports_export", "grantedBy": "opens" } } }
+            """#.utf8))
+        }
+        let first = try field(#""defaultChoice": "first""#), jobs = rows(#"[{ "id": 1, "name": "Mine" }, { "id": 2, "name": "Theirs", "opens": "*" }, { "id": 3, "name": "Part", "opens": "payslips,reports_export" }]"#)
+        func marks() -> [String?] {
+            runtime.marked(CmsDropdownChoice.options(rows: jobs, query: first.optionsQuery!), of: first).map { $0.mark?.string("symbol") }
+        }
+        func chosen(_ field: CmsActionInputDef, _ list: [[String: CmsJSON]]) -> CmsFormSteps.WhenOne {
+            CmsFormSteps.whenOne(field.optionsQuery!, .rows(list), optional: false, offline: false) { runtime.lacking(field.optionsQuery!, $0) != nil }
+        }
+        runtime.sell(nil)
+        server["my_entitlements"] = nil
+        runtime.sell(CmsSubscriptions(json(site)))
+        XCTAssertEqual(marks(), [nil, nil, nil], "not while nobody can say")
+        XCTAssertEqual(chosen(first, jobs), .init(hide: false, value: "1"))
+        server["my_entitlements"] = []
+        await runtime.selling?.catchUp()
+        XCTAssertEqual(marks(), ["crown.fill", nil, nil])
+        XCTAssertEqual(chosen(first, jobs), .init(hide: false, value: "2"), "the first one they can have")
+        XCTAssertEqual(chosen(first, [jobs[0]]), .init(hide: false, value: nil), "none, when they can have none")
+        let only = try field(#""whenOne": "select""#), pick = try field(#""whenOne": "pick""#)
+        XCTAssertEqual(chosen(only, [jobs[0], jobs[1]]), .init(hide: false, value: "2"))
+        XCTAssertEqual(chosen(pick, [jobs[0], jobs[1]]), .init(hide: false, value: nil), "the other one is there to be seen")
+        XCTAssertEqual(chosen(pick, [jobs[1]]), .init(hide: true, value: "2"))
+        let menu = runtime.marked(CmsDropdownChoice.options(rows: jobs, query: first.optionsQuery!), of: first)
+        XCTAssertEqual(menu.map(\.menuLabel), ["Mine · Premium", "Theirs", "Part"])
+
+        server["my_entitlements"] = rows(#"[{ "key": "*", "active": 1 }]"#)
+        await runtime.selling?.catchUp()
+        XCTAssertEqual(marks(), [nil, nil, nil])
+        XCTAssertEqual(chosen(first, jobs), .init(hide: false, value: "1"))
+    }
+
     /// Plans at two levels: the paywall says so while the one that is chosen wouldn't open what somebody tapped.
     func testACheaperPlanSaysItDoesNotOpenWhatWasTapped() async {
         server["plans"] = rows("""

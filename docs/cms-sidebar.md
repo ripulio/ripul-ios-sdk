@@ -21,7 +21,7 @@ In the iOS simulator preview, a query-backed multi-select list can set `selectNe
 ## The choice list
 
 - **Options:**
-  - `options: [{ value?, label, media?: { symbol | image }, color?, predicate?: { operator }, placeholder? }]`, which win over `manualOptions` (still read when `options` is unset). An option with neither a value nor a predicate takes its label as its value. A predicate operator that isn't a range operator makes no period.
+  - `options: [{ value?, label, media?: { symbol | image, template? }, color?, predicate?: { operator }, placeholder? }]`, which win over `manualOptions` (still read when `options` is unset). An option with neither a value nor a predicate takes its label as its value. A predicate operator that isn't a range operator makes no period.
   - From a query: `valueColumn`, `labelColumn`, `colorColumn` and `imageColumn`. `image: { chain }` is a list row picture's chain; without it, the column holds an address. A value seen before is left out.
 - **Looks:**
   - `look: 'highlight'`: the chosen row on the glass lozenge in `primary`, with a semibold label.

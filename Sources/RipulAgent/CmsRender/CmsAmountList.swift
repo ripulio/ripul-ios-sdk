@@ -494,7 +494,7 @@ public struct CmsAmountListEditor<Actions: View>: View {
         .onChange(of: refreshed, initial: true) { _, updated in
             if let updated, updated != original, original == items { items = updated }
         }
-        .ripulSheet(item: $entry) { edit in
+        .cmsSheet(item: $entry) { edit in
             let input = edit.input
             let remove: (() -> String?)? = edit.index == nil ? nil : { apply(edit, values: nil) }
             CmsActionForm.localEditor(runtime: runtime, form: input.form, inputs: input.inputs,
@@ -522,8 +522,8 @@ public struct CmsAmountListEditor<Actions: View>: View {
             }
             Button("Cancel", role: .cancel) {}
         }
-        .ripulSheet(isPresented: $sheet) { sheetForm }
-        .ripulSheet(item: $adding) { draft in
+        .cmsSheet(isPresented: $sheet) { sheetForm }
+        .cmsSheet(item: $adding) { draft in
             if let addition = spec.addition {
                 CmsAmountAdditionSheet(addition: addition, spec: spec, theme: theme,
                                        save: { keep($0, replacing: draft.editing) },

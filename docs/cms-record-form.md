@@ -76,6 +76,8 @@ The shapes and the expression language are the web's, settled in the plan ("Sett
   - The list is sent as its JSON text, as a json input is. Filled from a row, it accepts an array or JSON text holding one.
 - **Saving:**
   - Save is enabled once the form is valid, and confirms first when the mutation has a confirm message.
+  - Until then it is dimmed and can still be pressed (SDK 0.10.12): each field that keeps it off says so under it, the first comes into view, and VoiceOver says it. It used to be off without a word, and somebody who had missed one line of an address couldn't tell which. A step's Next has always said so, unless the step sets `disableUntilValid`.
+  - A menu for a field that has to be answered offers "Choose" only until it is.
   - After a save the form closes, the mutation's `invalidateQueries` refresh, and its `successMessage` shows as the runtime's notice at the page's foot (`CmsRuntime.showNotice`, drawn by `CmsNoticeView`).
   - `fromComputed` puts a computed value into its input at save.
 - **A run's `warning`:** when an endpoint mutation's follow-up call fails (`endpoint.then`), the run still succeeds and its `warning` shows beside the success message, in the warning colour, for 6 seconds rather than 3. The form still closes and the invalidations still run. `CmsRuntime.runMutation` raises it, so action buttons and cards show it too.

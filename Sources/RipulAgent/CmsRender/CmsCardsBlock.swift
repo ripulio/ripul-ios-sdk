@@ -136,7 +136,7 @@ struct CmsCardsBlockView: View {
         } message: {
             Text(confirm?.message ?? "")
         }
-        .ripulSheet(isPresented: Binding(get: { asking != nil }, set: { if !$0 { asking = nil } })) {
+        .cmsSheet(isPresented: Binding(get: { asking != nil }, set: { if !$0 { asking = nil } })) {
             if let ask = asking {
                 let def = runtime.mutationDefs[ask.slug]
                 CmsActionInputSheet(
@@ -153,7 +153,7 @@ struct CmsCardsBlockView: View {
         } message: {
             Text(failure ?? "")
         }
-        .ripulSheet(item: $hostSheet, onDismiss: {
+        .cmsSheet(item: $hostSheet, onDismiss: {
             for slug in refreshOnDismiss { runtime.invalidate(slug) }
             refreshOnDismiss = []
         }) { request in
@@ -164,7 +164,7 @@ struct CmsCardsBlockView: View {
         .modifier(CmsFileUploadPresenter(runtime: runtime, request: $upload))
         #endif
         #if canImport(SafariServices) && os(iOS)
-        .ripulSheet(item: $safariLink) { link in
+        .cmsSheet(item: $safariLink) { link in
             CmsSafariSheetView(url: link.url).ignoresSafeArea()
         }
         #endif

@@ -28,7 +28,7 @@ struct CmsReviewSequence<Content: View>: View {
             content(CmsRecordFormRequest(spec: spec, row: row), item)
         }
         .id(index)
-        .interactiveDismissDisabled()
+        .cmsInteractiveDismissDisabled()
         .disabled(working != nil)
         .overlay { if let working { progress(working) } }
         .ripulAlert(words(review.followUp?.title) ?? "", isPresented: $asking) {

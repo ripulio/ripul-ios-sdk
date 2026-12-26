@@ -41,7 +41,7 @@ Peter, 28 October 2026: like WAC's Records, the calendar stays where it is and t
 
 Peter, 28 October 2026: "The button needs to drive a pop out glass menu, again configurable not tied to WAC but configured for what WAC does." `menu` on the action button block works for any action button, inline or floating. WAC's Records + is one configuration of it. The code is in `CmsButtonMenu.swift` and `CmsActionButtonBlock.swift`, modelled on WAC's own `AddRecordMenuView`.
 
-- **Opening:** with a menu, the button opens the menu instead of running its action. The menu draws in a clear full-screen cover, as WAC's does, with no slide, so its backdrop covers the page and the tab bar. The backdrop is black at 12%, and a tap on it closes the menu.
+- **Opening:** with a menu, the button opens the menu instead of running its action. The menu draws in a clear full-screen cover, as WAC's does (on a phone in Sites, on that phone: `CmsRuntime.phoneLayer`), with no slide, so its backdrop covers the page and the tab bar. The backdrop is black at 12%, and a tap on it closes the menu.
 - **Floating:** the rows rise from the bottom trailing corner above the button. On iOS 26 each row is its own Liquid Glass element in one `GlassEffectContainer`, appearing with `.bouncy(duration: 0.5, extraBounce: 0.16)` and closing with `.smooth(duration: 0.28)`. Before iOS 26 the rows sit in one material panel that grows from the corner.
   - The glass is regular, not clear, so the words read over a brand-coloured header.
   - The glass isn't `.interactive()`: interactive glass took the touch, and the row's button never fired.

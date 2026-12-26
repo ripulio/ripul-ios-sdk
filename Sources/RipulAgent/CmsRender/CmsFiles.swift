@@ -4,7 +4,7 @@ import PhotosUI
 import UniformTypeIdentifiers
 
 /// Choosing photos and PDFs to send: what kind, then the system's picker or its camera, and what went wrong. Given kinds
-/// of its own, one file of those, straight from the system's picker.
+/// of its own, one file of those, straight from the system's picker. Pictures alone can come from the camera and Photos too, one at a time.
 struct CmsFilePicking: ViewModifier {
     let title: String?
     var kinds: [UTType] = []
@@ -12,6 +12,8 @@ struct CmsFilePicking: ViewModifier {
     @Binding var busy: Bool
     /// What a problem is headed with: the page's own words when it has them.
     private var titled: String? { kinds.isEmpty ? nil : title }
+    private var pictures: Bool { !kinds.isEmpty && kinds.allSatisfy { $0.conforms(to: .image) } }
+    private var asks: Bool { kinds.isEmpty || pictures }
     /// Given what was chosen, once it is copied to the phone. Says why, when some of it wasn't taken.
     let take: @MainActor ([CmsFormAttachment]) async -> String?
     @State private var files = false
@@ -22,21 +24,21 @@ struct CmsFilePicking: ViewModifier {
 
     func body(content: Content) -> some View {
         content
-            .ripulConfirmationDialog(title ?? "Add attachment", isPresented: Binding(get: { choosing && kinds.isEmpty }, set: { choosing = $0 }),
+            .ripulConfirmationDialog(title ?? "Add attachment", isPresented: Binding(get: { choosing && asks }, set: { choosing = $0 }),
                                      titleVisibility: .hidden) {
                 if CmsCamera.isAvailable { Button("Take a photo") { camera = true } }
                 Button("Upload a photo") { photos = true }
-                Button("Upload PDF") { files = true }
+                Button(pictures ? "Choose a file" : "Upload PDF") { files = true }
                 Button("Cancel", role: .cancel) {}
             }
-            .onChange(of: choosing) { _, now in if now, !kinds.isEmpty { (choosing, files) = (false, true) } }
+            .onChange(of: choosing) { _, now in if now, !asks { (choosing, files) = (false, true) } }
             .fileImporter(isPresented: $files, allowedContentTypes: kinds.isEmpty ? [.pdf, .image] : kinds, allowsMultipleSelection: kinds.isEmpty) { result in
                 switch result {
                 case .success(let urls): collect { try await CmsFormAttachment.pickedFiles(urls) }
                 case .failure(let error): problem = error.localizedDescription
                 }
             }
-            .photosPicker(isPresented: $photos, selection: $selected, matching: .images)
+            .photosPicker(isPresented: $photos, selection: $selected, maxSelectionCount: pictures ? 1 : nil, matching: .images)
             .onChange(of: selected) { _, picked in
                 guard !picked.isEmpty else { return }
                 selected = []

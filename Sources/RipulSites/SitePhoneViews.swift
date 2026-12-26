@@ -25,6 +25,10 @@ struct SitePhoneScreen: View {
                    initialPageSlug: run.id == 0 ? phone.firstPageSlug : workspace.page(phone.pageId)?.slug ?? phone.firstPageSlug,
                    feed: run.feed, places: phone.places, theme: theme)
             .id(run.id)
+            #if !targetEnvironment(macCatalyst)
+            .modifier(RipulPhoneLayerPlace(phone.layer))
+            .onChange(of: run.id) { phone.layer.clear() }
+            #endif
             // Not there to be pressed while it asks who it is: a touch goes straight to a page at rest, past whatever SwiftUI
             // draws over it (`CoastScrollTouchFastPath`), and the buttons over this one never heard theirs.
             .allowsHitTesting(!showing.asks)
@@ -317,7 +321,7 @@ struct SitePhoneFrame: UIViewControllerRepresentable {
     final class Controller: UIViewController {
         private let screen: UIHostingController<SitePhoneScreen>
         private let marks: SitePhoneMarks
-        private let glass = UIView()
+        private let glass = RipulPhoneGlass()
         private let duo = SiteDuoMarks()
         private var setup = RipulPhoneSetup()
         private var scale: CGFloat = 1
@@ -330,6 +334,7 @@ struct SitePhoneFrame: UIViewControllerRepresentable {
             screen = UIHostingController(rootView: SitePhoneScreen(phone: phone, workspace: workspace))
             marks = SitePhoneMarks(phone: phone, workspace: workspace)
             super.init(nibName: nil, bundle: nil)
+            phone.layer.glass = glass
             // Each tab makes a bar of its own, when it is first opened.
             turning = phone.$pageId.sink { [weak self] _ in self?.setMargins() }
             marks.pageMoved = { [weak self] in self?.setMargins() }
@@ -341,6 +346,8 @@ struct SitePhoneFrame: UIViewControllerRepresentable {
             super.viewDidLoad()
             glass.clipsToBounds = true
             glass.layer.cornerCurve = .continuous
+            glass.accessibilityIdentifier = "Sites.phone.screen"
+            glass.app = screen
             view.addSubview(glass)
             // What every phone is told alike comes to the stand, and the screen on it has over that what is its own: its size, and
             // light or dark when it was asked to be.

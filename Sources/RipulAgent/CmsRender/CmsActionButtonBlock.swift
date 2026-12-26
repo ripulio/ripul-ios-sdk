@@ -44,6 +44,7 @@ struct CmsActionButtonBlockView: View {
     @State private var anchor: CGRect = .zero
     #if os(iOS)
     @State private var anchorReader = CmsWindowFrameReader()
+    @State private var menuOnPhone = UUID()
     #endif
     @State private var acting: [String: CmsJSON]?
     @State private var note: String?
@@ -199,7 +200,23 @@ struct CmsActionButtonBlockView: View {
             #endif
             menuOpen = open
         }
+        #if os(iOS)
+        guard let layer = runtime.phoneLayer else { return }
+        if open, let menu {
+            layer.show(.init(id: menuOnPhone, slides: false, view: AnyView(menuOverlay(menu, at: anchorReader.frame ?? anchor)), close: { setMenu(false) }))
+        } else {
+            layer.take(menuOnPhone)
+        }
+        #endif
     }
+
+    #if os(iOS)
+    private func menuOverlay(_ menu: CmsButtonMenu, at anchor: CGRect) -> some View {
+        CmsButtonMenuOverlay(menu: menu, anchor: anchor, floating: floating, icon: CmsNavIcon.symbol(for: props.string("icon")) ?? "plus",
+                             primaryLabel: props.string("label") ?? "Add", run: runMenuItem, close: { setMenu(false) })
+            .environmentObject(runtime)
+    }
+    #endif
 
     /// A menu row chosen (nil: `primary`, the button's own action). A
     /// placeholder only says it is coming soon.
@@ -235,8 +252,9 @@ struct CmsActionButtonBlockView: View {
     }
 
     private func perform() {
+        // A form that starts with something in it waits for another tap after a purchase: it would open empty.
         if let need = CmsNeed(act["needs"]),
-           !runtime.allows(need, row: act.object("_formRow"), then: CmsCardAction(menuRow: act)?.inner, query: nil) { return }
+           !runtime.allows(need, row: act.object("_formRow"), then: act["formValues"] == nil ? CmsCardAction(menuRow: act)?.inner : nil, query: nil) { return }
         if runtime.navigateFromRow(act) { return }
         if let spec = CmsRowFormSpec(act["form"]) {
             let row = act.object("_formRow")
@@ -373,6 +391,13 @@ struct CmsActionButtonBlockView: View {
         }
     }
 
+    /// The words of a button the system draws, in the site's typeface as on the web; nil, the system's own, for a
+    /// site that names none.
+    private var siteFont: Font? {
+        guard runtime.themeSource != .host, runtime.theme.fontFamily != nil else { return nil }
+        return runtime.theme.font(controlSize == .small ? .subheadline : .body, weight: .semibold)
+    }
+
     /// `fullWidth` on the web comes from the block frame's width, not a prop.
     private var fullWidth: Bool {
         let width = block.frame?.width ?? ""
@@ -435,6 +460,7 @@ struct CmsActionButtonBlockView: View {
         let label = props.string("label") ?? ""
         let symbol = CmsButtonMenu.symbolName(props.object("media")?.string("symbol") ?? props.string("icon"))
         let image = props.object("media")?.string("image")
+        let isGlyph = props.object("media")?.bool("template") == true
         let accent = runtime.theme.color(role: .primary)
         Group {
             switch chrome {
@@ -460,7 +486,8 @@ struct CmsActionButtonBlockView: View {
                                       ? runtime.theme.font(size: 15, weight: .semibold)
                                       : (runtime.themeSource == .host ? .ripul(.subheadline) : runtime.theme.font(size: 15, weight: .semibold)))
                         }
-                        CmsActionChromeIcon(symbol: symbol, image: image, size: 15)
+                        CmsActionChromeIcon(symbol: symbol, image: image, size: 15,
+                                            template: isGlyph ? (pill ? Color.white : accent) : nil) // theme-exempt: white ink on filled pill
                     }
                     .foregroundStyle(pill ? Color.white : accent) // theme-exempt: white ink on filled pill
                     .padding(.horizontal, pill ? 14 : 0)
@@ -509,7 +536,8 @@ struct CmsActionButtonBlockView: View {
             case .row:
                 Button(action: trigger) {
                     HStack(spacing: 12) {
-                        CmsActionChromeIcon(symbol: symbol ?? "plus.circle.fill", image: image, size: 18)
+                        CmsActionChromeIcon(symbol: symbol ?? "plus.circle.fill", image: image, size: 18,
+                                            template: isGlyph ? runtime.theme.accent : nil)
                             .foregroundStyle(runtime.theme.accent)
                             .frame(width: 26)
                         Text(label)
@@ -697,7 +725,7 @@ struct CmsActionButtonBlockView: View {
                             Text(title)
                                 .font(isCompactText
                                       ? runtime.theme.font(size: 12, weight: .semibold)
-                                      : (isTextVariant && runtime.themeSource == .host ? .ripul(.subheadline) : nil))
+                                      : (isTextVariant && runtime.themeSource == .host ? .ripul(.subheadline) : siteFont))
                                 .foregroundColor(labelColor)
                         }
                         .frame(maxWidth: fullWidth ? .infinity : nil)
@@ -765,7 +793,7 @@ struct CmsActionButtonBlockView: View {
         } message: {
             Text(question?.message ?? "")
         }
-        .ripulSheet(isPresented: $asking) {
+        .cmsSheet(isPresented: $asking) {
             let def = runtime.mutationDefs[mutationSlug]
             if let def, def.opensRecordForm {
                 CmsRecordFormSheet(runtime: runtime, mutation: def, inputs: askedInputs, values: formPresetValues(),
@@ -851,7 +879,8 @@ private struct CmsButtonMenuPresenter: ViewModifier {
 
     func body(content: Content) -> some View {
         #if os(iOS)
-        content.fullScreenCover(isPresented: $open) {
+        // On a phone in Sites it is drawn on that phone (`setMenu`).
+        content.fullScreenCover(isPresented: runtime.phoneLayer == nil ? $open : .constant(false)) {
             if let menu {
                 CmsButtonMenuOverlay(menu: menu, anchor: anchor, floating: floating, icon: icon,
                                      primaryLabel: primaryLabel, run: run, close: { open = false })
@@ -866,14 +895,16 @@ private struct CmsButtonMenuPresenter: ViewModifier {
 }
 
 #if os(iOS)
-/// A view's frame in its window's points, read when it is needed.
+/// A view's frame on its screen, in points, read when it is needed: in its window, or on its phone when it is on one in Sites.
 final class CmsWindowFrameReader {
     weak var view: UIView?
 
     var frame: CGRect? {
         guard let view, view.window != nil else { return nil }
-        return view.convert(view.bounds, to: nil)
+        return view.convert(view.bounds, to: RipulPhoneGlass.holding(view))
     }
+
+    var isOnGlass: Bool { view.flatMap(RipulPhoneGlass.holding) != nil }
 }
 
 /// An empty UIKit view behind a SwiftUI view, for `CmsWindowFrameReader`.
@@ -911,11 +942,12 @@ struct CmsActionChromeIcon: View {
     let symbol: String?
     let image: String?
     let size: CGFloat
+    /// The image as a glyph in this colour (its media's `template`); nil, in its own colours.
+    var template: Color? = nil
 
     var body: some View {
-        if let image, let url = URL(string: image) {
-            AsyncImage(url: url) { $0.resizable().scaledToFit() } placeholder: { Color.clear }
-                .frame(width: size + 4, height: size + 4)
+        if let image, !image.isEmpty {
+            CmsColumnPicture(candidates: [.url(image)], size: size + 4, cornerRadius: 0, template: template, fit: true)
         } else if let symbol {
             Image(systemName: symbol).font(.system(size: size, weight: .semibold))
         }

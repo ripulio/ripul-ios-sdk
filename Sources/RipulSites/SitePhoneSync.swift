@@ -101,6 +101,10 @@ final class SitePhoneSync {
             others.forEach { $0.places.runtime?.choose(choices) }
         })
         following.append(runtime.outOfDate.sink { [weak self] query in self?.others.forEach { $0.places.runtime?.readAgain(query) } })
+        // Put away by a tap beside it, or at its own time. Theirs have had as long to go by themselves.
+        following.append(phone.layer.$covers.map(\.isEmpty).removeDuplicates().dropFirst().debounce(for: .milliseconds(500), scheduler: RunLoop.main).sink { [weak self] isEmpty in
+            if isEmpty { self?.others.forEach { $0.layer.closeAll() } }
+        })
     }
 
     /// Everybody where the leader is.

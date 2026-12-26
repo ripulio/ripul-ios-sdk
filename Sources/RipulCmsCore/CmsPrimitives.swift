@@ -316,6 +316,11 @@ public enum CmsPrimitives {
     public static let space: [String: Double] = ["none": 0, "xxs": 2, "xs": 4, "sm": 8, "md": 12, "lg": 16, "xl": 24, "xxl": 32]
     /// `full` is a capsule.
     public static let radii: [String: Double] = ["none": 0, "sm": 6, "md": 10, "lg": 16, "xl": 24, "full": 9999]
+    /// The radius a layer that clips is given: at most half its shorter side. A SwiftUI shape holds
+    /// itself to that, a `CALayer` doesn't, and past it (`full` is 9999) all it holds is clipped away.
+    public static func layerRadius(_ radius: Double, width: Double, height: Double) -> Double {
+        max(0, min(radius, min(width, height) / 2))
+    }
     /// Dynamic Type's names, with the size each has at the default text size
     /// (the web's table). iPhone scales each relative to its own style.
     public static let textStyles: [String: Double] = [

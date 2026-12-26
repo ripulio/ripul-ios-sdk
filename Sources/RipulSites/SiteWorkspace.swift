@@ -25,6 +25,8 @@ public final class SitePhone: ObservableObject, Identifiable {
     @Published public fileprivate(set) var pageId: String
     let firstPageSlug: String
     let places: CmsBlockPlaces
+    /// Where what the site opens over everything is drawn, on an iPhone. On a Mac the phone is a window, which keeps that to itself.
+    let layer = RipulPhoneLayer()
     let controller: CmsAppController
     /// Holds the phone's screen at its full size, and a view over the page that takes no touches:
     /// lines and rings go on it, in the phone's own points. Both nil until it is on screen.
@@ -41,6 +43,9 @@ public final class SitePhone: ObservableObject, Identifiable {
         self.setup = setup
         self.look = look
         places = CmsBlockPlaces()
+        #if !targetEnvironment(macCatalyst)
+        places.layer = layer
+        #endif
         controller = CmsAppController()
     }
 

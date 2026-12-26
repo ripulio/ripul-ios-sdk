@@ -66,6 +66,12 @@ public struct CmsActionInputDef: Codable, Equatable, Identifiable {
     /// Inclusive last day, relative to today in the viewer's calendar.
     public var maximumDateOffset: DateOffset?
 
+    /// A day years from today, such as a date of birth: chosen on wheels, as iOS asks for one, where a calendar opens on a month to be
+    /// paged from.
+    var isYearsAway: Bool {
+        type == "date" && [defaultOffset, maximumDateOffset].contains { $0.map { $0.unit == "year" && abs($0.value) >= 5 } == true }
+    }
+
     var confirmsDay: Bool {
         type == "date" && (maximumDateOffset != nil || (startEmpty == true && defaultOffset != nil))
     }
@@ -408,6 +414,10 @@ public struct CmsActionOptionsQuery: Codable, Equatable {
     public var suggest: Suggest? = nil
     /// Choices that lead to another page instead.
     public var opens: Opens? = nil
+    /// What a plan has to open (`CmsNeed`), for each choice by its own row: `grantedBy` names the column that lists what
+    /// the row itself opens. One the person's plan doesn't have carries the input's `unavailable`. Picking it opens the
+    /// paywall, and what was chosen stays.
+    public var needs: CmsJSON? = nil
 
     /// A row with something in `column` leads to `page`: the form closes, unsaved, as it is chosen, by the person or for
     /// them. `params`, templates over the row, become the selected row of `query`.
@@ -592,6 +602,22 @@ public enum CmsGroupedChoice<Choice: Equatable>: Equatable {
     case child(groupKey: String, label: String, choice: Choice)
 }
 
+extension CmsActionOptionsQuery {
+    /// A long list of choices under its headings: those that follow one another with the same `groupBy` value, headed by
+    /// `groupLabelColumn` or that value. One with none stands under no heading. Without `groupBy`, one list.
+    func headed<Choice>(_ choices: [Choice], row: (Choice) -> [String: CmsJSON]) -> [(heading: String?, choices: [Choice])] {
+        guard let groupBy, !groupBy.isEmpty else { return [(nil, choices)] }
+        func text(_ value: CmsJSON?) -> String? { value.map { CmsCards.text($0) }.flatMap { $0.isEmpty ? nil : $0 } }
+        var out: [(key: String?, heading: String?, choices: [Choice])] = []
+        for choice in choices {
+            let values = row(choice), key = text(values[groupBy])
+            if let last = out.indices.last, out[last].key == key { out[last].choices.append(choice) }
+            else { out.append((key, key == nil ? nil : groupLabelColumn.flatMap { text(values[$0]) } ?? key, [choice])) }
+        }
+        return out.map { ($0.heading, $0.choices) }
+    }
+}
+
 /// Quick-pick suggestions read from a saved query's column for free-text or tags inputs.
 public struct CmsActionSuggestionsQuery: Codable, Equatable {
     public var querySlug: String
@@ -770,6 +796,12 @@ public enum CmsActionForm {
         public var missing: [String]
         public var errors: [Issue]
         public var ready: Bool { missing.isEmpty && errors.isEmpty }
+
+        /// The first of these inputs that is still blank, or can't be read.
+        public func firstWanting(in order: [String]) -> String? {
+            let wanting = Set(missing).union(errors.map(\.field))
+            return order.first(where: wanting.contains)
+        }
 
         /// Allows a tap to explain a missing end. The form is still incomplete
         /// and cannot proceed to its mutation.

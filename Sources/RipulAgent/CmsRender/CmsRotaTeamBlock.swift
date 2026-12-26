@@ -196,7 +196,7 @@ struct CmsRotaTeamBlockView: View {
         .onAppear {
             for key in ["teamQuerySlug", "availabilityQuerySlug", "timeOffQuerySlug", "settingsQuerySlug"] { runtime.ensureLoaded(text(key)) }
         }
-        .ripulSheet(item: $open) { p in
+        .cmsSheet(item: $open) { p in
             CmsRotaPersonEditor(person: p, week: weeks[p.code] ?? Self.blankWeek(),
                                 timeOff: offs.filter { $0.code == p.code && $0.to >= today && $0.status != "declined" }.sorted { $0.from < $1.from },
                                 settings: rows("settingsQuerySlug")?.first, props: props, account: account) {

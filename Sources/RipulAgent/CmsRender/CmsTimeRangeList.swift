@@ -229,7 +229,7 @@ private struct CmsRangeDays: View {
                 .background(color.opacity(0.13), in: Capsule())
         }
         .cmsInspectorID("Cms.timeRanges.days")
-        .ripulSheet(isPresented: $open, size: .form, onDismiss: {
+        .cmsSheet(isPresented: $open, size: .form, onDismiss: {
             if pending != days { apply(pending) }
         }) {
             ScrollView {

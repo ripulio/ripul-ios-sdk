@@ -156,7 +156,8 @@ final class DevToolsUITests: XCTestCase {
         defer { XCUIDevice.shared.orientation = .portrait }
         launch("--dev-tools")
         startEditing()
-        guard app.windows.firstMatch.frame.width > 700 else { throw XCTSkip("too narrow for the settings to stand beside the page") }
+        // An iPhone 16 has them over the page's foot, where they rise for a keyboard.
+        guard app.windows.firstMatch.frame.width > 900 else { throw XCTSkip("too narrow for the settings to stand beside the page") }
         words("Shift timing").tap()
         XCTAssertTrue(element("Sites.inspector").waitForExistence(timeout: 10))
         app.buttons["Sites.holder"].firstMatch.tap()

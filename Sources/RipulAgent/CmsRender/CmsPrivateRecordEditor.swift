@@ -38,7 +38,7 @@ struct CmsPrivateRecordEditor: View {
             }
         }
         .privacySensitive()
-        .interactiveDismissDisabled(saving)
+        .cmsInteractiveDismissDisabled(saving)
         .onDisappear {
             editor.dismiss()
             savingTask?.cancel()

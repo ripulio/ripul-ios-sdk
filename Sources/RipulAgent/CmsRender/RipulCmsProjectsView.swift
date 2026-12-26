@@ -108,7 +108,7 @@ public struct RipulCmsProjectsHubView: View {
             )
             .background(Color.ripul(.surfaceSunken).ignoresSafeArea())
             .task(id: reloadToken) { await load() }
-            .ripulSheet(item: $choosingPicture) { project in
+            .cmsSheet(item: $choosingPicture) { project in
                 ProjectPictureSheet(project: project, source: chats) { changed in
                     choosingPicture = nil
                     if changed { Task { await load() } }
@@ -423,13 +423,13 @@ public struct RipulCmsProjectPageView: View {
         .task(id: project.id) {
             await loadChats()
         }
-        .ripulSheet(isPresented: $choosingPicture) {
+        .cmsSheet(isPresented: $choosingPicture) {
             ProjectPictureSheet(project: project, source: chats) { changed in
                 choosingPicture = false
                 if changed { Task { await reloadSummary() } }
             }
         }
-        .ripulSheet(isPresented: $addingChats) {
+        .cmsSheet(isPresented: $addingChats) {
             AddChatsSheet(
                 projectId: project.id,
                 areas: definition?.areas ?? [],
@@ -445,7 +445,7 @@ public struct RipulCmsProjectPageView: View {
                 }
             }
         }
-        .ripulSheet(isPresented: $addingArtefact, size: .form) {
+        .cmsSheet(isPresented: $addingArtefact, size: .form) {
             AddArtefactSheet(projectId: project.id, inProject: Set((artefactRecords ?? []).map(\.id))) { added in
                 addingArtefact = false
                 if added {
@@ -457,7 +457,7 @@ public struct RipulCmsProjectPageView: View {
                 }
             }
         }
-        .ripulSheet(item: $sheetBugId, size: .form) { item in
+        .cmsSheet(item: $sheetBugId, size: .form) { item in
             NavigationStack {
                 RipulCmsBugDetailView(bugId: item.id) {
                     Task {
@@ -951,7 +951,7 @@ public struct RipulCmsProjectDetailView: View {
             titles = bridge.map(ProjectChatTitles.read) ?? [:]
             await load()
         }
-        .ripulSheet(isPresented: $editingBrief, size: .form) {
+        .cmsSheet(isPresented: $editingBrief, size: .form) {
             if let project {
                 ProjectBriefSheet(project: project) { saved in
                     editingBrief = false
@@ -959,19 +959,19 @@ public struct RipulCmsProjectDetailView: View {
                 }
             }
         }
-        .ripulSheet(item: $editingArea, size: .form) { area in
+        .cmsSheet(item: $editingArea, size: .form) { area in
             ProjectAreaSheet(projectId: projectId, area: area, chats: project?.chats ?? [], titles: titles) { changed in
                 editingArea = nil
                 if changed { Task { await load() } }
             }
         }
-        .ripulSheet(isPresented: $addingArea, size: .form) {
+        .cmsSheet(isPresented: $addingArea, size: .form) {
             ProjectAreaSheet(projectId: projectId, area: nil, chats: project?.chats ?? [], titles: titles) { changed in
                 addingArea = false
                 if changed { Task { await load() } }
             }
         }
-        .ripulSheet(isPresented: $addingChats) {
+        .cmsSheet(isPresented: $addingChats) {
             if let chats {
                 AddChatsSheet(
                     projectId: projectId,

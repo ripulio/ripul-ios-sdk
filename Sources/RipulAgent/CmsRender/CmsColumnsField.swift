@@ -557,7 +557,7 @@ private struct CmsFormatPatternField: View {
                 .autocorrectionDisabled()
             }
         }
-        .ripulSheet(isPresented: $showPicker) {
+        .cmsSheet(isPresented: $showPicker) {
             FormatPresetPicker(groups: Self.groups, current: value) { picked in
                 onChange(picked)
                 showPicker = false

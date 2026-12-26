@@ -211,7 +211,7 @@ struct CmsResourceTimelineBlockView: View {
             runtime.ensureLoaded(querySlug)
             if let s = props.string("defaultScale"), s == "week" || s == "month" { scale = s }
         }
-        .ripulSheet(item: $openItem, size: .form) { it in
+        .cmsSheet(item: $openItem, size: .form) { it in
             CmsTimelineItemSheet(item: it, tooltip: tooltipFieldGrid, querySlug: querySlug).environmentObject(runtime)
         }
     }

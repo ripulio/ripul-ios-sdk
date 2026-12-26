@@ -49,6 +49,7 @@ struct CmsMutationAfterOverlay: ViewModifier {
                     guard presentation == pending.id else { return }
                     if pending.after.countdown != nil {
                         counting = pending
+                        runtime.phoneLayer?.show(.init(id: pending.id, slides: true, view: AnyView(CmsCountdownCover(runtime: runtime, pending: pending) { end(pending) }), close: { end(pending) }))
                     } else {
                         afterCountdown(pending)
                     }
@@ -59,7 +60,7 @@ struct CmsMutationAfterOverlay: ViewModifier {
                 presentation = nil
                 runtime.showingAfter = false
             }
-            .fullScreenCover(item: $counting) { pending in
+            .fullScreenCover(item: runtime.phoneLayer == nil ? $counting : .constant(nil)) { pending in
                 CmsCountdownCover(runtime: runtime, pending: pending) { end(pending) }
                     .id(pending.id)
                     .cmsSeeThroughCover()
@@ -84,8 +85,8 @@ struct CmsMutationAfterOverlay: ViewModifier {
                 Text(roundLines(stage))
             }
             .overlay { if applying { CmsWorkingPanel(theme: runtime.theme) } }
-            .ripulSheet(item: $settings) { stage in settingsPage(stage) }
-            .ripulSheet(item: $summary, size: .form) { pending in
+            .cmsSheet(item: $settings) { stage in settingsPage(stage) }
+            .cmsSheet(item: $summary, size: .form) { pending in
                 summarySheet(pending)
             }
     }
@@ -117,6 +118,7 @@ struct CmsMutationAfterOverlay: ViewModifier {
     private func end(_ pending: CmsRuntime.PendingAfter) {
         guard counting?.id == pending.id, presentation == pending.id else { return }
         counting = nil
+        runtime.phoneLayer?.take(pending.id)
         // Let the cover go before the alert or sheet comes up.
         DispatchQueue.main.asyncAfter(deadline: .now() + 0.4) {
             guard presentation == pending.id else { return }

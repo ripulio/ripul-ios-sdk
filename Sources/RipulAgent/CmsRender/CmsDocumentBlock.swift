@@ -128,7 +128,7 @@ private struct CmsDocumentButton<Content: View>: View {
         }
         .disabled(task != nil || presented != nil)
         .ripulAlert("This document couldn’t be opened. Refresh and try again.", isPresented: $failed) {}
-        .ripulSheet(item: $presented, onDismiss: finish) { file in
+        .cmsSheet(item: $presented, onDismiss: finish) { file in
             Group {
                 if action == .preview {
                     NavigationStack {

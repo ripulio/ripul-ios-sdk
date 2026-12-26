@@ -16,10 +16,13 @@ struct CmsSiteLinks: Equatable {
         var needs: CmsJSON?
     }
 
-    /// A form to put before the person: a saved action's, and what it needs.
+    /// A form to put before the person: a saved action's, and what it needs. After a purchase it is the one they had
+    /// pressed, as the press had it: its own form, and the row it was on.
     struct Form: Equatable {
         var mutation: String
         var needs: CmsJSON?
+        var pressed: CmsRowFormSpec?
+        var row: [String: CmsJSON]?
     }
 
     var links: [Link] = []

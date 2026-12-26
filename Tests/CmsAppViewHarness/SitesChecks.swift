@@ -664,7 +664,9 @@ final class SitesUITests: XCTestCase {
         // Moved by its bar, and not by the page under it.
         sleep(1)
         let stood = window.frame
-        app.buttons["Sites.float.menu"].firstMatch.coordinate(withNormalizedOffset: CGVector(dx: 1.5, dy: 0.5)).press(forDuration: 0.1, thenDragTo: app.coordinate(withNormalizedOffset: CGVector(dx: 0.4, dy: 0.45)))
+        // To where it isn't: it stands low on a large iPhone, and high on a small one.
+        let to = CGVector(dx: 0.4, dy: stood.minY > app.frame.height * 0.3 ? 0.15 : 0.45)
+        app.buttons["Sites.float.menu"].firstMatch.coordinate(withNormalizedOffset: CGVector(dx: 1.5, dy: 0.5)).press(forDuration: 0.1, thenDragTo: app.coordinate(withNormalizedOffset: to))
         sleep(1)
         XCTAssertNotEqual(window.frame.minY, stood.minY, accuracy: 20, "it is carried by its bar")
 
@@ -712,6 +714,200 @@ final class SitesUITests: XCTestCase {
         let phoneIsDark = wait { self.brightness() < 0.3 }
         shot("float-8-dark")
         XCTAssertTrue(phoneIsDark, "and so has the phone on it")
+    }
+
+    /// The page with all that a site opens over everything (`--opens`), signed in, on a phone on its side: the shortest screen
+    /// there is for it. What is given is that phone's screen.
+    private func openWhatOpens(on model: String = "iPhone Duo, closed", turned: Bool = true) -> XCUIElement {
+        app.launchArguments.append("--opens")
+        app.launch()
+        XCTAssertTrue(card("Scratch").waitForExistence(timeout: 30), "the list of sites")
+        card("Scratch").tap()
+        XCTAssertTrue(app.buttons["Sites.phone.signIn.pretend.example"].firstMatch.waitForExistence(timeout: 20))
+        app.buttons["Sites.phone.size"].firstMatch.tap()
+        pickPhone(model)
+        if turned {
+            sleep(1)
+            app.buttons["Sites.phone.size"].firstMatch.tap()
+            app.buttons["Turn"].firstMatch.tap()
+            sleep(1)
+        }
+        signIn()
+        type("07700 900000", in: "phone")
+        app.buttons["Send code"].tap()
+        XCTAssertTrue(field("code").waitForExistence(timeout: 10))
+        type("123456", in: "code")
+        app.buttons["Sign in"].firstMatch.tap()
+        XCTAssertTrue(app.buttons["Begin"].firstMatch.waitForExistence(timeout: 20), "the app, as that person")
+        let phone = element("Sites.phone.screen")
+        XCTAssertTrue(phone.exists)
+        return phone
+    }
+
+    private func isOn(_ phone: XCUIElement, _ words: String, line: UInt = #line) {
+        let one = any(words)
+        XCTAssertTrue(one.waitForExistence(timeout: 10), words, line: line)
+        XCTAssertTrue(wait { phone.frame.insetBy(dx: -1, dy: -1).contains(one.frame) }, "\(words) at \(one.frame), its phone at \(phone.frame)", line: line)
+    }
+
+    /// A round button's menu came up over the whole of the iPhone, larger than the phone it was opened on (Peter, 25 December
+    /// 2026). It opens on its phone, and what is around that is still there to use.
+    func testAMenuOpensOnItsPhone() {
+        let phone = openWhatOpens()
+        XCTAssertGreaterThan(phone.frame.width, phone.frame.height, "on its side")
+        shot("opens-0-page")
+        let add = app.buttons.matching(NSPredicate(format: "label == 'Add'")).firstMatch
+        add.tap()
+        for words in ["Add a shift", "Sick day", "Holiday", "Multi-add", "Bulk import", "To the jobs", "Add an entry"] { isOn(phone, words) }
+        shot("opens-1-menu")
+        XCTAssertTrue(app.buttons["Sites.back"].firstMatch.isHittable)
+        app.buttons["Close menu"].firstMatch.tap()
+        XCTAssertTrue(any("Sick day").waitForNonExistence(timeout: 5))
+        add.tap()
+        XCTAssertTrue(any("To the jobs").waitForExistence(timeout: 5))
+        sleep(1)
+        any("To the jobs").tap()
+        XCTAssertTrue(wait(for: app.buttons["Sites.phone.page"].firstMatch, toSay: "Jobs"), "what is chosen is done")
+        shot("opens-2-chosen")
+    }
+
+    /// A form is a sheet of iOS's, which knows only the real screen. On a phone here it is drawn there, and is the same form: it
+    /// is typed in, saved, put away by its own buttons and pulled down.
+    func testAFormOpensOnItsPhone() {
+        let phone = openWhatOpens(on: "iPhone 17", turned: false).frame
+        func isOnIt(_ one: XCUIElement, line: UInt = #line) {
+            XCTAssertTrue(one.waitForExistence(timeout: 10), line: line)
+            XCTAssertTrue(wait { phone.insetBy(dx: -1, dy: -1).contains(one.frame) }, "\(one.frame), its phone at \(phone)", line: line)
+        }
+        let save = app.buttons["Save"].firstMatch, cancel = app.buttons["Cancel"].firstMatch
+        let boxes = app.textFields.matching(NSPredicate(format: "placeholderValue == 'Optional'")), box = boxes.firstMatch
+        openTheForm()
+        isOnIt(save)
+        isOnIt(cancel)
+        isOnIt(box)
+        shot("form-0-open")
+        box.tap()
+        box.typeText("Opening up")
+        XCTAssertEqual(box.value as? String, "Opening up")
+        sleep(1)
+        shot("form-1-typed")
+        save.tap()
+        XCTAssertTrue(save.waitForNonExistence(timeout: 10), "saved, it goes")
+        XCTAssertTrue(roundButton.isHittable, "and the page is there again")
+        shot("form-2-saved")
+
+        openTheForm()
+        isOnIt(box)
+        XCTAssertNotEqual(box.value as? String, "Opening up", "another, and not the last one again")
+        // A sheet that a sheet opens is over that one, on the same phone.
+        any("Add a break").tap()
+        XCTAssertTrue(wait { boxes.count == 3 }, "its one box, over the form's two")
+        // The page's round button is called Add as well, and is still there under them both.
+        let add = app.buttons.matching(NSPredicate(format: "label == 'Add' AND NOT identifier BEGINSWITH 'Cms.actionButton'")).firstMatch
+        guard let note = boxes.allElementsBoundByIndex.last else { return XCTFail("the sheet over the form") }
+        isOnIt(note)
+        isOnIt(add)
+        note.tap()
+        note.typeText("Lunch")
+        shot("form-4-on-a-form")
+        add.tap()
+        XCTAssertTrue(wait { boxes.count == 2 }, "and the form is there again")
+        isOnIt(any("Lunch"))
+        // A page a form opens over the whole screen has all of the phone, and no more.
+        any("Kind").tap()
+        let late = app.buttons.matching(NSPredicate(format: "label BEGINSWITH 'Late' AND NOT label CONTAINS 'shift'")).firstMatch
+        isOnIt(late)
+        sleep(1)
+        shot("form-5-choices")
+        late.tap()
+        isOnIt(save)
+        cancel.tap()
+        putAside()
+        XCTAssertTrue(save.waitForNonExistence(timeout: 10))
+
+        openTheForm()
+        isOnIt(save)
+        sleep(1)
+        let head = app.coordinate(withNormalizedOffset: .zero).withOffset(CGVector(dx: phone.midX, dy: save.frame.midY - 14))
+        head.press(forDuration: 0.05, thenDragTo: head.withOffset(CGVector(dx: 0, dy: phone.height * 0.5)))
+        XCTAssertTrue(save.waitForNonExistence(timeout: 10), "pulled down")
+        XCTAssertTrue(app.buttons["Sites.back"].firstMatch.isHittable)
+    }
+
+    private var roundButton: XCUIElement { app.buttons.matching(NSPredicate(format: "label == 'Add'")).firstMatch }
+
+    /// As in an app that has one: from its round button's menu.
+    private func openTheForm(line: UInt = #line) {
+        XCTAssertTrue(roundButton.waitForExistence(timeout: 10), line: line)
+        roundButton.tap()
+        XCTAssertTrue(any("Add a shift").waitForExistence(timeout: 10), line: line)
+        sleep(1)
+        any("Add a shift").tap()
+    }
+
+    /// Asked whether what was typed may go, yes.
+    private func putAside() {
+        let discard = app.buttons.matching(NSPredicate(format: "label BEGINSWITH 'Discard'")).firstMatch
+        if discard.waitForExistence(timeout: 3) { discard.tap() }
+    }
+
+    /// On its side a phone has no room for a sheet: iOS gives it the whole screen, and here the whole of the phone.
+    func testAFormOnAPhoneOnItsSideHasAllOfIt() {
+        let phone = openWhatOpens().frame
+        openTheForm()
+        let save = app.buttons["Save"].firstMatch
+        XCTAssertTrue(save.waitForExistence(timeout: 10))
+        XCTAssertTrue(wait { phone.insetBy(dx: -1, dy: -1).contains(save.frame) }, "\(save.frame), its phone at \(phone)")
+        sleep(1)
+        shot("form-3-on-its-side")
+        app.buttons["Cancel"].firstMatch.tap()
+        XCTAssertTrue(save.waitForNonExistence(timeout: 10))
+    }
+
+    /// iOS opens one thing over the screen at a time. Drawn on the phones, each of two driven together has its own.
+    func testAMenuOpensOnEachPhoneDrivenTogether() {
+        _ = openWhatOpens(on: "iPhone 17", turned: false)
+        app.buttons["Side by Side"].firstMatch.tap()
+        put("iPhone SE")
+        sleep(2)
+        app.buttons["Move Together"].firstMatch.tap()
+        let phones = app.descendants(matching: .any).matching(identifier: "Sites.phone.screen")
+        XCTAssertEqual(phones.count, 2)
+        func each(_ words: String) -> [XCUIElement] { app.buttons.matching(NSPredicate(format: "label BEGINSWITH %@", words)).allElementsBoundByIndex.sorted { $0.frame.minX < $1.frame.minX } }
+        app.buttons.matching(NSPredicate(format: "label == 'Add'")).allElementsBoundByIndex.min { $0.frame.minX < $1.frame.minX }?.tap()
+        XCTAssertTrue(wait { each("Sick day").count == 2 }, "opened on one, and open on both")
+        sleep(1)
+        shot("opens-7-together")
+        for (row, phone) in zip(each("Sick day"), phones.allElementsBoundByIndex.sorted { $0.frame.minX < $1.frame.minX }) { XCTAssertTrue(phone.frame.contains(row.frame), "\(row.frame) in \(phone.frame)") }
+        each("To the jobs").first?.tap()
+        XCTAssertTrue(wait { self.app.buttons.matching(identifier: "Sites.phone.page").allElementsBoundByIndex.allSatisfy { $0.label.contains("Jobs") } }, "and both go where it leads")
+        shot("opens-8-together-chosen")
+    }
+
+    func testAPictureADayAndACountDownOpenOnTheirPhone() {
+        let phone = openWhatOpens()
+        // By its head: on so short a phone its middle is under the tab bar.
+        any("A green picture").coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.1)).tap()
+        isOn(phone, "Done")
+        isOn(phone, "1 of 2")
+        shot("opens-3-picture")
+        app.buttons["Done"].firstMatch.tap()
+        XCTAssertTrue(any("1 of 2").waitForNonExistence(timeout: 5))
+        XCTAssertTrue(app.buttons["Begin"].firstMatch.exists, "the page it was opened from is still there")
+
+        let today = Date().formatted(.dateTime.day())
+        app.buttons.matching(NSPredicate(format: "label CONTAINS[c] %@ OR label == %@", Date().formatted(.dateTime.day().month(.wide)), today)).firstMatch.tap()
+        isOn(phone, "Late shift")
+        shot("opens-4-day")
+        phone.coordinate(withNormalizedOffset: CGVector(dx: 0.9, dy: 0.95)).tap()
+        XCTAssertTrue(any("Late shift").waitForNonExistence(timeout: 5))
+
+        app.buttons["Begin"].firstMatch.tap()
+        isOn(phone, "Get ready")
+        shot("opens-5-count")
+        XCTAssertTrue(any("Get ready").waitForNonExistence(timeout: 10), "it goes by itself")
+        XCTAssertTrue(app.buttons["Begin"].firstMatch.isHittable)
+        shot("opens-6-done")
     }
 
     /// Two phones side by side do what is done on one of them: they go to the same page, are as far down it, have the same

@@ -1957,7 +1957,7 @@ struct CmsOfflineBannerModifier: ViewModifier {
                     Task { await session.snapshots.flush() }
                 }
             }
-            .ripulSheet(isPresented: $runtime.showOfflineQueueSheet, size: .form) {
+            .cmsSheet(isPresented: $runtime.showOfflineQueueSheet, size: .form) {
                 CmsOfflineQueueSheet(runtime: runtime, connectivity: connectivity, outbox: outbox)
             }
     }

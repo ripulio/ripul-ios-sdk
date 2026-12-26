@@ -62,6 +62,8 @@ struct CmsCalendarPanelHost: ViewModifier {
 /// closes the panel before a control underneath can receive that tap.
 struct CmsCalendarDayPanel<PanelContent: View>: View {
     let cell: CGRect
+    /// Measured on a phone in Sites, whose corner this covers from.
+    var isOnGlass = false
     let options: CmsPopoverOptions
     let dismiss: () -> Void
     @ViewBuilder let content: () -> PanelContent
@@ -69,7 +71,7 @@ struct CmsCalendarDayPanel<PanelContent: View>: View {
     var body: some View {
         // scroll-ok: covers the window while a day is open; nothing scrolls it
         GeometryReader { space in
-            let origin = space.frame(in: .global).origin
+            let origin = isOnGlass ? .zero : space.frame(in: .global).origin
             let source = cell.offsetBy(dx: -origin.x, dy: -origin.y)
             let size = space.size
             let frame = CmsCalendarDayDetails.panelFrame(cell: source, available: size)

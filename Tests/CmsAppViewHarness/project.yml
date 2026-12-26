@@ -29,7 +29,7 @@ targets:
   CmsAppViewUITests:
     type: bundle.ui-testing
     platform: iOS
-    sources: [UITests.swift, DevToolsChecks.swift, SitesChecks.swift, WebSignInChecks.swift, PanelPictures.swift, MuseumLaunchChecks.swift, PresentationChecks.swift, FeatureTabChecks.swift, MembershipChecks.swift, CalendarChecks.swift, NavigatorChecks.swift, ChoiceChecks.swift, AppearanceChecks.swift, MuseumOfferKey.swift, {path: Membership.storekit, buildPhase: resources}]
+    sources: [UITests.swift, DevToolsChecks.swift, SitesChecks.swift, WebSignInChecks.swift, PanelPictures.swift, MuseumLaunchChecks.swift, PresentationChecks.swift, FeatureTabChecks.swift, MembershipChecks.swift, CalendarChecks.swift, NavigatorChecks.swift, MenuChecks.swift, ChoiceChecks.swift, AppearanceChecks.swift, MuseumOfferKey.swift, {path: Membership.storekit, buildPhase: resources}]
     info:
       path: UITests-Info.plist  # written by xcodegen
       properties:

@@ -14,6 +14,8 @@ struct CmsChoiceOption: Equatable, Identifiable {
     var label: String
     var symbol: String?
     var image: String?
+    /// The image as a glyph: its shape in the colour of the words, so it reads in light and dark.
+    var template = false
     /// A palette role or a CSS colour: the tick box's tint.
     var color: String?
     /// A date-period option: writes a date predicate instead of a value.
@@ -76,6 +78,7 @@ struct CmsChoiceList: Equatable {
                 let media = o.object("media")
                 return CmsChoiceOption(value: value, label: label,
                                        symbol: media?.string("symbol"), image: media?.string("image"),
+                                       template: media?.bool("template") == true,
                                        color: o.string("color"), predicate: predicate,
                                        placeholder: o.bool("placeholder") ?? false,
                                        row: ["value": .string(value ?? ""), "label": .string(label)])
@@ -325,7 +328,7 @@ struct CmsListSelectorBlockView: View {
             }
         }
         .onChange(of: optionIDs(options)) { _, _ in seed(self.options) }
-        .ripulSheet(isPresented: $askingRange, size: .form, onDismiss: {
+        .cmsSheet(isPresented: $askingRange, size: .form, onDismiss: {
             if closeAfterRange {
                 closeAfterRange = false
                 runtime.closeDrawer()
@@ -527,9 +530,13 @@ struct CmsListSelectorBlockView: View {
                 CmsColumnPicture(candidates: candidates, size: 26, cornerRadius: 13)
                     .accessibilityHidden(true)
             }
-        } else if let image = option.image, let url = URL(string: image) {
-            AsyncImage(url: url) { $0.resizable().scaledToFit() } placeholder: { Color.clear }
-                .frame(width: 24, height: 24)
+        } else if let image = option.image, !image.isEmpty {
+            // Through the page's image cache: the drawer is made each time it opens, and its icons came in after it.
+            CmsColumnPicture(candidates: [.url(image)], size: 24, cornerRadius: 0,
+                             fallback: AnyView(Color.clear.frame(width: 24, height: 24)), // keeps the labels in line
+                             template: option.template
+                                 ? (option.placeholder ? runtime.theme.textSecondary : runtime.theme.textPrimary) : nil,
+                             fit: true)
                 .accessibilityHidden(true)
         } else if let symbol = CmsButtonMenu.symbolName(option.symbol) {
             Image(systemName: symbol)

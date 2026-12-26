@@ -14,12 +14,25 @@ struct CmsMastheadBlockView: View {
     @Environment(\.cmsOverlap) private var overlap
     private func slot(_ key: String, row: [String: CmsJSON]) -> AnyView? {
         guard let node = block.props[key], node.objectValue != nil else { return nil }
+        // One that isn't to be shown takes no place: as a button of the bar it would be an empty one.
+        guard Self.shows(node, row: row, runtime: runtime) else { return nil }
         var layout = block
         layout.type = "layout"
         layout.id += "__" + key
         layout.props = ["root": node]
         if let query = block.props.object("record")?["querySlug"] { layout.props["query"] = query }
         return AnyView(CmsLayoutBlockView(block: layout, suppliedRow: row))
+    }
+
+    /// Whether the slot's own `when` holds for the row, by the primitives' rules.
+    static func shows(_ node: CmsJSON, row: [String: CmsJSON], runtime: CmsRuntime) -> Bool {
+        CmsPrimitives.holds(node.objectValue?["when"], row: row, rows: { slug in
+            switch runtime.state(for: slug) {
+            case .ok(let result): return .ready(result.rows)
+            case .error: return .error
+            default: return .loading
+            }
+        })
     }
 
     /// A top bleed: the band runs under the status bar and keeps its text below it.
@@ -228,8 +241,13 @@ struct CmsMastheadBand: View {
     var trailingBadge: AnyView? = nil
     var bodySlot: AnyView? = nil
 
+    /// The title in the system's own bar has that bar over the band, and the bar takes every press on it: a button drawn on the band
+    /// there did nothing (25 December 2026). So what goes at the trailing edge is a button of the bar, and stays on the band where the
+    /// bar is hidden, behind an app's own Back.
+    private var trailingInBar: Bool { useBar && style.barTitleLeading && !joined && trailingSlot != nil }
+
     @ViewBuilder private var titleRow: some View {
-        if let trailingSlot {
+        if let trailingSlot, !trailingInBar {
             HStack(spacing: 12) {
                 heading.layoutPriority(1)
                 Spacer(minLength: 0)
@@ -292,9 +310,15 @@ struct CmsMastheadBand: View {
                     .frame(maxWidth: .infinity, alignment: .leading)
                     .frame(minHeight: 44, alignment: .center)
                     .padding(.leading, joined ? 18 : 68)
-                    .padding(.trailing, max(trailingInset, style.padding))
+                    .padding(.trailing, max(trailingInset, style.padding) + (trailingInBar ? 48 : 0))
                 bodySlot?.padding(.horizontal, style.padding)
             }
+                .toolbar {
+                    // At its own width: a layout fills what it is given, and the bar gives it the whole of the title's (seen on iOS 26).
+                    if trailingInBar, let trailingSlot {
+                        ToolbarItem(placement: .primaryAction) { trailingSlot.fixedSize(horizontal: true, vertical: false) }
+                    }
+                }
                 .padding(.top, joined ? topInset + 8 : max(0, topInset - bar))
                 .padding(.bottom, style.padding + extraBottom + (bar - 44) + 8)
                 .background(CmsMastheadFill(style: style, theme: theme))

@@ -60,4 +60,11 @@ final class CmsTypedAmountTests: XCTestCase {
         let said = try field(#"{"name":"rate","label":"Hourly rate","type":"float","validation":{"format":"rate","message":"Enter your rate like 12.50."}}"#)
         XCTAssertEqual(CmsActionForm.validate([said], draft: ["rate": .text("1,250")]).errors.first?.message, "Enter your rate like 12.50.")
     }
+
+    /// The web's `holdsOnlyZero` has the same cases (zeroGivesWay.test.ts).
+    func testOnlyAZeroGivesWayToWhatIsTyped() {
+        for zero in ["0", "0.00", "0,00", " 0.00 ", "0.", ".0", "000"] { XCTAssertTrue(NumberBox.holdsOnlyZero(zero), zero) }
+        for kept in ["", " ", ".", "0.05", "10", "250.00", "-0", "£0.00", "zero"] { XCTAssertFalse(NumberBox.holdsOnlyZero(kept), kept) }
+        XCTAssertFalse(NumberBox.holdsOnlyZero(nil))
+    }
 }

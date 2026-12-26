@@ -46,6 +46,10 @@ final class CmsLeversTests: XCTestCase {
         XCTAssertEqual(CmsLevers.builtIn("timeOfDay", format: nil, now: at("2026-07-01T11:30:00Z"), calendar: london), "afternoon",
                        "on the viewer's clock, not the database's")
         XCTAssertNil(CmsLevers.builtIn("name", format: nil))
+        // When evening begins is the site's to say; anything else counts as unsaid.
+        for (format, hour, said) in [("17", 16, "afternoon"), ("17", 17, "evening"), ("x", 17, "afternoon"), ("9", 17, "afternoon")] {
+            XCTAssertEqual(CmsLevers.builtIn("timeOfDay", format: format, now: at("2026-10-28T\(hour):00:00Z"), calendar: london), said, "\(format) at \(hour)")
+        }
     }
 
     func testBuiltInSlotsInLines() {

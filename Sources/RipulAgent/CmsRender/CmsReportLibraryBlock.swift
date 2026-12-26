@@ -83,7 +83,7 @@ struct CmsReportLibraryBlockView: View {
             }
         }
         .onAppear { runtime.ensureLoaded(querySlug) }
-        .ripulSheet(item: $open) { kept in
+        .cmsSheet(item: $open) { kept in
             NavigationStack {
                 ScrollView { CmsReportView(report: kept.report).padding(20) }
                     .navigationTitle(period(kept))

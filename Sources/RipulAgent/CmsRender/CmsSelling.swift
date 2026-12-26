@@ -264,7 +264,8 @@ final class CmsSelling {
         return site.paywall
     }
 
-    /// Opens what the lock was on. A change to a record isn't made by itself after a purchase: that waits for a tap.
+    /// Opens what the lock was on: a page, or a form for them to fill in. A change to a record isn't made by itself after
+    /// a purchase: that waits for a tap.
     private func carryOn(_ wanted: Next) {
         guard let runtime else { return }
         if let page = wanted.page { return runtime.navigate(toPage: page.pageSlug, params: page.params) }
@@ -272,6 +273,11 @@ final class CmsSelling {
         switch action.inner {
         case .openPage, .openTab, .openModal, .openWeb, .openFile, .openSidebar:
             CmsItemActionRunner().perform(action, label: "", row: wanted.row, query: wanted.query, runtime: runtime, openURL: { _ in })
+        case .openForm(let form):
+            runtime.formAsked.value = .init(mutation: form.mutationSlug, pressed: form, row: wanted.row)
+        case .run(let mutation, let inputs, _) where inputs.isEmpty:
+            let form = CmsSiteLinks.Form(mutation: mutation)
+            if CmsSiteLinks.presents(form, runtime.mutationDefs[mutation]) != nil { runtime.formAsked.value = form }
         default: break
         }
     }

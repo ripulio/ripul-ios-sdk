@@ -708,7 +708,7 @@ struct CmsPageBody: View {
         // The runtime's notice (a form's success message), above the tab bar.
         .overlay(alignment: .bottom) { CmsNoticeView(runtime: runtime) }
         .overlay(alignment: .bottom) { CmsFloatingBatchBarHost(runtime: runtime) }
-        .ripulSheet(isPresented: $showDiagnostics) {
+        .cmsSheet(isPresented: $showDiagnostics) {
             CmsRuntimeDiagnosticsView(runtime: runtime)
         }
         // Screen-edge swipe zones (page setting, default on): thin
@@ -944,6 +944,7 @@ struct CmsPageBody: View {
                 CmsFloatingButtonVisibilityGate(runtime: runtime) {
                     CmsActionButtonBlockView(block: floating)
                         .environment(\.cmsFloatingHost, true)
+                        .modifier(CmsBlockPlaceModifier(blockId: floating.id))
                         // Measure the button without its positioning padding. Both
                         // it and the rows use the same space outside the scroll view.
                         .onGeometryChange(for: CGRect.self) { proxy in
@@ -1064,6 +1065,7 @@ struct CmsObservedVerticalPageBody<Fallback: View>: View {
                         let barLift: CGFloat = bottomBarFrame.map { max(0, $0.height + 16) } ?? 0
                         CmsActionButtonBlockView(block: floating)
                             .environment(\.cmsFloatingHost, true)
+                            .modifier(CmsBlockPlaceModifier(blockId: floating.id))
                             .padding(.horizontal, 16)
                             .padding(.top, 16)
                             .padding(.bottom, 16 + barLift)
@@ -2471,7 +2473,7 @@ private struct CmsDesignPill: View {
 
     var body: some View {
         pillContent
-            .ripulSheet(isPresented: inspectorOpen) {
+            .cmsSheet(isPresented: inspectorOpen) {
                 if let blockId = runtime.selectedBlockId, let ctrl = controller {
                     CmsPropertyInspectorView(blockId: blockId, controller: ctrl)
                         .environmentObject(runtime)
@@ -2845,7 +2847,7 @@ private struct CmsSectionEditorPresenter: ViewModifier {
     let page: CmsPage?
 
     func body(content: Content) -> some View {
-        content.ripulSheet(isPresented: $runtime.showingSectionEditor) {
+        content.cmsSheet(isPresented: $runtime.showingSectionEditor) {
             CmsSectionEditorSheet(runtime: runtime, page: page)
         }
     }

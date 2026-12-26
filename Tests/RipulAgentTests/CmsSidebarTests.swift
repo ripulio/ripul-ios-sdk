@@ -18,8 +18,8 @@ final class CmsSidebarTests: XCTestCase {
         { "options": [
             { "label": "Pay cycle", "media": { "symbol": "calendar" }, "placeholder": true },
             { "label": "Month", "predicate": { "operator": "thisMonth" } },
-            { "value": "worked", "label": "Worked", "color": "primary" },
-            { "label": "Custom", "predicate": { "operator": "between" } },
+            { "value": "worked", "label": "Worked", "color": "primary", "media": { "image": "https://x.test/a.png", "template": true } },
+            { "label": "Custom", "media": { "image": "https://x.test/b.png" }, "predicate": { "operator": "between" } },
             { "label": "Odd", "predicate": { "operator": "sometime" } },
             { "media": { "symbol": "x" } } ] }
         """#)
@@ -32,6 +32,9 @@ final class CmsSidebarTests: XCTestCase {
         XCTAssertEqual(options[1].id, "predicate:thisMonth")
         XCTAssertEqual(options[2].value, "worked")
         XCTAssertEqual(options[2].color, "primary")
+        XCTAssertEqual(options[2].image, "https://x.test/a.png")
+        XCTAssertTrue(options[2].template, "its shape in the words' colour")
+        XCTAssertFalse(options[3].template, "in its own colours unless it says")
         XCTAssertNil(options[4].predicate, "an operator that isn't a range operator is no period")
         XCTAssertEqual(options[4].value, "Odd", "and the label stands as its value")
         let old = CmsChoiceList.writtenOptions(props(#"{ "manualOptions": "Red, Green\nBlue" }"#))

@@ -109,7 +109,7 @@ private struct CmsChoiceDetailView: View {
             .listRowBackground(theme.paper)
         }
         .disabled(saving)
-        .interactiveDismissDisabled(saving)
+        .cmsInteractiveDismissDisabled(saving)
         .modifier(CmsMastheadChrome(style: style, theme: theme, title: page.spec.title,
                                     subtitle: page.selector.displayLabel, listTopMargin: 20))
         .navigationTitle("")

@@ -265,7 +265,7 @@ struct CmsSimpleCalendarBlockView: View {
                 }
                 .accessibilityLabel(key.title)
                 .cmsInspectorID("Cms.simpleCalendar.key")
-                .ripulSheet(isPresented: $showingKey) {
+                .cmsSheet(isPresented: $showingKey) {
                     CmsCalendarReportKeyView(key: key)
                 }
             }
@@ -297,7 +297,7 @@ struct CmsSimpleCalendarBlockView: View {
                 Button(period.title) { choosingRange = true }
                     .buttonStyle(.plain)
                     .foregroundStyle(accent)
-                    .ripulSheet(isPresented: $choosingRange) {
+                    .cmsSheet(isPresented: $choosingRange) {
                         CmsCalendarRangePicker(value: period.pickerValue(in: config), tint: runtime.theme.primary, accent: accent,
                                                theme: runtime.theme) { a, b in
                             setPeriod(.init(.between, at: a, through: b, calendar: calendar))
@@ -1484,11 +1484,9 @@ struct CmsSimpleCalendarBlockView: View {
     #if os(iOS)
     private func dayPanel(_ item: DetailsDay) -> some View {
         // Measure the presenting grid, not a neighbouring page retained by the pager.
-        let cell = CmsCalendarDayDetails.panelAnchor(
-            cell: detailsAnchor(for: item.day),
-            pager: scoped || reportPeriod?.mode == .between ? nil : gridFrame.frame,
-            gridOrigin: gridOrigin)
-        return CmsCalendarDayPanel(cell: cell, options: dayDetailsConfig?.popover ?? .init(), dismiss: { setDetails(nil) }) {
+        let pager = scoped || reportPeriod?.mode == .between ? nil : gridFrame.frame
+        let cell = CmsCalendarDayDetails.panelAnchor(cell: detailsAnchor(for: item.day), pager: pager, gridOrigin: gridOrigin)
+        return CmsCalendarDayPanel(cell: cell, isOnGlass: pager != nil && gridFrame.isOnGlass, options: dayDetailsConfig?.popover ?? .init(), dismiss: { setDetails(nil) }) {
             detailsContent(item)
         }
     }
@@ -2001,7 +1999,7 @@ private struct DateChipPickerPresenter<PickerContent: View>: ViewModifier {
                     .presentationCompactAdaptation(.popover)
             }
         } else {
-            content.ripulSheet(item: $target) { t in
+            content.cmsSheet(item: $target) { t in
                 picker(t)
             }
         }
