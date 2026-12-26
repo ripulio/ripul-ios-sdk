@@ -1,7 +1,7 @@
 #if os(iOS) && !targetEnvironment(macCatalyst)
 import SwiftUI
 import UIKit
-import RipulAgent
+import RipulCmsUI
 
 /// The settings of what is picked, over the foot of an iPhone's screen.
 ///

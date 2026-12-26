@@ -1,5 +1,7 @@
 import XCTest
-@testable import RipulAgent
+@testable import RipulAgentCore
+import RipulCmsCore
+import RipulThemeKit
 @testable import RipulCmsEngine
 import RipulTestSupport
 

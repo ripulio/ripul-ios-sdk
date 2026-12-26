@@ -1,6 +1,8 @@
 #if targetEnvironment(macCatalyst)
 import SwiftUI
-import RipulAgent
+import RipulCmsCore
+import RipulCmsUI
+import RipulAgentCore
 
 /// A CMS site's native iPhone screens in the Mac app, on a phone whose model and size change at a
 /// click or a drag. The same `CmsAppView` a site's own app is built on, in a `RipulPhoneStage`.

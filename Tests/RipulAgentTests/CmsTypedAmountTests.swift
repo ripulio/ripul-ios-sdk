@@ -1,6 +1,9 @@
 import XCTest
 import RipulTestSupport
-@testable import RipulAgent
+@testable import RipulAgentCore
+import RipulCmsCore
+@testable import RipulCmsUI
+@testable import RipulUI
 
 /// Money as it is typed, against the website's own cases: `chrome-extension/packages/shared-types/src/cmsTypedAmounts.cases.json`.
 final class CmsTypedAmountTests: XCTestCase {

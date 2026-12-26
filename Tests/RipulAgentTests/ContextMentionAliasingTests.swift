@@ -1,5 +1,5 @@
 import XCTest
-@testable import RipulAgent
+@testable import RipulAgentCore
 
 /// The native composer shows a context mention as `@Label` and swaps the
 /// `[context: …]` token back in at submit. What reaches the web send path must

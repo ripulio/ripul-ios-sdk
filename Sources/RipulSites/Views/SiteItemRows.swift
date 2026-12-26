@@ -1,6 +1,6 @@
 #if os(iOS)
 import SwiftUI
-import RipulAgent
+import RipulCmsUI
 
 /// A list of items, a line each, with settings of their own: opened, dragged into another place, copied and
 /// swiped away.

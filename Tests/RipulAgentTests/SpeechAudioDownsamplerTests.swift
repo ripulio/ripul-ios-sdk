@@ -1,6 +1,6 @@
 import XCTest
 import AVFoundation
-@testable import RipulAgent
+@testable import RipulAgentCore
 
 final class SpeechAudioDownsamplerTests: XCTestCase {
     /// A 440 Hz tone at half scale on the first channel; other channels silent.

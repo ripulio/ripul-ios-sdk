@@ -1,5 +1,6 @@
 import XCTest
-@testable import RipulAgent
+@testable import RipulAgentCore
+@testable import RipulCmsUI
 
 final class CmsInlineFormAndChipsTests: XCTestCase {
     func testFormDefRoundTripsNumberStartBadgeStyleAndSectionTitleDescription() throws {

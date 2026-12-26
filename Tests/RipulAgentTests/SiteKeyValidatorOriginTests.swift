@@ -1,5 +1,7 @@
 import XCTest
-@testable import RipulAgent
+@testable import RipulAgentCore
+@testable import RipulCmsUI
+@testable import RipulUI
 
 /// The `Origin` a site-key check presents. The key's `allowedOrigins` must list
 /// it, and a native app has no page of its own: before 27 Oct 2026 every app

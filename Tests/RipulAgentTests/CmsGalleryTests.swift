@@ -1,5 +1,7 @@
 import XCTest
-@testable import RipulAgent
+@testable import RipulAgentCore
+import RipulCmsCore
+@testable import RipulCmsUI
 
 /// The `gallery` block's rules, held to the web's GalleryBlock.tsx.
 final class CmsGalleryTests: XCTestCase {

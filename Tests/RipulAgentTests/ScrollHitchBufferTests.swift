@@ -3,7 +3,9 @@ import XCTest
 #if os(iOS)
 import UIKit
 #endif
-@testable import RipulAgent
+@testable import RipulAgentCore
+@testable import RipulCmsUI
+@testable import RipulUI
 
 final class ScrollHitchBufferTests: XCTestCase {
     func testOverlappingUIKitFlagsDoNotTurnDecelerationIntoTouch() {

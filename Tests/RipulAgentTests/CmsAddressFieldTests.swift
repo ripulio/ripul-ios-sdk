@@ -1,5 +1,6 @@
 import XCTest
-@testable import RipulAgent
+@testable import RipulAgentCore
+@testable import RipulCmsUI
 
 /// What an address gives the inputs around it: a chosen place's parts, and nothing at all when it was typed by hand.
 final class CmsAddressFieldTests: XCTestCase {

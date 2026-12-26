@@ -1,7 +1,8 @@
 import PhotosUI
 import SwiftUI
 import WebKit
-@testable import RipulAgent
+@testable import RipulAgentCore
+@testable import RipulCmsUI
 
 /// Exercises the shipped native composer and picker against a deterministic JS transport.
 struct ArtefactChatPickerHarness: View {

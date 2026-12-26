@@ -1,7 +1,9 @@
 import Combine
 import XCTest
 import RipulTestSupport
-@testable import RipulAgent
+@testable import RipulAgentCore
+import RipulCmsCore
+@testable import RipulCmsUI
 
 /// `action.after` against the table both renderers share:
 /// `chrome-extension/packages/shared-types/src/cmsMutationAfter.cases.json`.

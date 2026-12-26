@@ -1,6 +1,8 @@
 #if os(iOS)
 import SwiftUI
-import RipulAgent
+import RipulAgentCore
+import RipulCmsScreens
+import RipulCmsUI
 
 /// One of the CMS pages this section is made of, with what it is given to draw and what its buttons do.
 ///

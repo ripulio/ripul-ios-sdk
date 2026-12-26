@@ -1,7 +1,9 @@
 import XCTest
 import RipulTestSupport
 import SwiftUI
-@testable import RipulAgent
+@testable import RipulAgentCore
+import RipulCmsCore
+@testable import RipulCmsUI
 
 /// Cards and views (docs/plans/cms-cards.md): card styles against the web's
 /// table, the view route's stream and merging, and the cards block's rules.

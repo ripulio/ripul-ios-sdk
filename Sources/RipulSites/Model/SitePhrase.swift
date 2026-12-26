@@ -1,5 +1,5 @@
 import Foundation
-import RipulAgent
+import RipulCmsCore
 
 /// Text in a block's settings, and where it is.
 ///

@@ -1,5 +1,6 @@
 import XCTest
-@testable import RipulAgent
+@testable import RipulAgentCore
+@testable import RipulCmsUI
 
 /// Phase-2 gate (native-tool-registry): absorption — the PERMISSIVE direction
 /// of the valve. Toggle-on widens the developer channel's projection to the

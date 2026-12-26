@@ -1,6 +1,7 @@
 import ImageIO
 import XCTest
-@testable import RipulAgent
+@testable import RipulAgentCore
+@testable import RipulCmsUI
 
 /// A file goes to the backend as a form's part; everything else about a request stays as it was.
 final class CmsUploadsTests: XCTestCase {

@@ -12,7 +12,7 @@ struct NativeMarkdownFencedBlock: View {
         case "mermaid": NativeMarkdownMermaid(source: source)
         case "steps": NativeMarkdownSteps(source: source)
         case "report": NativeMarkdownReportBlock(source: source)
-        case "cms-block": NativeMarkdownCmsBlockView(source: source)
+        case "cms-block": RipulCmsHooks.messageBlock.value?(source)
         default:
             if let custom = NativeMarkdownBlocks.view(for: language, source: source) {
                 custom
@@ -40,14 +40,19 @@ public enum NativeMarkdownBlocks {
     }
 }
 
-struct NativeMarkdownSourceBlock: View {
-    let source: String
-    var language: String? = nil
-    var body: some View {
+package struct NativeMarkdownSourceBlock: View {
+    package let source: String
+    package var language: String? = nil
+    package var body: some View {
         NativeToolCodeBlock(text: source, title: language,
                             titleFont: .ripul(.caption, weight: .semibold),
                             syntax: language.map { .language($0.lowercased()) } ?? .automatic,
                             compact: true, preservesSource: true)
+    }
+
+    package init(source: String, language: String? = nil) {
+        self.source = source
+        self.language = language
     }
 }
 
@@ -75,8 +80,8 @@ struct NativeMarkdownSteps: View {
     }
 }
 
-enum NativeMarkdownClipboard {
-    @MainActor static func copy(_ source: String) {
+package enum NativeMarkdownClipboard {
+    @MainActor package static func copy(_ source: String) {
         #if os(iOS)
         UIPasteboard.general.string = source
         #else

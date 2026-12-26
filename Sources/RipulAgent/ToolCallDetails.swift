@@ -1,5 +1,6 @@
 import SwiftUI
 import Combine
+import RipulCmsCore
 #if os(iOS)
 import UIKit
 #else
@@ -282,11 +283,11 @@ struct ToolCallDetailsSheet: View {
         )
     }
 
-    private var initialScrollTarget: CmsRuntime.ScrollToRowRequest? {
+    private var initialScrollTarget: RipulCmsPage.ScrollToRow? {
         guard let request = store.request,
               let callId = request.initialExpandedCallId,
               callId != request.calls.last?.id else { return nil }
-        return CmsRuntime.ScrollToRowRequest(
+        return RipulCmsPage.ScrollToRow(
             rowId: "\(callId):header",
             token: "\(request.requestId):\(callId)"
         )
@@ -294,13 +295,9 @@ struct ToolCallDetailsSheet: View {
 
     var body: some View {
         NavigationStack {
-            CmsPageView(
-                cmsId: RipulFirstPartyCms.ripulAppCmsId,
+            RipulCmsPage(
                 pageSlug: ToolCallDetailsCmsPage.pageSlug,
-                clientConfig: cmsConfig.clientConfig(),
-                visitorSiteKey: cmsConfig.siteKey,
                 edgeSwipeEnabled: false,
-                themeSource: .host,
                 authReady: true,
                 hostData: currentHostData,
                 hostDataRevision: hostDataRevision,
@@ -310,7 +307,7 @@ struct ToolCallDetailsSheet: View {
                 hidesTopEdgeEffect: false,
                 ignoresTopSafeArea: false,
                 bundledSnapshot: cmsConfig.bundledSnapshotData,
-                fallbackPage: ToolCallDetailsCmsPage.fallbackPage,
+                fallbackPageJSON: ToolCallDetailsCmsPage.json,
                 scrollToRow: initialScrollTarget
             )
             #if os(iOS)

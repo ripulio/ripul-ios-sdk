@@ -1,4 +1,5 @@
 import SwiftUI
+import RipulCmsCore
 
 /// Everything the screen needs from its host, bundled so the agent screen
 /// stays ignorant of tokens and registries. Built by the host app and handed
@@ -125,23 +126,15 @@ public struct RipulSolutionsScreen: View {
     @ObservedObject private var cmsConfig = RipulFirstPartyCms.shared
     @State private var cachedHostData: [String: [[String: CmsJSON]]] = [:]
 
-    private var cmsClientConfig: CmsClientConfig {
-        var cfg = cmsConfig.isConfigured
-            ? cmsConfig.clientConfig()
-            : CmsClientConfig(
-                getToken: management.tokenProvider,
-                baseUrl: management.baseURL.absoluteString,
-                origin: RipulDomain.siteURL,
-                preferClerkToken: true
-            )
-        // Solutions is already gated by the host (admin tab in Ripul app,
-        // developer audience in SDK hosts where `/v1/me` gates admin rows);
-        // always load the `solutions` CMS layout with Clerk auth + admin role
-        // so `CmsPageLoader` never falls back to anonymous visitor mode.
-        cfg.preferClerkToken = true
-        cfg.userRole = "admin"
-        if cfg.origin == nil { cfg.origin = RipulDomain.siteURL }
-        return cfg
+    /// Solutions is already gated by the host (admin tab in Ripul app,
+    /// developer audience in SDK hosts where `/v1/me` gates admin rows);
+    /// always load the `solutions` CMS layout with Clerk auth + admin role
+    /// so `CmsPageLoader` never falls back to anonymous visitor mode.
+    private var signIn: RipulCmsSignIn {
+        guard cmsConfig.isConfigured else {
+            return RipulCmsSignIn(getToken: management.tokenProvider, baseURL: management.baseURL.absoluteString, userRole: "admin")
+        }
+        return RipulCmsSignIn(getToken: cmsConfig.signedInUser.token, userRole: "admin")
     }
 
     private var hostInputs: RipulSolutionsCmsHostDataBuilder.Inputs {
@@ -158,13 +151,10 @@ public struct RipulSolutionsScreen: View {
     }
 
     public var body: some View {
-        CmsPageView(
-            cmsId: RipulFirstPartyCms.ripulAppCmsId,
+        RipulCmsPage(
             pageSlug: "solutions",
-            clientConfig: cmsClientConfig,
-            visitorSiteKey: cmsConfig.siteKey,
+            signIn: signIn,
             edgeSwipeEnabled: false,
-            themeSource: .host,
             authReady: true,
             hostData: cachedHostData.isEmpty ? RipulSolutionsCmsHostDataBuilder.build(hostInputs) : cachedHostData,
             hostActionHandler: handleCmsAction,
@@ -287,11 +277,7 @@ public struct RipulSolutionsScreen: View {
             .ripulSheet(isPresented: $showingBuilds) {
                 if let app = management.buildsApp {
                     NavigationStack {
-                        RipulBuildsScreen(
-                            source: .ripulHosted(app: app),
-                            baseURL: management.baseURL,
-                            tokenProvider: management.tokenProvider
-                        )
+                        RipulCmsHooks.builds.value?(app, management.baseURL, management.tokenProvider)
                         .toolbar {
                             ToolbarItem(placement: .topBarTrailing) {
                                 Button("Done") { showingBuilds = false }

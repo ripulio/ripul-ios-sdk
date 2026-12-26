@@ -1,5 +1,5 @@
 import Foundation
-import RipulAgent
+import RipulCmsUI
 
 /// The site being edited, as the renderer reads it, made again after each change.
 ///

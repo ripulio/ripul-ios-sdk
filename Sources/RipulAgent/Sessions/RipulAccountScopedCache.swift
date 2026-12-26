@@ -70,7 +70,7 @@ public enum RipulAccountScopedCache {
         for key in keys { cache.removeObject(forKey: key) }
         cache.removeObject(forKey: accountIdKey)
         // Whoever this account was signed in as on its sites, in Sites.
-        Task.detached(priority: .utility) { CmsKeychainAccountSessionStore.forgetAll() }
+        Task.detached(priority: .utility) { RipulCmsHooks.forgetSiteSignIns.value?() }
     }
 
     /// Reconcile the cache stamp with the account a token actually belongs to.

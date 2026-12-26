@@ -1,5 +1,6 @@
 import XCTest
-@testable import RipulAgent
+@testable import RipulAgentCore
+@testable import RipulCmsUI
 
 /// A change near the end rebuilds the rows from there and keeps the rest
 /// (`NativeChatMessageStore.rebuildRows`). Whatever the change, the rows must be the

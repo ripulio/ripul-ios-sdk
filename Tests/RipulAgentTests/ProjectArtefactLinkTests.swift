@@ -1,5 +1,5 @@
 import XCTest
-@testable import RipulAgent
+@testable import RipulAgentCore
 
 /// Linking an artefact to a project by hand (Peter, 25 November 2026: "How do I link an artefact", then "Build it"):
 /// which of the person's artefacts can be added, and what the server says of where one is.

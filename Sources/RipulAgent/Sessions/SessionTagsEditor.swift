@@ -173,7 +173,7 @@ public struct SessionTagsEditor: View {
 /// here is added to every session; a common tag removed here is removed from
 /// every session. Tags only some of the sessions have are left alone.
 @available(iOS 26.0, macOS 26.0, *)
-struct BatchSessionTagsEditor: View {
+package struct BatchSessionTagsEditor: View {
     let sessions: [UnifiedSession]
     /// Tags the user has used before, most-recent first — offered as a picker.
     let suggestions: [String]
@@ -194,7 +194,7 @@ struct BatchSessionTagsEditor: View {
     /// The tags every selected session had when the sheet opened.
     private let commonTags: [String]
 
-    init(sessions: [UnifiedSession], suggestions: [String] = [], onSave: @escaping ([String], [String]) -> Void) {
+    package init(sessions: [UnifiedSession], suggestions: [String] = [], onSave: @escaping ([String], [String]) -> Void) {
         self.sessions = sessions
         self.suggestions = suggestions
         self.onSave = onSave
@@ -276,7 +276,7 @@ struct BatchSessionTagsEditor: View {
         onSave(added, removed)
     }
 
-    var body: some View {
+    package var body: some View {
         NavigationStack {
             Form {
                 Section(themed: "Tags") {

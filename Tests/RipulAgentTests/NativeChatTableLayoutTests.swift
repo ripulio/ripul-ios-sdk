@@ -3,7 +3,8 @@ import AppKit
 import MarkdownUI
 import SwiftUI
 import XCTest
-@testable import RipulAgent
+@testable import RipulAgentCore
+@testable import RipulCmsUI
 
 final class NativeChatTableLayoutTests: XCTestCase {
     @MainActor

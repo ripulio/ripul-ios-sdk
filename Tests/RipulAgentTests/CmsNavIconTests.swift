@@ -2,7 +2,8 @@ import XCTest
 #if canImport(AppKit)
 import AppKit
 #endif
-@testable import RipulAgent
+@testable import RipulAgentCore
+@testable import RipulCmsUI
 
 /// The nav icon table: every key a site uses draws a symbol that exists.
 final class CmsNavIconTests: XCTestCase {

@@ -50,7 +50,7 @@ package struct ScreenTwin {
     /// What is on a page is told where it is as the page is laid out, and not as it is scrolled (`CmsSectionContentViewportView`).
     /// Told now, it is found where it stands: by a press made on another phone, and by VoiceOver.
     package static func tellPlaces(on page: UIScrollView) {
-        guard let sections = (page as? CmsSectionScrollView)?.contentViewport?.subviews else { return }
+        guard let sections = (page as? RipulSectionedPage)?.sectionViews else { return }
         UIView.performWithoutAnimation {
             for section in sections where !section.isHidden {
                 let place = section.center

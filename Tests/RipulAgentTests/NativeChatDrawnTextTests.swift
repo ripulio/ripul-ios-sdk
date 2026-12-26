@@ -2,7 +2,10 @@
 import SwiftUI
 import UIKit
 import XCTest
-@testable import RipulAgent
+@testable import RipulAgentCore
+@testable import RipulCmsUI
+import RipulThemeKit
+@testable import RipulUI
 
 /// `NativeChatDrawnText` (`textDrawnOffMain`): which blocks are drawn, how they are styled, and
 /// that a drawn message is as tall as MarkdownUI's. Run by `Tests/DrawnTextHarness/run.sh`.

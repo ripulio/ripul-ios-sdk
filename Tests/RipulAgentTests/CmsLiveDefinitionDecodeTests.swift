@@ -1,5 +1,6 @@
 import XCTest
-@testable import RipulAgent
+@testable import RipulAgentCore
+@testable import RipulCmsUI
 
 /// Decodes real site definitions (exported from D1 into a folder named by
 /// `CMS_DEFINITIONS_DIR`, one `<id>.json` per site) with the renderer's

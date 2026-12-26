@@ -1,5 +1,5 @@
 import Foundation
-import RipulAgent
+import RipulCmsCore
 
 /// Every kind of block a site can hold: what it is called, what can be set on it and what
 /// a new one starts with.

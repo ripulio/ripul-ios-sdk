@@ -1,7 +1,9 @@
 import SwiftUI
 import PhotosUI
 import WebKit
-@testable import RipulAgent
+@testable import RipulAgentCore
+@testable import RipulCmsUI
+@testable import RipulUI
 
 struct InspectorAttachmentHarness: View {
     @StateObject private var model = InspectorAttachmentModel()

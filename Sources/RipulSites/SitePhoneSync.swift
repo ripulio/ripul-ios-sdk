@@ -1,7 +1,8 @@
 #if os(iOS)
 import Combine
 import UIKit
-import RipulAgent
+import RipulAgentCore
+import RipulCmsUI
 
 /// Several phones driven together: what is done on the one under the finger is done on the others.
 ///

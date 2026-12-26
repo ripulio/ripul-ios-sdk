@@ -131,26 +131,26 @@ extension PendingQuestionStore {
 /// The list's questions as they are read, a page at a time. Read when the list appears and when its filter changes;
 /// nothing is read in the background.
 @MainActor @Observable
-final class QuestionHistoryModel {
-    private(set) var items: [QuestionHistoryItem] = []
-    private(set) var projects: [String] = []
-    private(set) var loading = false
-    private(set) var failed = false
+package final class QuestionHistoryModel {
+    package private(set) var items: [QuestionHistoryItem] = []
+    package private(set) var projects: [String] = []
+    package private(set) var loading = false
+    package private(set) var failed = false
     @ObservationIgnored private var next: Double?
     @ObservationIgnored private var filter = QuestionHistoryFilter()
     @ObservationIgnored private var generation = 0
     private let load: (QuestionHistoryFilter, Double?) async -> QuestionHistoryPage?
 
-    init(load: @escaping (QuestionHistoryFilter, Double?) async -> QuestionHistoryPage? = { filter, before in
+    package init(load: @escaping (QuestionHistoryFilter, Double?) async -> QuestionHistoryPage? = { filter, before in
         await PendingQuestionStore.shared.questionHistory(filter, before: before)
     }) {
         self.load = load
     }
 
-    var hasMore: Bool { next != nil }
+    package var hasMore: Bool { next != nil }
 
     /// The first page for this filter. A read started for an earlier filter is dropped when it answers.
-    func reload(_ filter: QuestionHistoryFilter) async {
+    package func reload(_ filter: QuestionHistoryFilter) async {
         self.filter = filter
         generation &+= 1
         let mine = generation
@@ -166,7 +166,7 @@ final class QuestionHistoryModel {
     }
 
     /// The next page, once, when the last row shows.
-    func loadMore() async {
+    package func loadMore() async {
         guard let before = next, !loading else { return }
         let mine = generation
         loading = true

@@ -1,5 +1,6 @@
 import XCTest
-@testable import RipulAgent
+@testable import RipulAgentCore
+@testable import RipulCmsUI
 
 /// A site's own words (`portalConfig.words`): twin of `cmsSiteWords.test.ts`.
 final class CmsSiteWordsTests: XCTestCase {

@@ -1,5 +1,7 @@
 import SwiftUI
-@testable import RipulAgent
+@testable import RipulAgentCore
+@testable import RipulCmsUI
+import RipulThemeKit
 
 /// The window's dock with a stand-in app: a tab view, as the Ripul app's shell
 /// is, beside which the simulator panel docks when dragged into the right edge

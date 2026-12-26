@@ -1,5 +1,5 @@
 import XCTest
-@testable import RipulAgent
+@testable import RipulAgentCore
 
 /// An explicit request (a link, Siri) for the chat a window's launch restore is already opening.
 /// On the Test iPhone 12 (24 November 2026, obs_mwuaqhsl) `ripul://open-chat` came about 300 ms

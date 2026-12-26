@@ -1,7 +1,8 @@
 #if os(iOS) && DEBUG
 import SwiftUI
 import XCTest
-@testable import RipulAgent
+@testable import RipulAgentCore
+@testable import RipulCmsUI
 
 @MainActor
 final class VoiceModePanelWindowTests: XCTestCase {

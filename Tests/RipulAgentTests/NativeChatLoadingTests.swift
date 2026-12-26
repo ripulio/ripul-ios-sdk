@@ -1,6 +1,6 @@
 import XCTest
 import Combine
-@testable import RipulAgent
+@testable import RipulAgentCore
 
 @MainActor
 final class NativeChatLoadingTests: XCTestCase {

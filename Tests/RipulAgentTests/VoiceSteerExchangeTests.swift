@@ -1,5 +1,6 @@
 import XCTest
-@testable import RipulAgent
+@testable import RipulAgentCore
+@testable import RipulLiveStream
 
 /// A spoken message sent while the agent works steers the running task. The
 /// agent's `answer: true` speech ends that exchange and reopens the mic while

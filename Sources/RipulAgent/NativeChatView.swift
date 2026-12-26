@@ -1,6 +1,7 @@
 import SwiftUI
 import Combine
 import WebKit
+import RipulCmsCore
 #if os(iOS)
 import UIKit
 #elseif os(macOS)

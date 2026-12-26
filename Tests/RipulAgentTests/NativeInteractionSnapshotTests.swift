@@ -1,5 +1,5 @@
 import XCTest
-@testable import RipulAgent
+@testable import RipulAgentCore
 
 /// The in-chat question card's snapshot, as the web sends it (UnifiedAgentQuestionPanelProviderReact.tsx). Peter, 24 November
 /// 2026: answering takes two steps, a pick and OK; and D10 in Projects: a card marked as a decision says so.

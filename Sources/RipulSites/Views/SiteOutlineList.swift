@@ -1,6 +1,6 @@
 #if os(iOS)
 import SwiftUI
-import RipulAgent
+import RipulCmsCore
 
 /// What is on the page, inside what: to select, drag, hide, add to and delete. Ripul's `site_outline` page.
 struct SiteOutlineList: View {

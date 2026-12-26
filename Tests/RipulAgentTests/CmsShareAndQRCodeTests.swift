@@ -1,6 +1,7 @@
 import CoreImage
 import XCTest
-@testable import RipulAgent
+@testable import RipulAgentCore
+@testable import RipulCmsUI
 @testable import RipulCmsCore
 
 /// The `qrCode` node and `open: { share }`, as the web has them (cmsPrimitives.test.ts, CardView.tsx).

@@ -3,7 +3,8 @@ import AppKit
 import SwiftUI
 import WebKit
 import XCTest
-@testable import RipulAgent
+@testable import RipulAgentCore
+import RipulThemeKit
 
 @MainActor
 final class SessionMessagesTests: XCTestCase {

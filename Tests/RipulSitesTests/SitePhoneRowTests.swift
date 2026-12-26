@@ -1,5 +1,6 @@
 import XCTest
-@testable import RipulAgent
+@testable import RipulAgentCore
+@testable import RipulUI
 @testable import RipulSites
 
 /// The phones a site was left with, as they are kept on the device.

@@ -1,6 +1,7 @@
 #if os(iOS) && !targetEnvironment(macCatalyst)
 import SwiftUI
-import RipulAgent
+import RipulThemeKit
+import RipulUI
 
 /// The way back from a phone that fills the screen. It is dragged out of the way of what is under it, to either side.
 struct SiteShrinker: View {

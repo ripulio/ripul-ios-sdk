@@ -1,6 +1,6 @@
 import XCTest
 import MarkdownUI
-@testable import RipulAgent
+@testable import RipulAgentCore
 
 final class RipulChatLinkTests: XCTestCase {
     func testParsesCanonicalOpenChatLinks() {

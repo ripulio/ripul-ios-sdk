@@ -1,5 +1,5 @@
 import XCTest
-@testable import RipulAgent
+@testable import RipulAgentCore
 
 final class RipulWorkspaceStorageTests: XCTestCase {
     private static let onePixelPNG =

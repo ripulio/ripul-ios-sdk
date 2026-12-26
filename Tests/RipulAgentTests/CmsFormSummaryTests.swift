@@ -1,6 +1,8 @@
 import XCTest
 import RipulTestSupport
-@testable import RipulAgent
+@testable import RipulAgentCore
+import RipulCmsCore
+@testable import RipulCmsUI
 
 /// The lines of a record form's receipt, held to the table the web tests too.
 final class CmsFormSummaryTests: XCTestCase {

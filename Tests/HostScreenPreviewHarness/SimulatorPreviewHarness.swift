@@ -1,5 +1,7 @@
 import SwiftUI
-@testable import RipulAgent
+@testable import RipulAgentCore
+@testable import RipulCmsUI
+import RipulThemeKit
 
 struct SimulatorPreviewHarness: View {
     @StateObject private var state = SimulatorPreviewState()

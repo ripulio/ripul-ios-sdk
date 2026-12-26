@@ -1,5 +1,5 @@
 import XCTest
-@testable import RipulAgent
+@testable import RipulAgentCore
 
 // The SwiftUI scroll coordinator is used only outside iOS. iOS exercises its
 // UIKit list and row-state sizing in NativeChatListOptimizationTests.

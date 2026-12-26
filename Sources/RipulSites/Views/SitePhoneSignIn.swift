@@ -1,6 +1,6 @@
 #if os(iOS)
 import SwiftUI
-import RipulAgent
+import RipulCmsUI
 
 /// The phone's own screen while nobody is in: what the app asks first, asked where the app asks it.
 ///

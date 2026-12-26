@@ -1,6 +1,7 @@
 import SwiftUI
 import XCTest
-@testable import RipulAgent
+@testable import RipulAgentCore
+@testable import RipulUI
 
 /// What iOS itself did, on an iPhone 16 with iOS 27.0 and a closed iPhone Duo with iOS 27.1, read from the views it made
 /// (25 December 2026).

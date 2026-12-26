@@ -1,6 +1,9 @@
 import SwiftUI
 import XCTest
-@testable import RipulAgent
+@testable import RipulAgentCore
+import RipulCmsEngine
+@testable import RipulCmsScreens
+@testable import RipulCmsUI
 
 final class CmsListEditorLibraryTests: XCTestCase {
     typealias Library = CmsListEditorLibrary

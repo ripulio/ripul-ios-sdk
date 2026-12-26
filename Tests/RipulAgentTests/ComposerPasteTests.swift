@@ -3,7 +3,7 @@ import XCTest
 import SwiftUI
 import PhotosUI
 import UniformTypeIdentifiers
-@testable import RipulAgent
+@testable import RipulAgentCore
 
 @MainActor
 final class ComposerPasteTests: XCTestCase {

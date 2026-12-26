@@ -1,5 +1,5 @@
 import XCTest
-@testable import RipulAgent
+@testable import RipulAgentCore
 
 /// Which addresses end a Claude sign-in in Ripul's browser, and with what.
 /// The callback is Anthropic's code page; its `state` must be the sign-in's own.

@@ -1,7 +1,9 @@
 import XCTest
 import RipulTestSupport
 import SwiftUI
-@testable import RipulAgent
+@testable import RipulAgentCore
+import RipulCmsCore
+@testable import RipulCmsUI
 
 /// Home and Records levers (docs/plans/cms-home-records-levers.md): hidden
 /// page titles, bleeding blocks, groups open by default, the floating button,

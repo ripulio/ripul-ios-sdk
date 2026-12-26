@@ -1,5 +1,6 @@
 import XCTest
-@testable import RipulAgent
+@testable import RipulAgentCore
+@testable import RipulLiveStream
 
 /// The replay HUD's state machine — phases, collapse wiring, cancel-on-
 /// dismiss, per-step status application — driven with a fake presenter and

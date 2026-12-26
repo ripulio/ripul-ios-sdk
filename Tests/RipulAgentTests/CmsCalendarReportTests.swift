@@ -1,5 +1,7 @@
 import XCTest
-@testable import RipulAgent
+@testable import RipulAgentCore
+import RipulCmsCore
+@testable import RipulCmsUI
 
 final class CmsCalendarReportTests: XCTestCase {
     private var calendar: Calendar {

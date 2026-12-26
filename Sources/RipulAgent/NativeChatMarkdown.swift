@@ -299,7 +299,7 @@ enum NativeChatMarkdownBlocks {
 }
 
 @available(iOS 16.0, macOS 14.0, *)
-struct NativeChatMarkdownBody: View, Equatable {
+package struct NativeChatMarkdownBody: View, Equatable {
     let content: String
     let contextMentions: Bool
     private let document: MarkdownContent?
@@ -314,7 +314,7 @@ struct NativeChatMarkdownBody: View, Equatable {
 
     /// - Parameter streamsByBlock: lay out a block at a time (`-perfOn mdBlocks`),
     ///   for text that grows while it streams.
-    init(
+    package init(
         content: String,
         contextMentions: Bool = false,
         streamsByBlock: Bool = false,
@@ -338,7 +338,7 @@ struct NativeChatMarkdownBody: View, Equatable {
         self.themeVersion = RipulTheme.version
     }
 
-    static func == (lhs: Self, rhs: Self) -> Bool {
+    package static func == (lhs: Self, rhs: Self) -> Bool {
         lhs.content == rhs.content && lhs.contextMentions == rhs.contextMentions
             && lhs.themeVersion == rhs.themeVersion
             && lhs.selectable == rhs.selectable
@@ -346,7 +346,7 @@ struct NativeChatMarkdownBody: View, Equatable {
             && (lhs.document == nil) == (rhs.document == nil)
     }
 
-    var body: some View {
+    package var body: some View {
         let content = rendered
             .markdownTheme(NativeChatMarkdownTheme.theme)
             .markdownBlockMargins(NativeChatMarkdownBlocks.blockMargins)

@@ -1,6 +1,7 @@
 #if os(iOS) && !targetEnvironment(macCatalyst)
 import SwiftUI
-import RipulAgent
+import RipulCmsUI
+import RipulAgentCore
 import RipulSites
 
 /// What the card opens, and what it leaves running in the app: an editor, until it is stopped.

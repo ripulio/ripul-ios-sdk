@@ -1,5 +1,5 @@
 import XCTest
-@testable import RipulAgent
+@testable import RipulAgentCore
 
 private final class ReadAloudHTTPFixture: URLProtocol {
     static var handler: ((URLRequest) throws -> (Int, Data))?

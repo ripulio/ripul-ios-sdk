@@ -1,5 +1,5 @@
 import XCTest
-@testable import RipulAgent
+@testable import RipulAgentCore
 
 /// Cover for the split that every directory dropdown in the app renders from.
 ///

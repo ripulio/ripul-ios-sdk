@@ -1,9 +1,10 @@
 import SwiftUI
+import RipulCmsCore
 
 /// Pure host-data adapter translating `SiteDomainsOverview` into `host:domains_*`
 /// datasets for the `ripul-app` CMS `domains` page.
-enum SiteDomainsCmsHostDataBuilder {
-    static func build(
+package enum SiteDomainsCmsHostDataBuilder {
+    package static func build(
         overview: SiteDomainsOverview?,
         cmsId: String?,
         error: String?,

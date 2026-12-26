@@ -1,5 +1,6 @@
 import XCTest
-@testable import RipulAgent
+@testable import RipulAgentCore
+@testable import RipulCmsUI
 
 /// The one viewport owner's rules (docs/plans/native-chat-viewport-owner.md): history
 /// above the reader moves nothing on screen, only tail growth and clearance glide, a

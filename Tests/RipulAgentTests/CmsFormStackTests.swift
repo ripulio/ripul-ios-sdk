@@ -1,5 +1,6 @@
 import XCTest
-@testable import RipulAgent
+@testable import RipulAgentCore
+@testable import RipulCmsUI
 
 /// Computed values that use one another are on the stack all at once, and a background thread has half a megabyte of it. On
 /// 24 December 2026 a form with seven of them, one inside another at 43 KB each, ended an app as somebody opened it.

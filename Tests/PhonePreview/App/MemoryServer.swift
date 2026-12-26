@@ -1,5 +1,9 @@
 import Foundation
-@testable import RipulAgent
+@testable import RipulAgentCore
+@testable import RipulUI
+@testable import RipulCmsScreens
+@testable import RipulCmsUI
+import RipulCmsCore
 @testable import RipulSites
 
 /// Keeps sites in memory, and refuses a save made from an older copy as the real server does.

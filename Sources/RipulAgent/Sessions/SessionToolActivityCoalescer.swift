@@ -2,7 +2,7 @@ import Foundation
 
 extension AgentActivityEvent {
     /// Tool-call identifier (`toolId`) when this event is a tool call, else `nil`.
-    var toolCallId: String? {
+    package var toolCallId: String? {
         switch self {
         case .toolStart(_, let toolId, _, _),
              .toolEnd(_, let toolId, _, _, _):

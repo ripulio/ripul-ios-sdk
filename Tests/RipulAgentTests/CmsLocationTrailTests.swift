@@ -2,7 +2,8 @@ import XCTest
 #if os(iOS)
 import CoreLocation
 #endif
-@testable import RipulAgent
+@testable import RipulAgentCore
+@testable import RipulCmsUI
 
 final class CmsLocationTrailTests: XCTestCase {
 

@@ -1,6 +1,9 @@
 import XCTest
 import Combine
-@testable import RipulAgent
+@testable import RipulAgentCore
+import RipulCmsCore
+@testable import RipulCmsUI
+@testable import RipulLiveStream
 
 /// The sidebar round (docs/plans/cms-sidebar.md): the native choice list,
 /// a side region's pinned foot, `openSidebar`, and the drawer's width.
@@ -126,6 +129,46 @@ final class CmsSidebarTests: XCTestCase {
         XCTAssertEqual(list.refreshed([], previous: [], available: ["c"]), ["c"])
         XCTAssertFalse(CmsChoiceList(props(#"{"selectionMode":"multi"}"#)).selectNewOptions)
         XCTAssertFalse(CmsChoiceList(props(#"{"selectNewOptions":true}"#)).selectNewOptions)
+    }
+
+    /// A list that remembers starts with what was left in it (the web's `restoredSelection`, the same cases).
+    func testAListStartsWithWhatWasLeftInIt() {
+        func options(_ ids: [String]) -> [CmsChoiceOption] { ids.map { .init(value: $0, label: $0, placeholder: false, row: [:]) } }
+        func start(_ props: [String: CmsJSON], left: [String]?, known: [String]?, now: [String]) -> [String]? {
+            CmsChoiceList(props).restored(.init(selection: left, known: known), options(now))
+        }
+        let ticks: [String: CmsJSON] = ["selectionMode": .string("multi"), "minSelected": .number(1), "selectNewOptions": .bool(true)]
+        XCTAssertEqual(start(ticks, left: ["a", "c"], known: ["a", "b", "c"], now: ["a", "b", "c"]), ["a", "c"], "what was unticked stays so")
+        XCTAssertEqual(start(ticks, left: ["a"], known: ["a", "b"], now: ["a", "b", "new"]), ["a", "new"], "one added since is ticked")
+        XCTAssertEqual(start(ticks, left: ["a"], known: ["a", "b"], now: ["b"]), ["b"], "what is gone is dropped, and one stays ticked")
+        XCTAssertEqual(start(ticks, left: ["a"], known: ["a", "b"], now: ["x", "y"]), ["x", "y"], "somebody else's: all of theirs are new")
+        XCTAssertNil(start(ticks, left: nil, known: nil, now: ["a"]), "nothing left yet: as for anybody")
+        let plain: [String: CmsJSON] = ["selectionMode": .string("multi")]
+        XCTAssertEqual(start(plain, left: ["a", "b"], known: ["a", "b"], now: ["b", "new"]), ["b"], "a list that doesn't take new ones")
+        XCTAssertNil(start(plain, left: ["a"], known: ["a"], now: ["b"]), "nothing of it is left")
+        XCTAssertEqual(start(plain, left: [], known: ["a"], now: ["a"]), [], "none, on purpose")
+        XCTAssertEqual(start(["selectionMode": .string("single")], left: ["b"], known: ["a", "b"], now: ["a", "b"]), ["b"])
+    }
+
+    /// Its period too, worked out again from today, or its two days.
+    func testAPeriodThatWasLeftIsThereAgain() {
+        let props: [String: CmsJSON] = ["options": .array(["thisMonth", "thisWeek", "between"].map {
+            .object(["label": .string($0), "predicate": .object(["operator": .string($0)])])
+        })]
+        func start(_ kept: CmsRememberedChoice?, now: CmsJSON? = nil) -> CmsJSON? { CmsChoiceList.restoredPeriod(kept, props, parameter: now) }
+        XCTAssertEqual(start(.init(period: "thisWeek")), CmsChoiceList.parameterValue("thisWeek"))
+        XCTAssertEqual(start(.init(period: "between", from: "2026-12-01", to: "2026-12-12")), CmsChoiceList.parameterValue("between", range: ("2026-12-01", "2026-12-12")))
+        XCTAssertNil(start(.init(period: "between")), "with no days there is nothing to go by")
+        XCTAssertNil(start(.init(period: "thisYear")), "no longer one of its options")
+        XCTAssertNil(start(.init(period: "thisWeek"), now: CmsChoiceList.parameterValue("thisMonth")), "a link or a calendar has set one already")
+        XCTAssertNil(start(nil))
+    }
+
+    /// What is kept comes back as it was, through the phone's own settings.
+    func testWhatIsKeptComesBackAsItWas() {
+        for choice in [CmsRememberedChoice(selection: ["a"], known: ["a", "b"]), .init(selection: [], known: []), .init(period: "between", from: "2026-12-01", to: "2026-12-12"), .init()] {
+            XCTAssertEqual(CmsRememberedChoice(choice.kept), choice)
+        }
     }
 
     // MARK: Output

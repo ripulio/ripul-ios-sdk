@@ -1,6 +1,8 @@
 import XCTest
 import RipulTestSupport
-@testable import RipulAgent
+@testable import RipulAgentCore
+import RipulCmsCore
+@testable import RipulCmsUI
 
 /// Swipe actions against the table both renderers share:
 /// `chrome-extension/packages/shared-types/src/cmsSwipe.cases.json` (the web runs it in cmsSwipe.test.ts).

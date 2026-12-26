@@ -13,14 +13,18 @@ public extension EnvironmentValues {
     }
 }
 
-struct ScreenHelpToolbar: ToolbarContent {
+package struct ScreenHelpToolbar: ToolbarContent {
     @Environment(\.ripulScreenHelp) private var screenHelp
-    let key: String
+    package let key: String
 
-    var body: some ToolbarContent {
+    package var body: some ToolbarContent {
         if let screenHelp {
             ToolbarItem(placement: .primaryAction) { screenHelp(key) }
         }
+    }
+
+    package init(key: String) {
+        self.key = key
     }
 }
 

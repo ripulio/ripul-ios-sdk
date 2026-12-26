@@ -1,5 +1,6 @@
 import XCTest
-@testable import RipulAgent
+@testable import RipulAgentCore
+@testable import RipulCmsUI
 
 @MainActor
 final class ChatPinsStoreTests: XCTestCase {

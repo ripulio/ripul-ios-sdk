@@ -13,11 +13,6 @@ import PhotosUI
 
 // MARK: - Cross-platform Image Type
 
-#if os(iOS)
-public typealias PlatformImage = UIImage
-#elseif os(macOS)
-public typealias PlatformImage = NSImage
-#endif
 
 // MARK: - Image Attachment Model (cross-platform)
 

@@ -1,5 +1,5 @@
 import Foundation
-import RipulAgent
+import RipulLiveStream
 
 /// A bad network on this Mac: stands between the two ends of a datagram path
 /// and loses, delays and holds back what crosses it, each way on its own.

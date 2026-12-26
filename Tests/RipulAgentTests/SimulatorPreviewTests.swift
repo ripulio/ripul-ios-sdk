@@ -3,7 +3,9 @@ import XCTest
 import UIKit
 import SwiftUI
 import Combine
-@testable import RipulAgent
+@testable import RipulAgentCore
+import RipulCmsCore
+@testable import RipulLiveStream
 
 @MainActor
 final class SimulatorPreviewTests: XCTestCase {

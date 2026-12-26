@@ -1,6 +1,7 @@
 import Combine
 import Foundation
 import SwiftUI
+import RipulCmsCore
 #if os(iOS)
 import UIKit
 #endif
@@ -115,7 +116,7 @@ public final class RipulAgentsListCmsAdapter: ObservableObject {
         public var onUpdateSearchText: (String) -> Void
     }
 
-    /// Monotonic O(1) revision passed to `CmsPageView(hostDataRevision:)`.
+    /// Monotonic O(1) revision passed to `RipulCmsPage(hostDataRevision:)`.
     /// Non-`@Published` so `prepareSync` can update `hostData` safely inside `body`
     /// without emitting `objectWillChange` during a SwiftUI view update.
     public private(set) var dataRevision: Int = 0

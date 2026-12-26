@@ -1,5 +1,5 @@
 import XCTest
-@testable import RipulAgent
+@testable import RipulAgentCore
 
 final class NativeChatCostTests: XCTestCase {
     func testParsesWireSummaryAndFormatsCompactAndDetailed() {

@@ -1,5 +1,5 @@
 import Foundation
-import RipulAgent
+import RipulCmsCore
 
 /// What the page of the sites is given to draw (`sites`, in Ripul's own CMS): the folders and sites of one place, the way to
 /// it, and what else there is to say. How they look, and what can be done with each, is the page's.

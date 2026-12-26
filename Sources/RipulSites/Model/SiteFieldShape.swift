@@ -1,5 +1,5 @@
 import Foundation
-import RipulAgent
+import RipulCmsCore
 
 /// How to edit a value nobody wrote an editor for: from the shape its block describes (JSON
 /// Schema), or from what it holds now. Either way it comes out as the same settings every other

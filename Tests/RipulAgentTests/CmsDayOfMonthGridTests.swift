@@ -1,6 +1,8 @@
 import XCTest
 import RipulTestSupport
-@testable import RipulAgent
+@testable import RipulAgentCore
+import RipulCmsCore
+@testable import RipulCmsUI
 
 /// A day-of-month grid over the dates of a period, the number changed a step at a time, and a track with
 /// nothing left to ask: what an overtime cut-off is chosen with.

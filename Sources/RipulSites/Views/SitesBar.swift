@@ -1,7 +1,7 @@
 #if os(iOS)
 import Combine
 import SwiftUI
-import RipulAgent
+import RipulAgentCore
 
 /// What the bar says of the open site. The bar is drawn again when one of these changes, and not for each letter typed.
 @MainActor

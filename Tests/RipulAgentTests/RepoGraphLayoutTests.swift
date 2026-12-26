@@ -1,5 +1,8 @@
 import XCTest
-@testable import RipulAgent
+@testable import RipulAgentCore
+@testable import RipulCmsUI
+@testable import RipulRepoNavigator
+import RipulThemeKit
 
 /// Lane-assignment engine tests. Every fixture obeys the input invariant the
 /// host guarantees via `git log --all --date-order`: newest first, and a

@@ -1,5 +1,5 @@
 import Foundation
-import RipulAgent
+import RipulCmsUI
 
 /// The theme editor's changes to a site. Each says what it does, not what the theme becomes, so it can
 /// be made again on a newer copy of the draft (`SiteEditor.change`). Each returns whether it did anything.

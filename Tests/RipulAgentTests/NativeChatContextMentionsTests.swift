@@ -4,7 +4,10 @@ import MarkdownUI
 import AppKit
 import SwiftUI
 #endif
-@testable import RipulAgent
+@testable import RipulAgentCore
+import RipulCmsEngine
+@testable import RipulCmsUI
+@testable import RipulUI
 
 final class NativeChatContextMentionsTests: XCTestCase {
     private func render(_ source: String) -> MarkdownContent {

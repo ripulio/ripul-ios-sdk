@@ -1,4 +1,5 @@
 import SwiftUI
+import RipulCmsCore
 
 /// The two ways a Mac gets connected, opened from `NoPairedMacView`'s help
 /// button: through a Ripul account (Normal), or paired with this phone

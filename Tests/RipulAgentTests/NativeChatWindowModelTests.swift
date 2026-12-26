@@ -1,5 +1,6 @@
 import XCTest
-@testable import RipulAgent
+@testable import RipulAgentCore
+@testable import RipulRepoNavigator
 
 final class NativeChatWindowModelTests: XCTestCase {
     func testResizeEstimateReplacementRemovesOldMountedIndex() {

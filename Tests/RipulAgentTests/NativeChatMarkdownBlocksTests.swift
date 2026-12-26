@@ -1,6 +1,7 @@
 import XCTest
 import MarkdownUI
-@testable import RipulAgent
+@testable import RipulAgentCore
+@testable import RipulCmsUI
 
 final class NativeChatMarkdownBlocksTests: XCTestCase {
     private typealias Blocks = NativeChatMarkdownBlocks

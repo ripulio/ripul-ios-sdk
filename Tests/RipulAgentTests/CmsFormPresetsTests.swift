@@ -1,5 +1,7 @@
 import XCTest
-@testable import RipulAgent
+@testable import RipulAgentCore
+import RipulCmsCore
+@testable import RipulCmsUI
 
 /// `form.presets`: a copy of a form's values fills the next one in on the chosen day.
 final class CmsFormPresetsTests: XCTestCase {

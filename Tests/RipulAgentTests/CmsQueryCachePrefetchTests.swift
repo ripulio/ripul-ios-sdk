@@ -1,5 +1,8 @@
 import XCTest
-@testable import RipulAgent
+@testable import RipulAgentCore
+import RipulCmsCore
+@testable import RipulCmsUI
+@testable import RipulRepoNavigator
 
 @MainActor
 final class CmsQueryCachePrefetchTests: XCTestCase {

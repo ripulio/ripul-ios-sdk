@@ -3,7 +3,9 @@ import XCTest
 import UIKit
 #endif
 import RipulTestSupport
-@testable import RipulAgent
+@testable import RipulAgentCore
+import RipulCmsCore
+@testable import RipulCmsUI
 
 /// The tab bar's feature button against the table both renderers share:
 /// `chrome-extension/packages/shared-types/src/cmsTabBarFeature.cases.json`

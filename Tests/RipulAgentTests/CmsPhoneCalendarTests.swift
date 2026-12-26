@@ -1,5 +1,7 @@
 import XCTest
-@testable import RipulAgent
+@testable import RipulAgentCore
+@testable import RipulCmsUI
+@testable import RipulLiveStream
 @testable import RipulCmsCore
 
 /// `phoneCalendar` on a list input: which events are offered, how they are grouped and found, and what the form is given.
@@ -90,4 +92,13 @@ final class CmsPhoneCalendarTests: XCTestCase {
         let input = try JSONDecoder().decode(CmsActionInputDef.self, from: Data(#"{"name":"events","type":"list","phoneCalendar":{"from":"first","to":"last","known":{"querySlug":"entries"}}}"#.utf8))
         XCTAssertEqual(input.phoneCalendar, .init(from: "first", to: "last", known: .init(querySlug: "entries")))
     }
+
+    /// What stands over the list, as people count: the events on show, and how many the site has already.
+    func testTheCountSaysHowManyAreAddedAlready() {
+        XCTAssertEqual(CmsPhoneCalendar.count(1, added: 0, hidden: false), "1 event")
+        XCTAssertEqual(CmsPhoneCalendar.count(3, added: 3, hidden: false), "3 events · 3 added")
+        XCTAssertEqual(CmsPhoneCalendar.count(55, added: 3, hidden: true), "55 events · 3 added, hidden")
+        XCTAssertEqual(CmsPhoneCalendar.count(0, added: 0, hidden: false), "0 events")
+    }
+
 }

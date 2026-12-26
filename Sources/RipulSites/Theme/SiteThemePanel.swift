@@ -1,6 +1,6 @@
 #if os(iOS)
 import SwiftUI
-import RipulAgent
+import RipulCmsUI
 
 /// What is picked: what colours it, how far a change would reach, and the change itself. Ripul's `site_theme` page
 /// (`site_theme_mac` on a Mac), under its name (`site_theme_head`), and once there are changes over a foot

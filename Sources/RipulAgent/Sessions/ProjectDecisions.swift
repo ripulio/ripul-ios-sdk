@@ -344,8 +344,8 @@ public struct DecisionListView: View {
 
 /// Keep an answered question as a decision: its level and what would reopen it. What was chosen and the options not
 /// taken come from the card; the server keeps both.
-struct MakeDecisionSheet: View {
-    let item: QuestionHistoryItem
+package struct MakeDecisionSheet: View {
+    package let item: QuestionHistoryItem
     /// The decision kept, or nil when the sheet was cancelled.
     let done: (ProjectDecision?) -> Void
     @State private var level: DecisionLevel = .release
@@ -361,7 +361,7 @@ struct MakeDecisionSheet: View {
         }
     }
 
-    var body: some View {
+    package var body: some View {
         NavigationStack {
             Form {
                 Section(themed: "Question") {
@@ -442,6 +442,11 @@ struct MakeDecisionSheet: View {
             case .failure(let error): failure = error.message
             }
         }
+    }
+
+    package init(item: QuestionHistoryItem, done: @escaping (ProjectDecision?) -> Void) {
+        self.item = item
+        self.done = done
     }
 }
 #endif

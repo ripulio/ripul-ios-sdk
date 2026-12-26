@@ -1,5 +1,7 @@
 import XCTest
-@testable import RipulAgent
+@testable import RipulAgentCore
+@testable import RipulCmsScreens
+@testable import RipulCmsUI
 
 /// What a dev build draws over the site its app is running (CmsSiteOverlay.swift).
 @MainActor

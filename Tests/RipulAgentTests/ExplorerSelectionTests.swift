@@ -1,7 +1,9 @@
 #if os(iOS)
 import UIKit
 import XCTest
-@testable import RipulAgent
+@testable import RipulAgentCore
+@testable import RipulCmsUI
+@testable import RipulUI
 
 @MainActor
 final class ExplorerSelectionTests: XCTestCase {

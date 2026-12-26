@@ -1,5 +1,10 @@
 import SwiftUI
-@testable import RipulAgent
+@testable import RipulAgentCore
+import RipulCmsCore
+import RipulCmsEngine
+@testable import RipulCmsScreens
+@testable import RipulCmsUI
+@testable import RipulUI
 @testable import RipulSites
 
 /// The Sites section on the scratch site, saved to this app's memory, with a website its people sign in at
@@ -36,7 +41,7 @@ struct SitesFixture: View {
                 PretendPage.serve()
                 // `--as-left`: what this device remembers of the sites is kept from the last test.
                 if !CommandLine.arguments.contains("--as-left") {
-                    UserDefaults.standard.dictionaryRepresentation().keys.filter { $0.hasPrefix("ripul.sites.") || $0 == "sites.layout" }.forEach(UserDefaults.standard.removeObject(forKey:))
+                    UserDefaults.standard.dictionaryRepresentation().keys.filter { $0.hasPrefix("ripul.sites.") || $0.hasPrefix("ripul.floatedSite") || $0 == "sites.layout" }.forEach(UserDefaults.standard.removeObject(forKey:))
                 }
                 await Task.detached { CmsKeychainAccountSessionStore.forgetAll() }.value
                 guard let url = URL(string: RipulDomain.demoURL),

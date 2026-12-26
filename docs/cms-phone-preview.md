@@ -6,7 +6,7 @@ Peter, 22 December 2026: "be able to preview those native screens and not web sc
 
 **Where:** CMS Test Bed in the Mac app (admins). Choose a site or a page on the left and it opens in the phone on the right. Above the phone: the models, the size, Turn, light or dark, and Reload. The handle at the phone's bottom corner makes it any size.
 
-Code: `Sources/RipulSites/PhonePreview/`, and `Sources/RipulAgent/PhonePreview/` for what the renderer itself asks: which phone it is being drawn on.
+Code: `Sources/RipulSites/PhonePreview/`, and `Sources/RipulUI/PhonePreview/` for what the renderer itself asks: which phone it is being drawn on.
 
 | File | What it is |
 |---|---|

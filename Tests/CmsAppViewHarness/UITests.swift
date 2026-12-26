@@ -128,6 +128,8 @@ final class CmsAppViewUITests: XCTestCase {
     /// asked between a page's coming up and the swipe but that it is there.
     func testAPushedPageGoesBackByASwipeFromItsMiddle() throws {
         guard #available(iOS 26.0, *) else { throw XCTSkip("goes back from the edge only") }
+        app.launchArguments.append("--touch-shortcut")
+        app.launch()
         tapTab("shifts", "to a page with a link")
         for turn in 1...6 {
             link("Open shift detail").tap()

@@ -1,5 +1,7 @@
 import XCTest
-@testable import RipulAgent
+@testable import RipulAgentCore
+import RipulCmsCore
+@testable import RipulCmsUI
 
 /// Coming back to the app, and midnight passing with it open: what is old on the page is read again.
 @MainActor

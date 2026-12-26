@@ -1,5 +1,6 @@
 import SwiftUI
-@testable import RipulAgent
+@testable import RipulAgentCore
+@testable import RipulCmsUI
 
 struct VoiceModePanelHarness: View {
     @StateObject private var controller = VoiceModeController()

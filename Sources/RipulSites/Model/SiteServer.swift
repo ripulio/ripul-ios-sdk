@@ -1,5 +1,5 @@
 import Foundation
-import RipulAgent
+import RipulCmsCore
 
 /// One site in the list: enough to show and choose it, without its pages.
 public struct SiteSummary: Identifiable, Equatable, Sendable {

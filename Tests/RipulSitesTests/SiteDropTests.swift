@@ -1,5 +1,5 @@
 import XCTest
-@testable import RipulAgent
+@testable import RipulAgentCore
 @testable import RipulSites
 
 /// Dragging a block on a phone (Sites/Model/SiteDropSpots.swift).

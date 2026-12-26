@@ -1,6 +1,10 @@
 import SwiftUI
 import UIKit
-@testable import RipulAgent
+@testable import RipulAgentCore
+import RipulCmsCore
+@testable import RipulCmsScreens
+@testable import RipulCmsUI
+@testable import RipulUI
 @testable import RipulSites
 
 /// Taps every word on every page of a site, as a person would, and says what each led to

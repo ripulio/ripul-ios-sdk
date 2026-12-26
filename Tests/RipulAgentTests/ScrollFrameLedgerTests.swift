@@ -1,6 +1,7 @@
 #if DEBUG
 import XCTest
-@testable import RipulAgent
+@testable import RipulAgentCore
+@testable import RipulUI
 
 final class ScrollFrameLedgerTests: XCTestCase {
     private func ledger(steps: [CGFloat], coasting: Bool = true) -> ScrollFrameLedger {

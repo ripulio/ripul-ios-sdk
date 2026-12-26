@@ -1,5 +1,6 @@
 import XCTest
-@testable import RipulAgent
+@testable import RipulAgentCore
+@testable import RipulUI
 
 /// The phones the CMS preview offers, and what turning or dragging one does. The numbers were read
 /// from each model's simulator (docs/cms-phone-preview.md).

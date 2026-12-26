@@ -1,6 +1,6 @@
 #if os(iOS)
 import UIKit
-import RipulAgent
+import RipulCmsUI
 
 /// Pictures of a phone as it stands, in its own theme or in others it wears for an instant nobody sees.
 @MainActor

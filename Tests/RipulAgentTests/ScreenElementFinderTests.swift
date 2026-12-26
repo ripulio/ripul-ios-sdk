@@ -1,5 +1,6 @@
 import XCTest
-@testable import RipulAgent
+@testable import RipulAgentCore
+@testable import RipulCmsUI
 
 /// Phase-0 backfill (automation-macros): pins the pure predicate-matching and
 /// collapse logic BEFORE the phase-0 actuation-core refactor touches the file

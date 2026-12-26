@@ -633,8 +633,8 @@ public final class ThreadLiveStreamBus {
 }
 
 /// Off-main REST client for `/api/v1/threads/*` using the same Clerk token as PendingQuestionStore.
-actor QuestionThreadAPI {
-    static let shared = QuestionThreadAPI()
+package actor QuestionThreadAPI {
+    package static let shared = QuestionThreadAPI()
 
     func open(_ request: QuestionThreadOpenRequest, token: String) async throws -> QuestionThreadResponse {
         if let threadId = request.threadId, !threadId.isEmpty {
@@ -656,7 +656,7 @@ actor QuestionThreadAPI {
         return try await post(url: url, payload: payload, token: token)
     }
 
-    func fetch(threadId: String, beforeSeq: Int? = nil, token: String) async throws -> QuestionThreadResponse {
+    package func fetch(threadId: String, beforeSeq: Int? = nil, token: String) async throws -> QuestionThreadResponse {
         let encoded = threadId.addingPercentEncoding(withAllowedCharacters: .urlPathAllowed) ?? threadId
         let baseURL = AgentConfiguration.defaultBaseURL.appendingPathComponent("api/v1/threads/\(encoded)")
         let url: URL
@@ -698,7 +698,7 @@ actor QuestionThreadAPI {
         return QuestionThreadRules.decodeListResponse(data) ?? []
     }
 
-    func listTopics(chatId: String, token: String) async throws -> [QuestionThreadRecord] {
+    package func listTopics(chatId: String, token: String) async throws -> [QuestionThreadRecord] {
         var components = URLComponents(
             url: AgentConfiguration.defaultBaseURL.appendingPathComponent("api/v1/threads"),
             resolvingAgainstBaseURL: false
@@ -717,14 +717,14 @@ actor QuestionThreadAPI {
         return QuestionThreadRules.decodeListResponse(data) ?? []
     }
 
-    func createTopic(chatId: String, title: String, summary: String? = nil, token: String) async throws -> QuestionThreadResponse {
+    package func createTopic(chatId: String, title: String, summary: String? = nil, token: String) async throws -> QuestionThreadResponse {
         let url = AgentConfiguration.defaultBaseURL.appendingPathComponent("api/v1/threads")
         var payload: [String: Any] = ["chatId": chatId, "title": title]
         if let summary, !summary.isEmpty { payload["summary"] = summary }
         return try await post(url: url, payload: payload, token: token)
     }
 
-    func updateTopic(threadId: String, payload: [String: Any], token: String) async throws -> QuestionThreadResponse {
+    package func updateTopic(threadId: String, payload: [String: Any], token: String) async throws -> QuestionThreadResponse {
         let encoded = threadId.addingPercentEncoding(withAllowedCharacters: .urlPathAllowed) ?? threadId
         let url = AgentConfiguration.defaultBaseURL.appendingPathComponent("api/v1/threads/\(encoded)/update")
         return try await post(url: url, payload: payload, token: token)

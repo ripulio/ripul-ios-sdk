@@ -1,6 +1,9 @@
 import Foundation
 import XCTest
-@testable import RipulAgent
+@testable import RipulAgentCore
+@testable import RipulCmsUI
+@testable import RipulLiveStream
+@testable import RipulUI
 
 /// Virtual time only. Both directions independently lose, duplicate, reorder
 /// and serialize packets; queue capacity is expressed as seconds of link time.

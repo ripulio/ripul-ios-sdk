@@ -1,6 +1,8 @@
 import XCTest
 import RipulTestSupport
-@testable import RipulAgent
+@testable import RipulAgentCore
+import RipulCmsCore
+@testable import RipulCmsUI
 
 /// In-app web pages' rules, against the table the web runs too:
 /// `chrome-extension/packages/shared-types/src/cmsWebPage.cases.json` (cmsWebPage.test.ts).

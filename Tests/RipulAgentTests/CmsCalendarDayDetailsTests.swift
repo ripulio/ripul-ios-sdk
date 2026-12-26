@@ -1,6 +1,8 @@
 import XCTest
 import RipulTestSupport
-@testable import RipulAgent
+@testable import RipulAgentCore
+import RipulCmsCore
+@testable import RipulCmsUI
 
 /// A Calendar Strip day's details against the table both renderers share:
 /// `chrome-extension/packages/shared-types/src/cmsCalendarDayDetails.cases.json`

@@ -1,5 +1,6 @@
 import XCTest
-@testable import RipulAgent
+@testable import RipulAgentCore
+@testable import RipulCmsUI
 
 @available(iOS 26.0, macOS 26.0, *)
 @MainActor

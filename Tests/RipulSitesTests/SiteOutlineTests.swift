@@ -2,7 +2,9 @@
 import AppKit
 #endif
 import XCTest
-@testable import RipulAgent
+@testable import RipulAgentCore
+import RipulCmsCore
+@testable import RipulCmsUI
 @testable import RipulSites
 
 /// The Sites editor's block catalogue, outline and drags (Sites/Model).

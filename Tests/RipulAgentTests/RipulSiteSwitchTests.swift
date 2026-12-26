@@ -1,5 +1,5 @@
 import XCTest
-@testable import RipulAgent
+@testable import RipulAgentCore
 
 /// The site switch an SDK developer build offers from the dev helper: the
 /// compiled site unless a member site was picked, the choice tied to the key it

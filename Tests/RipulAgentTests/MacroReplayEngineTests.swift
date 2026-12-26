@@ -1,5 +1,7 @@
 import XCTest
-@testable import RipulAgent
+@testable import RipulAgentCore
+@testable import RipulCmsUI
+@testable import RipulLiveStream
 
 /// Phase-1 (automation-macros): pins `MacroReplayEngine`'s control flow —
 /// sequencing, `{{param}}` substitution, stop-on-first-failure — against a

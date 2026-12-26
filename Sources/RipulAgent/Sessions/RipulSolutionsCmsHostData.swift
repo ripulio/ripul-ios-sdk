@@ -1,21 +1,42 @@
 import Foundation
+import RipulCmsCore
 
 #if os(iOS)
 
 /// Builds `host:solutions_rows` for the `ripul-app` CMS `solutions` page.
-enum RipulSolutionsCmsHostDataBuilder {
-    struct Inputs: Equatable {
-        var showsTheme: Bool
-        var canManageSiteKeys: Bool
-        var showsBuilds: Bool
-        var showsSiteKeyAdmin: Bool
-        var canManageUsers: Bool
-        var canManageCms: Bool
-        var showsEndUserTesting: Bool
-        var isEndUserTestingEnabled: Bool
+package enum RipulSolutionsCmsHostDataBuilder {
+    package struct Inputs: Equatable {
+        package var showsTheme: Bool
+        package var canManageSiteKeys: Bool
+        package var showsBuilds: Bool
+        package var showsSiteKeyAdmin: Bool
+        package var canManageUsers: Bool
+        package var canManageCms: Bool
+        package var showsEndUserTesting: Bool
+        package var isEndUserTestingEnabled: Bool
+
+        package init(
+            showsTheme: Bool,
+            canManageSiteKeys: Bool,
+            showsBuilds: Bool,
+            showsSiteKeyAdmin: Bool,
+            canManageUsers: Bool,
+            canManageCms: Bool,
+            showsEndUserTesting: Bool,
+            isEndUserTestingEnabled: Bool
+        ) {
+            self.showsTheme = showsTheme
+            self.canManageSiteKeys = canManageSiteKeys
+            self.showsBuilds = showsBuilds
+            self.showsSiteKeyAdmin = showsSiteKeyAdmin
+            self.canManageUsers = canManageUsers
+            self.canManageCms = canManageCms
+            self.showsEndUserTesting = showsEndUserTesting
+            self.isEndUserTestingEnabled = isEndUserTestingEnabled
+        }
     }
 
-    static func build(_ inputs: Inputs) -> [String: [[String: CmsJSON]]] {
+    package static func build(_ inputs: Inputs) -> [String: [[String: CmsJSON]]] {
         var rows: [[String: CmsJSON]] = []
 
         func appendNav(

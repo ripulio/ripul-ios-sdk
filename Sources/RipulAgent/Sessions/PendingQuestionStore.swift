@@ -856,7 +856,7 @@ public final class PendingQuestionStore {
     }
 
     /// The account's sign-in for a read of its list of questions (QuestionList.swift); nil when signed out.
-    func historyToken() -> String? {
+    package func historyToken() -> String? {
         if Self.standaloneApiTransport != nil { return "standalone-local" }
         return accountId == nil ? nil : tokenProvider?()
     }

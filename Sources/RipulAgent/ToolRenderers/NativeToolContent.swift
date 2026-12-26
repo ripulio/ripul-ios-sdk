@@ -1,4 +1,5 @@
 import Foundation
+import RipulCmsCore
 
 /// Prose needs no field-name registration. Explicit source/data fields and
 /// dedicated code syntax keep their literal meaning throughout nested output.
@@ -597,39 +598,6 @@ enum ToolValue {
 
 extension CmsJSON {
     var toolArray: [CmsJSON]? { if case .array(let values) = self { return values }; return nil }
-}
-
-struct NativeToolDiffLine: Hashable, Sendable {
-    enum Kind: Hashable, Sendable { case context, removed, added }
-    let kind: Kind
-    let text: String
-
-    static func unified(_ patch: String) -> [Self] {
-        patch.components(separatedBy: "\n").map {
-            .init(kind: $0.hasPrefix("+") && !$0.hasPrefix("+++") ? .added : $0.hasPrefix("-") && !$0.hasPrefix("---") ? .removed : .context, text: $0)
-        }
-    }
-
-    static func compare(old: String, new: String) -> [Self] {
-        let before = old.isEmpty ? [] : old.components(separatedBy: "\n")
-        let after = new.isEmpty ? [] : new.components(separatedBy: "\n")
-        let changes = after.difference(from: before)
-        var removed = Set<Int>(), added = Set<Int>()
-        for change in changes {
-            switch change {
-            case .remove(let offset, _, _): removed.insert(offset)
-            case .insert(let offset, _, _): added.insert(offset)
-            }
-        }
-        var rows: [Self] = [], i = 0, j = 0
-        while i < before.count || j < after.count {
-            if i < before.count && removed.contains(i) { rows.append(.init(kind: .removed, text: before[i])); i += 1 }
-            else if j < after.count && added.contains(j) { rows.append(.init(kind: .added, text: after[j])); j += 1 }
-            else if i < before.count && j < after.count { rows.append(.init(kind: .context, text: before[i])); i += 1; j += 1 }
-            else { break }
-        }
-        return rows
-    }
 }
 
 /// Codex's durable FileChange records carry a map of paths to edits, while

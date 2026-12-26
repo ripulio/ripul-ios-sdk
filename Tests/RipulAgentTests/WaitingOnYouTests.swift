@@ -1,5 +1,6 @@
 import XCTest
-@testable import RipulAgent
+@testable import RipulAgentCore
+@testable import RipulCmsUI
 
 /// The Waiting on You screen: which items it can answer, in what order, what each answer
 /// sends, and when it comes forward by itself.

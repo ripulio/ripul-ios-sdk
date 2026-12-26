@@ -1,5 +1,6 @@
 import Foundation
 import SwiftUI
+import RipulCmsCore
 
 /// Interactive UI state for the CMS-backed `ToolCallDetailsSheet`.
 /// All state lives in the thin Swift host shell and projects into `host:tool_call_rows`.

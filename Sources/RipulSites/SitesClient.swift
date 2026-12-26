@@ -1,5 +1,5 @@
 import Foundation
-import RipulAgent
+import RipulCmsUI
 
 /// The Sites section's server: the CMS's admin routes, as the signed-in person.
 ///

@@ -1,4 +1,5 @@
 import SwiftUI
+import RipulCmsCore
 
 /// A human action in the tool result. No editable value or callback goes back
 /// to the tool: tapping opens the fixed, private native form.

@@ -2,7 +2,10 @@
 import UIKit
 import WebKit
 import XCTest
-@testable import RipulAgent
+@testable import RipulAgentCore
+import RipulCmsEngine
+@testable import RipulCmsUI
+@testable import RipulUI
 
 @MainActor
 final class ComposerElementContextTests: XCTestCase {

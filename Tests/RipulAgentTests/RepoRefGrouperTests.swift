@@ -1,5 +1,6 @@
 import XCTest
-@testable import RipulAgent
+@testable import RipulAgentCore
+@testable import RipulRepoNavigator
 
 /// Canonical ref grouping: a local branch and its remote twin collapse into
 /// one labelled group whose icons say where the branch lives.

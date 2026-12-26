@@ -6,7 +6,7 @@ import UIKit
 
 /// Widths are in points of usable container space, independent of device idiom.
 public enum WorkspaceColumns {
-    public static let sessionAndChatMinimum: CGFloat = 800
+    public static let sessionAndChatMinimum: CGFloat = WorkspaceWidths.sessionAndChatMinimum
     public static let appSidebarMinimum: CGFloat = 1120
     /// Width at which a sidebar stops floating over content and locks beside
     /// it. Lower than `appSidebarMinimum` on purpose: that one also has to fit
@@ -16,7 +16,7 @@ public enum WorkspaceColumns {
     public static let sidebarTileMinimum: CGFloat = 820
     // Measured after the app sidebar. Even a 480pt metadata pane leaves 800pt
     // for the session list and chat, so the fourth column cannot hide either.
-    public static let metadataMinimum: CGFloat = 1280
+    public static let metadataMinimum: CGFloat = WorkspaceWidths.metadataMinimum
 
     /// The app shell needs breakpoint decisions, not every intermediate pixel.
     /// Equatable geometry observation keeps live resizing out of its large body;

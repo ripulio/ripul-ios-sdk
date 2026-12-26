@@ -7,7 +7,7 @@ import UIKit
 /// browser. The capture URL is only a write capability; the key never crosses it.
 @MainActor
 public enum RipulSecureConnection {
-    static let didSave = Notification.Name("ripul.secureConnection.saved")
+    package static let didSave = Notification.Name("ripul.secureConnection.saved")
 
     @discardableResult
     public static func open(_ url: URL) -> Bool {

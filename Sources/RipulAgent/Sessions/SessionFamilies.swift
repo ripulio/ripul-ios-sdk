@@ -13,7 +13,7 @@ import SwiftUI
 /// chat had to say where it came from in its title. A family moves as one: it
 /// sits where its most recently active member would, the starter first and the
 /// chats it started indented beneath it.
-struct SessionFamilies: Equatable {
+package struct SessionFamilies: Equatable {
     /// A control drawn after a row: the family it ends has more started chats
     /// than are shown, or is showing all of them and can be folded again.
     struct Fold: Equatable, Hashable {
@@ -203,7 +203,7 @@ struct SessionFamilies: Equatable {
     /// times over) that was 29% of the main thread while a family opened and
     /// closed with 165 rows (23 October 2026), and paid again on every tool
     /// event that redrew the list. Hashed once, it is one comparison.
-    static func == (lhs: SessionFamilies, rhs: SessionFamilies) -> Bool {
+    package static func == (lhs: SessionFamilies, rhs: SessionFamilies) -> Bool {
         lhs.storage === rhs.storage || lhs.storage.contents == rhs.storage.contents
     }
 
@@ -598,7 +598,7 @@ extension SessionFamilies {
     }
 
     /// Every chat id a drag carries, in order, or empty for anything else.
-    static func draggedSessionIds(_ payload: String) -> [String] {
+    package static func draggedSessionIds(_ payload: String) -> [String] {
         var seen = Set<String>()
         var ids: [String] = []
         for line in payload.split(whereSeparator: \.isNewline) {

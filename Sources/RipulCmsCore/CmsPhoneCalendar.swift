@@ -82,15 +82,20 @@ package enum CmsPhoneCalendar {
         package let known: Bool
     }
 
+    /// "3 events · 2 added": the events on show, and how many of them the site has already.
+    package static func count(_ events: Int, added: Int, hidden: Bool) -> String {
+        (events == 1 ? "1 event" : "\(events) events") + (added == 0 ? "" : " · \(added) added" + (hidden ? ", hidden" : ""))
+    }
+
     /// The first moment of one day and the last of another, as a date input gives them. Nil when they are the wrong way round.
-    package static func range(_ from: String?, _ to: String?, calendar: Calendar = .current) -> (from: Date, to: Date)? {
+    package static func range(_ from: String?, _ to: String?, calendar: Calendar = CmsCalendar.current) -> (from: Date, to: Date)? {
         guard let first = moment(from, calendar), let last = moment(to, calendar), first <= last,
               let after = calendar.date(byAdding: .day, value: 1, to: calendar.startOfDay(for: last)) else { return nil }
         return (calendar.startOfDay(for: first), after)
     }
 
     /// Day by day, in order: the events that have every word looked for in their title, place or calendar.
-    package static func days(_ events: [CmsCalendarEvent], matching search: String = "", calendar: Calendar = .current) -> [Day] {
+    package static func days(_ events: [CmsCalendarEvent], matching search: String = "", calendar: Calendar = CmsCalendar.current) -> [Day] {
         let words = plain(search).split(separator: " ")
         let found = words.isEmpty ? events : events.filter { event in
             let text = plain([event.title, event.place ?? "", event.calendar].joined(separator: " "))
@@ -102,7 +107,7 @@ package enum CmsPhoneCalendar {
     }
 
     /// A picked event as the form sends it. Times are the person's own, as they read them on the phone.
-    package static func item(_ event: CmsCalendarEvent, calendar: Calendar = .current) -> [String: CmsJSON] {
+    package static func item(_ event: CmsCalendarEvent, calendar: Calendar = CmsCalendar.current) -> [String: CmsJSON] {
         let start = stamp(event.start, calendar), end = stamp(event.end, calendar)
         return ["id": .string(event.id), "title": .string(event.title), "place": event.place.map(CmsJSON.string) ?? .null,
                 "calendar": .string(event.calendar), "day": .string(start.day), "start": .string(start.time),
@@ -111,7 +116,7 @@ package enum CmsPhoneCalendar {
 
     /// The events that can't be picked, by their id. `sent` has the ones that went on from this phone before.
     package static func closed(_ events: [CmsCalendarEvent], rows: [[String: CmsJSON]] = [], sent: Set<String> = [],
-                               spec: CmsPhoneCalendarSpec, calendar: Calendar = .current) -> [String: Closed] {
+                               spec: CmsPhoneCalendarSpec, calendar: Calendar = CmsCalendar.current) -> [String: Closed] {
         let there = spec.known.map { known in rows.compactMap { entry($0, known, calendar) } } ?? []
         let exact = Dictionary(there.map { (key($0.start, $0.end), $0.words) }, uniquingKeysWith: { first, _ in first })
         var closed = [String: Closed]()
@@ -171,7 +176,7 @@ package actor CmsSentEvents {
 
     /// The picked events of a form that was sent. One is forgotten a year or so after its day.
     package func add(_ items: [[String: CmsJSON]], site: String, now: Date = Date()) {
-        let oldest = CmsPhoneCalendar.stamp(now.addingTimeInterval(-400 * 86_400), .current).day
+        let oldest = CmsPhoneCalendar.stamp(now.addingTimeInterval(-400 * 86_400), CmsCalendar.current).day
         var sent = days(site)
         for item in items { if let id = item.string("id") { sent[id] = item.string("day") } }
         store.set(sent.filter { $0.value >= oldest }, forKey: Self.key(site))

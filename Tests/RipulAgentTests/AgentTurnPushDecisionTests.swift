@@ -1,5 +1,6 @@
 import XCTest
-@testable import RipulAgent
+@testable import RipulAgentCore
+@testable import RipulCmsUI
 
 /// The two decisions on their own: no bridge, no web view.
 final class AgentTurnPushDecisionTests: XCTestCase {

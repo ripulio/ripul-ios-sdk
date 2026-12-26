@@ -2,7 +2,10 @@
 import SwiftUI
 import UIKit
 import XCTest
-@testable import RipulAgent
+@testable import RipulAgentCore
+import RipulCmsEngine
+@testable import RipulCmsUI
+@testable import RipulUI
 
 /// How many rows the session list's `List` builds when its owner draws it again:
 /// the ones on screen, not all of them. On Peter's Duo every redraw of the session

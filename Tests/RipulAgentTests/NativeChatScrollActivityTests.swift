@@ -1,7 +1,7 @@
 #if os(iOS)
 import XCTest
 import UIKit
-@testable import RipulAgent
+@testable import RipulAgentCore
 
 @MainActor
 final class NativeChatScrollActivityTests: XCTestCase {

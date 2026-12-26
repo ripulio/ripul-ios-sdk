@@ -1,5 +1,6 @@
 import XCTest
-@testable import RipulAgent
+@testable import RipulAgentCore
+@testable import RipulCmsUI
 
 /// Signing in with a site's own identity provider through the system's sheet
 /// (CmsPortalSignIn.swift, the worker's siteKeys/nativeHandoff.ts).

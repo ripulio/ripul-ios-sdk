@@ -1,5 +1,7 @@
 import XCTest
-@testable import RipulAgent
+@testable import RipulAgentCore
+@testable import RipulCmsUI
+@testable import RipulRepoNavigator
 
 /// Collapse pass over RepoGraphLayout rows: long runs of structurally
 /// invisible commits fold into one marker; anything with geometry or refs

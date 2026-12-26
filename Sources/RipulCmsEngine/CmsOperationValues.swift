@@ -197,7 +197,7 @@ package struct CmsOperationPlan {
         slug = op.string("slug") ?? (inline ? "inline" : "")
         let messages = op.object("feedback") ?? [:]
         try V.check((op["feedback"] == nil || op.object("feedback") != nil) &&
-                    Set(messages.keys).isSubset(of: ["refused", "checkpoint", "uncertain", "unconfirmed", "blocked"]))
+                    Set(messages.keys).isSubset(of: ["refused", "checkpoint", "uncertain", "unconfirmed", "blocked", "failed"]))
         feedback = try messages.mapValues { value in
             guard let message = value.stringValue?.trimmingCharacters(in: .whitespacesAndNewlines),
                   (1...512).contains(message.utf8.count) else { throw CmsApiFailure.invalidOperation }

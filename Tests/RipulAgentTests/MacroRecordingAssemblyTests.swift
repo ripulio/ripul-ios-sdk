@@ -1,5 +1,5 @@
 import XCTest
-@testable import RipulAgent
+@testable import RipulAgentCore
 
 /// The auto-pause assembly rules for recording: pause-before-action only
 /// once a step already exists, and disabled at zero.

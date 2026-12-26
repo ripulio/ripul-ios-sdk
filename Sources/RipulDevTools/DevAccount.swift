@@ -1,7 +1,8 @@
 #if os(iOS) && !targetEnvironment(macCatalyst)
 import SwiftUI
+import RipulCmsCore
 import WebKit
-import RipulAgent
+import RipulAgentCore
 
 /// The developer's own Ripul account, for the tools that save to a site.
 ///

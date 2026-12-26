@@ -1,6 +1,8 @@
 import Darwin
 import XCTest
-@testable import RipulAgent
+@testable import RipulAgentCore
+import RipulCmsCore
+@testable import RipulLiveStream
 
 final class LiveStreamDoorwayTests: XCTestCase {
     private static var openFiles: Int { (0..<Int32(getdtablesize())).filter { fcntl($0, F_GETFD) != -1 }.count }

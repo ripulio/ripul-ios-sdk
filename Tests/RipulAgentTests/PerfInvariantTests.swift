@@ -3,7 +3,11 @@ import Observation
 import QuartzCore
 import SwiftUI
 import XCTest
-@testable import RipulAgent
+@testable import RipulAgentCore
+import RipulCmsEngine
+@testable import RipulCmsUI
+@testable import RipulLiveStream
+@testable import RipulUI
 
 /// Deterministic performance invariants that fail immediately in `swift test`
 /// if a future feature PR deletes a layout cache or breaks scroll-path equality.

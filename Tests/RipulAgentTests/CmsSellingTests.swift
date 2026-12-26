@@ -1,5 +1,6 @@
 import XCTest
-@testable import RipulAgent
+@testable import RipulAgentCore
+@testable import RipulCmsUI
 @testable import RipulCmsCore
 
 /// A site that sells, in the runtime: a lock, what the paywall draws, a purchase, and what opens after it. The store and

@@ -1,5 +1,6 @@
 import XCTest
-@testable import RipulAgent
+@testable import RipulAgentCore
+@testable import RipulUI
 
 /// Request-body field names for context-scoped validation.
 ///

@@ -1,6 +1,6 @@
 #if os(iOS)
 import SwiftUI
-import RipulAgent
+import RipulCmsUI
 
 /// What Ripul's pages of the theme are given to draw.
 ///

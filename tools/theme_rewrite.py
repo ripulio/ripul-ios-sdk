@@ -594,16 +594,16 @@ def add_imports(targets):
             sources[path] = path.read_text(encoding="utf-8")
         except (OSError, UnicodeDecodeError):
             continue
-    if any(re.search(r"@_exported\s+import\s+(?:RipulAgent|RipulThemeKit)\b", text) for text in sources.values()):
+    if any(re.search(r"@_exported\s+import\s+(?:RipulAgent(?:Core)?|RipulUI|RipulThemeKit)\b", text) for text in sources.values()):
         return
     added = 0
     for path, text in sources.items():
-        if "/Sources/RipulAgent/" in path.as_posix() or any(part in path.as_posix() for part in SKIPPED):
+        if re.search(r"/Sources/Ripul(?:Agent|UI|CmsUI)/", path.as_posix()) or any(part in path.as_posix() for part in SKIPPED):
             continue   # the SDK's own module has it already
         if not re.search(r"\.ripul(?:Icon|ThemedList|ThemedListRows|Text|TextStyle|ProminentButtonStyle|GlassProminentButtonStyle|ThemeRoot)?\(|\(themed:", text):
             continue
         modules = IMPORT.findall(text)
-        if "RipulAgent" in modules or "RipulThemeKit" in modules:
+        if {"RipulAgent", "RipulAgentCore", "RipulUI", "RipulCmsUI"} & set(modules) or "RipulThemeKit" in modules:
             continue
         last = None
         for m in IMPORT.finditer(text):

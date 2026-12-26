@@ -1,5 +1,9 @@
 import XCTest
-@testable import RipulAgent
+@testable import RipulAgentCore
+import RipulCmsCore
+import RipulCmsEngine
+@testable import RipulCmsUI
+@testable import RipulLiveStream
 
 /// A host may say why the service turned a change away. The words reach the person, and the
 /// change is a plain refusal everywhere else: nothing was written, so it may be tried again.

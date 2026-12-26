@@ -1,5 +1,6 @@
 import XCTest
-@testable import RipulAgent
+@testable import RipulAgentCore
+@testable import RipulUI
 
 /// A user with the app but NO machine — an invited guest — has exactly one
 /// source of session rows: the web app's tab list. These pin the behaviour

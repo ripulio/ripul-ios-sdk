@@ -3,7 +3,9 @@ import AppKit
 import CoreGraphics
 import SwiftUI
 import XCTest
-@testable import RipulAgent
+@testable import RipulAgentCore
+@testable import RipulCmsUI
+@testable import RipulUI
 
 /// Renders real `UnifiedSessionRow` instances and measures the actual drawn
 /// width of the accent-tinted `TagLozenge` pill on the subtitle line, proving

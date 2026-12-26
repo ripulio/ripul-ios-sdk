@@ -1,5 +1,6 @@
 import XCTest
-@testable import RipulAgent
+@testable import RipulAgentCore
+@testable import RipulCmsUI
 
 /// Same cases as portalDesigns.test.ts's applyDesign, on the native twin.
 final class CmsPortalDesignsTests: XCTestCase {

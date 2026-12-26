@@ -1,7 +1,10 @@
 #if os(iOS)
 import SwiftUI
 import XCTest
-@testable import RipulAgent
+@testable import RipulAgentCore
+import RipulCmsEngine
+@testable import RipulCmsUI
+@testable import RipulUI
 
 @MainActor
 final class HostScreenPreviewTests: XCTestCase {

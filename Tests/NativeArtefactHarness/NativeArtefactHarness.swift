@@ -1,7 +1,9 @@
 import SwiftUI
 import WebKit
 
-@testable import RipulAgent
+@testable import RipulAgentCore
+@testable import RipulCmsUI
+import RipulThemeKit
 
 @main struct NativeArtefactHarnessApp: App {
   var body: some Scene {

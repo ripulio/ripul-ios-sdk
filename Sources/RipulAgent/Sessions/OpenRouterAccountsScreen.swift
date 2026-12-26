@@ -1,5 +1,6 @@
 import SwiftUI
 import AuthenticationServices
+import RipulCmsCore
 #if canImport(UIKit)
 import UIKit
 #elseif canImport(AppKit)

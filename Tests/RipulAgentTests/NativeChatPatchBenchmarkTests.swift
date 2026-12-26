@@ -1,6 +1,7 @@
 import XCTest
 import QuartzCore
-@testable import RipulAgent
+@testable import RipulAgentCore
+@testable import RipulCmsUI
 
 /// Measuring, on purpose (`RIPUL_PATCH_BENCH=1`): what one streamed update costs the
 /// store in a long chat, by kind, and how much of it is the row builder. On Peter's

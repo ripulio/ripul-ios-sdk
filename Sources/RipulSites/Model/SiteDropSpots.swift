@@ -1,6 +1,6 @@
 import CoreGraphics
 import Foundation
-import RipulAgent
+import RipulCmsCore
 
 /// Where a block dragged on a phone would land.
 ///

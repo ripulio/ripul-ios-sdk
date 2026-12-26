@@ -1,5 +1,7 @@
 import XCTest
-@testable import RipulAgent
+@testable import RipulAgentCore
+import RipulCmsCore
+@testable import RipulCmsUI
 
 /// The offers grid's benefits, picture and lock, read as the web reads them
 /// (offerGrid.ts `offerBenefits`, `offerUnlocked`, `offerFromRow`; the same

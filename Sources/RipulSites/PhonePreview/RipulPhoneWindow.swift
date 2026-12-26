@@ -1,6 +1,6 @@
 #if targetEnvironment(macCatalyst)
 import UIKit
-import RipulAgent
+import RipulAgentCore
 
 /// The phone in a preview: a window of its own, the phone's size, over the app's window and in
 /// the same scene. It has to be a window: popovers, sheets and the tab bar measure the window

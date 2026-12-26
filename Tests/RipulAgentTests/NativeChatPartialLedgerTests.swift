@@ -1,5 +1,6 @@
 import XCTest
-@testable import RipulAgent
+@testable import RipulAgentCore
+@testable import RipulCmsUI
 
 /// The ledger finds the heights and positions again only for the rows a streamed update
 /// changed or added, and for the rows a measurement or a missing slot touched

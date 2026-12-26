@@ -1,5 +1,8 @@
 import XCTest
-@testable import RipulAgent
+@testable import RipulAgentCore
+import RipulCmsCore
+@testable import RipulCmsUI
+@testable import RipulUI
 
 final class CmsChoicePageTests: XCTestCase {
     private let record: [String: CmsJSON] = [

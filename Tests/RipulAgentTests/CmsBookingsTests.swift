@@ -1,5 +1,7 @@
 import XCTest
-@testable import RipulAgent
+@testable import RipulAgentCore
+import RipulCmsCore
+@testable import RipulCmsUI
 
 /// The booking blocks' data and rules (CmsBookings.swift), held to
 /// GuestBookingsBlock.tsx, WebsiteBookingsBlock.tsx, ExtraNightsBlock.tsx and

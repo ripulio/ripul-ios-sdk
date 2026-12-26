@@ -11,7 +11,7 @@ extension AgentBridge {
     /// property's access. Returns nil when the web view is not attached yet —
     /// callers surface that as "still starting up" rather than treating it as
     /// a failure of whatever they were asking for.
-    func callPageFunction(_ script: String, arguments: [String: Any]) async throws -> Any? {
+    package func callPageFunction(_ script: String, arguments: [String: Any]) async throws -> Any? {
         guard let webView = attachedWebView else { return nil }
         return try await webView.callAsyncJavaScript(
             script, arguments: arguments, contentWorld: .page)

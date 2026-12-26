@@ -1,5 +1,7 @@
 import XCTest
-@testable import RipulAgent
+@testable import RipulAgentCore
+@testable import RipulCmsUI
+@testable import RipulUI
 
 final class ThemeDocumentReviewTests: XCTestCase {
     private func data(_ text: String) -> Data { Data(text.utf8) }

@@ -1,5 +1,8 @@
 import XCTest
-@testable import RipulAgent
+@testable import RipulAgentCore
+import RipulCmsCore
+@testable import RipulCmsScreens
+@testable import RipulCmsUI
 
 @MainActor
 final class RoomTopicsCmsAdapterTests: XCTestCase {

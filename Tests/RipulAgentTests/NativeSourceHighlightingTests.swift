@@ -1,7 +1,10 @@
 import XCTest
 import RipulTestSupport
 import SwiftUI
-@testable import RipulAgent
+@testable import RipulAgentCore
+import RipulCmsCore
+@testable import RipulCmsUI
+@testable import RipulUI
 
 final class NativeSourceHighlightingTests: XCTestCase {
     func testAutomaticTerminalOutputRecognizesSource() async throws {

@@ -1,5 +1,6 @@
 import XCTest
-@testable import RipulAgent
+@testable import RipulAgentCore
+@testable import RipulRepoNavigator
 
 /// Matching the host's local repos against its GitHub list: which GitHub
 /// repos the Repos screen offers to clone, and what a search keeps.

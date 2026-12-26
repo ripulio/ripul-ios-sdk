@@ -1,6 +1,8 @@
 import RipulLiveActivity
 import XCTest
-@testable import RipulAgent
+@testable import RipulAgentCore
+import RipulCmsCore
+@testable import RipulCmsUI
 
 final class CmsRunningActivityTests: XCTestCase {
     private let spec = CmsRunningRecordSpec(.object([

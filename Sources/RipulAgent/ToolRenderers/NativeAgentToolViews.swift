@@ -1,5 +1,6 @@
 import SwiftUI
 import MarkdownUI
+import RipulCmsCore
 #if os(iOS)
 import UIKit
 #else
@@ -126,12 +127,12 @@ private struct NativeAgentStatusLine: View {
 
 /// Markdown held to a few lines until asked for, so a long task does not push
 /// the reply off the screen.
-struct NativeToolProse: View {
-    let text: String
-    var collapsedHeight: CGFloat = 132
-    var identifier = "NativeTool.prose"
+package struct NativeToolProse: View {
+    package let text: String
+    package var collapsedHeight: CGFloat = 132
+    package var identifier = "NativeTool.prose"
     /// Adds a Raw button beside Copy. Off unless a caller asks: prose is shown rendered.
-    var rawToggle = false
+    package var rawToggle = false
     @NativeRowState("prose.raw") private var raw = false
     @Environment(\.openURL) private var openURL
     @State private var fullHeight: CGFloat = 0
@@ -140,7 +141,7 @@ struct NativeToolProse: View {
 
     var proseScopeKey: String { identifier }
 
-    var body: some View {
+    package var body: some View {
         let isRaw = _raw.value(subscope: proseScopeKey)
         let isExpanded = _expanded.value(subscope: proseScopeKey)
         let limit = collapsedHeight * scale
@@ -203,6 +204,13 @@ struct NativeToolProse: View {
         }
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier(identifier)
+    }
+
+    package init(text: String, collapsedHeight: CGFloat = 132, identifier: String = "NativeTool.prose", rawToggle: Bool = false) {
+        self.text = text
+        self.collapsedHeight = collapsedHeight
+        self.identifier = identifier
+        self.rawToggle = rawToggle
     }
 }
 

@@ -1,6 +1,8 @@
 #if os(iOS)
 import SwiftUI
-import RipulAgent
+import RipulCmsCore
+import RipulThemeKit
+import RipulUI
 
 /// The site's pages, the tabs' first, in their order: Ripul's `site_pages` page.
 struct SitePageList: View {

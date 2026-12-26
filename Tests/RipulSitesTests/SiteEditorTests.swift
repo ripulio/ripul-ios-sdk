@@ -1,5 +1,8 @@
 import XCTest
-@testable import RipulAgent
+@testable import RipulAgentCore
+import RipulCmsCore
+@testable import RipulCmsUI
+@testable import RipulLiveStream
 @testable import RipulSites
 
 /// Working on a site: undo, drafts, saving beside someone else, and publishing (Sites/Model/SiteEditor.swift).

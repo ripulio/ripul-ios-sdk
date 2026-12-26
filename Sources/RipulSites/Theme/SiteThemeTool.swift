@@ -1,7 +1,7 @@
 #if os(iOS)
 import Combine
 import SwiftUI
-import RipulAgent
+import RipulCmsUI
 
 /// Editing the site's colours: point at anything on a phone to see what colours it, and change that.
 @MainActor

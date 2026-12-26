@@ -1,6 +1,9 @@
 import XCTest
 import RipulTestSupport
-@testable import RipulAgent
+@testable import RipulAgentCore
+import RipulCmsCore
+@testable import RipulCmsScreens
+@testable import RipulCmsUI
 
 /// Inline CMS chat blocks tested against the shared cross-platform contract table:
 /// `chrome-extension/packages/shared-types/src/cmsChatBlocks.cases.json`

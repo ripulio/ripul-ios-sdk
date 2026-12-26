@@ -1,5 +1,5 @@
 import SwiftUI
-import RipulAgent
+import RipulAgentCore
 
 /// The developer tools for a site's app, for its dev build alone.
 ///

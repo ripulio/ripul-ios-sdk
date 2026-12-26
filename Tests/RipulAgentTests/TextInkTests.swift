@@ -2,7 +2,7 @@
 import CoreText
 import UIKit
 import XCTest
-@testable import RipulAgent
+@testable import RipulAgentCore
 
 /// `TextInk.measure` keeps each role's font: the same ink as measuring in a freshly made font,
 /// and a call costs a dictionary look-up, not a font. Run by `Tests/DrawnTextHarness/run.sh`.

@@ -38,12 +38,12 @@ final class CalendarChecks: XCTestCase {
 
     /// Until 24 December 2026 what it found was behind the keyboard, on a small phone.
     func testWhatASearchFindsCanBeSeenWhileTyping() throws {
-        XCTAssertTrue(label("13 to pick from").waitForExistence(timeout: 5), "the festival is too long to be one")
+        XCTAssertTrue(label("14 events").waitForExistence(timeout: 5))
         search.tap()
         let keyboard = app.keyboards.firstMatch
         guard keyboard.waitForExistence(timeout: 5) else { throw XCTSkip("this simulator types with the Mac's keyboard") }
         search.typeText("west school")
-        XCTAssertTrue(label("1 to pick from").waitForExistence(timeout: 5))
+        XCTAssertTrue(label("1 event").waitForExistence(timeout: 5))
         let found = button("School visit"), add = button("Add")
         XCTAssertTrue(found.waitForExistence(timeout: 5))
         // The form is still moving when it has found it.
@@ -59,7 +59,7 @@ final class CalendarChecks: XCTestCase {
 
     /// The button at a form's foot stays above the keyboard, and the form's last row above the button.
     func testAFormsEndCanBeReachedWhileTyping() throws {
-        XCTAssertTrue(label("13 to pick from").waitForExistence(timeout: 5))
+        XCTAssertTrue(label("14 events").waitForExistence(timeout: 5))
         search.tap()
         let keyboard = app.keyboards.firstMatch
         guard keyboard.waitForExistence(timeout: 5) else { throw XCTSkip("this simulator types with the Mac's keyboard") }
@@ -78,7 +78,7 @@ final class CalendarChecks: XCTestCase {
         XCTAssertTrue(button("Select all").waitForExistence(timeout: 5))
         XCTAssertFalse(app.switches["Hide tours already booked"].exists, "nothing is booked yet")
         button("Select all").tap()
-        XCTAssertTrue(button("Add 13 tours").waitForExistence(timeout: 5))
+        XCTAssertTrue(button("Add 13 tours").waitForExistence(timeout: 5), "the festival is too long to be one")
         button("Deselect all").tap()
         button("Print room").tap()
         shot("calendar-picked")
@@ -88,7 +88,8 @@ final class CalendarChecks: XCTestCase {
         shot("calendar-again")
         XCTAssertTrue(label("Booked at East door").waitForExistence(timeout: 5))
         XCTAssertFalse(button("Booked at East door").isEnabled, "it can't be sent twice")
-        XCTAssertTrue(label("12 to pick from").exists)
+        XCTAssertTrue(label("14 events · 1 added").exists)
+        XCTAssertTrue(button("Booked at East door").label.hasSuffix("Added"), "it says so, and nothing in it reads as Remove")
         shot("calendar-booked")
         // The switch itself is at the end of its row.
         app.switches["Hide tours already booked"].firstMatch.coordinate(withNormalizedOffset: CGVector(dx: 0.93, dy: 0.5)).tap()

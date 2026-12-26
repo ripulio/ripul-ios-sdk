@@ -1,6 +1,7 @@
 import SwiftUI
 import WebKit
-@testable import RipulAgent
+@testable import RipulAgentCore
+@testable import RipulUI
 
 struct ExplorerAgentTouchHarness: UIViewControllerRepresentable {
     func makeUIViewController(context: Context) -> ExplorerAgentTouchController { .init() }

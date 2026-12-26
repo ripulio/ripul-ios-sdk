@@ -1,5 +1,6 @@
 import XCTest
-@testable import RipulAgent
+@testable import RipulAgentCore
+@testable import RipulCmsUI
 
 /// The heal ladder and the host-bridge backstop by themselves: no bridge, no
 /// web view, and the clock is whatever the test says it is. Both platforms'

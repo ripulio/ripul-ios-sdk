@@ -1,6 +1,6 @@
 import Combine
 import Foundation
-import RipulAgent
+import RipulCmsCore
 
 /// One site being worked on: what it looks like now, how it got there, and where it is saved.
 ///

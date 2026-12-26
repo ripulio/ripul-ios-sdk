@@ -1,5 +1,5 @@
 import XCTest
-@testable import RipulAgent
+@testable import RipulAgentCore
 
 /// The New Chat sheet's check that a Claude chat on the chosen Mac could reply
 /// (NewChatClaudeCheck): on 9 November 2026 Peter's first chat on the Mac mini,

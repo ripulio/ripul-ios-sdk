@@ -1,7 +1,9 @@
 #if os(iOS)
 import SwiftUI
 import XCTest
-@testable import RipulAgent
+@testable import RipulAgentCore
+@testable import RipulBuilds
+@testable import RipulCmsUI
 
 @MainActor
 final class MetadataColumnResizeTests: XCTestCase {

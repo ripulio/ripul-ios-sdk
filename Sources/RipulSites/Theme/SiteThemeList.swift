@@ -1,6 +1,6 @@
 #if os(iOS)
 import SwiftUI
-import RipulAgent
+import RipulCmsUI
 
 /// Every colour the site has, and under each what follows it: Ripul's `site_theme_list` page. Point at one to see where it
 /// is on the phones.

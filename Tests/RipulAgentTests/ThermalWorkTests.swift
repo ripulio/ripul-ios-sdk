@@ -1,7 +1,11 @@
 import XCTest
 import Combine
 import SwiftUI
-@testable import RipulAgent
+@testable import RipulAgentCore
+import RipulCmsEngine
+@testable import RipulCmsUI
+import RipulThemeKit
+@testable import RipulUI
 
 @MainActor
 final class ThermalWorkTests: XCTestCase {

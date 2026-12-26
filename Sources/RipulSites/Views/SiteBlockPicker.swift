@@ -1,6 +1,6 @@
 #if os(iOS)
 import SwiftUI
-import RipulAgent
+import RipulCmsUI
 
 /// Every kind of block, by what it is for: Ripul's `site_add_block` page.
 struct SiteBlockPicker: View {

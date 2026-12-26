@@ -9,7 +9,20 @@ let package = Package(
         .macOS(.v14),
     ],
     products: [
+        // The whole SDK for an app of its own: one import, `RipulAgent`, with the chat, the CMS
+        // renderer and the theme. It holds no code: it hands on the modules below
+        // (docs/modules.md). Ripul's own app never links it, and imports the parts instead, so
+        // that a change to one part compiles only what is built on that part.
         .library(name: "RipulAgent", targets: ["RipulAgent"]),
+        // The parts, for Ripul's own app.
+        .library(name: "RipulAgentCore", targets: ["RipulAgentCore"]),
+        .library(name: "RipulCmsCore", targets: ["RipulCmsCore"]),
+        .library(name: "RipulLiveStream", targets: ["RipulLiveStream"]),
+        .library(name: "RipulUI", targets: ["RipulUI"]),
+        .library(name: "RipulRepoNavigator", targets: ["RipulRepoNavigator"]),
+        .library(name: "RipulBuilds", targets: ["RipulBuilds"]),
+        .library(name: "RipulCmsUI", targets: ["RipulCmsUI"]),
+        .library(name: "RipulCmsScreens", targets: ["RipulCmsScreens"]),
         // The site builder (Ripul's Sites section): a CMS site opened on real iPhone screens and
         // changed there. Ripul's own app links it. Another app links it only in the builds its
         // developers use, through RipulDevTools: docs/dev-and-prod-builds.md.
@@ -67,13 +80,38 @@ let package = Package(
                 .define("_GNU_SOURCE", to: "1"),
             ]
         ),
+        // The umbrella: re-exports only (Sources/RipulAgentUmbrella).
         .target(
             name: "RipulAgent",
             dependencies: [
+                "RipulAgentCore", "RipulBuilds", "RipulCmsCore", "RipulCmsEngine", "RipulCmsScreens", "RipulCmsUI",
+                "RipulLiveStream", "RipulRepoNavigator", "RipulThemeKit", "RipulUI",
+            ],
+            path: "Sources/RipulAgentUmbrella"
+        ),
+        // Controls and helpers every part draws with. Nothing of the chat or the CMS.
+        .target(
+            name: "RipulUI",
+            dependencies: [
                 "RipulCmsCore",
-                "RipulCmsEngine",
                 "RipulThemeKit",
-                "RipulLiveActivity",
+                .product(name: "cmark-gfm", package: "swift-cmark"),
+                .product(name: "cmark-gfm-extensions", package: "swift-cmark"),
+            ]
+        ),
+        // The live view's wire, connections and video. Foundation and Apple's frameworks only:
+        // the device runner compiles six of these files as source, so they use `public`, never
+        // `package`, and import nothing of ours. (The relay takes Ripul's address from RipulCmsCore.)
+        .target(name: "RipulLiveStream", dependencies: ["RipulCmsCore"]),
+        // The chat, its sessions and the bridge to the web app. Knows no CMS renderer:
+        // what it shows of one comes through RipulCmsHooks (CmsPages/RipulCmsPage.swift).
+        .target(
+            name: "RipulAgentCore",
+            dependencies: [
+                "RipulCmsCore",
+                "RipulLiveStream",
+                "RipulThemeKit",
+                "RipulUI",
                 .product(name: "MarkdownUI", package: "swift-markdown-ui"),
                 .product(name: "cmark-gfm", package: "swift-cmark"),
                 .product(name: "cmark-gfm-extensions", package: "swift-cmark"),
@@ -83,6 +121,7 @@ let package = Package(
                 .product(name: "ThinkingOrbs", package: "thinking-orbs-swift"),
                 .product(name: "HighlightSwift", package: "HighlightSwift"),
             ],
+            path: "Sources/RipulAgent",
             resources: [
                 .process("Resources/providers.json"),
                 .copy("Resources/SwiftMath-LICENSE.txt"),
@@ -99,13 +138,28 @@ let package = Package(
                 .copy("PrivacyInfo.xcprivacy"),
             ]
         ),
+        .target(name: "RipulRepoNavigator", dependencies: ["RipulAgentCore"]),
+        .target(name: "RipulBuilds", dependencies: ["RipulAgentCore"]),
+        // A CMS site's pages, blocks and forms. Knows nothing of the chat: what it needs of one
+        // comes through CmsHostHooks.
+        .target(
+            name: "RipulCmsUI",
+            dependencies: [
+                "RipulCmsCore", "RipulCmsEngine", "RipulLiveActivity", "RipulThemeKit", "RipulUI",
+                .product(name: "MarkdownUI", package: "swift-markdown-ui"),
+            ]
+        ),
+        // Joins the chat and the renderer, the one part that knows both, and holds the chat's CMS
+        // blocks. An app links it and imports it nowhere, so it does not compile again for a change
+        // in the renderer: RipulParts finds it as the app runs.
+        .target(name: "RipulCmsScreens", dependencies: ["RipulAgentCore", "RipulBuilds", "RipulCmsCore", "RipulCmsUI"]),
         .target(
             name: "RipulSites",
-            dependencies: ["RipulAgent", "RipulCmsCore", "RipulThemeKit"],
+            dependencies: ["RipulAgentCore", "RipulCmsCore", "RipulCmsScreens", "RipulCmsUI", "RipulThemeKit"],
             resources: [.process("Resources/cms-block-catalogue.json"), .process("Resources/sites-pages.json")]
         ),
-        .target(name: "RipulDevTools", dependencies: ["RipulAgent", "RipulCmsCore", "RipulSites", "RipulThemeKit"]),
-        .testTarget(name: "RipulSitesTests", dependencies: ["RipulAgent", "RipulCmsCore", "RipulSites", "RipulDevTools"]),
+        .target(name: "RipulDevTools", dependencies: ["RipulAgentCore", "RipulCmsScreens", "RipulCmsUI", "RipulCmsCore", "RipulSites", "RipulThemeKit"]),
+        .testTarget(name: "RipulSitesTests", dependencies: ["RipulAgentCore", "RipulCmsUI", "RipulCmsCore", "RipulSites", "RipulDevTools"]),
         .target(name: "RipulTestSupport", path: "Tests/Support"),
         .testTarget(
             name: "RipulAgentTests",

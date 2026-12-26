@@ -3,7 +3,7 @@ import Combine
 import Foundation
 import SwiftUI
 import UIKit
-import RipulAgent
+import RipulCmsUI
 
 /// A phone on the desk: which page it shows, at what size.
 @MainActor

@@ -1,7 +1,9 @@
 import XCTest
 import WebKit
 import Darwin
-@testable import RipulAgent
+@testable import RipulAgentCore
+import RipulCmsCore
+@testable import RipulCmsUI
 
 /// Minimal loopback TCP/HTTP server for exercising real `WKWebView` provisional
 /// navigation failures, hanging requests, and retries without external network.

@@ -1,7 +1,9 @@
 import Network
 import VideoToolbox
 import XCTest
-@testable import RipulAgent
+@testable import RipulAgentCore
+@testable import RipulCmsUI
+@testable import RipulLiveStream
 
 final class LiveStreamWireTests: XCTestCase {
     func testFrameRoundTripsAndHeadersEnforceTheLimit() {

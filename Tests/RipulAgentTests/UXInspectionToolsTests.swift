@@ -2,7 +2,9 @@
 import UIKit
 import SwiftUI
 import XCTest
-@testable import RipulAgent
+@testable import RipulAgentCore
+import RipulCmsEngine
+@testable import RipulCmsUI
 
 @MainActor
 final class UXInspectionToolsTests: XCTestCase {

@@ -1,5 +1,5 @@
 import Foundation
-import RipulAgent
+import RipulAgentCore
 
 /// Finding a block by what it is for. Its name counts most, then the everyday words for it, then
 /// its description. An old kind that has been replaced comes last, and only when looked for.

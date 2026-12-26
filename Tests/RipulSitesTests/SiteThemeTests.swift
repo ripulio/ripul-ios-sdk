@@ -1,5 +1,7 @@
 import XCTest
-@testable import RipulAgent
+@testable import RipulAgentCore
+import RipulCmsCore
+@testable import RipulCmsUI
 @testable import RipulSites
 
 /// The theme editor's model (Sites/Theme): what follows what, where it is used, what an edit does to the

@@ -1,7 +1,9 @@
 #if os(iOS)
 import XCTest
 import SwiftUI
-@testable import RipulAgent
+@testable import RipulAgentCore
+@testable import RipulCmsUI
+@testable import RipulRepoNavigator
 
 /// Docking the chat's simulator or browser into the right of a wide window (PreviewDock.swift).
 @MainActor

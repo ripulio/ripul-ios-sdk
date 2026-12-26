@@ -1,6 +1,7 @@
 import XCTest
 import SwiftUI
-@testable import RipulAgent
+@testable import RipulAgentCore
+@testable import RipulUI
 
 /// Model-identity parity with the web app's
 /// `chrome-extension/src/LLM/multiParticipant/modelIdentity.ts` — test cases

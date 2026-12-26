@@ -1,5 +1,11 @@
 import XCTest
-@testable import RipulAgent
+@testable import RipulAgentCore
+import RipulCmsCore
+import RipulCmsEngine
+@testable import RipulCmsScreens
+@testable import RipulCmsUI
+import RipulThemeKit
+@testable import RipulUI
 
 /// Step 2 contract tests for `CmsAppView` v2 (full CMS app shell):
 /// offline frame-0 snapshot boot, interleaved `hostRoute` tabs, `@host.<key>`

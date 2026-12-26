@@ -1,5 +1,5 @@
 import Foundation
-import RipulAgent
+import RipulCmsCore
 
 /// A site's theme with every item in a flat colour of its own, so a pixel's colour says what drew it.
 ///

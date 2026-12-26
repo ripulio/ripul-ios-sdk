@@ -1,6 +1,8 @@
 import SwiftUI
 import XCTest
-@testable import RipulAgent
+@testable import RipulAgentCore
+import RipulCmsCore
+@testable import RipulCmsUI
 
 /// `startColumn`: which record it opens on, held to the web's rule (useRecordCursor.test.ts).
 final class CmsRecordNavigatorStartTests: XCTestCase {

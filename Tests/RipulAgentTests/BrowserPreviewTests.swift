@@ -2,7 +2,7 @@
 import XCTest
 import UIKit
 import Combine
-@testable import RipulAgent
+@testable import RipulAgentCore
 
 @MainActor
 final class BrowserPreviewTests: XCTestCase {

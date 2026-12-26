@@ -1,6 +1,7 @@
 import Foundation
 import XCTest
-@testable import RipulAgent
+@testable import RipulAgentCore
+@testable import RipulUI
 
 /// `NativeChatPerformance.isEnabled` answers from memory; a switch changed by any route must
 /// be seen at once: the perf link (UserDefaults then `notifyChanged`) and Settings'

@@ -24,8 +24,8 @@ struct BugPickedMovie: Transferable {
 }
 
 /// Locally staged image or video awaiting upload to a bug or comment.
-struct BugStagedAttachment: Identifiable, Sendable {
-    let id = UUID().uuidString
+package struct BugStagedAttachment: Identifiable, Sendable {
+    package let id = UUID().uuidString
     let kind: String // "image" | "video"
     let mediaType: String
     let filename: String
@@ -45,7 +45,7 @@ struct BugStagedAttachment: Identifiable, Sendable {
         return String(format: "%d:%02d", total / 60, total % 60)
     }
 
-    func cleanupTempFile() {
+    package func cleanupTempFile() {
         guard let fileURL else { return }
         Task.detached(priority: .utility) {
             try? FileManager.default.removeItem(at: fileURL)
@@ -54,11 +54,11 @@ struct BugStagedAttachment: Identifiable, Sendable {
 }
 
 /// Loads `PhotosPickerItem`s and `.fileImporter` URLs into normalized `BugStagedAttachment` values off the main thread.
-enum BugMediaPickerLoader {
+package enum BugMediaPickerLoader {
     static let maxImageBytes = 10 * 1024 * 1024
     static let maxVideoBytes = 64 * 1024 * 1024
 
-    static func load(photos: [PhotosPickerItem]) async -> (items: [BugStagedAttachment], errors: [String]) {
+    package static func load(photos: [PhotosPickerItem]) async -> (items: [BugStagedAttachment], errors: [String]) {
         var loaded: [BugStagedAttachment] = []
         var errors: [String] = []
         for (idx, item) in photos.enumerated() {
@@ -92,7 +92,7 @@ enum BugMediaPickerLoader {
         return (loaded, errors)
     }
 
-    static func load(fileURLs: [URL]) async -> (items: [BugStagedAttachment], errors: [String]) {
+    package static func load(fileURLs: [URL]) async -> (items: [BugStagedAttachment], errors: [String]) {
         var loaded: [BugStagedAttachment] = []
         var errors: [String] = []
         for url in fileURLs {
@@ -138,7 +138,7 @@ enum BugMediaPickerLoader {
         return (loaded, errors)
     }
 
-    static func upload(_ items: [BugStagedAttachment], to bugId: String, commentId: String? = nil,
+    package static func upload(_ items: [BugStagedAttachment], to bugId: String, commentId: String? = nil,
                        progress: ((Int, Int) -> Void)? = nil) async -> (uploaded: [BugAttachment], failedMessage: String?) {
         var uploaded: [BugAttachment] = []
         for (index, item) in items.enumerated() {
@@ -298,11 +298,11 @@ struct BugAttachmentStrip: View {
 
 /// Horizontal thumbnail strip for locally staged attachments before upload.
 @available(iOS 26.0, *)
-struct BugStagedStrip: View {
-    let items: [BugStagedAttachment]
+package struct BugStagedStrip: View {
+    package let items: [BugStagedAttachment]
     let onRemove: (String) -> Void
 
-    var body: some View {
+    package var body: some View {
         ScrollView(.horizontal, showsIndicators: false) {
             HStack(spacing: 8) {
                 ForEach(items) { item in
@@ -353,6 +353,11 @@ struct BugStagedStrip: View {
                 }
             }
         }
+    }
+
+    package init(items: [BugStagedAttachment], onRemove: @escaping (String) -> Void) {
+        self.items = items
+        self.onRemove = onRemove
     }
 }
 

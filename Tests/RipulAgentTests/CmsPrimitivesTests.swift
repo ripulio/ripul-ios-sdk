@@ -1,7 +1,10 @@
 import SwiftUI
 import XCTest
 import RipulTestSupport
-@testable import RipulAgent
+@testable import RipulAgentCore
+import RipulCmsCore
+@testable import RipulCmsUI
+@testable import RipulRepoNavigator
 
 /// Primitives against the table every renderer shares:
 /// `chrome-extension/packages/shared-types/src/cmsPrimitives.cases.json` (the web runs it in cmsPrimitives.test.ts).
@@ -156,6 +159,28 @@ final class CmsPrimitivesTests: XCTestCase {
         XCTAssertEqual(try drawn([word, chip], in: wide.width).width, wide.width, accuracy: 0.5)
         XCTAssertLessThanOrEqual(try drawn([word, chip], in: wide.width - 10).width, wide.width - 10 + 0.5)
         XCTAssertLessThanOrEqual(try drawn([word, chip, ["kind": "stack", "children": [["kind": "text", "text": "A much longer line than there is any room for here"]]]], in: 160).width, 160.5)
+    }
+
+    /// A heading that wraps over a list with one line that wraps: offered the height it asked for, a column is still that tall. A
+    /// stack shared it out, and cut the line. A spacer in one takes what is left, as before.
+    @MainActor
+    func testNothingInAColumnIsCutWithRoomToSpare() throws {
+        func drawn(_ children: [Any], in size: CGSize) throws -> CGSize {
+            let node = try XCTUnwrap(CmsPrimitives.resolve(json(["kind": "stack", "gap": "xs", "children": children])).root)
+            return NSHostingController(rootView: CmsPrimitiveView(node: node, theme: CmsPortalTheme(config: nil)) { _, _ in }).sizeThatFits(in: size)
+        }
+        func line(_ words: String) -> [String: Any] {
+            ["kind": "row", "gap": "sm", "align": "center", "children": [["kind": "shape", "fill": "primary", "width": 16, "height": 16], ["kind": "text", "text": words, "style": "subheadline", "width": "fill"]]]
+        }
+        let heading: [String: Any] = ["kind": "text", "text": "Never miss overtime or holiday pay again", "style": "title2", "weight": "bold"]
+        let list: [String: Any] = ["kind": "stack", "gap": "sm", "padding": ["top": "sm"], "children": [
+            line("Every report you need, as a spreadsheet or a PDF you can send"), line("Unlimited jobs and roles"), line("Payslip estimates as you go")]]
+        for width in stride(from: CGFloat(240), through: 340, by: 10) {
+            let wanted = try drawn([heading, list], in: CGSize(width: width, height: 5_000)).height
+            XCTAssertEqual(try drawn([heading, list], in: CGSize(width: width, height: wanted)).height, wanted, accuracy: 0.5, "\(width) wide")
+        }
+        XCTAssertEqual(try drawn([heading, ["kind": "spacer"], list], in: CGSize(width: 300, height: 600)).height, 600, accuracy: 0.5, "a spacer takes the rest")
+        XCTAssertLessThan(try drawn([heading, list], in: CGSize(width: 300, height: 60)).height, try drawn([heading, list], in: CGSize(width: 300, height: 5_000)).height, "too little is still shared out")
     }
 
     /// The line round a shape shows, as it does on the web: a white one on a white card has nothing else.

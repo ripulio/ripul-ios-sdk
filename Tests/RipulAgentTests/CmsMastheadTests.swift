@@ -1,6 +1,8 @@
 import XCTest
 import RipulTestSupport
-@testable import RipulAgent
+@testable import RipulAgentCore
+import RipulCmsCore
+@testable import RipulCmsUI
 
 /// Masthead styles, a page's masthead and how a form opens, against the table
 /// both renderers share: `chrome-extension/packages/shared-types/src/cmsMasthead.cases.json`
@@ -122,4 +124,19 @@ final class CmsMastheadTests: XCTestCase {
         XCTAssertFalse(CmsMastheadBlockView.shows(node, row: [:], runtime: runtime))
         XCTAssertTrue(CmsMastheadBlockView.shows(.object(["kind": .string("row")]), row: [:], runtime: runtime))
     }
+
+    /// The site's Back button is everybody's, unless it lets each person choose. A site that says nothing leaves it to them.
+    func testTheSiteChoosesTheBackButton() throws {
+        func back(_ theme: String, _ viewer: String?) throws -> CmsMasthead.BackStyle {
+            CmsMasthead.BackStyle.of(try JSONDecoder().decode(CmsPortalThemeConfig.self, from: Data(theme.utf8)), viewer: viewer)
+        }
+        let fixed = #"{"backButton":{"default":"arrow"}}"#, open = #"{"backButton":{"default":"arrow","viewerChoice":true}}"#
+        for viewer in [nil, "", "native", "arrow"] { XCTAssertEqual(try back(fixed, viewer), .arrow, "an old choice no longer counts") }
+        XCTAssertEqual(try back(open, "native"), .native)
+        for viewer in [nil, "", "a word from later"] { XCTAssertEqual(try back(open, viewer), .arrow) }
+        for (viewer, own) in [(nil, .native), ("", .native), ("arrow", .arrow)] as [(String?, CmsMasthead.BackStyle)] { XCTAssertEqual(try back("{}", viewer), own, "as before") }
+        XCTAssertEqual(try back(#"{"backButton":{"default":"swipe"}}"#, "arrow"), .native, "an unknown one is iOS's")
+        XCTAssertEqual(CmsMasthead.BackStyle.of(nil, viewer: "arrow"), .arrow)
+    }
+
 }

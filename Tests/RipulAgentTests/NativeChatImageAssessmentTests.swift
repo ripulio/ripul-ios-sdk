@@ -1,6 +1,7 @@
 import CoreGraphics
 import XCTest
-@testable import RipulAgent
+@testable import RipulAgentCore
+import RipulCmsEngine
 
 final class NativeChatImageAssessmentTests: XCTestCase {
 

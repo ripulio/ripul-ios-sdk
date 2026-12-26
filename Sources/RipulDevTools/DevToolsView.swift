@@ -1,6 +1,6 @@
 #if os(iOS) && !targetEnvironment(macCatalyst)
 import SwiftUI
-import RipulAgent
+import RipulAgentCore
 import RipulSites
 
 /// What the card opens: the tools, and which build this is.

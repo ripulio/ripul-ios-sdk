@@ -1,5 +1,10 @@
 import XCTest
-@testable import RipulAgent
+@testable import RipulAgentCore
+import RipulCmsCore
+import RipulCmsEngine
+@testable import RipulCmsUI
+import RipulThemeKit
+@testable import RipulUI
 
 final class CmsRichListTests: XCTestCase {
     func testSpecParsesDefaultsAndNestedSections() {

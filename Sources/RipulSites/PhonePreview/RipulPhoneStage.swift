@@ -1,7 +1,7 @@
 #if targetEnvironment(macCatalyst)
 import SwiftUI
 import UIKit
-import RipulAgent
+import RipulAgentCore
 
 /// A phone on a stage in the Mac app: `content` drawn as an iPhone of the chosen size would draw it,
 /// smaller where there is less room. The content is an app of its own: it gets none of the

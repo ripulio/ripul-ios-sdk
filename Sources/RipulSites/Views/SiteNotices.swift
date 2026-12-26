@@ -1,6 +1,6 @@
 #if os(iOS)
 import SwiftUI
-import RipulAgent
+import RipulCmsCore
 
 /// What is said over an open site until it is put away: Ripul's `site_notices` page.
 struct SiteNotices: View {

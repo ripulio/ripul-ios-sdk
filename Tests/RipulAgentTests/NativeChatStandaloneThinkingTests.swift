@@ -1,5 +1,6 @@
 import XCTest
-@testable import RipulAgent
+@testable import RipulAgentCore
+@testable import RipulCmsUI
 
 final class NativeChatStandaloneThinkingTests: XCTestCase {
     private func toolRow(_ id: String, name: String, timestamp: Double, thinking: String? = nil) -> [String: Any] {

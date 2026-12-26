@@ -1,5 +1,9 @@
 import XCTest
-@testable import RipulAgent
+@testable import RipulAgentCore
+import RipulCmsCore
+import RipulCmsEngine
+@testable import RipulCmsUI
+@testable import RipulUI
 
 final class SessionFamiliesTests: XCTestCase {
     private let now = Date(timeIntervalSince1970: 1_791_630_000)

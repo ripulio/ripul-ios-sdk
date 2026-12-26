@@ -1,6 +1,9 @@
 import XCTest
 import Combine
-@testable import RipulAgent
+@testable import RipulAgentCore
+import RipulCmsCore
+import RipulCmsEngine
+@testable import RipulCmsUI
 
 final class CmsDocumentTests: XCTestCase {
     typealias Transport = CmsDocumentTransport

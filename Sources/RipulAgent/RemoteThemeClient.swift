@@ -1,5 +1,6 @@
 import Foundation
 import CryptoKit
+import RipulCmsCore
 
 /// Loads a public theme without delaying launch. The last accepted server document is
 /// the publication baseline; a saved local draft is restored over it for preview.

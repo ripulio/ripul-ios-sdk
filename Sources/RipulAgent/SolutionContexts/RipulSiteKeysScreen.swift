@@ -77,7 +77,7 @@ public struct RipulSiteKeysScreen: View {
     @StateObject private var model: RipulSiteKeysModel
     @State private var editing: RipulSiteKeySummary?
 
-    init(siteKeysClient: RipulSiteKeysClient, contextsClient: RipulSolutionContextsClient) {
+    package init(siteKeysClient: RipulSiteKeysClient, contextsClient: RipulSolutionContextsClient) {
         _model = StateObject(wrappedValue: RipulSiteKeysModel(
             siteKeysClient: siteKeysClient,
             contextsClient: contextsClient

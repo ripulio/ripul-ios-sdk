@@ -1,6 +1,8 @@
 import SwiftUI
 import UIKit
-@testable import RipulAgent
+@testable import RipulAgentCore
+import RipulCmsEngine
+@testable import RipulCmsUI
 
 /// A message of the reader's own, and the reply streaming in after it, in a long
 /// chat that has sat quiet (Peter, 5 November 2026: "when the user's chat goes

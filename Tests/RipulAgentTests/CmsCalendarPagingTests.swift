@@ -1,6 +1,7 @@
 import XCTest
 import Combine
-@testable import RipulAgent
+@testable import RipulAgentCore
+@testable import RipulCmsUI
 
 /// The Calendar Strip's paging rules (CmsCalendarPaging): which week or month
 /// each of the pager's three pages shows, what a scroll at rest means, and the

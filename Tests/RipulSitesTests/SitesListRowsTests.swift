@@ -1,5 +1,7 @@
 import XCTest
-@testable import RipulAgent
+@testable import RipulAgentCore
+import RipulCmsCore
+@testable import RipulCmsUI
 @testable import RipulSites
 
 /// What the page of the sites is given to draw, and that the page asks for nothing else.

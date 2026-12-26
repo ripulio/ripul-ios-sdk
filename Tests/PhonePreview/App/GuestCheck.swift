@@ -1,7 +1,10 @@
 #if !targetEnvironment(macCatalyst)
 import SwiftUI
 import UIKit
-@testable import RipulAgent
+@testable import RipulAgentCore
+@testable import RipulUI
+@testable import RipulCmsScreens
+@testable import RipulCmsUI
 @testable import RipulSites
 
 /// `-mode guest -cms … -key … -origin … [-hold landscapeRight] [-filled 1]`: a public site open in Sites under tabs of the

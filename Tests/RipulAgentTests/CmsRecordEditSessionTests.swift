@@ -1,7 +1,10 @@
 import CryptoKit
 import XCTest
 import RipulTestSupport
-@testable import RipulAgent
+@testable import RipulAgentCore
+import RipulCmsCore
+import RipulCmsEngine
+@testable import RipulCmsUI
 
 /// Load the actual external definitions at run time. Both domains execute in
 /// one XCTest method and one process, including the same form resolution code.

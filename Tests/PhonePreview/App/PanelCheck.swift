@@ -1,6 +1,9 @@
 import SwiftUI
 import UIKit
-@testable import RipulAgent
+@testable import RipulAgentCore
+@testable import RipulCmsScreens
+@testable import RipulCmsUI
+@testable import RipulUI
 @testable import RipulSites
 
 /// `-mode panel -cms … -key … -origin … -out <folder> -kinds cards,agGrid [-dark 1]`: the editor with the first

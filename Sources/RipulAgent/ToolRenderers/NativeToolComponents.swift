@@ -1,4 +1,5 @@
 import SwiftUI
+import RipulCmsCore
 #if os(iOS)
 import UIKit
 #else
@@ -18,19 +19,19 @@ struct NativeToolSection<Content: View>: View {
 
 /// Shared source/output surface, just as ToolOutputBlock is shared on the web.
 /// Large output is progressively revealed; the full text remains copyable.
-struct NativeToolCodeBlock: View {
-    let text: String
-    var title: String?
+package struct NativeToolCodeBlock: View {
+    package let text: String
+    package var title: String?
     var titleFont: Font = .ripul(.headline)
-    var numbered = false
-    var firstLine = 1
-    var syntax: NativeToolCodeSyntax?
-    var compact = false
-    var preservesSource = false
-    var readLineNumbers = false
-    var commandBreakLines: [Int] = []
-    var commandPipeLines: [Int] = []
-    var identifier = "NativeTool.code"
+    package var numbered = false
+    package var firstLine = 1
+    package var syntax: NativeToolCodeSyntax?
+    package var compact = false
+    package var preservesSource = false
+    package var readLineNumbers = false
+    package var commandBreakLines: [Int] = []
+    package var commandPipeLines: [Int] = []
+    package var identifier = "NativeTool.code"
     @NativeRowState("code.visibleLines") private var visibleLines = 80
     @NativeRowState("code.wraps") private var wraps = false
     @State private var textWidth: CGFloat = 0
@@ -45,7 +46,7 @@ struct NativeToolCodeBlock: View {
     var codeScopeKey: String { title ?? identifier }
     var wrapsScopeKey: String { title ?? identifier }
 
-    var body: some View {
+    package var body: some View {
         let currentVisibleLines = _visibleLines.value(subscope: codeScopeKey)
         let currentWraps = _wraps.value(subscope: wrapsScopeKey)
         let clean = !preservesSource && (syntax == nil || syntax == .automatic) ? ToolValue.cleanTerminal(text) : text
@@ -304,6 +305,34 @@ struct NativeToolCodeBlock: View {
             }
             .fixedSize(horizontal: false, vertical: true)
         }
+    }
+
+    package init(
+        text: String,
+        title: String? = nil,
+        titleFont: Font = .ripul(.headline),
+        numbered: Bool = false,
+        firstLine: Int = 1,
+        syntax: NativeToolCodeSyntax? = nil,
+        compact: Bool = false,
+        preservesSource: Bool = false,
+        readLineNumbers: Bool = false,
+        commandBreakLines: [Int] = [],
+        commandPipeLines: [Int] = [],
+        identifier: String = "NativeTool.code"
+    ) {
+        self.text = text
+        self.title = title
+        self.titleFont = titleFont
+        self.numbered = numbered
+        self.firstLine = firstLine
+        self.syntax = syntax
+        self.compact = compact
+        self.preservesSource = preservesSource
+        self.readLineNumbers = readLineNumbers
+        self.commandBreakLines = commandBreakLines
+        self.commandPipeLines = commandPipeLines
+        self.identifier = identifier
     }
 }
 

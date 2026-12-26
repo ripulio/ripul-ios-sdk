@@ -1,5 +1,6 @@
 import XCTest
-@testable import RipulAgent
+@testable import RipulAgentCore
+@testable import RipulCmsUI
 
 /// What two pushes from the web app do to a chat on the native side: a status
 /// push ("is the agent running?") and an activity event ("what is it doing?").

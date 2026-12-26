@@ -1,4 +1,5 @@
 import Foundation
+import RipulCmsCore
 
 /// Feature switch for CMS Artefacts (`cms/v1`), on by default in v1.1 with instant kill-switch (`false`).
 public enum CmsArtefactFeature {

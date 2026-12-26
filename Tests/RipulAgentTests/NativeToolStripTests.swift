@@ -7,7 +7,8 @@ import WebKit
 #elseif os(macOS)
 import AppKit
 #endif
-@testable import RipulAgent
+@testable import RipulAgentCore
+@testable import RipulCmsUI
 
 final class NativeToolStripTests: XCTestCase {
     @MainActor func testStatusChangesKeepToolAndSummaryWidthsStable() {

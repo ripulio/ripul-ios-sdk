@@ -1,7 +1,10 @@
 #if targetEnvironment(macCatalyst)
 import SwiftUI
 import UIKit
-@testable import RipulAgent
+@testable import RipulAgentCore
+@testable import RipulCmsScreens
+@testable import RipulCmsUI
+@testable import RipulUI
 @testable import RipulSites
 
 /// The preview as the Mac app shows it, on a site anyone can open, with a stand-in for the list beside it.

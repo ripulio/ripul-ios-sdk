@@ -1,5 +1,5 @@
 import XCTest
-@testable import RipulAgent
+@testable import RipulAgentCore
 
 /// The hard, structural half of the one-way tool valve
 /// (docs/plans/native-tool-registry/phase-0-hard-gate-and-decision-record.md):

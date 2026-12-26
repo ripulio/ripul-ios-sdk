@@ -1,6 +1,8 @@
 import XCTest
 import UniformTypeIdentifiers
-@testable import RipulAgent
+@testable import RipulAgentCore
+@testable import RipulCmsUI
+@testable import RipulUI
 
 /// The composer's file rules, which mirror the web's
 /// (chrome-extension/src/utils/attachmentFileTypes.test.ts).

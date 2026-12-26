@@ -1,7 +1,7 @@
 #if os(iOS)
 import Combine
 import UIKit
-import RipulAgent
+import RipulCmsUI
 
 /// Editing on the phone itself: a tap selects a block, a drag moves it, and lines over the page
 /// say which. The page under it stays exactly as people see it: nothing in the site knows it is

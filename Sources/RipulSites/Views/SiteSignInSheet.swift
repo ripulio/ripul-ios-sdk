@@ -1,7 +1,7 @@
 #if os(iOS)
 import AuthenticationServices
 import SwiftUI
-import RipulAgent
+import RipulCmsUI
 
 /// Signing in at one of a site's websites, for the phones to show what that person sees. The form is the
 /// one the site describes, step by step, as its own website asks it.

@@ -1,5 +1,5 @@
 import XCTest
-@testable import RipulAgent
+@testable import RipulAgentCore
 
 /// The shape a simulator's viewer starts in, and whether its video followed a fold.
 @MainActor

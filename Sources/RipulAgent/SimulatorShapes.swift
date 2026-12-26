@@ -1,5 +1,6 @@
 import CoreGraphics
 import Foundation
+import RipulLiveStream
 
 /// The shape each simulator was last seen in: its screen's size and its frame.
 ///

@@ -1,7 +1,11 @@
 import XCTest
 import RipulTestSupport
 import SwiftUI
-@testable import RipulAgent
+@testable import RipulAgentCore
+import RipulCmsCore
+@testable import RipulCmsUI
+import RipulThemeKit
+@testable import RipulUI
 
 /// A site's own colours (docs/cms-theme-tokens.md) against what the web gives, from
 /// `chrome-extension/packages/shared-types/src/cmsThemeTokens.cases.json`: how a colour's

@@ -1,7 +1,8 @@
 #if canImport(UIKit)
 import XCTest
 import UIKit
-@testable import RipulAgent
+@testable import RipulAgentCore
+@testable import RipulCmsUI
 
 @MainActor
 final class ScreenSwitcherStoreTests: XCTestCase {

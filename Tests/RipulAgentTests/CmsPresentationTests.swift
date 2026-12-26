@@ -1,5 +1,8 @@
 import XCTest
-@testable import RipulAgent
+@testable import RipulAgentCore
+import RipulCmsCore
+@testable import RipulCmsUI
+import RipulThemeKit
 
 final class CmsPresentationTests: XCTestCase {
     typealias Row = [String: CmsJSON]

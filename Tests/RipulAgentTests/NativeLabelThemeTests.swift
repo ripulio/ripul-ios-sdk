@@ -1,7 +1,8 @@
 #if os(iOS)
 import XCTest
 import UIKit
-@testable import RipulAgent
+@testable import RipulAgentCore
+@testable import RipulCmsUI
 
 // Deliberately unrelated app vocabularies: the SDK must discover all names,
 // property paths and enum cases, never depend on the motivating host's model.

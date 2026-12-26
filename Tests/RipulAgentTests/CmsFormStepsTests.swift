@@ -1,6 +1,8 @@
 import XCTest
 import RipulTestSupport
-@testable import RipulAgent
+@testable import RipulAgentCore
+import RipulCmsCore
+@testable import RipulCmsUI
 
 /// Form steps, `showWhen`, waiting and creatable choices against the table
 /// both renderers share: `chrome-extension/packages/shared-types/src/cmsFormSteps.cases.json`

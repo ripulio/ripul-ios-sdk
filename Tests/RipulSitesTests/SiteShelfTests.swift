@@ -1,5 +1,7 @@
 import XCTest
-@testable import RipulAgent
+@testable import RipulAgentCore
+import RipulCmsCore
+@testable import RipulCmsUI
 @testable import RipulSites
 
 /// The list of sites: one card for each that stands by itself, in its folder, and a folder of their own for those put away.

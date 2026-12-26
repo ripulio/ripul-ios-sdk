@@ -363,7 +363,7 @@ public enum CmsWidgetTimeline {
     /// The moments to draw at: now, each row's start and end, where a countdown goes
     /// from days to a clock (and loses a day), and the next midnights.
     public static func dates(_ widget: CmsWidgetDeclaration, rows: [String: [[String: CmsJSON]]], now: Date,
-                             calendar: Calendar = .current) -> [Date] {
+                             calendar: Calendar = CmsCalendar.current) -> [Date] {
         var at = Set<Date>()
         for (name, source) in widget.data {
             for row in rows[name] ?? [] {
@@ -393,12 +393,12 @@ public enum CmsWidgetTimeline {
 
     /// How many days away a moment is, as people count them: on Tuesday, Thursday is 2 days
     /// away at any time of either day.
-    package static func days(from now: Date, to moment: Date, calendar: Calendar = .current) -> Int {
+    package static func days(from now: Date, to moment: Date, calendar: Calendar = CmsCalendar.current) -> Int {
         calendar.dateComponents([.day], from: calendar.startOfDay(for: now), to: calendar.startOfDay(for: moment)).day ?? 0
     }
 
     /// `{shift.starts|days}`.
-    static func dayWords(from now: Date, to moment: Date, calendar: Calendar = .current) -> String {
+    static func dayWords(from now: Date, to moment: Date, calendar: Calendar = CmsCalendar.current) -> String {
         switch days(from: now, to: moment, calendar: calendar) {
         case 0: return "Today"
         case 1: return "Tomorrow"

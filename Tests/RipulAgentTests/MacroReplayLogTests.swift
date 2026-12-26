@@ -1,5 +1,7 @@
 import XCTest
-@testable import RipulAgent
+@testable import RipulAgentCore
+@testable import RipulCmsUI
+@testable import RipulLiveStream
 
 /// The copy-log builder — the transcript a user pastes back when a replay
 /// misbehaves: per-step action (via + duration), selector summary, matched

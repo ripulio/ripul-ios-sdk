@@ -1,6 +1,8 @@
 #if os(iOS)
 import XCTest
-@testable import RipulAgent
+@testable import RipulAgentCore
+@testable import RipulCmsUI
+@testable import RipulUI
 
 @MainActor
 final class ElementColoursTests: XCTestCase {

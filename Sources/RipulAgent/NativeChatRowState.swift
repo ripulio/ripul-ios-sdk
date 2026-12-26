@@ -470,7 +470,7 @@ final class NativeRowFallbackStore<Value: Equatable> {
 @available(iOS 16.0, macOS 14.0, *)
 @MainActor
 @propertyWrapper
-struct NativeRowState<Value: Equatable>: DynamicProperty {
+package struct NativeRowState<Value: Equatable>: DynamicProperty {
     @Environment(\.nativeChatRowStateContext) private var context
     @State private var mountedFallbacks: [String: Value] = [:]
     @State private var localRevision: UInt64 = 0
@@ -479,18 +479,18 @@ struct NativeRowState<Value: Equatable>: DynamicProperty {
     private let componentId: String
     private let affectsHeight: Bool
 
-    init(wrappedValue: Value, _ componentId: String, affectsHeight: Bool = true) {
+    package init(wrappedValue: Value, _ componentId: String, affectsHeight: Bool = true) {
         self.defaultValue = wrappedValue
         self.componentId = componentId
         self.affectsHeight = affectsHeight
     }
 
-    var wrappedValue: Value {
+    package var wrappedValue: Value {
         get { value(subscope: nil) }
         nonmutating set { setValue(newValue, subscope: nil) }
     }
 
-    var projectedValue: Binding<Value> {
+    package var projectedValue: Binding<Value> {
         binding(subscope: nil)
     }
 

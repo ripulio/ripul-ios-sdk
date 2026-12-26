@@ -1,4 +1,5 @@
 import Foundation
+import RipulCmsCore
 
 // MARK: - Screen Element Parser (device_inspect_screen / device_query_elements / device_screen_audit)
 

@@ -1,6 +1,7 @@
 import Network
 import XCTest
-@testable import RipulAgent
+@testable import RipulAgentCore
+@testable import RipulLiveStream
 
 /// Stands in for the worker's `SupportRoom` and `ScreenRelayRoom`: a
 /// WebSocket server on this Mac that hands each binary message from one of

@@ -1,6 +1,10 @@
 import SwiftUI
 import UIKit
-@testable import RipulAgent
+@testable import RipulAgentCore
+import RipulCmsCore
+@testable import RipulCmsScreens
+@testable import RipulCmsUI
+@testable import RipulUI
 @testable import RipulSites
 
 /// A public site open in Sites with the theme editor in hand, nothing saved anywhere, and driven by `-do`.

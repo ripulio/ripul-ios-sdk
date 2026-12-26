@@ -1,5 +1,5 @@
 import Foundation
-import RipulAgent
+import RipulCmsCore
 
 /// Reading and writing a whole site's JSON quickly.
 ///

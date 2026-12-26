@@ -1,6 +1,6 @@
 import CoreGraphics
 import XCTest
-@testable import RipulAgent
+@testable import RipulAgentCore
 
 /// How the screens' two-finger swipe reads a pair of fingers: up opens the
 /// overview, sideways slides between screens, and a pinch or a swipe down is

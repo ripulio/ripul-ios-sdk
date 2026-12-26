@@ -74,11 +74,11 @@ struct BugChipFlowLayout: Layout {
 
 /// 1-tap tinted selector for `BugKind` (Bug / Feature / Improvement), avoiding a buried dropdown for 3 items.
 @available(iOS 26.0, *)
-struct BugKindSegmentedPicker: View {
-    @Binding var selection: BugKind
-    var disabled: Bool = false
+package struct BugKindSegmentedPicker: View {
+    @Binding package var selection: BugKind
+    package var disabled: Bool = false
 
-    var body: some View {
+    package var body: some View {
         HStack(spacing: 6) {
             ForEach(BugKind.allCases, id: \.self) { kind in
                 let selected = selection == kind
@@ -112,6 +112,11 @@ struct BugKindSegmentedPicker: View {
                 .uiKitIdentifier("BugEditor.kind.\(kind.rawValue)")
             }
         }
+    }
+
+    package init(selection: Binding<BugKind>, disabled: Bool = false) {
+        self._selection = selection
+        self.disabled = disabled
     }
 }
 
@@ -162,20 +167,20 @@ struct BugPropertyTileLabel: View {
 
 /// Always-labeled text input with a clear (`×`) button and optional quick-pick suggestion chips.
 @available(iOS 26.0, *)
-struct BugLabeledTextField: View {
-    let label: String
-    let placeholder: String
-    @Binding var text: String
-    var icon: String? = nil
-    var monospace: Bool = false
-    var autocapitalization: TextInputAutocapitalization = .sentences
-    var disableAutocorrection: Bool = false
-    var disabled: Bool = false
-    var suggestions: [String] = []
-    var suggestionTint: Color = .accentColor
-    var identifier: String = ""
+package struct BugLabeledTextField: View {
+    package let label: String
+    package let placeholder: String
+    @Binding package var text: String
+    package var icon: String? = nil
+    package var monospace: Bool = false
+    package var autocapitalization: TextInputAutocapitalization = .sentences
+    package var disableAutocorrection: Bool = false
+    package var disabled: Bool = false
+    package var suggestions: [String] = []
+    package var suggestionTint: Color = .accentColor
+    package var identifier: String = ""
 
-    var body: some View {
+    package var body: some View {
         VStack(alignment: .leading, spacing: 6) {
             Text(label)
                 .font(.ripul(.caption, weight: .semibold))
@@ -234,24 +239,50 @@ struct BugLabeledTextField: View {
             }
         }
     }
+
+    package init(
+        label: String,
+        placeholder: String,
+        text: Binding<String>,
+        icon: String? = nil,
+        monospace: Bool = false,
+        autocapitalization: TextInputAutocapitalization = .sentences,
+        disableAutocorrection: Bool = false,
+        disabled: Bool = false,
+        suggestions: [String] = [],
+        suggestionTint: Color = .accentColor,
+        identifier: String = ""
+    ) {
+        self.label = label
+        self.placeholder = placeholder
+        self._text = text
+        self.icon = icon
+        self.monospace = monospace
+        self.autocapitalization = autocapitalization
+        self.disableAutocorrection = disableAutocorrection
+        self.disabled = disabled
+        self.suggestions = suggestions
+        self.suggestionTint = suggestionTint
+        self.identifier = identifier
+    }
 }
 
 /// Interactive chip token editor for bug Labels and Linked Files.
 /// Supports adding tokens on Return/comma/button, one-tap removal (`×`), max-count guard,
 /// and quick-add suggestions from existing project items.
 @available(iOS 26.0, *)
-struct BugTagChipEditor: View {
-    let label: String
-    let placeholder: String
-    @Binding var items: [String]
-    var suggestions: [String] = []
-    var maxItems: Int = 10
-    var maxLength: Int = 40
-    var lowercase: Bool = true
-    var monospace: Bool = false
-    var icon: String = "tag"
-    var disabled: Bool = false
-    var identifier: String = ""
+package struct BugTagChipEditor: View {
+    package let label: String
+    package let placeholder: String
+    @Binding package var items: [String]
+    package var suggestions: [String] = []
+    package var maxItems: Int = 10
+    package var maxLength: Int = 40
+    package var lowercase: Bool = true
+    package var monospace: Bool = false
+    package var icon: String = "tag"
+    package var disabled: Bool = false
+    package var identifier: String = ""
 
     @State private var draft = ""
 
@@ -261,7 +292,7 @@ struct BugTagChipEditor: View {
         }
     }
 
-    var body: some View {
+    package var body: some View {
         VStack(alignment: .leading, spacing: 8) {
             HStack {
                 Text(label)
@@ -376,6 +407,32 @@ struct BugTagChipEditor: View {
         }
         guard !items.contains(where: { $0.caseInsensitiveCompare(cleaned) == .orderedSame }) else { return }
         items.append(cleaned)
+    }
+
+    package init(
+        label: String,
+        placeholder: String,
+        items: Binding<[String]>,
+        suggestions: [String] = [],
+        maxItems: Int = 10,
+        maxLength: Int = 40,
+        lowercase: Bool = true,
+        monospace: Bool = false,
+        icon: String = "tag",
+        disabled: Bool = false,
+        identifier: String = ""
+    ) {
+        self.label = label
+        self.placeholder = placeholder
+        self._items = items
+        self.suggestions = suggestions
+        self.maxItems = maxItems
+        self.maxLength = maxLength
+        self.lowercase = lowercase
+        self.monospace = monospace
+        self.icon = icon
+        self.disabled = disabled
+        self.identifier = identifier
     }
 }
 #endif

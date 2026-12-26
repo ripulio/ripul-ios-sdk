@@ -1,6 +1,6 @@
 import WebKit
 import XCTest
-@testable import RipulAgent
+@testable import RipulAgentCore
 
 @MainActor
 final class SessionListDropoutCacheTests: XCTestCase {

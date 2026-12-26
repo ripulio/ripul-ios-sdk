@@ -1,7 +1,9 @@
 #if os(macOS)
 import WebKit
 import XCTest
-@testable import RipulAgent
+@testable import RipulAgentCore
+import RipulCmsEngine
+@testable import RipulCmsUI
 
 /// Pins what every AgentBridge call into the page sends and hands back.
 ///

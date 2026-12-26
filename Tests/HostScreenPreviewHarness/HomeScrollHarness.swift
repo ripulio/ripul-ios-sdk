@@ -1,5 +1,6 @@
 import SwiftUI
-@testable import RipulAgent
+@testable import RipulAgentCore
+@testable import RipulCmsUI
 
 /// Ripul's Home as far as scrolling goes (2 November 2026, Peter: "Scrolling
 /// the Home Screen, it jumps around"): the real Jump back in

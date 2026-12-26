@@ -1,6 +1,6 @@
 import WebKit
 import XCTest
-@testable import RipulAgent
+@testable import RipulAgentCore
 
 /// A send whose answer is lost: the page reloads under it, hands back
 /// something WebKit cannot convert, has not started yet, or never answers.

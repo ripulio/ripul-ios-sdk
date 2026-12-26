@@ -1,5 +1,5 @@
 import XCTest
-@testable import RipulAgent
+@testable import RipulAgentCore
 
 final class WaitingOnYouButtonPlacementTests: XCTestCase {
     private let screen = CGRect(x: 0, y: 0, width: 393, height: 852)

@@ -1,5 +1,5 @@
 import XCTest
-@testable import RipulAgent
+@testable import RipulAgentCore
 
 /// The rules behind the session list's batch Tag action: which tags the editor
 /// starts with, and how one session's tags change when the batch is saved.

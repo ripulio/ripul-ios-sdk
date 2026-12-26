@@ -1,6 +1,7 @@
 import SwiftUI
 import XCTest
-@testable import RipulAgent
+@testable import RipulAgentCore
+@testable import RipulCmsUI
 @testable import RipulCmsCore
 
 /// The `ring` node, resolved as the web's (`cmsPrimitives.test.ts`, "resolves and validates ring, …") and drawn within

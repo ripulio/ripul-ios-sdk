@@ -5,7 +5,10 @@ import MarkdownUI
 import AppKit
 import SwiftUI
 #endif
-@testable import RipulAgent
+@testable import RipulAgentCore
+import RipulCmsCore
+import RipulCmsEngine
+@testable import RipulCmsUI
 
 final class NativeChatRenderingTests: XCTestCase {
     private func fixtures(_ key: String) throws -> [[String: Any]] {

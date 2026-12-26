@@ -1,6 +1,6 @@
 #if os(iOS)
 import CoreGraphics
-import RipulAgent
+import RipulCmsUI
 
 /// What was seen of the picked thing on the page, as it was picked.
 struct SiteSeen: Equatable {

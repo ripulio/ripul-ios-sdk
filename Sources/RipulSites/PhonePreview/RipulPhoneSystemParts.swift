@@ -1,7 +1,7 @@
 #if targetEnvironment(macCatalyst)
 import ObjectiveC
 import UIKit
-import RipulAgent
+import RipulAgentCore
 
 /// Makes iOS draw its own parts inside a phone preview: popovers, sheets, the tab bar and wheels.
 ///

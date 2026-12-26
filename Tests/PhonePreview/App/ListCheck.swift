@@ -1,7 +1,11 @@
 #if targetEnvironment(macCatalyst)
 import SwiftUI
 import UIKit
-@testable import RipulAgent
+@testable import RipulAgentCore
+@testable import RipulUI
+import RipulCmsCore
+@testable import RipulCmsScreens
+@testable import RipulCmsUI
 @testable import RipulSites
 
 /// `-mode list -out <folder> [-dark 1]`: the Mac's list of sites, made up, in each of its views, and the page of a folder.

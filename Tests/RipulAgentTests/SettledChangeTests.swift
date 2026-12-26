@@ -1,6 +1,7 @@
 import SwiftUI
 import XCTest
-@testable import RipulAgent
+@testable import RipulAgentCore
+@testable import RipulUI
 
 /// Two changes in one frame, as Ripul's left-hand menu has them at every launch: the account turns out to be an
 /// admin, and the rows an admin has come with it (B170).

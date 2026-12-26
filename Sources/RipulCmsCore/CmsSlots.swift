@@ -9,7 +9,7 @@ package enum CmsSlots {
     /// `{today}` and `{timeOfDay}` on the viewer's clock and calendar (see
     /// `CmsLevers.builtIn`). nil for any other name.
     package static func builtIn(_ name: String, format: String?, now: Date = CmsSlots.now(),
-                                calendar: Calendar = .current) -> String? {
+                                calendar: Calendar = CmsCalendar.current) -> String? {
         switch name {
         case "today":
             // Formatted directly as a date, not through the column format

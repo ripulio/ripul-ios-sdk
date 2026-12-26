@@ -30,9 +30,17 @@ A page's `masthead.trailing` is a primitives node, such as a gear with a `tap`, 
 
 ### Choosing a Back button on iPhone
 
-An iOS host can supply its own arrow with `.cmsBackArrow(Image("BackArrow"))` on `CmsAppView`. Put a `deviceSetting` block in Settings with `setting` set to `backButtonStyle`. Its optional `label`, `nativeLabel` and `arrowLabel` name the control and its two choices. The control appears only when the host supplies artwork.
+An iOS host can supply its own arrow with `.cmsBackArrow(Image("BackArrow"))` on `CmsAppView`. The site says which one people get (from SDK 0.10.15):
 
-The iOS button is the default. Each site stores its choice on this device separately from the form presentation preference. The choice applies to pushed pages, forms and nested choices. It leaves sheet dismissal and the confirmation for unsaved changes in place. Keep the visible arrow inside a 44-point touch target and centre the leading title and optional subtitle together against that row.
+```json
+"theme": { "backButton": { "default": "arrow" } }
+```
+
+`native` (or nothing) is iOS's own. Without artwork from the host it is iOS's whatever the site says. `"viewerChoice": true` lets each person choose, starting from the site's; without it a choice they made before no longer counts. A site with no `backButton` leaves it to them, as before, and starts with iOS's.
+
+To let people choose, put a `deviceSetting` block in Settings with `setting` set to `backButtonStyle`. Its optional `label`, `nativeLabel` and `arrowLabel` name the control and its two choices. The control appears only when the host supplies artwork.
+
+Each site stores its choice on this device separately from the form presentation preference. The choice applies to pushed pages, forms and nested choices. It leaves sheet dismissal and the confirmation for unsaved changes in place. Keep the visible arrow inside a 44-point touch target and centre the leading title and optional subtitle together against that row.
 
 ### A light status bar and Back, before iOS 27
 

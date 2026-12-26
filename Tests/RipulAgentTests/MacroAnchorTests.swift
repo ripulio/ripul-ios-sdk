@@ -1,5 +1,6 @@
 import XCTest
-@testable import RipulAgent
+@testable import RipulAgentCore
+@testable import RipulCmsUI
 
 /// Pins the anchor math — pure Foundation, so these run under plain
 /// `swift test` on macOS. The invariants that matter:

@@ -1,6 +1,8 @@
 import SwiftUI
 import XCTest
-@testable import RipulAgent
+@testable import RipulAgentCore
+@testable import RipulCmsUI
+@testable import RipulUI
 
 /// Ranking, tie-breaking, case normalization, toggle rules, and single-row
 /// header layout for the agents list's top-5 quick-filter tag tabs.

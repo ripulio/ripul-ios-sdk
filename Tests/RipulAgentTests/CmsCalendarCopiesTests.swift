@@ -1,6 +1,8 @@
 import Combine
 import XCTest
-@testable import RipulAgent
+@testable import RipulAgentCore
+import RipulCmsEngine
+@testable import RipulCmsUI
 @testable import RipulCmsCore
 
 /// Things of a person's own on the site, copied into their calendar (docs/architecture/cmsCalendarCopies.md).

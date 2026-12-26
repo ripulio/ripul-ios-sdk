@@ -2,7 +2,11 @@
 import SwiftUI
 import UIKit
 import XCTest
-@testable import RipulAgent
+@testable import RipulAgentCore
+import RipulCmsCore
+@testable import RipulCmsScreens
+@testable import RipulCmsUI
+@testable import RipulUI
 
 /// The cold card in job627's assistant row grew 178 -> 278 points during a flick.
 final class NativeMarkdownCmsScrollTests: XCTestCase {

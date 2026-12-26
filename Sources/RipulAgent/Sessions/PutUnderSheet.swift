@@ -6,7 +6,7 @@ import SwiftUI
 /// its notes and tags like any chat, and the chats moved into it move, fold
 /// and archive with it as the chats an agent started do.
 @available(iOS 26.0, macOS 26.0, *)
-struct PutUnderSheet: View {
+package struct PutUnderSheet: View {
     let sessions: [UnifiedSession]
     /// The chats the selection can move into: none of the chats being moved,
     /// and nothing that is under any of them.
@@ -16,7 +16,7 @@ struct PutUnderSheet: View {
     var onMoveToTopLevel: (() -> Void)? = nil
     let onPick: (UnifiedSession) -> Void
 
-    init(
+    package init(
         sessions: [UnifiedSession],
         candidates: [UnifiedSession],
         onMoveToTopLevel: (() -> Void)? = nil,
@@ -75,7 +75,7 @@ struct PutUnderSheet: View {
         [chat.machineName, chat.projectName].compactMap { $0 }.filter { !$0.isEmpty }.joined(separator: " · ")
     }
 
-    var body: some View {
+    package var body: some View {
         NavigationStack {
             List {
                 if showsTopLevel, let onMoveToTopLevel {

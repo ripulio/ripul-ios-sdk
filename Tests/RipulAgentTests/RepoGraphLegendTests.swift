@@ -1,5 +1,7 @@
 import XCTest
-@testable import RipulAgent
+@testable import RipulAgentCore
+@testable import RipulCmsUI
+@testable import RipulRepoNavigator
 
 /// Legend chips: one per named line, a chip for every hidden branch, and an
 /// order that holds still while branches are hidden and shown.

@@ -1,6 +1,6 @@
 #if os(iOS)
 import SwiftUI
-import RipulAgent
+import RipulAgentCore
 
 /// A way of working on a site: what stands on each side of the desk, and what a tap on a phone
 /// means. Blocks is one, Theme another. A new one is a file of its own and a line in

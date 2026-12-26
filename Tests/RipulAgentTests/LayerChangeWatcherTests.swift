@@ -1,7 +1,7 @@
 #if os(iOS)
 import QuartzCore
 import XCTest
-@testable import RipulAgent
+@testable import RipulAgentCore
 
 /// The change watcher reports a layer as changed only when one of its values did.
 /// UIKit's Liquid Glass lens keeps NaN as its corner radius, and a still lens read as

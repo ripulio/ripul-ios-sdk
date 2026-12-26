@@ -1,5 +1,7 @@
 import XCTest
-@testable import RipulAgent
+@testable import RipulAgentCore
+@testable import RipulCmsUI
+@testable import RipulRepoNavigator
 
 /// First-parent heritage: the branch's own line, merge-ins as one-row stubs.
 final class RepoGraphFocusTests: XCTestCase {

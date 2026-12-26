@@ -3,7 +3,9 @@ import SwiftUI
 #if os(iOS)
 import UIKit
 #endif
-@testable import RipulAgent
+@testable import RipulAgentCore
+import RipulCmsEngine
+@testable import RipulCmsUI
 
 final class NativeChatStreamDesignTests: XCTestCase {
 

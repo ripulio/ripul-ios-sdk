@@ -1,5 +1,7 @@
 import XCTest
-@testable import RipulAgent
+@testable import RipulAgentCore
+import RipulCmsEngine
+@testable import RipulCmsUI
 
 /// Older Chats at the end of the session list: the pages a Mac is read for on
 /// one tap (`RipulSessionListModel.pageOlder`) and how they join its newest

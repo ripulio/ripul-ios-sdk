@@ -1,5 +1,6 @@
 import XCTest
-@testable import RipulAgent
+@testable import RipulAgentCore
+@testable import RipulLiveStream
 
 /// Phase-3 (automation-macros): `RipulMacroClient`'s request shape and
 /// response decoding, mocked via a globally-registered `URLProtocol` — the

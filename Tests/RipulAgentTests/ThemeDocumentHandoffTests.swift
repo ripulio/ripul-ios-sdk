@@ -1,6 +1,8 @@
 import WebKit
 import XCTest
-@testable import RipulAgent
+@testable import RipulAgentCore
+import RipulCmsCore
+import RipulThemeKit
 
 /// The handoff of the adopted theme document from the native shell to the page
 /// (`AgentBridge.syncThemeDocument`): what is sent, when, and what is not.

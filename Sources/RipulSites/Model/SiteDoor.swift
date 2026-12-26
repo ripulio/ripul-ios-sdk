@@ -1,5 +1,5 @@
 import Foundation
-import RipulAgent
+import RipulCmsUI
 
 /// A website whose people have accounts of their own to sign in with: the site's, or that of one that
 /// shows its pages. WAC Next's app has none, and the website that shows the same pages does.

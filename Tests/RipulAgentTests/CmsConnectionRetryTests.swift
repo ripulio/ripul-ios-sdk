@@ -1,5 +1,6 @@
 import XCTest
-@testable import RipulAgent
+@testable import RipulAgentCore
+@testable import RipulCmsUI
 
 /// A request can fail while the system says the phone is connected: a weak signal, or a server that is away for a
 /// moment. The system then has no change to report when requests work again.

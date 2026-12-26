@@ -1,5 +1,5 @@
 import XCTest
-@testable import RipulAgent
+@testable import RipulAgentCore
 
 /// A project's picture (Peter, 26 November 2026: "the image of the lead artefact for the project, or the user can set an
 /// icon from sf symbols for the project image"): what the list says it is drawn from, and the symbols offered.

@@ -1,6 +1,6 @@
 #if os(iOS)
 import SwiftUI
-import RipulAgent
+import RipulCmsCore
 
 /// One line of a list of settings, known before it is drawn.
 ///

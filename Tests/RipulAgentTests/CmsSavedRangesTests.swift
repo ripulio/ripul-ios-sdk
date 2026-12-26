@@ -1,6 +1,8 @@
 import XCTest
 import RipulTestSupport
-@testable import RipulAgent
+@testable import RipulAgentCore
+import RipulCmsCore
+@testable import RipulCmsUI
 
 /// Hours kept to use again put in a list of hours (`cmsSavedRanges.cases.json`), and a time whose day says nothing
 /// (`cmsTimeOnly.cases.json`): both tables are the web's too.

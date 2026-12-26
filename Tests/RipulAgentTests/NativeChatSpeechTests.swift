@@ -1,5 +1,6 @@
 import XCTest
-@testable import RipulAgent
+@testable import RipulAgentCore
+@testable import RipulCmsUI
 
 final class NativeChatSpeechTests: XCTestCase {
     private func call(_ name: String = "mcp__ripul_tools__device_speak", text: String = "Here is the spoken reply.", status: String = "pending", result: String? = nil) throws -> ToolCallDetail {

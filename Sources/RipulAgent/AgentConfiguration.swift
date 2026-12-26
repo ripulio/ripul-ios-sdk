@@ -1,5 +1,6 @@
 import Foundation
 import WebKit
+import RipulCmsCore
 
 public enum AgentTheme: String {
     case light, dark, system

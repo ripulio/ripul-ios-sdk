@@ -20,11 +20,11 @@ public extension Notification.Name {
 /// what makes `RipulAgentConsole.refreshMacroTools()` register it under
 /// `.endUser` instead of `.developer` on the next refresh.
 @available(iOS 16.0, *)
-struct MacroLibraryScreen: View {
-    let client: RipulMacroClient
+package struct MacroLibraryScreen: View {
+    package let client: RipulMacroClient
     /// Called after any create/publish/delete so the caller can re-run
     /// `refreshMacroTools()` — the screen doesn't own the registry itself.
-    let onChange: () -> Void
+    package let onChange: () -> Void
 
     @State private var macros: [RipulMacro] = []
     @State private var isLoading = true
@@ -33,7 +33,7 @@ struct MacroLibraryScreen: View {
     @State private var editingMacro: RipulMacro?
     @Environment(\.dismiss) private var dismiss
 
-    var body: some View {
+    package var body: some View {
         NavigationStack {
             Group {
                 if isLoading {
@@ -202,6 +202,11 @@ struct MacroLibraryScreen: View {
         } catch {
             errorMessage = error.localizedDescription
         }
+    }
+
+    package init(client: RipulMacroClient, onChange: @escaping () -> Void) {
+        self.client = client
+        self.onChange = onChange
     }
 }
 

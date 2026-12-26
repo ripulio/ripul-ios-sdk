@@ -1,5 +1,7 @@
 import XCTest
-@testable import RipulAgent
+@testable import RipulAgentCore
+import RipulCmsCore
+@testable import RipulCmsUI
 import RipulTestSupport
 
 /// Addresses that open a page of the site's own app, on the cases the web's linter is held to (cmsSiteLinks.test.ts).

@@ -3,7 +3,7 @@ import XCTest
 #if canImport(UIKit)
 import UIKit
 #endif
-@testable import RipulAgent
+@testable import RipulAgentCore
 
 private final class SpeechHTTPFixture: URLProtocol {
     static var handler: ((URLRequest) throws -> (Int, Data))?

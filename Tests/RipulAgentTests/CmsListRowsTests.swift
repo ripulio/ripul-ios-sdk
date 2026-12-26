@@ -1,6 +1,7 @@
 import XCTest
 import SwiftUI
-@testable import RipulAgent
+@testable import RipulAgentCore
+@testable import RipulCmsUI
 @testable import RipulCmsCore
 
 /// Richer list rows (plan docs/plans/cms-list-rows.md): a grid's `listRow`,

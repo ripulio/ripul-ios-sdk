@@ -1,5 +1,6 @@
 import XCTest
-@testable import RipulAgent
+@testable import RipulAgentCore
+@testable import RipulCmsUI
 
 final class NativeTrainSnapshotTests: XCTestCase {
   func testDecodesAMovingTrain() throws {

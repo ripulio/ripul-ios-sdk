@@ -1,5 +1,6 @@
 import XCTest
-@testable import RipulAgent
+@testable import RipulAgentCore
+@testable import RipulCmsUI
 
 /// Regression cover for CLI/API classification in the quick-launch strip and
 /// picker.

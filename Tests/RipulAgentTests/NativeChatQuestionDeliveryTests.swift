@@ -1,5 +1,7 @@
 import XCTest
-@testable import RipulAgent
+@testable import RipulAgentCore
+@testable import RipulCmsUI
+@testable import RipulLiveStream
 
 @MainActor
 final class NativeChatQuestionDeliveryTests: XCTestCase {

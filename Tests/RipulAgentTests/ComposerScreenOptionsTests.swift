@@ -1,7 +1,9 @@
 import XCTest
 import CoreGraphics
 import ImageIO
-@testable import RipulAgent
+@testable import RipulAgentCore
+import RipulCmsEngine
+@testable import RipulCmsUI
 
 final class ComposerScreenOptionsTests: XCTestCase {
     private func snapshot(text: String? = "Shift: 01:00–02:00", configuration: RipulScreenContextConfiguration = .init()) -> RipulScreenContextSnapshot {

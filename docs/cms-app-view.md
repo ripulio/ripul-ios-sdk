@@ -6,7 +6,7 @@ Peter, 27 October 2026: "an apps button bar that acts a first class button bar i
 
 **The rule everything rests on:** the bar is the system's `TabView`, never a drawing of one, and nothing restyles its surface: no `UITabBarAppearance`, no background, no shadow. The site's theme may set the tint (when it names a primary colour) and nothing else. On 27 October, WAC's own 3.0.0 builds needed two fixes because an appearance override turned iOS 26's glass bar into a flat white slab, and hiding the bar left a blank band. With the system's own bar, almost every convention below comes from iOS, and keeps up with each release.
 
-Code: `Sources/RipulAgent/CmsRender/CmsAppView.swift` (the view, iOS only) and `CmsTabBar.swift` (decoding, which tabs a person gets, routing, the re-tap rule; on every platform, so it is tested on the Mac).
+Code: `Sources/RipulCmsUI/CmsAppView.swift` (the view, iOS only) and `CmsTabBar.swift` (decoding, which tabs a person gets, routing, the re-tap rule; on every platform, so it is tested on the Mac).
 
 ## The API
 

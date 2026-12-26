@@ -1,5 +1,7 @@
 import XCTest
-@testable import RipulAgent
+@testable import RipulAgentCore
+@testable import RipulCmsUI
+@testable import RipulLiveStream
 
 final class LiveStreamDatagramFlightTests: XCTestCase {
     private typealias Flight = LiveStreamDatagramFlight<Int>

@@ -1,4 +1,5 @@
 import SwiftUI
+import RipulCmsCore
 
 /// Site addresses and Cloudflare domain onboarding, shared by iPhone and Mac Catalyst.
 /// Powered by the `ripul-app` CMS `domains` page (`SiteDomainsCmsHostDataBuilder`),
@@ -13,8 +14,8 @@ public struct SiteDomainsScreen: View {
     @Environment(\.openURL) private var openURL
     private let cmsId: String?
 
-    public init(clientConfig: CmsClientConfig, cmsId: String? = nil) {
-        _model = StateObject(wrappedValue: SiteDomainsModel(config: clientConfig))
+    public init(getToken: @escaping () async -> String?, baseURL: String = RipulDomain.llmProxyURL, cmsId: String? = nil) {
+        _model = StateObject(wrappedValue: SiteDomainsModel(client: SiteDomainsClient(getToken: getToken, baseURL: baseURL)))
         self.cmsId = cmsId
     }
     private struct AddressEditorChoice: Identifiable {
@@ -28,13 +29,9 @@ public struct SiteDomainsScreen: View {
             error: model.error,
             busy: model.busy
         )
-        CmsPageView(
-            cmsId: RipulFirstPartyCms.ripulAppCmsId,
+        RipulCmsPage(
             pageSlug: "domains",
-            clientConfig: cmsConfig.clientConfig(),
-            visitorSiteKey: cmsConfig.siteKey,
             edgeSwipeEnabled: false,
-            themeSource: .host,
             authReady: true,
             hostData: hostData,
             hostActionHandler: handleAction,

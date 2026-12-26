@@ -2,7 +2,9 @@
 import XCTest
 import SwiftUI
 import UIKit
-@testable import RipulAgent
+@testable import RipulAgentCore
+@testable import RipulCmsUI
+@testable import RipulUI
 @testable import RipulThemeKit
 
 // The engine (RipulThemeEngine, RipulThemeDocument, NativeTextTheme) is

@@ -1,7 +1,7 @@
 #if os(iOS)
 import ImageIO
 import UIKit
-import RipulAgent
+import RipulAgentCore
 
 /// Each site's home page as it last looked on this device, for the list of sites. Pictures only: a
 /// site nobody has opened here has none, and losing them loses nothing.

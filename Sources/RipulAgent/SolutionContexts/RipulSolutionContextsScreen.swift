@@ -101,9 +101,14 @@ final class RipulSolutionContextsModel: ObservableObject {
 /// The tool sources the membership picker offers. Collections come from the
 /// collections API; native tools from the host's registry (via the editor
 /// catalogs the console already builds).
-struct RipulContextToolSources {
-    let collections: () async -> [String]           // collection names
-    let catalogs: () -> [RipulToolCatalog]          // native surfaces (registry + console channel)
+package struct RipulContextToolSources {
+    package let collections: () async -> [String]           // collection names
+    package let catalogs: () -> [RipulToolCatalog]          // native surfaces (registry + console channel)
+
+    package init(collections: @escaping () async -> [String], catalogs: @escaping () -> [RipulToolCatalog]) {
+        self.collections = collections
+        self.catalogs = catalogs
+    }
 }
 
 @available(iOS 16.0, *)
@@ -114,7 +119,7 @@ public struct RipulSolutionContextsScreen: View {
     @State private var creating = false
     @State private var editing: RipulSolutionContext?
 
-    init(client: RipulSolutionContextsClient, sources: RipulContextToolSources) {
+    package init(client: RipulSolutionContextsClient, sources: RipulContextToolSources) {
         _model = StateObject(wrappedValue: RipulSolutionContextsModel(client: client))
         self.sources = sources
     }

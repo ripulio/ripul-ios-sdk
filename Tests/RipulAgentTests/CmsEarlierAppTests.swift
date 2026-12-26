@@ -1,5 +1,6 @@
 import XCTest
-@testable import RipulAgent
+@testable import RipulAgentCore
+@testable import RipulCmsUI
 @testable import RipulCmsCore
 
 /// What an app of the same name before this one left on a phone (docs/architecture/cmsEarlierApp.md).

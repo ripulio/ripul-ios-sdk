@@ -1,5 +1,8 @@
 import XCTest
-@testable import RipulAgent
+@testable import RipulAgentCore
+import RipulCmsCore
+import RipulCmsEngine
+@testable import RipulCmsUI
 
 /// Signing in with a site's own accounts, against replies in the shapes the worker's route gives
 /// (chrome-extension/packages/api/src/siteKeys/siteBackendSignIn.ts).

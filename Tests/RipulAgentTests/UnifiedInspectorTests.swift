@@ -2,7 +2,10 @@
 import XCTest
 import UIKit
 import WebKit
-@testable import RipulAgent
+@testable import RipulAgentCore
+@testable import RipulCmsUI
+@testable import RipulRepoNavigator
+@testable import RipulUI
 
 @MainActor
 final class UnifiedInspectorTests: XCTestCase {

@@ -1,6 +1,7 @@
 import Foundation
 import MarkdownUI
 import SwiftUI
+import RipulCmsCore
 #if canImport(WebKit)
 import WebKit
 #endif

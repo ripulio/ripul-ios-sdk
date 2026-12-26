@@ -1,5 +1,5 @@
 import XCTest
-@testable import RipulAgent
+@testable import RipulAgentCore
 
 /// What the Permissions screen shows for each thing a member holds in every chat on the owner's Mac.
 /// Peter, 29 October 2026: "Across the board we need options of broader longer scopes", so devices, simulators,

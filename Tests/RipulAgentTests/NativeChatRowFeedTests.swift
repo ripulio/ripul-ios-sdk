@@ -1,6 +1,6 @@
 import XCTest
 import Combine
-@testable import RipulAgent
+@testable import RipulAgentCore
 
 /// While the owned list takes rows from `rowsDidChange`, a streamed update reaches it
 /// without announcing a change to the store's observers, so the chat view's body does

@@ -1,5 +1,6 @@
 import XCTest
-@testable import RipulAgent
+@testable import RipulAgentCore
+@testable import RipulCmsUI
 
 /// A coding agent's sign-in notice in a chat (NativeAgentSignIn): which agent and Mac its
 /// buttons are for, the account link Sign in opens, and the buttons going once the chat

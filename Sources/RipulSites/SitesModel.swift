@@ -1,7 +1,8 @@
 #if os(iOS)
 import Combine
 import SwiftUI
-import RipulAgent
+import RipulAgentCore
+import RipulCmsUI
 
 /// The list of sites, what of it is open, and what is asked about it.
 @MainActor

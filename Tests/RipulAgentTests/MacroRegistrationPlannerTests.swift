@@ -1,5 +1,5 @@
 import XCTest
-@testable import RipulAgent
+@testable import RipulAgentCore
 
 /// Phase-4 (automation-macros): `MacroRegistrationPlanner`'s dedup + publish
 /// partition — pure `RipulMacro` in/out, no `MacroTool`/UIKit, so testable

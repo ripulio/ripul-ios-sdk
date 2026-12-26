@@ -1,6 +1,7 @@
 import XCTest
 import RipulTestSupport
-@testable import RipulAgent
+@testable import RipulAgentCore
+import RipulCmsCore
 
 /// The elapsed timer against the table both renderers share:
 /// `chrome-extension/packages/shared-types/src/cmsElapsedTimer.cases.json`.

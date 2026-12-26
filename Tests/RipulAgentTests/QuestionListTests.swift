@@ -1,5 +1,7 @@
 import XCTest
-@testable import RipulAgent
+@testable import RipulAgentCore
+import RipulCmsCore
+@testable import RipulCmsUI
 
 /// Waiting on You's list view (Peter, 23 November 2026): every question, open, answered and withdrawn, searched and
 /// filtered, read from GET /v1/notifications/questions/history a page at a time.

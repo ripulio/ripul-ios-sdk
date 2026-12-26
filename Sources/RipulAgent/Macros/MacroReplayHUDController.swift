@@ -17,8 +17,8 @@ public protocol MacroReplayPresenting {
 /// library itself (opens the editor for exactly this macro), so a replay's
 /// finish state is a one-tap return to the edit-test loop instead of a
 /// drill-back-down through the sessions list.
-enum MacroDeepLink {
-    static var pendingEditorMacro: RipulMacro?
+package enum MacroDeepLink {
+    package static var pendingEditorMacro: RipulMacro?
     /// The editor's unsaved working copy, stashed when a HUD replay begins —
     /// replay unwinds the sheet stack, and without this the return trip
     /// would silently revert the editor to the stored macro, losing edits.

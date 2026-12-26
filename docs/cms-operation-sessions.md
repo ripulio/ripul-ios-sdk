@@ -94,8 +94,9 @@ and the person is told to check the record. Nobody should have to: say how each 
   as their names are known, and its `invalidateQueries`.
 - **Turned away part of the way**, one that starts afresh is told apart from one that got no answer: something before that
   step was saved. It fails as `checkpoint`, and its `feedback.checkpoint` says so.
-- **In its own words.** An operation's `feedback` (`uncertain`, `unconfirmed`, `refused`, `blocked`, `checkpoint`) is what
-  a form shows of it too, an edit session's included. Say what to press, not what to check.
+- **In its own words.** An operation's `feedback` (`uncertain`, `unconfirmed`, `refused`, `blocked`, `checkpoint`, and from SDK
+  0.10.15 `failed`, for a function that turned it away with a `throw`; an app from before that refuses a library with it)
+  is what a form shows of it too, an edit session's included. Say what to press, not what to check.
 
 ## Separate layout and data sites
 
@@ -134,8 +135,11 @@ pages have been joined.
 
 **What time it is.** A plan has `$session.nowIso`, in UTC, for comparing moments,
 and `$session.nowLocal`, the same moment on the phone's own clock with its offset,
-for what day it is there (from SDK 0.10.13). A site function has no clock and no
-time-zone rules of its own. An answer that is kept (`cache`) is kept for the zone
+for what day it is there (from SDK 0.10.13). `$session.timeZone` is that zone's name,
+such as `Europe/London`, for a server that keeps it (from SDK 0.10.15). `$session.appVersion`
+and `$session.appBuild` are the app's own, as the App Store shows them, for a server that
+keeps which one somebody has (the same SDK). A site function
+has no clock and no time-zone rules of its own. An answer that is kept (`cache`) is kept for the zone
 it was read in: after a flight it is asked for again, and so is what is on screen
 where its rows are older than their query's `staleTimeMs`.
 

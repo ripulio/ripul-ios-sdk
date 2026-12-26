@@ -1,6 +1,6 @@
 #if os(iOS)
 import SwiftUI
-import RipulAgent
+import RipulUI
 
 /// Every phone there is to choose, by year, the Duo first: shut or open. For inside a menu.
 struct SitePhoneChoices: View {

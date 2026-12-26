@@ -1,21 +1,5 @@
 import SwiftUI
 
-private struct ScreenIsShownKey: EnvironmentKey {
-    static let defaultValue = true
-}
-
-extension EnvironmentValues {
-    /// False while the screen a view is on is not on screen: a tab behind
-    /// another (the app's `HiddenTabHold` sets it). A view that follows
-    /// frequent changes, such as the session list's recency, stops following
-    /// them while this is false and catches up when it turns true: hidden
-    /// screens do no work (docs/main-thread.md, rule 5).
-    public var screenIsShown: Bool {
-        get { self[ScreenIsShownKey.self] }
-        set { self[ScreenIsShownKey.self] = newValue }
-    }
-}
-
 /// `screenIsShown` for a view whose body need not follow it (`screenShownLeaves`). Its
 /// closures read `shown` at the moment they run, and only the small `ScreenShownTracker` it
 /// carries depends on the environment value, so a tab switch no longer re-runs the whole body.

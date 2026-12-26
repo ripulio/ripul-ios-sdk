@@ -1,5 +1,5 @@
 import XCTest
-@testable import RipulAgent
+@testable import RipulAgentCore
 
 /// The names a project's chats go by (Peter, 25 November 2026: "What is going on here, 'a chat'"): what the server sends
 /// for chats this device's list does not hold, and what the app sends it for the chats its list does.

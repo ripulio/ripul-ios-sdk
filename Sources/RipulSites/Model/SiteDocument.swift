@@ -1,5 +1,5 @@
 import Foundation
-import RipulAgent
+import RipulCmsUI
 
 /// A block, by its page and its id. Copies of a page can share block ids, so the page is part of it.
 public struct SiteBlockRef: Hashable, Sendable {

@@ -1,6 +1,10 @@
 import SwiftUI
 import XCTest
-@testable import RipulAgent
+@testable import RipulAgentCore
+import RipulCmsCore
+@testable import RipulCmsScreens
+@testable import RipulCmsUI
+@testable import RipulUI
 #if os(iOS)
 import UIKit
 #endif

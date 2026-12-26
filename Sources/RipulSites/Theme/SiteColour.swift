@@ -1,5 +1,5 @@
 import Foundation
-import RipulAgent
+import RipulCmsUI
 
 /// A colour as people see it: how light it is, how strong, and which hue (OKLCH).
 ///

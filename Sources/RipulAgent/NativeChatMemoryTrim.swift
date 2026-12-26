@@ -46,7 +46,7 @@ public enum NativeChatMemoryTrim {
         NativeChatMarkdownDocument.purgeCache()
         NativeMarkdownReport.purgeCache()
         NativeMarkdownMathRaster.purgeCache()
-        NativeCmsBlockParser.purgeCache()
+        RipulCmsHooks.purgeMessageBlocks.value?()
         Task {
             await NativeMermaidRenderer.shared.purgeCache()
         }

@@ -13,7 +13,7 @@ import SwiftUI
 /// names it on the project before its first turn, so the briefing ends its first message. It opens with that message in
 /// its composer, for the person to read, change and send.
 @MainActor
-enum ProjectCoordinator {
+package enum ProjectCoordinator {
     /// Its first message: what a coordinator does. The briefing follows it, from the server.
     static func prompt(for projectName: String) -> String {
         """
@@ -75,7 +75,7 @@ extension ProjectCoordinator {
     /// Start one for the project and open it. Answers the new chat's id once the project names it, or why it could
     /// not start.
     @available(iOS 26.0, *)
-    static func start(projectId: String, projectName: String, chatIds: [String],
+    package static func start(projectId: String, projectName: String, chatIds: [String],
                       source: ProjectChatsSource) async -> Result<String, ProjectRequestError> {
         let bridge = source.bridge
         let macs = macs(await bridge.listMachines(), cache: source.cache)

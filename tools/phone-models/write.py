@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""write.py <what measure.sh printed>: Sources/RipulAgent/PhonePreview/RipulPhoneModels.swift, from the simulators' own numbers.
+"""write.py <what measure.sh printed>: Sources/RipulUI/PhonePreview/RipulPhoneModels.swift, from the simulators' own numbers.
 
 What a simulator doesn't say is here: what sits in the screen's top (`cutout`), and what each is listed under."""
 import re
@@ -55,7 +55,7 @@ for (kind, pose), at in seen.items():
                  f'              corner: {up[3]:g}, cutout: .{cutout}, uprightClasses: {classes(up)}, turnedClasses: {classes(side)}),'))
 rows.sort(key=lambda r: r[:4])
 
-out = Path(__file__).resolve().parents[2] / "Sources/RipulAgent/PhonePreview/RipulPhoneModels.swift"
+out = Path(__file__).resolve().parents[2] / "Sources/RipulUI/PhonePreview/RipulPhoneModels.swift"
 out.write_text(
     "import CoreGraphics\n\n"
     "// Written by tools/phone-models/write.py from each model's own simulator. Don't change a number here: measure again.\n"

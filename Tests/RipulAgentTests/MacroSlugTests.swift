@@ -1,5 +1,5 @@
 import XCTest
-@testable import RipulAgent
+@testable import RipulAgentCore
 
 /// Phase-2 (automation-macros): `MacroSlug.slug(from:)` turns a developer-typed
 /// macro name into a valid `run_macro_<slug>` tool-name suffix. Pure string

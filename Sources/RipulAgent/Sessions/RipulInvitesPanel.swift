@@ -10,14 +10,14 @@ import SwiftUI
 /// Join is a real, awaited action: it joins through the web app, waits for the
 /// resulting chat tab, opens it, and keeps the invite as a standing way back.
 @available(iOS 26.0, *)
-struct RipulInvitesPanel: View {
-    var bridge: AgentBridge
-    var actions: InvitesSectionActions? = nil
+package struct RipulInvitesPanel: View {
+    package var bridge: AgentBridge
+    package var actions: InvitesSectionActions? = nil
 
-    @ObservedObject var inviteManager: RipulInviteManager
+    @ObservedObject package var inviteManager: RipulInviteManager
     /// False where the Sessions list shows chat invitations as its own rows:
     /// then only team invitations are drawn here.
-    var includesChatInvites = true
+    package var includesChatInvites = true
     @State private var invitesExpanded = true
     @State private var isSelectingInvites = false
     @State private var selectedInviteTokens: Set<String> = []
@@ -32,7 +32,7 @@ struct RipulInvitesPanel: View {
     @State private var busyTeamInviteId: String?
     @State private var teamInviteError: String?
 
-    var body: some View {
+    package var body: some View {
         if !inviteManager.teamInvites.isEmpty {
             teamInvitesPanel
         }
@@ -327,6 +327,18 @@ struct RipulInvitesPanel: View {
             if tick % 5 == 4 { await bridge.fetchSessions() }
         }
         return nil
+    }
+
+    package init(
+        bridge: AgentBridge,
+        actions: InvitesSectionActions? = nil,
+        inviteManager: RipulInviteManager,
+        includesChatInvites: Bool = true
+    ) {
+        self.bridge = bridge
+        self.actions = actions
+        self.inviteManager = inviteManager
+        self.includesChatInvites = includesChatInvites
     }
 }
 #endif

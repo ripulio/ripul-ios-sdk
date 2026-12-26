@@ -1,5 +1,5 @@
 import XCTest
-@testable import RipulAgent
+@testable import RipulAgentCore
 
 /// Phase-4 (automation-macros): proves `MacroRegistrationPlanner`'s output,
 /// once fed into `RipulToolRegistry.setTools(_:audience:)` exactly as

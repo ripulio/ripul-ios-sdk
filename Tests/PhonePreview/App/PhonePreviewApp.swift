@@ -1,7 +1,10 @@
 import ObjectiveC
 import SwiftUI
 import UIKit
-@testable import RipulAgent
+@testable import RipulAgentCore
+@testable import RipulCmsScreens
+@testable import RipulCmsUI
+@testable import RipulUI
 @testable import RipulSites
 
 func setting(_ key: String, _ fallback: String = "") -> String { UserDefaults.standard.string(forKey: key) ?? fallback }

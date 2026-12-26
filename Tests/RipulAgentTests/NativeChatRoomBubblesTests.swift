@@ -5,7 +5,9 @@ import AppKit
 #elseif os(iOS)
 import UIKit
 #endif
-@testable import RipulAgent
+@testable import RipulAgentCore
+@testable import RipulCmsUI
+@testable import RipulUI
 
 @MainActor
 final class NativeChatRoomBubblesTests: XCTestCase {

@@ -1,6 +1,6 @@
 import XCTest
 import WebKit
-@testable import RipulAgent
+@testable import RipulAgentCore
 
 final class WebContentTerminationDelegateTests: XCTestCase {
     @MainActor

@@ -1,5 +1,7 @@
 import XCTest
-@testable import RipulAgent
+@testable import RipulAgentCore
+import RipulCmsCore
+@testable import RipulCmsUI
 
 /// The native action-input form against the web's (`actionInputForm.test.ts`):
 /// the same inputs asked, the same value formats, the same verdicts.

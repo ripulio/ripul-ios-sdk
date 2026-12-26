@@ -4,7 +4,8 @@ import MarkdownUI
 #if canImport(UIKit)
 import UIKit
 #endif
-@testable import RipulAgent
+@testable import RipulAgentCore
+@testable import RipulCmsUI
 
 @MainActor
 final class CmsArtefactTests: XCTestCase {

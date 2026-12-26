@@ -1,5 +1,6 @@
 import XCTest
-@testable import RipulAgent
+@testable import RipulAgentCore
+@testable import RipulCmsUI
 import RipulCmsCore
 
 /// A site's Home Screen widgets, worked out with no app and no network: the next

@@ -1,5 +1,5 @@
 import XCTest
-@testable import RipulAgent
+@testable import RipulAgentCore
 
 /// How a chat shows thinking follows the web's `showThinking` setting.
 @MainActor

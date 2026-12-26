@@ -1,5 +1,5 @@
 import XCTest
-@testable import RipulAgent
+@testable import RipulAgentCore
 
 /// Cover for the rule that keeps a tapped link from replacing the app.
 ///

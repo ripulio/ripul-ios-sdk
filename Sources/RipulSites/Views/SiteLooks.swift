@@ -1,7 +1,7 @@
 #if os(iOS)
 import SwiftUI
 import UIKit
-import RipulAgent
+import RipulThemeKit
 
 /// The text sizes Sites uses. A Mac's body text is the size of an iPhone's footnote, so the same
 /// role reads too small on one or too large on the other.

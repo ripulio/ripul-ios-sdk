@@ -1,18 +1,35 @@
 import Foundation
+import RipulCmsCore
 
 /// Pure host-data adapter translating a room's `[QuestionThreadRecord]` topics
 /// into the `host:topics_*` datasets consumed by the `ripul-app` CMS
 /// `room_topics` page (`filterScope` + `richList`, reusing the exact same
 /// underlying dynamic list component as the Agents screen).
-enum RoomTopicsCmsHostDataBuilder {
-    struct Inputs: Equatable {
-        var topics: [QuestionThreadRecord]
+package enum RoomTopicsCmsHostDataBuilder {
+    package struct Inputs: Equatable {
+        package var topics: [QuestionThreadRecord]
         /// Selected tab value from `filterPills` (`""` = Open, `"pinned"`, `"resolved"`, `"all"`).
-        var activeTab: String
-        var searchQuery: String
-        var loaded: Bool
-        var resetToken: Int = 0
-        var nowMs: Double
+        package var activeTab: String
+        package var searchQuery: String
+        package var loaded: Bool
+        package var resetToken: Int = 0
+        package var nowMs: Double
+
+        package init(
+            topics: [QuestionThreadRecord],
+            activeTab: String,
+            searchQuery: String,
+            loaded: Bool,
+            resetToken: Int = 0,
+            nowMs: Double
+        ) {
+            self.topics = topics
+            self.activeTab = activeTab
+            self.searchQuery = searchQuery
+            self.loaded = loaded
+            self.resetToken = resetToken
+            self.nowMs = nowMs
+        }
     }
 
     struct LiveStatus: Equatable {
@@ -90,7 +107,7 @@ enum RoomTopicsCmsHostDataBuilder {
         return "\(hrs / 24)d"
     }
 
-    static func build(_ inputs: Inputs) -> [String: [[String: CmsJSON]]] {
+    package static func build(_ inputs: Inputs) -> [String: [[String: CmsJSON]]] {
         let allTopics = QuestionThreadRules.roomTopics(from: inputs.topics, includeClosed: true)
         let openTopics = allTopics.filter { $0.status != "closed" }
         let pinnedTopics = openTopics.filter { $0.isPinned }

@@ -1,5 +1,5 @@
 import Foundation
-import RipulAgent
+import RipulCmsUI
 
 /// A site about to be deleted: what goes with it, and what stands in the way.
 struct SiteRemoval: Identifiable, Equatable {

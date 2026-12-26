@@ -1,6 +1,9 @@
 import XCTest
 import RipulTestSupport
-@testable import RipulAgent
+@testable import RipulAgentCore
+import RipulCmsCore
+@testable import RipulCmsScreens
+@testable import RipulCmsUI
 
 /// A site's own apps and which are too old for it (`portalConfig.apps`), against the table the web and Android
 /// share: `cmsSiteApps.cases.json` (cmsSiteApps.test.ts, CmsSiteAppsTest.kt).

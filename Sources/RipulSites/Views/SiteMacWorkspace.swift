@@ -1,6 +1,7 @@
 #if targetEnvironment(macCatalyst)
 import SwiftUI
-import RipulAgent
+import RipulCmsCore
+import RipulAgentCore
 
 /// The Mac's workspace, Ripul's `site_open_mac` page: a bar with all there is to do, over the pages and outline, the desk of
 /// live phones, and the settings (`SiteMacDesk`).

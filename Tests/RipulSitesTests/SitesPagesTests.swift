@@ -1,5 +1,7 @@
 import XCTest
-@testable import RipulAgent
+@testable import RipulAgentCore
+import RipulCmsCore
+@testable import RipulCmsUI
 @testable import RipulSites
 
 /// The package's copy of Sites' own pages, for an app that has no key to Ripul's site.

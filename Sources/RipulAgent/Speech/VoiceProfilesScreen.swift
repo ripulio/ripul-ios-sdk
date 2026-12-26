@@ -5,9 +5,9 @@ import SwiftUI
 /// section's semantics (list / create / edit / delete over
 /// /admin/voice-profiles) with native presentation: List + Form, push
 /// navigation, swipe-to-delete.
-struct VoiceProfilesScreen: View {
-    var baseURL: URL = AgentConfiguration.defaultBaseURL
-    let tokenProvider: () -> String?
+package struct VoiceProfilesScreen: View {
+    package var baseURL: URL = AgentConfiguration.defaultBaseURL
+    package let tokenProvider: () -> String?
 
     @State private var profiles: [VoiceProfileRecord] = []
     @State private var loading = false
@@ -17,7 +17,7 @@ struct VoiceProfilesScreen: View {
         VoiceProfileAdminClient(baseURL: baseURL, tokenProvider: tokenProvider)
     }
 
-    var body: some View {
+    package var body: some View {
         List {
             if let loadError {
                 Section {
@@ -114,6 +114,11 @@ struct VoiceProfilesScreen: View {
                 loadError = "Delete failed: \(error.localizedDescription)"
             }
         }
+    }
+
+    package init(baseURL: URL = AgentConfiguration.defaultBaseURL, tokenProvider: @escaping () -> String?) {
+        self.baseURL = baseURL
+        self.tokenProvider = tokenProvider
     }
 }
 

@@ -1,6 +1,10 @@
 import XCTest
 import Combine
-@testable import RipulAgent
+@testable import RipulAgentCore
+import RipulCmsCore
+import RipulCmsEngine
+@testable import RipulCmsScreens
+@testable import RipulCmsUI
 
 /// All network responses in this suite are local. Nothing depends on a
 /// logged-in device, the public service, or the app's own cache directories.

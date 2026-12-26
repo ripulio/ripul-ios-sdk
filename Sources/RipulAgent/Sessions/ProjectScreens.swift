@@ -9,8 +9,8 @@ import SwiftUI
 
 /// Chats' titles as this app knows them, by the ids the server files them under (`cli_<uuid>` and the page's own).
 @MainActor
-enum ProjectChatTitles {
-    static func read(_ bridge: AgentBridge) -> [String: String] {
+package enum ProjectChatTitles {
+    package static func read(_ bridge: AgentBridge) -> [String: String] {
         var titles: [String: String] = [:]
         for session in bridge.sessions where !session.displayName.isEmpty {
             titles[session.sourceChatId] = session.displayName
@@ -23,7 +23,7 @@ enum ProjectChatTitles {
     static func chatId(of session: ChatSession) -> String { session.hostChatId ?? session.sourceChatId }
 
     /// Open a chat from anywhere in the app.
-    static func open(_ chatId: String) {
+    package static func open(_ chatId: String) {
         NotificationCenter.default.post(name: .ripulOpenAppURL, object: RipulChatLink(sessionId: chatId).openChatURL)
     }
 }
@@ -34,18 +34,18 @@ enum ProjectChatTitles {
 /// rows, live, and the way the app opens a chat.
 @available(iOS 26.0, *)
 public struct ProjectChatsSource {
-    let bridge: AgentBridge
-    let cache: RipulSessionCache
-    let tokenProvider: () -> String?
-    let model: RipulSessionListModel
+    package let bridge: AgentBridge
+    package let cache: RipulSessionCache
+    package let tokenProvider: () -> String?
+    package let model: RipulSessionListModel
     /// Open a chat by its row's id, or any id it is known by, on its Mac when that is known.
     let open: (_ id: String, _ machineId: String?) -> Void
     /// The host's own artefacts list for a project's artefacts (Peter, 26 November 2026: "abstract an artefacts list that
     /// is shared between the artefacts section and projects section"); nil draws plain rows.
-    let artefacts: ((ProjectArtefactsContent) -> AnyView)?
+    package let artefacts: ((ProjectArtefactsContent) -> AnyView)?
     /// The host's picture of an artefact, filling the frame it is given, for a project's picture (Peter, 26 November
     /// 2026: "the image of the lead artefact for the project"); nil draws the project's symbol.
-    let picture: ((ProjectPictureRequest) -> AnyView)?
+    package let picture: ((ProjectPictureRequest) -> AnyView)?
 
     public init(bridge: AgentBridge, cache: RipulSessionCache, tokenProvider: @escaping () -> String?,
                 model: RipulSessionListModel, open: @escaping (_ id: String, _ machineId: String?) -> Void,
@@ -63,7 +63,7 @@ public struct ProjectChatsSource {
     /// Pre-indexed parent->children adjacency table built once per `bringFamilies` sweep so
     /// projects with 100+ chats never rescan hundreds of sessions on the main thread per chat.
     @MainActor
-    struct FamilyIndex {
+    package struct FamilyIndex {
         private let under: [String: [UnifiedSession]]
         private let keysByCanonical: [String: Set<String>]
 
@@ -102,9 +102,9 @@ public struct ProjectChatsSource {
             self.keysByCanonical = keysByCanonical
         }
 
-        var isEmpty: Bool { under.isEmpty }
+        package var isEmpty: Bool { under.isEmpty }
 
-        func family(of chatIds: [String]) -> [ProjectFamilyMember] {
+        package func family(of chatIds: [String]) -> [ProjectFamilyMember] {
             guard !under.isEmpty else { return [] }
             var family: [ProjectFamilyMember] = []
             var seen = Set(chatIds.map(UnifiedSession.canonicalKey))
@@ -129,7 +129,7 @@ public struct ProjectChatsSource {
     }
 
     @MainActor
-    func familyIndex() -> FamilyIndex {
+    package func familyIndex() -> FamilyIndex {
         FamilyIndex(sessions: model.unifiedSessionsUnobserved, placements: model.sessionPlacements)
     }
 
@@ -138,13 +138,13 @@ public struct ProjectChatsSource {
     /// ones that come (D9 in Projects). A person's placement wins; with none, a chat sits under the one that started
     /// it; placed "by itself", under none. Read unobserved.
     @MainActor
-    func family(of chatIds: [String]) -> [ProjectFamilyMember] {
+    package func family(of chatIds: [String]) -> [ProjectFamilyMember] {
         familyIndex().family(of: chatIds)
     }
 
     /// A chat's title from the list's rows, read unobserved: a busy list must not redraw the tab asking.
     @MainActor
-    func listedTitle(_ chatId: String) -> String? {
+    package func listedTitle(_ chatId: String) -> String? {
         let wanted = PendingQuestionStore.canonical(chatId)
         return model.unifiedSessionsUnobserved.first { session in
             session.attentionKeys.contains { PendingQuestionStore.canonical($0) == wanted }
@@ -166,7 +166,7 @@ public struct ProjectChatsSource {
     /// Builds (or returns the cached) O(1) lookup table from canonical chat key to listed
     /// session title without subscribing the caller to `RipulSessionListModel` updates.
     @MainActor
-    func listedTitlesByCanonicalKey() -> [String: String] {
+    package func listedTitlesByCanonicalKey() -> [String: String] {
         let sessions = model.unifiedSessionsUnobserved
         let modelId = ObjectIdentifier(model)
         let titlesRev = model.sessionTitlesRevisionUnobserved
@@ -200,7 +200,7 @@ public struct ProjectChatsSource {
     /// Fast filter reusing an already-built `listedTitlesByCanonicalKey` map so callers
     /// avoid re-scanning hundreds of sessions and re-canonicalizing thousands of keys.
     @MainActor
-    static func notListed(_ chats: [ProjectChat], listedCanonicalKeys: [String: String], tabs: [ChatSession]) -> [ProjectChat] {
+    package static func notListed(_ chats: [ProjectChat], listedCanonicalKeys: [String: String], tabs: [ChatSession]) -> [ProjectChat] {
         guard !chats.isEmpty else { return [] }
         var tabKeys = Set<String>()
         tabKeys.reserveCapacity(tabs.count * 3)
@@ -239,14 +239,14 @@ public struct ProjectArtefactsContent {
 extension UnifiedSession {
     /// The id the server keeps a chat's project under: its host chat id (`cli_<uuid>`), as a chat's own panel files it,
     /// or, for a chat with no tab on this device, the `cli_` id it is known by.
-    var projectChatId: String {
+    package var projectChatId: String {
         if let tab = ripulSession { return tab.hostChatId ?? tab.sourceChatId }
         return wakeChatId ?? id
     }
 }
 
 /// A project's tabs on the Projects screen.
-enum ProjectTab: String, CaseIterable, Hashable {
+package enum ProjectTab: String, CaseIterable, Hashable {
     case chats, bugs, questions, decisions, artefacts, progress
 
     var label: String {
@@ -263,13 +263,13 @@ enum ProjectTab: String, CaseIterable, Hashable {
 
 /// Which tab each project's page shows, while the app runs: the page is made afresh each time it is opened.
 @MainActor @Observable
-final class ProjectsScreenMemory {
-    static let shared = ProjectsScreenMemory()
-    var tabs: [String: ProjectTab] = [:]
+package final class ProjectsScreenMemory {
+    package static let shared = ProjectsScreenMemory()
+    package var tabs: [String: ProjectTab] = [:]
     /// The project chats whose families were brought in this run, so each is asked about once.
-    @ObservationIgnored var familiesBrought: Set<String> = []
+    @ObservationIgnored package var familiesBrought: Set<String> = []
     /// The projects whose chats' names this device's list gave the server this run, so each is named once.
-    @ObservationIgnored var namesGiven: Set<String> = []
+    @ObservationIgnored package var namesGiven: Set<String> = []
 }
 
 
@@ -354,16 +354,16 @@ struct ProjectRecordRow: View {
 /// screen's pictures or rows), else as rows that open the artefact's web page. Its owner adds one of theirs (Add
 /// Artefact) or takes one out (each one's menu); a member of its team reads them.
 @available(iOS 26.0, *)
-struct ProjectArtefactsTab: View {
-    let projectId: String
-    let isMember: Bool
+package struct ProjectArtefactsTab: View {
+    package let projectId: String
+    package let isMember: Bool
     /// The host's artefacts list, and the way it opens a chat's name; nil on a page drawn without them.
-    let source: ProjectChatsSource?
+    package let source: ProjectChatsSource?
     /// A chat's name, for who brought each in.
-    let chatTitle: (String) -> String?
-    let refreshes: Int
+    package let chatTitle: (String) -> String?
+    package let refreshes: Int
     /// An artefact came in or went out: the card's counts changed.
-    let changed: () -> Void
+    package let changed: () -> Void
     @Environment(\.openURL) private var openURL
     @State private var records: [ProjectRecord]?
     @State private var total = 0
@@ -372,7 +372,7 @@ struct ProjectArtefactsTab: View {
     @State private var creatingBoard = false
     @State private var problem: String?
 
-    var body: some View {
+    package var body: some View {
         LazyVStack(alignment: .leading, spacing: 0) {
             if let records {
                 if records.isEmpty {
@@ -532,6 +532,22 @@ struct ProjectArtefactsTab: View {
         guard let url = URL(string: "\(AgentConfiguration.defaultBaseURL.absoluteString)/popup#/artefacts/\(encoded)") else { return }
         if !RipulSecureConnection.open(url) { openURL(url) }
     }
+
+    package init(
+        projectId: String,
+        isMember: Bool,
+        source: ProjectChatsSource?,
+        chatTitle: @escaping (String) -> String?,
+        refreshes: Int,
+        changed: @escaping () -> Void
+    ) {
+        self.projectId = projectId
+        self.isMember = isMember
+        self.source = source
+        self.chatTitle = chatTitle
+        self.refreshes = refreshes
+        self.changed = changed
+    }
 }
 
 
@@ -598,7 +614,7 @@ public struct NewProjectSheet: View {
 }
 
 /// The project's name and brief.
-struct ProjectBriefSheet: View {
+package struct ProjectBriefSheet: View {
     let project: ProjectDefinition
     let done: (ProjectDefinition?) -> Void
     @State private var name: String
@@ -610,7 +626,7 @@ struct ProjectBriefSheet: View {
     @State private var saving = false
     @State private var failure: String?
 
-    init(project: ProjectDefinition, done: @escaping (ProjectDefinition?) -> Void) {
+    package init(project: ProjectDefinition, done: @escaping (ProjectDefinition?) -> Void) {
         self.project = project
         self.done = done
         _name = State(initialValue: project.name)
@@ -621,7 +637,7 @@ struct ProjectBriefSheet: View {
         _keepsStartedAgents = State(initialValue: project.keepsStartedAgents ?? false)
     }
 
-    var body: some View {
+    package var body: some View {
         NavigationStack {
             Form {
                 Section(themed: "Name") {
@@ -704,7 +720,7 @@ struct ProjectBriefSheet: View {
 }
 
 /// Add an area, or rename one, change its lead chat or remove it.
-struct ProjectAreaSheet: View {
+package struct ProjectAreaSheet: View {
     let projectId: String
     let area: ProjectArea?
     let chats: [ProjectChat]
@@ -716,7 +732,7 @@ struct ProjectAreaSheet: View {
     @State private var saving = false
     @State private var failure: String?
 
-    init(projectId: String, area: ProjectArea?, chats: [ProjectChat], titles: [String: String], done: @escaping (Bool) -> Void) {
+    package init(projectId: String, area: ProjectArea?, chats: [ProjectChat], titles: [String: String], done: @escaping (Bool) -> Void) {
         self.projectId = projectId
         self.area = area
         self.chats = chats
@@ -726,7 +742,7 @@ struct ProjectAreaSheet: View {
         _lead = State(initialValue: area?.leadChatId ?? "")
     }
 
-    var body: some View {
+    package var body: some View {
         NavigationStack {
             Form {
                 Section(themed: "Name") {
@@ -811,11 +827,11 @@ struct ProjectAreaSheet: View {
 /// 2026: "why can't the session list be used, I thought it could be used as a component and be used as a chat
 /// picker"). An area, when the project has some, applies to every chat added.
 @available(iOS 26.0, *)
-struct AddChatsSheet: View {
-    let projectId: String
-    let areas: [ProjectArea]
-    let source: ProjectChatsSource
-    let inProject: Set<String>
+package struct AddChatsSheet: View {
+    package let projectId: String
+    package let areas: [ProjectArea]
+    package let source: ProjectChatsSource
+    package let inProject: Set<String>
     let done: (Bool) -> Void
     @State private var picked: [String] = []
     @State private var areaId = ""
@@ -824,7 +840,7 @@ struct AddChatsSheet: View {
     /// The list's callbacks behind one reference, so its rows are not drawn again on each of this sheet's renders.
     @State private var actions = RipulSessionsViewActions()
 
-    var body: some View {
+    package var body: some View {
         NavigationStack {
             VStack(spacing: 0) {
                 if !areas.isEmpty {
@@ -891,6 +907,20 @@ struct AddChatsSheet: View {
             saving = false
             done(true)
         }
+    }
+
+    package init(
+        projectId: String,
+        areas: [ProjectArea],
+        source: ProjectChatsSource,
+        inProject: Set<String>,
+        done: @escaping (Bool) -> Void
+    ) {
+        self.projectId = projectId
+        self.areas = areas
+        self.source = source
+        self.inProject = inProject
+        self.done = done
     }
 }
 

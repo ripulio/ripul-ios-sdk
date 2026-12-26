@@ -1,5 +1,6 @@
 import Foundation
-@testable import RipulAgent
+@testable import RipulAgentCore
+@testable import RipulCmsUI
 import RipulCmsCore
 @testable import RipulCmsEngine
 

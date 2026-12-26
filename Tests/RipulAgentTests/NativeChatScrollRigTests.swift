@@ -1,6 +1,7 @@
 #if DEBUG
 import XCTest
-@testable import RipulAgent
+@testable import RipulAgentCore
+import RipulCmsEngine
 #if os(iOS)
 import SwiftUI
 import UIKit

@@ -1,7 +1,7 @@
 #if os(iOS)
 import AuthenticationServices
 import SwiftUI
-import RipulAgent
+import RipulCmsUI
 
 /// A site open for work. On a Mac: its pages and what is on them, a desk of phones, and the selected
 /// block's settings, side by side. On an iPhone: one phone at a time, the rest in sheets.

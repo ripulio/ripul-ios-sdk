@@ -1,7 +1,7 @@
 #if os(iOS)
 import SwiftUI
 import UIKit
-import RipulAgent
+import RipulCmsUI
 
 /// What Ripul's pages of an open site are given to draw, and what their buttons do: the strip under its phones and what
 /// stands over each of them (`site_open`), a Mac's bar over its desk (`site_open_mac`), and the bar over an app whose site is

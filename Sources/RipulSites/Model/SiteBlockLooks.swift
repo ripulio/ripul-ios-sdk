@@ -1,5 +1,5 @@
 import Foundation
-import RipulAgent
+import RipulAgentCore
 
 /// Where a block sits in the Add picker, and its symbol. The web's own icons are web
 /// components, so these are the apps'. A block missing from the table goes on the last

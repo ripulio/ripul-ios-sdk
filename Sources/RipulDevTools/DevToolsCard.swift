@@ -1,5 +1,6 @@
 import Foundation
-import RipulAgent
+import RipulCmsUI
+import RipulAgentCore
 
 /// The card at the foot of a site's Settings page. It is put on the page as the app draws it, in the
 /// look of the page's own cards, and never into the site.

@@ -1,5 +1,8 @@
 import XCTest
-@testable import RipulAgent
+@testable import RipulAgentCore
+@testable import RipulCmsUI
+@testable import RipulLiveStream
+@testable import RipulRepoNavigator
 
 /// Branch-visibility filtering: hiding a branch removes its own line, merged
 /// or not; shared history, tags and the checked-out branch always survive.

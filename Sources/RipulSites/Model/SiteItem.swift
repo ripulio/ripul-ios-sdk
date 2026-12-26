@@ -1,5 +1,5 @@
 import Foundation
-import RipulAgent
+import RipulCmsUI
 
 /// Which of the things in a block's settings is picked: a card among its cards, a tab, a form's field.
 struct SitePart: Hashable, Sendable {

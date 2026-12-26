@@ -1,5 +1,7 @@
 import XCTest
-@testable import RipulAgent
+@testable import RipulAgentCore
+@testable import RipulCmsUI
+@testable import RipulUI
 
 final class MarkdownRichDocumentTests: XCTestCase {
     func testRoundTripsHeadingsAndInlineFormatting() {

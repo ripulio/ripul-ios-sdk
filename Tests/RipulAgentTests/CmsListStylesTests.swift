@@ -1,7 +1,10 @@
 import XCTest
 import RipulTestSupport
 import SwiftUI
-@testable import RipulAgent
+@testable import RipulAgentCore
+import RipulCmsCore
+@testable import RipulCmsUI
+@testable import RipulUI
 
 /// List styles in a CMS site's theme (docs/cms-list-styles.md): decoding,
 /// which style a list uses, palette roles in light and dark, the built-in

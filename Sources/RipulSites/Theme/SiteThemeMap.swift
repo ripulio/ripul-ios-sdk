@@ -1,5 +1,5 @@
 import Foundation
-import RipulAgent
+import RipulCmsUI
 
 /// A site's theme as a person reads it: each named colour, what follows it, and what follows that.
 ///

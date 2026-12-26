@@ -2,6 +2,7 @@ import CoreGraphics
 import Foundation
 import Observation
 import SwiftUI
+import RipulCmsCore
 
 /// The five sections of `BugDetailView`.
 public enum BugDetailTab: String, CaseIterable, Hashable, Sendable {

@@ -2,6 +2,7 @@ import Combine
 import Foundation
 import Observation
 import SwiftUI
+import RipulCmsCore
 #if os(iOS)
 import UIKit
 #endif
@@ -594,7 +595,7 @@ public final class RoomTopicsController: ObservableObject {
 /// Switching between `Topics` and `All feed` lives in the room's title-bar
 /// Topics button (`RoomTopicsBarPanel`), keeping the chat canvas completely
 /// free of floating switcher chrome.
-struct RoomTopicsOverlayView: View {
+package struct RoomTopicsOverlayView: View {
     let bridge: AgentBridge
     let topInset: CGFloat
     let bottomInset: CGFloat
@@ -608,7 +609,7 @@ struct RoomTopicsOverlayView: View {
     @State private var cachedHostData: [String: [[String: CmsJSON]]] = [:]
     @State private var hostDataRevision: Int = 0
 
-    init(
+    package init(
         bridge: AgentBridge,
         topInset: CGFloat,
         bottomInset: CGFloat,
@@ -629,16 +630,11 @@ struct RoomTopicsOverlayView: View {
         return canonical
     }
 
-    private var cmsClientConfig: CmsClientConfig {
-        if cmsConfig.isConfigured {
-            return cmsConfig.clientConfig()
-        }
+    /// Before the app is set up for its site, whoever the questions are read as.
+    private var signIn: RipulCmsSignIn? {
+        guard !cmsConfig.isConfigured else { return nil }
         let provided = tokenProvider
-        return CmsClientConfig(
-            getToken: { provided?() ?? PendingQuestionStore.shared.historyToken() },
-            origin: RipulDomain.siteURL,
-            preferClerkToken: true
-        )
+        return RipulCmsSignIn(getToken: { provided?() ?? PendingQuestionStore.shared.historyToken() })
     }
 
     private var hostInputs: RoomTopicsCmsHostDataBuilder.Inputs {
@@ -670,7 +666,7 @@ struct RoomTopicsOverlayView: View {
         let resetToken: Int
     }
 
-    var body: some View {
+    package var body: some View {
         ZStack(alignment: .top) {
             if resolvedRoomId != nil, controller.effectiveMode == .topics, controller.hasAnyTopics {
                 topicsListSurface
@@ -720,13 +716,10 @@ struct RoomTopicsOverlayView: View {
     }
 
     private var topicsListSurface: some View {
-        CmsPageView(
-            cmsId: RipulFirstPartyCms.ripulAppCmsId,
+        RipulCmsPage(
             pageSlug: "room_topics",
-            clientConfig: cmsClientConfig,
-            visitorSiteKey: cmsConfig.siteKey,
+            signIn: signIn,
             edgeSwipeEnabled: false,
-            themeSource: .host,
             authReady: true,
             hostData: cachedHostData.isEmpty ? RoomTopicsCmsHostDataBuilder.build(hostInputs) : cachedHostData,
             hostDataRevision: hostDataRevision,
@@ -805,9 +798,9 @@ struct RoomTopicsOverlayView: View {
 }
 
 /// Topic navigation inside the native popover presented by the room title or Topics button.
-struct RoomTopicsBarPanel: View {
-    @ObservedObject var controller: RoomTopicsController
-    let onClose: () -> Void
+package struct RoomTopicsBarPanel: View {
+    @ObservedObject package var controller: RoomTopicsController
+    package let onClose: () -> Void
     @State private var newTopicRoomId: String?
 
     private var openCount: Int { controller.openTopics.count }
@@ -815,7 +808,7 @@ struct RoomTopicsBarPanel: View {
     private var viewingTopicsList: Bool { controller.activeTopic == nil && controller.effectiveMode == .topics }
     private var viewingFeed: Bool { controller.activeTopic == nil && controller.effectiveMode == .feed }
 
-    var body: some View {
+    package var body: some View {
         VStack(alignment: .leading, spacing: 8) {
             modeRow
             topicsQuickJump
@@ -1024,14 +1017,19 @@ struct RoomTopicsBarPanel: View {
             .uiKitIdentifier("RoomTopicsBarPanel.refresh")
         }
     }
+
+    package init(controller: RoomTopicsController, onClose: @escaping () -> Void) {
+        self.controller = controller
+        self.onClose = onClose
+    }
 }
 
 /// The active topic's title presents details. Switching to the picker keeps
 /// the same native popover anchored to the title for the entire interaction.
-struct RoomTopicInfoBarPanel: View {
-    @ObservedObject var controller: RoomTopicsController
-    let roomName: String
-    let onClose: () -> Void
+package struct RoomTopicInfoBarPanel: View {
+    @ObservedObject package var controller: RoomTopicsController
+    package let roomName: String
+    package let onClose: () -> Void
     @State private var showingTopics = false
     @State private var forkAfterDismissal = false
 
@@ -1040,7 +1038,7 @@ struct RoomTopicInfoBarPanel: View {
     private var isForked: Bool { record?.isForked == true }
     private var canFork: Bool { record != nil && !isForked && record?.defaultAgentKey != nil }
 
-    var body: some View {
+    package var body: some View {
         if showingTopics {
             RoomTopicsBarPanel(controller: controller, onClose: onClose)
         } else {
@@ -1146,6 +1144,12 @@ struct RoomTopicInfoBarPanel: View {
         .buttonStyle(.plain)
         .uiKitIdentifier(identifier)
     }
+
+    package init(controller: RoomTopicsController, roomName: String, onClose: @escaping () -> Void) {
+        self.controller = controller
+        self.roomName = roomName
+        self.onClose = onClose
+    }
 }
 
 /// Full-width native push navigation overlay for an open Room Topic inside
@@ -1161,21 +1165,21 @@ struct RoomTopicInfoBarPanel: View {
 /// - Drives left-edge interactive drag-back and pop settles with `chatSlideSpring`
 ///   (`response: 0.45, dampingFraction: 0.86`) directly on the layer, zero SwiftUI
 ///   re-renders during motion.
-struct RoomTopicsNavigationOverlay: View {
+package struct RoomTopicsNavigationOverlay: View {
     let bridge: AgentBridge
     let topInset: CGFloat
     let containerWidth: CGFloat
 
     @ObservedObject private var controller: RoomTopicsController
 
-    init(bridge: AgentBridge, topInset: CGFloat, containerWidth: CGFloat) {
+    package init(bridge: AgentBridge, topInset: CGFloat, containerWidth: CGFloat) {
         self.bridge = bridge
         self.topInset = topInset
         self.containerWidth = containerWidth
         self._controller = ObservedObject(wrappedValue: bridge.roomTopics)
     }
 
-    var body: some View {
+    package var body: some View {
         RoomTopicSlideHost(
             activeTopic: controller.activeTopic,
             topInset: topInset,

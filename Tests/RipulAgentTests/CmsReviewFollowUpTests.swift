@@ -1,5 +1,6 @@
 import XCTest
-@testable import RipulAgent
+@testable import RipulAgentCore
+@testable import RipulCmsUI
 @testable import RipulCmsCore
 
 /// The rest of a review at once (`review.batchFollowUp`), as the web has it (`followUpRest` and `followUpWords` in

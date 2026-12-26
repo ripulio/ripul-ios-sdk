@@ -2,7 +2,9 @@ import CoreMedia
 import CoreVideo
 import VideoToolbox
 import XCTest
-@testable import RipulAgent
+@testable import RipulAgentCore
+@testable import RipulCmsUI
+@testable import RipulLiveStream
 
 /// HEVC beside H.264, the limit that sharpens a resting screen, and going on
 /// from an acknowledged picture after a loss.

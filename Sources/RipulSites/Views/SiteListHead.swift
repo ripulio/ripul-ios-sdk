@@ -1,6 +1,6 @@
 #if os(iOS)
 import SwiftUI
-import RipulAgent
+import RipulCmsCore
 
 /// What a list beside a Mac's desk lists, with a button to add one and a box to find one in, over the list and there while
 /// it scrolls: Ripul's `site_list_head` page.

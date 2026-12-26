@@ -1,5 +1,6 @@
 import XCTest
-@testable import RipulAgent
+@testable import RipulAgentCore
+@testable import RipulCmsUI
 
 final class SpeechPrivacyRequirementsTests: XCTestCase {
     private func withBundle(_ declarations: [String: Any], check: (Bundle) throws -> Void) throws {

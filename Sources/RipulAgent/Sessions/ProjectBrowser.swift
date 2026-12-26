@@ -20,9 +20,9 @@ public struct ProjectPictureRequest: Hashable, Sendable {
 /// A project's picture, chosen by its owner (Peter, 26 November 2026): its newest artefact, which it starts with, one of
 /// its artefacts as its lead, or an SF Symbol, found by a search that also takes any symbol by its name.
 @available(iOS 26.0, *)
-struct ProjectPictureSheet: View {
-    let project: ProjectSummary
-    let source: ProjectChatsSource?
+package struct ProjectPictureSheet: View {
+    package let project: ProjectSummary
+    package let source: ProjectChatsSource?
     /// Whether the picture changed.
     let done: (Bool) -> Void
     @State private var artefacts: [ProjectRecord]?
@@ -35,7 +35,7 @@ struct ProjectPictureSheet: View {
     /// The artefact its owner chose as its lead, if any.
     private var lead: String? { project.icon == nil && project.picture?.chosen == true ? project.picture?.artefactId : nil }
 
-    var body: some View {
+    package var body: some View {
         NavigationStack {
             List {
                 artefactSection
@@ -200,6 +200,12 @@ struct ProjectPictureSheet: View {
                 problem = error.message
             }
         }
+    }
+
+    package init(project: ProjectSummary, source: ProjectChatsSource?, done: @escaping (Bool) -> Void) {
+        self.project = project
+        self.source = source
+        self.done = done
     }
 }
 #endif

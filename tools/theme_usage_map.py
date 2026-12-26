@@ -60,7 +60,7 @@ import os
 import theme_roles
 
 SDK = pathlib.Path(__file__).resolve().parents[1]
-SDK_SOURCES = SDK / "Sources" / "RipulAgent"
+SDK_SOURCES = SDK / "Sources"
 SKIP_DIRS = {"ThemeCore", "RipulThemeKit", ".git", ".build", ".swiftpm", "build", "DerivedData", "Pods", "Carthage",
              "SourcePackages", "node_modules", "checkouts"}
 # The SDK's own two modifiers that name an element. A host's wrappers of them are found.

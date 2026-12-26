@@ -1,6 +1,6 @@
 #if targetEnvironment(macCatalyst)
 import UIKit
-import RipulAgent
+import RipulAgentCore
 
 /// Says when something of the app's own has opened over the page the phones stand on. A phone is a
 /// window in front of the app's, so whatever opens inside the app's own window (New Chat's card, a

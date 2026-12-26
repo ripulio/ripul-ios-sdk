@@ -1,7 +1,9 @@
 import RipulTestSupport
 import SwiftUI
 import XCTest
-@testable import RipulAgent
+@testable import RipulAgentCore
+import RipulCmsCore
+@testable import RipulCmsUI
 
 /// Light or dark: what a site starts in, and what a person chose (cmsColorMode.md). The rule is the web's:
 /// `chrome-extension/packages/shared-types/src/cmsColorMode.cases.json`.

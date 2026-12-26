@@ -1,5 +1,7 @@
 import XCTest
-@testable import RipulAgent
+@testable import RipulAgentCore
+@testable import RipulLiveStream
+@testable import RipulRepoNavigator
 
 /// Phase-0 (automation-macros): pure string logic behind `{{name}}` token
 /// substitution — used by `MacroReplayEngine` (phase 1) before dispatching a

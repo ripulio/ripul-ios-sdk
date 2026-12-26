@@ -1,7 +1,9 @@
 #if os(iOS) && !targetEnvironment(macCatalyst)
 import Combine
 import SwiftUI
-import RipulAgent
+import RipulCmsCore
+import RipulThemeKit
+import RipulUI
 
 /// The iPhone's workspace, Ripul's `site_open` page: a phone at a time, or several side by side to compare, with the pages,
 /// the outline and the settings a tap away. The phones are live, and are what a page can't draw (`SitePhoneDesk`). The bar
@@ -12,7 +14,6 @@ struct SitePhoneWorkspace: View {
     let panel: (SitePanel) -> AnyView
 
     @Environment(\.horizontalSizeClass) private var width
-    @Environment(\.screenIsShown) private var screenIsShown
     @State private var room: CGFloat = 0
     /// What iOS keeps for itself at the screen's edges, which a phone that fills it lies over.
     @State private var edges = EdgeInsets()
@@ -34,13 +35,10 @@ struct SitePhoneWorkspace: View {
             .onGeometryChange(for: EdgeInsets.self) { $0.safeAreaInsets } action: { edges = $0 }
             .background(Color.ripul(.surfaceSunken).ignoresSafeArea())
             .modifier(SitePhoneSheets(workspace: workspace, sheet: $workspace.sheet, lists: $workspace.lists, hasSidePanel: hasSidePanel, panel: panel))
-            // A touch on a page at rest is handed straight to it, past what SwiftUI draws over it. Nearly everything here is
-            // drawn over one: the settings, their grip and their way out, a notice, the way back from the whole screen.
-            .onChange(of: screenIsShown, initial: true) { _, isShown in CoastScrollTouchFastPath.setRestFastPathBlocked("sites", isShown) }
-            .onDisappear {
-                CoastScrollTouchFastPath.setRestFastPathBlocked("sites", false)
-                workspace.isFilled = false
-            }
+            // Nearly everything here lies over a page: the settings, their grip and their way out, a notice, the way back from
+            // the whole screen.
+            .environment(\.touchShortcut, false)
+            .onDisappear { workspace.isFilled = false }
     }
 }
 

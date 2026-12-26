@@ -1,7 +1,7 @@
 #if os(iOS)
 import Combine
 import UIKit
-import RipulAgent
+import RipulCmsUI
 
 /// One phone while the theme editor is in hand: which of its pieces each item coloured, and what is drawn
 /// over it to show that.

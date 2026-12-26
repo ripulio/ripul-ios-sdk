@@ -1,5 +1,6 @@
 import XCTest
-@testable import RipulAgent
+@testable import RipulAgentCore
+@testable import RipulUI
 
 /// Every Native Chat Performance option's default, written out so a review sees each one and any
 /// change to it (22 November 2026: ten options described as off until measured had been on for

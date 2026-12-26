@@ -2,7 +2,7 @@
 import Combine
 import Observation
 import SwiftUI
-import RipulAgent
+import RipulCmsUI
 
 /// The theme editor's own state: what is picked, how far a change to it reaches, and the changes made.
 ///

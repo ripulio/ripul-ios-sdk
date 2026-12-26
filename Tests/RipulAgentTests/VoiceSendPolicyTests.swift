@@ -1,5 +1,8 @@
 import XCTest
-@testable import RipulAgent
+@testable import RipulAgentCore
+import RipulCmsEngine
+@testable import RipulCmsUI
+@testable import RipulLiveStream
 
 final class VoiceSendPolicyTests: XCTestCase {
     private func command(_ text: String, quiet: Double = 0.8, idle: Double = 0.8, fresh: Bool = true) -> String? {

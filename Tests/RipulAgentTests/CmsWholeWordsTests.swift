@@ -1,5 +1,6 @@
 import XCTest
-@testable import RipulAgent
+@testable import RipulAgentCore
+@testable import RipulCmsUI
 
 /// A word a column has no room for is drawn smaller, not broken: the lines a few words are held to.
 final class CmsWholeWordsTests: XCTestCase {

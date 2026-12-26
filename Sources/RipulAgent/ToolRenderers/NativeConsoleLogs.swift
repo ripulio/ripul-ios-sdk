@@ -1,4 +1,5 @@
 import Foundation
+import RipulCmsCore
 
 /// A captured tool result, never a subscription to the live console.
 struct NativeConsoleLogs {

@@ -1,6 +1,7 @@
 import XCTest
 import Combine
-@testable import RipulAgent
+@testable import RipulAgentCore
+@testable import RipulUI
 
 /// Opt-in replay of locally retained wire input. User chat contents must never be
 /// checked into the repository or printed by a failed equality assertion.

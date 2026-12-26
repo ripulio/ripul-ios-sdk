@@ -1,5 +1,5 @@
 import XCTest
-@testable import RipulAgent
+@testable import RipulAgentCore
 
 /// Matcher-mirror parity (native-tool-registry phase 4 §2).
 ///

@@ -1,5 +1,5 @@
 import XCTest
-@testable import RipulAgent
+@testable import RipulAgentCore
 
 /// Which rows landing in an empty list are a new chat's first messages, which come up from
 /// under the composer, and which a history that has loaded, which is placed at its end

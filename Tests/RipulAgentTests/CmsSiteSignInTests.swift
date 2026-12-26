@@ -1,5 +1,8 @@
 import XCTest
-@testable import RipulAgent
+@testable import RipulAgentCore
+import RipulCmsCore
+@testable import RipulCmsUI
+@testable import RipulLiveStream
 
 /// A site's own sign-in by an emailed code (CmsSiteSignIn.swift), held to the
 /// web's `siteSignIn.ts` and the worker's `emailSignIn.ts`; and the admin

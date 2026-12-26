@@ -1,5 +1,5 @@
 import XCTest
-@testable import RipulAgent
+@testable import RipulAgentCore
 
 /// Hash-param assembly for the per-surface solution-context binding.
 ///

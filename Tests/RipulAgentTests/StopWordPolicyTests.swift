@@ -1,5 +1,5 @@
 import XCTest
-@testable import RipulAgent
+@testable import RipulAgentCore
 
 final class StopWordPolicyTests: XCTestCase {
     private let plan = "Here is the plan for today."

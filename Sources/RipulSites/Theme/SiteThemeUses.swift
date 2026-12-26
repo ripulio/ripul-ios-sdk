@@ -1,5 +1,5 @@
 import Foundation
-import RipulAgent
+import RipulCmsCore
 
 /// Where a site names each of its colours: on which pages and in which forms, and how often.
 ///

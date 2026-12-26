@@ -1,5 +1,6 @@
 import XCTest
-@testable import RipulAgent
+@testable import RipulAgentCore
+@testable import RipulLiveStream
 
 /// The path over real sockets on this Mac: two ends that find each other,
 /// carry pictures and input, and notice when the other has gone.

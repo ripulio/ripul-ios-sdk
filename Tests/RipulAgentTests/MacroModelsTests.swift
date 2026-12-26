@@ -1,5 +1,7 @@
 import XCTest
-@testable import RipulAgent
+@testable import RipulAgentCore
+@testable import RipulCmsUI
+@testable import RipulLiveStream
 
 /// Phase-0 (automation-macros): `RipulMacro`/`MacroStep`/`MacroSelector` are
 /// plain `Codable` structs with no UIKit dependency, so — unlike almost

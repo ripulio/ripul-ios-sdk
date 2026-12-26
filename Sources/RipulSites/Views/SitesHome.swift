@@ -1,7 +1,8 @@
 #if os(iOS)
 import SwiftUI
 import UniformTypeIdentifiers
-import RipulAgent
+import RipulAgentCore
+import RipulCmsUI
 
 /// Every site, or those in one folder: Ripul's `sites` page, over what the model has.
 struct SitesHome: View {

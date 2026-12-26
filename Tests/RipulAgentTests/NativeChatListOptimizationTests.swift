@@ -3,7 +3,9 @@ import XCTest
 import SwiftUI
 import UIKit
 #endif
-@testable import RipulAgent
+@testable import RipulAgentCore
+@testable import RipulCmsUI
+@testable import RipulUI
 
 final class NativeChatListOptimizationTests: XCTestCase {
     private func makeToolGroup(

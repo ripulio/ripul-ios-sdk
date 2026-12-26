@@ -1,5 +1,5 @@
 import Foundation
-import RipulAgent
+import RipulCmsUI
 
 /// Whether the words a colour draws, or that are drawn on it, can be read.
 struct SiteThemeReading: Equatable, Sendable {

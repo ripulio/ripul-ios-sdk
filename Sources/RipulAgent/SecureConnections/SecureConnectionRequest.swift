@@ -1,4 +1,5 @@
 import Foundation
+import RipulCmsCore
 
 /// Only platform-issued capture links can open a native credential field. In
 /// particular, a lookalike service may never supply the URL receiving the key.

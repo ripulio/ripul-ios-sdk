@@ -1,7 +1,7 @@
 #if os(iOS)
 import SwiftUI
 import UIKit
-import RipulAgent
+import RipulCmsUI
 
 /// Mixing a colour, on lines of a card: which one, how strong, how light, or its exact value. Each step of a
 /// slider looks like an equal step, which red, green and blue don't give.

@@ -4,13 +4,13 @@ import UIKit
 #endif
 
 /// The gallery of images opened when a user taps any image in a chat message.
-struct NativeChatImageGallery: Identifiable, Equatable {
-    let id: UUID
+package struct NativeChatImageGallery: Identifiable, Equatable {
+    package let id: UUID
     let attachments: [NativeChatImageAttachment]
     let initialIndex: Int
     let initialMode: NativeChatImageViewerMode
 
-    init(
+    package init(
         attachments: [NativeChatImageAttachment],
         initialIndex: Int,
         initialMode: NativeChatImageViewerMode = .view,
@@ -42,7 +42,7 @@ struct NativeChatImageGallery: Identifiable, Equatable {
 /// pixel diff, sync side-by-side), Markup-to-Reply, and QA overlays (grid,
 /// hairline guides, eyedropper loupe).
 @available(iOS 16.0, macOS 14.0, *)
-struct NativeChatImageZoomSheet: View {
+package struct NativeChatImageZoomSheet: View {
     let gallery: NativeChatImageGallery
     let onClose: () -> Void
     var onAttachToReply: ((NativeImageAttachment, String?) -> Void)? = nil
@@ -62,7 +62,7 @@ struct NativeChatImageZoomSheet: View {
     @State private var imagesByKey: [String: NativeChatImagePreloader.PlatformImage] = [:]
     @State private var isCurrentPageZoomed = false
 
-    init(
+    package init(
         gallery: NativeChatImageGallery,
         onAttachToReply: ((NativeImageAttachment, String?) -> Void)? = nil,
         onInsertPrompt: ((String) -> Void)? = nil,
@@ -202,7 +202,7 @@ struct NativeChatImageZoomSheet: View {
         #endif
     }
 
-    var body: some View {
+    package var body: some View {
         NavigationStack {
             content
                 .frame(maxWidth: .infinity, maxHeight: .infinity)

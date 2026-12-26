@@ -1,5 +1,6 @@
 #if os(iOS) && !targetEnvironment(macCatalyst)
-import RipulAgent
+import RipulAgentCore
+import RipulCmsUI
 import SwiftUI
 
 /// A site's phone in a small window over the whole app, as a simulator is floated out of Simulators: the phone itself, to look
@@ -67,18 +68,29 @@ public extension View {
 private struct SitePhoneFloatPlace: ViewModifier {
     let allowed: Bool
     let open: () -> Void
-    @ObservedObject private var float = SitePhoneFloat.shared
 
     func body(content: Content) -> some View {
         content
-            .overlay {
-                if let floated = float.floated {
-                    SitePhoneFloatWindow(phone: floated.phone, workspace: floated.workspace, float: float, open: open).id(floated.id).ignoresSafeArea().transition(.opacity)
-                }
-            }
+            .overlay { SitePhoneFloatLayer(allowed: allowed, open: open) }
             .background { SitePhoneGround().accessibilityHidden(true) }
-            .onAppear { float.hasPlace = true }
-            .onChange(of: allowed) { _, allowed in if !allowed { float.end() } }
+    }
+}
+
+/// What lies over the app's window: the floated phone, or nothing.
+struct SitePhoneFloatLayer: View {
+    let allowed: Bool
+    let open: () -> Void
+    @ObservedObject private var float = SitePhoneFloat.shared
+
+    var body: some View {
+        ZStack {
+            Color.clear.allowsHitTesting(false)
+            if let floated = float.floated {
+                SitePhoneFloatWindow(phone: floated.phone, workspace: floated.workspace, float: float, open: open).id(floated.id).ignoresSafeArea().transition(.opacity)
+            }
+        }
+        .onAppear { float.hasPlace = true }
+        .onChange(of: allowed) { _, allowed in if !allowed { float.end() } }
     }
 }
 
@@ -221,5 +233,11 @@ import SwiftUI
 public extension View {
     /// On a Mac a phone is a window on its site's desk, and stays there.
     func ripulFloatingSitePhone(allowed: Bool, open: @escaping () -> Void) -> some View { self }
+}
+
+struct SitePhoneFloatLayer: View {
+    let allowed: Bool
+    let open: () -> Void
+    var body: some View { EmptyView() }
 }
 #endif

@@ -1,6 +1,7 @@
 import Network
 import XCTest
-@testable import RipulAgent
+@testable import RipulAgentCore
+@testable import RipulLiveStream
 
 final class LiveStreamScreenRelayTests: XCTestCase {
     private let key = Data((0..<32).map { UInt8($0 &* 7 &+ 3) })

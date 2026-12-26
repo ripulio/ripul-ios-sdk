@@ -1,5 +1,6 @@
 import XCTest
-@testable import RipulAgent
+@testable import RipulAgentCore
+@testable import RipulCmsUI
 @testable import RipulSites
 
 /// The site being edited, as the preview's phones draw it (Sites/SiteSnapshots.swift).

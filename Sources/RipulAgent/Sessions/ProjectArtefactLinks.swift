@@ -152,10 +152,10 @@ public struct ArtefactProjectSheet: View {
 
 /// One of the person's artefacts added to a project, from its Progress tab: the ones they manage, newest first, found
 /// by a search. One in another project moves here.
-struct AddArtefactSheet: View {
-    let projectId: String
+package struct AddArtefactSheet: View {
+    package let projectId: String
     /// The artefacts already listed in the project.
-    let inProject: Set<String>
+    package let inProject: Set<String>
     /// Whether one was added.
     let done: (Bool) -> Void
     @State private var artefacts: [ProjectArtefactChoice]?
@@ -164,7 +164,7 @@ struct AddArtefactSheet: View {
     @State private var adding: String?
     @State private var problem: String?
 
-    var body: some View {
+    package var body: some View {
         NavigationStack {
             List {
                 if let artefacts {
@@ -261,6 +261,12 @@ struct AddArtefactSheet: View {
         case .failure(let error):
             problem = error.message
         }
+    }
+
+    package init(projectId: String, inProject: Set<String>, done: @escaping (Bool) -> Void) {
+        self.projectId = projectId
+        self.inProject = inProject
+        self.done = done
     }
 }
 #endif

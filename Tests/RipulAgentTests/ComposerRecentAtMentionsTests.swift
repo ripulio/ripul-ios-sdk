@@ -2,7 +2,9 @@ import Foundation
 import PhotosUI
 import SwiftUI
 import XCTest
-@testable import RipulAgent
+@testable import RipulAgentCore
+import RipulCmsEngine
+@testable import RipulCmsUI
 
 #if os(iOS)
 import UIKit

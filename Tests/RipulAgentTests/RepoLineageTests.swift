@@ -1,5 +1,6 @@
 import XCTest
-@testable import RipulAgent
+@testable import RipulAgentCore
+@testable import RipulRepoNavigator
 
 /// Branch lineage read from first-parent lines. Every fixture lists commits
 /// the way the host does (`git rev-list --topo-order`): no parent before any

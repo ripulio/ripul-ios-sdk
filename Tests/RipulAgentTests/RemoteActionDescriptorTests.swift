@@ -1,5 +1,5 @@
 import XCTest
-@testable import RipulAgent
+@testable import RipulAgentCore
 
 /// The machine panel draws only listed actions (`RemoteActionDescriptor.listed`).
 /// These pin the flag's default, its trip over the wire and through the cache,

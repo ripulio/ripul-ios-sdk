@@ -1,6 +1,9 @@
 import SwiftUI
 import XCTest
-@testable import RipulAgent
+@testable import RipulAgentCore
+import RipulCmsCore
+@testable import RipulCmsUI
+import RipulThemeKit
 
 /// A site's own text styles, held to the web's resolveTypography and siteTextStyle.
 final class CmsSiteTextTests: XCTestCase {

@@ -1,5 +1,5 @@
 import XCTest
-@testable import RipulAgent
+@testable import RipulAgentCore
 @testable import RipulSites
 
 /// Phones on the desk, and finding a block to add (Sites/Model).

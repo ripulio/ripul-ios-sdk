@@ -1,7 +1,10 @@
 #if os(iOS)
 import XCTest
 import SwiftUI
-@testable import RipulAgent
+@testable import RipulAgentCore
+import RipulCmsEngine
+@testable import RipulCmsUI
+import RipulThemeKit
 
 @MainActor
 final class ElementTextTests: XCTestCase {

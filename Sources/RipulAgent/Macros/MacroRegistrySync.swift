@@ -8,8 +8,8 @@ import Foundation
 /// UIKit (it replays through `LiveScreenResolver`), which is why this lives
 /// here rather than alongside the UIKit-independent `MacroRegistrationPlanner`.
 @MainActor
-enum MacroRegistrySync {
-    static func refresh(client: RipulMacroClient, registry: RipulToolRegistry) async {
+package enum MacroRegistrySync {
+    package static func refresh(client: RipulMacroClient, registry: RipulToolRegistry) async {
         guard let macros = try? await client.list() else { return }
         let plan = MacroRegistrationPlanner.plan(macros)
         registry.setTools(plan.developer.map { MacroTool(macro: $0) }, audience: .developer)

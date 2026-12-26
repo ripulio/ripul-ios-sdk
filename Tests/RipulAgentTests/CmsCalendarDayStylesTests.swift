@@ -1,6 +1,8 @@
 import XCTest
 import RipulTestSupport
-@testable import RipulAgent
+@testable import RipulAgentCore
+import RipulCmsCore
+@testable import RipulCmsUI
 
 /// The Calendar Strip's day styles against the table both renderers share:
 /// `chrome-extension/packages/shared-types/src/cmsCalendarDayStyles.cases.json`

@@ -1,5 +1,6 @@
 import XCTest
-@testable import RipulAgent
+@testable import RipulAgentCore
+import RipulCmsEngine
 
 @MainActor final class SessionTitleOrderingTests: XCTestCase {
     private func tab(_ title: String, version: Double?, source: String = "user") -> ChatSession {

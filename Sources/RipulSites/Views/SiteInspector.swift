@@ -1,6 +1,6 @@
 #if os(iOS)
 import SwiftUI
-import RipulAgent
+import RipulCmsUI
 
 /// Everything that can be set on what is selected: a block, or one of its cards.
 struct SiteInspector: View {

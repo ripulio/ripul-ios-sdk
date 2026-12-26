@@ -14,6 +14,11 @@ above the default, so look at both.
   text nodes with no `lines` or `minScale` of their own, a card's figures and totals, and a form's heading. A paragraph, a long run
   with no space in it (an address, a code) and a script whose words have no spaces wrap as they always have. Ripul's own screens (the
   host theme) lay theirs out themselves.
+- **A paragraph has all the lines it needs** wherever there is room for them (engine after 0.10.14, `CmsContentColumnLayout`). A row offers
+  what is in it the height it asked for. SwiftUI's stack then shared that out, half of what was left to each of the last two, and a
+  list under a heading that wraps lost the end of its one long line to "…", with the room for it empty underneath. That was at any
+  text size: a heading of two lines and one long line under it were enough. A site can hold a text itself for older apps, with
+  `lines` and `minScale` (8 and 0.99, say), and it is then drawn at its own height.
 - **What stands side by side goes one under another at the accessibility sizes**: a card's figures, totals and buttons, a
   breakdown's label over its amounts, a section's heading over its button, two dates or times in a form's row, a choice's name over
   what stands at the row's end, a form's heading over its chip.

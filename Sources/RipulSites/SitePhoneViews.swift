@@ -2,7 +2,7 @@
 import Combine
 import SwiftUI
 import UIKit
-import RipulAgent
+import RipulCmsUI
 
 /// The site on one phone: the whole app, opened at the phone's page.
 struct SitePhoneScreen: View {
@@ -29,8 +29,9 @@ struct SitePhoneScreen: View {
             .modifier(RipulPhoneLayerPlace(phone.layer))
             .onChange(of: run.id) { phone.layer.clear() }
             #endif
-            // Not there to be pressed while it asks who it is: a touch goes straight to a page at rest, past whatever SwiftUI
-            // draws over it (`CoastScrollTouchFastPath`), and the buttons over this one never heard theirs.
+            // Its touches are found as in an app of its own.
+            .environment(\.touchShortcut, false)
+            // Not there to be pressed while it asks who it is.
             .allowsHitTesting(!showing.asks)
             .overlay { if showing.asks { SitePhoneSignIn(workspace: workspace, showing: showing).transition(.opacity) } }
             .animation(.default, value: showing.asks)

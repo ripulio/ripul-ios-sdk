@@ -1,5 +1,10 @@
 import XCTest
-@testable import RipulAgent
+@testable import RipulAgentCore
+import RipulCmsCore
+import RipulCmsEngine
+@testable import RipulCmsUI
+@testable import RipulRepoNavigator
+@testable import RipulUI
 #if os(iOS)
 import SwiftUI
 import UIKit
@@ -1616,5 +1621,45 @@ final class CmsRecordFormTests: XCTestCase {
         XCTAssertEqual(parts(try query(#","groupBy":"part","groupLabelColumn":"said""#)), ["Likely: 12", "All: 3", "-: 4"])
         XCTAssertEqual(parts(try query(#","groupBy":"part""#)), ["likely: 12", "all: 3", "-: 4"])
         XCTAssertEqual(parts(try query("")), ["-: 1234"], "one list, as before")
+    }
+
+    /// Correcting when somebody started leaves when they finished alone, unless the start goes to another day or on past it.
+    func testAnEndCanStayAsItsStartIsMoved() throws {
+        var calendar = Calendar(identifier: .gregorian)
+        calendar.timeZone = TimeZone(identifier: "Europe/London")!
+        func at(_ day: Int, _ hour: Int, _ minute: Int = 0) -> Date { calendar.date(from: DateComponents(year: 2026, month: 12, day: day, hour: hour, minute: minute))! }
+        // As a site says it: a rule made here by hand would pass with a setting no site's is ever read into.
+        func end(_ carry: String?, _ next: Date) throws -> Date {
+            let site = "{\"input\":\"start\"\(carry.map { ",\"carry\":\"\($0)\"" } ?? "")}"
+            let rule = try JSONDecoder().decode(CmsActionAfter.self, from: Data(site.utf8))
+            return rule.moved(at(26, 17), from: at(26, 9), to: next, calendar: calendar)
+        }
+        for carry in [nil, "always", "a word from later"] { XCTAssertEqual(try end(carry, at(26, 10)), at(26, 18), "as long as it was") }
+        XCTAssertEqual(try end("needed", at(26, 10)), at(26, 17))
+        XCTAssertEqual(try end("needed", at(26, 7, 30)), at(26, 17))
+        XCTAssertEqual(try end("needed", at(26, 16, 59)), at(26, 17))
+        XCTAssertEqual(try end("needed", at(26, 17)), at(27, 1), "to its very end: it goes on as long as it was")
+        XCTAssertEqual(try end("needed", at(26, 20)), at(27, 4))
+        XCTAssertEqual(try end("needed", at(24, 9)), at(24, 17), "to another day: the whole of it moves")
+        let needed = try JSONDecoder().decode(CmsActionAfter.self, from: Data(#"{"input":"start","carry":"needed"}"#.utf8))
+        XCTAssertEqual(needed.moved(at(26, 9), from: at(26, 9), to: at(26, 10), calendar: calendar), at(26, 9), "with no length to keep, it is left to be put right")
+
+        // A wheel stops at hours on its way. What it leaves is worked out from where both stood as it opened.
+        for along in [[18], [14, 18], [10, 11, 12, 13, 14, 15, 16, 17, 18], [23, 18], [17, 18]] {
+            for (rule, last) in [(needed, at(27, 2)), (CmsActionAfter(input: "start"), at(27, 2))] {
+                var carried = CmsCarriedMoments(), start = at(26, 9), own = at(26, 17)
+                for hour in along {
+                    own = carried.move("end", own, by: rule, from: start, to: at(26, hour), calendar: calendar)
+                    start = at(26, hour)
+                }
+                XCTAssertEqual(own, last, "by way of \(along)")
+            }
+        }
+        var carried = CmsCarriedMoments()
+        XCTAssertEqual(carried.move("end", at(26, 17), by: needed, from: at(26, 9), to: at(26, 18), calendar: calendar), at(27, 2))
+        XCTAssertEqual(carried.move("end", at(27, 2), by: needed, from: at(26, 18), to: at(26, 10), calendar: calendar), at(26, 17), "back within it, before the picker closes")
+        XCTAssertEqual(carried.move("end", at(26, 16), by: needed, from: at(26, 10), to: at(26, 16), calendar: calendar), at(26, 22), "the end was picked since: from there")
+        carried.settle()
+        XCTAssertEqual(carried.move("end", at(26, 22), by: needed, from: at(26, 16), to: at(26, 19), calendar: calendar), at(26, 22), "opened again: it begins from what was left")
     }
 }

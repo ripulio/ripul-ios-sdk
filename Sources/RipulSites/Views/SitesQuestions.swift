@@ -1,6 +1,6 @@
 #if os(iOS)
 import SwiftUI
-import RipulAgent
+import RipulUI
 
 /// What is asked and said over the list, whichever folder of it is on screen.
 struct SitesQuestions: ViewModifier {

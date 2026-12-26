@@ -1,5 +1,5 @@
 import Foundation
-import RipulAgent
+import RipulAgentCore
 
 /// The sites as a person sees them: in their folders, one card for each that stands by itself with whatever only serves
 /// it, and apart from those the ones that were put away.

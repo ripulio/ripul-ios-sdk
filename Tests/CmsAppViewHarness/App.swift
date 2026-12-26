@@ -53,24 +53,27 @@ struct CmsAppViewHost: App {
     }
 
     var body: some Scene {
-        WindowGroup {
-            if let at = CommandLine.arguments.firstIndex(of: "--web-sign-in"), at + 1 < CommandLine.arguments.count {
-                WebSignInFixture(address: CommandLine.arguments[at + 1])
-            } else if CommandLine.arguments.contains("--sites") {
-                SitesFixture()
-            } else if CommandLine.arguments.contains("--dev-tools") {
-                DevToolsFixture()
-            } else if CommandLine.arguments.contains("--launch-museum") {
-                MuseumLaunchFixture()
-            } else if CommandLine.arguments.contains("--presentations") {
-                PresentationFixture()
-            } else if CommandLine.arguments.contains("--membership") {
-                MembershipFixture()
-            } else if CommandLine.arguments.contains("--calendar") {
-                CalendarFixture()
-            } else {
-                visitorView
-            }
+        // `--touch-shortcut`: touches as Ripul's own app has them (`EnvironmentValues.touchShortcut`).
+        WindowGroup { shown.environment(\.touchShortcut, CommandLine.arguments.contains("--touch-shortcut")) }
+    }
+
+    @ViewBuilder private var shown: some View {
+        if let at = CommandLine.arguments.firstIndex(of: "--web-sign-in"), at + 1 < CommandLine.arguments.count {
+            WebSignInFixture(address: CommandLine.arguments[at + 1])
+        } else if CommandLine.arguments.contains("--sites") {
+            SitesFixture().environment(\.touchShortcut, true)  // as in Ripul, whose section it is
+        } else if CommandLine.arguments.contains("--dev-tools") {
+            DevToolsFixture()
+        } else if CommandLine.arguments.contains("--launch-museum") {
+            MuseumLaunchFixture()
+        } else if CommandLine.arguments.contains("--presentations") {
+            PresentationFixture()
+        } else if CommandLine.arguments.contains("--membership") {
+            MembershipFixture()
+        } else if CommandLine.arguments.contains("--calendar") {
+            CalendarFixture()
+        } else {
+            visitorView
         }
     }
 

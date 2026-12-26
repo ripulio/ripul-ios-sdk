@@ -1,5 +1,5 @@
 import Foundation
-import RipulAgent
+import RipulCmsCore
 
 /// What publishing a draft would do, in the words the site's own lists use. The server knows a page
 /// by its address and a setting by its path; a person knows the page's title and the block's words.

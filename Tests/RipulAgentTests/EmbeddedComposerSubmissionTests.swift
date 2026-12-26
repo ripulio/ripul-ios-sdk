@@ -2,7 +2,9 @@
 import SwiftUI
 import WebKit
 import XCTest
-@testable import RipulAgent
+@testable import RipulAgentCore
+import RipulCmsEngine
+@testable import RipulCmsUI
 
 @MainActor
 final class EmbeddedComposerSubmissionTests: XCTestCase {

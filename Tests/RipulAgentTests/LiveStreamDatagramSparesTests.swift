@@ -1,5 +1,6 @@
 import XCTest
-@testable import RipulAgent
+@testable import RipulAgentCore
+@testable import RipulLiveStream
 
 final class LiveStreamDatagramSparesTests: XCTestCase {
     private func payload(_ count: Int) -> Data {

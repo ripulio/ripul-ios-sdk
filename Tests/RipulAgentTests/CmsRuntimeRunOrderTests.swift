@@ -1,5 +1,6 @@
 import XCTest
-@testable import RipulAgent
+@testable import RipulAgentCore
+@testable import RipulCmsUI
 
 /// A run started before a save can answer after the run the save started
 /// (Multi-add refreshes seven queries at once): only the latest run's rows are

@@ -1,6 +1,6 @@
 #if os(iOS)
 import SwiftUI
-import RipulAgent
+import RipulCmsUI
 
 /// A line of the settings, as Ripul's `site_settings` page draws it, and what its control does. The page has a drawing for
 /// each `kind`; what each needs is in its cells.

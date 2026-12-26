@@ -1,5 +1,6 @@
 import XCTest
-@testable import RipulAgent
+@testable import RipulAgentCore
+import RipulThemeKit
 @testable import RipulCmsEngine
 
 /// Reads alike, one after another: as an app opens, its pages ask the same few questions. The server's twin, case for case, is

@@ -1,6 +1,7 @@
 import XCTest
 import Combine
-@testable import RipulAgent
+@testable import RipulAgentCore
+@testable import RipulCmsUI
 
 /// A page of older messages that arrives while the chat list moves with rows still above
 /// the reader waits for the list's rest (`NativeChatMessageStore.holdsOlderPages`): on

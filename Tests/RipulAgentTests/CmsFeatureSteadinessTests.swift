@@ -1,5 +1,6 @@
 import XCTest
-@testable import RipulAgent
+@testable import RipulAgentCore
+@testable import RipulCmsUI
 
 final class CmsFeatureSteadinessTests: XCTestCase {
     private let home = CGPoint(x: 201, y: 822)

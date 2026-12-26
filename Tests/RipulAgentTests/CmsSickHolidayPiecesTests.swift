@@ -1,6 +1,8 @@
 import XCTest
 import RipulTestSupport
-@testable import RipulAgent
+@testable import RipulAgentCore
+import RipulCmsCore
+@testable import RipulCmsUI
 
 /// The three general pieces WAC's sick days and holidays are built from
 /// (docs/plans/cms-sick-holiday.md), against the tables the web tests too:

@@ -1,6 +1,12 @@
 import SwiftUI
 import UIKit
-@testable import RipulAgent
+@testable import RipulAgentCore
+import RipulCmsCore
+import RipulCmsEngine
+@testable import RipulCmsUI
+@testable import RipulLiveStream
+@testable import RipulRepoNavigator
+@testable import RipulUI
 
 @main
 struct PreviewTestHost: App {

@@ -1,5 +1,6 @@
 import XCTest
-@testable import RipulAgent
+@testable import RipulAgentCore
+@testable import RipulUI
 
 final class PersistentVoiceLogTests: XCTestCase {
     private var directory: URL!

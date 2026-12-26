@@ -1,6 +1,8 @@
 import XCTest
 import SwiftUI
-@testable import RipulAgent
+@testable import RipulAgentCore
+@testable import RipulCmsUI
+import RipulThemeKit
 
 /// Parity checks for the portal theme v2 twin (portalTheme.ts deriveBrand,
 /// colorTokens.ts, radiusTokens.ts) and the featurePanel / stepProgress

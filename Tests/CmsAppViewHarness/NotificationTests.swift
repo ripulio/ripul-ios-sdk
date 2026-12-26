@@ -1,5 +1,6 @@
 @testable import CmsAppViewHost
-@testable import RipulAgent
+@testable import RipulAgentCore
+@testable import RipulCmsUI
 import SwiftUI
 import XCTest
 

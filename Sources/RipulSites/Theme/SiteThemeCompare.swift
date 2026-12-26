@@ -1,7 +1,8 @@
 #if os(iOS)
 import Observation
 import SwiftUI
-import RipulAgent
+import RipulCmsCore
+import RipulThemeKit
 
 /// The picked colour as it is, deeper, softer and as its neighbour, each on the same screen: to choose by looking, not by
 /// guessing. Ripul's `site_theme_versions` page, round pictures of a phone that is open.

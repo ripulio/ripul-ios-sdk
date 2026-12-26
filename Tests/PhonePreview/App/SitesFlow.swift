@@ -1,5 +1,9 @@
 import SwiftUI
-@testable import RipulAgent
+@testable import RipulAgentCore
+@testable import RipulUI
+@testable import RipulCmsScreens
+import RipulCmsCore
+@testable import RipulCmsUI
 @testable import RipulSites
 
 /// `-mode sitesflow -server <address> -admin <token> -member <token> -runout <token> -out <folder>`:

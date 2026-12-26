@@ -1,6 +1,10 @@
 import XCTest
 import RipulTestSupport
-@testable import RipulAgent
+@testable import RipulAgentCore
+import RipulCmsEngine
+@testable import RipulCmsUI
+@testable import RipulRepoNavigator
+@testable import RipulUI
 
 final class NativeToolRendererTests: XCTestCase {
     func testNarrativePolicyPreservesLiteralFieldsAndRejectsUnsafeLinks() throws {

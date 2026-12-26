@@ -1,5 +1,7 @@
 import XCTest
-@testable import RipulAgent
+@testable import RipulAgentCore
+import RipulCmsCore
+@testable import RipulCmsUI
 
 /// The availability calendar's rules, held to the web's availability.test.ts (the same cases).
 final class CmsAvailabilityTests: XCTestCase {

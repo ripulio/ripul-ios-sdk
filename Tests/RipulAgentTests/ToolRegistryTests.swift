@@ -1,5 +1,5 @@
 import XCTest
-@testable import RipulAgent
+@testable import RipulAgentCore
 
 /// Phase-1 gate (native-tool-registry): the registry's contract and the
 /// channel's audience PROJECTION — which is a different mechanism from the

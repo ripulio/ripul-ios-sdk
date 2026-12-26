@@ -1,6 +1,7 @@
 import XCTest
 import RipulTestSupport
-@testable import RipulAgent
+@testable import RipulAgentCore
+@testable import RipulCmsUI
 
 /// Reads the web's fixture file, so the two classifiers can't drift.
 final class CmsQueryErrorTextTests: XCTestCase {

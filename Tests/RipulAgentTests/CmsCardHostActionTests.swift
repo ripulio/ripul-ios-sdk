@@ -1,5 +1,7 @@
 import XCTest
-@testable import RipulAgent
+@testable import RipulAgentCore
+import RipulCmsCore
+@testable import RipulCmsUI
 
 final class CmsCardHostActionTests: XCTestCase {
     /// A picture or button is centred on one line of words, as on the web, and level with the first of several.

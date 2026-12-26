@@ -1,5 +1,8 @@
 import XCTest
-@testable import RipulAgent
+@testable import RipulAgentCore
+import RipulCmsEngine
+@testable import RipulCmsUI
+@testable import RipulLiveStream
 
 @MainActor
 private final class SpeechSocketFixture: RealtimeSpeechSocket {

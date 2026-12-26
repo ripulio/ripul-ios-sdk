@@ -1,5 +1,5 @@
 import CoreGraphics
-import RipulAgent
+import RipulAgentCore
 
 /// How phones stand on the desk. Sizes and places only, so it can be tested.
 enum SiteDeskLayout {

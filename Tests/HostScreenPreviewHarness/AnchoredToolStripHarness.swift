@@ -1,6 +1,10 @@
 import SwiftUI
 import WebKit
-@testable import RipulAgent
+@testable import RipulAgentCore
+import RipulCmsCore
+@testable import RipulCmsUI
+import RipulThemeKit
+@testable import RipulUI
 
 @MainActor private final class AnchorHarnessEvents: ObservableObject { var dismiss: ((String) -> Void)? }
 

@@ -1,5 +1,7 @@
 import XCTest
-@testable import RipulAgent
+@testable import RipulAgentCore
+import RipulCmsCore
+@testable import RipulCmsUI
 
 /// The permission requests the Waiting on You screen brings forward as they arrive:
 /// which open questions they are, and that only an answer clears one.

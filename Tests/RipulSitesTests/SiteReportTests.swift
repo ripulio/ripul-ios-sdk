@@ -1,5 +1,8 @@
 import XCTest
-@testable import RipulAgent
+@testable import RipulAgentCore
+import RipulCmsCore
+@testable import RipulCmsUI
+@testable import RipulRepoNavigator
 @testable import RipulSites
 
 /// What Publish says a draft changes, and what it clashes with (Sites/Model/SiteReport.swift).

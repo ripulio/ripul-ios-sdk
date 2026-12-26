@@ -1,6 +1,8 @@
 import XCTest
 import Combine
-@testable import RipulAgent
+@testable import RipulAgentCore
+import RipulCmsCore
+@testable import RipulCmsUI
 
 @MainActor
 final class CmsSelectionScopeTests: XCTestCase {

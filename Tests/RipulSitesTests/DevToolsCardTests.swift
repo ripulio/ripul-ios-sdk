@@ -1,5 +1,6 @@
 import XCTest
-@testable import RipulAgent
+@testable import RipulAgentCore
+@testable import RipulCmsUI
 @testable import RipulDevTools
 
 /// The card a dev build puts at the foot of the Settings page (RipulDevTools/DevToolsCard.swift).

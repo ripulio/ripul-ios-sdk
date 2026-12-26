@@ -1,6 +1,7 @@
 #if os(iOS) && !targetEnvironment(macCatalyst)
 import SwiftUI
-import RipulAgent
+import RipulAgentCore
+import RipulCmsUI
 
 /// The list of sites on an iPhone, and the page of the one gone to: it slides in over the list under the app's one bar,
 /// as a repo's page and a file's do, and goes back by the bar's button or a swipe from the left edge. So does a folder's.

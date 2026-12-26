@@ -1,5 +1,6 @@
 import XCTest
-@testable import RipulAgent
+@testable import RipulAgentCore
+@testable import RipulCmsUI
 
 /// The `textEntry` block's rules, held to the web's TextEntryBlock.tsx.
 final class CmsTextEntryTests: XCTestCase {

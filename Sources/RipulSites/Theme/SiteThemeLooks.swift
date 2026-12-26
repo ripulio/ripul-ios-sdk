@@ -1,7 +1,7 @@
 #if os(iOS)
 import SwiftUI
 import UIKit
-import RipulAgent
+import RipulThemeKit
 
 /// A card in the theme's panel, as iOS's own grouped lists have them. A block's settings are in one of those,
 /// in the same place, and the two share their measures (`SitePanelRoom`). These are plain views, as a slider

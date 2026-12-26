@@ -1,6 +1,6 @@
 #if os(iOS)
 import UIKit
-import RipulAgent
+import RipulUI
 
 /// What a Duo's screen has in the corner iOS keeps clear: its camera, and the time under it or beside it. Without them a
 /// pretend Duo has an empty strip there, and looks like a page that doesn't fit. Nothing for any other phone.

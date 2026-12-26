@@ -1,7 +1,8 @@
 #if os(iOS) && !targetEnvironment(macCatalyst)
 import SwiftUI
 import UIKit
-import RipulAgent
+import RipulAgentCore
+import RipulCmsUI
 
 /// Editing a site in the app that is running it.
 ///

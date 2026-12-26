@@ -1,6 +1,9 @@
 import SwiftUI
 import PhotosUI
-@testable import RipulAgent
+@testable import RipulAgentCore
+import RipulCmsEngine
+@testable import RipulCmsUI
+@testable import RipulLiveStream
 
 @main
 struct SpeechPrivacyHostApp: App {
@@ -25,7 +28,7 @@ struct SpeechPrivacyHostApp: App {
 
 private struct PrivacyHostView: View {
     @StateObject private var voice = VoiceModeController()
-    @StateObject private var bridge = AgentBridge()
+    @State private var bridge = AgentBridge()
     @State private var text = ""
     @State private var images: [NativeImageAttachment] = []
     @State private var photos: [PhotosPickerItem] = []

@@ -1,5 +1,9 @@
 import SwiftUI
-@testable import RipulAgent
+@testable import RipulAgentCore
+import RipulCmsCore
+@testable import RipulCmsScreens
+@testable import RipulCmsUI
+@testable import RipulUI
 @testable import RipulSites
 
 /// The Sites section on a public site, with nothing saved anywhere: the definition is the one its

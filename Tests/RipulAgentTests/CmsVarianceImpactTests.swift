@@ -1,5 +1,7 @@
 import XCTest
-@testable import RipulAgent
+@testable import RipulAgentCore
+import RipulCmsCore
+@testable import RipulCmsUI
 
 /// The cases of varianceImpact.test.ts, on the native port.
 final class CmsVarianceImpactTests: XCTestCase {

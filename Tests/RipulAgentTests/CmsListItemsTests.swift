@@ -1,5 +1,7 @@
 import XCTest
-@testable import RipulAgent
+@testable import RipulAgentCore
+import RipulCmsCore
+@testable import RipulCmsUI
 
 /// How an item of a form's list reads and is kept: the web's cases (`cmsListItemSentence.test.ts`, `FormPowerControls.test.tsx`).
 final class CmsListItemsTests: XCTestCase {

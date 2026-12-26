@@ -1,10 +1,11 @@
 import SwiftUI
+import RipulCmsCore
 
-struct DomainZonesView: View {
-    @ObservedObject var model: SiteDomainsModel
+package struct DomainZonesView: View {
+    @ObservedObject package var model: SiteDomainsModel
     @State private var adding = false
     @State private var name = ""
-    var body: some View {
+    package var body: some View {
         List {
             if let error = model.error { Text(error).foregroundStyle(.ripul(.danger)) }
             Section {
@@ -44,6 +45,10 @@ struct DomainZonesView: View {
                 .toolbar { ToolbarItem(placement:.cancellationAction) { Button("Cancel") { adding = false }.disabled(model.busy) } }
             }
         }
+    }
+
+    package init(model: SiteDomainsModel) {
+        self.model = model
     }
 }
 

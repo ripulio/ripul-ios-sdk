@@ -2,7 +2,10 @@
 import AppKit
 import SwiftUI
 import XCTest
-@testable import RipulAgent
+@testable import RipulAgentCore
+@testable import RipulCmsUI
+import RipulThemeKit
+@testable import RipulUI
 
 /// Compare the rendered layout against the original path while keeping each
 /// hosting view alive. Updating content must invalidate saved sizes and guides.

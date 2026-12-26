@@ -1,4 +1,5 @@
 import SwiftUI
+import RipulCmsCore
 
 /// Resolves `AgentCommsPresentation.SessionItem` entries against the host's
 /// live `RipulSessionListModel` and `AgentBridge.sessions` so in-chat session

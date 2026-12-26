@@ -1,5 +1,6 @@
 import XCTest
-@testable import RipulAgent
+@testable import RipulAgentCore
+@testable import RipulCmsUI
 
 /// The `tabBar` block on iPhone: decoding, who sees which tab, routing a link
 /// to the right tab, and what a re-tap of the selected tab does

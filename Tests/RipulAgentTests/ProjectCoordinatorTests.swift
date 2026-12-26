@@ -1,5 +1,5 @@
 import XCTest
-@testable import RipulAgent
+@testable import RipulAgentCore
 
 /// A project's coordinator (D12 in Projects, Peter, 25 November 2026: "Start Coordinator"): where it starts, what it is
 /// first told, and what the server sends of it.

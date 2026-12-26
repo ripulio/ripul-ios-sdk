@@ -234,7 +234,7 @@ public struct RipulBillingScreen: View {
         var id: String { rule?.id ?? "new" }
     }
 
-    init(billingClient: RipulBillingClient, siteKeysClient: RipulSiteKeysClient) {
+    package init(billingClient: RipulBillingClient, siteKeysClient: RipulSiteKeysClient) {
         _model = StateObject(wrappedValue: RipulBillingModel(
             billingClient: billingClient,
             siteKeysClient: siteKeysClient

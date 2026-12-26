@@ -3,7 +3,8 @@ import AppKit
 import CoreGraphics
 import SwiftUI
 import XCTest
-@testable import RipulAgent
+@testable import RipulAgentCore
+@testable import RipulCmsUI
 
 /// Renders real `UnifiedSessionRow` instances and measures the actual drawn ink
 /// of the trailing timestamp and trailing icons, verifying that the timer stays

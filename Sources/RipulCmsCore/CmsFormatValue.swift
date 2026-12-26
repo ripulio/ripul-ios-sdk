@@ -62,6 +62,7 @@ public enum CmsFormatValue {
         if isDatePattern(pattern) {
             guard let date = toDate(value) else { return "" }
             let formatter = DateFormatter()
+            formatter.calendar = CmsCalendar.current
             // DateFormatter quotes with single quotes; a pattern may use double.
             formatter.dateFormat = pattern.replacingOccurrences(of: #""([^"]*)""#, with: "'$1'", options: .regularExpression)
             return formatter.string(from: date)
@@ -125,6 +126,7 @@ public enum CmsFormatValue {
         let formats = ["yyyy-MM-dd'T'HH:mm:ss.SSS", "yyyy-MM-dd'T'HH:mm:ss", "yyyy-MM-dd'T'HH:mm"]
         for format in formats {
             let f = DateFormatter()
+            f.locale = Locale(identifier: "en_US_POSIX")
             f.dateFormat = format
             f.timeZone = TimeZone.current
             if let d = f.date(from: normalized) { return d }
@@ -153,7 +155,7 @@ public enum CmsFormatValue {
             components.hour = 0
             components.minute = 0
             components.second = 0
-            return Calendar.current.date(from: components)
+            return CmsCalendar.current.date(from: components)
         }
         return nil
     }

@@ -1,5 +1,6 @@
 import XCTest
-@testable import RipulAgent
+@testable import RipulAgentCore
+@testable import RipulCmsUI
 
 /// Finding a chat's row from the index gives the row the old scan found, and the
 /// remembered CLI uuids are the ones the web and the host compute.

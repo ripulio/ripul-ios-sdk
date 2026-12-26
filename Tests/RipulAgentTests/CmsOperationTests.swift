@@ -1,5 +1,8 @@
 import XCTest
-@testable import RipulAgent
+@testable import RipulAgentCore
+import RipulCmsCore
+import RipulCmsEngine
+@testable import RipulCmsUI
 
 final class CmsOperationTests: XCTestCase {
     typealias Runner = CmsApiOperationRunner
@@ -96,6 +99,18 @@ final class CmsOperationTests: XCTestCase {
         XCTAssertEqual([there, kept], [.number(2), .number(2)])
         XCTAssertEqual(runner.context()["nowIso"], .string("2026-12-26T00:15:00Z"))
         XCTAssertEqual(runner.context()["nowLocal"], .string("2026-12-25T19:15:00-05:00"))
+        XCTAssertEqual(runner.context()["timeZone"], .string("America/New_York"))
+    }
+
+    /// And which app it runs in, for a server that keeps the one somebody has. What the site says itself stands.
+    func testAPlanKnowsTheAppItRunsIn() throws {
+        func said(_ session: Row) throws -> [CmsJSON?] {
+            let context = try Runner(functions: [], apiOperations: [json(read)], host: .init(origin: "test", session: session, send: { _ in throw URLError(.cancelled) })).context()
+            return [context["appVersion"], context["appBuild"]]
+        }
+        let own = ["CFBundleShortVersionString", "CFBundleVersion"].map { (Bundle.main.object(forInfoDictionaryKey: $0) as? String).map(CmsJSON.string) }
+        XCTAssertEqual(try said([:]), own)
+        XCTAssertEqual(try said(["appVersion": .string("3.2"), "appBuild": .string("7")]), [.string("3.2"), .string("7")])
     }
 
     /// Somebody editing an entry when the site is published saves through the library they opened it with. What that

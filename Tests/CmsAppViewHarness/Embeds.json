@@ -1,0 +1,67 @@
+{
+ "id": "museum",
+ "landingPageId": "exhibit",
+ "shellPageId": "shell",
+ "queries": [],
+ "mutations": [],
+ "pages": [
+  {
+   "id": "shell",
+   "slug": "shell",
+   "title": "Shell",
+   "requiresAuth": false,
+   "bodyType": "blocks",
+   "body": "",
+   "blocks": {
+    "layout": "list",
+    "items": []
+   }
+  },
+  {
+   "id": "exhibit",
+   "slug": "exhibit",
+   "title": "Ask a guide",
+   "requiresAuth": false,
+   "bodyType": "blocks",
+   "body": "",
+   "blocks": {
+    "layout": "list",
+    "items": [
+     {
+      "id": "html",
+      "slug": "html",
+      "type": "htmlEmbed",
+      "props": {
+       "title": "Floor plan",
+       "caption": "The ground floor",
+       "height": 180,
+       "html": "<!doctype html><meta name=viewport content='width=device-width'><h1>Dinosaurs are in the east hall</h1>"
+      }
+     },
+     {
+      "id": "chat",
+      "slug": "chat",
+      "type": "agentChat",
+      "props": {
+       "title": "Talk to the museum",
+       "siteKey": "pk_test_not_a_real_key",
+       "height": 320
+      }
+     },
+     {
+      "id": "fab",
+      "slug": "fab",
+      "type": "agentChat",
+      "props": {
+       "title": "Museum guide",
+       "headerSubtitle": "Here to help",
+       "siteKey": "pk_test_not_a_real_key",
+       "fab": true,
+       "fabLabel": "Ask the guide"
+      }
+     }
+    ]
+   }
+  }
+ ]
+}

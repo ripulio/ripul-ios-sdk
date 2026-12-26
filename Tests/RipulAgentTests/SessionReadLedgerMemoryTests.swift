@@ -1,5 +1,6 @@
 import XCTest
-@testable import RipulAgent
+@testable import RipulAgentCore
+@testable import RipulUI
 
 /// The ledger's in-memory copies: a read is seen at once by every reader of the
 /// same cache, lands in the cache afterwards, and a chat's names are stamped

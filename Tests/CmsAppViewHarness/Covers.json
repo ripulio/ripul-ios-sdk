@@ -1,0 +1,265 @@
+{
+ "id": "museum",
+ "landingPageId": "exhibit",
+ "shellPageId": "shell",
+ "queries": [
+  {
+   "slug": "orders"
+  }
+ ],
+ "mutations": [
+  {
+   "slug": "remove",
+   "action": {
+    "enabled": true
+   }
+  }
+ ],
+ "pages": [
+  {
+   "id": "shell",
+   "slug": "shell",
+   "title": "Shell",
+   "requiresAuth": false,
+   "bodyType": "blocks",
+   "body": "",
+   "blocks": {
+    "layout": "list",
+    "items": []
+   }
+  },
+  {
+   "id": "exhibit",
+   "slug": "exhibit",
+   "title": "Tours",
+   "requiresAuth": false,
+   "bodyType": "blocks",
+   "body": "",
+   "blocks": {
+    "layout": "list",
+    "items": [
+     {
+      "id": "days",
+      "slug": "days",
+      "type": "simpleCalendar",
+      "props": {
+       "view": "week",
+       "querySlug": "orders",
+       "dateColumn": "date",
+       "onDayTap": "details",
+       "dayDetails": {
+        "title": "On this day",
+        "row": {
+         "title": "{name}"
+        },
+        "rowTap": {
+         "page": "tour"
+        },
+        "tiles": {
+         "titleColumn": "name",
+         "iconColumn": "symbol"
+        }
+       }
+      }
+     },
+     {
+      "id": "tours",
+      "slug": "tours",
+      "type": "richList",
+      "props": {
+       "querySlug": "orders",
+       "rowKey": "id",
+       "surface": "cards",
+       "scroll": "page",
+       "row": {
+        "title": {
+         "textColumn": "name"
+        }
+       },
+       "interactions": {
+        "selection": {
+         "mode": "local",
+         "selectLabel": "Choose several",
+         "doneLabel": "Finish"
+        },
+        "batchActions": [
+         {
+          "id": "remove",
+          "label": "Remove ({count})",
+          "icon": "trash",
+          "tone": "danger",
+          "confirm": "Remove {count} {items}?",
+          "itemSingular": "tour",
+          "itemPlural": "tours",
+          "forEachRow": [
+           {
+            "when": [
+             {
+              "column": "id",
+              "notEquals": ""
+             }
+            ],
+            "run": "remove",
+            "inputs": {
+             "id": "{id}"
+            }
+           }
+          ]
+         }
+        ]
+       }
+      }
+     },
+     {
+      "id": "line1",
+      "type": "text",
+      "props": {
+       "content": "Room 1 of the museum, with a line long enough to be under what is laid over the page"
+      }
+     },
+     {
+      "id": "line2",
+      "type": "text",
+      "props": {
+       "content": "Room 2 of the museum, with a line long enough to be under what is laid over the page"
+      }
+     },
+     {
+      "id": "line3",
+      "type": "text",
+      "props": {
+       "content": "Room 3 of the museum, with a line long enough to be under what is laid over the page"
+      }
+     },
+     {
+      "id": "line4",
+      "type": "text",
+      "props": {
+       "content": "Room 4 of the museum, with a line long enough to be under what is laid over the page"
+      }
+     },
+     {
+      "id": "line5",
+      "type": "text",
+      "props": {
+       "content": "Room 5 of the museum, with a line long enough to be under what is laid over the page"
+      }
+     },
+     {
+      "id": "line6",
+      "type": "text",
+      "props": {
+       "content": "Room 6 of the museum, with a line long enough to be under what is laid over the page"
+      }
+     },
+     {
+      "id": "line7",
+      "type": "text",
+      "props": {
+       "content": "Room 7 of the museum, with a line long enough to be under what is laid over the page"
+      }
+     },
+     {
+      "id": "line8",
+      "type": "text",
+      "props": {
+       "content": "Room 8 of the museum, with a line long enough to be under what is laid over the page"
+      }
+     },
+     {
+      "id": "line9",
+      "type": "text",
+      "props": {
+       "content": "Room 9 of the museum, with a line long enough to be under what is laid over the page"
+      }
+     },
+     {
+      "id": "line10",
+      "type": "text",
+      "props": {
+       "content": "Room 10 of the museum, with a line long enough to be under what is laid over the page"
+      }
+     },
+     {
+      "id": "line11",
+      "type": "text",
+      "props": {
+       "content": "Room 11 of the museum, with a line long enough to be under what is laid over the page"
+      }
+     },
+     {
+      "id": "line12",
+      "type": "text",
+      "props": {
+       "content": "Room 12 of the museum, with a line long enough to be under what is laid over the page"
+      }
+     },
+     {
+      "id": "guide",
+      "slug": "guide",
+      "type": "agentChat",
+      "props": {
+       "title": "Museum guide",
+       "headerSubtitle": "Here to help",
+       "siteKey": "pk_test_not_a_real_key",
+       "fab": true,
+       "fabLabel": "Ask the guide"
+      }
+     }
+    ]
+   }
+  },
+  {
+   "id": "tour",
+   "slug": "tour",
+   "title": "One tour",
+   "requiresAuth": false,
+   "bodyType": "blocks",
+   "body": "",
+   "blocks": {
+    "layout": "list",
+    "items": [
+     {
+      "id": "about",
+      "type": "text",
+      "props": {
+       "content": "The tour's own page"
+      }
+     },
+     {
+      "id": "add",
+      "slug": "add",
+      "type": "actionButton",
+      "props": {
+       "label": "Add",
+       "icon": "plus",
+       "placement": "floating",
+       "actionType": "navigatePage",
+       "targetPageSlug": "room"
+      }
+     }
+    ]
+   }
+  },
+  {
+   "id": "room",
+   "slug": "room",
+   "title": "One room",
+   "requiresAuth": false,
+   "bodyType": "blocks",
+   "body": "",
+   "blocks": {
+    "layout": "list",
+    "items": [
+     {
+      "id": "in",
+      "type": "text",
+      "props": {
+       "content": "A room of its own"
+      }
+     }
+    ]
+   }
+  }
+ ]
+}

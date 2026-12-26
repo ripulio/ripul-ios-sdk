@@ -11,7 +11,10 @@ import QuartzCore
 import RipulThemeKit
 import SwiftUI
 import XCTest
-@testable import RipulAgent
+@testable import RipulAgentCore
+import RipulCmsCore
+@testable import RipulCmsUI
+@testable import RipulUI
 
 final class NativeChatMarkdownParityTests: XCTestCase {
     private var corpus: [(name: String, text: String)] {

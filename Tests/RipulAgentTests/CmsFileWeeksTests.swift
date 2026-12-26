@@ -1,5 +1,7 @@
 import XCTest
-@testable import RipulAgent
+@testable import RipulAgentCore
+import RipulCmsCore
+@testable import RipulCmsUI
 
 /// fileWeeks.test.ts's cases on the native port, plus pay periods.
 final class CmsFileWeeksTests: XCTestCase {

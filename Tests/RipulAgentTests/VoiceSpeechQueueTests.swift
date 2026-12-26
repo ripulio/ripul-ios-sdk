@@ -1,5 +1,6 @@
 import XCTest
-@testable import RipulAgent
+@testable import RipulAgentCore
+@testable import RipulLiveStream
 
 final class VoiceSpeechQueueTests: XCTestCase {
     func testAttributionFormatsBackgroundTitlesDeduplicatesConsecutiveAndRejectsRawIds() {

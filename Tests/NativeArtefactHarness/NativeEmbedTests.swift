@@ -2,7 +2,8 @@ import MapKit
 import WebKit
 import XCTest
 
-@testable import RipulAgent
+@testable import RipulAgentCore
+@testable import RipulCmsUI
 
 @MainActor final class NativeEmbedTests: XCTestCase {
   private final class Renderer: NativeEmbeddedRenderer {

@@ -1,5 +1,7 @@
 import XCTest
-@testable import RipulAgent
+@testable import RipulAgentCore
+import RipulCmsCore
+@testable import RipulCmsUI
 
 /// Pictures from image sources in more blocks (plan cms-image-sources-woven-in):
 /// a link list row's `image.chain` and the offers grid's `logoImage.chain`,

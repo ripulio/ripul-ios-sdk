@@ -1,7 +1,9 @@
 import XCTest
 import CoreGraphics
 import ImageIO
-@testable import RipulAgent
+@testable import RipulAgentCore
+@testable import RipulCmsUI
+import RipulThemeKit
 #if os(macOS)
 import AppKit
 #endif

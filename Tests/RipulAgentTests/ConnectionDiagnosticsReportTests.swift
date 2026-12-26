@@ -1,5 +1,5 @@
 import XCTest
-@testable import RipulAgent
+@testable import RipulAgentCore
 
 /// Built from a real captured failure: an iPhone that timed out at
 /// `await-handshake:start` against "Macbook pro" while all three machines were

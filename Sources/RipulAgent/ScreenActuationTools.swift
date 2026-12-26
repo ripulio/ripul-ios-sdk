@@ -54,7 +54,7 @@ import UIKit
 // (`RipulAgentTests`) for the pure-logic pins this split exists to enable.
 
 /// Internal (not private) so `WaitForElementTool` can poll the same walker.
-enum ScreenElementFinder {
+package enum ScreenElementFinder {
     /// A predicate set: every non-nil predicate must match (AND). `nth` is not
     /// a predicate — it's a post-filter ordinal applied after collapse.
     struct Query {
@@ -142,7 +142,7 @@ extension ScreenElementFinder {
     }
 
     /// The window actuation drives: the HOST's, never SDK chrome.
-    static func hostWindow() -> UIWindow? {
+    package static func hostWindow() -> UIWindow? {
         RipulChrome.appWindow()
     }
 

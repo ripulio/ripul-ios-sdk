@@ -1,7 +1,9 @@
 #if os(iOS) && !targetEnvironment(macCatalyst)
 import SwiftUI
 import UIKit
-import RipulAgent
+import RipulCmsCore
+import RipulThemeKit
+import RipulUI
 
 /// The bar over an app whose site is being edited in it. It starts clear of the app's tab bar, and a
 /// drag takes it to the top when it is in the way.

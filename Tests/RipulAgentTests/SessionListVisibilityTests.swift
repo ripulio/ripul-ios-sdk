@@ -1,7 +1,8 @@
 import Observation
 import SwiftUI
 import XCTest
-@testable import RipulAgent
+@testable import RipulAgentCore
+@testable import RipulCmsUI
 
 @MainActor
 final class SessionListVisibilityTests: XCTestCase {

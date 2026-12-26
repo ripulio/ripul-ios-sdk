@@ -1,5 +1,6 @@
 import XCTest
-@testable import RipulAgent
+@testable import RipulAgentCore
+@testable import RipulCmsUI
 @testable import RipulCmsCore
 
 /// `tell` beside an `open` (CmsTell): the page opens at once, and the site's server hears of it without a word to anybody.

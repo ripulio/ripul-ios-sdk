@@ -1,6 +1,6 @@
 #if os(iOS)
 import SwiftUI
-import RipulAgent
+import RipulCmsUI
 
 /// The Sites section: every site, and the one open for work, under the app's own bar.
 public struct RipulSitesView: View {

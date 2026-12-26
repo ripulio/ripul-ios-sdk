@@ -2,7 +2,7 @@
 import AppKit
 import SwiftUI
 import XCTest
-@testable import RipulAgent
+@testable import RipulAgentCore
 
 /// The session list and the chat share one ZStack (`SessionChatColumns`, which
 /// is iOS only, so its shape is rebuilt here). A list whose content could not

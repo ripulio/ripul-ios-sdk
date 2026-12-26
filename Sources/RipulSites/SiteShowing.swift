@@ -1,6 +1,6 @@
 #if os(iOS)
 import Combine
-import RipulAgent
+import RipulCmsUI
 
 /// Whose eyes the phones are looked at through: those of whoever opened the site, or of somebody signed in
 /// at one of its websites. Then every row is that person's and so is every change: it is the real app.

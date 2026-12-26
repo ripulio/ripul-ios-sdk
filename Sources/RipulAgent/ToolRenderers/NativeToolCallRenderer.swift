@@ -1,5 +1,6 @@
 import SwiftUI
 import MarkdownUI
+import RipulCmsCore
 
 /// Tool-specific layouts compose the shared native components. New families
 /// register in NativeToolRendererKind and add one view here; raw diagnostics
@@ -137,16 +138,16 @@ private struct NativeEditToolView: View {
     }
 }
 
-struct NativeToolDiffView: View {
-    let lines: [NativeToolDiffLine]
-    var path: String
-    var includesPrefix = false
+package struct NativeToolDiffView: View {
+    package let lines: [NativeToolDiffLine]
+    package var path: String
+    package var includesPrefix = false
     @NativeRowState("diff.visibleLines") private var visibleLines = 100
     @State private var highlighted: [AttributedString] = []
     @State private var highlightedRequest: NativeDiffHighlightRequest?
     @Environment(\.colorScheme) private var colorScheme
     var diffScopeKey: String { path }
-    var body: some View {
+    package var body: some View {
         let currentVisibleLines = _visibleLines.value(subscope: diffScopeKey)
         let request = NativeDiffHighlightRequest(lines: Array(lines.prefix(currentVisibleLines)), path: path, includesPrefix: includesPrefix, dark: colorScheme == .dark)
         let added = lines.filter { $0.kind == .added }.count
@@ -176,6 +177,12 @@ struct NativeToolDiffView: View {
             highlighted = result
             highlightedRequest = request
         }
+    }
+
+    package init(lines: [NativeToolDiffLine], path: String, includesPrefix: Bool = false) {
+        self.lines = lines
+        self.path = path
+        self.includesPrefix = includesPrefix
     }
 }
 

@@ -1,6 +1,9 @@
 import XCTest
 import RipulTestSupport
-@testable import RipulAgent
+@testable import RipulAgentCore
+@testable import RipulCmsScreens
+import RipulCmsCore
+@testable import RipulCmsUI
 
 final class ToolCallDetailsTests: XCTestCase {
     private func call(_ id: String, result: String? = nil) -> [String: Any] {
@@ -265,14 +268,14 @@ final class ToolCallDetailsTests: XCTestCase {
 
     // MARK: - CMS page & Top 10 generic-fallback tool renderers
 
-    func testCanonicalCmsPageDecodesAndMatchesSharedJson() throws {
+    @MainActor func testCanonicalCmsPageDecodesAndMatchesSharedJson() throws {
         let sharedFile = try RepositoryFixtures.required(["shared/tool-call-details-cms-page.json"], from: #filePath)
         let sharedObj = try XCTUnwrap(JSONSerialization.jsonObject(with: Data(contentsOf: sharedFile)) as? [String: Any])
         let embeddedObj = try XCTUnwrap(JSONSerialization.jsonObject(with: Data(ToolCallDetailsCmsPage.json.utf8)) as? [String: Any])
         XCTAssertEqual(NSDictionary(dictionary: embeddedObj), NSDictionary(dictionary: sharedObj),
                        "ToolCallDetailsCmsPage.json must stay in 1:1 sync with shared/tool-call-details-cms-page.json")
 
-        let page = try XCTUnwrap(ToolCallDetailsCmsPage.fallbackPage)
+        let page = try XCTUnwrap(RipulCmsFallbackPages.page(ToolCallDetailsCmsPage.json))
         XCTAssertEqual(page.slug, "tool_call_details")
         guard case .list(let items, _)? = page.blocks, let block = items.first else {
             return XCTFail("Expected list container with richList block")
@@ -284,8 +287,8 @@ final class ToolCallDetailsTests: XCTestCase {
         XCTAssertEqual(block.props["grouping"]?.objectValue?["sectionHeaderHidden"]?.boolValue, true)
     }
 
-    func testCmsHostDataResolvesAllSharedFixturesCleanly() throws {
-        let page = try XCTUnwrap(ToolCallDetailsCmsPage.fallbackPage)
+    @MainActor func testCmsHostDataResolvesAllSharedFixturesCleanly() throws {
+        let page = try XCTUnwrap(RipulCmsFallbackPages.page(ToolCallDetailsCmsPage.json))
         guard case .list(let items, _)? = page.blocks,
               let rowLayout = items.first?.props["row"]?.objectValue?["layout"] else {
             return XCTFail("Expected richList row layout")

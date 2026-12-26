@@ -1,5 +1,5 @@
 import Foundation
-import RipulAgent
+import RipulCmsCore
 
 /// One difference between a draft's theme and the one it was made from, for a person to look at before it is published.
 public struct SiteThemeChange: Identifiable, Equatable, Sendable {

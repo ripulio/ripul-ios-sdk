@@ -1,6 +1,7 @@
 import XCTest
 import Combine
-@testable import RipulAgent
+@testable import RipulAgentCore
+@testable import RipulCmsUI
 
 /// A jump to one message in Native Chat (`NativeChatMessageStore.jump`): a project's question or decision opens its
 /// chat at the question (Peter, 25 November 2026: "it's not getting me anywhere near where the question is"). The page

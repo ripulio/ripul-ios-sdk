@@ -2,7 +2,9 @@
 import SwiftUI
 import UIKit
 import XCTest
-@testable import RipulAgent
+@testable import RipulAgentCore
+@testable import RipulCmsUI
+@testable import RipulUI
 
 /// `NativeDrawnCode` (`textDrawnOffMain`, stage 3a): a code block drawn is the size its `Text` was.
 /// Run by `Tests/DrawnTextHarness/run.sh`.

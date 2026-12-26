@@ -1,5 +1,5 @@
 import Foundation
-import RipulAgent
+import RipulCmsCore
 
 /// One line of a page's outline: a block, a named region of its layout, or the empty
 /// space in one that holds nothing yet, which is somewhere to drop and to add.

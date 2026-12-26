@@ -1,5 +1,7 @@
 import SwiftUI
-@testable import RipulAgent
+@testable import RipulAgentCore
+@testable import RipulCmsUI
+@testable import RipulUI
 
 /// The session list's family layout with the real rows: a chat, the chats it
 /// started, and the control that folds the quiet ones away.

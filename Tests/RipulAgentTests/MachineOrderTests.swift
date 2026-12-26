@@ -1,5 +1,6 @@
 import XCTest
-@testable import RipulAgent
+@testable import RipulAgentCore
+@testable import RipulUI
 
 /// The relay lists Macs by their last heartbeat, newest first, so their order
 /// changes between polls. The model keeps its own order and tells views only of

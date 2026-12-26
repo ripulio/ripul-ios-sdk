@@ -1,6 +1,7 @@
 import Combine
 import Foundation
 import SwiftUI
+import RipulCmsCore
 
 /// Thin host-side adapter translating Ripul's live `RipulSessionListModel`,
 /// `SessionFamilies`, `SessionListStore`, and `PendingQuestionStore` into

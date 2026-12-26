@@ -1,6 +1,8 @@
 import WebKit
 import XCTest
-@testable import RipulAgent
+@testable import RipulAgentCore
+@testable import RipulCmsUI
+@testable import RipulUI
 
 /// How the bridge decides the web layer is unwell and what it does about it:
 /// the context probe's verdicts, the self-heal ladder, the host-bridge

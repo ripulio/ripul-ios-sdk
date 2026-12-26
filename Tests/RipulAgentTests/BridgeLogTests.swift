@@ -1,6 +1,8 @@
 import Combine
 import XCTest
-@testable import RipulAgent
+@testable import RipulAgentCore
+@testable import RipulCmsUI
+@testable import RipulUI
 
 /// The bridge's console and network log buffers, through the bridge's own API:
 /// what a line becomes, when the buffer empties, what is saved across launches.

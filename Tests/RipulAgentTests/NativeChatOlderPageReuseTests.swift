@@ -1,6 +1,8 @@
 import XCTest
 import QuartzCore
-@testable import RipulAgent
+@testable import RipulAgentCore
+@testable import RipulLiveStream
+@testable import RipulUI
 
 @MainActor
 final class NativeChatOlderPageReuseTests: XCTestCase {

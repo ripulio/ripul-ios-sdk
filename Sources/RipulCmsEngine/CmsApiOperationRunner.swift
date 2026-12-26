@@ -34,15 +34,15 @@ public struct CmsApiOperationRunner {
         case busy, closed, conflict, staleRevision, restoreMismatch
         public var errorDescription: String? {
             switch self {
-            case .invalidOperation: return "This operation is unavailable."
+            case .invalidOperation: return "This couldn’t be done just now. Try again in a moment."
             case .invalidInput: return "Check the entered values."
             case .invalidReply: return "What came back couldn’t be read. Try again in a moment."
-            case .refused: return "The service declined this change."
+            case .refused: return "That wasn’t accepted. Check it and try again."
             case .checkpoint: return "Part of the save succeeded. Retry with the same values."
             case .busy: return "A change is still in progress."
             case .closed: return "Reopen the record to edit it."
             case .conflict, .staleRevision: return "The record has changed. Reopen it to check the latest values."
-            case .restoreMismatch: return "The service returned different values after restoring the record."
+            case .restoreMismatch: return "This came back different from before. Check it."
             case .blocked, .uncertain, .unconfirmed: return "The last change could not be confirmed. Check the record before trying again."
             }
         }
@@ -281,6 +281,7 @@ public struct CmsApiOperationRunner {
         case .uncertain: key = "uncertain"
         case .unconfirmed: key = "unconfirmed"
         case .blocked: key = "blocked"
+        case .invalidOperation: key = "failed" // a function of the site turned it away, or a step couldn't be read
         default: return failure.localizedDescription
         }
         return operations[slug]?.feedback[key] ?? failure.localizedDescription
@@ -374,13 +375,19 @@ public struct CmsApiOperationRunner {
         }
     }
 
-    /// What a plan knows of the person and the moment: `nowIso` in UTC, and `nowLocal`, the same on the phone's own clock.
+    /// What a plan knows of the person and the moment: `nowIso` in UTC, `nowLocal`, the same on the phone's own clock, and
+    /// `timeZone`, the zone that clock is in by its name (`Europe/London`). And of the app it runs in, `appVersion` and `appBuild`,
+    /// for a server that keeps which one somebody has. The site's own session may say any of the last three itself.
     package func context() -> Row {
         var session = host.session
         let now = host.clock(), formatter = ISO8601DateFormatter()
         session["nowIso"] = .string(formatter.string(from: now))
         formatter.timeZone = host.zone()
         session["nowLocal"] = .string(formatter.string(from: now))
+        if session["timeZone"] == nil { session["timeZone"] = .string(host.zone().identifier) }
+        for (name, key) in [("appVersion", "CFBundleShortVersionString"), ("appBuild", "CFBundleVersion")] where session[name] == nil {
+            session[name] = (Bundle.main.object(forInfoDictionaryKey: key) as? String).map(CmsJSON.string)
+        }
         return session
     }
 

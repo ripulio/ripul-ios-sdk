@@ -1,6 +1,8 @@
 import XCTest
 import RipulTestSupport
-@testable import RipulAgent
+@testable import RipulAgentCore
+import RipulCmsCore
+@testable import RipulCmsUI
 
 /// A card's accessory and host actions, against the table the web runs too:
 /// `chrome-extension/packages/shared-types/src/cmsCardAccessory.cases.json`

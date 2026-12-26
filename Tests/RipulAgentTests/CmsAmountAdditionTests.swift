@@ -1,5 +1,7 @@
 import XCTest
-@testable import RipulAgent
+@testable import RipulAgentCore
+import RipulCmsCore
+@testable import RipulCmsUI
 
 /// The page an amount list's items are added and changed on (`addition` in its editor).
 final class CmsAmountAdditionTests: XCTestCase {

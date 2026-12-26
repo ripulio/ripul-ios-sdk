@@ -1,4 +1,5 @@
 import SwiftUI
+import RipulCmsCore
 
 /// Speech is conversational content. Decode it once with the message, keeping
 /// the original tool call for diagnostics rather than burying the words in it.

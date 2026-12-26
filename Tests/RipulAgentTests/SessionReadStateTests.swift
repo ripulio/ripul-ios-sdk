@@ -1,6 +1,9 @@
 import WebKit
 import XCTest
-@testable import RipulAgent
+@testable import RipulAgentCore
+import RipulCmsCore
+@testable import RipulCmsUI
+@testable import RipulUI
 
 /// Which chats are waiting on you, what counts as having read one, and which
 /// are pinned: the rules behind the unread shading and Siri's "what's waiting".

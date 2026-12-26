@@ -7,7 +7,9 @@ import SwiftUI
 import UIKit
 import SwiftUI
 #endif
-@testable import RipulAgent
+@testable import RipulAgentCore
+import RipulCmsEngine
+@testable import RipulCmsUI
 
 final class NativeChatMarkdownTests: XCTestCase {
     func testReferenceLinkResolvesAcrossCodeBlock() {

@@ -2,7 +2,7 @@
 import Combine
 import SwiftUI
 import UIKit
-import RipulAgent
+import RipulAgentCore
 
 /// The Mac's desk: a site's phones side by side on a canvas that pans and zooms. Each is a real
 /// `RipulPhoneWindow` running the site, so all of them work at once, and all show the same draft.

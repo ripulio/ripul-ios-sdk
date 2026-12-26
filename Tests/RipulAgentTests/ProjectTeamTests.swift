@@ -1,5 +1,6 @@
 import XCTest
-@testable import RipulAgent
+@testable import RipulAgentCore
+@testable import RipulCmsUI
 
 /// A project's team (D13 in Projects, Peter, 25 November 2026: "Team and members"): what the server sends of a project
 /// its team's members read, its people, and how its owner puts it in a team.

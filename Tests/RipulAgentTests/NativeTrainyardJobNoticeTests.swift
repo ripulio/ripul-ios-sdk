@@ -1,6 +1,7 @@
 import XCTest
 import SwiftUI
-@testable import RipulAgent
+@testable import RipulAgentCore
+@testable import RipulCmsUI
 
 @MainActor
 final class NativeTrainyardJobNoticeTests: XCTestCase {

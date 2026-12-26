@@ -1,6 +1,9 @@
 import SwiftUI
 import XCTest
-@testable import RipulAgent
+@testable import RipulAgentCore
+@testable import RipulCmsUI
+import RipulThemeKit
+@testable import RipulUI
 
 /// Which tall messages split into parts, and what each part carries (`splitTallMessages`).
 /// On Peter's Duo (23 November 2026) a relayed agent task split into parts that didn't line up,
