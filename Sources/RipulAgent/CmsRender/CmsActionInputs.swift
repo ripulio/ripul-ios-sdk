@@ -757,12 +757,28 @@ public enum CmsActionForm {
         }
     }
 
-    /// What a chosen row's `fills` puts in an input: yes or no in a tick box, the words in any other (the web's `filledInputs`).
+    /// What a chosen row's `fills` puts in an input: yes or no in a tick box, money with its pennies, the words in any
+    /// other (the web's `filledInputs`).
     static func filled(_ text: String?, _ input: CmsActionInputDef?) -> Draft {
-        input?.type == "boolean" ? .bool(isYes(text)) : .text(text ?? "")
+        input?.type == "boolean" ? .bool(isYes(text)) : .text(shownAmount(text ?? "", format: input?.validation?.format))
     }
 
     private static func isYes(_ text: String?) -> Bool { ["true", "1", "yes"].contains((text ?? "").lowercased()) }
+
+    /// What a choice somebody has just added (`optionsQuery.create`) fills once the list, read again, has its row: the inputs
+    /// that are still blank. What has been typed since stays (the web's `lateFills`).
+    static func lateFills(_ query: CmsActionOptionsQuery, row: [String: CmsJSON], inputs: [CmsActionInputDef],
+                          draft: [String: Draft]) -> [String: Draft] {
+        var out: [String: Draft] = [:]
+        for (name, text) in query.fillValues(row) {
+            guard let text else { continue }
+            switch draft[name] {
+            case nil, .text("")?, .bool(false)?: out[name] = filled(text, inputs.first { $0.name == name })
+            default: continue
+            }
+        }
+        return out
+    }
 
     /// Input types understood by this version of the SDK.
     public static let knownInputTypes: Set<String> = [

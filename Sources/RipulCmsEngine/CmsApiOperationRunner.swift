@@ -152,6 +152,8 @@ public struct CmsApiOperationRunner {
         package let origin: String
         package var session: Row
         package let clock: () -> Date
+        /// The zone the phone is in, which can change with the app open.
+        package let zone: () -> TimeZone
         package let readPrivate: PrivateReader?
         package let encodePrivate: PrivateEncoder?
         package let confirm: Confirmation?
@@ -159,13 +161,14 @@ public struct CmsApiOperationRunner {
         package let askSite: AskSite
 
         public init(origin: String, session: Row = [:], clock: @escaping () -> Date = Date.init,
-                    readPrivate: PrivateReader? = nil, encodePrivate: PrivateEncoder? = nil,
+                    zone: @escaping () -> TimeZone = { .current }, readPrivate: PrivateReader? = nil, encodePrivate: PrivateEncoder? = nil,
                     confirm: Confirmation? = nil, resources: CmsSessionResources = CmsSessionResources(),
                     askSite: @escaping AskSite = CmsSiteService.standard.send, send: @escaping Send) {
             self.resources = resources
             self.origin = origin
             self.session = session
             self.clock = clock
+            self.zone = zone
             self.readPrivate = readPrivate
             self.encodePrivate = encodePrivate
             self.confirm = confirm
@@ -371,9 +374,13 @@ public struct CmsApiOperationRunner {
         }
     }
 
+    /// What a plan knows of the person and the moment: `nowIso` in UTC, and `nowLocal`, the same on the phone's own clock.
     package func context() -> Row {
         var session = host.session
-        session["nowIso"] = .string(ISO8601DateFormatter().string(from: host.clock()))
+        let now = host.clock(), formatter = ISO8601DateFormatter()
+        session["nowIso"] = .string(formatter.string(from: now))
+        formatter.timeZone = host.zone()
+        session["nowLocal"] = .string(formatter.string(from: now))
         return session
     }
 
@@ -418,7 +425,7 @@ public struct CmsApiOperationRunner {
             }
             let tag = try CmsOperationKey(scope, V.resolve(key, withSteps(base, prefix)))
             let precomputed = prefix
-            let result = try await state.read(tag, bypass: bypass, now: host.clock(), ttl: cache.double("ttlSeconds") ?? 300) {
+            let result = try await state.read(tag, zone: host.zone().identifier, bypass: bypass, now: host.clock(), ttl: cache.double("ttlSeconds") ?? 300) {
                 try await perform(plan, base, local: bound.local, initial: precomputed, offset: plan.prefix,
                                   owner: owner, draft: inputs, verify: nil, reading: writing ? .own : bypass ? .fresh : .shared)
             }
@@ -456,7 +463,7 @@ public struct CmsApiOperationRunner {
         let arguments = try fields.mapValues { try V.resolve($0, scope) }
         if let projection = projections[slug] {
             try V.check(step.bool("parseJsonResult") != false)
-            return try projection.run(arguments) { try function(slug, $0, parse: true) }
+            return try projection.run(arguments, device: host.zone()) { try function(slug, $0, parse: true) }
         }
         return try function(slug, arguments, parse: step.bool("parseJsonResult") != false)
     }

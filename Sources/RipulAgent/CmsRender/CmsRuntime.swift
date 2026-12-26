@@ -569,6 +569,14 @@ public final class CmsRuntime: ObservableObject {
         theme = CmsPortalTheme(config: drawnTheme, effectiveDark: effectiveDark, source: themeSource, isRaised: isRaised)
     }
 
+    /// Draws what the app shows by itself, such as a form of its own (`CmsActionForm.localEditor`), as the site's pages are
+    /// drawn, before any of them has been read. A page sets it by itself.
+    @MainActor
+    public func useTheme(_ config: CmsPortalThemeConfig?) {
+        themeConfig = config
+        rebuildTheme()
+    }
+
     /// The page is on something that stands over others (`cmsIsRaised`), which only the app's own colours mind.
     @MainActor
     func updateRaised(_ isRaised: Bool) {

@@ -31,6 +31,7 @@ final class CmsOperationTests: XCTestCase {
             await withCheckedContinuation { start = $0 }
         }
         func resume() { pending?.resume(); pending = nil }
+        func resumeAtOnce() { paused = false }
         func count() -> Int { requests.count }
     }
 
@@ -76,6 +77,25 @@ final class CmsOperationTests: XCTestCase {
         let fresh = try await runner.run("read", inputs: one, writing: false, bypassCache: true)
         XCTAssertEqual(expired, .number(5))
         XCTAssertEqual(fresh, .number(6))
+    }
+
+    /// A plan is told the time on the phone's own clock too, and what was read in another zone is asked for again.
+    func testAfterAFlightItsAnswersAreInTheNewZone() async throws {
+        let server = Server()
+        await server.resumeAtOnce()
+        var zone = TimeZone(identifier: "Europe/London")!
+        let clock = Date(timeIntervalSince1970: 1_798_244_100) // 26 December 2026, 00:15 in UTC
+        let runner = try Runner(functions: [], apiOperations: [json(read)],
+                                host: .init(origin: "test", clock: { clock }, zone: { zone }, send: { await server.accept($0) }))
+        let one: Row = ["id": .number(1)]
+        let first = try await runner.run("read", inputs: one, writing: false), again = try await runner.run("read", inputs: one, writing: false)
+        XCTAssertEqual([first, again], [.number(1), .number(1)])
+        XCTAssertEqual(runner.context()["nowLocal"], .string("2026-12-26T00:15:00Z"))
+        zone = TimeZone(identifier: "America/New_York")!
+        let there = try await runner.run("read", inputs: one, writing: false), kept = try await runner.run("read", inputs: one, writing: false)
+        XCTAssertEqual([there, kept], [.number(2), .number(2)])
+        XCTAssertEqual(runner.context()["nowIso"], .string("2026-12-26T00:15:00Z"))
+        XCTAssertEqual(runner.context()["nowLocal"], .string("2026-12-25T19:15:00-05:00"))
     }
 
     /// Somebody editing an entry when the site is published saves through the library they opened it with. What that
@@ -390,6 +410,15 @@ final class CmsOperationTests: XCTestCase {
         }
         XCTAssertEqual(data.objectValue?["times"], .array([.string("2026-03-08T01:59:59.567-05:00"),
                                                            .string("2026-03-08T03:00:00.000-04:00")]))
+        // The zone the phone is in, whichever that is as it is read.
+        let device = try CmsOperationProjection(json(rule.replacingOccurrences(of: "America/New_York", with: "device")), function)
+        for (zone, times) in [("Europe/Madrid", ["2026-03-08T07:59:59.567+01:00", "2026-03-08T08:00:00.000+01:00"]),
+                              ("Australia/Sydney", ["2026-03-08T17:59:59.567+11:00", "2026-03-08T18:00:00.000+11:00"])] {
+            let answer = try device.run(input, device: TimeZone(identifier: zone)!) { fields in
+                .object(["times": .array(try CmsOperationValues.objects(fields["items"]).compactMap { $0.object("item")?["at"] })])
+            }
+            XCTAssertEqual(answer.objectValue?["times"], .array(times.map(CmsJSON.string)), zone)
+        }
         for invalid in ["not-a-zone", ""] {
             let replacement = rule.replacingOccurrences(of: "America/New_York", with: invalid)
             XCTAssertThrowsError(try CmsOperationProjection(json(replacement), function))

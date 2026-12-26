@@ -118,7 +118,7 @@ extension CmsApiOperationRunner {
             let result = try await library.run(name, inputs: [:], writing: false, bypassCache: true)
             try Task.checkCancellation()
             guard let output = result.objectValue, let session = output.object("session"),
-                  let metadata = output.object("metadata"), session["nowIso"] == nil,
+                  let metadata = output.object("metadata"), session["nowIso"] == nil, session["nowLocal"] == nil,
                   Set(session.keys).isDisjoint(with: host.session.keys) else { throw Failure.invalidReply }
             library.host.session.merge(session) { old, _ in old }
             return (library, metadata)
@@ -202,7 +202,22 @@ package struct CmsOperationProjection {
         package let source: Column
         package let columns: [Column]
         package let required: Bool
-        package let dates: [String: TimeZone]
+        package let dates: [String: Zone]
+    }
+    /// A zone by name, or `"device"`: the one the phone is in as it is read.
+    package enum Zone {
+        case named(TimeZone), device
+
+        init(_ value: CmsJSON) throws {
+            guard let name = value.stringValue else { throw CmsApiFailure.invalidOperation }
+            if name == "device" { self = .device; return }
+            guard let zone = TimeZone(identifier: name) else { throw CmsApiFailure.invalidOperation }
+            self = .named(zone)
+        }
+
+        func on(_ device: TimeZone) -> TimeZone {
+            if case .named(let zone) = self { zone } else { device }
+        }
     }
     package let children: [Child]
 
@@ -235,11 +250,7 @@ package struct CmsOperationProjection {
             let path = try Column(selector)
             let columns = try Column.list(child["columns"])
             try V.check(!columns.isEmpty && (child["required"] == nil || child.bool("required") != nil))
-            let dates = try (child.object("dates") ?? [:]).mapValues { value -> TimeZone in
-                guard let name = value.stringValue, let zone = TimeZone(identifier: name)
-                else { throw CmsApiFailure.invalidOperation }
-                return zone
-            }
+            let dates = try (child.object("dates") ?? [:]).mapValues(Zone.init)
             try V.check((child["dates"] == nil || child.object("dates") != nil)
                         && Set(dates.keys).isSubset(of: columns.map(\.key)))
             return Child(source: path, columns: columns, required: child.bool("required") == true, dates: dates)
@@ -250,7 +261,7 @@ package struct CmsOperationProjection {
                     && Set(children.map { $0.source.key }).count == children.count)
     }
 
-    package func run(_ args: Row, evaluate: (Row) throws -> CmsJSON) throws -> CmsJSON {
+    package func run(_ args: Row, device: TimeZone = .current, evaluate: (Row) throws -> CmsJSON) throws -> CmsJSON {
         // A list the plan says may be missing (`optional`) is an empty one: some servers leave a list out when there is nothing in it.
         let items: [CmsJSON]
         switch args[input] {
@@ -282,12 +293,13 @@ package struct CmsOperationProjection {
         // Let the system time-zone database supply offsets at each instant.
         // The sandbox has no clock and a fixed offset fails at DST boundaries.
         var formatters = [TimeZone: ISO8601DateFormatter]()
-        func select(_ row: CmsJSON, _ keys: [Column], dates: [String: TimeZone] = [:]) throws -> CmsJSON {
+        func select(_ row: CmsJSON, _ keys: [Column], dates: [String: Zone] = [:]) throws -> CmsJSON {
             guard row.objectValue != nil else { throw CmsApiFailure.invalidReply }
             var fields = Row()
             for column in keys { fields[column.key] = V.lookup(row, column.path) }
-            for (key, zone) in dates {
+            for (key, named) in dates {
                 guard let value = fields[key], value != .null else { continue }
+                let zone = named.on(device)
                 guard let instant = V.instant(value) else { throw CmsApiFailure.invalidReply }
                 let formatter: ISO8601DateFormatter
                 if let existing = formatters[zone] { formatter = existing }

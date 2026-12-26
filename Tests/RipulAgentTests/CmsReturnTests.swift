@@ -143,7 +143,7 @@ final class CmsReturnTests: XCTestCase {
     }
 
     func testComingBackIsNotEveryChangeOfPhase() {
-        var state = CmsReturn(today: Date(timeIntervalSince1970: 1_700_000_000))
+        var state = CmsReturn(today: Date(timeIntervalSince1970: 1_700_000_000), zone: TimeZone(identifier: "UTC")!)
         var calendar = Calendar(identifier: .gregorian)
         calendar.timeZone = TimeZone(identifier: "UTC")!
         let soon = Date(timeIntervalSince1970: 1_700_000_600), tomorrow = Date(timeIntervalSince1970: 1_700_090_000)
@@ -160,5 +160,8 @@ final class CmsReturnTests: XCTestCase {
         let after = tomorrow.addingTimeInterval(86_400)
         XCTAssertNil(state.midnight(now: after, calendar: calendar), "nobody is looking")
         XCTAssertEqual(state.moved(to: .active, now: after, calendar: calendar), .newDay)
+        calendar.timeZone = TimeZone(identifier: "Europe/Madrid")!
+        XCTAssertEqual(state.midnight(now: after, calendar: calendar), .newDay, "after a flight, the day being the same")
+        XCTAssertNil(state.midnight(now: after, calendar: calendar), "once")
     }
 }

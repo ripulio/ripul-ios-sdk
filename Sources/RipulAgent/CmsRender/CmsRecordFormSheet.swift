@@ -412,6 +412,8 @@ struct CmsRecordFormSheet: View {
     @State private var draft: [String: CmsActionForm.Draft]
     /// Choices that follow from what is entered (`optionsQuery.suggest`), by input, until the person makes their own.
     @State private var suggestions: [String: String] = [:]
+    /// Inputs whose choice has just been added: what it fills comes with its row, once the list is read again.
+    @State private var addedChoices: Set<String> = []
     /// The calendar a copy goes to, by name.
     @State private var copyPlace: String?
     @State private var baseline: [String: CmsActionForm.Draft]
@@ -897,6 +899,7 @@ struct CmsRecordFormSheet: View {
             }
             guard let next = CmsFormSteps.suggested(now: now, mine: suggestions[input.name], rows: rows, column: suggest.valueColumn ?? query.valueColumn) else { continue }
             setDefault(input.name, .text(next))
+            addedChoices.remove(input.name) // its row is the suggestion's own
             suggestions[input.name] = next.isEmpty ? nil : next
             guard let fills = suggest.fills, case .rows(let list) = rows else { continue }
             for (name, column) in fills {
@@ -1351,7 +1354,7 @@ struct CmsRecordFormSheet: View {
             if let presets, presets.beside != nil, let params = presetParams { runtime.ensureOptionList(presets.querySlug, params: params) }
         }
         .onChange(of: runtime.optionListGeneration) { _, _ in applyWhenOne(); applySuggestions() }
-        .task(id: fillsKey) { applyLoadedChoice() }
+        .task(id: fillsKey) { applyLoadedChoice(); fillFromAdded() }
         .task(id: functionEvalKey) {
             guard usesSiteFunctions else { return }
             let settled = await values.resolveAllFunctions()
@@ -3685,8 +3688,14 @@ struct CmsRecordFormSheet: View {
         unlessLocked(input) {
             formField(input, sharesRow: sharesRow)
                 .environment(\.cmsListShut, shut(input))
-                .disabled(shut(input) || input.lockWhenBound == true && !CmsCards.text(recordValues[input.name]).isEmpty)
+                .disabled(shut(input) || held(input))
         }
+    }
+
+    /// Read here, and changed nowhere in this form: `lockWhenBound` with a value of the record's own, or `readOnlyWhen` while it holds.
+    private func held(_ input: CmsActionInputDef) -> Bool {
+        if input.lockWhenBound == true, !CmsCards.text(recordValues[input.name]).isEmpty { return true }
+        return input.readOnlyWhen.map { CmsFormSteps.holds($0, showValues[$0.input]) } ?? false
     }
 
     @ViewBuilder
@@ -4213,6 +4222,16 @@ struct CmsRecordFormSheet: View {
         }
     }
 
+    /// A choice somebody has just added fills what any other of its list does, once the list has it.
+    private func fillFromAdded() {
+        for name in addedChoices {
+            guard let input = input(name), let query = input.optionsQuery, case .text(let chosen)? = draft[name],
+                  let row = choiceRows(input)?.first(where: { $0[query.valueColumn].map { CmsCards.text($0) } == chosen }) else { continue }
+            addedChoices.remove(name)
+            draft.merge(CmsActionForm.lateFills(query, row: row, inputs: inputs, draft: draft)) { $1 }
+        }
+    }
+
     /// Changes when a filling choice's rows or value do.
     private var fillsKey: String {
         inputs.filter { $0.optionsQuery?.fills != nil }.map { input in
@@ -4239,6 +4258,7 @@ struct CmsRecordFormSheet: View {
         if changed, let input = input(name), let query = input.optionsQuery, query.fills != nil, case .text(let chosen) = value {
             let row = chosen.isEmpty ? nil : choiceRows(input)?.first { $0[query.valueColumn].map { CmsCards.text($0) } == chosen }
             for (k, v) in query.fillValues(row) { draft[k] = CmsActionForm.filled(v, self.input(k)) }
+            if row == nil, !chosen.isEmpty { addedChoices.insert(name) } else { addedChoices.remove(name) }
         }
         // Or it leads elsewhere (`optionsQuery.opens`), once this change is over.
         if changed, let input = input(name), let query = input.optionsQuery, let opens = query.opens, case .text(let chosen) = value, !chosen.isEmpty,

@@ -64,7 +64,7 @@ public enum CmsDatePredicate {
     private static let isoFormatter: DateFormatter = {
         let f = DateFormatter()
         f.dateFormat = "yyyy-MM-dd"
-        f.timeZone = TimeZone.current
+        f.timeZone = .autoupdatingCurrent // kept while the app is, and the phone may be taken abroad meanwhile
         return f
     }()
 

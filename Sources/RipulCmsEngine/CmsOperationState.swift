@@ -109,13 +109,15 @@ package actor CmsOperationState {
     package init(sharing: Double = 0) { self.sharing = sharing }
 
     private final class Flight {
+        let zone: String
         let task: Task<CmsOperationResult, Error>
         /// The newer read of the same thing that took this one's place.
         var next: Flight?
 
-        init(_ task: Task<CmsOperationResult, Error>) { self.task = task }
+        init(_ zone: String, _ task: Task<CmsOperationResult, Error>) { (self.zone, self.task) = (zone, task) }
     }
-    private var cache = [CmsOperationKey: (Date, CmsJSON)]()
+    /// An answer holds until its time, in the zone it was written in: after a flight it is asked for again.
+    private var cache = [CmsOperationKey: (expires: Date, zone: String, output: CmsJSON)]()
     private var flights = [CmsOperationKey: Flight]()
     /// Only identical reads on this authenticated host can join: at once, and for a moment
     /// after it where the library says so. Each caller projects the transient reply
@@ -261,17 +263,17 @@ package actor CmsOperationState {
         resumable.removeAll()
     }
 
-    package func read(_ key: CmsOperationKey, bypass: Bool, now: Date, ttl: Double,
+    package func read(_ key: CmsOperationKey, zone: String, bypass: Bool, now: Date, ttl: Double,
               perform: @escaping () async throws -> CmsOperationResult) async throws -> CmsOperationResult {
         try checkOpen()
         if !bypass {
-            if let (expires, output) = cache[key], expires > now { return .init(data: output, cached: true) }
-            if let flight = flights[key] { return try await answer(flight) }
+            if let kept = cache[key], kept.expires > now, kept.zone == zone { return .init(data: kept.output, cached: true) }
+            if let flight = flights[key], flight.zone == zone { return try await answer(flight) }
         }
         // A bypass supersedes any prior read. A late reply cannot refill the cache.
         let prior = flights[key]
         cache[key] = nil
-        let flight = Flight(Task {
+        let flight = Flight(zone, Task {
             let result = try await perform()
             try Task.checkCancellation()
             return result
@@ -284,8 +286,8 @@ package actor CmsOperationState {
         if flight.next != nil { return result }
         guard flights[key] === flight else { throw CancellationError() }
         if ttl > 0 {
-            if cache.count >= 128, let first = cache.min(by: { $0.value.0 < $1.value.0 }) { cache[first.key] = nil }
-            cache[key] = (now.addingTimeInterval(ttl), result.data)
+            if cache.count >= 128, let first = cache.min(by: { $0.value.expires < $1.value.expires }) { cache[first.key] = nil }
+            cache[key] = (now.addingTimeInterval(ttl), zone, result.data)
         }
         return result
     }

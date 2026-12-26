@@ -58,6 +58,20 @@ final class CmsFormStepsTests: XCTestCase {
         }
     }
 
+    /// A choice somebody has just added fills what a chosen one does, once the list has its row.
+    func testLateFills() throws {
+        let inputs = try XCTUnwrap(decode([CmsActionInputDef].self, [["name": "rate", "type": "float", "validation": ["format": "rate"]],
+                                                                     ["name": "paid", "type": "boolean"]]))
+        for c in try cases("lateFills") {
+            let query = try XCTUnwrap(decode(CmsActionOptionsQuery.self, ["querySlug": "roles", "valueColumn": "id", "fills": c["fills"]!]))
+            func drafts(_ any: Any?) -> [String: CmsActionForm.Draft] {
+                (any as? [String: Any] ?? [:]).mapValues { ($0 as? Bool).map(CmsActionForm.Draft.bool) ?? .text($0 as? String ?? "") }
+            }
+            XCTAssertEqual(CmsActionForm.lateFills(query, row: try XCTUnwrap(json(c["row"])?.objectValue), inputs: inputs, draft: drafts(c["values"])),
+                           drafts(c["expect"]), c["name"] as! String)
+        }
+    }
+
     func testSuggested() throws {
         for c in try cases("suggested") {
             let rows: S.ChoiceRows = c["rows"] is NSNull ? .loading : .rows(json(c["rows"])?.arrayValue?.compactMap(\.objectValue) ?? [])
