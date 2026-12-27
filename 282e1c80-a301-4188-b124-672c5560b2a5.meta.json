@@ -4961,16 +4961,100 @@
       "sha": "30be8d0e73ead5518d7601fde7f2f74abc9355fc",
       "subject": "Release v0.10.18 — sync from monorepo RipulAgent SDK",
       "timestamp": "2026-12-27T13:37:00.000Z"
+    },
+    {
+      "repo": "1",
+      "sha": "20a229346f9b7093744c23b6d136260b5b18659f",
+      "subject": "feat(parity): wire reusable CMS analytics, Firestore shift trails, com.WAC push, custom job photo, company logo toggle, and sign-up validation (SDK 0.10.18)",
+      "timestamp": "2026-12-27T14:40:54.000Z"
+    },
+    {
+      "repo": "1",
+      "sha": "e6d7154935c341f3e2c25bab83a8aa4d50660a55",
+      "subject": "fix(app): migrate Nov 2026 Keychain sessions and offer Sign in again on unreadable sign-in",
+      "timestamp": "2026-12-27T14:57:32.000Z"
+    },
+    {
+      "repo": "3",
+      "sha": "8f5659c8d02179dd1c9b5f83e4dc668fea4ce126",
+      "subject": "fix(catalyst): allow mouse clicks on draggable CMS primitive cards and show Sites draft chooser as alert",
+      "timestamp": "2026-12-27T17:05:06.000Z"
+    },
+    {
+      "repo": "3",
+      "sha": "f948b9a8db0a5b45c3e5d3f3c48bd651225959cd",
+      "subject": "fix(cms): pass hasDrag: false to fast-path CmsPrimitiveTapButton calls",
+      "timestamp": "2026-12-27T17:09:32.000Z"
+    },
+    {
+      "repo": "1",
+      "sha": "566b25f4d84f5984289f9bb556867204e029bda4",
+      "subject": "feat(sites): Mac Catalyst tooltips, grouped labelled toolbar, and multi-row phone grid",
+      "timestamp": "2026-12-27T20:26:12.000Z"
+    },
+    {
+      "repo": "1",
+      "sha": "8b95948d9d46af173d3fa6efd0af04d70b837c31",
+      "subject": "fix(api): resolve 'device' timezone in operation projections and expose session.nowLocal/timeZone",
+      "timestamp": "2026-12-27T20:36:52.000Z"
+    },
+    {
+      "repo": "1",
+      "sha": "dfcc8269f4141fec3776e507e8463212b161f14d",
+      "subject": "fix(catalyst): stop hidden FilesScreen from locking shell width past pinned sidebar and add narrow Sites toolbar step",
+      "timestamp": "2026-12-27T20:50:27.000Z"
+    },
+    {
+      "repo": "1",
+      "sha": "e71c48cb95dc0b08f61b1e480eabd4dcc63bd37a",
+      "subject": "feat(sites): wire Link / Move Together phone sync on Mac Catalyst with trackpad scroll mirroring",
+      "timestamp": "2026-12-27T21:13:33.000Z"
+    },
+    {
+      "repo": "1",
+      "sha": "702dc25fe0996f7193ac550c257f2a44d3a3562d",
+      "subject": "fix(sites): wire signOut host action in SitePhoneScreen so in-app Log out returns to sign-in",
+      "timestamp": "2026-12-27T21:28:40.000Z"
+    },
+    {
+      "repo": "1",
+      "sha": "30cf174d33f3f51346cbd65740a07e87ca1439d9",
+      "subject": "feat(app): add sanitized Copy diagnostics button on launch and Records error screens",
+      "timestamp": "2026-12-27T22:02:07.000Z"
+    },
+    {
+      "repo": "1",
+      "sha": "fb0d716f0abee090990b9cf3311459534d4005b1",
+      "subject": "feat(release): complete com.WAC App Store packaging parity and update legacy session test",
+      "timestamp": "2026-12-27T23:23:33.000Z"
+    },
+    {
+      "repo": "1",
+      "sha": "b3b2415c5a0d5fcd18304b458b81cf78136ba185",
+      "subject": "fix(sdk): allow cms-local-image:// in image chains, decode off main thread, and refresh calendar markers",
+      "timestamp": "2026-12-27T23:59:41.000Z"
+    },
+    {
+      "repo": "ripul",
+      "sha": "67525dacd821cbf6dac876bb224d4c31d8e0502a",
+      "subject": "chore(sdk): stamp ripulSDKVersion 0.10.19",
+      "timestamp": "2026-12-27T23:59:47.000Z"
+    },
+    {
+      "repo": "ripul-ios-sdk",
+      "sha": "1a31b32c984dbf6714bfddbeb4b3903c4832a7f5",
+      "subject": "Release v0.10.19 — sync from monorepo RipulAgent SDK",
+      "timestamp": "2026-12-27T23:59:50.000Z"
     }
   ],
-  "composerGoal": "Auditing remaining wac parity gaps",
+  "composerGoal": "5h deep wac vs WAC Next parity run",
   "contributors": [
     {
       "clientId": "web-user_3AONWcmlO5RS8dj3lRzQZtYXFxA",
       "clientType": "web",
       "displayName": "Peter Maude",
       "firstSeenAt": "2026-12-21T23:46:12.285Z",
-      "lastSeenAt": "2026-12-27T13:14:52.232Z"
+      "lastSeenAt": "2026-12-27T23:55:20.391Z"
     }
   ],
   "createdAt": "2026-12-21T23:46:12.299Z",
@@ -5164,8 +5248,8 @@
       "toolName": "Edit"
     }
   ],
-  "goal": "Bring WAC Next to full parity with wac via reusable CMS integrations, then report remaining human/release items.",
-  "goalSetAt": "2026-12-27T12:20:29.251Z",
+  "goal": "Run a comprehensive 5-hour side-by-side comparison of WAC Next vs wac 3.1.3 across all screens, edge cases, dark mode, upgrade flow, and fix every issue found.",
+  "goalSetAt": "2026-12-27T23:55:48.096Z",
   "id": "cli_282e1c80-a301-4188-b124-672c5560b2a5",
   "milestones": [
     {
@@ -6082,6 +6166,48 @@
       "kind": "delivered",
       "title": "The reviewer finds nothing left to fix in WAC Next: 48 of 65 cleared",
       "updatedAt": "2026-12-26T17:55:42.790Z"
+    },
+    {
+      "anchor": {
+        "correlationId": "user_msg_1798381899520_996jgnu18",
+        "ts": 1798381899520
+      },
+      "at": "2026-12-27T14:42:24.648Z",
+      "author": "agent",
+      "createdAt": "2026-12-27T14:42:24.735Z",
+      "detail": "Shipped reusable CMS analytics (6 services), Firestore shift trails, com.WAC push, custom job photos, company logo toggle, and sign-up validation in RipulAgent 0.10.18, RipulFirebase 0.2.1, RipulAnalytics, live CMS, and WACNextDev OTA build 202612271436.",
+      "id": "ms_my5yj8cx_1ol6",
+      "kind": "delivered",
+      "title": "WAC Next full reusable CMS parity live (build 202612271436)",
+      "updatedAt": "2026-12-27T14:42:24.735Z"
+    },
+    {
+      "anchor": {
+        "correlationId": "user_msg_1798406861799_b7gjby2sw",
+        "ts": 1798406861799
+      },
+      "at": "2026-12-27T21:27:55.545Z",
+      "author": "agent",
+      "createdAt": "2026-12-27T21:27:55.607Z",
+      "detail": "Mac Catalyst Sites now clicks sites cleanly, has hover tooltips, a grouped labelled toolbar without sidebar clipping, a multi-row phone grid, live Records via Worker cmsOperations, and Link Phones Together sync.",
+      "id": "ms_my6d0q6x_1kii",
+      "kind": "delivered",
+      "title": "Sites on Mac Catalyst: click, toolbar, grid, Records, and phone link working",
+      "updatedAt": "2026-12-27T21:27:55.607Z"
+    },
+    {
+      "anchor": {
+        "correlationId": "user_msg_1798412933832_f62q9l90e",
+        "ts": 1798412933832
+      },
+      "at": "2026-12-27T23:23:43.748Z",
+      "author": "agent",
+      "createdAt": "2026-12-27T23:23:43.807Z",
+      "detail": "136/136 RecordsChecks, 808/808 Node + QuickJS UITests, 46/46 form fuzz, com.WAC --store Release build (wac name/icon/widgets/3.2.0/49 PrivacyInfo manifests) passed check_prod_build and check_private_apis (16 binaries CLEAN); pushed fb0d716f.",
+      "id": "ms_my6h5ngk_gl3i",
+      "kind": "delivered",
+      "title": "com.WAC store Release build & full test suites verified clean",
+      "updatedAt": "2026-12-27T23:23:43.807Z"
     }
   ],
   "modelHistory": [],
@@ -6093,7 +6219,7 @@
       "group": "web",
       "id": "human-user_3AONWcmlO5RS8dj3lRzQZtYXFxA",
       "kind": "human",
-      "lastSeenAt": "2026-12-27T13:14:52.416Z"
+      "lastSeenAt": "2026-12-27T23:55:20.557Z"
     },
     {
       "displayName": "Claude",
@@ -6109,7 +6235,7 @@
       "group": "Local · Antigravity CLI",
       "id": "antigravity-cli-raw-default",
       "kind": "agent",
-      "lastSeenAt": "2026-12-27T11:55:13.947Z"
+      "lastSeenAt": "2026-12-27T23:55:20.149Z"
     }
   ],
   "shortcuts": [
@@ -6165,5 +6291,5 @@
     }
   ],
   "tags": [],
-  "updatedAt": "2026-12-27T13:37:56.970Z"
+  "updatedAt": "2026-12-27T23:59:55.206Z"
 }
