@@ -541,12 +541,23 @@ private struct CmsPictureRequest: Equatable {
     let size: Int
     let runtime: ObjectIdentifier
     let session: UUID?
+    let localRevision: Int
 
-    @MainActor init(_ candidates: [CmsCalendarDecorations.ImageCandidate], _ size: Int, _ runtime: CmsRuntime) {
+    @MainActor init(_ candidates: [CmsCalendarDecorations.ImageCandidate], _ size: Int, _ runtime: CmsRuntime, localRevision: Int = 0) {
         self.candidates = candidates
         self.size = size
         self.runtime = ObjectIdentifier(runtime)
         self.session = runtime.client.launchSession?.id
+        self.localRevision = localRevision
+    }
+}
+
+private func cmsCandidatesUseLocalOrSource(_ candidates: [CmsCalendarDecorations.ImageCandidate]) -> Bool {
+    candidates.contains {
+        switch $0 {
+        case .source: return true
+        case .url(let u): return u.hasPrefix("cms-local-image://")
+        }
     }
 }
 
@@ -564,9 +575,12 @@ struct CmsColumnPicture: View {
     var fit = false
     @EnvironmentObject private var runtime: CmsRuntime
     @State private var delivered: (CmsPictureRequest, CmsPictureLoad)?
+    @State private var localRevision: Int = 0
 
     var body: some View {
-        let key = CmsPictureRequest(candidates, CmsCalendarDecorations.imageRequestSize(Double(size)), runtime)
+        let reactive = cmsCandidatesUseLocalOrSource(candidates)
+        let key = CmsPictureRequest(candidates, CmsCalendarDecorations.imageRequestSize(Double(size)), runtime,
+                                    localRevision: reactive ? localRevision : 0)
         let load = delivered?.0 == key ? (delivered?.1 ?? .loading) : .loading
         let shape = RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
         Group {
@@ -595,6 +609,12 @@ struct CmsColumnPicture: View {
         .task(id: key) {
             let image = await CmsMarkerImageCache.forPage(runtime).resolve(candidates, size: key.size)
             if !Task.isCancelled { delivered = (key, CmsPictureLoad(image)) }
+        }
+        .onReceive(NotificationCenter.default.publisher(for: CmsLocalImageStore.changedNotification)) { _ in
+            if reactive { localRevision += 1 }
+        }
+        .onReceive(NotificationCenter.default.publisher(for: CmsLocalImageStore.preferenceChangedNotification)) { _ in
+            if reactive { localRevision += 1 }
         }
     }
 }
@@ -633,6 +653,7 @@ struct CmsChainImage: View {
     @EnvironmentObject private var runtime: CmsRuntime
     /// The picture with what it was asked for, so a view given another record never shows the last one's.
     @State private var delivered: (CmsPictureRequest, CmsPlatformImage)?
+    @State private var localRevision: Int = 0
 
     private var singleDirectAvatarURL: String? {
         guard isCircle, candidates.count == 1, case .url(let raw) = candidates[0],
@@ -647,7 +668,8 @@ struct CmsChainImage: View {
     }
 
     var body: some View {
-        let key = CmsPictureRequest(candidates, requestSize, runtime)
+        let reactive = cmsCandidatesUseLocalOrSource(candidates)
+        let key = CmsPictureRequest(candidates, requestSize, runtime, localRevision: reactive ? localRevision : 0)
         Group {
             if let shown = resolvedImage(key) {
                 if let loadedBackground {
@@ -674,6 +696,12 @@ struct CmsChainImage: View {
                 image = await CmsMarkerImageCache.forPage(runtime).resolve(candidates, size: requestSize)
             }
             if !Task.isCancelled { delivered = image.map { (key, $0) } }
+        }
+        .onReceive(NotificationCenter.default.publisher(for: CmsLocalImageStore.changedNotification)) { _ in
+            if reactive { localRevision += 1 }
+        }
+        .onReceive(NotificationCenter.default.publisher(for: CmsLocalImageStore.preferenceChangedNotification)) { _ in
+            if reactive { localRevision += 1 }
         }
     }
 

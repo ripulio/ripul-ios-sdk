@@ -80,6 +80,36 @@ public final class CmsLocalImageStore: ObservableObject {
         }
     }
 
+    /// Scans a site's pages for `deviceSetting` preference blocks that declare `suppressImageSource`
+    /// so image suppression works on cold launch before the user visits the settings page.
+    func registerSuppressions(from pages: [CmsPage]) {
+        func walkBlocks(_ blocks: [CmsBlock]) {
+            for block in blocks {
+                if block.type == "deviceSetting",
+                   block.props.string("setting") == "preference",
+                   let source = block.props.string("suppressImageSource")?.trimmingCharacters(in: .whitespacesAndNewlines),
+                   !source.isEmpty {
+                    let key = block.props.string("settingKey")?.trimmingCharacters(in: .whitespacesAndNewlines)
+                    let resolvedKey = (key?.isEmpty == false ? key! : "cms.preference")
+                    let defaultValue = block.props.bool("defaultValue") ?? true
+                    bindSourceSuppression(source: source, preferenceKey: resolvedKey, defaultValue: defaultValue)
+                }
+                if let children = block.children { walkContainer(children) }
+            }
+        }
+        func walkContainer(_ container: CmsPageBlocks) {
+            switch container {
+            case .list(let items, _), .canvas(let items, _, _, _), .carousel(let items, _):
+                walkBlocks(items)
+            case .template(_, let slots, _), .sidebar(_, let slots, _):
+                for slot in slots.values { walkContainer(slot) }
+            }
+        }
+        for page in pages {
+            if let blocks = page.blocks { walkContainer(blocks) }
+        }
+    }
+
     /// Returns true if the given CMS image source is currently suppressed by a local device preference.
     public func isSourceSuppressed(_ source: String) -> Bool {
         guard let key = suppressedSources[source] else { return false }

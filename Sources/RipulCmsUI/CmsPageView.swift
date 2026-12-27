@@ -1412,7 +1412,9 @@ final class CmsPageLoader: ObservableObject {
     private(set) var landingPageId: String?
     /// Every page, auth-hidden ones included: a page's own shell may be one
     /// the visitor can't route to (the shell is chrome, not content).
-    private(set) var allPages: [CmsPage] = []
+    private(set) var allPages: [CmsPage] = [] {
+        didSet { CmsLocalImageStore.shared.registerSuppressions(from: allPages) }
+    }
     /// The visitor's design and the site's own shell, kept so design edits
     /// (which work on the stored pages, as the web designer does) re-apply it.
     private var activeDesign: CmsPortalDesign?
