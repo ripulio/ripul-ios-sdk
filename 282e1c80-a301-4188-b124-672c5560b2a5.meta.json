@@ -4931,6 +4931,12 @@
       "sha": "875ca7ac890477d29e406afd729c4faf555e9d58",
       "subject": "Release v0.10.17 — sync from monorepo RipulAgent SDK",
       "timestamp": "2026-12-27T13:17:28.000Z"
+    },
+    {
+      "repo": "ripul-ios-firebase",
+      "sha": "9f63e9201e2d2eebf965e3b78164215c0951a441",
+      "subject": "RipulFirebase 0.2.0",
+      "timestamp": "2026-12-27T13:18:51.000Z"
     }
   ],
   "composerGoal": "Auditing remaining wac parity gaps",
@@ -6135,5 +6141,5 @@
     }
   ],
   "tags": [],
-  "updatedAt": "2026-12-27T13:17:32.453Z"
+  "updatedAt": "2026-12-27T13:19:00.524Z"
 }
