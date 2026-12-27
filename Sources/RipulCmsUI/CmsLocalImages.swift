@@ -6,6 +6,48 @@ import PhotosUI
 import UIKit
 #endif
 
+/// Off-main-thread disk helper for `CmsLocalImageStore` so no FileManager or file I/O touches the main thread.
+private enum CmsLocalImageDisk {
+    static let ioQueue = DispatchQueue(label: "io.ripul.cms.localImages", qos: .utility)
+
+    nonisolated static func directoryURL(_ folder: String) -> URL {
+        let base = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask).first
+            ?? URL(fileURLWithPath: NSTemporaryDirectory(), isDirectory: true)
+        let dir = base.appendingPathComponent(sanitize(folder), isDirectory: true)
+        try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        return dir
+    }
+
+    nonisolated static func readData(directory: String, fileName: String) async -> Data? {
+        await withCheckedContinuation { continuation in
+            ioQueue.async {
+                let url = directoryURL(directory).appendingPathComponent(fileName)
+                continuation.resume(returning: try? Data(contentsOf: url))
+            }
+        }
+    }
+
+    nonisolated static func writeData(_ data: Data, directory: String, fileName: String) {
+        ioQueue.async {
+            let url = directoryURL(directory).appendingPathComponent(fileName)
+            try? data.write(to: url, options: .atomic)
+        }
+    }
+
+    nonisolated static func removeFile(directory: String, fileName: String) {
+        ioQueue.async {
+            let url = directoryURL(directory).appendingPathComponent(fileName)
+            try? FileManager.default.removeItem(at: url)
+        }
+    }
+
+    nonisolated static func sanitize(_ raw: String) -> String {
+        let cleaned = raw.unicodeScalars.map { CharacterSet.alphanumerics.contains($0) || $0 == "_" || $0 == "-" ? Character($0) : "_" }
+        let out = String(cleaned)
+        return out.isEmpty ? "item" : String(out.prefix(80))
+    }
+}
+
 /// Reusable per-item local photo override store and boolean device-preference switches
 /// for CMS sites (e.g. custom job photos and a "Show company logos" toggle).
 ///
@@ -20,10 +62,14 @@ public final class CmsLocalImageStore: ObservableObject {
 
     /// Image sources currently suppressed by a `deviceSetting` preference toggle (`setting: "preference"`).
     private var suppressedSources: [String: String] = [:] // source -> UserDefaults key
+    private let memory = NSCache<NSString, CmsPlatformImage>()
+    private var loadingKeys = Set<String>()
 
     @Published public private(set) var revision: Int = 0
 
-    private init() {}
+    private init() {
+        memory.countLimit = 64
+    }
 
     /// Registers a mapping from an image source (e.g. `"brand_logos"`) to a boolean UserDefaults key
     /// (e.g. `"jobIcons.companyLogos"`). When the preference is false, that image source returns nil.
@@ -54,12 +100,8 @@ public final class CmsLocalImageStore: ObservableObject {
 
     // MARK: - Per-item custom photos
 
-    private func directoryURL(_ folder: String) -> URL {
-        let base = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask).first
-            ?? URL(fileURLWithPath: NSTemporaryDirectory(), isDirectory: true)
-        let dir = base.appendingPathComponent(Self.sanitize(folder), isDirectory: true)
-        try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
-        return dir
+    private func cacheKey(directory: String, fileName: String) -> String {
+        "\(directory)/\(fileName)"
     }
 
     public func hasImage(forId id: String, storageKey: String = "jobIcon.custom.v1") -> Bool {
@@ -67,35 +109,54 @@ public final class CmsLocalImageStore: ObservableObject {
         return map[id] != nil
     }
 
-    func image(forId id: String, directory: String = "JobIcons", storageKey: String = "jobIcon.custom.v1") -> CmsPlatformImage? {
+    /// Synchronous memory lookup for SwiftUI views; schedules an off-main-thread load on miss.
+    func cachedImage(forId id: String, directory: String = "JobIcons", storageKey: String = "jobIcon.custom.v1") -> CmsPlatformImage? {
         let map = (UserDefaults.standard.dictionary(forKey: storageKey) as? [String: String]) ?? [:]
-        guard let name = map[id], !name.isEmpty else { return nil }
-        let url = directoryURL(directory).appendingPathComponent(name)
-        guard let data = try? Data(contentsOf: url) else { return nil }
-        return CmsImageCache.decode(data)
+        guard let fileName = map[id], !fileName.isEmpty else { return nil }
+        let key = cacheKey(directory: directory, fileName: fileName)
+        if let hit = memory.object(forKey: key as NSString) { return hit }
+        if loadingKeys.insert(key).inserted {
+            Task { @MainActor [weak self] in
+                defer { self?.loadingKeys.remove(key) }
+                if let data = await CmsLocalImageDisk.readData(directory: directory, fileName: fileName),
+                   let img = CmsImageCache.decode(data) {
+                    self?.memory.setObject(img, forKey: key as NSString)
+                    self?.revision += 1
+                }
+            }
+        }
+        return nil
     }
 
-    /// Resolves a `cms-local-image://<directory>/<id>?key=<storageKey>` address to a local image.
-    func image(forLocalURL address: String) -> CmsPlatformImage? {
+    /// Async off-main-thread lookup for `CmsMarkerImageCache`.
+    func loadImage(forLocalURL address: String) async -> CmsPlatformImage? {
         guard address.hasPrefix("cms-local-image://"),
               let comps = URLComponents(string: address),
               let folder = comps.host, !folder.isEmpty else { return nil }
         let id = comps.path.trimmingCharacters(in: CharacterSet(charactersIn: "/"))
         guard !id.isEmpty else { return nil }
         let storageKey = comps.queryItems?.first(where: { $0.name == "key" })?.value ?? "jobIcon.custom.v1"
-        return image(forId: id, directory: folder, storageKey: storageKey)
+        let map = (UserDefaults.standard.dictionary(forKey: storageKey) as? [String: String]) ?? [:]
+        guard let fileName = map[id], !fileName.isEmpty else { return nil }
+        let key = cacheKey(directory: folder, fileName: fileName)
+        if let hit = memory.object(forKey: key as NSString) { return hit }
+        guard let data = await CmsLocalImageDisk.readData(directory: folder, fileName: fileName),
+              let img = CmsImageCache.decode(data) else { return nil }
+        memory.setObject(img, forKey: key as NSString)
+        return img
     }
 
     #if os(iOS)
     public func setImage(_ image: UIImage, forId id: String, directory: String = "JobIcons", storageKey: String = "jobIcon.custom.v1", maxDimension: CGFloat = 240) {
         let scaled = Self.downscaled(image, maxDimension: maxDimension)
         guard let data = scaled.pngData() else { return }
-        let fileName = "\(Self.sanitize(id)).png"
-        let url = directoryURL(directory).appendingPathComponent(fileName)
-        try? data.write(to: url, options: .atomic)
+        let fileName = "\(CmsLocalImageDisk.sanitize(id)).png"
+        let key = cacheKey(directory: directory, fileName: fileName)
+        memory.setObject(scaled, forKey: key as NSString)
         var map = (UserDefaults.standard.dictionary(forKey: storageKey) as? [String: String]) ?? [:]
         map[id] = fileName
         UserDefaults.standard.set(map, forKey: storageKey)
+        CmsLocalImageDisk.writeData(data, directory: directory, fileName: fileName)
         revision += 1
         NotificationCenter.default.post(name: Self.changedNotification, object: id)
     }
@@ -104,7 +165,9 @@ public final class CmsLocalImageStore: ObservableObject {
     public func removeImage(forId id: String, directory: String = "JobIcons", storageKey: String = "jobIcon.custom.v1") {
         var map = (UserDefaults.standard.dictionary(forKey: storageKey) as? [String: String]) ?? [:]
         if let existing = map.removeValue(forKey: id) {
-            try? FileManager.default.removeItem(at: directoryURL(directory).appendingPathComponent(existing))
+            let key = cacheKey(directory: directory, fileName: existing)
+            memory.removeObject(forKey: key as NSString)
+            CmsLocalImageDisk.removeFile(directory: directory, fileName: existing)
         }
         UserDefaults.standard.set(map, forKey: storageKey)
         revision += 1
@@ -120,12 +183,6 @@ public final class CmsLocalImageStore: ObservableObject {
         return UIGraphicsImageRenderer(size: size).image { _ in image.draw(in: CGRect(origin: .zero, size: size)) }
     }
     #endif
-
-    private static func sanitize(_ raw: String) -> String {
-        let cleaned = raw.unicodeScalars.map { CharacterSet.alphanumerics.contains($0) || $0 == "_" || $0 == "-" ? Character($0) : "_" }
-        let out = String(cleaned)
-        return out.isEmpty ? "item" : String(out.prefix(80))
-    }
 }
 
 /// Reusable `deviceSetting` with `setting: "preference"`: boolean toggle persisted in `UserDefaults`,
@@ -191,7 +248,7 @@ struct CmsLocalImageSettingView: View {
     @State private var pickedItem: PhotosPickerItem?
 
     var body: some View {
-        let current = store.image(forId: itemId, directory: directory, storageKey: storageKey)
+        let current = store.cachedImage(forId: itemId, directory: directory, storageKey: storageKey)
         VStack(alignment: .leading, spacing: 10) {
             HStack(spacing: 12) {
                 if let current {
@@ -199,6 +256,7 @@ struct CmsLocalImageSettingView: View {
                         .resizable()
                         .scaledToFill()
                         .frame(width: 44, height: 44)
+                        // scroll-ok: single 44x44 thumbnail preview in settings
                         .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
                 } else {
                     ZStack {

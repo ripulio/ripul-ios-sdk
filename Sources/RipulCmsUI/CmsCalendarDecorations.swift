@@ -725,8 +725,8 @@ final class CmsMarkerImageCache {
                         + "/images/\(source.addingPercentEncoding(withAllowedCharacters: .urlPathAllowed) ?? source)?v=\(v)&size=\(size)"
                     data = try await client.raw(path)
                 case .url(let address):
-                    if let local = await MainActor.run(body: { CmsLocalImageStore.shared.image(forLocalURL: address) }) {
-                        return (local, false)
+                    if address.hasPrefix("cms-local-image://") {
+                        return (await CmsLocalImageStore.shared.loadImage(forLocalURL: address), false)
                     }
                     if let decoded = CmsDataImageCache.image(forDataURL: address) {
                         return (decoded, false)
@@ -759,7 +759,7 @@ final class CmsMarkerImageCache {
             return nil
         }
         if case .url(let address) = candidate, address.hasPrefix("cms-local-image://") {
-            return CmsLocalImageStore.shared.image(forLocalURL: address)
+            return await CmsLocalImageStore.shared.loadImage(forLocalURL: address)
         }
         if let context, let launch = context.client.launchSession {
             guard launch.isActive else { return nil }

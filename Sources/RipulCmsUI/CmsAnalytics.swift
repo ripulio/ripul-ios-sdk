@@ -180,11 +180,7 @@ public final class CmsAnalytics {
             activeKinds = []
             return
         }
-        let encoder = JSONEncoder()
-        encoder.outputFormatting = [.sortedKeys]
-        let digest = (try? encoder.encode(matched)).map {
-            SHA256.hash(data: $0).map { String(format: "%02x", $0) }.joined()
-        } ?? ""
+        let digest = Self.configDigest(matched)
         if digest == configuredDigest && !activeKinds.isEmpty { return }
         configuredDigest = digest
         var enabled = Set<String>()
@@ -376,6 +372,17 @@ public final class CmsAnalytics {
         if let code = referralCode { row["referral_code"] = .string(code) }
         if let uid = attributionId { row["attribution_id"] = .string(uid) }
         return [row]
+    }
+
+    private static func configDigest(_ matched: [String: [String: CmsJSON]]) -> String {
+        var lines: [String] = []
+        for kind in matched.keys.sorted() {
+            let fields = matched[kind] ?? [:]
+            for key in fields.keys.sorted() {
+                lines.append("\(kind).\(key)=\(String(describing: fields[key]))")
+            }
+        }
+        return SHA256.hash(data: Data(lines.joined(separator: "\n").utf8)).map { String(format: "%02x", $0) }.joined()
     }
 
     private static func identityDigest(userId: String, shared: [String: Any], byProvider: [String: [String: Any]]) -> String {
