@@ -1205,7 +1205,7 @@ public enum CmsPrimitives {
                         let filled = CmsPrimitives.fill(s, valueOf: val)
                         if filled?.contains(CmsPrimitives.waitingMark) == true { imageWaiting = true }
                         else { src = filled }
-                    } else if s.hasPrefix("https://") || s.hasPrefix("http://") || CmsPrimitives.isSafeRasterDataImageURI(s) {
+                    } else if s.hasPrefix("https://") || s.hasPrefix("http://") || s.hasPrefix("cms-local-image://") || CmsPrimitives.isSafeRasterDataImageURI(s) {
                         src = s
                     } else if isSlotPending(s, row: row) {
                         imageWaiting = true

@@ -856,7 +856,7 @@ enum CmsCards {
         let trimmed = source.trimmingCharacters(in: .whitespaces)
         func isAddress(_ s: String) -> Bool {
             let lower = s.lowercased()
-            return (lower.hasPrefix("https://") || lower.hasPrefix("http://")) && !s.contains(where: \.isWhitespace)
+            return (lower.hasPrefix("https://") || lower.hasPrefix("http://") || lower.hasPrefix("cms-local-image://")) && !s.contains(where: \.isWhitespace)
         }
         let filled: String?
         if trimmed.contains("{") {

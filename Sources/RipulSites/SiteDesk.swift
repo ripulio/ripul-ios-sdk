@@ -48,6 +48,7 @@ final class SiteDeskView: UIScrollView, UIScrollViewDelegate {
     /// The last request answered; nil until the phones have been shown for the first time.
     private var answered: Int?
     private var deskSize = CGSize.zero
+    private var pinchStartZoom: CGFloat = 1
     /// The desk's top left corner on the board, in the phones' own coordinates.
     private var corner = CGPoint.zero
 
@@ -92,13 +93,30 @@ final class SiteDeskView: UIScrollView, UIScrollViewDelegate {
 
     /// Zoom, keeping what is at `point` (in the desk) where it is.
     private func zoom(to scale: CGFloat, about point: CGPoint) {
+        let previous = zoomScale
         let next = min(maximumZoomScale, max(minimumZoomScale, scale))
         let on = CGPoint(x: (point.x - board.frame.minX) / zoomScale, y: (point.y - board.frame.minY) / zoomScale)
         let from = CGPoint(x: point.x - contentOffset.x, y: point.y - contentOffset.y)
         setZoomScale(next, animated: false)
+        workspace.deskZoom = zoomScale
         let low = CGPoint(x: -contentInset.left, y: -contentInset.top)
         let high = CGPoint(x: max(low.x, contentSize.width + contentInset.right - bounds.width), y: max(low.y, contentSize.height + contentInset.bottom - bounds.height))
         contentOffset = CGPoint(x: min(max(on.x * next - from.x, low.x), high.x), y: min(max(on.y * next - from.y, low.y), high.y))
+        if next < previous - 0.005 {
+            reflowGridForCurrentZoom()
+        }
+    }
+
+    /// When zooming out gives room for more rows, reflow an auto-arranged desk into a multi-row grid.
+    private func reflowGridForCurrentZoom() {
+        guard !workspace.hasCustomDeskLayout, workspace.phones.count > 1 else { return }
+        let space = bounds.inset(by: room).size
+        guard space.width > 0, space.height > 0 else { return }
+        workspace.deskViewport = space
+        if workspace.arrangeGrid(at: zoomScale) {
+            layOut()
+            contentOffset = CGPoint(x: -contentInset.left, y: -contentInset.top)
+        }
     }
 
     func close() {
@@ -111,8 +129,16 @@ final class SiteDeskView: UIScrollView, UIScrollViewDelegate {
         super.layoutSubviews()
         if bounds.size != deskSize {
             deskSize = bounds.size
+            let space = bounds.inset(by: room).size
+            if space.width > 0, space.height > 0 { workspace.deskViewport = space }
             centre()
-            if answered == nil, !workspace.phones.isEmpty { answered = 0; setPhones(); showAll(opening: true) }
+            if answered == nil, !workspace.phones.isEmpty {
+                answered = 0
+                setPhones()
+                showAll(opening: true)
+            } else if answered != nil, !workspace.hasCustomDeskLayout, workspace.phones.count > 1, workspace.arrangeGrid(at: zoomScale) {
+                layOut()
+            }
         }
         standWindows()
     }
@@ -171,12 +197,17 @@ final class SiteDeskView: UIScrollView, UIScrollViewDelegate {
     }
 
     private func showAll(opening: Bool) {
-        layOut()
         let space = bounds.inset(by: room).size
+        if space.width > 0, space.height > 0 { workspace.deskViewport = space }
+        if !workspace.hasCustomDeskLayout, workspace.phones.count > 1, (!opening || workspace.phones.allSatisfy { abs($0.origin.y) < 1 }) {
+            workspace.arrangeGrid()
+        }
+        layOut()
         guard space.width > 0, space.height > 0, board.bounds.width > 0 else { return }
         let tall = min(1, space.height / board.bounds.height), all = min(tall, space.width / board.bounds.width)
         // Opening a desk of many phones: big enough to work on, the rest a scroll away. Asked to fit, it fits.
         setZoomScale(min(maximumZoomScale, max(minimumZoomScale, opening ? max(all, min(tall, 0.6)) : all)), animated: false)
+        workspace.deskZoom = zoomScale
         contentOffset = CGPoint(x: -contentInset.left, y: -contentInset.top)
     }
 
@@ -192,12 +223,24 @@ final class SiteDeskView: UIScrollView, UIScrollViewDelegate {
 
     func viewForZooming(in scrollView: UIScrollView) -> UIView? { board }
 
+    func scrollViewWillBeginZooming(_ scrollView: UIScrollView, with view: UIView?) {
+        pinchStartZoom = zoomScale
+    }
+
     func scrollViewDidZoom(_ scrollView: UIScrollView) {
+        workspace.deskZoom = zoomScale
         centre()
         stands.values.forEach { $0.placeHandles(on: self, zoom: zoomScale) }
         standWindows()
         let scale = zoomScale
         DispatchQueue.main.async { [onZoom] in onZoom(scale) }
+    }
+
+    func scrollViewDidEndZooming(_ scrollView: UIScrollView, with view: UIView?, atScale scale: CGFloat) {
+        workspace.deskZoom = scale
+        if scale < pinchStartZoom - 0.005 {
+            reflowGridForCurrentZoom()
+        }
     }
 
     func scrollViewDidScroll(_ scrollView: UIScrollView) { standWindows() }
@@ -272,6 +315,7 @@ final class SitePhoneStand: UIView {
         grip.contentMode = .center
         grip.isUserInteractionEnabled = true
         grip.accessibilityIdentifier = "Sites.phone.resize"
+        grip.addInteraction(UIToolTipInteraction(defaultToolTip: "Drag to resize phone"))
         grip.addGestureRecognizer(UIPanGestureRecognizer(target: self, action: #selector(resized)))
         isActive = false
         phone.objectWillChange.receive(on: RunLoop.main).sink { [weak self] _ in self?.desk?.layOut() }.store(in: &watching)
@@ -359,6 +403,7 @@ final class SitePhoneStand: UIView {
         made.addGestureRecognizer(touch)
         screen = made
         desk?.order()
+        workspace.sync?.wire()
         return made
     }
 
@@ -396,6 +441,7 @@ final class SitePhoneStand: UIView {
         if gesture.state == .began {
             start.origin = phone.origin
             workspace.activeID = phone.id
+            workspace.hasCustomDeskLayout = true
         }
         let by = travel(gesture)
         let frame = CGRect(origin: CGPoint(x: start.origin.x + by.x, y: start.origin.y + by.y), size: phone.setup.size)

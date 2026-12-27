@@ -552,7 +552,7 @@ private struct CmsPictureRequest: Equatable {
     }
 }
 
-private func cmsCandidatesUseLocalOrSource(_ candidates: [CmsCalendarDecorations.ImageCandidate]) -> Bool {
+func cmsCandidatesUseLocalOrSource(_ candidates: [CmsCalendarDecorations.ImageCandidate]) -> Bool {
     candidates.contains {
         switch $0 {
         case .source: return true
@@ -610,10 +610,10 @@ struct CmsColumnPicture: View {
             let image = await CmsMarkerImageCache.forPage(runtime).resolve(candidates, size: key.size)
             if !Task.isCancelled { delivered = (key, CmsPictureLoad(image)) }
         }
-        .onReceive(NotificationCenter.default.publisher(for: CmsLocalImageStore.changedNotification)) { _ in
+        .onReceive(NotificationCenter.default.publisher(for: CmsLocalImageStore.changedNotification)) { _ in // perf-ok: event-driven notification on local image change
             if reactive { localRevision += 1 }
         }
-        .onReceive(NotificationCenter.default.publisher(for: CmsLocalImageStore.preferenceChangedNotification)) { _ in
+        .onReceive(NotificationCenter.default.publisher(for: CmsLocalImageStore.preferenceChangedNotification)) { _ in // perf-ok: event-driven notification on preference change
             if reactive { localRevision += 1 }
         }
     }
@@ -697,10 +697,10 @@ struct CmsChainImage: View {
             }
             if !Task.isCancelled { delivered = image.map { (key, $0) } }
         }
-        .onReceive(NotificationCenter.default.publisher(for: CmsLocalImageStore.changedNotification)) { _ in
+        .onReceive(NotificationCenter.default.publisher(for: CmsLocalImageStore.changedNotification)) { _ in // perf-ok: event-driven notification on local image change
             if reactive { localRevision += 1 }
         }
-        .onReceive(NotificationCenter.default.publisher(for: CmsLocalImageStore.preferenceChangedNotification)) { _ in
+        .onReceive(NotificationCenter.default.publisher(for: CmsLocalImageStore.preferenceChangedNotification)) { _ in // perf-ok: event-driven notification on preference change
             if reactive { localRevision += 1 }
         }
     }

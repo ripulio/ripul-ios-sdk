@@ -1916,6 +1916,12 @@ struct CmsMarkerView: View {
     var letterFamily: String?
     @State private var image: CmsPlatformImage?
     @State private var loading = true
+    @State private var localRevision = 0
+
+    private struct TaskKey: Equatable {
+        let candidates: [CmsCalendarDecorations.ImageCandidate]
+        let localRevision: Int
+    }
 
     private var shape: RoundedRectangle {
         RoundedRectangle(cornerRadius: rounded ? (size * 0.25).rounded() : size / 2, style: rounded ? .continuous : .circular)
@@ -1939,6 +1945,7 @@ struct CmsMarkerView: View {
     }
 
     var body: some View {
+        let reactive = cmsCandidatesUseLocalOrSource(candidates)
         Group {
             if let image {
                 Image(cmsPlatformImage: image)
@@ -1996,11 +2003,17 @@ struct CmsMarkerView: View {
                 }
             }
         }
-        .task(id: candidates) {
+        .task(id: TaskKey(candidates: candidates, localRevision: reactive ? localRevision : 0)) {
             guard let cache, !candidates.isEmpty else { image = nil; loading = false; return }
             loading = true
             image = await cache.resolve(candidates, size: request)
             loading = false
+        }
+        .onReceive(NotificationCenter.default.publisher(for: CmsLocalImageStore.changedNotification)) { _ in // perf-ok: event-driven notification on local image change
+            if reactive { localRevision += 1 }
+        }
+        .onReceive(NotificationCenter.default.publisher(for: CmsLocalImageStore.preferenceChangedNotification)) { _ in // perf-ok: event-driven notification on preference change
+            if reactive { localRevision += 1 }
         }
         .accessibilityHidden(true)
     }

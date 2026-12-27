@@ -128,7 +128,7 @@ public final class RipulClerkAuthStore: ObservableObject {
         guard let bridge else { return }
         do {
             _ = try await bridge.callAsyncJavaScript(
-                "await window.Clerk?.signOut();"
+                "if (window.__ripulAuth?.signOut) { await window.__ripulAuth.signOut(); } else { await window.Clerk?.signOut(); }"
             )
         } catch {
             NSLog("[AuthTokenStore] signOut error: %@", error.localizedDescription)
@@ -154,6 +154,25 @@ public final class RipulClerkAuthStore: ObservableObject {
     /// `lastSessionState` says them), `name`, `email` and `imageUrl`.
     package static let askForSession = """
     try {
+        const auth = window.__ripulAuth;
+        if (auth) {
+            if (!auth.loaded) return { token: '', session: 'unknown' };
+            if (auth.sessionState === 'gone' || !auth.signedIn) return { token: '', session: 'gone' };
+            try {
+                const token = await auth.getToken();
+                if (!token) return { token: '', session: auth.signedIn ? 'alive' : 'gone' };
+                const u = auth.getUser();
+                return {
+                    token: token,
+                    session: 'alive',
+                    name: u?.name || u?.fullName || '',
+                    email: u?.email || '',
+                    imageUrl: u?.imageUrl || ''
+                };
+            } catch (e) {
+                return { token: '', session: 'alive' };
+            }
+        }
         const clerk = window.Clerk;
         if (!clerk) return { token: '', session: 'unknown' };
         if (clerk.loaded === false) return { token: '', session: 'unknown' };
@@ -183,12 +202,12 @@ public final class RipulClerkAuthStore: ObservableObject {
     private func extractToken() async {
         guard let bridge else { return }
         do {
-            // The JS reports the Clerk session state explicitly so Swift can
+            // The JS reports the session state explicitly so Swift can
             // distinguish an authoritative sign-out ("gone") from a failed
-            // token refresh under bad connectivity ("alive") and from Clerk
-            // still initializing ("unknown"). Previously every empty token
-            // was treated as a sign-out, so a network blip wiped the token
-            // AND the persisted returning-user flag.
+            // token refresh under bad connectivity ("alive") and from the
+            // provider still initializing ("unknown"). Previously every empty
+            // token was treated as a sign-out, so a network blip wiped the
+            // token AND the persisted returning-user flag.
             let result = try await bridge.callAsyncJavaScript(Self.askForSession)
             guard let dict = result as? [String: Any] else { return }
             let sessionState = dict["session"] as? String ?? "unknown"

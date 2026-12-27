@@ -69,7 +69,10 @@ final class DevAccount: NSObject, ObservableObject {
 
     func signOut() async {
         openPage()
-        _ = try? await page?.callAsyncJavaScript("await window.Clerk?.signOut();", contentWorld: .page)
+        _ = try? await page?.callAsyncJavaScript(
+            "if (window.__ripulAuth?.signOut) { await window.__ripulAuth.signOut(); } else { await window.Clerk?.signOut(); }",
+            contentWorld: .page
+        )
         signedOut()
     }
 

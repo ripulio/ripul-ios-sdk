@@ -310,6 +310,13 @@ final class CmsArtefactTests: XCTestCase {
         XCTAssertFalse(CmsArtefactMarkdown.isShortLeadInHeading("Plain paragraph without a heading."))
     }
 
+    func testInlineMarkdownParsesBoldAndCodePreservingText() {
+        let parsed = CmsArtefactInlineMarkdown.attributed("Confirmed **live** on `202612261017` + *OTA*.")
+        XCTAssertEqual(String(parsed.characters), "Confirmed live on 202612261017 + OTA.")
+        let plain = CmsArtefactInlineMarkdown.attributed("Plain text with no syntax")
+        XCTAssertEqual(String(plain.characters), "Plain text with no syntax")
+    }
+
     func testStoreNavigateAndFilterSwitchesPageTabsAndUpdatesRegisterFilter() {
         let def = CmsArtefactDefinitionData(
             runtime: "cms/v1",

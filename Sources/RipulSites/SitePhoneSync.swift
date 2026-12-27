@@ -21,6 +21,9 @@ final class SitePhoneSync {
     private var following: [AnyCancellable] = []
     private var watching: [AnyCancellable] = []
     private var listeners: [SitePhone.ID: Listener] = [:]
+    #if targetEnvironment(macCatalyst)
+    private var scrollListeners: [SitePhone.ID: ScrollListener] = [:]
+    #endif
     /// What the finger is on that moves.
     private var moving: [Moving] = []
     private var isTouched = false, stillFor = 0
@@ -29,7 +32,14 @@ final class SitePhoneSync {
     /// Phones whose app is not there yet.
     private var arriving: [SitePhone.ID: AnyCancellable] = [:]
 
-    private var others: [SitePhone] { workspace.phones.filter { $0 !== leader && !$0.isFloating && $0.glass?.window != nil } }
+    /// On Mac Catalyst each phone's `glass` is its own `UIWindow`, whose `.window` is nil.
+    private static func isLive(_ glass: UIView?) -> Bool {
+        guard let glass else { return false }
+        if let window = glass as? UIWindow { return !window.isHidden && window.windowScene != nil }
+        return glass.window != nil
+    }
+
+    private var others: [SitePhone] { workspace.phones.filter { $0 !== leader && !$0.isFloating && Self.isLive($0.glass) } }
 
     init(_ workspace: SiteWorkspace) {
         self.workspace = workspace
@@ -47,6 +57,10 @@ final class SitePhoneSync {
     func end() {
         listeners.values.forEach { $0.view?.removeGestureRecognizer($0) }
         listeners = [:]
+        #if targetEnvironment(macCatalyst)
+        scrollListeners.values.forEach { $0.view?.removeGestureRecognizer($0) }
+        scrollListeners = [:]
+        #endif
         (following, watching, moving, arriving) = ([], [], [], [:])
         frames?.invalidate()
         frames = nil
@@ -71,6 +85,14 @@ final class SitePhoneSync {
                 glass.addGestureRecognizer(listener)
                 listeners[phone.id] = listener
             }
+            #if targetEnvironment(macCatalyst)
+            if let glass = phone.glass, scrollListeners[phone.id]?.view !== glass {
+                scrollListeners[phone.id].map { $0.view?.removeGestureRecognizer($0) }
+                let scroller = ScrollListener { [weak self, weak phone] in if let phone { self?.heard($0, on: phone) } }
+                glass.addGestureRecognizer(scroller)
+                scrollListeners[phone.id] = scroller
+            }
+            #endif
             if let runtime = phone.places.runtime, runtime.mutationExecutor == nil {
                 runtime.mutationExecutor = { [weak self, weak runtime] slug, params in
                     guard let runtime else { throw CancellationError() }
@@ -80,6 +102,9 @@ final class SitePhoneSync {
             }
         }
         listeners = listeners.filter { id, _ in workspace.phones.contains { $0.id == id } }
+        #if targetEnvironment(macCatalyst)
+        scrollListeners = scrollListeners.filter { id, _ in workspace.phones.contains { $0.id == id } }
+        #endif
         arriving = arriving.filter { id, _ in workspace.phones.contains { $0.id == id } }
         if let leader, leader.places.runtime !== leading { follow(leader) } else if leader == nil, let phone = workspace.active { lead(phone) }
     }
@@ -400,6 +425,34 @@ private final class Listener: UIGestureRecognizer, UIGestureRecognizerDelegate {
     override func canBePrevented(by other: UIGestureRecognizer) -> Bool { false }
     func gestureRecognizer(_ one: UIGestureRecognizer, shouldRecognizeSimultaneouslyWith other: UIGestureRecognizer) -> Bool { true }
 }
+
+#if targetEnvironment(macCatalyst)
+/// Hears two-finger trackpad and mouse-wheel scrolling over a phone window on Mac Catalyst,
+/// where scroll events bypass `touchesBegan` and wouldn't otherwise start `watchScrolls`.
+private final class ScrollListener: UIPanGestureRecognizer, UIGestureRecognizerDelegate {
+    private let hears: (Listener.Heard) -> Void
+
+    init(hears: @escaping (Listener.Heard) -> Void) {
+        self.hears = hears
+        super.init(target: nil, action: nil)
+        allowedTouchTypes = []
+        allowedScrollTypesMask = .all
+        (cancelsTouchesInView, delaysTouchesBegan, delaysTouchesEnded) = (false, false, false)
+        delegate = self
+        addTarget(self, action: #selector(scrolled))
+    }
+
+    @objc private func scrolled() {
+        switch state {
+        case .began: hears(.down(location(in: view)))
+        case .ended, .cancelled, .failed: hears(.up)
+        default: break
+        }
+    }
+
+    func gestureRecognizer(_ one: UIGestureRecognizer, shouldRecognizeSimultaneouslyWith other: UIGestureRecognizer) -> Bool { true }
+}
+#endif
 
 /// What opens over a page opens over the real screen, where there is room for one. A phone that follows has it closed again
 /// before it is seen, and its app is told so.

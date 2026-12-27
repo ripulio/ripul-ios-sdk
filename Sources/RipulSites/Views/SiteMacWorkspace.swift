@@ -17,7 +17,7 @@ struct SiteMacWorkspace: View {
     private var editor: SiteEditor { workspace.editor }
 
     var body: some View {
-        SiteMacBar(workspace: workspace, showing: workspace.showing, look: look, name: name, notices: notices, act: act)
+        SiteMacBar(workspace: workspace, showing: workspace.showing, look: look, name: name, showsPages: showsPages, showsSettings: showsSettings, notices: notices, act: act)
             .background(Color.ripul(.canvas))
             .background { shortcuts }
     }
@@ -36,7 +36,9 @@ struct SiteMacWorkspace: View {
     }
 
     private func phones(_ id: String) {
-        if id == "tidy" { workspace.tidy(); look.request.ask(.fit) }
+        if id == "tidy" { workspace.tidy(); look.request.ask(.fit); return }
+        if id == "together" { workspace.isTogether.toggle(); return }
+        if id == "one" { workspace.keepOnlyActivePhone(); look.request.ask(.fit); return }
         guard let page = workspace.page(workspace.active?.pageId) else { return }
         if id == "another" { workspace.open(page) }
         if id == "everySize" { workspace.openEverySize(of: page); look.request.ask(.fit) }
@@ -83,11 +85,13 @@ private struct SiteMacBar: View {
     @ObservedObject var showing: SiteShowing
     @ObservedObject var look: SiteMacLook
     let name: String
+    let showsPages: Bool
+    let showsSettings: Bool
     let notices: SiteNotices
     let act: @MainActor (String, [String: CmsJSON]) -> Void
 
     var body: some View {
-        SitesPage(slug: "site_open_mac", rows: [SiteOpenRows.mac: [SiteOpenRows.mac(of: workspace, called: name, zoom: look.zoom)]],
+        SitesPage(slug: "site_open_mac", rows: [SiteOpenRows.mac: [SiteOpenRows.mac(of: workspace, called: name, zoom: look.zoom, showsPages: showsPages, showsSettings: showsSettings)]],
                   slots: ["sites.desk": { [workspace, look, notices] _ in AnyView(SiteMacDesk(workspace: workspace, look: look, notices: notices)) }], act: act)
     }
 }

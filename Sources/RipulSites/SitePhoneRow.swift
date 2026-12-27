@@ -65,7 +65,11 @@ extension SiteWorkspace {
         }
         activeID = phones[min(max(row.inHand, 0), phones.count - 1)].id
         isWide = row.isSideBySide
+        #if targetEnvironment(macCatalyst)
+        isTogether = row.isTogether && phones.count > 1
+        #else
         isTogether = row.isTogether && row.isSideBySide && phones.count > 1
+        #endif
     }
 
     /// The app this is running in is no phone of the desk's.

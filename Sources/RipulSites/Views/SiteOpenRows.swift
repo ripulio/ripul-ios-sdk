@@ -38,7 +38,7 @@ enum SiteOpenRows {
 
     static let mac = "host:site_open_mac"
 
-    static func mac(of workspace: SiteWorkspace, called name: String, zoom: CGFloat) -> [String: CmsJSON] {
+    static func mac(of workspace: SiteWorkspace, called name: String, zoom: CGFloat, showsPages: Bool = true, showsSettings: Bool = true) -> [String: CmsJSON] {
         let editor = workspace.editor, showing = workspace.showing
         var state = (words: editor.draft == nil ? "Live" : "Draft saved", ink: "mutedText")
         switch editor.saveState {
@@ -48,12 +48,22 @@ enum SiteOpenRows {
         }
         // The website somebody is signed in at, for as long as they are.
         if let door = showing.door { state.words += " · Signed in at \(door.name)" }
-        var phones = [line("tidy", "Line Them Up", "align.vertical.top")]
+        var phones = [line("tidy", "Arrange in Grid", "square.grid.2x2")]
         if let page = workspace.page(workspace.active?.pageId) {
             phones = [line("another", "Another Phone With \(page.title)", "plus.rectangle.on.rectangle"), line("everySize", "\(page.title) on Every Size", "rectangle.split.3x1")] + phones
         }
+        if workspace.phones.count > 1 {
+            phones.append(line("together", workspace.isTogether ? "Unlink Phones" : "Link Phones Together", "link", isIn: workspace.isTogether, startsGroup: true))
+            phones.append(line("one", "Keep Only This Phone", "iphone"))
+        }
         return shared(workspace).merging([
             "name": .string(name), "state": .string(state.words), "stateInk": .string(state.ink), "zoom": .string("\(Int((zoom * 100).rounded()))%"),
+            "isSeveral": yes(workspace.phones.count > 1),
+            "togetherInk": .string(workspace.isTogether ? "primary" : "text"),
+            "togetherWord": .string(workspace.isTogether ? "Linked" : "Link"),
+            "togetherLabel": .string(workspace.isTogether ? "Unlink phones (currently driving all phones together)" : "Link phones so clicking and scrolling one drives them all"),
+            "pagesInk": .string(showsPages ? "primary" : "text"),
+            "settingsInk": .string(showsSettings ? "primary" : "text"),
             "ways": .array(workspace.tools.map { way($0.id, $0.word) } + [way(play, "Use")]),
             "undoLabel": .string(editor.undoName.map { "Undo \($0)" } ?? "Undo"), "redoLabel": .string(editor.redoName.map { "Redo \($0)" } ?? "Redo"),
             "phones": .array(phones.map(CmsJSON.object)),
@@ -169,8 +179,8 @@ enum SiteOpenRows {
         case "open.add", "bar.add": workspace.adds = SiteAddition(place: nil, index: nil)
         case "open.list": workspace.lists = .tool
         case "open.pages": workspace.lists = .pages
-        #if !targetEnvironment(macCatalyst)
         case "open.together": withAnimation(.snappy) { workspace.isTogether.toggle() }
+        #if !targetEnvironment(macCatalyst)
         case "open.wide": withAnimation(.snappy) { workspace.isWide.toggle() }
         default: if let phone = workspace.phones.first(where: { $0.id.uuidString == word("phone") }) { act(name, word("id"), on: phone, in: workspace) }
         #else

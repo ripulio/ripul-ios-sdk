@@ -584,6 +584,60 @@ final class PerfInvariantTests: XCTestCase {
         XCTAssertEqual(CmsSectionDisclosureMath.viewportDocumentPoint(CGPoint(x: 10, y: 20), scrollOffsetY: .infinity), CGPoint(x: 10, y: 20))
     }
 
+    func testCmsSectionScrollViewBottomPlacementPreservesMaxOffsetAndClampsSafely() {
+        let page = CGSize(width: 669, height: 951)
+        let fullBottom: CGFloat = 115
+        let contentHeight: CGFloat = 2400
+        let topInset: CGFloat = 82
+
+        let cut = CmsSectionDisclosureMath.scrollViewBottomPlacement(
+            page: page,
+            bottom: fullBottom,
+            bottomCut: fullBottom
+        )
+        XCTAssertEqual(cut.frame, CGRect(x: 0, y: 0, width: 669, height: 836))
+        XCTAssertEqual(cut.bottomInset, 0, accuracy: 0.01)
+        XCTAssertEqual(cut.appliedCut, 115, accuracy: 0.01)
+
+        // Algebraic invariance: maxOffsetY and bottom scroll-indicator endpoint stay identical.
+        let uncutMax = CmsSectionDisclosureMath.clampedOffsetY(
+            currentOffsetY: 5000,
+            contentHeight: contentHeight,
+            viewportHeight: page.height,
+            topInset: topInset,
+            bottomInset: fullBottom
+        )
+        let cutMax = CmsSectionDisclosureMath.clampedOffsetY(
+            currentOffsetY: 5000,
+            contentHeight: contentHeight,
+            viewportHeight: cut.frame.height,
+            topInset: topInset,
+            bottomInset: cut.bottomInset
+        )
+        XCTAssertEqual(cutMax, uncutMax, accuracy: 0.01)
+        XCTAssertEqual(cut.frame.maxY - cut.bottomInset, page.height - fullBottom, accuracy: 0.01)
+
+        // Pre-layout zero height does not trim or underflow.
+        let preLayout = CmsSectionDisclosureMath.scrollViewBottomPlacement(
+            page: .zero,
+            bottom: fullBottom,
+            bottomCut: fullBottom
+        )
+        XCTAssertEqual(preLayout.frame, .zero)
+        XCTAssertEqual(preLayout.bottomInset, fullBottom, accuracy: 0.01)
+        XCTAssertEqual(preLayout.appliedCut, 0, accuracy: 0.01)
+
+        // Zero bottomCut leaves frame and bottom inset unchanged.
+        let uncut = CmsSectionDisclosureMath.scrollViewBottomPlacement(
+            page: page,
+            bottom: fullBottom,
+            bottomCut: 0
+        )
+        XCTAssertEqual(uncut.frame, CGRect(origin: .zero, size: page))
+        XCTAssertEqual(uncut.bottomInset, fullBottom, accuracy: 0.01)
+        XCTAssertEqual(uncut.appliedCut, 0, accuracy: 0.01)
+    }
+
     #if os(iOS)
     func testRipulChatLayerStateListHiddenMirrorsStaticFlag() {
         let saved = RipulChatLayerState.listHostHidden

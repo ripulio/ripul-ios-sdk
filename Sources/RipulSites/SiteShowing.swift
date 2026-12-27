@@ -134,6 +134,7 @@ final class SiteShowing: ObservableObject {
         guard let signIn = signIns[door.id] else { return }
         isChanging = true
         defer { isChanging = false }
+        hasLooked = true
         skips = false
         if self.door == door { showOwn() }
         await signIn.signOut()

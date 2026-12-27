@@ -429,12 +429,14 @@ enum CmsCalendarDecorations {
         }
     }
 
-    /// What a row's image chain offers, in order: https addresses, source lookups by value. Empty values skip.
+    /// What a row's image chain offers, in order: https or cms-local-image addresses, source lookups by value. Empty values skip.
     static func imageCandidates(_ row: [String: CmsJSON], _ chain: [ImageEntry]) -> [ImageCandidate] {
         chain.compactMap { entry in
             guard let value = cellText(row[entry.column])?.trimmingCharacters(in: .whitespaces), !value.isEmpty else { return nil }
             if let source = entry.source { return .source(source, value: value) }
-            guard value.lowercased().hasPrefix("https://"), !value.contains(where: \.isWhitespace) else { return nil }
+            let lower = value.lowercased()
+            guard (lower.hasPrefix("https://") || lower.hasPrefix("cms-local-image://")),
+                  !value.contains(where: \.isWhitespace) else { return nil }
             return .url(value)
         }
     }

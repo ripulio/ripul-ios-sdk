@@ -19,9 +19,24 @@ struct SitePhoneScreen: View {
         _showing = ObservedObject(wrappedValue: workspace.showing)
     }
 
+    /// Host actions the Sites preview shell handles for any site running on a phone:
+    /// an in-app `signOut` button (e.g. `open: { host: "signOut" }` or `userAccount`/`trialBanner` sign-out)
+    /// signs out of the active site door and returns the phones to the sign-in screen.
+    private var hostActions: [String: @MainActor () -> Void] {
+        guard !showing.doors.isEmpty else { return [:] }
+        return ["signOut": { [weak showing, weak phone] in
+            guard let showing, let phone, !SitePhoneSync.isFollowing(phone) else { return }
+            if let door = showing.door {
+                Task { await showing.signOut(of: door) }
+            } else {
+                showing.ask()
+            }
+        }]
+    }
+
     var body: some View {
         let run = showing.run
-        CmsAppView(cmsId: run.feed.cmsId, clientConfig: run.config, controller: phone.controller,
+        CmsAppView(cmsId: run.feed.cmsId, clientConfig: run.config, hostActions: hostActions, controller: phone.controller,
                    initialPageSlug: run.id == 0 ? phone.firstPageSlug : workspace.page(phone.pageId)?.slug ?? phone.firstPageSlug,
                    feed: run.feed, places: phone.places, theme: theme)
             .id(run.id)
@@ -113,6 +128,7 @@ struct SitePhoneTitle: View {
             }
             .modifier(SitePlainMenu())
             .fixedSize(horizontal: isFixed, vertical: false)
+            .help("Switch page on this phone")
             .accessibilityIdentifier("Sites.phone.page")
     }
 
@@ -126,6 +142,7 @@ struct SitePhoneTitle: View {
             }
             .modifier(SitePlainMenu())
             .fixedSize()
+            .help("Phone model, orientation, appearance, or open another phone")
             .accessibilityIdentifier("Sites.phone.size")
     }
 
@@ -135,6 +152,7 @@ struct SitePhoneTitle: View {
                 .font(.ripul(SiteText.small))
                 .foregroundStyle(.ripul(.textTertiary))
                 .buttonStyle(.plain)
+                .help("Close this phone")
                 .accessibilityIdentifier("Sites.phone.close")
     }
 }

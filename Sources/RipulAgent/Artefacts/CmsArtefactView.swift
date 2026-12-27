@@ -808,30 +808,62 @@ public struct CmsArtefactView: View {
         let stats = store.questionStats
         let visibleBlocks = store.filteredBlocks(for: questionFilter)
         return List {
-            // Header, progress/filter strip & status messages
+            // Editorial Hero Header, progress/filter strip & status messages
             Section {
-                VStack(alignment: .leading, spacing: 6) {
-                    HStack(spacing: 8) {
-                        if let projName = store.effectiveProjectName {
-                            Text(projName)
-                                .font(.ripul(.caption).weight(.semibold))
-                                .foregroundStyle(.ripul(.accent))
-                                .padding(.horizontal, 9)
-                                .padding(.vertical, 3)
-                                .background(Color.ripul(.accent).opacity(0.12), in: Capsule())
+                VStack(alignment: .leading, spacing: 10) {
+                    VStack(alignment: .leading, spacing: 8) {
+                        HStack(spacing: 6) {
+                            if let projName = store.effectiveProjectName {
+                                Label(projName, systemImage: "folder.fill")
+                                    .font(.ripul(.caption2).weight(.semibold))
+                                    .foregroundStyle(.ripul(.accent))
+                                    .padding(.horizontal, 9)
+                                    .padding(.vertical, 4)
+                                    .background(Color.ripul(.accent).opacity(0.14), in: Capsule())
+                            } else {
+                                Label("Native CMS", systemImage: "sparkles")
+                                    .font(.ripul(.caption2).weight(.semibold))
+                                    .foregroundStyle(.ripul(.accent))
+                                    .padding(.horizontal, 9)
+                                    .padding(.vertical, 4)
+                                    .background(Color.ripul(.accent).opacity(0.14), in: Capsule())
+                            }
+                            Text("Rev \(store.revision)")
+                                .font(.ripul(.caption2).weight(.semibold))
+                                .foregroundStyle(.ripul(.textSecondary))
+                                .padding(.horizontal, 8)
+                                .padding(.vertical, 4)
+                                .background(Color.ripul(.surface).opacity(0.85), in: Capsule())
+                                .overlay(Capsule().stroke(Color.ripul(.separator), lineWidth: 0.75))
+                            Spacer(minLength: 4)
                         }
-                        Text("Revision \(store.revision)")
-                            .font(.ripul(.caption))
-                            .foregroundStyle(.ripul(.textSecondary))
+                        Text(store.definition.title)
+                            .font(.ripul(.title3).weight(.bold))
+                            .foregroundStyle(.ripul(.text))
+                            .fixedSize(horizontal: false, vertical: true)
+                        if !store.definition.description.isEmpty {
+                            Text(CmsArtefactInlineMarkdown.attributed(store.definition.description))
+                                .font(.ripul(.subheadline))
+                                .foregroundStyle(.ripul(.textSecondary))
+                                .fixedSize(horizontal: false, vertical: true)
+                        }
                     }
-                    if !store.definition.description.isEmpty {
-                        Text(store.definition.description)
-                            .font(.ripul(.subheadline))
-                            .foregroundStyle(.ripul(.textSecondary))
-                    }
+                    .padding(14)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .background(
+                        LinearGradient(
+                            colors: [Color.ripul(.accent).opacity(0.13), Color.ripul(.surface)],
+                            startPoint: .topLeading,
+                            endPoint: .bottomTrailing
+                        ),
+                        in: RoundedRectangle(cornerRadius: 16, style: .continuous)
+                    )
+                    .overlay(
+                        RoundedRectangle(cornerRadius: 16, style: .continuous)
+                            .stroke(Color.ripul(.accent).opacity(0.28), lineWidth: 1)
+                    )
                     if stats.total > 0 {
                         decisionProgressStrip(stats: stats)
-                            .padding(.top, 2)
                     }
                     if let newerRev = store.newerRevisionAvailable, newerRev > store.revision {
                         HStack(spacing: 10) {
@@ -1162,6 +1194,62 @@ enum CmsArtefactMarkdown {
     }
 }
 
+/// Lightweight inline Markdown parser for compact card fields (summaries,
+/// structured register values, comparison cells, checklist labels, and option
+/// descriptions) — supports **bold**, *italic*, `code`, ~~strikethrough~~,
+/// and links without mounting a full MarkdownUI block tree inside `ForEach`.
+enum CmsArtefactInlineMarkdown {
+    static func attributed(_ raw: String) -> AttributedString {
+        let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { return AttributedString() }
+        let hasSyntax = trimmed.contains("*")
+            || trimmed.contains("`")
+            || trimmed.contains("_")
+            || trimmed.contains("[")
+            || trimmed.contains("~")
+        guard hasSyntax else { return AttributedString(trimmed) }
+        let options = AttributedString.MarkdownParsingOptions(
+            interpretedSyntax: .inlineOnlyPreservingWhitespace,
+            failurePolicy: .returnPartiallyParsedIfPossible
+        )
+        return (try? AttributedString(markdown: trimmed, options: options)) ?? AttributedString(trimmed)
+    }
+}
+
+/// Zero-`GeometryReader`, zero-`.clipShape` proportional bar layout for chunky
+/// editorial progress meters and checklist tracks.
+private struct CmsArtefactBarLayout: Layout {
+    let fraction: CGFloat
+    let height: CGFloat
+
+    func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
+        CGSize(width: proposal.width ?? 120, height: height)
+    }
+
+    func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
+        guard let track = subviews.first else { return }
+        track.place(at: bounds.origin, proposal: ProposedViewSize(width: bounds.width, height: height))
+        if subviews.count > 1 {
+            let clamped = max(0, min(1, fraction))
+            let fillWidth = clamped <= 0 ? 0 : max(height, bounds.width * clamped)
+            subviews[1].place(at: bounds.origin, proposal: ProposedViewSize(width: fillWidth, height: height))
+        }
+    }
+}
+
+private struct CmsArtefactProgressTrack: View {
+    let fraction: Double
+    let tint: Color
+    var height: CGFloat = 8
+
+    var body: some View {
+        CmsArtefactBarLayout(fraction: CGFloat(fraction), height: height) {
+            Capsule().fill(tint.opacity(0.16))
+            Capsule().fill(tint)
+        }
+    }
+}
+
 /// Document-styled Markdown view safe for use inside `SwiftUI.List` (avoids
 /// `MarkdownUI`'s `BulletedListLayout` `minHeight: 100` `Label` probe explosion
 /// on iOS, enables Ripul's horizontal-scrolling adaptive tables and editorial
@@ -1324,20 +1412,50 @@ private struct CmsArtefactBlockView: View {
             default: return .ripul(.accent)
             }
         }()
+        let iconName: String = {
+            switch tone {
+            case "success": return "checkmark.seal.fill"
+            case "warning": return "exclamationmark.triangle.fill"
+            case "danger": return "xmark.octagon.fill"
+            default: return "info.circle.fill"
+            }
+        }()
         let title = block.props.string("title")
         let bodyText = block.props.string("body") ?? block.props.string("content") ?? ""
-        return VStack(alignment: .leading, spacing: 4) {
-            if let title, !title.isEmpty {
-                Text(title).font(.ripul(.subheadline).weight(.semibold)).foregroundStyle(.ripul(.text))
+        return HStack(alignment: .top, spacing: 10) {
+            Capsule()
+                .fill(accent)
+                .frame(width: 3.5)
+                .padding(.vertical, 2)
+            VStack(alignment: .leading, spacing: 6) {
+                if let title, !title.isEmpty {
+                    HStack(alignment: .top, spacing: 6) {
+                        Image(systemName: iconName)
+                            .font(.ripul(.subheadline))
+                            .foregroundStyle(accent)
+                            .padding(.top, 1)
+                        Text(CmsArtefactInlineMarkdown.attributed(title))
+                            .font(.ripul(.subheadline).weight(.bold))
+                            .foregroundStyle(.ripul(.text))
+                    }
+                }
+                CmsArtefactMarkdownView(content: bodyText)
+                    .equatable()
             }
-            Text(bodyText).font(.ripul(.body)).foregroundStyle(.ripul(.textSecondary))
         }
         .padding(14)
         .frame(maxWidth: .infinity, alignment: .leading)
-        .background(accent.opacity(0.09), in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+        .background(
+            LinearGradient(
+                colors: [accent.opacity(0.11), accent.opacity(0.05)],
+                startPoint: .topLeading,
+                endPoint: .bottomTrailing
+            ),
+            in: RoundedRectangle(cornerRadius: 14, style: .continuous)
+        )
         .overlay(
-            RoundedRectangle(cornerRadius: 12, style: .continuous)
-                .stroke(accent.opacity(0.3), lineWidth: 1)
+            RoundedRectangle(cornerRadius: 14, style: .continuous)
+                .stroke(accent.opacity(0.32), lineWidth: 1)
         )
     }
 
@@ -1375,31 +1493,36 @@ private struct CmsArtefactBlockView: View {
             )
         }
         let isColumn = block.props.string("direction") == "column"
-        let columns = isColumn ? [GridItem(.flexible())] : [GridItem(.adaptive(minimum: 130), spacing: 10)]
+        let columns = isColumn ? [GridItem(.flexible())] : [GridItem(.adaptive(minimum: 145), spacing: 10)]
         return LazyVGrid(columns: columns, spacing: 10) {
             ForEach(Array(items.enumerated()), id: \.offset) { _, item in
-                let hasTone = item.tone != nil && item.tone != "default"
+                let hasTone = item.tone != nil && item.tone != "default" && item.tone != "neutral"
                 let accent = cmsArtefactToneColor(item.tone)
-                let tileBody = VStack(alignment: .leading, spacing: 4) {
+                let tileBody = VStack(alignment: .leading, spacing: 6) {
+                    Capsule()
+                        .fill(hasTone ? accent : Color.ripul(.separator))
+                        .frame(height: 3)
                     HStack(spacing: 4) {
-                        Text(item.label)
-                            .font(.ripul(.caption).weight(.medium))
+                        Text(item.label.uppercased())
+                            .font(.ripul(.caption2).weight(.bold))
                             .foregroundStyle(.ripul(.textSecondary))
                             .lineLimit(2)
                         Spacer(minLength: 4)
                         if item.isClickable {
-                            Image(systemName: "chevron.right")
-                                .font(.ripulIcon(size: 10, weight: .semibold))
-                                .foregroundStyle(.ripul(.textSecondary))
+                            Image(systemName: "arrow.up.right")
+                                .font(.ripulIcon(size: 10, weight: .bold))
+                                .foregroundStyle(hasTone ? accent : Color.ripul(.textSecondary))
+                                .padding(4)
+                                .background((hasTone ? accent : Color.ripul(.textSecondary)).opacity(0.12), in: Circle())
                         }
                     }
                     Text(item.value)
-                        .font(.ripul(.title3).weight(.bold))
+                        .font(.ripul(.title2).weight(.heavy).monospacedDigit())
                         .foregroundStyle(hasTone ? accent : Color.ripul(.text))
                         .lineLimit(1)
-                        .minimumScaleFactor(0.8)
+                        .minimumScaleFactor(0.78)
                     if let sub = item.subtitle {
-                        Text(sub)
+                        Text(CmsArtefactInlineMarkdown.attributed(sub))
                             .font(.ripul(.caption2))
                             .foregroundStyle(.ripul(.textSecondary))
                             .lineLimit(2)
@@ -1408,12 +1531,19 @@ private struct CmsArtefactBlockView: View {
                 .padding(12)
                 .frame(maxWidth: .infinity, alignment: .leading)
                 .background(
-                    hasTone ? accent.opacity(0.07) : Color.ripul(.surface),
-                    in: RoundedRectangle(cornerRadius: 12, style: .continuous)
+                    LinearGradient(
+                        colors: [
+                            hasTone ? accent.opacity(0.11) : Color.ripul(.surface),
+                            Color.ripul(.surface),
+                        ],
+                        startPoint: .topLeading,
+                        endPoint: .bottomTrailing
+                    ),
+                    in: RoundedRectangle(cornerRadius: 14, style: .continuous)
                 )
                 .overlay(
-                    RoundedRectangle(cornerRadius: 12, style: .continuous)
-                        .stroke(hasTone ? accent.opacity(0.32) : Color.ripul(.separator), lineWidth: 1)
+                    RoundedRectangle(cornerRadius: 14, style: .continuous)
+                        .stroke(hasTone ? accent.opacity(0.35) : Color.ripul(.separator), lineWidth: 1)
                 )
 
                 if item.isClickable {
@@ -1556,7 +1686,7 @@ private struct CmsArtefactBlockView: View {
                     .foregroundStyle(.ripul(.text))
                     .multilineTextAlignment(.leading)
                 if !compact && showSummary, let desc = bug?.description, !desc.isEmpty {
-                    Text(desc)
+                    Text(CmsArtefactInlineMarkdown.attributed(desc))
                         .font(.ripul(.caption))
                         .foregroundStyle(.ripul(.textSecondary))
                         .lineLimit(3)
@@ -1654,7 +1784,7 @@ private struct CmsArtefactBlockView: View {
             }
             Text(decision?.title ?? fallbackTitle)
                 .font(.ripul(.subheadline).weight(.bold))
-            Text(decision?.decision ?? "Decision not found in this project.")
+            Text(CmsArtefactInlineMarkdown.attributed(decision?.decision ?? "Decision not found in this project."))
                 .font(.ripul(.body))
                 .foregroundStyle(.ripul(.text))
             if let notTaken = decision?.optionsNotTaken, !notTaken.isEmpty {
@@ -2044,20 +2174,32 @@ private struct CmsArtefactPageTabsBlockView: View {
                 HStack(spacing: 8) {
                     ForEach(tabs, id: \.key) { tab in
                         let active = tab.key == current
-                        let titleText = tab.badge.map { "\(tab.label) (\($0))" } ?? tab.label
                         Button {
                             selectedTab = tab.key
                             store.setActiveTab(blockId: block.id, tabKey: tab.key)
                         } label: {
-                            Text(titleText)
-                                .font(.ripul(.subheadline).weight(active ? .semibold : .regular))
-                                .foregroundStyle(active ? Color.ripul(.onAccent) : Color.ripul(.text))
-                                .padding(.horizontal, 14)
-                                .padding(.vertical, 8)
-                                .background(active ? Color.ripul(.accent) : Color.ripul(.surface), in: Capsule())
-                                .overlay(
-                                    Capsule().stroke(active ? Color.clear : Color.ripul(.separator), lineWidth: 1)
-                                )
+                            HStack(spacing: 6) {
+                                Text(tab.label)
+                                    .font(.ripul(.subheadline).weight(active ? .semibold : .medium))
+                                if let badge = tab.badge {
+                                    Text(badge)
+                                        .font(.ripul(.caption2).weight(.bold).monospacedDigit())
+                                        .foregroundStyle(active ? Color.ripul(.onAccent) : Color.ripul(.textSecondary))
+                                        .padding(.horizontal, 6)
+                                        .padding(.vertical, 2)
+                                        .background(
+                                            active ? Color.ripul(.onAccent).opacity(0.22) : Color.ripul(.surfaceSunken),
+                                            in: Capsule()
+                                        )
+                                }
+                            }
+                            .foregroundStyle(active ? Color.ripul(.onAccent) : Color.ripul(.text))
+                            .padding(.horizontal, 13)
+                            .padding(.vertical, 8)
+                            .background(active ? Color.ripul(.accent) : Color.ripul(.surface), in: Capsule())
+                            .overlay(
+                                Capsule().stroke(active ? Color.clear : Color.ripul(.separator), lineWidth: 1)
+                            )
                         }
                         .buttonStyle(.plain)
                     }
@@ -2192,9 +2334,8 @@ private struct CmsArtefactQuestionBlockView: View {
             }
 
             if !prompt.isEmpty {
-                Text(prompt)
-                    .font(.ripul(.subheadline))
-                    .foregroundStyle(.ripul(.textSecondary))
+                CmsArtefactMarkdownView(content: prompt)
+                    .equatable()
             }
 
             if !stances.isEmpty && !isSettled {
@@ -2298,7 +2439,7 @@ private struct CmsArtefactQuestionBlockView: View {
                                         }
                                     }
                                     if let desc = opt.description, !desc.isEmpty {
-                                        Text(desc)
+                                        Text(CmsArtefactInlineMarkdown.attributed(desc))
                                             .font(.ripul(.caption))
                                             .foregroundStyle(.ripul(.textSecondary))
                                             .multilineTextAlignment(.leading)
@@ -2393,13 +2534,13 @@ private func cmsRegisterChipTint(_ label: String) -> Color {
     if v.contains("blocker") || v.contains("critical") || v.contains("p0") || v.contains("broken") || v.contains("missing") {
         return .ripul(.danger)
     }
-    if v.contains("high") || v.contains("major") || v.contains("p1") || v.contains("partial") {
+    if v.contains("high") || v.contains("major") || v.contains("p1") || v.contains("partial") || v.contains("still open") {
         return .ripul(.warning)
     }
-    if v.contains("medium") || v.contains("moderate") || v.contains("p2") || v.contains("progress") || v.contains("review") {
+    if v.contains("medium") || v.contains("moderate") || v.contains("p2") || v.contains("progress") || v.contains("review") || v.contains("not checked") {
         return .ripul(.accent)
     }
-    if v.contains("done") || v.contains("fixed") || v.contains("verified") || v.contains("parity") || v.contains("match") || v.contains("low") {
+    if v.contains("done") || v.contains("fixed") || v.contains("verified") || v.contains("cleared") || v.contains("parity") || v.contains("match") || v.contains("low") {
         return .ripul(.success)
     }
     return .ripul(.textSecondary)
@@ -2466,7 +2607,7 @@ private struct CmsArtefactMetersBlockView: View {
                                 .foregroundStyle(.ripul(.text))
                         }
                         if let subtitle {
-                            Text(subtitle)
+                            Text(CmsArtefactInlineMarkdown.attributed(subtitle))
                                 .font(.ripul(.caption))
                                 .foregroundStyle(.ripul(.textSecondary))
                         }
@@ -2475,26 +2616,33 @@ private struct CmsArtefactMetersBlockView: View {
                     if let heroValue {
                         VStack(alignment: .trailing, spacing: 2) {
                             Text(heroValue)
-                                .font(.ripul(.title3).weight(.bold))
+                                .font(.ripul(.title2).weight(.heavy).monospacedDigit())
                                 .foregroundStyle(heroColor)
                             if let heroLabel {
-                                Text(heroLabel)
-                                    .font(.ripul(.caption2).weight(.semibold))
+                                Text(heroLabel.uppercased())
+                                    .font(.ripul(.caption2).weight(.bold))
                                     .foregroundStyle(.ripul(.textSecondary))
                             }
                         }
-                        .padding(.horizontal, 12)
+                        .padding(.horizontal, 13)
                         .padding(.vertical, 8)
-                        .background(heroColor.opacity(0.10), in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+                        .background(
+                            LinearGradient(
+                                colors: [heroColor.opacity(0.16), heroColor.opacity(0.06)],
+                                startPoint: .topLeading,
+                                endPoint: .bottomTrailing
+                            ),
+                            in: RoundedRectangle(cornerRadius: 12, style: .continuous)
+                        )
                         .overlay(
-                            RoundedRectangle(cornerRadius: 10, style: .continuous)
-                                .stroke(heroColor.opacity(0.32), lineWidth: 1)
+                            RoundedRectangle(cornerRadius: 12, style: .continuous)
+                                .stroke(heroColor.opacity(0.36), lineWidth: 1)
                         )
                     }
                 }
             }
 
-            VStack(spacing: 8) {
+            VStack(spacing: 10) {
                 ForEach(items) { item in
                     let pct = min(100, max(0, (item.value / item.max) * 100))
                     let effectiveTone: String = {
@@ -2506,26 +2654,18 @@ private struct CmsArtefactMetersBlockView: View {
                     let barColor = cmsArtefactToneColor(effectiveTone)
                     let badge = item.displayValue ?? (item.max == 100 ? "\(Int(pct.rounded()))%" : "\(Int(item.value.rounded()))/\(Int(item.max.rounded()))")
 
-                    let rowContent = VStack(alignment: .leading, spacing: 6) {
+                    let rowContent = VStack(alignment: .leading, spacing: 8) {
                         HStack(alignment: .center, spacing: 8) {
-                            VStack(alignment: .leading, spacing: 2) {
-                                Text(item.label)
-                                    .font(.ripul(.subheadline).weight(.semibold))
-                                    .foregroundStyle(.ripul(.text))
-                                    .lineLimit(2)
-                                if let detail = item.detail {
-                                    Text(detail)
-                                        .font(.ripul(.caption2))
-                                        .foregroundStyle(.ripul(.textSecondary))
-                                        .lineLimit(2)
-                                }
-                            }
+                            Text(item.label)
+                                .font(.ripul(.subheadline).weight(.bold))
+                                .foregroundStyle(.ripul(.text))
+                                .lineLimit(2)
                             Spacer(minLength: 6)
                             Text(badge)
-                                .font(.ripul(.caption).weight(.bold))
+                                .font(.ripul(.caption2).weight(.bold).monospacedDigit())
                                 .foregroundStyle(barColor)
-                                .padding(.horizontal, 8)
-                                .padding(.vertical, 3)
+                                .padding(.horizontal, 9)
+                                .padding(.vertical, 3.5)
                                 .background(barColor.opacity(0.14), in: Capsule())
                             if item.isClickable {
                                 Image(systemName: "chevron.right")
@@ -2533,15 +2673,21 @@ private struct CmsArtefactMetersBlockView: View {
                                     .foregroundStyle(.ripul(.textSecondary))
                             }
                         }
-                        ProgressView(value: pct, total: 100)
-                            .tint(barColor)
+                        CmsArtefactProgressTrack(fraction: pct / 100.0, tint: barColor, height: 8)
+                        if let detail = item.detail {
+                            Text(CmsArtefactInlineMarkdown.attributed(detail))
+                                .font(.ripul(.caption))
+                                .foregroundStyle(.ripul(.textSecondary))
+                                .lineLimit(3)
+                                .multilineTextAlignment(.leading)
+                        }
                     }
-                    .padding(10)
+                    .padding(12)
                     .frame(maxWidth: .infinity, alignment: .leading)
-                    .background(Color.ripul(.surfaceSunken), in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+                    .background(Color.ripul(.surfaceSunken), in: RoundedRectangle(cornerRadius: 12, style: .continuous))
                     .overlay(
-                        RoundedRectangle(cornerRadius: 10, style: .continuous)
-                            .stroke(Color.ripul(.separator), lineWidth: 1)
+                        RoundedRectangle(cornerRadius: 12, style: .continuous)
+                            .stroke(barColor.opacity(0.24), lineWidth: 1)
                     )
 
                     if item.isClickable {
@@ -2763,7 +2909,7 @@ private struct CmsArtefactRegisterBlockView: View {
             }
 
             if let subtitle {
-                Text(subtitle)
+                Text(CmsArtefactInlineMarkdown.attributed(subtitle))
                     .font(.ripul(.caption))
                     .foregroundStyle(.ripul(.textSecondary))
             }
@@ -2972,7 +3118,7 @@ private struct CmsArtefactRegisterBlockView: View {
                         }
 
                         if let summary = item.summary {
-                            Text(summary)
+                            Text(CmsArtefactInlineMarkdown.attributed(summary))
                                 .font(.ripul(.caption))
                                 .foregroundStyle(.ripul(.textSecondary))
                                 .multilineTextAlignment(.leading)
@@ -2982,52 +3128,66 @@ private struct CmsArtefactRegisterBlockView: View {
                 .buttonStyle(.plain)
 
                 // Metadata chips & live bug/thread pills
-                HStack(spacing: 6) {
-                    if let sev = item.severity {
-                        let tint = cmsRegisterChipTint(sev)
-                        Text(sev)
-                            .font(.ripul(.caption2).weight(.semibold))
-                            .foregroundStyle(tint)
-                            .padding(.horizontal, 7)
-                            .padding(.vertical, 2)
-                            .background(tint.opacity(0.14), in: Capsule())
-                    }
-                    if let status = item.status {
-                        let tint = cmsRegisterChipTint(status)
-                        Text(status)
-                            .font(.ripul(.caption2).weight(.semibold))
-                            .foregroundStyle(tint)
-                            .padding(.horizontal, 7)
-                            .padding(.vertical, 2)
-                            .background(tint.opacity(0.10), in: Capsule())
-                            .overlay(Capsule().stroke(tint.opacity(0.30), lineWidth: 0.75))
+                VStack(alignment: .leading, spacing: 6) {
+                    HStack(spacing: 6) {
+                        if let sev = item.severity {
+                            let tint = cmsRegisterChipTint(sev)
+                            Text(sev)
+                                .font(.ripul(.caption2).weight(.semibold))
+                                .foregroundStyle(tint)
+                                .padding(.horizontal, 7)
+                                .padding(.vertical, 2.5)
+                                .background(tint.opacity(0.14), in: Capsule())
+                        }
+                        if let status = item.status {
+                            let tint = cmsRegisterChipTint(status)
+                            Text(status)
+                                .font(.ripul(.caption2).weight(.semibold))
+                                .foregroundStyle(tint)
+                                .padding(.horizontal, 7)
+                                .padding(.vertical, 2.5)
+                                .background(tint.opacity(0.10), in: Capsule())
+                                .overlay(Capsule().stroke(tint.opacity(0.30), lineWidth: 0.75))
+                        }
+                        if let bugBadge {
+                            Button {
+                                onOpenBug(resolvedBug?.id ?? item.bugId ?? bugBadge)
+                            } label: {
+                                Label(bugBadge, systemImage: "ladybug")
+                                    .font(.ripul(.caption2).weight(.bold))
+                                    .foregroundStyle(.ripul(.accent))
+                                    .padding(.horizontal, 7)
+                                    .padding(.vertical, 2.5)
+                                    .background(Color.ripul(.accent).opacity(0.12), in: Capsule())
+                            }
+                            .buttonStyle(.plain)
+                        }
+                        if msgCount > 0 {
+                            Label("\(msgCount)", systemImage: "bubble.left")
+                                .font(.ripul(.caption2).weight(.semibold))
+                                .foregroundStyle(.ripul(.textSecondary))
+                        }
                     }
                     if let area = item.facets["area"] ?? item.facets["domain"] ?? item.facets.values.first {
-                        Text(area)
-                            .font(.ripul(.caption2))
-                            .foregroundStyle(.ripul(.textSecondary))
-                            .lineLimit(1)
-                            .padding(.horizontal, 7)
-                            .padding(.vertical, 2)
-                            .background(Color.ripul(.surface), in: Capsule())
-                    }
-                    if let bugBadge {
-                        Button {
-                            onOpenBug(resolvedBug?.id ?? item.bugId ?? bugBadge)
-                        } label: {
-                            Label(bugBadge, systemImage: "ladybug")
-                                .font(.ripul(.caption2).weight(.bold))
-                                .foregroundStyle(.ripul(.accent))
+                        HStack(spacing: 6) {
+                            Text(area)
+                                .font(.ripul(.caption2).weight(.medium))
+                                .foregroundStyle(.ripul(.textSecondary))
+                                .lineLimit(1)
                                 .padding(.horizontal, 7)
                                 .padding(.vertical, 2)
-                                .background(Color.ripul(.accent).opacity(0.12), in: Capsule())
+                                .background(Color.ripul(.surface), in: Capsule())
+                                .overlay(Capsule().stroke(Color.ripul(.separator), lineWidth: 0.5))
+                            if let owner = item.facets["owner"], owner != area {
+                                Text(owner)
+                                    .font(.ripul(.caption2))
+                                    .foregroundStyle(.ripul(.textSecondary))
+                                    .lineLimit(1)
+                                    .padding(.horizontal, 7)
+                                    .padding(.vertical, 2)
+                                    .background(Color.ripul(.surface), in: Capsule())
+                            }
                         }
-                        .buttonStyle(.plain)
-                    }
-                    if msgCount > 0 {
-                        Label("\(msgCount)", systemImage: "bubble.left")
-                            .font(.ripul(.caption2).weight(.semibold))
-                            .foregroundStyle(.ripul(.textSecondary))
                     }
                 }
 
@@ -3035,17 +3195,26 @@ private struct CmsArtefactRegisterBlockView: View {
                     VStack(alignment: .leading, spacing: 10) {
                         Divider()
                         if !item.fields.isEmpty {
-                            VStack(alignment: .leading, spacing: 6) {
+                            VStack(alignment: .leading, spacing: 7) {
                                 ForEach(Array(item.fields.enumerated()), id: \.offset) { _, field in
-                                    VStack(alignment: .leading, spacing: 2) {
-                                        Text(field.label)
+                                    VStack(alignment: .leading, spacing: 3) {
+                                        Text(field.label.uppercased())
                                             .font(.ripul(.caption2).weight(.bold))
                                             .foregroundStyle(.ripul(.textSecondary))
-                                        Text(field.value)
+                                        Text(CmsArtefactInlineMarkdown.attributed(field.value))
                                             .font(.ripul(.caption))
                                             .foregroundStyle(.ripul(.text))
                                             .textSelection(.enabled)
+                                            .fixedSize(horizontal: false, vertical: true)
                                     }
+                                    .padding(.horizontal, 10)
+                                    .padding(.vertical, 8)
+                                    .frame(maxWidth: .infinity, alignment: .leading)
+                                    .background(Color.ripul(.surface), in: RoundedRectangle(cornerRadius: 9, style: .continuous))
+                                    .overlay(
+                                        RoundedRectangle(cornerRadius: 9, style: .continuous)
+                                            .stroke(Color.ripul(.separator).opacity(0.75), lineWidth: 0.75)
+                                    )
                                 }
                             }
                         }
@@ -3200,8 +3369,11 @@ private struct CmsArtefactChecklistBlockView: View {
             }
 
             if !items.isEmpty {
-                ProgressView(value: Double(doneCount), total: Double(items.count))
-                    .tint(allDone ? .ripul(.success) : .ripul(.accent))
+                CmsArtefactProgressTrack(
+                    fraction: Double(doneCount) / Double(items.count),
+                    tint: allDone ? .ripul(.success) : .ripul(.accent),
+                    height: 7
+                )
             }
 
             VStack(spacing: 8) {
@@ -3216,14 +3388,14 @@ private struct CmsArtefactChecklistBlockView: View {
                             Image(systemName: isChecked ? "checkmark.circle.fill" : "circle")
                                 .foregroundStyle(isChecked ? .ripul(.success) : .ripul(.textSecondary))
                                 .padding(.top, 2)
-                            VStack(alignment: .leading, spacing: 2) {
-                                Text(item.label)
+                            VStack(alignment: .leading, spacing: 3) {
+                                Text(CmsArtefactInlineMarkdown.attributed(item.label))
                                     .font(.ripul(.subheadline).weight(.medium))
                                     .foregroundStyle(isChecked ? .ripul(.textSecondary) : .ripul(.text))
                                     .strikethrough(isChecked)
                                     .multilineTextAlignment(.leading)
                                 if let detail = item.detail, !detail.isEmpty {
-                                    Text(detail)
+                                    Text(CmsArtefactInlineMarkdown.attributed(detail))
                                         .font(.ripul(.caption))
                                         .foregroundStyle(.ripul(.textSecondary))
                                         .multilineTextAlignment(.leading)
@@ -3339,15 +3511,27 @@ private struct CmsArtefactComparisonBlockView: View {
             }
 
             if !rows.isEmpty {
-                VStack(spacing: 8) {
+                VStack(spacing: 10) {
                     ForEach(rows) { row in
+                        let isTie = row.winner == "tie"
                         VStack(alignment: .leading, spacing: 6) {
-                            Text(row.label)
-                                .font(.ripul(.caption).weight(.bold))
-                                .foregroundStyle(.ripul(.textSecondary))
+                            HStack(spacing: 6) {
+                                Text(CmsArtefactInlineMarkdown.attributed(row.label))
+                                    .font(.ripul(.caption).weight(.bold))
+                                    .foregroundStyle(.ripul(.text))
+                                Spacer(minLength: 4)
+                                if isTie {
+                                    Label("Match", systemImage: "checkmark.circle.fill")
+                                        .font(.ripul(.caption2).weight(.semibold))
+                                        .foregroundStyle(.ripul(.success))
+                                        .padding(.horizontal, 7)
+                                        .padding(.vertical, 2)
+                                        .background(Color.ripul(.success).opacity(0.12), in: Capsule())
+                                }
+                            }
                             HStack(alignment: .top, spacing: 8) {
-                                comparisonCell(label: leftLabel, value: row.left, isWinner: row.winner == "left")
-                                comparisonCell(label: rightLabel, value: row.right, isWinner: row.winner == "right")
+                                comparisonCell(label: leftLabel, value: row.left, isWinner: row.winner == "left", isTie: isTie)
+                                comparisonCell(label: rightLabel, value: row.right, isWinner: row.winner == "right", isTie: isTie)
                             }
                         }
                     }
@@ -3418,11 +3602,12 @@ private struct CmsArtefactComparisonBlockView: View {
         .buttonStyle(.plain)
     }
 
-    private func comparisonCell(label: String, value: String, isWinner: Bool) -> some View {
-        VStack(alignment: .leading, spacing: 4) {
+    private func comparisonCell(label: String, value: String, isWinner: Bool, isTie: Bool) -> some View {
+        let highlight = isWinner || isTie
+        return VStack(alignment: .leading, spacing: 4) {
             HStack(spacing: 4) {
-                Text(label)
-                    .font(.ripul(.caption2).weight(.semibold))
+                Text(label.uppercased())
+                    .font(.ripul(.caption2).weight(.bold))
                     .foregroundStyle(isWinner ? .ripul(.success) : .ripul(.textSecondary))
                 Spacer()
                 if isWinner {
@@ -3431,20 +3616,25 @@ private struct CmsArtefactComparisonBlockView: View {
                         .foregroundStyle(.ripul(.success))
                 }
             }
-            Text(value)
+            Text(CmsArtefactInlineMarkdown.attributed(value))
                 .font(.ripul(.caption))
                 .foregroundStyle(.ripul(.text))
                 .multilineTextAlignment(.leading)
+                .fixedSize(horizontal: false, vertical: true)
         }
         .padding(10)
         .frame(maxWidth: .infinity, alignment: .leading)
         .background(
-            isWinner ? Color.ripul(.success).opacity(0.09) : Color.ripul(.surfaceSunken),
+            isWinner
+                ? Color.ripul(.success).opacity(0.10)
+                : isTie
+                    ? Color.ripul(.success).opacity(0.05)
+                    : Color.ripul(.surfaceSunken),
             in: RoundedRectangle(cornerRadius: 10, style: .continuous)
         )
         .overlay(
             RoundedRectangle(cornerRadius: 10, style: .continuous)
-                .stroke(isWinner ? Color.ripul(.success).opacity(0.4) : Color.ripul(.separator), lineWidth: 1)
+                .stroke(highlight ? Color.ripul(.success).opacity(isWinner ? 0.42 : 0.25) : Color.ripul(.separator), lineWidth: 1)
         )
     }
 }

@@ -313,8 +313,9 @@ struct CmsColumnPresentation {
     func pictureCandidates(_ row: [String: CmsJSON]) -> [CmsCalendarDecorations.ImageCandidate] {
         guard let image else { return [] }
         if !image.chain.isEmpty { return CmsCalendarDecorations.imageCandidates(row, image.chain) }
-        guard let address = value(row)?.stringValue?.trimmingCharacters(in: .whitespaces),
-              address.lowercased().hasPrefix("https://") else { return [] }
+        guard let address = value(row)?.stringValue?.trimmingCharacters(in: .whitespaces) else { return [] }
+        let lower = address.lowercased()
+        guard lower.hasPrefix("https://") || lower.hasPrefix("cms-local-image://") else { return [] }
         return [.url(address)]
     }
 

@@ -65,6 +65,30 @@ enum CmsSectionDisclosureMath {
         return hide
     }
 
+    /// Shortens the empty `CmsSectionScrollView` by `bottomCut` points from the
+    /// bottom of the page and reduces its bottom `contentInset` by the exact same
+    /// amount. Because `maxOffsetY = contentHeight + bottomInset - viewportHeight`,
+    /// `(bottom - cut) - (height - cut) == bottom - height`: resting position,
+    /// max scroll offset, bounce limits, and scroll indicator endpoint stay
+    /// algebraically identical while keeping the scroll view out of iOS 27's
+    /// bottom tab-bar scroll pocket (`BackdropView` via `_UIScrollPocketRegistrationInteraction`).
+    static func scrollViewBottomPlacement(
+        page: CGSize,
+        bottom: CGFloat,
+        bottomCut: CGFloat
+    ) -> (frame: CGRect, bottomInset: CGFloat, appliedCut: CGFloat) {
+        let safeBottom = max(0, bottom)
+        guard page.height > 1, bottomCut > 0 else {
+            return (CGRect(origin: .zero, size: page), safeBottom, 0)
+        }
+        let cut = min(max(0, bottomCut), safeBottom, page.height - 1)
+        return (
+            CGRect(x: 0, y: 0, width: page.width, height: max(0, page.height - cut)),
+            safeBottom - cut,
+            cut
+        )
+    }
+
     /// Vertical `sublayerTransform` translation applied to the stationary
     /// `CmsSectionContentViewportView` so content scrolls at `-scrollOffsetY`
     /// without mutating an ancestor `UIScrollView.bounds.origin` over hosted
@@ -414,6 +438,22 @@ final class CmsSectionScrollView: UIScrollView, RipulSectionedPage {
     /// When `true`, non-decelerating touches pass through to `contentViewport`
     /// while `panGestureRecognizer` lives on the parent container view.
     var passesThroughWhenNotDecelerating: Bool = false
+    /// Points trimmed from the bottom of `CmsSectionScrollView.frame` (and from
+    /// its bottom `contentInset`) so iOS 27 does not attach a full-width bottom
+    /// scroll-pocket `BackdropView` while sections scroll full-bleed inside
+    /// `contentViewport`.
+    var bottomCut: CGFloat = 0
+    /// Visible page bounds in scroll-content coordinates, including the bottom
+    /// strip below `bounds.maxY` where `contentViewport` still renders sections.
+    var pageBounds: CGRect {
+        CGRect(x: bounds.minX, y: bounds.minY, width: bounds.width, height: bounds.height + bottomCut)
+    }
+
+    /// Touches in the bottom strip still belong to the page (so tapping there
+    /// catches a decelerating coast identically).
+    override func point(inside point: CGPoint, with event: UIEvent?) -> Bool {
+        bottomCut > 0 ? pageBounds.contains(point) : super.point(inside: point, with: event)
+    }
 
     private final class ViewportListenerBox {
         weak var owner: AnyObject?
@@ -699,6 +739,8 @@ private final class CmsSectionScrollController<EnvSig: Equatable>: UIViewControl
     /// The top inset last seen with the page at its top, where the large title is open. Closed, the
     /// bar is shorter, and going back to its height then would stop under a closed title.
     private var openTopInset: CGFloat = 0
+    /// Full page insets before trimming `bottomCut` from the empty scroll view's frame.
+    private var pageInset: UIEdgeInsets = .zero
     /// On its way back to the top. The title opens as it arrives, and the inset with it: moving the
     /// page to match would add to a journey UIKit is still making, and leave it short of the bar.
     private var isGoingToTop = false
@@ -748,11 +790,12 @@ private final class CmsSectionScrollController<EnvSig: Equatable>: UIViewControl
         contentViewport.autoresizingMask = [.flexibleWidth, .flexibleHeight]
         contentViewport.associatedScrollView = scrollView
 
-        scrollView.autoresizingMask = [.flexibleWidth, .flexibleHeight]
+        scrollView.autoresizingMask = []
         scrollView.alwaysBounceVertical = true
         scrollView.contentInsetAdjustmentBehavior = .never
         scrollView.insetsLayoutMarginsFromSafeArea = false
         scrollView.backgroundColor = .clear
+        scrollView.clipsToBounds = false
         scrollView.delegate = self
         scrollView.hidesEdgeEffects = hidesEdgeEffects
         scrollView.hidesTopEdgeEffect = hidesTopEdgeEffect
@@ -826,11 +869,18 @@ private final class CmsSectionScrollController<EnvSig: Equatable>: UIViewControl
                         vc.setContentScrollView(nil, for: edge)
                     }
                 }
-                break
+                if vc is UITabBarController { break }
+            } else {
+                vc.setContentScrollView(nil, for: suppressedEdges)
             }
-            vc.setContentScrollView(nil, for: suppressedEdges)
             ancestor = vc.parent
         }
+    }
+
+    override func viewDidAppear(_ animated: Bool) {
+        super.viewDidAppear(animated)
+        suppressAncestorScrollEdgeEffectsIfNeeded()
+        scrollView.hideEdgeEffectsIfNeeded()
     }
 
     override func viewWillAppear(_ animated: Bool) {
@@ -882,6 +932,11 @@ private final class CmsSectionScrollController<EnvSig: Equatable>: UIViewControl
         scrollView.hidesEdgeEffects = hide
         scrollView.hidesTopEdgeEffect = top
         suppressAncestorScrollEdgeEffectsIfNeeded()
+        applyInsets()
+    }
+
+    private var desiredBottomCut: CGFloat {
+        hidesEdgeEffects ? max(0, pageInset.bottom) : 0
     }
 
     /// The sections are laid out and follow what changes: while the screen is shown, and
@@ -1183,22 +1238,54 @@ private final class CmsSectionScrollController<EnvSig: Equatable>: UIViewControl
         let top = insets.top
         let barFloor: CGFloat = bottomBarHeight > 0 ? bottomBarHeight + 16 : 0
         let bottom = max(insets.bottom, barFloor) + extraBottom
-        let inset = UIEdgeInsets(top: top, left: 0, bottom: bottom, right: 0)
-        guard scrollView.contentInset != inset else { return }
+        pageInset = UIEdgeInsets(top: top, left: 0, bottom: bottom, right: 0)
+        applyInsets()
+    }
+
+    private func applyInsets() {
+        guard isViewLoaded else { return }
+        let placement = CmsSectionDisclosureMath.scrollViewBottomPlacement(
+            page: view.bounds.size,
+            bottom: pageInset.bottom,
+            bottomCut: desiredBottomCut
+        )
+        let top = pageInset.top
+        let inset = UIEdgeInsets(top: top, left: 0, bottom: placement.bottomInset, right: 0)
+        let frameChanged = scrollView.frame != placement.frame
+        let insetChanged = scrollView.contentInset != inset
+        let cutChanged = scrollView.bottomCut != placement.appliedCut
+        guard frameChanged || insetChanged || cutChanged else { return }
+
         let atTop = !isGoingToTop && scrollView.contentOffset.y <= -scrollView.contentInset.top + 0.5
         // The refresh control takes the offset below for somebody's pull, and the inset that follows moves nothing to
         // tell it otherwise: it stayed in sight over the clock on every page that opened.
         let refresh = scrollView.refreshControl.flatMap { atTop && !$0.isRefreshing ? $0 : nil }
         if refresh != nil { scrollView.refreshControl = nil }
         defer { if let refresh { scrollView.refreshControl = refresh } }
+
+        scrollView.bottomCut = placement.appliedCut
         if atTop {
             openTopInset = top
             // The offset first: an inset alone looks like a page scrolled by as much, and the
             // navigation bar closes its large title before the page has moved.
             scrollView.contentOffset.y = -top
         }
-        scrollView.contentInset = inset
-        scrollView.verticalScrollIndicatorInsets = inset
+        // Order frame and bottom-inset mutations so `maxOffsetY` never temporarily shrinks
+        // and clamps `contentOffset.y` while scrolled near the bottom.
+        let shrinkingFrame = placement.frame.height < scrollView.frame.height
+        if shrinkingFrame {
+            if frameChanged { scrollView.frame = placement.frame }
+            if insetChanged {
+                scrollView.contentInset = inset
+                scrollView.verticalScrollIndicatorInsets = inset
+            }
+        } else {
+            if insetChanged {
+                scrollView.contentInset = inset
+                scrollView.verticalScrollIndicatorInsets = inset
+            }
+            if frameChanged { scrollView.frame = placement.frame }
+        }
         if atTop {
             scrollView.contentOffset.y = -top
             contentViewport.setScrollOffsetY(-top)
@@ -1232,9 +1319,7 @@ private final class CmsSectionScrollController<EnvSig: Equatable>: UIViewControl
         if contentViewport.frame != bounds {
             contentViewport.frame = bounds
         }
-        if scrollView.bounds.size != bounds.size {
-            scrollView.frame = bounds
-        }
+        applyInsets()
         contentViewport.setScrollOffsetY(scrollView.contentOffset.y)
         let width = scrollView.bounds.width
         if width > 0, (laysOut || !hasAppearedOnce), phase == .idle || !hasAppearedOnce,
@@ -1454,7 +1539,7 @@ private final class CmsSectionScrollController<EnvSig: Equatable>: UIViewControl
             bottomInset: scrollView.contentInset.bottom
         )
 
-        let bounds = scrollView.bounds
+        let bounds = scrollView.pageBounds
         let buffer: CGFloat = max(bounds.height * 1.5, 1400)
         let cullMinY = bounds.minY - buffer
         let cullMaxY = bounds.maxY + buffer
@@ -1561,7 +1646,7 @@ private final class CmsSectionScrollController<EnvSig: Equatable>: UIViewControl
     }
 
     private func updateVisibleSections() {
-        let bounds = scrollView.bounds
+        let bounds = scrollView.pageBounds
         guard bounds.width > 0 else { return }
         if !inPlace {
             var anyHidden = false

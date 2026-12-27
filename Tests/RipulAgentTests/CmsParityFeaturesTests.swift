@@ -87,4 +87,28 @@ final class CmsParityFeaturesTests: XCTestCase {
         CmsLocalImageStore.shared.setPreference(true, forKey: key)
         XCTAssertFalse(CmsLocalImageStore.shared.isSourceSuppressed("test_brand_logos"))
     }
+
+    func testLocalImageURLAcceptedInImageCandidates() {
+        let row: [String: CmsJSON] = [
+            "local_icon": .string("cms-local-image://JobIcons/543480"),
+            "company": .string("Costa"),
+        ]
+        let chain: [CmsCalendarDecorations.ImageEntry] = [
+            .init(column: "local_icon", source: nil),
+            .init(column: "company", source: "brand_logos"),
+        ]
+        let candidates = CmsCalendarDecorations.imageCandidates(row, chain)
+        XCTAssertEqual(candidates, [
+            .url("cms-local-image://JobIcons/543480"),
+            .source("brand_logos", value: "Costa"),
+        ])
+
+        let media = CmsCards.mediaCandidates("cms-local-image://JobIcons/543480", chain: [], row: row) { _ in
+            CmsColumnPresentation(key: "local_icon", json: [:])
+        }
+        XCTAssertEqual(media, [.url("cms-local-image://JobIcons/543480")])
+
+        let col = CmsColumnPresentation(key: "local_icon", json: ["image": .object([:])])
+        XCTAssertEqual(col.pictureCandidates(row), [.url("cms-local-image://JobIcons/543480")])
+    }
 }

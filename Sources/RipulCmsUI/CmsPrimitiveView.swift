@@ -249,10 +249,10 @@ package struct CmsPrimitiveView: View {
             if node.disabled {
                 CmsPrimitiveDisabledTapButton(node: node, drawn: drawn)
             } else if let testId = node.testId {
-                CmsPrimitiveTapButton(node: node, tap: tap, drawn: drawn, perform: perform)
+                CmsPrimitiveTapButton(node: node, tap: tap, drawn: drawn, hasDrag: false, perform: perform)
                     .accessibilityIdentifier(testId)
             } else {
-                CmsPrimitiveTapButton(node: node, tap: tap, drawn: drawn, perform: perform)
+                CmsPrimitiveTapButton(node: node, tap: tap, drawn: drawn, hasDrag: false, perform: perform)
             }
         } else if isTapButton, node.disabled {
             CmsPrimitiveDisabledTapButton(node: node, drawn: drawn)
@@ -320,24 +320,48 @@ private struct CmsPrimitiveTapButton: View {
     let node: CmsPrimitive
     let tap: CmsCardAction
     let drawn: CmsPrimitiveDrawnBody
+    let hasDrag: Bool
     let perform: (CmsCardAction, [String: CmsJSON]?) -> Void
     @Environment(\.cmsPrimitiveDispatch) private var dispatch
     @Environment(\.cmsPrimitiveWorking) private var working
 
+    private func trigger() {
+        guard !node.disabled else { return }
+        if let dispatch {
+            dispatch.perform(tap, node.row, node.actionLabel(node.tap), node.tap?.objectValue?.bool("confirm") == false)
+        } else {
+            perform(tap, node.row)
+        }
+    }
+
     var body: some View {
-        Button {
-            guard !node.disabled else { return }
-            if let dispatch {
-                dispatch.perform(tap, node.row, node.actionLabel(node.tap), node.tap?.objectValue?.bool("confirm") == false)
-            } else {
-                perform(tap, node.row)
+        #if targetEnvironment(macCatalyst)
+        // On Mac Catalyst, attaching `.onDrag` directly to a plain SwiftUI `Button` causes
+        // `UIDragInteraction` to hijack indirect pointer clicks on mouse-down. Using a
+        // high-priority `TapGesture` on the drawn surface lets single clicks fire immediately
+        // while drags (pointer-down + movement) and context menus continue to work.
+        if hasDrag {
+            face
+                .opacity((node.opacity ?? 1) * (node.disabled ? 0.45 : 1))
+                .contentShape(Rectangle())
+                .highPriorityGesture(TapGesture().onEnded { trigger() })
+                .accessibilityAddTraits(.isButton)
+        } else {
+            Button(action: trigger) {
+                face
+                    .opacity((node.opacity ?? 1) * (node.disabled ? 0.45 : 1))
+                    .contentShape(Rectangle())
             }
-        } label: {
+            .buttonStyle(.plain)
+        }
+        #else
+        Button(action: trigger) {
             face
                 .opacity((node.opacity ?? 1) * (node.disabled ? 0.45 : 1))
                 .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
+        #endif
     }
 
     @ViewBuilder private var face: some View {
@@ -415,7 +439,7 @@ private struct CmsPrimitiveInteractiveBody: View {
                 .buttonStyle(.plain)
                 .disabled(node.disabled)
             } else if node.kind != "toggle", let tap {
-                let btn = CmsPrimitiveTapButton(node: node, tap: tap, drawn: drawn, perform: perform)
+                let btn = CmsPrimitiveTapButton(node: node, tap: tap, drawn: drawn, hasDrag: hasDrag, perform: perform)
                     .disabled(node.disabled)
                 if menuItems.isEmpty, let longPress, !node.disabled {
                     btn.simultaneousGesture(LongPressGesture().onEnded { _ in sendLongPress(longPress) })
@@ -1767,15 +1791,28 @@ private struct CmsPrimitiveAccessibility: ViewModifier {
                 labelled
             }
         }
-        if let testId = node.testId, !["code", "diff", "markdown", "searchField", "textField"].contains(node.kind) {
-            if hasTaggedDescendant && !ownsOwnAccessibility && node.tap == nil && node.menu == nil && node.label == nil {
-                withValue.accessibilityElement(children: .contain).accessibilityIdentifier(testId)
+        let withId = Group {
+            if let testId = node.testId, !["code", "diff", "markdown", "searchField", "textField"].contains(node.kind) {
+                if hasTaggedDescendant && !ownsOwnAccessibility && node.tap == nil && node.menu == nil && node.label == nil {
+                    withValue.accessibilityElement(children: .contain).accessibilityIdentifier(testId)
+                } else {
+                    withValue.accessibilityIdentifier(testId)
+                }
             } else {
-                withValue.accessibilityIdentifier(testId)
+                withValue
             }
-        } else {
-            withValue
         }
+        #if targetEnvironment(macCatalyst) || os(macOS)
+        let isInteractive = node.tap != nil || node.menu != nil || node.choice != nil || node.hold != nil
+            || ["segmented", "toggle", "stepper"].contains(node.kind)
+        if !node.hidden, isInteractive, let tip = node.label, !tip.isEmpty {
+            withId.help(Text(verbatim: tip))
+        } else {
+            withId
+        }
+        #else
+        withId
+        #endif
     }
 }
 

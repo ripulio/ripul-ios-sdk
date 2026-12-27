@@ -68,7 +68,8 @@ public struct RipulProfileScreen<PlanContent: View>: View {
                 RipulAvatarImageCache.shared.clear()
                 Task {
                     _ = try? await bridge.callAsyncJavaScript("""
-                        try { await window.Clerk?.user?.reload?.(); } catch {}
+                        if (window.__ripulAuth?.reloadUser) { try { await window.__ripulAuth.reloadUser(); } catch {} }
+                        else { try { await window.Clerk?.user?.reload?.(); } catch {} }
                         window.dispatchEvent(new Event('ripul:membership-changed'));
                         return true;
                         """)

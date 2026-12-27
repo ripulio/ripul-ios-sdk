@@ -631,7 +631,7 @@ final class AnswerCardDictationController: ObservableObject {
             { [weak bridge] in
                 guard let bridge else { return nil }
                 let result = try? await bridge.callAsyncJavaScript(
-                    "return (await window.Clerk?.session?.getToken({ skipCache: true })) || '';"
+                    "if (window.__ripulAuth?.getToken) { return (await window.__ripulAuth.getToken({ skipCache: true })) || ''; } return (await window.Clerk?.session?.getToken({ skipCache: true })) || '';"
                 )
                 let minted = (result as? String) ?? ""
                 return minted.isEmpty ? nil : minted

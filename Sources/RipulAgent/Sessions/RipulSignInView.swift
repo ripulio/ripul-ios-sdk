@@ -193,7 +193,7 @@ public class RipulSignInViewCoordinator: NSObject, WKNavigationDelegate, WKScrip
                 guard !self.signInHandled else { return }
                 do {
                     let result = try await webView.evaluateJavaScript(
-                        "window.Clerk?.user?.id || ''"
+                        "window.__ripulAuth?.getUser?.()?.id || window.Clerk?.user?.id || ''"
                     )
                     if let userId = result as? String, !userId.isEmpty {
                         self.handleSignInSuccess(reason: "poll attempt \(attempt)")

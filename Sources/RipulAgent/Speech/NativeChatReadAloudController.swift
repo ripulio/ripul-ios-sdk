@@ -253,8 +253,8 @@ public final class NativeChatReadAloudController: ObservableObject {
     private func resolveClerkToken(bridge: AgentBridge?, forceRefresh: Bool) async -> String? {
         guard let bridge else { return nil }
         let script = forceRefresh
-            ? "return (await window.Clerk?.session?.getToken({ skipCache: true })) || '';"
-            : "return (await window.Clerk?.session?.getToken()) || '';"
+            ? "if (window.__ripulAuth?.getToken) { return (await window.__ripulAuth.getToken({ skipCache: true })) || ''; } return (await window.Clerk?.session?.getToken({ skipCache: true })) || '';"
+            : "if (window.__ripulAuth?.getToken) { return (await window.__ripulAuth.getToken()) || ''; } return (await window.Clerk?.session?.getToken()) || '';"
         let result = try? await bridge.callAsyncJavaScript(script)
         let token = ((result as? String) ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
         guard !token.isEmpty else { return nil }

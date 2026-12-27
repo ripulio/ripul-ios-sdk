@@ -18,11 +18,15 @@ private enum CmsLocalImageDisk {
         return dir
     }
 
-    nonisolated static func readData(directory: String, fileName: String) async -> Data? {
+    nonisolated static func readImage(directory: String, fileName: String) async -> CmsPlatformImage? {
         await withCheckedContinuation { continuation in
             ioQueue.async {
                 let url = directoryURL(directory).appendingPathComponent(fileName)
-                continuation.resume(returning: try? Data(contentsOf: url))
+                guard let data = try? Data(contentsOf: url) else {
+                    continuation.resume(returning: nil)
+                    return
+                }
+                continuation.resume(returning: CmsImageCache.decode(data))
             }
         }
     }
@@ -148,8 +152,7 @@ public final class CmsLocalImageStore: ObservableObject {
         if loadingKeys.insert(key).inserted {
             Task { @MainActor [weak self] in
                 defer { self?.loadingKeys.remove(key) }
-                if let data = await CmsLocalImageDisk.readData(directory: directory, fileName: fileName),
-                   let img = CmsImageCache.decode(data) {
+                if let img = await CmsLocalImageDisk.readImage(directory: directory, fileName: fileName) {
                     self?.memory.setObject(img, forKey: key as NSString)
                     self?.revision += 1
                 }
@@ -170,8 +173,7 @@ public final class CmsLocalImageStore: ObservableObject {
         guard let fileName = map[id], !fileName.isEmpty else { return nil }
         let key = cacheKey(directory: folder, fileName: fileName)
         if let hit = memory.object(forKey: key as NSString) { return hit }
-        guard let data = await CmsLocalImageDisk.readData(directory: folder, fileName: fileName),
-              let img = CmsImageCache.decode(data) else { return nil }
+        guard let img = await CmsLocalImageDisk.readImage(directory: folder, fileName: fileName) else { return nil }
         memory.setObject(img, forKey: key as NSString)
         return img
     }

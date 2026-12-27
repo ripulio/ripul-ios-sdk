@@ -103,7 +103,11 @@ public final class SiteWorkspace: ObservableObject {
     @Published var isTogether = false { didSet { if isTogether != oldValue { together() } } }
     private(set) var sync: SitePhoneSync?
     private func together() {
+        #if targetEnvironment(macCatalyst)
+        let isOn = isTogether && phones.count > 1
+        #else
         let isOn = isTogether && isWide
+        #endif
         guard isOn != (sync != nil) else { return }
         sync?.end()
         sync = isOn ? SitePhoneSync(self) : nil
@@ -235,12 +239,21 @@ public final class SiteWorkspace: ObservableObject {
 
     // MARK: - Phones
 
+    /// The Mac desk's visible viewport (inside its margins) and zoom level, used for multi-row phone grid layout.
+    var deskViewport: CGSize = .zero
+    var deskZoom: CGFloat = 1
+    /// True once a phone has been dragged manually on the desk; cleared when arranged back into a grid.
+    var hasCustomDeskLayout = false
+
     /// Put a page on a phone of its own, beside the others, and take it in hand.
     @discardableResult
     public func open(_ page: Page, on setup: RipulPhoneSetup? = nil) -> SitePhone {
         let phone = SitePhone(pageId: page.id, slug: page.slug, setup: setup ?? active?.setup ?? RipulPhoneSetup(), look: active?.look)
         phone.origin = SiteDeskLayout.spot(beside: phones.map(\.frame), for: phone.setup.size)
         take(phone)
+        if !hasCustomDeskLayout, phones.count > 1, deskViewport.width > 0, deskViewport.height > 0 {
+            arrangeGrid(at: deskZoom)
+        }
         return phone
     }
 
@@ -268,6 +281,7 @@ public final class SiteWorkspace: ObservableObject {
         }
         phones.append(phone)
         activeID = phone.id
+        together()
         #if !targetEnvironment(macCatalyst)
         // Side by side they are drawn to one scale. A Mac's desk sizes each by itself, at every point of a drag.
         phone.$setup.dropFirst().receive(on: DispatchQueue.main).sink { [weak self] _ in self?.objectWillChange.send() }.store(in: &watching)
@@ -292,10 +306,13 @@ public final class SiteWorkspace: ObservableObject {
         activeID = active.id
     }
 
-    /// The same page on a phone of each size sold now, side by side.
+    /// The same page on a phone of each size sold now, arranged in a grid that fits the desk.
     public func openEverySize(of page: Page) {
         let missing = RipulPhone.sizes.filter { model in !phones.contains { $0.pageId == page.id && $0.setup.phone == model && $0.setup.custom == nil && !$0.setup.isTurned } }
         for model in missing { open(page, on: RipulPhoneSetup(phone: model)) }
+        if !hasCustomDeskLayout, phones.count > 1, deskViewport.width > 0, deskViewport.height > 0 {
+            arrangeGrid()
+        }
     }
 
     /// The one beside it is in hand next.
@@ -306,14 +323,64 @@ public final class SiteWorkspace: ObservableObject {
         #endif
         phones.remove(at: place)
         if activeID == phone.id { activeID = phones.isEmpty ? nil : phones[min(place, phones.count - 1)].id }
+        if !hasCustomDeskLayout, phones.count > 1, deskViewport.width > 0, deskViewport.height > 0 {
+            arrangeGrid(at: deskZoom)
+        } else if phones.count <= 1 {
+            phones.first?.origin = .zero
+            hasCustomDeskLayout = false
+        }
+        together()
     }
 
-    /// Line the phones up in the order they stand.
+    /// Close every phone except the active one, returning to a single phone.
+    public func keepOnlyActivePhone() {
+        guard let keep = active else { return }
+        let others = phones.filter { $0.id != keep.id }
+        for phone in others {
+            #if !targetEnvironment(macCatalyst)
+            if phone.isFloating { SitePhoneFloat.shared.end() }
+            #endif
+        }
+        phones = [keep]
+        activeID = keep.id
+        keep.origin = .zero
+        hasCustomDeskLayout = false
+        together()
+    }
+
+    /// Arrange the open phones into a balanced multi-row grid for the current desk viewport and optional zoom.
+    @discardableResult
+    func arrangeGrid(at zoom: CGFloat? = nil, ordered: [SitePhone]? = nil) -> Bool {
+        let list = ordered ?? phones
+        guard !list.isEmpty else { return false }
+        let origins = SiteDeskLayout.grid(sizes: list.map(\.setup.size), in: deskViewport, zoom: zoom)
+        var changed = false
+        for (phone, origin) in zip(list, origins) {
+            if abs(phone.origin.x - origin.x) > 0.5 || abs(phone.origin.y - origin.y) > 0.5 {
+                phone.origin = origin
+                changed = true
+            }
+        }
+        return changed
+    }
+
+    /// Arrange the phones into a neat grid in reading order (top-to-bottom, left-to-right).
     public func tidy() {
-        var x: CGFloat = 0
-        for phone in phones.sorted(by: { ($0.origin.x, $0.origin.y) < ($1.origin.x, $1.origin.y) }) {
-            phone.origin = CGPoint(x: x, y: 0)
-            x += phone.setup.size.width + SiteDeskLayout.gap
+        hasCustomDeskLayout = false
+        let band = SiteDeskLayout.rowGap
+        let ordered = phones.sorted { a, b in
+            let rowA = Int((a.origin.y / band).rounded())
+            let rowB = Int((b.origin.y / band).rounded())
+            return rowA == rowB ? a.origin.x < b.origin.x : rowA < rowB
+        }
+        if deskViewport.width > 0, deskViewport.height > 0 {
+            arrangeGrid(ordered: ordered)
+        } else {
+            var x: CGFloat = 0
+            for phone in ordered {
+                phone.origin = CGPoint(x: x, y: 0)
+                x += phone.setup.size.width + SiteDeskLayout.gap
+            }
         }
     }
 

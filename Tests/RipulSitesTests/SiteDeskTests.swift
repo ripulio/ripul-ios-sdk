@@ -24,6 +24,33 @@ final class SiteDeskTests: XCTestCase {
         XCTAssertEqual(snap(600, 60), CGPoint(x: 600, y: 60), "anywhere else is where it was put")
     }
 
+    func testMultiPhoneGridUsesVerticalSpace() {
+        let desk = CGSize(width: 1600, height: 1100)
+        // Two phones stay side by side in a single row.
+        let two = SiteDeskLayout.grid(sizes: [phone, phone], in: desk)
+        XCTAssertEqual(Set(two.map(\.y)), [0])
+        XCTAssertEqual(two[1].x, phone.width + SiteDeskLayout.gap)
+
+        // Six phones on a MacBook desk wrap into 2 rows of 3 for a larger fitting scale.
+        let six = SiteDeskLayout.grid(sizes: Array(repeating: phone, count: 6), in: desk)
+        let sixRows = Set(six.map(\.y)).sorted()
+        XCTAssertEqual(sixRows.count, 2, "6 phones should arrange in 2 rows of 3")
+        XCTAssertEqual(sixRows[1], phone.height + SiteDeskLayout.rowGap, "row 2 clears row 1 plus title bar room")
+        XCTAssertEqual(six[0].y, six[2].y)
+        XCTAssertEqual(six[3].y, six[5].y)
+        XCTAssertEqual(six[3].x, 0)
+
+        // Four phones stay in 1 row at 100% zoom (2 rows wouldn't fit vertically),
+        // then wrap into a 2x2 grid once zoomed out so 2 rows fit vertically.
+        let fourZoomedIn = SiteDeskLayout.grid(sizes: Array(repeating: phone, count: 4), in: desk, zoom: 0.9)
+        XCTAssertEqual(Set(fourZoomedIn.map(\.y)).count, 1)
+        let fourZoomedOut = SiteDeskLayout.grid(sizes: Array(repeating: phone, count: 4), in: desk, zoom: 0.55)
+        let fourRows = Set(fourZoomedOut.map(\.y)).sorted()
+        XCTAssertEqual(fourRows.count, 2, "4 phones should use 2 rows when zoom permits")
+        XCTAssertEqual(fourZoomedOut[2].x, 0)
+        XCTAssertEqual(fourZoomedOut[3].x, phone.width + SiteDeskLayout.gap)
+    }
+
     func testFindingABlockByWhatItIsFor() async {
         let types = await SiteBlockCatalogue.bundled().types
         func first(_ words: String) -> String? { SiteBlockSearch.find(words, in: types).first?.type }

@@ -20,11 +20,12 @@ struct SitesQuestions: ViewModifier {
                 Button("OK") {}
             } message: { Text(verbatim: model.openProblem ?? "") }
             #if targetEnvironment(macCatalyst)
-            .ripulConfirmationDialog(model.choice.map { "\($0.site.name) has \($0.drafts.count == 1 ? "a draft" : "\($0.drafts.count) drafts")" } ?? "",
-                                     isPresented: isUp(\.choice), titleVisibility: .visible) {
+            .ripulAlert(model.choice.map { "\($0.site.name) has \($0.drafts.count == 1 ? "a draft" : "\($0.drafts.count) drafts")" } ?? "",
+                        isPresented: isUp(\.choice)) {
                 if let choice = model.choice {
                     ForEach(choice.drafts.prefix(6)) { draft in Button("Carry On With \(draft.name)") { model.show(choice.site, draft: draft) } }
                     Button("Open the Live Site") { model.show(choice.site) }
+                    Button("Cancel", role: .cancel) {}
                 }
             }
             #endif

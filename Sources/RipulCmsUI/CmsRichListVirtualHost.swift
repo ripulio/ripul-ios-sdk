@@ -1153,8 +1153,9 @@ private final class CmsRichListVirtualController: UIViewController {
             return
         }
 
-        let visibleRect = scroller.convert(scroller.bounds, to: view)
-        let viewportHeight = max(scroller.bounds.height, 600)
+        let scrollerBounds = (scroller as? CmsSectionScrollView)?.pageBounds ?? scroller.bounds
+        let visibleRect = scroller.convert(scrollerBounds, to: view)
+        let viewportHeight = max(scrollerBounds.height, 600)
         let engineVisMinY = visibleRect.minY - yRenderOffset
         let engineVisMaxY = visibleRect.maxY - yRenderOffset
         let isScrolling = fromScroll || scroller.cmsViewportMoving
