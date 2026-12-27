@@ -4951,6 +4951,12 @@
       "timestamp": "2026-12-27T13:31:47.000Z"
     },
     {
+      "repo": "1",
+      "sha": "79892d21345b8a7ab27af06ddcf17ffef8c06577",
+      "subject": "chore(sdk): stamp ripulSDKVersion 0.10.18",
+      "timestamp": "2026-12-27T13:36:57.000Z"
+    },
+    {
       "repo": "ripul-ios-sdk",
       "sha": "30be8d0e73ead5518d7601fde7f2f74abc9355fc",
       "subject": "Release v0.10.18 — sync from monorepo RipulAgent SDK",
@@ -6159,5 +6165,5 @@
     }
   ],
   "tags": [],
-  "updatedAt": "2026-12-27T13:37:03.574Z"
+  "updatedAt": "2026-12-27T13:37:56.970Z"
 }
