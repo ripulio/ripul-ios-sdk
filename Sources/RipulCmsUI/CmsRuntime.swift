@@ -541,6 +541,18 @@ public final class CmsRuntime: ObservableObject {
     let notifications = CurrentValueSubject<CmsJSON?, Never>(nil)
     /// What the site runs by itself (`portalConfig.autoRuns`), as `placeReminders`.
     let autoRuns = CurrentValueSubject<CmsJSON?, Never>(nil)
+    /// Client-side analytics, crash reporting, in-app messaging and attribution (`portalConfig.analytics`).
+    let analytics = CurrentValueSubject<CmsJSON?, Never>(nil)
+    /// Page slug emitted whenever a page finishes loading on screen (consumed by `CmsAnalyticsSync`).
+    let pageOpenedSubject = PassthroughSubject<String, Never>()
+    struct AnalyticsMutationOutcome {
+        let slug: String
+        let succeeded: Bool
+        let params: [String: CmsJSON]?
+        let errorMessage: String?
+    }
+    /// Emitted when a user-triggered mutation succeeds or fails (consumed by `CmsAnalyticsSync`).
+    let mutationOutcomeSubject = PassthroughSubject<AnalyticsMutationOutcome, Never>()
     /// Who is signed in, for what belongs to one person on this phone. Nil when nobody is, or the app doesn't say.
     @MainActor var person: String? { client.account?() ?? client.selling?.account() ?? siteSignIn?.email }
     /// Where this runtime resolves its palette and font family from (`.site` default, or `.host` to follow `RipulTheme`).
@@ -3243,6 +3255,7 @@ public final class CmsRuntime: ObservableObject {
             if let warning = run.warning { showWarning(warning) }
             clearDeletedSelections(mutationSlug: slug, params: params)
             announceAfter(slug, result: run.result, sent: params)
+            mutationOutcomeSubject.send(AnalyticsMutationOutcome(slug: slug, succeeded: true, params: params, errorMessage: nil))
             readAgain(def)
             return .success(run.result)
         } catch CmsClientError.http(let status, let body) {
@@ -3256,6 +3269,7 @@ public final class CmsRuntime: ObservableObject {
             let parsed = CmsMutationConflict.parse(status: status, body: body)
             lastMutationConflict = parsed.conflict
             recordDirectMutationFailure(slug, def: def, offlineSpec: offlineSpec, params: params, error: httpErr)
+            mutationOutcomeSubject.send(AnalyticsMutationOutcome(slug: slug, succeeded: false, params: params, errorMessage: parsed.message))
             return .failure(CmsMutationRefusal(message: parsed.message, conflict: parsed.conflict))
         } catch {
             if let spec = offlineSpec, spec.isQueueable, CmsOfflineError.isNetworkError(error) {
@@ -3267,6 +3281,7 @@ public final class CmsRuntime: ObservableObject {
             // It may have got through all the same, so the page reads again what it would have changed.
             if CmsOfflineError.isUnsure(error) { readAgain(def) }
             recordDirectMutationFailure(slug, def: def, offlineSpec: offlineSpec, params: params, error: error)
+            mutationOutcomeSubject.send(AnalyticsMutationOutcome(slug: slug, succeeded: false, params: params, errorMessage: error.localizedDescription))
             return .failure(CmsMutationRefusal(message: error.localizedDescription))
         }
     }

@@ -79,6 +79,8 @@ public enum CmsBlockRegistry {
         "block.ripulObservation@1",
         "block.ripulObservationList@1",
         "block.ripulBuild@1",
+        "block.ripulMeters@1",
+        "block.ripulRegister@1",
         "block.htmlEmbed@1",
     ]
 

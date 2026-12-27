@@ -66,7 +66,7 @@ final class CmsArtefactTests: XCTestCase {
         XCTAssertEqual(questions.first?.props.string("itemKey"), "b60-rounding")
     }
 
-    func testRegistersAllElevenNativeRipulPlatformBlocksInCmsBlockRegistry() {
+    func testRegistersAllThirteenNativeRipulPlatformBlocksInCmsBlockRegistry() {
         for type in [
             "ripulBug",
             "ripulBugList",
@@ -78,6 +78,8 @@ final class CmsArtefactTests: XCTestCase {
             "ripulObservation",
             "ripulObservationList",
             "ripulBuild",
+            "ripulMeters",
+            "ripulRegister",
             "htmlEmbed",
         ] {
             XCTAssertTrue(CmsBlockRegistry.supports(type), "Expected \(type) in CmsBlockRegistry")
@@ -87,6 +89,8 @@ final class CmsArtefactTests: XCTestCase {
         XCTAssertTrue(CmsBlockRegistry.capabilities.contains("block.ripulComparison@1"))
         XCTAssertTrue(CmsBlockRegistry.capabilities.contains("block.ripulObservation@1"))
         XCTAssertTrue(CmsBlockRegistry.capabilities.contains("block.ripulBuild@1"))
+        XCTAssertTrue(CmsBlockRegistry.capabilities.contains("block.ripulMeters@1"))
+        XCTAssertTrue(CmsBlockRegistry.capabilities.contains("block.ripulRegister@1"))
         XCTAssertTrue(CmsBlockRegistry.capabilities.contains("block.htmlEmbed@1"))
     }
 
@@ -306,7 +310,199 @@ final class CmsArtefactTests: XCTestCase {
         XCTAssertFalse(CmsArtefactMarkdown.isShortLeadInHeading("Plain paragraph without a heading."))
     }
 
+    func testStoreNavigateAndFilterSwitchesPageTabsAndUpdatesRegisterFilter() {
+        let def = CmsArtefactDefinitionData(
+            runtime: "cms/v1",
+            title: "Gap Analysis",
+            description: "Parity pack",
+            projectId: nil,
+            defaultAgentId: nil,
+            submitMode: "batch",
+            surfaceInWaitingOnYou: nil,
+            widget: nil,
+            blocks: [
+                CmsArtefactBlockData(
+                    id: "tabs-main",
+                    type: "pageTabs",
+                    props: [
+                        "tabs": .array([
+                            .object(["key": .string("overview"), "label": .string("Overview")]),
+                            .object(["key": .string("register"), "label": .string("Gap Register")]),
+                        ]),
+                    ],
+                    children: [
+                        CmsArtefactBlockData(
+                            id: "meters-1",
+                            type: "ripulMeters",
+                            props: [
+                                "title": .string("Parity"),
+                                "heroValue": .string("64%"),
+                                "items": .array([
+                                    .object(["label": .string("Auth"), "value": .number(90)]),
+                                    .object(["label": .string("Pay"), "value": .number(45)]),
+                                ]),
+                            ],
+                            children: nil,
+                            tabKey: "overview"
+                        ),
+                        CmsArtefactBlockData(
+                            id: "gap-reg",
+                            type: "ripulRegister",
+                            props: [
+                                "title": .string("Gaps"),
+                                "items": .array([
+                                    .object([
+                                        "id": .string("g1"),
+                                        "code": .string("GAP-01"),
+                                        "title": .string("Missing rounding"),
+                                        "severity": .string("Blocker"),
+                                        "facets": .object(["area": .string("Pay")]),
+                                    ]),
+                                ]),
+                            ],
+                            children: nil,
+                            tabKey: "register"
+                        ),
+                    ],
+                    tabKey: nil
+                ),
+            ]
+        )
+
+        let store = CmsArtefactStore(
+            artefactId: "art_gap_test",
+            revision: 1,
+            definition: def,
+            project: nil,
+            canRun: true,
+            baseURL: URL(string: "https://example.com")!,
+            getToken: { nil }
+        )
+
+        store.navigateAndFilter(
+            targetTab: "register",
+            targetBlockId: "gap-reg",
+            filterFacet: "severity",
+            filterValue: "Blocker",
+            filterSearch: nil
+        )
+
+        XCTAssertEqual(store.activeTabByBlockId["tabs-main"], "register")
+        XCTAssertEqual(store.registerFilterByBlockId["gap-reg"]?.facets["severity"], "Blocker")
+        XCTAssertEqual(store.registerFilterByBlockId["gap-reg"]?.seq, 1)
+
+        store.navigateAndFilter(
+            targetTab: "register",
+            targetBlockId: nil,
+            filterFacet: "area",
+            filterValue: "Pay",
+            filterSearch: "rounding"
+        )
+        XCTAssertEqual(store.registerFilterByBlockId["*"]?.facets["area"], "Pay")
+        XCTAssertEqual(store.registerFilterByBlockId["*"]?.search, "rounding")
+        XCTAssertEqual(store.registerFilterByBlockId["*"]?.seq, 2)
+    }
+
     #if canImport(UIKit)
+    func testCmsArtefactViewRendersMetersAndRegisterCleanlyInsideList() {
+        let def = CmsArtefactDefinitionData(
+            runtime: "cms/v1",
+            title: "WACNext vs wac iOS",
+            description: "Native gap review",
+            projectId: nil,
+            defaultAgentId: nil,
+            submitMode: "batch",
+            surfaceInWaitingOnYou: nil,
+            widget: nil,
+            blocks: [
+                CmsArtefactBlockData(
+                    id: "kpi",
+                    type: "kpiStrip",
+                    props: [
+                        "items": .array([
+                            .object([
+                                "label": .string("Blockers"),
+                                "value": .string("3"),
+                                "tone": .string("danger"),
+                                "subtitle": .string("Tap to filter"),
+                                "targetBlockId": .string("reg"),
+                                "filterFacet": .string("severity"),
+                                "filterValue": .string("Blocker"),
+                            ]),
+                        ]),
+                    ],
+                    children: nil,
+                    tabKey: nil
+                ),
+                CmsArtefactBlockData(
+                    id: "meters",
+                    type: "ripulMeters",
+                    props: [
+                        "title": .string("Feature parity"),
+                        "heroValue": .string("64%"),
+                        "heroLabel": .string("Overall"),
+                        "items": .array([
+                            .object(["label": .string("Shifts"), "value": .number(82), "tone": .string("success")]),
+                            .object(["label": .string("Tax & Pay"), "value": .number(45), "tone": .string("danger")]),
+                        ]),
+                    ],
+                    children: nil,
+                    tabKey: nil
+                ),
+                CmsArtefactBlockData(
+                    id: "reg",
+                    type: "ripulRegister",
+                    props: [
+                        "title": .string("Gap Register"),
+                        "facets": .array([
+                            .object(["key": .string("area"), "label": .string("Area")]),
+                            .object(["key": .string("severity"), "label": .string("Severity")]),
+                        ]),
+                        "items": .array([
+                            .object([
+                                "id": .string("gap-01"),
+                                "code": .string("GAP-01"),
+                                "title": .string("Split shift rounding mismatch"),
+                                "summary": .string("Differs by 15m on overnight splits"),
+                                "severity": .string("Blocker"),
+                                "status": .string("Missing"),
+                                "facets": .object(["area": .string("Tax & Pay")]),
+                                "fields": .array([
+                                    .object(["label": .string("iOS 3.1.3"), "value": .string("Rounds combined")]),
+                                    .object(["label": .string("WACNext"), "value": .string("Rounds per segment")]),
+                                ]),
+                            ]),
+                        ]),
+                    ],
+                    children: nil,
+                    tabKey: nil
+                ),
+            ]
+        )
+
+        let window = UIWindow(frame: CGRect(x: 0, y: 0, width: 393, height: 1000))
+        let host = UIHostingController(
+            rootView: CmsArtefactView(
+                artefactId: "art_gap_ui",
+                revision: 1,
+                definition: def,
+                project: nil,
+                canRun: true,
+                baseURL: URL(string: "https://example.com")!,
+                getToken: { nil }
+            )
+        )
+        window.rootViewController = host
+        window.makeKeyAndVisible()
+        host.view.frame = window.bounds
+        host.view.setNeedsLayout()
+        host.view.layoutIfNeeded()
+        RunLoop.main.run(until: Date().addingTimeInterval(0.25))
+        host.view.layoutIfNeeded()
+        XCTAssertGreaterThan(host.view.bounds.height, 0)
+        window.isHidden = true
+    }
+
     func testCmsArtefactMarkdownViewStaysCompactAndAlignedInsideSwiftUIList() {
         let sample = """
         ## iPhone 3.1.1 final build is ready for you: **202612210243**

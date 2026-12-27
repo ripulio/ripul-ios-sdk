@@ -28,12 +28,18 @@ public final class CmsNotifications: NSObject {
 
     /// This phone's token: Apple's, as the app's delegate is given it. A service the site names makes its own of it.
     public nonisolated static func token(_ apple: Data) {
-        DispatchQueue.main.async { if apples.value != apple { apples.send(apple) } }
+        DispatchQueue.main.async {
+            if apples.value != apple { apples.send(apple) }
+            CmsAnalytics.didRegisterDeviceToken(apple)
+        }
     }
 
     /// The token of whichever service the site's server sends through (Firebase's, say), as that service gives it.
     public nonisolated static func token(_ text: String) {
-        DispatchQueue.main.async { if !text.isEmpty, tokens.value != text { tokens.send(text) } }
+        DispatchQueue.main.async {
+            if !text.isEmpty, tokens.value != text { tokens.send(text) }
+            if !text.isEmpty { CmsAnalytics.didReceiveFCMToken(text) }
+        }
     }
 
     /// Call it when the person signs out: the next to sign in is sent for as themselves, on the same token.
@@ -130,6 +136,7 @@ public final class CmsNotifications: NSObject {
     /// Opens what a press on one of the site's asks for, once its site is there. False when it isn't one: nobody sent it.
     @discardableResult
     public nonisolated static func opened(_ response: UNNotificationResponse) -> Bool {
+        DispatchQueue.main.async { CmsAnalytics.didReceiveNotificationResponse(response) }
         if CmsPlaceReminders.opened(response) { return true }
         guard var said = read(response.notification) else { return false }
         let action = response.actionIdentifier

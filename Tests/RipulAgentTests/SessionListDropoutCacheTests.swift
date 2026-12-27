@@ -369,4 +369,51 @@ final class SessionListDropoutCacheTests: XCTestCase {
         XCTAssertEqual(model.unifiedSessions.first(where: { $0.id == "claude-cli:b1" })?.title, "Catalog b1")
         withExtendedLifetime(web) {}
     }
+
+    func testCrossProviderMoveCollapsesDuplicatesAcrossFlattenReconcileAndUnifiedBuild() {
+        let movedUuid = "282e1c80-a301-4188-b124-672c5560b2a5"
+        let oldClaude = session(movedUuid, provider: "claude-cli", machineId: "mac-a", lastModified: 1_798_372_446)
+        let newAgy = session(movedUuid, provider: "antigravity-cli", machineId: "mac-a", lastModified: 1_798_374_827)
+
+        // 1. flatten(newest:older:) drops older-provider row when newest holds the moved provider.
+        let flattened = RipulSessionListModel.flatten(
+            newest: ["mac-a": [newAgy]],
+            older: ["mac-a": [oldClaude]],
+            archived: []
+        )
+        XCTAssertEqual(flattened.sessions.map(\.id), [newAgy.id])
+        XCTAssertTrue(flattened.olderOnly.isEmpty)
+
+        // 2. Partial host scan with failed old provider never retains the moved chat under the old provider.
+        let partial = RipulSessionListModel.reconcileMachineBucket(
+            previous: [oldClaude],
+            answer: AgentBridge.RemoteSessionsScanAnswer(
+                sessions: [newAgy],
+                answered: true,
+                failedProviders: ["claude-cli"]
+            ),
+            recentlyArchivedIds: [],
+            hasPendingShrink: false
+        )
+        guard case .replacePartial(let mergedPartial) = partial.outcome else {
+            return XCTFail("Expected replacePartial, got \(partial.outcome)")
+        }
+        XCTAssertEqual(mergedPartial.map(\.id), [newAgy.id])
+
+        // 3. UnifiedSession.build and deduplicatingById collapse cross-provider twins on the same machine,
+        //    preferring the live tab's provider / newest activity.
+        let built = UnifiedSession.build(
+            from: [oldClaude, newAgy],
+            localSessions: [],
+            machineNames: [oldClaude.id: "Studio", newAgy.id: "Studio"]
+        )
+        XCTAssertEqual(built.map(\.id), [newAgy.id])
+
+        // 4. RemoteSessionScan.flattenBuckets (Mac host Agents list) collapses cross-provider twins too.
+        let macFlat = RemoteSessionScan.flattenBuckets(
+            ["mac-a": [oldClaude, newAgy]],
+            machines: []
+        )
+        XCTAssertEqual(macFlat.sessions.map(\.id), [newAgy.id])
+    }
 }

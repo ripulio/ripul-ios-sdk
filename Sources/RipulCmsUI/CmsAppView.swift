@@ -948,6 +948,7 @@ private struct CmsAppTabsView: View {
         .modifier(CmsAutoRunSync(runtime: runtime, tab: nav?.selected))
         .modifier(CmsReturnSync(runtime: runtime) { pageOnScreen })
         .modifier(CmsLocationTrailSync(runtime: runtime))
+        .modifier(CmsAnalyticsSync(runtime: runtime) { pageOnScreen?.slug })
         .modifier(CmsOfflineBannerModifier(runtime: runtime, connectivity: runtime.connectivity, outbox: runtime.outbox))
         // Links inside pages (nav blocks, drill links) arrive here.
         .onReceive(runtime.$pendingNavigation) { navigation in

@@ -200,9 +200,11 @@ public enum SiteBlockLooks {
             ripulChecklist checklist.checked
             ripulComparison rectangle.split.2x1
             ripulDecision signpost.right
+            ripulMeters gauge.with.dots.needle.67percent
             ripulObservation binoculars
             ripulObservationList binoculars.fill
             ripulQuestion questionmark.bubble
+            ripulRegister list.bullet.rectangle.portrait
             ripulThread text.bubble.fill
             mobileDashboard iphone
             """

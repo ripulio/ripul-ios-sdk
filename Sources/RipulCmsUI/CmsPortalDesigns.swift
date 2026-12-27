@@ -45,8 +45,10 @@ public struct CmsPortalConfig: Codable, Equatable {
     public var autoRuns: CmsJSON?
     /// What the site sells and how its server confirms it (`CmsSubscriptions`).
     public var subscriptions: CmsJSON?
+    /// Client-side analytics, crash reporting, in-app messaging and attribution (`CmsSiteAnalytics`).
+    public var analytics: CmsJSON?
 
-    private enum CodingKeys: String, CodingKey, CaseIterable { case designs, words, apps, links, placeReminders, reminders, calendarCopies, earlierApp, notifications, autoRuns, subscriptions }
+    private enum CodingKeys: String, CodingKey, CaseIterable { case designs, words, apps, links, placeReminders, reminders, calendarCopies, earlierApp, notifications, autoRuns, subscriptions, analytics }
 
     /// The settings above by name: what the copy of a site a phone keeps has of them.
     static let read = Set(CodingKeys.allCases.map(\.rawValue))
@@ -64,6 +66,7 @@ public struct CmsPortalConfig: Codable, Equatable {
         notifications = try? c.decodeIfPresent(CmsJSON.self, forKey: .notifications)
         autoRuns = try? c.decodeIfPresent(CmsJSON.self, forKey: .autoRuns)
         subscriptions = try? c.decodeIfPresent(CmsJSON.self, forKey: .subscriptions)
+        analytics = try? c.decodeIfPresent(CmsJSON.self, forKey: .analytics)
     }
 
     /// The portal's settings alone, out of a site's configuration that can't be read as a whole.

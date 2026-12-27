@@ -2685,6 +2685,15 @@ public struct RipulAgentScreen: View {
                 cache.set(providers, forKey: "ripulSessionProviders")
                 cache.set(sessionModelIds, forKey: "ripulSessionModelIds")
             }
+            if outcome.mode == "move" {
+                model.didMigrateSessionProvider(
+                    chatId: targetChatId,
+                    fromProvider: currentKey,
+                    toProvider: outcome.targetProvider ?? targetProvider
+                )
+            } else {
+                Task { await model.loadRemoteSessions(force: true) }
+            }
         } else {
             forkError = outcome.error ?? "Could not move conversation to provider"
             showForkError = true

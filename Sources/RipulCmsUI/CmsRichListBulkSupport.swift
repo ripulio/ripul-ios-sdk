@@ -350,7 +350,7 @@ struct CmsRichListSelectHeaderBar: View {
                 .buttonStyle(.plain)
                 .disabled(isRunning)
             } else {
-                Spacer(minLength: 0)
+                // Where "Select all" will be, and never under the round button a page may have at its other end.
                 Button {
                     onEnter()
                 } label: {
@@ -367,6 +367,7 @@ struct CmsRichListSelectHeaderBar: View {
                     .contentShape(Capsule())
                 }
                 .buttonStyle(.plain)
+                Spacer(minLength: 0)
             }
         }
         .padding(.horizontal, 2)

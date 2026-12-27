@@ -431,6 +431,7 @@ struct CmsRecordFormSheet: View {
         case rangeOverlap(title: String, message: String)
         case conflict(CmsMutationConflict, [String: CmsJSON])
         case confirmSave(params: [String: CmsJSON], CmsQuestion)
+        case confirmRule(values: [String: CmsJSON], rule: CmsFormDef.ConfirmOnSubmitRule)
         case confirmDelete(String, detail: String?)
         case confirmUndo(String)
         /// A review's other action (`review.confirmation`). Asked here, not beside its button: the form's own accent is on everything
@@ -445,6 +446,7 @@ struct CmsRecordFormSheet: View {
             case .rangeOverlap(let title, _): return title
             case .conflict(let conflict, _): return conflict.message
             case .confirmSave(_, let asks): return asks.title ?? "Confirm"
+            case .confirmRule(_, let rule): return rule.title ?? "Confirm"
             case .confirmDelete(let title, _), .confirmUndo(let title), .confirmAlternative(let title): return title
             }
         }
@@ -463,6 +465,8 @@ struct CmsRecordFormSheet: View {
                 return conflict.summaryText() ?? "Proceed anyway?"
             case .confirmSave(_, let asks):
                 return asks.message
+            case .confirmRule(_, let rule):
+                return rule.message
             }
         }
     }
@@ -1283,6 +1287,17 @@ struct CmsRecordFormSheet: View {
             case .confirmSave(let params, let asks):
                 Button(asks.cancel, role: .cancel) { scheduleChange() }
                 Button(asks.label, role: asks.destructive ? .destructive : nil) { run(params) }
+            case .confirmRule(let values, let rule):
+                Button(rule.cancelLabel, role: .cancel) { proceedSubmit(values) }
+                Button(rule.confirmLabel) {
+                    var updated = values
+                    for (k, v) in rule.onConfirmSet ?? [:] {
+                        updated[k] = v
+                        if case .bool(let b) = v { draft[k] = .bool(b) }
+                        else if case .string(let s) = v { draft[k] = .text(s) }
+                    }
+                    proceedSubmit(updated)
+                }
             case .confirmDelete:
                 Button((updates?.review == nil ? nil : reviewPage?.delete?.confirm) ?? form?.delete?.confirmLabel ?? deleteLabel,
                        role: .destructive) { delete() }
@@ -3008,6 +3023,20 @@ struct CmsRecordFormSheet: View {
             }
             return
         }
+        for rule in form?.requireAny ?? [] {
+            let satisfied = rule.fields.contains { name in
+                switch check.values[name] {
+                case .bool(let b)?: return b
+                case .string(let s)?: return !s.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+                case .number(let n)?: return n > 0
+                default: return false
+                }
+            }
+            if !satisfied {
+                failure = rule.message
+                return
+            }
+        }
         for field in inputs where field.timeRanges?.overlapTitle != nil && !hiddenNow.contains(field.name) {
             if let title = field.timeRanges?.overlapTitle,
                let clash = CmsTimeRanges.firstOverlap(CmsActionForm.listItems(draft[field.name])) {
@@ -3034,6 +3063,15 @@ struct CmsRecordFormSheet: View {
     }
 
     private func submit(_ values: [String: CmsJSON]) {
+        if let rule = (form?.confirmOnSubmit ?? []).first(where: { values[$0.field] == $0.equals }) {
+            pendingChange?.cancel()
+            activeAlert = .confirmRule(values: values, rule: rule)
+            return
+        }
+        proceedSubmit(values)
+    }
+
+    private func proceedSubmit(_ values: [String: CmsJSON]) {
         if let localEditor {
             guard localEditor.check(values).canSave else { return }
             run(values)

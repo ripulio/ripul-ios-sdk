@@ -50,6 +50,8 @@ final class RipulCmsScreensPart: NSObject, RipulPart {
             map["ripulObservation"] = { block, _ in AnyView(CmsRipulObservationBlockView(block: block)) }
             map["ripulObservationList"] = { block, _ in AnyView(CmsRipulObservationListBlockView(block: block)) }
             map["ripulBuild"] = { block, _ in AnyView(CmsRipulBuildBlockView(block: block)) }
+            map["ripulMeters"] = { block, _ in AnyView(CmsRipulMetersBlockView(block: block)) }
+            map["ripulRegister"] = { block, _ in AnyView(CmsRipulRegisterBlockView(block: block)) }
             map["htmlEmbed"] = { block, _ in AnyView(CmsHtmlEmbedBlockView(block: block)) }
             #if os(iOS)
             if #available(iOS 26.0, macOS 26.0, *) {

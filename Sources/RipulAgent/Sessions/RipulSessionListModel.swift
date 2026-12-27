@@ -1329,8 +1329,10 @@ public final class RipulSessionListModel {
 
         if !answer.failedProviders.isEmpty {
             let incomingIds = Set(answer.sessions.map(\.id))
+            let incomingCanonical = Set(answer.sessions.map(UnifiedSession.canonicalChatIdentity(for:)))
             let retained = previous.filter { row in
                 !incomingIds.contains(row.id)
+                    && !incomingCanonical.contains(UnifiedSession.canonicalChatIdentity(for: row))
                     && !recentlyArchivedIds.contains(row.id)
                     && answer.failedProviders.contains(providerKey(of: row))
             }
@@ -1345,11 +1347,19 @@ public final class RipulSessionListModel {
             let previousActive = previous.filter { !recentlyArchivedIds.contains($0.id) }
             if previousActive.count >= shrinkDebounceMinRows {
                 let incomingIds = Set(answer.sessions.map(\.id))
-                let surviving = previousActive.reduce(0) { $0 + (incomingIds.contains($1.id) ? 1 : 0) }
+                let incomingCanonical = Set(answer.sessions.map(UnifiedSession.canonicalChatIdentity(for:)))
+                let surviving = previousActive.reduce(0) { count, row in
+                    let matched = incomingIds.contains(row.id)
+                        || incomingCanonical.contains(UnifiedSession.canonicalChatIdentity(for: row))
+                    return count + (matched ? 1 : 0)
+                }
                 let half = previousActive.count / 2
                 let isSuddenCliff = answer.sessions.count < half && surviving < half
                 if isSuddenCliff && !hasPendingShrink {
-                    let held = previousActive.filter { !incomingIds.contains($0.id) }
+                    let held = previousActive.filter { row in
+                        !incomingIds.contains(row.id)
+                            && !incomingCanonical.contains(UnifiedSession.canonicalChatIdentity(for: row))
+                    }
                     return MachineBucketReconciliation(
                         outcome: .holdPendingShrink(answer.sessions + held),
                         needsRetry: true,
@@ -1738,27 +1748,47 @@ public final class RipulSessionListModel {
             return (score, s.isRunning ? 1 : 0, s.lastModified ?? s.createdAt)
         }
         var flat: [RemoteSessionInfo] = []
-        var indexById: [String: (index: Int, bucketMachineId: String)] = [:]
+        var indexByChatKey: [String: (index: Int, bucketMachineId: String)] = [:]
         for (machineId, list) in newest.sorted(by: { $0.key < $1.key }) {
             for session in list {
-                if let existing = indexById[session.id] {
+                let canon = UnifiedSession.canonicalChatIdentity(for: session)
+                let dedupKey = canon.isEmpty ? session.id : canon
+                if let existing = indexByChatKey[dedupKey] {
                     let incumbent = flat[existing.index]
                     if rank(session, bucketMachineId: machineId) > rank(incumbent, bucketMachineId: existing.bucketMachineId) {
                         flat[existing.index] = session
-                        indexById[session.id] = (existing.index, machineId)
+                        indexByChatKey[dedupKey] = (existing.index, machineId)
                     }
                 } else {
-                    indexById[session.id] = (flat.count, machineId)
+                    indexByChatKey[dedupKey] = (flat.count, machineId)
                     flat.append(session)
                 }
             }
         }
         var olderOnly = Set<String>()
         if !older.isEmpty {
-            let listed = Set(flat.map(\.id))
-            for (_, page) in older.sorted(by: { $0.key < $1.key }) {
-                for session in page where !listed.contains(session.id) && olderOnly.insert(session.id).inserted {
-                    flat.append(session)
+            let listedIds = Set(flat.map(\.id))
+            let listedCanonical = Set(indexByChatKey.keys)
+            var olderByKey: [String: (index: Int, bucketMachineId: String)] = [:]
+            for (machineId, page) in older.sorted(by: { $0.key < $1.key }) {
+                for session in page {
+                    if listedIds.contains(session.id) { continue }
+                    let canon = UnifiedSession.canonicalChatIdentity(for: session)
+                    let dedupKey = canon.isEmpty ? session.id : canon
+                    if listedCanonical.contains(dedupKey) { continue }
+                    if let existing = olderByKey[dedupKey] {
+                        let incumbent = flat[existing.index]
+                        if rank(session, bucketMachineId: machineId) > rank(incumbent, bucketMachineId: existing.bucketMachineId) {
+                            olderOnly.remove(incumbent.id)
+                            flat[existing.index] = session
+                            olderByKey[dedupKey] = (existing.index, machineId)
+                            olderOnly.insert(session.id)
+                        }
+                    } else {
+                        olderByKey[dedupKey] = (flat.count, machineId)
+                        flat.append(session)
+                        olderOnly.insert(session.id)
+                    }
                 }
             }
         }
@@ -2027,11 +2057,27 @@ public final class RipulSessionListModel {
     /// `olderSessionsByMachineId` and rebuild the list when new rows arrive.
     private func mergeHydratedSessions(_ incoming: [RemoteSessionInfo]) {
         guard !incoming.isEmpty else { return }
+        let newestCanonical = Set(
+            remoteSessionsByMachineId.values.flatMap { $0.map(UnifiedSession.canonicalChatIdentity(for:)) }
+        )
         var addedAny = false
         for session in incoming {
+            let canon = UnifiedSession.canonicalChatIdentity(for: session)
+            if !canon.isEmpty && newestCanonical.contains(canon) { continue }
             let bucketId = session.machineId ?? "catalog"
             var bucket = olderSessionsByMachineId[bucketId] ?? []
-            if !bucket.contains(where: { $0.id == session.id }) {
+            if let idx = bucket.firstIndex(where: {
+                $0.id == session.id || (!canon.isEmpty && UnifiedSession.canonicalChatIdentity(for: $0) == canon)
+            }) {
+                let incumbent = bucket[idx]
+                let incomingTs = session.lastModified ?? session.createdAt
+                let incumbentTs = incumbent.lastModified ?? incumbent.createdAt
+                if incomingTs > incumbentTs {
+                    bucket[idx] = session
+                    olderSessionsByMachineId[bucketId] = bucket
+                    addedAny = true
+                }
+            } else {
                 bucket.append(session)
                 olderSessionsByMachineId[bucketId] = bucket
                 addedAny = true
@@ -2040,6 +2086,57 @@ public final class RipulSessionListModel {
         if addedAny {
             reflowRemoteSessions()
             rebuildUnifiedSessions()
+        }
+    }
+
+    /// Prune any stale-provider cached rows for a chat that just moved providers
+    /// in-place, then force a fresh host scan so the Agents list immediately shows
+    /// only the new provider.
+    public func didMigrateSessionProvider(
+        chatId: String,
+        fromProvider: String? = nil,
+        toProvider: String? = nil
+    ) {
+        let targetCanon = UnifiedSession.canonicalChatIdentity(for: chatId)
+        guard !targetCanon.isEmpty else { return }
+        let normFrom = fromProvider?.lowercased()
+        let normTo = toProvider?.lowercased()
+        var mutated = false
+        for machineId in Array(olderSessionsByMachineId.keys) {
+            if var rows = olderSessionsByMachineId[machineId] {
+                let before = rows.count
+                rows.removeAll { UnifiedSession.canonicalChatIdentity(for: $0) == targetCanon }
+                if rows.count != before {
+                    olderSessionsByMachineId[machineId] = rows
+                    mutated = true
+                }
+            }
+        }
+        if (normFrom != nil && !normFrom!.isEmpty && normFrom != normTo) || (normTo != nil && !normTo!.isEmpty) {
+            for machineId in Array(remoteSessionsByMachineId.keys) {
+                if var rows = remoteSessionsByMachineId[machineId] {
+                    let before = rows.count
+                    rows.removeAll { row in
+                        guard UnifiedSession.canonicalChatIdentity(for: row) == targetCanon else { return false }
+                        let rowProv = Self.providerKey(of: row).lowercased()
+                        if let normTo, !normTo.isEmpty {
+                            return rowProv != normTo
+                        }
+                        return rowProv == normFrom
+                    }
+                    if rows.count != before {
+                        remoteSessionsByMachineId[machineId] = rows
+                        mutated = true
+                    }
+                }
+            }
+        }
+        if mutated {
+            reflowRemoteSessions()
+            rebuildUnifiedSessions()
+        }
+        Task { [weak self] in
+            await self?.loadRemoteSessions(force: true)
         }
     }
 
@@ -2158,26 +2255,44 @@ public final class RipulSessionListModel {
             }
 
             // Prefer live host hits (live run state + snippets when searching messages),
-            // then fill gaps from the D1 catalog (sleeping/offline Macs).
+            // then fill gaps from the D1 catalog (sleeping/offline Macs). Deduplicate
+            // by canonical chat identity so moved chats never appear under both old
+            // and new providers.
+            var byChatKey: [String: (session: RemoteSessionInfo, fromLiveMac: Bool, archived: Bool)] = [:]
+            func upsertSearchHit(_ s: RemoteSessionInfo, fromLiveMac: Bool, isArchived: Bool) {
+                let canon = UnifiedSession.canonicalChatIdentity(for: s)
+                let key = canon.isEmpty ? s.id : canon
+                if let existing = byChatKey[key] {
+                    let challengerRank = (fromLiveMac ? 1 : 0, isArchived ? 0 : 1, s.lastModified ?? s.createdAt)
+                    let incumbentRank = (existing.fromLiveMac ? 1 : 0, existing.archived ? 0 : 1, existing.session.lastModified ?? existing.session.createdAt)
+                    if challengerRank > incumbentRank {
+                        byChatKey[key] = (s, fromLiveMac, isArchived)
+                    }
+                } else {
+                    byChatKey[key] = (s, fromLiveMac, isArchived)
+                }
+            }
             for res in macResults {
                 for s in res.sessions {
                     if !incMessages && !matchesMetadata(s) { continue }
-                    if byId[s.id] == nil { byId[s.id] = s }
+                    upsertSearchHit(s, fromLiveMac: true, isArchived: res.archivedIds.contains(s.id))
                 }
                 if incMessages {
                     for (id, text) in res.snippetsById where snippets[id] == nil {
                         snippets[id] = text
                     }
                 }
-                archivedIds.formUnion(res.archivedIds.filter { byId[$0] != nil })
             }
             if let cat = catalogResult {
-                for s in cat.sessions where byId[s.id] == nil {
+                for s in cat.sessions {
                     if !incMessages && !matchesMetadata(s) { continue }
-                    byId[s.id] = s
+                    upsertSearchHit(s, fromLiveMac: false, isArchived: cat.archivedIds.contains(s.id))
                 }
-                for id in cat.archivedIds where byId[id] != nil && !macResults.contains(where: { $0.sessions.contains(where: { $0.id == id }) && !$0.archivedIds.contains(id) }) {
-                    archivedIds.insert(id)
+            }
+            for entry in byChatKey.values {
+                byId[entry.session.id] = entry.session
+                if entry.archived {
+                    archivedIds.insert(entry.session.id)
                 }
             }
 
@@ -2304,6 +2419,7 @@ public final class RipulSessionListModel {
         isLoadingOlderSessions = true
         defer { isLoadingOlderSessions = false }
         let listed = Set(remoteSessions.map(\.id))
+        let listedCanonical = Set(remoteSessions.map(UnifiedSession.canonicalChatIdentity(for:)))
         let matches = Self.searchMatcher(query)
         let started = Date()
         var added = 0
@@ -2343,8 +2459,17 @@ public final class RipulSessionListModel {
                 case .mac(let fetch):
                     if !fetch.sessions.isEmpty {
                         var bucket = olderSessionsByMachineId[fetch.machineId] ?? []
-                        let held = Set(bucket.map(\.id))
-                        bucket += fetch.sessions.filter { !held.contains($0.id) }
+                        var heldIds = Set(bucket.map(\.id))
+                        var heldCanonical = Set(bucket.map(UnifiedSession.canonicalChatIdentity(for:)))
+                        for s in fetch.sessions {
+                            let canon = UnifiedSession.canonicalChatIdentity(for: s)
+                            if heldIds.contains(s.id) || (!canon.isEmpty && (listedCanonical.contains(canon) || heldCanonical.contains(canon))) {
+                                continue
+                            }
+                            bucket.append(s)
+                            heldIds.insert(s.id)
+                            if !canon.isEmpty { heldCanonical.insert(canon) }
+                        }
                         olderSessionsByMachineId[fetch.machineId] = bucket
                     }
                     added += fetch.newCount
@@ -2357,16 +2482,21 @@ public final class RipulSessionListModel {
                     }
                 case .catalog(let cat):
                     guard cat.error == nil else { continue }
-                    let fresh = cat.sessions.filter { !listed.contains($0.id) }
+                    var freshCount = 0
                     for s in cat.sessions {
+                        let canon = UnifiedSession.canonicalChatIdentity(for: s)
+                        if listed.contains(s.id) || (!canon.isEmpty && listedCanonical.contains(canon)) {
+                            continue
+                        }
                         let bucketId = s.machineId ?? "catalog"
                         var bucket = olderSessionsByMachineId[bucketId] ?? []
-                        if !bucket.contains(where: { $0.id == s.id }) {
+                        if !bucket.contains(where: { $0.id == s.id || (!canon.isEmpty && UnifiedSession.canonicalChatIdentity(for: $0) == canon) }) {
                             bucket.append(s)
                             olderSessionsByMachineId[bucketId] = bucket
+                            freshCount += 1
                         }
                     }
-                    added += fresh.count
+                    added += freshCount
                     if let next = cat.next, next < catalogBefore {
                         catalogOlderCursor = next
                     } else {

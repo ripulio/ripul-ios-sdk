@@ -46,8 +46,11 @@ public struct CmsLocationTrailSummary: Equatable, Sendable {
     public var distanceMeters: Double
     public var measuredCount: Int
     public var inferredCount: Int
+    /// True when the trail has only 1 point, or any consecutive gap is at least 1 hour (3600s).
+    public var partiallyTracked: Bool
 
     public var totalCount: Int { measuredCount + inferredCount }
+    public var hasPoints: Bool { totalCount > 0 }
 
     public var formattedDuration: String? {
         guard durationSeconds > 0 else { return nil }
@@ -66,15 +69,16 @@ public struct CmsLocationTrailSummary: Equatable, Sendable {
         return String(format: "%.2f km", distanceMeters / 1000)
     }
 
-    public static func compute(_ points: [CmsLocationTrailPoint]) -> CmsLocationTrailSummary {
+    public static func compute(_ points: [CmsLocationTrailPoint], partialGapSeconds: TimeInterval = 3600) -> CmsLocationTrailSummary {
         guard !points.isEmpty else {
-            return CmsLocationTrailSummary(durationSeconds: 0, distanceMeters: 0, measuredCount: 0, inferredCount: 0)
+            return CmsLocationTrailSummary(durationSeconds: 0, distanceMeters: 0, measuredCount: 0, inferredCount: 0, partiallyTracked: false)
         }
         var minTs = points[0].timestamp
         var maxTs = points[0].timestamp
         var distance = 0.0
         var measured = 0
         var inferred = 0
+        var partial = points.count == 1
         for idx in points.indices {
             let p = points[idx]
             if p.timestamp < minTs { minTs = p.timestamp }
@@ -82,13 +86,17 @@ public struct CmsLocationTrailSummary: Equatable, Sendable {
             if p.inferred { inferred += 1 } else { measured += 1 }
             if idx > 0 {
                 distance += Self.haversineMeters(points[idx - 1], p)
+                if p.timestamp.timeIntervalSince(points[idx - 1].timestamp) >= partialGapSeconds {
+                    partial = true
+                }
             }
         }
         return CmsLocationTrailSummary(
             durationSeconds: max(0, maxTs.timeIntervalSince(minTs)),
             distanceMeters: distance,
             measuredCount: measured,
-            inferredCount: inferred
+            inferredCount: inferred,
+            partiallyTracked: partial
         )
     }
 
@@ -100,6 +108,58 @@ public struct CmsLocationTrailSummary: Equatable, Sendable {
         let sinLng = sin(dLng / 2)
         let h = sinLat * sinLat + cos(a.lat * .pi / 180) * cos(b.lat * .pi / 180) * sinLng * sinLng
         return 2 * r * asin(min(1, sqrt(max(0, h))))
+    }
+}
+
+// MARK: - Pluggable Trail Upload Sink
+
+/// Declarative remote upload destination for sealed location trails (`action.after.locationTrail.upload`).
+public struct CmsLocationTrailUploadConfig: Equatable, Sendable {
+    public var kind: String
+    public var parentCollection: String
+    public var parentIdField: String
+    public var collection: String
+    public var idField: String
+    public var pointsField: String
+    /// `"anonymous"` (default) or `"customToken"` when authenticated backend tokens are enabled.
+    public var auth: String
+    /// Optional per-bundle service settings (e.g. Firebase apps); if empty, inherits `portalConfig.notifications.service.apps` or `portalConfig.analytics.apps`.
+    public var apps: [[String: String]]
+
+    public init?(_ json: CmsJSON?) {
+        guard let o = json?.objectValue,
+              let kind = o.string("kind")?.lowercased(), !kind.isEmpty else { return nil }
+        self.kind = kind
+        self.parentCollection = o.string("parentCollection").flatMap { $0.isEmpty ? nil : $0 } ?? "users"
+        self.parentIdField = o.string("parentIdField").flatMap { $0.isEmpty ? nil : $0 } ?? "user_id"
+        self.collection = o.string("collection").flatMap { $0.isEmpty ? nil : $0 } ?? "track_hours"
+        self.idField = o.string("idField").flatMap { $0.isEmpty ? nil : $0 } ?? "track_hour_id"
+        self.pointsField = o.string("pointsField").flatMap { $0.isEmpty ? nil : $0 } ?? "data"
+        self.auth = o.string("auth").flatMap { $0.isEmpty ? nil : $0 } ?? "anonymous"
+        self.apps = (o["apps"]?.arrayValue ?? []).compactMap { $0.objectValue?.compactMapValues(\.stringValue) }
+    }
+
+    public func settings(for bundle: String?) -> [String: String]? {
+        guard let bundle, !bundle.isEmpty else { return nil }
+        return apps.first { $0["bundle"] == bundle }
+    }
+}
+
+/// Pluggable sink for uploading sealed CMS location trails (e.g. `RipulFirebaseTrails` for Firestore).
+@MainActor
+public protocol CmsLocationTrailSink: AnyObject {
+    var kind: String { get }
+    func upload(recordKey: String, account: String, points: [CmsLocationTrailPoint],
+                config: CmsLocationTrailUploadConfig, serviceSettings: [String: String]) async throws
+}
+
+/// Registers optional location trail upload sinks linked into the app binary.
+@MainActor
+public enum CmsLocationTrails {
+    public private(set) static var sinks: [any CmsLocationTrailSink] = []
+
+    public static func start(sinks: [any CmsLocationTrailSink]) {
+        self.sinks = sinks
     }
 }
 
@@ -125,6 +185,8 @@ public struct CmsLocationTrailSpec: Equatable, Sendable {
     public var maxAccuracyMeters: Double
     /// How long after the record starts the phone may ask for its location: once the countdown that starts it has gone.
     public var askAfter: TimeInterval = 0
+    /// Optional remote upload sink config executed when the trail seals.
+    public var upload: CmsLocationTrailUploadConfig?
 
     public init?(_ json: CmsJSON?) {
         guard let o = json?.objectValue,
@@ -145,6 +207,7 @@ public struct CmsLocationTrailSpec: Equatable, Sendable {
         self.inferredCadenceSeconds = max(60, min(3600, cadence))
         let maxAcc = o.double("maxAccuracyMeters") ?? 150
         self.maxAccuracyMeters = max(10, min(1000, maxAcc))
+        self.upload = CmsLocationTrailUploadConfig(o["upload"])
     }
 
     static func all(_ mutations: [String: CmsMutationDef]) -> [CmsLocationTrailSpec] {
@@ -400,7 +463,7 @@ enum CmsLocationTrailStore {
 // MARK: - Host Dataset Formatting
 
 extension CmsLocationTrailRecorder {
-    static func hostRows(recordKey: String, points: [CmsLocationTrailPoint], sealed: Bool) -> [[String: CmsJSON]] {
+    static func hostRows(recordKey: String, points: [CmsLocationTrailPoint], sealed: Bool, tracking: Bool = true) -> [[String: CmsJSON]] {
         guard !points.isEmpty else { return [] }
         let summary = CmsLocationTrailSummary.compute(points)
         var row: [String: CmsJSON] = [
@@ -413,6 +476,9 @@ extension CmsLocationTrailRecorder {
             "distance_label": .string(summary.formattedDistance),
             "duration_seconds": .number(summary.durationSeconds),
             "sealed": .bool(sealed),
+            "has_points": .bool(summary.hasPoints),
+            "partially_tracked": .bool(summary.partiallyTracked),
+            "tracking": .bool(tracking),
         ]
         if let duration = summary.formattedDuration {
             row["duration_label"] = .string(duration)
@@ -532,8 +598,9 @@ final class CmsLocationTrailService: NSObject, ObservableObject, @preconcurrency
                 stopSensors()
                 CmsLocationTrailStore.save(sealedPoints, siteId: siteId, recordKey: recordKey)
                 runtime.setHostQuery(spec.hostQuery, rows: CmsLocationTrailRecorder.hostRows(
-                    recordKey: recordKey, points: sealedPoints, sealed: true
+                    recordKey: recordKey, points: sealedPoints, sealed: true, tracking: enabled && isAuthorized
                 ))
+                uploadIfConfigured(spec: spec, recordKey: recordKey, points: sealedPoints, runtime: runtime)
             } else {
                 stopSensors()
                 loadTask?.cancel()
@@ -548,6 +615,30 @@ final class CmsLocationTrailService: NSObject, ObservableObject, @preconcurrency
             }
         } else {
             stopIfNeeded(clearHostQuery: spec.hostQuery, runtime: runtime)
+        }
+    }
+
+    private var isAuthorized: Bool {
+        let status = locationManager.authorizationStatus
+        return status == .authorizedAlways || status == .authorizedWhenInUse
+    }
+
+    private func uploadIfConfigured(spec: CmsLocationTrailSpec, recordKey: String, points: [CmsLocationTrailPoint], runtime: CmsRuntime) {
+        guard let upload = spec.upload, !points.isEmpty,
+              let account = runtime.person, !account.isEmpty,
+              let sink = CmsLocationTrails.sinks.first(where: { $0.kind.lowercased() == upload.kind }) else { return }
+        let bundle = Bundle.main.bundleIdentifier
+        let settings: [String: String]? = upload.settings(for: bundle)
+            ?? CmsSiteNotifications(runtime.notifications.value)?.service?.settings(for: bundle)
+            ?? CmsSiteAnalytics(runtime.analytics.value)?.providers(for: bundle)?["firebase"]?.compactMapValues(\.stringValue)
+        guard let settings, !settings.isEmpty else { return }
+        Task {
+            do {
+                try await sink.upload(recordKey: recordKey, account: account, points: points, config: upload, serviceSettings: settings)
+                CmsFeatureLog.logger.notice("[CMS trail] uploaded \(points.count, privacy: .public) points for \(recordKey, privacy: .public)")
+            } catch {
+                CmsFeatureLog.logger.error("[CMS trail] upload failed for \(recordKey, privacy: .public): \(error.localizedDescription, privacy: .public)")
+            }
         }
     }
 

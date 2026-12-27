@@ -162,8 +162,34 @@ public struct CmsFormDef: Codable, Equatable {
     public var mastheadScroll: String?
     /// As a page going under: `rounded` or `straight` (nil = the style's).
     public var mastheadCut: String?
+    /// Generic form rule: at least one field in `fields` must be truthy/non-empty before submit.
+    public struct RequireAnyRule: Codable, Equatable {
+        public var fields: [String]
+        public var message: String
+        public init(fields: [String], message: String) {
+            self.fields = fields
+            self.message = message
+        }
+    }
+
+    /// Generic form submit confirmation: when `field == equals`, shows an alert whose confirm button
+    /// can optionally set fields (`onConfirmSet`) before proceeding with submit, while cancel proceeds unchanged.
+    public struct ConfirmOnSubmitRule: Codable, Equatable {
+        public var field: String
+        public var equals: CmsJSON
+        public var title: String?
+        public var message: String
+        public var confirmLabel: String
+        public var cancelLabel: String
+        public var onConfirmSet: [String: CmsJSON]?
+    }
+
     /// `form.computed: { name: expression }`.
     public var computed: [CmsComputedDef]
+    /// Generic group-requirement rules validated on submit.
+    public var requireAny: [RequireAnyRule]?
+    /// Generic conditional submit confirmations.
+    public var confirmOnSubmit: [ConfirmOnSubmitRule]?
 
     public init(title: String? = nil, picker: String? = nil, sections: [Section], computed: [CmsComputedDef] = [], style: String? = nil) {
         self.style = style
@@ -221,6 +247,14 @@ public struct CmsFormDef: Codable, Equatable {
         titlePlacement = o.string("titlePlacement")
         mastheadScroll = o.string("mastheadScroll")
         mastheadCut = o.string("mastheadCut")
+        if case .array(let reqs)? = o["requireAny"] {
+            let parsed = reqs.compactMap { Self.decoded($0) as RequireAnyRule? }.filter { !$0.fields.isEmpty && !$0.message.isEmpty }
+            if !parsed.isEmpty { requireAny = parsed }
+        }
+        if case .array(let confirms)? = o["confirmOnSubmit"] {
+            let parsed = confirms.compactMap { Self.decoded($0) as ConfirmOnSubmitRule? }.filter { !$0.field.isEmpty && !$0.message.isEmpty }
+            if !parsed.isEmpty { confirmOnSubmit = parsed }
+        }
     }
 
     /// A list of sections: items (names, rows, summaries), headings, collapsing.

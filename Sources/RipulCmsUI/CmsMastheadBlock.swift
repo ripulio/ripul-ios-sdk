@@ -428,6 +428,28 @@ struct CmsDeviceSettingBlockView: View {
             #endif
         case "colorMode":
             CmsColorModeBlock(label: block.props.string("label"), description: block.props.string("description"), runtime: runtime)
+        case "preference":
+            CmsDevicePreferenceSettingView(
+                key: block.props.string("settingKey").map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }.flatMap { $0.isEmpty ? nil : $0 } ?? "cms.preference",
+                defaultValue: block.props.bool("defaultValue") ?? true,
+                suppressImageSource: block.props.string("suppressImageSource").flatMap { $0.isEmpty ? nil : $0 },
+                label: block.props.string("label") ?? "Preference",
+                description: block.props.string("description"),
+                theme: runtime.theme
+            )
+        case "localImage":
+            #if os(iOS)
+            if let itemId = resolvedLocalImageId {
+                CmsLocalImageSettingView(
+                    itemId: itemId,
+                    directory: block.props.string("directory").flatMap { $0.isEmpty ? nil : $0 } ?? "JobIcons",
+                    storageKey: block.props.string("settingKey").flatMap { $0.isEmpty ? nil : $0 } ?? "jobIcon.custom.v1",
+                    label: block.props.string("label") ?? "Custom photo",
+                    description: block.props.string("description"),
+                    theme: runtime.theme
+                )
+            }
+            #endif
         case nil, "", "formPresentation":
             if CmsMasthead.viewerChoiceAllowed(runtime.themeConfig) {
                 CmsFormPresentationPicker(cmsId: runtime.cmsId,
@@ -442,6 +464,21 @@ struct CmsDeviceSettingBlockView: View {
             // A setting newer than this app. Drawing another one in its place would change the wrong thing.
             EmptyView()
         }
+    }
+
+    private var resolvedLocalImageId: String? {
+        if let raw = block.props.string("itemId")?.trimmingCharacters(in: .whitespacesAndNewlines), !raw.isEmpty {
+            let resolved = runtime.resolveTemplate(raw).trimmingCharacters(in: .whitespacesAndNewlines)
+            if !resolved.isEmpty && !resolved.hasPrefix("@") { return resolved }
+        }
+        if let querySlug = block.props.string("querySlug")?.trimmingCharacters(in: .whitespacesAndNewlines), !querySlug.isEmpty {
+            let column = block.props.string("idColumn") ?? "id"
+            if let row = runtime.selectedRow(querySlug) ?? runtime.rowsShown(querySlug)?.first {
+                let text = CmsPrimitives.text(row[column]).trimmingCharacters(in: .whitespacesAndNewlines)
+                if !text.isEmpty { return text }
+            }
+        }
+        return nil
     }
 }
 

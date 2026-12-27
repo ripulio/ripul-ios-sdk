@@ -1576,7 +1576,7 @@ public struct GlassSessionsList: View {
                 ForEach(providerTargets, id: \.key) { target in
                     Button {
                         Task {
-                            _ = await bridge.migrateChatProvider(
+                            let outcome = await bridge.migrateChatProvider(
                                 sourceChatId: session.ripulSession?.sourceChatId ?? session.id,
                                 targetProvider: target.key,
                                 targetModelId: nil,
@@ -1586,6 +1586,9 @@ public struct GlassSessionsList: View {
                                 sourceProvider: normalizedCurrentProvider
                             )
                             await bridge.fetchSessions()
+                            if outcome.success, let onRefresh {
+                                await onRefresh()
+                            }
                         }
                     } label: {
                         Label(target.label, systemImage: target.symbol)

@@ -39,7 +39,7 @@ final class RipulPartsTests: XCTestCase {
     /// The blocks that are drawn above the renderer are in its registry, a site's agent and an HTML embed among them.
     func testTheRegistryHasTheBlocksDrawnAboveIt() {
         var types = ["agentChat", "htmlEmbed", "ripulBug", "ripulBugList", "ripulQuestion", "ripulDecision", "ripulThread", "ripulChecklist",
-                     "ripulComparison", "ripulObservation", "ripulObservationList", "ripulBuild"]
+                     "ripulComparison", "ripulObservation", "ripulObservationList", "ripulBuild", "ripulMeters", "ripulRegister"]
         #if os(iOS)
         if #available(iOS 26.0, *) { types.append("bugForm") }
         #endif

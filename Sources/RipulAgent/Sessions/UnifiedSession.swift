@@ -83,6 +83,62 @@ public struct UnifiedSession: Identifiable, Codable {
         key.hasPrefix("cli_") ? String(key.dropFirst(4)) : key
     }
 
+    private static let knownCliProviderPrefixes = [
+        "claude-cli:",
+        "codex-shared-cli:",
+        "codex-cli:",
+        "codex:",
+        "antigravity-cli:",
+        "shell-cli:",
+    ]
+
+    /// Strip a leading CLI provider prefix (`claude-cli:`, `codex-shared-cli:`,
+    /// `antigravity-cli:`, …) if present.
+    public static func stripProviderPrefix(_ raw: String) -> String {
+        let lower = raw.lowercased()
+        for prefix in knownCliProviderPrefixes where lower.hasPrefix(prefix) {
+            return String(raw.dropFirst(prefix.count))
+        }
+        return raw
+    }
+
+    /// Canonical chat identity ignoring CLI provider prefixes and `cli_`,
+    /// so an in-place cross-provider move maps both old and new provider rows
+    /// to one identity.
+    public static func canonicalChatIdentity(for raw: String) -> String {
+        let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { return "" }
+        let noProvider = stripProviderPrefix(trimmed)
+        let noCli = canonicalKey(noProvider)
+        return cliUuid(for: noCli)
+    }
+
+    /// Canonical chat identity for a `RemoteSessionInfo`, preferring the
+    /// underlying chat/session ID over the provider-prefixed row ID.
+    public static func canonicalChatIdentity(for remote: RemoteSessionInfo) -> String {
+        if let host = remote.hostChatId, !host.isEmpty {
+            return canonicalChatIdentity(for: host)
+        }
+        if !remote.sourceChatId.isEmpty {
+            return canonicalChatIdentity(for: remote.sourceChatId)
+        }
+        return canonicalChatIdentity(for: remote.id)
+    }
+
+    /// Canonical chat identity for this unified row, ignoring CLI provider prefix.
+    public var canonicalChatIdentity: String {
+        if let host = ripulSession?.hostChatId, !host.isEmpty {
+            return UnifiedSession.canonicalChatIdentity(for: host)
+        }
+        if let source = ripulSession?.sourceChatId, !source.isEmpty {
+            return UnifiedSession.canonicalChatIdentity(for: source)
+        }
+        if !metadataKey.isEmpty {
+            return UnifiedSession.canonicalChatIdentity(for: metadataKey)
+        }
+        return UnifiedSession.canonicalChatIdentity(for: id)
+    }
+
     /// The CLI session uuid a chat id resolves to — the uuid its JSONL is named
     /// by, and the ONLY identifier that is 1:1 with a conversation.
     ///
@@ -552,22 +608,53 @@ public struct UnifiedSession: Identifiable, Codable {
         cache.removeObject(forKey: cacheKey)
     }
 
-    /// Collapse duplicate row IDs so SwiftUI lists and ID-keyed dictionaries
-    /// never see two `UnifiedSession` values with the same `id`.
+    /// Collapse duplicate row IDs and cross-provider twins (same machine +
+    /// canonical chat identity after an in-place provider move) so SwiftUI
+    /// lists and ID-keyed dictionaries never show two entries for one chat.
     public static func deduplicatingById(_ sessions: [UnifiedSession]) -> [UnifiedSession] {
+        func normalizedCliProvider(_ raw: String?) -> String? {
+            guard let raw = raw?.lowercased(), !raw.isEmpty else { return nil }
+            if raw == "claude-cli" || raw == "claude" { return "claude-cli" }
+            if raw == "codex-shared-cli" || raw == "codex-cli" || raw == "codex" { return "codex-shared-cli" }
+            if raw == "antigravity-cli" || raw == "antigravity" { return "antigravity-cli" }
+            return nil
+        }
+        func rank(_ s: UnifiedSession) -> (Int, Int, Int, Int, Date) {
+            let tabProv = normalizedCliProvider(s.ripulSession?.provider)
+            let rowProv = normalizedCliProvider(s.provider)
+            let matchesTabProvider = (tabProv != nil && rowProv != nil && tabProv == rowProv) ? 1 : 0
+            return (
+                matchesTabProvider,
+                s.hasKnownActivity ? 1 : 0,
+                s.provider != nil ? 1 : 0,
+                s.runningOnHost ? 1 : 0,
+                s.lastUsed
+            )
+        }
         var indexById: [String: Int] = [:]
+        var indexByChatKey: [String: Int] = [:]
         var unique: [UnifiedSession] = []
         unique.reserveCapacity(sessions.count)
         for session in sessions {
-            if let idx = indexById[session.id] {
+            let canon = session.canonicalChatIdentity
+            let chatKey: String? = (!canon.isEmpty && (session.isCliSession || session.id.contains(":")))
+                ? "\(session.machineId ?? "")|\(canon)"
+                : nil
+            let existingIdx = indexById[session.id] ?? chatKey.flatMap { indexByChatKey[$0] }
+            if let idx = existingIdx {
                 let incumbent = unique[idx]
-                let challengerRank = (session.hasKnownActivity ? 1 : 0, session.provider != nil ? 1 : 0, session.runningOnHost ? 1 : 0, session.lastUsed)
-                let incumbentRank = (incumbent.hasKnownActivity ? 1 : 0, incumbent.provider != nil ? 1 : 0, incumbent.runningOnHost ? 1 : 0, incumbent.lastUsed)
-                if challengerRank > incumbentRank {
+                if rank(session) > rank(incumbent) {
+                    if incumbent.id != session.id {
+                        indexById.removeValue(forKey: incumbent.id)
+                    }
                     unique[idx] = session
+                    indexById[session.id] = idx
+                    if let chatKey { indexByChatKey[chatKey] = idx }
                 }
             } else {
-                indexById[session.id] = unique.count
+                let idx = unique.count
+                indexById[session.id] = idx
+                if let chatKey { indexByChatKey[chatKey] = idx }
                 unique.append(session)
             }
         }
@@ -966,18 +1053,22 @@ public enum RemoteSessionScan {
         }
         var sessions: [RemoteSessionInfo] = []
         var names: [String: String] = [:]
-        var indexById: [String: (index: Int, bucketMachineId: String)] = [:]
+        var indexByChatKey: [String: (index: Int, bucketMachineId: String)] = [:]
         for (machineId, list) in buckets.sorted(by: { $0.key < $1.key }) {
             for s in list {
                 let displayName = s.machineId.flatMap { nameByMachineId[$0] } ?? nameByMachineId[machineId]
-                if let existing = indexById[s.id] {
+                let key = UnifiedSession.canonicalChatIdentity(for: s)
+                let dedupKey = key.isEmpty ? s.id : key
+                if let existing = indexByChatKey[dedupKey] {
                     if rank(s, bucketMachineId: machineId) > rank(sessions[existing.index], bucketMachineId: existing.bucketMachineId) {
+                        let oldId = sessions[existing.index].id
+                        if oldId != s.id { names.removeValue(forKey: oldId) }
                         sessions[existing.index] = s
-                        indexById[s.id] = (existing.index, machineId)
+                        indexByChatKey[dedupKey] = (existing.index, machineId)
                         if let displayName { names[s.id] = displayName }
                     }
                 } else {
-                    indexById[s.id] = (sessions.count, machineId)
+                    indexByChatKey[dedupKey] = (sessions.count, machineId)
                     sessions.append(s)
                     if let displayName { names[s.id] = displayName }
                 }

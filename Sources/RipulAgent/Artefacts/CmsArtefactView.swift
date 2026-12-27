@@ -34,10 +34,26 @@ public final class CmsArtefactStore: ObservableObject {
     @Published public private(set) var draftAnswers: [String: CmsArtefactDraftEntryData] = [:]
     @Published public private(set) var savingDraft = false
     @Published public private(set) var submitting = false
+    @Published public var activeTabByBlockId: [String: String] = [:]
+    @Published public var registerFilterByBlockId: [String: CmsRegisterFilterState] = [:]
+    @Published public private(set) var filedBugsByRegisterItem: [String: CmsArtefactBugSummary] = [:]
     @Published public var notice: String?
     @Published public var errorMessage: String?
 
     private var draftSaveTask: Task<Void, Never>?
+    private var filterSeq: Int = 0
+
+    public struct CmsRegisterFilterState: Equatable, Sendable {
+        public let search: String?
+        public let facets: [String: String]
+        public let seq: Int
+
+        public init(search: String?, facets: [String: String], seq: Int) {
+            self.search = search
+            self.facets = facets
+            self.seq = seq
+        }
+    }
 
     public var effectiveProjectId: String? { project?.id ?? definition.projectId }
     public var effectiveProjectName: String? { project?.name }
@@ -462,6 +478,102 @@ public final class CmsArtefactStore: ObservableObject {
         let encoded = bugId.addingPercentEncoding(withAllowedCharacters: .urlPathAllowed) ?? bugId
         _ = try await requestJSON(method: "POST", path: "/v1/bugs/\(encoded)/comments", body: ["body": body])
         await loadBugs()
+    }
+
+    public func setActiveTab(blockId: String, tabKey: String) {
+        guard activeTabByBlockId[blockId] != tabKey else { return }
+        activeTabByBlockId[blockId] = tabKey
+    }
+
+    public func navigateAndFilter(
+        targetTab: String? = nil,
+        targetBlockId: String? = nil,
+        filterFacet: String? = nil,
+        filterValue: String? = nil,
+        filterSearch: String? = nil
+    ) {
+        if let targetTab, !targetTab.isEmpty,
+           let ownerId = Self.findPageTabsOwner(in: definition.blocks, tabKey: targetTab)
+        {
+            activeTabByBlockId[ownerId] = targetTab
+        }
+        if filterFacet != nil || filterValue != nil || filterSearch != nil {
+            filterSeq += 1
+            var facets: [String: String] = [:]
+            if let fk = filterFacet, !fk.isEmpty, let fv = filterValue, !fv.isEmpty {
+                facets[fk] = fv
+            }
+            let key = targetBlockId?.nilIfEmpty ?? "*"
+            registerFilterByBlockId[key] = CmsRegisterFilterState(
+                search: filterSearch,
+                facets: facets,
+                seq: filterSeq
+            )
+        }
+    }
+
+    private static func findPageTabsOwner(in blocks: [CmsArtefactBlockData], tabKey: String) -> String? {
+        for block in blocks {
+            if block.type == "pageTabs", let tabs = block.props["tabs"]?.arrayValue {
+                let hasTab = tabs.contains { $0.objectValue?.string("key") == tabKey }
+                if hasTab { return block.id }
+            }
+            if let children = block.children, !children.isEmpty,
+               let hit = findPageTabsOwner(in: children, tabKey: tabKey)
+            {
+                return hit
+            }
+        }
+        return nil
+    }
+
+    public func createBugFromRegisterItem(
+        blockId: String,
+        itemId: String,
+        code: String?,
+        title: String,
+        summary: String?,
+        severity: String?,
+        area: String?,
+        fields: [(label: String, value: String)]
+    ) async -> CmsArtefactBugSummary? {
+        guard canRun else { return nil }
+        let rawTitle = (code?.nilIfEmpty.map { "[\($0)] \(title)" } ?? title)
+        let fullTitle = String(rawTitle.prefix(200))
+        var descParts: [String] = []
+        if let summary = summary?.nilIfEmpty { descParts.append(summary) }
+        if !fields.isEmpty {
+            descParts.append(fields.map { "- **\($0.label):** \($0.value)" }.joined(separator: "\n"))
+        }
+        descParts.append("Filed from CMS artefact `\(artefactId)` (\(definition.title)).")
+        let normalizedSeverity: String = {
+            let s = (severity ?? "").lowercased()
+            if s.contains("critical") || s.contains("blocker") || s.contains("p0") { return "critical" }
+            if s.contains("high") || s.contains("major") || s.contains("p1") { return "high" }
+            if s.contains("low") || s.contains("minor") || s.contains("p3") { return "low" }
+            return "medium"
+        }()
+        var body: [String: Any] = [
+            "title": fullTitle,
+            "description": descParts.joined(separator: "\n\n"),
+            "severity": normalizedSeverity,
+            "force": true,
+        ]
+        if let proj = effectiveProjectId?.nilIfEmpty { body["projectId"] = proj }
+        if let area = area?.nilIfEmpty { body["component"] = area }
+        do {
+            let env: CmsArtefactBugEnvelope = try await requestDecoded(method: "POST", path: "/v1/bugs", body: body)
+            let compositeKey = "\(blockId):\(itemId)"
+            filedBugsByRegisterItem[compositeKey] = env.bug
+            if !bugs.contains(where: { $0.id == env.bug.id }) {
+                bugs.insert(env.bug, at: 0)
+            }
+            notice = "Filed B\(env.bug.number) — \(env.bug.title)"
+            return env.bug
+        } catch {
+            errorMessage = error.localizedDescription
+            return nil
+        }
     }
 
     private func loadBugs() async {
@@ -1179,6 +1291,17 @@ private struct CmsArtefactBlockView: View {
             ripulObservationListView
         case "ripulBuild":
             ripulBuildView
+        case "ripulMeters":
+            CmsArtefactMetersBlockView(block: block, store: store)
+        case "ripulRegister":
+            CmsArtefactRegisterBlockView(
+                block: block,
+                store: store,
+                openingThreadKey: openingThreadKey,
+                onOpenBug: onOpenBug,
+                onOpenThread: onOpenThread,
+                onOpenImage: onOpenImage
+            )
         case "htmlEmbed":
             CmsArtefactHtmlEmbedView(
                 title: block.props.string("title"),
@@ -1218,30 +1341,97 @@ private struct CmsArtefactBlockView: View {
         )
     }
 
+    private struct KpiTileItem {
+        let label: String
+        let value: String
+        let subtitle: String?
+        let tone: String?
+        let targetTab: String?
+        let targetBlockId: String?
+        let filterFacet: String?
+        let filterValue: String?
+        let filterSearch: String?
+
+        var isClickable: Bool {
+            targetTab != nil || targetBlockId != nil || filterFacet != nil || filterValue != nil || filterSearch != nil
+        }
+    }
+
     private var kpiStripView: some View {
-        let items = (block.props["items"]?.arrayValue ?? []).compactMap { entry -> (String, String)? in
+        let items: [KpiTileItem] = (block.props["items"]?.arrayValue ?? []).compactMap { entry in
             guard let obj = entry.objectValue,
                   let label = obj.string("label"),
                   let val = obj["value"]?.displayString else { return nil }
-            return (label, val)
+            return KpiTileItem(
+                label: label,
+                value: val,
+                subtitle: obj.string("subtitle")?.nilIfEmpty,
+                tone: obj.string("tone")?.nilIfEmpty,
+                targetTab: obj.string("targetTab")?.nilIfEmpty,
+                targetBlockId: obj.string("targetBlockId")?.nilIfEmpty,
+                filterFacet: obj.string("filterFacet")?.nilIfEmpty,
+                filterValue: obj.string("filterValue")?.nilIfEmpty,
+                filterSearch: obj.string("filterSearch")?.nilIfEmpty
+            )
         }
-        return LazyVGrid(columns: [GridItem(.adaptive(minimum: 120), spacing: 10)], spacing: 10) {
-            ForEach(Array(items.enumerated()), id: \.offset) { _, pair in
-                VStack(alignment: .leading, spacing: 4) {
-                    Text(pair.0)
-                        .font(.ripul(.caption))
-                        .foregroundStyle(.ripul(.textSecondary))
-                    Text(pair.1)
-                        .font(.ripul(.headline).weight(.bold))
-                        .foregroundStyle(.ripul(.text))
+        let isColumn = block.props.string("direction") == "column"
+        let columns = isColumn ? [GridItem(.flexible())] : [GridItem(.adaptive(minimum: 130), spacing: 10)]
+        return LazyVGrid(columns: columns, spacing: 10) {
+            ForEach(Array(items.enumerated()), id: \.offset) { _, item in
+                let hasTone = item.tone != nil && item.tone != "default"
+                let accent = cmsArtefactToneColor(item.tone)
+                let tileBody = VStack(alignment: .leading, spacing: 4) {
+                    HStack(spacing: 4) {
+                        Text(item.label)
+                            .font(.ripul(.caption).weight(.medium))
+                            .foregroundStyle(.ripul(.textSecondary))
+                            .lineLimit(2)
+                        Spacer(minLength: 4)
+                        if item.isClickable {
+                            Image(systemName: "chevron.right")
+                                .font(.ripulIcon(size: 10, weight: .semibold))
+                                .foregroundStyle(.ripul(.textSecondary))
+                        }
+                    }
+                    Text(item.value)
+                        .font(.ripul(.title3).weight(.bold))
+                        .foregroundStyle(hasTone ? accent : Color.ripul(.text))
+                        .lineLimit(1)
+                        .minimumScaleFactor(0.8)
+                    if let sub = item.subtitle {
+                        Text(sub)
+                            .font(.ripul(.caption2))
+                            .foregroundStyle(.ripul(.textSecondary))
+                            .lineLimit(2)
+                    }
                 }
                 .padding(12)
                 .frame(maxWidth: .infinity, alignment: .leading)
-                .background(Color.ripul(.surface), in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+                .background(
+                    hasTone ? accent.opacity(0.07) : Color.ripul(.surface),
+                    in: RoundedRectangle(cornerRadius: 12, style: .continuous)
+                )
                 .overlay(
                     RoundedRectangle(cornerRadius: 12, style: .continuous)
-                        .stroke(Color.ripul(.separator), lineWidth: 1)
+                        .stroke(hasTone ? accent.opacity(0.32) : Color.ripul(.separator), lineWidth: 1)
                 )
+
+                if item.isClickable {
+                    Button {
+                        store.navigateAndFilter(
+                            targetTab: item.targetTab,
+                            targetBlockId: item.targetBlockId,
+                            filterFacet: item.filterFacet,
+                            filterValue: item.filterValue,
+                            filterSearch: item.filterSearch
+                        )
+                    } label: {
+                        tileBody
+                    }
+                    .buttonStyle(.plain)
+                } else {
+                    tileBody
+                }
             }
         }
     }
@@ -1835,27 +2025,31 @@ private struct CmsArtefactPageTabsBlockView: View {
 
     @State private var selectedTab: String = ""
 
-    private var tabs: [(key: String, label: String)] {
+    private var tabs: [(key: String, label: String, badge: String?)] {
         (block.props["tabs"]?.arrayValue ?? []).compactMap { entry in
             guard let obj = entry.objectValue,
                   let key = obj.string("key"),
                   let label = obj.string("label") else { return nil }
-            return (key, label)
+            return (key, label, obj["badge"]?.displayString.nilIfEmpty)
         }
     }
 
     var body: some View {
-        let current = tabs.contains(where: { $0.key == selectedTab }) ? selectedTab : (tabs.first?.key ?? "")
+        let controlled = store.activeTabByBlockId[block.id]
+        let candidate = controlled ?? selectedTab
+        let current = tabs.contains(where: { $0.key == candidate }) ? candidate : (tabs.first?.key ?? "")
         let visible = (block.children ?? []).filter { $0.tabKey == nil || $0.tabKey == current }
         VStack(alignment: .leading, spacing: 12) {
             ScrollView(.horizontal, showsIndicators: false) {
                 HStack(spacing: 8) {
                     ForEach(tabs, id: \.key) { tab in
                         let active = tab.key == current
+                        let titleText = tab.badge.map { "\(tab.label) (\($0))" } ?? tab.label
                         Button {
                             selectedTab = tab.key
+                            store.setActiveTab(blockId: block.id, tabKey: tab.key)
                         } label: {
-                            Text(tab.label)
+                            Text(titleText)
                                 .font(.ripul(.subheadline).weight(active ? .semibold : .regular))
                                 .foregroundStyle(active ? Color.ripul(.onAccent) : Color.ripul(.text))
                                 .padding(.horizontal, 14)
@@ -2178,6 +2372,788 @@ private struct CmsArtefactQuestionBlockView: View {
                         : !selected.isEmpty ? Color.ripul(.accent) : Color.ripul(.separator),
                     lineWidth: 1
                 )
+        )
+    }
+}
+
+// MARK: - v1.3 Readiness Meters & Searchable Multi-Facet Register
+
+private func cmsArtefactToneColor(_ tone: String?) -> Color {
+    switch (tone ?? "").lowercased() {
+    case "success": return .ripul(.success)
+    case "warning": return .ripul(.warning)
+    case "danger": return .ripul(.danger)
+    case "info", "primary": return .ripul(.accent)
+    default: return .ripul(.text)
+    }
+}
+
+private func cmsRegisterChipTint(_ label: String) -> Color {
+    let v = label.lowercased()
+    if v.contains("blocker") || v.contains("critical") || v.contains("p0") || v.contains("broken") || v.contains("missing") {
+        return .ripul(.danger)
+    }
+    if v.contains("high") || v.contains("major") || v.contains("p1") || v.contains("partial") {
+        return .ripul(.warning)
+    }
+    if v.contains("medium") || v.contains("moderate") || v.contains("p2") || v.contains("progress") || v.contains("review") {
+        return .ripul(.accent)
+    }
+    if v.contains("done") || v.contains("fixed") || v.contains("verified") || v.contains("parity") || v.contains("match") || v.contains("low") {
+        return .ripul(.success)
+    }
+    return .ripul(.textSecondary)
+}
+
+private struct CmsArtefactMetersBlockView: View {
+    let block: CmsArtefactBlockData
+    @ObservedObject var store: CmsArtefactStore
+
+    private struct MeterItem: Identifiable {
+        let id: Int
+        let label: String
+        let value: Double
+        let max: Double
+        let displayValue: String?
+        let detail: String?
+        let tone: String?
+        let targetTab: String?
+        let targetBlockId: String?
+        let filterFacet: String?
+        let filterValue: String?
+        let filterSearch: String?
+
+        var isClickable: Bool {
+            targetTab != nil || targetBlockId != nil || filterFacet != nil || filterValue != nil || filterSearch != nil
+        }
+    }
+
+    var body: some View {
+        let title = block.props.string("title")?.nilIfEmpty
+        let subtitle = block.props.string("subtitle")?.nilIfEmpty
+        let heroValue = block.props.string("heroValue")?.nilIfEmpty
+        let heroLabel = block.props.string("heroLabel")?.nilIfEmpty
+        let heroTone = block.props.string("heroTone") ?? "primary"
+        let heroColor = cmsArtefactToneColor(heroTone)
+        let items: [MeterItem] = (block.props["items"]?.arrayValue ?? []).enumerated().compactMap { idx, raw in
+            guard let obj = raw.objectValue,
+                  let label = obj.string("label"), !label.isEmpty,
+                  let val = obj.double("value") else { return nil }
+            let maxVal = obj.double("max").flatMap { $0 > 0 ? $0 : nil } ?? 100
+            return MeterItem(
+                id: idx,
+                label: label,
+                value: max(0, val),
+                max: maxVal,
+                displayValue: obj.string("displayValue")?.nilIfEmpty,
+                detail: obj.string("detail")?.nilIfEmpty,
+                tone: obj.string("tone")?.nilIfEmpty,
+                targetTab: obj.string("targetTab")?.nilIfEmpty,
+                targetBlockId: obj.string("targetBlockId")?.nilIfEmpty,
+                filterFacet: obj.string("filterFacet")?.nilIfEmpty,
+                filterValue: obj.string("filterValue")?.nilIfEmpty,
+                filterSearch: obj.string("filterSearch")?.nilIfEmpty
+            )
+        }
+
+        VStack(alignment: .leading, spacing: 12) {
+            if title != nil || subtitle != nil || heroValue != nil {
+                HStack(alignment: .center, spacing: 10) {
+                    VStack(alignment: .leading, spacing: 3) {
+                        if let title {
+                            Label(title, systemImage: "gauge.with.dots.needle.67percent")
+                                .font(.ripul(.headline))
+                                .foregroundStyle(.ripul(.text))
+                        }
+                        if let subtitle {
+                            Text(subtitle)
+                                .font(.ripul(.caption))
+                                .foregroundStyle(.ripul(.textSecondary))
+                        }
+                    }
+                    Spacer(minLength: 8)
+                    if let heroValue {
+                        VStack(alignment: .trailing, spacing: 2) {
+                            Text(heroValue)
+                                .font(.ripul(.title3).weight(.bold))
+                                .foregroundStyle(heroColor)
+                            if let heroLabel {
+                                Text(heroLabel)
+                                    .font(.ripul(.caption2).weight(.semibold))
+                                    .foregroundStyle(.ripul(.textSecondary))
+                            }
+                        }
+                        .padding(.horizontal, 12)
+                        .padding(.vertical, 8)
+                        .background(heroColor.opacity(0.10), in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+                        .overlay(
+                            RoundedRectangle(cornerRadius: 10, style: .continuous)
+                                .stroke(heroColor.opacity(0.32), lineWidth: 1)
+                        )
+                    }
+                }
+            }
+
+            VStack(spacing: 8) {
+                ForEach(items) { item in
+                    let pct = min(100, max(0, (item.value / item.max) * 100))
+                    let effectiveTone: String = {
+                        if let t = item.tone, t != "default" { return t }
+                        if pct >= 80 { return "success" }
+                        if pct >= 50 { return "warning" }
+                        return "danger"
+                    }()
+                    let barColor = cmsArtefactToneColor(effectiveTone)
+                    let badge = item.displayValue ?? (item.max == 100 ? "\(Int(pct.rounded()))%" : "\(Int(item.value.rounded()))/\(Int(item.max.rounded()))")
+
+                    let rowContent = VStack(alignment: .leading, spacing: 6) {
+                        HStack(alignment: .center, spacing: 8) {
+                            VStack(alignment: .leading, spacing: 2) {
+                                Text(item.label)
+                                    .font(.ripul(.subheadline).weight(.semibold))
+                                    .foregroundStyle(.ripul(.text))
+                                    .lineLimit(2)
+                                if let detail = item.detail {
+                                    Text(detail)
+                                        .font(.ripul(.caption2))
+                                        .foregroundStyle(.ripul(.textSecondary))
+                                        .lineLimit(2)
+                                }
+                            }
+                            Spacer(minLength: 6)
+                            Text(badge)
+                                .font(.ripul(.caption).weight(.bold))
+                                .foregroundStyle(barColor)
+                                .padding(.horizontal, 8)
+                                .padding(.vertical, 3)
+                                .background(barColor.opacity(0.14), in: Capsule())
+                            if item.isClickable {
+                                Image(systemName: "chevron.right")
+                                    .font(.ripulIcon(size: 10, weight: .semibold))
+                                    .foregroundStyle(.ripul(.textSecondary))
+                            }
+                        }
+                        ProgressView(value: pct, total: 100)
+                            .tint(barColor)
+                    }
+                    .padding(10)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .background(Color.ripul(.surfaceSunken), in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+                    .overlay(
+                        RoundedRectangle(cornerRadius: 10, style: .continuous)
+                            .stroke(Color.ripul(.separator), lineWidth: 1)
+                    )
+
+                    if item.isClickable {
+                        Button {
+                            store.navigateAndFilter(
+                                targetTab: item.targetTab,
+                                targetBlockId: item.targetBlockId,
+                                filterFacet: item.filterFacet,
+                                filterValue: item.filterValue,
+                                filterSearch: item.filterSearch
+                            )
+                        } label: {
+                            rowContent
+                        }
+                        .buttonStyle(.plain)
+                    } else {
+                        rowContent
+                    }
+                }
+            }
+        }
+        .padding(14)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(Color.ripul(.surface), in: RoundedRectangle(cornerRadius: 14, style: .continuous))
+        .overlay(
+            RoundedRectangle(cornerRadius: 14, style: .continuous)
+                .stroke(Color.ripul(.separator), lineWidth: 1)
+        )
+        .uiKitIdentifier("CmsArtefact.meters")
+    }
+}
+
+private struct CmsArtefactRegisterBlockView: View {
+    let block: CmsArtefactBlockData
+    @ObservedObject var store: CmsArtefactStore
+    let openingThreadKey: String?
+    let onOpenBug: (String) -> Void
+    let onOpenThread: (String, String, String?, String?, String?) -> Void
+    let onOpenImage: (NativeChatImageGallery) -> Void
+
+    @State private var search: String = ""
+    @State private var selectedFacets: [String: String] = [:]
+    @State private var visibleCount: Int = 25
+    @State private var expandedIds: Set<String> = []
+    @State private var filingItemId: String?
+    @State private var lastAppliedSeq: Int = 0
+
+    private struct FacetDef: Identifiable {
+        let key: String
+        let label: String
+        let options: [(value: String, count: Int)]
+        var id: String { key }
+    }
+
+    private struct RegisterItem: Identifiable {
+        let id: String
+        let code: String?
+        let title: String
+        let summary: String?
+        let status: String?
+        let severity: String?
+        let tone: String?
+        let bugId: String?
+        let imageUrl: URL?
+        let imageCaption: String?
+        let facets: [String: String]
+        let fields: [(label: String, value: String)]
+
+        func facetValue(for key: String) -> String {
+            if let v = facets[key], !v.isEmpty { return v }
+            if key == "severity", let s = severity, !s.isEmpty { return s }
+            if key == "status", let s = status, !s.isEmpty { return s }
+            return ""
+        }
+    }
+
+    private var pageSize: Int {
+        let raw = Int(block.props.double("pageSize") ?? 25)
+        return max(5, min(100, raw))
+    }
+
+    private var parsedItems: [RegisterItem] {
+        (block.props["items"]?.arrayValue ?? []).compactMap { raw in
+            guard let obj = raw.objectValue,
+                  let id = obj.string("id"), !id.isEmpty,
+                  let title = obj.string("title"), !title.isEmpty else { return nil }
+            var facets: [String: String] = [:]
+            if let fObj = obj["facets"]?.objectValue {
+                for (k, v) in fObj {
+                    if let str = v.displayString.nilIfEmpty { facets[k] = str }
+                }
+            }
+            let fields: [(label: String, value: String)] = (obj["fields"]?.arrayValue ?? []).compactMap { entry in
+                guard let f = entry.objectValue,
+                      let label = f.string("label")?.nilIfEmpty,
+                      let value = f["value"]?.displayString.nilIfEmpty else { return nil }
+                return (label, value)
+            }
+            return RegisterItem(
+                id: id,
+                code: obj.string("code")?.nilIfEmpty,
+                title: title,
+                summary: obj.string("summary")?.nilIfEmpty,
+                status: obj.string("status")?.nilIfEmpty,
+                severity: obj.string("severity")?.nilIfEmpty,
+                tone: obj.string("tone")?.nilIfEmpty,
+                bugId: obj.string("bugId")?.nilIfEmpty,
+                imageUrl: obj.string("imageUrl")?.nilIfEmpty.flatMap(URL.init(string:)),
+                imageCaption: obj.string("imageCaption")?.nilIfEmpty,
+                facets: facets,
+                fields: fields
+            )
+        }
+    }
+
+    private func buildFacets(from items: [RegisterItem]) -> [FacetDef] {
+        var declared: [(key: String, label: String)] = []
+        if let rawFacets = block.props["facets"]?.arrayValue, !rawFacets.isEmpty {
+            for raw in rawFacets {
+                guard let obj = raw.objectValue, let key = obj.string("key")?.nilIfEmpty else { continue }
+                if !declared.contains(where: { $0.key == key }) {
+                    let label = obj.string("label")?.nilIfEmpty ?? key.replacingOccurrences(of: "_", with: " ").capitalized
+                    declared.append((key, label))
+                }
+            }
+        } else {
+            var seen: Set<String> = []
+            for item in items {
+                for k in item.facets.keys.sorted() where !seen.contains(k) && declared.count < 4 {
+                    seen.insert(k)
+                    declared.append((k, k.replacingOccurrences(of: "_", with: " ").capitalized))
+                }
+            }
+            if !seen.contains("severity") && declared.count < 4 && items.contains(where: { $0.severity != nil }) {
+                declared.append(("severity", "Severity"))
+            }
+            if !seen.contains("status") && declared.count < 4 && items.contains(where: { $0.status != nil }) {
+                declared.append(("status", "Status"))
+            }
+        }
+
+        return declared.compactMap { def in
+            var counts: [String: Int] = [:]
+            for item in items {
+                let v = item.facetValue(for: def.key)
+                if !v.isEmpty { counts[v, default: 0] += 1 }
+            }
+            guard !counts.isEmpty else { return nil }
+            let sorted = counts
+                .sorted { lhs, rhs in lhs.value == rhs.value ? lhs.key < rhs.key : lhs.value > rhs.value }
+                .map { (value: $0.key, count: $0.value) }
+            return FacetDef(key: def.key, label: def.label, options: sorted)
+        }
+    }
+
+    private var externalFilter: CmsArtefactStore.CmsRegisterFilterState? {
+        store.registerFilterByBlockId[block.id] ?? store.registerFilterByBlockId["*"]
+    }
+
+    private func applyExternalFilterIfNeeded(_ filter: CmsArtefactStore.CmsRegisterFilterState?) {
+        guard let filter, filter.seq > lastAppliedSeq else { return }
+        lastAppliedSeq = filter.seq
+        search = filter.search ?? ""
+        selectedFacets = filter.facets
+        visibleCount = pageSize
+    }
+
+    var body: some View {
+        let title = block.props.string("title")?.nilIfEmpty ?? "Register"
+        let subtitle = block.props.string("subtitle")?.nilIfEmpty
+        let searchPlaceholder = block.props.string("searchPlaceholder")?.nilIfEmpty ?? "Search items…"
+        let allowDiscuss = block.props.bool("allowDiscuss") ?? true
+        let allowFileBug = block.props.bool("allowFileBug") ?? true
+        let allItems = parsedItems
+        let facetDefs = buildFacets(from: allItems)
+        let query = search.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        let activeFacets = selectedFacets.filter { !$0.value.isEmpty }
+        let filtered = allItems.filter { item in
+            for (fk, fv) in activeFacets {
+                if item.facetValue(for: fk).caseInsensitiveCompare(fv) != .orderedSame { return false }
+            }
+            guard !query.isEmpty else { return true }
+            if item.title.lowercased().contains(query) { return true }
+            if item.code?.lowercased().contains(query) == true { return true }
+            if item.summary?.lowercased().contains(query) == true { return true }
+            if item.status?.lowercased().contains(query) == true { return true }
+            if item.severity?.lowercased().contains(query) == true { return true }
+            if item.bugId?.lowercased().contains(query) == true { return true }
+            if item.facets.values.contains(where: { $0.lowercased().contains(query) }) { return true }
+            if item.fields.contains(where: { $0.label.lowercased().contains(query) || $0.value.lowercased().contains(query) }) { return true }
+            return false
+        }
+        let hasActiveFilters = !query.isEmpty || !activeFacets.isEmpty
+        let shown = Array(filtered.prefix(max(visibleCount, pageSize)))
+        let remaining = max(0, filtered.count - shown.count)
+
+        VStack(alignment: .leading, spacing: 10) {
+            // Header
+            HStack(alignment: .center, spacing: 8) {
+                Label(title, systemImage: "list.bullet.rectangle.portrait")
+                    .font(.ripul(.headline))
+                    .foregroundStyle(.ripul(.text))
+                Text(hasActiveFilters ? "\(filtered.count) of \(allItems.count)" : "\(allItems.count)")
+                    .font(.ripul(.caption).weight(.semibold))
+                    .foregroundStyle(.ripul(.textSecondary))
+                    .padding(.horizontal, 8)
+                    .padding(.vertical, 3)
+                    .background(Color.ripul(.surfaceSunken), in: Capsule())
+                Spacer(minLength: 6)
+                if hasActiveFilters {
+                    Button("Clear") {
+                        search = ""
+                        selectedFacets = [:]
+                        visibleCount = pageSize
+                    }
+                    .font(.ripul(.caption).weight(.semibold))
+                    .foregroundStyle(.ripul(.accent))
+                }
+            }
+
+            if let subtitle {
+                Text(subtitle)
+                    .font(.ripul(.caption))
+                    .foregroundStyle(.ripul(.textSecondary))
+            }
+
+            // Search input
+            HStack(spacing: 8) {
+                Image(systemName: "magnifyingglass")
+                    .font(.ripul(.caption))
+                    .foregroundStyle(.ripul(.textSecondary))
+                TextField(searchPlaceholder, text: $search)
+                    .font(.ripul(.subheadline))
+                    #if os(iOS)
+                    .textInputAutocapitalization(.never)
+                    #endif
+                    .autocorrectionDisabled()
+                if !search.isEmpty {
+                    Button {
+                        search = ""
+                    } label: {
+                        Image(systemName: "xmark.circle.fill")
+                            .font(.ripul(.caption))
+                            .foregroundStyle(.ripul(.textSecondary))
+                    }
+                    .buttonStyle(.plain)
+                }
+            }
+            .padding(.horizontal, 10)
+            .padding(.vertical, 8)
+            .background(Color.ripul(.surfaceSunken), in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+            .overlay(
+                RoundedRectangle(cornerRadius: 10, style: .continuous)
+                    .stroke(Color.ripul(.separator), lineWidth: 1)
+            )
+
+            // Facet filter pills (skip horizontal ScrollView when there is only 1 facet)
+            if facetDefs.count == 1, let onlyFacet = facetDefs.first {
+                facetMenuPill(onlyFacet)
+            } else if facetDefs.count > 1 {
+                ScrollView(.horizontal, showsIndicators: false) {
+                    HStack(spacing: 8) {
+                        ForEach(facetDefs) { facet in
+                            facetMenuPill(facet)
+                        }
+                    }
+                }
+            }
+
+            // Rows
+            if filtered.isEmpty {
+                VStack(alignment: .leading, spacing: 8) {
+                    Text("No items match the current search and filters.")
+                        .font(.ripul(.caption))
+                        .foregroundStyle(.ripul(.textSecondary))
+                    if hasActiveFilters {
+                        Button("Reset filters") {
+                            search = ""
+                            selectedFacets = [:]
+                            visibleCount = pageSize
+                        }
+                        .font(.ripul(.caption).weight(.semibold))
+                        .foregroundStyle(.ripul(.accent))
+                    }
+                }
+                .padding(12)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .background(Color.ripul(.surfaceSunken), in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+            } else {
+                VStack(spacing: 8) {
+                    ForEach(shown) { item in
+                        registerItemRow(item, allowDiscuss: allowDiscuss, allowFileBug: allowFileBug)
+                    }
+                }
+                if remaining > 0 {
+                    Button {
+                        visibleCount += pageSize
+                    } label: {
+                        Text("Show more (\(remaining) remaining)")
+                            .font(.ripul(.caption).weight(.semibold))
+                            .frame(maxWidth: .infinity)
+                    }
+                    .buttonStyle(.bordered)
+                    .controlSize(.small)
+                }
+            }
+        }
+        .padding(14)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(Color.ripul(.surface), in: RoundedRectangle(cornerRadius: 14, style: .continuous))
+        .overlay(
+            RoundedRectangle(cornerRadius: 14, style: .continuous)
+                .stroke(Color.ripul(.separator), lineWidth: 1)
+        )
+        .uiKitIdentifier("CmsArtefact.register")
+        .onAppear {
+            visibleCount = pageSize
+            applyExternalFilterIfNeeded(externalFilter)
+        }
+        .onChange(of: externalFilter) { _, next in
+            applyExternalFilterIfNeeded(next)
+        }
+        .onChange(of: search) { _, _ in
+            visibleCount = pageSize
+        }
+    }
+
+    private func facetMenuPill(_ facet: FacetDef) -> some View {
+        let activeValue = selectedFacets[facet.key]
+        let isActive = activeValue != nil && !(activeValue ?? "").isEmpty
+        return Menu {
+            Button {
+                selectedFacets.removeValue(forKey: facet.key)
+                visibleCount = pageSize
+            } label: {
+                if !isActive {
+                    Label("All \(facet.label.lowercased())", systemImage: "checkmark")
+                } else {
+                    Text("All \(facet.label.lowercased())")
+                }
+            }
+            ForEach(facet.options, id: \.value) { opt in
+                Button {
+                    selectedFacets[facet.key] = opt.value
+                    visibleCount = pageSize
+                } label: {
+                    if activeValue == opt.value {
+                        Label("\(opt.value) (\(opt.count))", systemImage: "checkmark")
+                    } else {
+                        Text("\(opt.value) (\(opt.count))")
+                    }
+                }
+            }
+        } label: {
+            HStack(spacing: 5) {
+                Text(isActive ? "\(facet.label): \(activeValue ?? "")" : facet.label)
+                    .font(.ripul(.caption).weight(isActive ? .semibold : .regular))
+                    .lineLimit(1)
+                Image(systemName: "chevron.down")
+                    .font(.ripulIcon(size: 9, weight: .semibold))
+            }
+            .foregroundStyle(isActive ? Color.ripul(.onAccent) : Color.ripul(.text))
+            .padding(.horizontal, 11)
+            .padding(.vertical, 6)
+            .background(isActive ? Color.ripul(.accent) : Color.ripul(.surfaceSunken), in: Capsule())
+            .overlay(
+                Capsule().stroke(isActive ? Color.clear : Color.ripul(.separator), lineWidth: 1)
+            )
+        }
+    }
+
+    private func registerItemRow(_ item: RegisterItem, allowDiscuss: Bool, allowFileBug: Bool) -> some View {
+        let isExpanded = expandedIds.contains(item.id)
+        let compositeKey = "\(block.id):\(item.id)"
+        let regItemKey = "reg:\(compositeKey)"
+        let filedBug = store.filedBugsByRegisterItem[compositeKey]
+        let resolvedBug = filedBug ?? item.bugId.flatMap { store.resolveBug($0) }
+        let bugBadge = resolvedBug.map { "B\($0.number)" } ?? item.bugId
+        let thread = store.threadsByItemKey[regItemKey]
+        let msgCount = thread?.messageCount ?? 0
+        let accent: Color = {
+            if let t = item.tone, t != "default" { return cmsArtefactToneColor(t) }
+            if let sev = item.severity { return cmsRegisterChipTint(sev) }
+            return .ripul(.separator)
+        }()
+        let canDiscuss = store.canRun && allowDiscuss
+        let canFileBug = store.canRun && allowFileBug && resolvedBug == nil && item.bugId == nil
+        let isFiling = filingItemId == item.id
+
+        return HStack(alignment: .top, spacing: 10) {
+            Capsule()
+                .fill(accent)
+                .frame(width: 3)
+                .padding(.vertical, 4)
+
+            VStack(alignment: .leading, spacing: 8) {
+                Button {
+                    if isExpanded { expandedIds.remove(item.id) }
+                    else { expandedIds.insert(item.id) }
+                } label: {
+                    VStack(alignment: .leading, spacing: 6) {
+                        HStack(alignment: .top, spacing: 6) {
+                            if let code = item.code {
+                                Text(code)
+                                    .font(.ripul(.caption2).monospaced().weight(.bold))
+                                    .foregroundStyle(.ripul(.text))
+                                    .padding(.horizontal, 6)
+                                    .padding(.vertical, 2)
+                                    .background(Color.ripul(.surface), in: RoundedRectangle(cornerRadius: 5, style: .continuous))
+                                    .overlay(
+                                        RoundedRectangle(cornerRadius: 5, style: .continuous)
+                                            .stroke(Color.ripul(.separator), lineWidth: 1)
+                                    )
+                            }
+                            Text(item.title)
+                                .font(.ripul(.subheadline).weight(.semibold))
+                                .foregroundStyle(.ripul(.text))
+                                .multilineTextAlignment(.leading)
+                            Spacer(minLength: 4)
+                            if item.imageUrl != nil {
+                                Image(systemName: "photo")
+                                    .font(.ripul(.caption2))
+                                    .foregroundStyle(.ripul(.textSecondary))
+                            }
+                            Image(systemName: isExpanded ? "chevron.up" : "chevron.down")
+                                .font(.ripul(.caption2))
+                                .foregroundStyle(.ripul(.textSecondary))
+                        }
+
+                        if let summary = item.summary {
+                            Text(summary)
+                                .font(.ripul(.caption))
+                                .foregroundStyle(.ripul(.textSecondary))
+                                .multilineTextAlignment(.leading)
+                        }
+                    }
+                }
+                .buttonStyle(.plain)
+
+                // Metadata chips & live bug/thread pills
+                HStack(spacing: 6) {
+                    if let sev = item.severity {
+                        let tint = cmsRegisterChipTint(sev)
+                        Text(sev)
+                            .font(.ripul(.caption2).weight(.semibold))
+                            .foregroundStyle(tint)
+                            .padding(.horizontal, 7)
+                            .padding(.vertical, 2)
+                            .background(tint.opacity(0.14), in: Capsule())
+                    }
+                    if let status = item.status {
+                        let tint = cmsRegisterChipTint(status)
+                        Text(status)
+                            .font(.ripul(.caption2).weight(.semibold))
+                            .foregroundStyle(tint)
+                            .padding(.horizontal, 7)
+                            .padding(.vertical, 2)
+                            .background(tint.opacity(0.10), in: Capsule())
+                            .overlay(Capsule().stroke(tint.opacity(0.30), lineWidth: 0.75))
+                    }
+                    if let area = item.facets["area"] ?? item.facets["domain"] ?? item.facets.values.first {
+                        Text(area)
+                            .font(.ripul(.caption2))
+                            .foregroundStyle(.ripul(.textSecondary))
+                            .lineLimit(1)
+                            .padding(.horizontal, 7)
+                            .padding(.vertical, 2)
+                            .background(Color.ripul(.surface), in: Capsule())
+                    }
+                    if let bugBadge {
+                        Button {
+                            onOpenBug(resolvedBug?.id ?? item.bugId ?? bugBadge)
+                        } label: {
+                            Label(bugBadge, systemImage: "ladybug")
+                                .font(.ripul(.caption2).weight(.bold))
+                                .foregroundStyle(.ripul(.accent))
+                                .padding(.horizontal, 7)
+                                .padding(.vertical, 2)
+                                .background(Color.ripul(.accent).opacity(0.12), in: Capsule())
+                        }
+                        .buttonStyle(.plain)
+                    }
+                    if msgCount > 0 {
+                        Label("\(msgCount)", systemImage: "bubble.left")
+                            .font(.ripul(.caption2).weight(.semibold))
+                            .foregroundStyle(.ripul(.textSecondary))
+                    }
+                }
+
+                if isExpanded {
+                    VStack(alignment: .leading, spacing: 10) {
+                        Divider()
+                        if !item.fields.isEmpty {
+                            VStack(alignment: .leading, spacing: 6) {
+                                ForEach(Array(item.fields.enumerated()), id: \.offset) { _, field in
+                                    VStack(alignment: .leading, spacing: 2) {
+                                        Text(field.label)
+                                            .font(.ripul(.caption2).weight(.bold))
+                                            .foregroundStyle(.ripul(.textSecondary))
+                                        Text(field.value)
+                                            .font(.ripul(.caption))
+                                            .foregroundStyle(.ripul(.text))
+                                            .textSelection(.enabled)
+                                    }
+                                }
+                            }
+                        }
+
+                        if let imageUrl = item.imageUrl {
+                            let attachment = NativeChatImageAttachment(
+                                id: "\(block.id)-\(item.id)-img",
+                                mediaType: "image/jpeg",
+                                url: imageUrl.absoluteString,
+                                name: item.imageCaption ?? item.title
+                            )
+                            Button {
+                                onOpenImage(NativeChatImageGallery(attachments: [attachment], initialIndex: 0))
+                            } label: {
+                                VStack(alignment: .leading, spacing: 4) {
+                                    AsyncImage(url: imageUrl) { phase in
+                                        switch phase {
+                                        case .success(let image):
+                                            image.resizable().scaledToFit()
+                                        default:
+                                            Color.ripul(.surface).overlay(ProgressView())
+                                        }
+                                    }
+                                    .frame(maxWidth: .infinity, minHeight: 100, maxHeight: 200)
+                                    .background(Color.ripul(.surface))
+                                    .overlay(alignment: .bottomTrailing) {
+                                        Image(systemName: "arrow.up.left.and.arrow.down.right")
+                                            .font(.ripulIcon(size: 10, weight: .semibold))
+                                            .foregroundStyle(.ripul(.text))
+                                            .padding(5)
+                                            .background(Color.ripul(.surface).opacity(0.85), in: Capsule())
+                                            .padding(6)
+                                    }
+                                    if let cap = item.imageCaption {
+                                        Text(cap)
+                                            .font(.ripul(.caption2))
+                                            .foregroundStyle(.ripul(.textSecondary))
+                                            .padding(.horizontal, 6)
+                                            .padding(.bottom, 4)
+                                    }
+                                }
+                                .background(Color.ripul(.surface), in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+                                .overlay(
+                                    RoundedRectangle(cornerRadius: 10, style: .continuous)
+                                        .stroke(Color.ripul(.separator), lineWidth: 1)
+                                )
+                            }
+                            .buttonStyle(.plain)
+                        }
+
+                        if canDiscuss || canFileBug {
+                            HStack(spacing: 8) {
+                                if canDiscuss {
+                                    let discussTitle = item.code.map { "\($0): \(item.title)" } ?? item.title
+                                    Button {
+                                        onOpenThread(regItemKey, discussTitle, resolvedBug?.id ?? item.bugId, nil, item.summary)
+                                    } label: {
+                                        if openingThreadKey == regItemKey {
+                                            ProgressView().controlSize(.small)
+                                        } else {
+                                            Label(msgCount > 0 ? "Discuss (\(msgCount))" : "Discuss", systemImage: "bubble.left.and.bubble.right")
+                                                .font(.ripul(.caption).weight(.semibold))
+                                        }
+                                    }
+                                    .buttonStyle(.bordered)
+                                    .controlSize(.small)
+                                }
+                                if canFileBug {
+                                    Button {
+                                        guard !isFiling else { return }
+                                        filingItemId = item.id
+                                        Task {
+                                            defer { filingItemId = nil }
+                                            _ = await store.createBugFromRegisterItem(
+                                                blockId: block.id,
+                                                itemId: item.id,
+                                                code: item.code,
+                                                title: item.title,
+                                                summary: item.summary,
+                                                severity: item.severity,
+                                                area: item.facets["area"] ?? item.facets["domain"] ?? item.facets["module"],
+                                                fields: item.fields
+                                            )
+                                        }
+                                    } label: {
+                                        if isFiling {
+                                            ProgressView().controlSize(.small)
+                                        } else {
+                                            Label("File as bug", systemImage: "ladybug")
+                                                .font(.ripul(.caption).weight(.semibold))
+                                        }
+                                    }
+                                    .buttonStyle(.bordered)
+                                    .controlSize(.small)
+                                    .disabled(isFiling)
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        .padding(11)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(Color.ripul(.surfaceSunken), in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+        .overlay(
+            RoundedRectangle(cornerRadius: 12, style: .continuous)
+                .stroke(Color.ripul(.separator), lineWidth: 1)
         )
     }
 }

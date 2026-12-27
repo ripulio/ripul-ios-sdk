@@ -663,7 +663,10 @@ struct CmsPageBody: View {
             }
         }
         .modifier(CmsPagePlaceModifier(pageId: page.id))
-        .onAppear { runtime.selling?.shown(page) }
+        .onAppear {
+            runtime.selling?.shown(page)
+            runtime.pageOpenedSubject.send(page.slug)
+        }
         .onChange(of: page.slug) { _, _ in runtime.selling?.shown(page) }
         .modifier(CmsStickyCommentsHostModifier(blocks: page.blocks, runtime: runtime))
         #if os(iOS)
@@ -1860,6 +1863,8 @@ final class CmsPageLoader: ObservableObject {
         runtime.setWidgets(widgets)
         let autoRuns = portal?.autoRuns ?? .null
         if runtime.autoRuns.value != autoRuns { runtime.autoRuns.value = autoRuns }
+        let analytics = portal?.analytics ?? .null
+        if runtime.analytics.value != analytics { runtime.analytics.value = analytics }
     }
 
     /// The site's operations for a host that runs them on the device. False when the site's can't be run at all:

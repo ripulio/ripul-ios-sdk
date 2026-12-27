@@ -216,3 +216,41 @@ package struct CmsRipulBuildBlockView: View {
         self.block = block
     }
 }
+
+package struct CmsRipulMetersBlockView: View {
+    package let block: CmsBlock
+    package var body: some View {
+        let title = block.props.string("title") ?? "Readiness meters"
+        HStack(spacing: 8) {
+            Image(systemName: "gauge.with.dots.needle.67percent").foregroundStyle(.ripul(.accent))
+            Text(title).font(.ripul(.subheadline).weight(.semibold))
+            Spacer()
+        }
+        .padding(12)
+        .background(Color.ripul(.surface), in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+        .overlay(RoundedRectangle(cornerRadius: 12, style: .continuous).stroke(Color.ripul(.separator), lineWidth: 1))
+    }
+
+    package init(block: CmsBlock) {
+        self.block = block
+    }
+}
+
+package struct CmsRipulRegisterBlockView: View {
+    package let block: CmsBlock
+    package var body: some View {
+        let title = block.props.string("title") ?? "Register"
+        HStack(spacing: 8) {
+            Image(systemName: "list.bullet.rectangle.portrait").foregroundStyle(.ripul(.accent))
+            Text(title).font(.ripul(.subheadline).weight(.semibold))
+            Spacer()
+        }
+        .padding(12)
+        .background(Color.ripul(.surface), in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+        .overlay(RoundedRectangle(cornerRadius: 12, style: .continuous).stroke(Color.ripul(.separator), lineWidth: 1))
+    }
+
+    package init(block: CmsBlock) {
+        self.block = block
+    }
+}
