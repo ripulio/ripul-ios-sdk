@@ -4937,6 +4937,24 @@
       "sha": "9f63e9201e2d2eebf965e3b78164215c0951a441",
       "subject": "RipulFirebase 0.2.0",
       "timestamp": "2026-12-27T13:18:51.000Z"
+    },
+    {
+      "repo": "1",
+      "sha": "d679d93c26f4ff03912fc85cde60f703a95297f1",
+      "subject": "fix(cms): register local image source suppressions on load and refresh chain images live; widen RipulFirebase Firebase range",
+      "timestamp": "2026-12-27T13:31:42.000Z"
+    },
+    {
+      "repo": "ripul-ios-firebase",
+      "sha": "e3e008ea7cf8ca38d0ee3ec4b6fc6181452e8771",
+      "subject": "RipulFirebase 0.2.1",
+      "timestamp": "2026-12-27T13:31:47.000Z"
+    },
+    {
+      "repo": "ripul-ios-sdk",
+      "sha": "30be8d0e73ead5518d7601fde7f2f74abc9355fc",
+      "subject": "Release v0.10.18 — sync from monorepo RipulAgent SDK",
+      "timestamp": "2026-12-27T13:37:00.000Z"
     }
   ],
   "composerGoal": "Auditing remaining wac parity gaps",
@@ -6141,5 +6159,5 @@
     }
   ],
   "tags": [],
-  "updatedAt": "2026-12-27T13:20:27.417Z"
+  "updatedAt": "2026-12-27T13:37:03.574Z"
 }
