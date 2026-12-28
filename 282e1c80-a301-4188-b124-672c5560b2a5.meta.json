@@ -5045,6 +5045,24 @@
       "sha": "1a31b32c984dbf6714bfddbeb4b3903c4832a7f5",
       "subject": "Release v0.10.19 — sync from monorepo RipulAgent SDK",
       "timestamp": "2026-12-27T23:59:50.000Z"
+    },
+    {
+      "repo": "1",
+      "sha": "74bc440c9144fb688d2302b21314d719e1776d8e",
+      "subject": "chore(sdk): bump RipulAgent to 0.10.19 and sync GAP-67 & GAP-24 live layout",
+      "timestamp": "2026-12-28T00:04:05.000Z"
+    },
+    {
+      "repo": "1",
+      "sha": "d4f84a36600aa25d30645cd297b33627db7851b3",
+      "subject": "CMS forms & trails: apply form.save to standardSubmit and add Firestore trail fetch",
+      "timestamp": "2026-12-28T01:00:17.000Z"
+    },
+    {
+      "repo": "ripul-ios-sdk",
+      "sha": "bba16daeb848ab76e1c5824e83c2b4f8902614c4",
+      "subject": "Release v0.10.20 — sync from monorepo RipulAgent SDK",
+      "timestamp": "2026-12-28T01:00:24.000Z"
     }
   ],
   "composerGoal": "5h deep wac vs WAC Next parity run",
@@ -6291,5 +6309,5 @@
     }
   ],
   "tags": [],
-  "updatedAt": "2026-12-28T00:01:05.249Z"
+  "updatedAt": "2026-12-28T01:00:27.813Z"
 }
