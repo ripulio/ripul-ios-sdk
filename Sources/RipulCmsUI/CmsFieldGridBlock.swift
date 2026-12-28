@@ -478,7 +478,7 @@ struct CmsFieldGridBlockView: View {
         let cfg = field.image ?? [:]
         let fit = cfg.string("fit") ?? "cover"
         let shape = cfg.string("shape") ?? "rounded"
-        let urlString = (row?[field.valueFrom]?.stringValue ?? "").trimmingCharacters(in: .whitespaces)
+        let urlString = CmsPictureAddress.address(row?[field.valueFrom])
         let chain = CmsCalendarDecorations.imageChain(cfg["chain"])
         if !chain.isEmpty {
             // An image chain: the picture comes from the site's image source

@@ -22,7 +22,7 @@ actor CmsImageCache {
     private let session: URLSession
     private let transient: URLSession
     private var flights = [String: Task<CmsPlatformImage, Error>]()
-    private static let maxBytes = 4 * 1024 * 1024
+    static let maxBytes = 4 * 1024 * 1024
 
     init(transport: URLSession? = nil, directory: URL? = nil, memoryLimit: Int = 20 * 1024 * 1024) {
         memory = Memory(limit: memoryLimit)
@@ -50,9 +50,11 @@ actor CmsImageCache {
     }
 
     /// Decode before publishing, with a pixel bound even for tiny compressed files.
-    static func decode(_ bytes: Data) -> CmsPlatformImage? {
+    static func decode(_ bytes: Data) -> CmsPlatformImage? { decode(bytes, limit: maxBytes) }
+
+    static func decode(_ bytes: Data, limit: Int) -> CmsPlatformImage? {
         precondition(!Thread.isMainThread)
-        guard bytes.count <= maxBytes, let source = CGImageSourceCreateWithData(bytes as CFData, nil),
+        guard bytes.count <= limit, let source = CGImageSourceCreateWithData(bytes as CFData, nil),
               let bitmap = CGImageSourceCreateThumbnailAtIndex(source, 0, [
                 kCGImageSourceCreateThumbnailFromImageAlways: true,
                 kCGImageSourceCreateThumbnailWithTransform: true,
@@ -66,7 +68,13 @@ actor CmsImageCache {
         #endif
     }
 
-    func localImage(_ bytes: Data) -> CmsPlatformImage? { Self.decode(bytes) }
+    func localImage(_ bytes: Data, limit: Int = CmsImageCache.maxBytes) -> CmsPlatformImage? { Self.decode(bytes, limit: limit) }
+
+    /// A form's photo that is in the row itself.
+    func image(inDataURL address: String) -> CmsPlatformImage? {
+        guard let comma = address.firstIndex(of: ","), let bytes = Data(base64Encoded: String(address[address.index(after: comma)...]), options: .ignoreUnknownCharacters) else { return nil }
+        return Self.decode(bytes, limit: 25 * 1024 * 1024)
+    }
 
     private func remember(_ image: CmsPlatformImage, at address: String) {
         let size = image.size
@@ -124,6 +132,8 @@ actor CmsImageCache {
 /// A memory hit is visible on the very first body evaluation.
 struct CmsRemoteImage<Content: View>: View {
     let url: URL?
+    /// The page's, for a picture in one of the site's file stores or in the row itself (`CmsPictureAddress`).
+    var runtime: CmsRuntime? = nil
     @ViewBuilder let content: (AsyncImagePhase) -> Content
     @State private var delivered: (URL, AsyncImagePhase)?
 
@@ -131,7 +141,12 @@ struct CmsRemoteImage<Content: View>: View {
         content(phase).task(id: url) {
             guard let url else { delivered = nil; return }
             do {
-                let image = try await CmsImageCache.shared.image(url)
+                let image: CmsPlatformImage
+                if url.scheme == "https" || url.scheme == "http" || runtime == nil {
+                    image = try await CmsImageCache.shared.image(url)
+                } else if let runtime, let own = await CmsMarkerImageCache.forPage(runtime).image(.url(url.absoluteString), size: 0) {
+                    image = own
+                } else { throw URLError(.fileDoesNotExist) }
                 if !Task.isCancelled { delivered = (url, .success(Image(cmsPlatformImage: image))) }
             } catch {
                 if !Task.isCancelled { delivered = (url, .failure(error)) }

@@ -1,4 +1,5 @@
 import Foundation
+import RipulCmsCore
 
 // MARK: - Inline CMS blocks in chat streams (twin of packages/shared-types/src/cmsChatBlocks.ts)
 
@@ -27,6 +28,12 @@ public struct CmsChatKpiItem: Equatable {
     public let value: CmsJSON
     public let format: String?
     public let subtitle: String?
+    /// How much it has changed, as written or worked out from `previous`; what it is to reach (CmsKpiFigures).
+    public var change: String? = nil
+    public var previous: String? = nil
+    public var rising: String? = nil
+    public var goal: String? = nil
+    public var goalLabel: String? = nil
 
     public var formattedValue: String {
         let raw = value.displayString
@@ -36,6 +43,26 @@ public struct CmsChatKpiItem: Equatable {
             return formatted.isEmpty ? "—" : formatted
         }
         return raw
+    }
+
+    var changeShown: CmsKpiFigures.Change? {
+        CmsKpiFigures.change(value: value.displayString, written: change ?? "", previous: previous ?? "", rising: rising)
+    }
+
+    var goalShown: (share: CmsKpiFigures.Goal, label: String)? {
+        guard let goal, let share = CmsKpiFigures.goal(value: value.displayString, goal: goal) else { return nil }
+        return (share, goalLabel ?? "Goal \(format.map { CmsFormatValue.apply(goal, pattern: $0) } ?? goal)")
+    }
+
+    /// The parts of a figure beyond its number, read the same way whatever the number is.
+    mutating func readFigure(_ raw: [String: CmsJSON]) {
+        func shown(_ key: String) -> String? {
+            guard let v = raw[key], v != .null else { return nil }
+            let text = v.displayString.trimmingCharacters(in: .whitespacesAndNewlines)
+            return text.isEmpty ? nil : text
+        }
+        (change, previous, goal, goalLabel) = (shown("change"), shown("previous"), shown("goal"), shown("goalLabel"))
+        rising = shown("rising").flatMap { ["good", "bad", "neutral"].contains($0) ? $0 : nil }
     }
 }
 
@@ -449,24 +476,16 @@ public enum CmsChatBlocks {
                   let label = nonEmpty(obj["label"]),
                   let val = obj["value"]
             else { continue }
+            let value: CmsJSON
             switch val {
-            case .number(let n) where n.isFinite:
-                items.append(CmsChatKpiItem(
-                    label: label,
-                    value: .number(n),
-                    format: nonEmpty(obj["format"]),
-                    subtitle: nonEmpty(obj["subtitle"])
-                ))
+            case .number(let n) where n.isFinite: value = .number(n)
             case .string(let s) where !s.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty:
-                items.append(CmsChatKpiItem(
-                    label: label,
-                    value: .string(s.trimmingCharacters(in: .whitespacesAndNewlines)),
-                    format: nonEmpty(obj["format"]),
-                    subtitle: nonEmpty(obj["subtitle"])
-                ))
-            default:
-                continue
+                value = .string(s.trimmingCharacters(in: .whitespacesAndNewlines))
+            default: continue
             }
+            var item = CmsChatKpiItem(label: label, value: value, format: nonEmpty(obj["format"]), subtitle: nonEmpty(obj["subtitle"]))
+            item.readFigure(obj)
+            items.append(item)
         }
         guard !items.isEmpty else {
             return .invalid("items must contain at least one valid KPI")

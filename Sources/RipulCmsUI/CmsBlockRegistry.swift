@@ -43,7 +43,15 @@ public enum CmsBlockRegistry {
         "subscriptions@1",
         "input.markdown",
         "input.tags",
+        "input.image@1",
+        "input.file@1",
+        "input.signature@1",
+        "input.scan@1",
+        "input.rating@1",
+        "input.location@1",
+        "input.store@1",
         "input.fallback@1",
+        "form.finishLater@1",
         "block.component@1",
         "block.component.slots@1",
         "node.image.loadedBackground@1",
@@ -69,6 +77,15 @@ public enum CmsBlockRegistry {
         "host.data@1",
         "mutation.conflict@1",
         "pageTabs.pills@1",
+        // A tab that shows another page; a figure's change and goal; names written on a calendar's days.
+        "block.pageTabs.page@1",
+        "block.kpiStrip.change@1",
+        "block.simpleCalendar.names@1",
+        // A free time chosen in a form, and an action that is paid for before it runs.
+        "choice.times@1",
+        "action.payment@1",
+        // Rows as pins, one place, a numbered round or a trail.
+        "block.map@1",
         "block.ripulBug@1",
         "block.ripulBugList@1",
         "block.ripulQuestion@1",
@@ -142,6 +159,7 @@ public enum CmsBlockRegistry {
         map["fieldGrid"] = { block, _ in AnyView(CmsFieldGridBlockView(block: block)) }
         map["modal"] = { block, _ in AnyView(CmsModalBlockView(block: block)) }
         map["recordNavigator"] = { block, _ in AnyView(CmsRecordNavigatorBlockView(block: block)) }
+        map["map"] = { block, _ in AnyView(CmsMapBlockView(block: block)) }
         map["trailMap"] = { block, _ in AnyView(CmsTrailMapBlockView(block: block)) }
         map["featurePanel"] = { block, _ in AnyView(CmsFeaturePanelBlockView(block: block)) }
         map["stepProgress"] = { block, _ in AnyView(CmsStepProgressBlockView(block: block)) }
@@ -367,7 +385,7 @@ struct CmsBlockView: View {
     /// want taps to reach the deepest nested child first; empty space still
     /// selects the container itself.
     private var isContainer: Bool {
-        ["section", "container", "filterScope", "template", "sidebar", "pageOutlet", "modal", "recordNavigator", "trailMap", "fieldGrid"]
+        ["section", "container", "filterScope", "template", "sidebar", "pageOutlet", "modal", "recordNavigator", "map", "trailMap", "fieldGrid"]
             .contains(block.type)
     }
 }

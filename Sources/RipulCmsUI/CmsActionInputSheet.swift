@@ -194,6 +194,21 @@ struct CmsActionInputSheet: View {
 
     @ViewBuilder
     private func field(_ input: CmsActionInputDef) -> some View {
+        #if os(iOS)
+        Group { plainField(input) }
+            .modifier(CmsScanning(theme: runtime.theme, input: input, value: textBinding(input.name), choices: {
+                guard CmsActionForm.control(for: input) == .choice else { return nil }
+                guard let query = input.optionsQuery else { return .init(rows: (input.options?.choices ?? []).map { ["value": .string($0.value)] }, valueColumn: "value") }
+                if case .ok(let result) = runtime.state(for: query.querySlug) { return .init(rows: result.rows, valueColumn: query.valueColumn) }
+                return .init(rows: nil, valueColumn: query.valueColumn)
+            }))
+        #else
+        plainField(input)
+        #endif
+    }
+
+    @ViewBuilder
+    private func plainField(_ input: CmsActionInputDef) -> some View {
         let label = input.displayLabel
         switch CmsActionForm.control(for: input) {
         case .toggle:
@@ -249,6 +264,22 @@ struct CmsActionInputSheet: View {
             .onAppear {
                 if let query = input.optionsQuery { runtime.ensureLoaded(query.querySlug) }
             }
+        case .file:
+            #if os(iOS)
+            CmsFileAnswerField(runtime: runtime, input: input, answer: Binding(
+                get: { CmsActionForm.fileAnswer(draft[input.name]) },
+                set: { draft[input.name] = $0.map { .preserved($0) } ?? .text(""); failure = nil }))
+            #else
+            Text("Open this form on an iPhone to add \(label).")
+            #endif
+        case .rating:
+            #if os(iOS)
+            CmsRatingField(theme: runtime.theme, input: input, text: textBinding(input.name))
+            #endif
+        case .location:
+            #if os(iOS)
+            CmsPlaceField(theme: runtime.theme, input: input, text: textBinding(input.name))
+            #endif
         case .unsupported, .list, .dates:
             // A list or a set of days is entered in the record form (CmsRecordFormSheet).
             VStack(alignment: .leading, spacing: 2) {

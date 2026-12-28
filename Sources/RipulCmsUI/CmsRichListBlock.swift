@@ -423,6 +423,15 @@ struct CmsRichListSpec: Equatable {
         var rowGap: CGFloat
         var fillsRowHeight: Bool
 
+        /// Reduces fixed-column tile grids at Accessibility Dynamic Type sizes so
+        /// card titles and descriptions never break mid-word on narrow phone widths.
+        static func effectiveColumns(requested: Int, dynamicTypeSize: DynamicTypeSize) -> Int {
+            let base = Swift.max(1, requested)
+            guard dynamicTypeSize.isAccessibilitySize else { return base }
+            if dynamicTypeSize >= .accessibility3 { return 1 }
+            return Swift.min(base, 2)
+        }
+
         init?(_ json: CmsJSON?) {
             guard let o = json?.objectValue else { return nil }
             columns = o.double("columns").flatMap { d in
@@ -1171,7 +1180,9 @@ private struct CmsRichListBody: View, Equatable {
             if let grid = spec.grid, (grid.columns != nil || gridMinWidth != nil) {
                 gridCollection(
                     entries: allEntries,
-                    mode: grid.columns.map { .fixed($0) } ?? .adaptive(minimum: gridMinWidth ?? 150),
+                    mode: grid.columns.map {
+                        .fixed(CmsRichListSpec.Grid.effectiveColumns(requested: $0, dynamicTypeSize: dynamicTypeSize))
+                    } ?? .adaptive(minimum: gridMinWidth ?? 150),
                     gap: grid.gap,
                     rowGap: grid.rowGap,
                     fillsRowHeight: grid.fillsRowHeight

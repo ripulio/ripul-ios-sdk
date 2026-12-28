@@ -77,6 +77,7 @@ The shapes and the expression language are the web's, settled in the plan ("Sett
 - **Saving:**
   - Save is enabled once the form is valid, and confirms first when the mutation has a confirm message.
   - Until then it is dimmed and can still be pressed (SDK 0.10.12): each field that keeps it off says so under it, the first comes into view, and VoiceOver says it. It used to be off without a word, and somebody who had missed one line of an address couldn't tell which. A step's Next has always said so, unless the step sets `disableUntilValid`.
+  - **A save the server refuses** says why on the form, and the form goes there, since Save is in the bar and the words may be a screen away (0.10.21). In sight already, nothing moves. VoiceOver says it.
   - A menu for a field that has to be answered offers "Choose" only until it is.
   - After a save the form closes, the mutation's `invalidateQueries` refresh, and its `successMessage` shows as the runtime's notice at the page's foot (`CmsRuntime.showNotice`, drawn by `CmsNoticeView`).
   - `fromComputed` puts a computed value into its input at save.
@@ -84,7 +85,7 @@ The shapes and the expression language are the web's, settled in the plan ("Sett
 - **While a row's record loads** (`load`), the title stays blank with the fields' placeholders, rather than reading the default times.
 - **A summary line's detail is hidden** while any of its slots fills blank (before a job is chosen, "1 h ×" doesn't show), as on the web. The amount is blank then too.
 - **Closing with changes** asks "Discard your changes?", with Discard and Keep editing; the sheet can't be swiped away while it has changes.
-- **Delete** (with `deleteMutationSlug`) runs after that mutation's confirm message ("Delete this?" by default), with the same values (the row's key). `deleteLabel` ("Archive") names the row and the alert's button, as on the web; without it they read "Delete".
+- **Delete** (with `deleteMutationSlug`) runs after that mutation's confirm message ("Delete this?" by default), with the same values (the row's key). `deleteLabel` ("Archive") names the row and the alert's button, as on the web; without it they read "Delete". The mutation's `cancelLabel` ("Keep it") is the other button.
 - **A refusal the host words** (`CmsApiOperationRunner.Refusal`) shows in an alert with those words, and the draft stays as it was.
 
 ## Raised cards
@@ -213,6 +214,21 @@ A list of hours has the same picker without its day (`timeRanges.saved`, `CmsTim
 
 A picked copy is the form's until one of the values it gave changes. While it is, the row that keeps a copy is away. A page that finishes a record (a review) offers no copies. A copy that doesn't fit the form any more says so and fills nothing in.
 
+## A free time, and paying before it is saved
+
+From SDK 0.10.21. Both are the site's configuration, and the server keeps the rules: `chrome-extension/docs/architecture/cmsTimes.md` and `cmsPayments.md`.
+
+- **`choiceStyle: "times"`** on a choice fed by a query of free times (`CmsTimesChoice.swift`): a week of days, and under it the day's times by morning, afternoon and evening. The rules are `CmsTimes.swift`, held to `cmsTimesChoice.cases.json` with the website's.
+  - It opens on the first day with anything free, and asks for a fortnight at a time. What is free is asked for again each time the form opens, and after a save the server refused.
+  - A time somebody else took, while the form was open or since it was left to finish later, is taken back with "That time has gone. Choose another.", and the form goes to it. The record's own stays.
+  - At the largest text the seven days are swiped through and the times stand two to a line. VoiceOver reads a day in full and a time with whose it is.
+- **`action.payment`** (`CmsPayments.swift`): the button says "Continue to payment" where the form gives it no words. The server answers the run with what is due, and `CmsPaymentStep`, on `CmsAppView`, puts it in front of whatever asked: a form's own sheet, an alert just closing, a card. **Pay** opens Stripe's page in Safari inside the app, with Apple Pay; the page closes by itself once the money is in, and the action goes on as after any save.
+  - No card details pass through the app, and it links nothing of Stripe's.
+  - Closing it before paying charges nothing, saves nothing and leaves the form as it was.
+  - A site that takes no real payments has "Pretend to pay £12.50" in its place.
+  - On a phone in Sites it opens on that phone. A host that draws a page without `CmsAppView` has nowhere to show it, and the server says the app has to be updated.
+- **Checks**: `CmsTimesTests`, and `VisitChecks` in `Tests/CmsAppViewHarness` (`ONLY="VisitChecks"`), a made-up museum that books and pays with no server.
+
 ## Photos and files
 
 `attachments` on a compact, multiline text input puts a paperclip beside it and the record's files under it (`CmsFormAttachments.swift`): `{ querySlug, params, add, remove, title, removeMessage }`.
@@ -222,6 +238,28 @@ A picked copy is the form's until one of the values it gave changes. While it is
 - **`file` is a name, not the file.** Declare it `private` in the operation and put it in the body with `localFields`: no function sees it. The host's transport calls `CmsUploads.form(body)`, which gives a form with the file in it, or nil for any other body.
 - **A record that isn't saved yet** can't fill in `params`, so its files wait on the phone. They follow once it is saved, named by what saving answered. If one fails, a note says so and the record stays saved.
 - **The camera** is offered where there is one and the app has an `NSCameraUsageDescription`. A picture goes as its pixels alone, as a JPEG of at most 4096 points a side: nothing of where or when it was taken goes with it. The most a file can be is 20 MB.
+
+## A photo, a file or a signature as an answer
+
+`type: "image"` and `type: "file"`, and `look: "signature"` on an image (28 December 2026; the web's words are in `chrome-extension/docs/architecture/cmsRecordForm.md`, "A photo, a file, a signature, a scan"). These are answers of their own, saved in a column, where `attachments` above keeps files beside a record.
+
+- **The value** is the website's, as text: `{ "name", "mimeType", "size", "dataUrl" }`. `CmsFileAnswer.swift` reads one back, says which files are refused and what a picture is sent as, held to the web's `cmsFileAnswer.cases.json`.
+- **The draft holds that text whole** (`Draft.preserved`), a megabyte for a photo. It is made and read off the main thread, and nothing between passes through it: `validateValues` hands it on, and what the form shows of it (a name, a size, a small picture) is read in a task (`CmsShownFile`). Keep it so: trimming or measuring it as a form is drawn shows in every key typed.
+- **A photo or a file** (`CmsFileField.swift`): a button that asks for the camera, the library or Files, and what was chosen with Replace and Remove. `capture` goes straight to the camera, `user` to the one in front; where there is none, it asks. The camera is offered only where there is one and the app has an `NSCameraUsageDescription`. `accept` decides what Files shows and is checked again after.
+- **A picture is its pixels alone.** It is drawn again, at most `maxDimension` across (1600), so nothing of where or when it was taken goes with it. A small PNG stays a PNG; a GIF and an SVG go as they are.
+- **A signature** (`CmsSignature.swift`): a line to sign on, and a sheet with PencilKit, Clear, Cancel and Done. Dark ink on white in light and dark alike, cut to the ink, 1200 pixels across at most (`cmsSignature.cases.json`). The sheet can't be pulled down: a stroke downwards is part of a name. VoiceOver hands the finger straight to the pad.
+- **Kept in a file store** (`store`): nothing for the app to do. It sends the file as always and the server keeps it, so an app built before `store` works too. What comes back says which file it is; `CmsPictureAddress` (`RipulCmsCore`) makes that `cms-file://<store>/<file>`, and `CmsMarkerImageCache` reads it as the person signed in, wherever a picture is drawn: a layout's `image`, a card, a list row, a record, a grid's image, an image chain. A photo with its bytes in the row is drawn there too, taken out of its text without reading the whole of it as JSON, and decoded off the main thread when it is 64 KB or more.
+- **In a row** of a form these keep their own face, not a tile's. An item of a list input can have them too.
+- **An app built before this** says the input needs a newer app and keeps what the record had. `check_site` can't know the apps in use, so don't make one `required` until the site's own app has it.
+- **To look at them:** `ONLY="FormChecks" bash Tests/CmsAppViewHarness/run.sh <udid>` draws a made-up site with no sign-in (`Forms.json`). A simulator has no camera; its library has photos.
+
+## A scan, a rating and a place
+
+28 December 2026; the words are the web's (`cmsRecordForm.md`, the same section).
+
+- **A scan** (`CmsScan.swift`, `CmsCodeScanner.swift`): `scan` on a text or one choice puts a button beside it. Apple's own scanner reads the code (`DataScannerViewController`, or the camera's reader on an iPad too old for it), or a photo of one does (Vision). Every Vision reader is tried, newest first: only the first runs in a simulator, which has no camera to scan with, so a photo of a code is how to try it there. On a choice the code picks the row, and one no row holds says so. `cmsScan.cases.json`.
+- **A rating** (`CmsRatingField.swift`): stars, hearts or numbers. VoiceOver reads it as one adjustable control. `cmsRating.cases.json`.
+- **A place** (`CmsPlaceField.swift`): the system's own suggestions as an address is typed, "Use where I am" where the app has an `NSLocationWhenInUseUsageDescription`, and a distance round it with `showRadius`. `cmsPlaceAnswer.cases.json`.
 
 ## Computed values
 
@@ -258,6 +296,18 @@ A picked copy is the form's until one of the values it gave changes. While it is
 - **A row form by the row:** `openRowForm.variants: [{ when: { column, equals | in | empty }, mutationSlug, values, load?, deleteMutationSlug?, deleteLabel? }]`. The first whose `when` holds for the tapped row opens instead of the default (`CmsRowFormSpec.form(for:)`, applied when `CmsRecordFormRequest` is made). WAC's Records list opens a holiday's or a sick day's own form.
 - **A card:** `open: { form: { … } }`, the same spec, filled from the card's row.
 - **`load: { querySlug, params }`:** opening runs that query for the row (its params filled from the row) and fills the form from its first row. That's for an endpoint read of one record whose nested items aren't in the list. While it loads, the row's values show as placeholders. A failure says so and offers Try again.
+
+## Finishing it later
+
+`form.finishLater` (`true`, or `{ days }`) lets somebody leave a form and carry on another time. What it means, what is never kept and the server's side are the website's too: [cmsKeptForms.md](../../chrome-extension/docs/architecture/cmsKeptForms.md). On iPhone:
+
+- **As they type** the values are kept on the phone 0.3 s after the last change, and as the app goes to the background (`CmsKeptFormHold`). Each form is a file of its own in Application Support, under a folder for that site and person (`CmsKeptFormStore`): protected while the phone is locked, left out of backups, read and written off the main thread.
+- **Leaving** a form with something new on it asks "Finish it later?": Finish later, Discard, or carry on. Finish later also sends it to the server for somebody signed in. A visitor's stays on the phone.
+- **Opening it again** brings it back, with a line saying when it was started and Start again. A newer copy from another device takes its place. If something has been typed here since, the line offers it instead (Use that one).
+- **It ends** as it is saved, discarded, started again, deleted with its record, or after its days.
+- **The list** is the query `host:kept_forms`; a card opens one with `open: { form: { mutationSlug, kept: "{key}" } }`. The list isn't redrawn while a form is open over it, as redrawing the page would close the form.
+- **Rules:** `CmsKeptForms.swift`, the web's `cmsKeptForms.ts`, held equal by `cmsKeptForms.cases.json` (`CmsKeptFormsTests`). An app that can do it says `form.finishLater@1`; an older one shows the form as it always did.
+- **Looking at it:** `ONLY=KeptFormChecks LOOK=dark bash Tests/CmsAppViewHarness/run.sh <udid> <folder>` draws a made-up site with no sign-in, one of its forms started "elsewhere".
 
 ## Tests and the check
 

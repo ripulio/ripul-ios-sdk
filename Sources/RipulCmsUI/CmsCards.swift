@@ -858,6 +858,11 @@ enum CmsCards {
             let lower = s.lowercased()
             return (lower.hasPrefix("https://") || lower.hasPrefix("http://") || lower.hasPrefix("cms-local-image://")) && !s.contains(where: \.isWhitespace)
         }
+        // A form's picture, by its column or a slot alone.
+        let alone = trimmed.hasPrefix("{") && trimmed.hasSuffix("}") ? String(trimmed.dropFirst().dropLast()) : trimmed
+        if let row, let held = CmsColumnPresentation.field(row, alone), CmsPictureAddress.isAnswer(held) {
+            return out + (CmsCalendarDecorations.picture(at: CmsPictureAddress.address(held)).map { [$0] } ?? [])
+        }
         let filled: String?
         if trimmed.contains("{") {
             // A template first, so an address with slots in it fills too.

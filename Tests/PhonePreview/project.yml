@@ -8,7 +8,11 @@ targets:
   PhonePreview:
     type: application
     platform: iOS
-    sources: [App]
+    sources:
+      - App
+      # Ripul's own look, for `-look ripul-theme`. Not there where the package is checked out alone.
+      - { path: ../../../theme/ripul-theme.json, buildPhase: resources, optional: true }
+      - { path: ../../../theme/fonts, type: folder, buildPhase: resources, optional: true }
     dependencies: [{ package: RipulAgent, product: RipulAgent }, { package: RipulAgent, product: RipulSites }]
     settings:
       base:

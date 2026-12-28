@@ -1,0 +1,245 @@
+{
+ "id": "museum",
+ "landingPageId": "exhibit",
+ "shellPageId": "shell",
+ "queries": [],
+ "mutations": [
+  {
+   "slug": "add_visit",
+   "name": "Site visit",
+   "successMessage": "Visit saved",
+   "action": {
+    "enabled": true,
+    "operation": "insert",
+    "inputs": [
+     {
+      "name": "site",
+      "label": "Site",
+      "type": "string",
+      "required": true
+     },
+     {
+      "name": "day",
+      "label": "Day",
+      "type": "date"
+     },
+     {
+      "name": "tidy",
+      "label": "Walkways are clear",
+      "type": "boolean"
+     },
+     {
+      "name": "exits",
+      "label": "Fire exits open",
+      "type": "boolean"
+     },
+     {
+      "name": "seen",
+      "label": "What you saw",
+      "type": "string",
+      "multiline": true,
+      "placeholder": "Anything somebody should know"
+     },
+     {
+      "name": "gate",
+      "label": "Gate code",
+      "type": "string",
+      "private": true
+     }
+    ],
+    "form": {
+     "finishLater": true,
+     "title": "Site visit {site}",
+     "sections": [
+      {
+       "items": [
+        "site",
+        "day"
+       ]
+      },
+      {
+       "items": [
+        "tidy",
+        "exits"
+       ],
+       "heading": "Checks"
+      },
+      {
+       "items": [
+        "seen",
+        "gate"
+       ],
+       "heading": "Notes"
+      }
+     ]
+    }
+   }
+  },
+  {
+   "slug": "add_repair",
+   "name": "Repair",
+   "successMessage": "Repair reported",
+   "action": {
+    "enabled": true,
+    "operation": "insert",
+    "inputs": [
+     {
+      "name": "what",
+      "label": "What is broken",
+      "type": "string",
+      "required": true
+     },
+     {
+      "name": "room",
+      "label": "Room",
+      "type": "string"
+     },
+     {
+      "name": "urgent",
+      "label": "Somebody could be hurt",
+      "type": "boolean"
+     },
+     {
+      "name": "photo",
+      "label": "Photo",
+      "type": "string"
+     }
+    ],
+    "form": {
+     "finishLater": {
+      "days": 7
+     },
+     "title": "Repair in {room}",
+     "style": "cards",
+     "sectionStyle": "raised",
+     "headingPlacement": "inside",
+     "presentation": "page",
+     "submitLabel": "Report it",
+     "sections": [
+      {
+       "items": [
+        "what",
+        "room"
+       ],
+       "heading": "The repair"
+      },
+      {
+       "items": [
+        "urgent",
+        "photo"
+       ],
+       "heading": "More about it"
+      }
+     ]
+    }
+   }
+  }
+ ],
+ "theme": {
+  "palette": {
+   "primary": "#4C2258",
+   "gradientStart": "#2E1636",
+   "gradientEnd": "#4C2258"
+  },
+  "mode": "system"
+ },
+ "pages": [
+  {
+   "id": "shell",
+   "slug": "shell",
+   "title": "Shell",
+   "requiresAuth": false,
+   "bodyType": "blocks",
+   "body": "",
+   "blocks": {
+    "layout": "list",
+    "items": []
+   }
+  },
+  {
+   "id": "exhibit",
+   "slug": "exhibit",
+   "title": "Rounds",
+   "requiresAuth": false,
+   "bodyType": "blocks",
+   "body": "",
+   "blocks": {
+    "layout": "list",
+    "items": [
+     {
+      "id": "visit",
+      "slug": "visit",
+      "type": "actionButton",
+      "props": {
+       "label": "Start a site visit",
+       "actionType": "mutation",
+       "mutationSlug": "add_visit",
+       "fullWidth": true
+      }
+     },
+     {
+      "id": "repair",
+      "slug": "repair",
+      "type": "actionButton",
+      "props": {
+       "label": "Report a repair",
+       "actionType": "mutation",
+       "mutationSlug": "add_repair",
+       "fullWidth": true
+      }
+     },
+     {
+      "id": "head",
+      "slug": "head",
+      "type": "text",
+      "props": {
+       "content": "Unfinished"
+      }
+     },
+     {
+      "id": "unfinished",
+      "slug": "unfinished",
+      "type": "cards",
+      "props": {
+       "items": [
+        {
+         "rows": {
+          "query": "host:kept_forms",
+          "key": "key",
+          "card": {
+           "media": {
+            "symbol": "clock.arrow.circlepath"
+           },
+           "title": "{title}",
+           "lines": [
+            "Started {started_at|d MMMM, HH:mm}"
+           ],
+           "tap": {
+            "open": {
+             "form": {
+              "mutationSlug": "add_visit",
+              "kept": "{key}"
+             }
+            }
+           }
+          }
+         }
+        },
+        {
+         "card": {
+          "id": "nothing_unfinished",
+          "title": "Nothing unfinished",
+          "when": {
+           "rows": "host:kept_forms",
+           "empty": true
+          }
+         }
+        }
+       ]
+      }
+     }
+    ]
+   }
+  }
+ ]
+}

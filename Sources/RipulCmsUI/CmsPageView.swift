@@ -1389,6 +1389,7 @@ final class CmsPageLoader: ObservableObject {
     private(set) var availablePages: [CmsPage] = [] {
         didSet {
             runtime.pageTitles = Dictionary(availablePages.map { ($0.slug, $0.title) }, uniquingKeysWith: { first, _ in first })
+            runtime.pagesOnOffer = Dictionary(availablePages.map { ($0.slug, $0) }, uniquingKeysWith: { first, _ in first })
         }
     }
     /// The portal shell page (cms.shellPageId), when designated and visible.
@@ -2292,6 +2293,7 @@ final class CmsPageLoader: ObservableObject {
         runtime.canDesign = membership?.canDesign ?? false
         availablePages = allPages.filter { CmsPageVisibility.canView($0, membership: membership) }
         runtime.pageTitles = Dictionary(availablePages.map { ($0.slug, $0.title) }, uniquingKeysWith: { first, _ in first })
+        runtime.pagesOnOffer = Dictionary(availablePages.map { ($0.slug, $0) }, uniquingKeysWith: { first, _ in first })
         runtime.signInGeneration += 1
     }
 

@@ -1,0 +1,25 @@
+{
+  "id": "museum", "landingPageId": "visits", "shellPageId": "shell",
+  "theme": { "palette": { "primary": "#4C2258", "accent": "#4C2258", "gradientStart": "#2E1636", "gradientEnd": "#4C2258" }, "darkPalette": { "primary": "#C79BD6", "accent": "#C79BD6" }, "mode": "system" },
+  "queries": [{ "slug": "tours" }, { "slug": "guides" }, { "slug": "free_times" }, { "slug": "visits" }],
+  "mutations": [
+    { "slug": "book_tour", "name": "Book a tour", "invalidateQueries": ["visits"], "successMessage": "Booked and paid for.",
+      "action": { "enabled": true, "operation": "custom",
+        "payment": { "currency": "gbp", "lines": { "querySlug": "tours", "label": "name", "amount": "price" } },
+        "inputs": [
+          { "name": "tour", "label": "Which tour?", "type": "integer", "required": true, "choiceStyle": "inline", "optionsQuery": { "querySlug": "tours", "valueColumn": "id", "labelColumn": "name", "descriptionColumn": "about" } },
+          { "name": "guide", "label": "Who with?", "type": "string", "optionsQuery": { "querySlug": "guides", "valueColumn": "id", "labelColumn": "name", "emptyChoice": { "label": "Anybody" } } },
+          { "name": "slot", "label": "When", "type": "string", "required": true, "choiceStyle": "times", "optionsQuery": { "querySlug": "free_times", "valueColumn": "id", "labelColumn": "label", "params": { "tour": "{tour}", "who": "{guide}" } } },
+          { "name": "visitor", "label": "Your first name", "type": "string", "required": true }
+        ],
+        "form": { "title": "Book a tour", "sections": [{ "items": ["tour", "guide"] }, { "items": ["slot"] }, { "items": ["visitor"] }] } } }
+  ],
+  "pages": [
+    { "id": "shell", "slug": "shell", "title": "Shell", "requiresAuth": false, "bodyType": "blocks", "body": "", "blocks": { "layout": "list", "items": [] } },
+    { "id": "visits", "slug": "visits", "title": "Tours", "requiresAuth": false, "bodyType": "blocks", "body": "", "blocks": { "layout": "list", "items": [
+      { "id": "b1", "slug": "intro", "type": "markdown", "props": { "source": "A guide of your own for an hour." } },
+      { "id": "b2", "slug": "book", "type": "actionButton", "props": { "actionType": "mutation", "mutationSlug": "book_tour", "label": "Book a tour", "variant": "contained", "size": "large" } },
+      { "id": "b3", "slug": "visits", "type": "cards", "props": { "items": [{ "rows": { "query": "visits", "key": "id", "card": { "title": "{what}", "lines": ["{when}"] } } }] } }
+    ] } }
+  ]
+}

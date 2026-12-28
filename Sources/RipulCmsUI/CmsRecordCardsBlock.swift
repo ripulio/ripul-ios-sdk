@@ -215,7 +215,7 @@ struct CmsRecordCardsBlockView: View {
     private func cardBody(row: [String: CmsJSON], fields: [Field]) -> some View {
         VStack(alignment: .leading, spacing: 0) {
             if showImageInCard, isBannerImage, let url = imageURL(row) {
-                CmsRemoteImage(url: url) { phase in
+                CmsRemoteImage(url: url, runtime: runtime) { phase in
                     if case .success(let image) = phase {
                         image.resizable().aspectRatio(contentMode: .fill)
                     } else {
@@ -250,7 +250,7 @@ struct CmsRecordCardsBlockView: View {
         if title != nil || (showImageInCard && !isBannerImage && imageURL(row) != nil) || checkboxVisible {
             HStack(alignment: .center, spacing: 10) {
                 if showImageInCard, !isBannerImage, let url = imageURL(row) {
-                    CmsRemoteImage(url: url) { phase in
+                    CmsRemoteImage(url: url, runtime: runtime) { phase in
                         if case .success(let image) = phase {
                             image.resizable().aspectRatio(contentMode: .fill)
                         } else {
@@ -346,7 +346,7 @@ struct CmsRecordCardsBlockView: View {
         let cfg = field.image ?? [:]
         let fit = cfg.string("fit") ?? "cover"
         let shape = cfg.string("shape") ?? "rounded"
-        let urlString = (row[field.valueFrom]?.stringValue ?? "").trimmingCharacters(in: .whitespaces)
+        let urlString = CmsPictureAddress.address(row[field.valueFrom])
         let chain = CmsCalendarDecorations.imageChain(cfg["chain"])
         if !chain.isEmpty {
             // An image chain: the picture comes from the site's image source
@@ -377,7 +377,7 @@ struct CmsRecordCardsBlockView: View {
     @ViewBuilder
     private func imageFieldContent(urlString: String, fit: String) -> some View {
         if let url = URL(string: urlString), !urlString.isEmpty {
-            CmsRemoteImage(url: url) { phase in
+            CmsRemoteImage(url: url, runtime: runtime) { phase in
                 if let image = phase.image {
                     if fit == "contain" { image.resizable().scaledToFit() }
                     else { image.resizable().scaledToFill() }
@@ -457,8 +457,9 @@ struct CmsRecordCardsBlockView: View {
     }
 
     private func imageURL(_ row: [String: CmsJSON]) -> URL? {
-        guard !imageColumn.isEmpty, let src = row[imageColumn]?.stringValue, !src.isEmpty else { return nil }
-        return URL(string: src)
+        guard !imageColumn.isEmpty else { return nil }
+        let src = CmsPictureAddress.address(row[imageColumn])
+        return src.isEmpty ? nil : URL(string: src)
     }
 
     // MARK: - Dropdown mode (mobile: full-screen list sheet)
@@ -553,7 +554,7 @@ struct CmsRecordCardsBlockView: View {
         ZStack {
             Circle().fill(Color.secondary.opacity(0.25))
             if let url = imageURL(row) {
-                CmsRemoteImage(url: url) { phase in
+                CmsRemoteImage(url: url, runtime: runtime) { phase in
                     if let image = phase.image {
                         image.resizable().scaledToFill()
                     } else {
@@ -618,7 +619,7 @@ struct CmsRecordCardsBlockView: View {
                     } label: {
                         HStack(spacing: 12) {
                             if let url = imageURL(row) {
-                                CmsRemoteImage(url: url) { phase in
+                                CmsRemoteImage(url: url, runtime: runtime) { phase in
                                     if case .success(let image) = phase {
                                         image.resizable().aspectRatio(contentMode: .fill)
                                     } else {

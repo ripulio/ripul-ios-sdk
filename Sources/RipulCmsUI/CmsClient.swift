@@ -395,6 +395,17 @@ public final class CmsClient {
         mutationSlug: String,
         params: [String: CmsJSON]? = nil
     ) async throws -> MutationRunResult {
+        try await runSavedMutationResult(cmsId: cmsId, mutationSlug: mutationSlug, params: params, takesPayments: false)
+    }
+
+    /// `takesPayments`: there is somewhere to show a payment the action has to have first (`CmsPaymentStep`). Without it the
+    /// server says so in words, and makes none.
+    func runSavedMutationResult(
+        cmsId: String,
+        mutationSlug: String,
+        params: [String: CmsJSON]?,
+        takesPayments: Bool
+    ) async throws -> MutationRunResult {
         if readOnlyReason != nil { await launchSession?.opened() }
         if let reason = readOnlyReason {
             throw CmsClientError.queryFailed(launchSession?.isOpening == true ? "Still connecting. Try again in a moment." : reason)
@@ -406,6 +417,7 @@ public final class CmsClient {
         if let params, !params.isEmpty {
             body["params"] = .object(params)
         }
+        if takesPayments { body["payWith"] = .string("page") }
         let data = try await request(
             path: "/v1/cms-definitions/\(encode(cmsId))/mutations/\(encode(mutationSlug))/run",
             method: "POST",
@@ -443,6 +455,13 @@ public final class CmsClient {
     /// downloads): the body goes as-is with its own content type.
     public func raw(_ path: String, method: String = "GET", data: Data? = nil, contentType: String? = nil) async throws -> Data {
         try await request(path: path, method: method, body: nil, rawBody: data, contentType: contentType)
+    }
+
+    /// A file in one of the site's own file stores, as the person signed in: the bytes, to be shown.
+    func storedFile(cmsId: String, store: String, fileId: String) async throws -> Data {
+        func part(_ s: String) -> String { s.addingPercentEncoding(withAllowedCharacters: .urlPathAllowed.subtracting(CharacterSet(charactersIn: "/"))) ?? s }
+        let site = siteKeyId.map { "&siteKeyId=\($0.addingPercentEncoding(withAllowedCharacters: .urlQueryAllowed.subtracting(CharacterSet(charactersIn: "&=+"))) ?? $0)" } ?? ""
+        return try await raw("/v1/cms-definitions/\(part(cmsId))/files/\(part(store))/\(part(fileId))/content?inline=1\(site)")
     }
 
     // MARK: - Internals
@@ -513,6 +532,13 @@ public final class CmsClient {
 
     // MARK: - Requests
 
+    /// A payment's own routes, which know it by its token (CmsPayments.swift).
+    func payments(path: String, method: String, token: String) async throws -> Data {
+        var request = try await makeRequest(path: path, method: method, body: method == "POST" ? [:] : nil)
+        request.setValue(token, forHTTPHeaderField: "X-Payment-Token")
+        return try await send(request)
+    }
+
     private func request(path: String, method: String, body: [String: CmsJSON]?,
                          rawBody: Data? = nil, contentType: String? = nil) async throws -> Data {
         let request = try await makeRequest(path: path, method: method, body: body, rawBody: rawBody, contentType: contentType)
@@ -569,6 +595,9 @@ public final class CmsClient {
         return request
     }
 
+    /// A request that isn't sent, for what it says of who is asking.
+    func credentials() async throws -> URLRequest { try await makeRequest(path: "/", method: "GET", body: nil) }
+
     private func send(_ request: URLRequest) async throws -> Data {
         guard launchSession?.isActive != false else { throw CmsApiFailure.closed }
         let (data, response) = try await config.urlSession.data(for: request)
@@ -577,6 +606,10 @@ public final class CmsClient {
             else if !launchSession.isActive { throw CmsApiFailure.closed }
         }
         if let http = response as? HTTPURLResponse, !(200..<300).contains(http.statusCode) {
+            struct Paid: Decodable { let payment: CmsPaymentAsked }
+            if http.statusCode == 402, let paid = try? JSONDecoder().decode(Paid.self, from: data) { // main-thread-ok: a few words, and off the main actor
+                throw CmsPaymentNeeded(asked: paid.payment)
+            }
             // A refusal is JSON with an `error`: keep that message whole, as
             // `{"error": …}`, so a long one is not cut into invalid JSON and
             // shown raw. Anything else is cut to 500 characters.

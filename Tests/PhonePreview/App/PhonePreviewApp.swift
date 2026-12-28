@@ -1,6 +1,7 @@
 import ObjectiveC
 import SwiftUI
 import UIKit
+import RipulThemeKit
 @testable import RipulAgentCore
 @testable import RipulCmsScreens
 @testable import RipulCmsUI
@@ -10,7 +11,7 @@ import UIKit
 func setting(_ key: String, _ fallback: String = "") -> String { UserDefaults.standard.string(forKey: key) ?? fallback }
 func say(_ text: String) { print(text); fflush(stdout) }
 
-/// What the preview draws, held to what an iPhone draws (README.md).
+/// What the preview draws, held to what an iPhone draws (README.md). With `-look ripul-theme`, in Ripul's own colours.
 ///
 ///     -mode popovers          where every popover opens: on an iPhone the record, on the Mac the check
 ///     -mode model             an iPhone's own size, safe area, corner and tab bar
@@ -23,6 +24,7 @@ func say(_ text: String) { print(text); fflush(stdout) }
 ///     -mode theme -key … -do … its theme editor, driven by the steps in ThemeHarness.swift (Mac only)
 @main struct PhonePreviewApp: App {
     init() {
+        if !setting("look").isEmpty { RipulTheme.install(theme: setting("look"), keepsChoice: false) }
         // UIKit raises rather than fails; without this the reason is lost.
         _ = objc_setExceptionPreprocessor { thrown in
             if let thrown = thrown as? NSException {

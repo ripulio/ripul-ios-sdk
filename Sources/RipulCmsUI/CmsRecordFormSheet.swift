@@ -26,6 +26,8 @@ struct CmsRecordFormRequest: Identifiable {
     var pendingReview: CmsReviewTrigger?
     /// Its record, read before the form opened.
     var opened: Destination?
+    /// Which form it is, for one that is left to finish later.
+    var kept = CmsKeptFormSource()
 
     struct Custom {
         var inputs: [CmsActionInputDef]
@@ -43,9 +45,11 @@ struct CmsRecordFormRequest: Identifiable {
         values: [String: CmsJSON] = [:],
         deleteLabel: String? = nil,
         editableValues: Bool = false,
+        kept: CmsKeptFormSource = .init(),
         onSave: @escaping ([String: CmsJSON]) async -> String?,
         onDelete: (([String: CmsJSON]) async -> String?)? = nil
     ) {
+        self.kept = kept
         self.spec = CmsRowFormSpec(mutationSlug: mutationSlug)
         self.row = [:]
         self.custom = Custom(
@@ -492,6 +496,11 @@ struct CmsRecordFormSheet: View {
     /// The address being typed, whose places are suggested under it.
     @State private var typedAddress: String?
     @State private var confirmDiscard = false
+    /// The question is whether to begin again, not whether to leave.
+    @State private var startingAgain = false
+    /// The form as it is kept to be finished later (`form.finishLater`).
+    @StateObject private var hold = CmsKeptFormHold()
+    private let keptAs: CmsKeptFormSource?
     @State private var activeAlert: FormAlert?
     @State private var durationInput: String?
     @State private var rangeDuration: CmsRangeDuration?
@@ -573,6 +582,7 @@ struct CmsRecordFormSheet: View {
          reviewItem: CmsFormReviewItem? = nil,
          reviewPage: CmsReviewTrigger? = nil,
          editableValues: Bool = false,
+         kept: CmsKeptFormSource = .init(),
          presentation: CmsMasthead.Presentation = .sheet,
          inline: Bool = false,
          snapshot: CmsRecordFormRequest.Snapshot? = nil,
@@ -599,7 +609,9 @@ struct CmsRecordFormSheet: View {
         self.actions = actions
         self.reviewItem = reviewItem
         self.reviewPage = reviewPage
-        bound = editableValues ? [] : Set(values.keys)
+        bound = editableValues ? [] : kept.copy.map { Set($0.unseen ?? []) } ?? Set(values.keys)
+        keptAs = mutation.action?.form?.finishLaterDays != nil && readOnly == nil && localEditor == nil && reviewItem == nil && reviewPage == nil
+            && updates == nil && !editableValues ? kept : nil
         let needsLoad = load != nil && snapshot == nil
         _loaded = State(initialValue: !needsLoad)
         _loading = State(initialValue: needsLoad)
@@ -683,8 +695,11 @@ struct CmsRecordFormSheet: View {
     }
     private var dirty: Bool { restoreRequired || draft != baseline }
     private var interceptBack: Bool {
-        running || restoreRequired || (dirty && (form?.discardOnBack != true || form?.discardMessage != nil))
+        if hold.isOn { return running || leavingAsks }
+        return running || restoreRequired || (dirty && (form?.discardOnBack != true || form?.discardMessage != nil))
     }
+    /// Leaving would lose something, or leave it unsaid whether it is to be finished later.
+    private var leavingAsks: Bool { hold.isOn ? hold.touched(draft, baseline: baseline) : dirty }
 
     private var canTapSave: Bool { submission.canSave }
 
@@ -720,6 +735,19 @@ struct CmsRecordFormSheet: View {
 
     /// Where an input stands, for the page to scroll to.
     private static func place(_ name: String) -> String { "field." + name }
+    /// Where the form says why it wasn't saved.
+    private static let refusal = "refusal"
+
+    /// Free times being read again because of a refusal: somebody else has the one chosen, and the times say so themselves.
+    private var timesReadAgain: CmsActionInputDef? {
+        inputs.first { field in
+            guard field.choiceStyle == "times", let query = field.optionsQuery, !hiddenNow.contains(field.name),
+                  case .ready(let params) = CmsTimes.params(query.params, values: showValues, required: { input($0)?.isRequired ?? false })
+            else { return false }
+            if case .ok = runtime.optionList(query.querySlug, params: params) { return false }
+            return true
+        }
+    }
 
     private var submission: CmsActionForm.LocalFeedback {
         let blocked = CmsActionForm.LocalFeedback(canSave: false)
@@ -737,7 +765,8 @@ struct CmsRecordFormSheet: View {
 
     private func requestDiscard() {
         pendingChange?.cancel()
-        if let message = form?.discardMessage { activeAlert = .discard(message) }
+        startingAgain = false
+        if let message = form?.discardMessage, !hold.isOn { activeAlert = .discard(message) }
         else { confirmDiscard = true }
     }
 
@@ -749,7 +778,47 @@ struct CmsRecordFormSheet: View {
         if interceptBack { requestDiscard() } else { close() }
     }
 
+    // MARK: Finishing it later
+
+    /// The record is in the form: what was left of it comes back.
+    private func beginKept() async {
+        guard loaded, let keptAs, let days = form?.finishLaterDays else { return }
+        let opened = recordValues.merging(keptAs.supplied) { $1 }
+        let unseen = keptAs.copy.map { $0.unseen ?? [] } ?? keptAs.unseen ?? CmsKeptFormSource.unseen(form, given: bound)
+        let opening = CmsKeptForms.Opening(mutation: mutation.slug, opened: opened, unseen: unseen.sorted(), adds: mutation.action?.operation == "insert")
+        await hold.begin(.init(mutation: mutation, inputs: inputs, days: days, opening: opening, key: keptAs.copy?.key ?? opening.key,
+                               draft: { draft }, baseline: { baseline }, title: { keptTitle }, step: { stepPath.count },
+                               put: { put($0, step: $1) }),
+                         shelf: runtime.keptForms, copy: keptAs.copy, over: !inline)
+    }
+
+    private func put(_ next: [String: CmsActionForm.Draft], step: Int) {
+        draft = next
+        if next != baseline { editingRecord = true }
+        (failure, inlineDate, flagged) = (nil, nil, [])
+        let last = min(step, shownSteps.count - 1)
+        stepPath = last > 0 ? Array(1...last) : []
+    }
+
+    /// What it is called in a list, with nothing in it that is never kept.
+    private var keptTitle: String {
+        guard let template = form?.title, !template.isEmpty else { return mutation.name ?? "Details" }
+        let secret = Set(inputs.filter(CmsKeptForms.neverKept).map(\.name) + (form?.presets?.privateFills ?? []))
+        let text = (secret.isEmpty ? values : values(of: publicDraft.filter { !secret.contains($0.key) })).fill(template)
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+        return text.isEmpty ? mutation.name ?? "Details" : text
+    }
+
+    private var showsKeptLine: Bool { hold.brought != nil || hold.newer != nil }
+    private var keptLine: some View {
+        CmsKeptFormLine(hold: hold, theme: runtime.theme, missing: hold.missing(draft).map { input($0)?.displayLabel ?? $0 }) {
+            (startingAgain, confirmDiscard) = (true, true)
+        }
+        .disabled(running)
+    }
+
     private func finishRecord() {
+        hold.end()
         if inline { baseline = draft; return }
         if let reviewItem { reviewItem.complete(true) }
         else { close(dismissingParent: form?.dismissParentOnSave) }
@@ -794,6 +863,7 @@ struct CmsRecordFormSheet: View {
             copyPlace = (places.first { $0.id == book.place } ?? places.first(where: \.isDefault))?.title
             guard draft[input.name] == baseline[input.name] else { continue }
             let wanted = CmsActionForm.Draft.bool(calendar.allowed == true && book.wants(key))
+            hold.settled(input.name, from: draft[input.name], to: wanted)
             (draft[input.name], baseline[input.name]) = (wanted, wanted)
         }
     }
@@ -939,8 +1009,9 @@ struct CmsRecordFormSheet: View {
     private func setDefault(_ name: String, _ next: CmsActionForm.Draft) {
         let previous = draft
         set(name, next)
-        for (key, value) in draft where previous[key] != value && baseline[key] == previous[key] {
-            baseline[key] = value
+        for (key, value) in draft where previous[key] != value {
+            if baseline[key] == previous[key] { baseline[key] = value }
+            hold.settled(key, from: previous[key], to: value)
         }
     }
 
@@ -994,14 +1065,15 @@ struct CmsRecordFormSheet: View {
         }
     }
 
-    private var values: CmsFormValues {
+    private var values: CmsFormValues { values(of: publicDraft) }
+    private func values(of draft: [String: CmsActionForm.Draft]) -> CmsFormValues {
         if let readOnly { return readOnly.values }
         _ = functionRevision
         let leftOut = leftOut
         return CmsFormValues(
             inputs: inputs,
             computed: computed,
-            draft: leftOut.isEmpty ? publicDraft : publicDraft.filter { !leftOut.contains($0.key) },
+            draft: leftOut.isEmpty ? draft : draft.filter { !leftOut.contains($0.key) },
             chosenRow: chosenRow,
             functions: runtime.functionDefs,
             siteRevision: runtime.cmsId,
@@ -1203,20 +1275,35 @@ struct CmsRecordFormSheet: View {
             }
         }
         .onChange(of: watchedDraft) { _ in scheduleChange() }
+        .onChange(of: hold.isOn ? draft : [:]) { hold.changed() }
+        .onChange(of: stepPath) { hold.changed() }
+        #if os(iOS)
+        .onReceive(NotificationCenter.default.publisher(for: UIApplication.willResignActiveNotification)) { _ in hold.flush() } // perf-ok: once as the app is left, for a form that is open
+        #endif
         .onDisappear {
             pendingChange?.cancel()
+            hold.gone()
             guard switchingPresentation else { return }
             switchingPresentation = false
             onFlip?(.init(draft: draft, baseline: baseline, record: recordValues))
         }
-        .ripulConfirmationDialog("Discard your changes?", isPresented: $confirmDiscard, titleVisibility: .visible) {
-            Button("Discard", role: .destructive) { discard(leaving: true) }
-            Button("Keep editing", role: .cancel) {}
+        .ripulConfirmationDialog(startingAgain ? "Start again?" : hold.isOn ? "Finish it later?" : "Discard your changes?",
+                                 isPresented: $confirmDiscard, titleVisibility: .visible) {
+            if startingAgain {
+                Button("Start again", role: .destructive) { hold.end(startAgain: true) }
+                Button("Cancel", role: .cancel) {}
+            } else {
+                if hold.isOn { Button("Finish later") { hold.later(); close() } }
+                Button("Discard", role: .destructive) { hold.end(); discard(leaving: true) }
+                Button("Keep editing", role: .cancel) {}
+            }
+        } message: {
+            if startingAgain { Text("What you’ve entered goes.") } else if hold.isOn { Text(hold.promise) }
         }
     }
 
     private var saveLabel: String {
-        guard let review = updates?.review else { return form?.submitLabel ?? "Save" }
+        guard let review = updates?.review else { return form?.submitLabel ?? mutation.action?.usualSubmitLabel ?? "Save" }
         return reviewPage?.save?.label ?? review.definition.save.label
     }
 
@@ -1301,7 +1388,7 @@ struct CmsRecordFormSheet: View {
             case .confirmDelete:
                 Button((updates?.review == nil ? nil : reviewPage?.delete?.confirm) ?? form?.delete?.confirmLabel ?? deleteLabel,
                        role: .destructive) { delete() }
-                Button("Cancel", role: .cancel) { scheduleChange() }
+                Button(deleteMutation?.cancelLabel ?? "Cancel", role: .cancel) { scheduleChange() }
             case .confirmUndo:
                 Button(reviewPage?.undo?.confirm ?? updates?.review?.definition.undo?.label ?? "Undo") { undoReview() }
                 Button("Cancel", role: .cancel) { scheduleChange() }
@@ -1350,10 +1437,11 @@ struct CmsRecordFormSheet: View {
         .cmsSheet(isPresented: Binding(get: { editingInput != nil }, set: { if !$0 { editingInput = nil } }), size: .form) {
             if let name = editingInput { inputEditor(name) }
         }
-        .cmsInteractiveDismissDisabled(running || dirty)
+        .cmsInteractiveDismissDisabled(running || leavingAsks)
         .tint(runtime.theme.primary)
         .environmentObject(runtime)
         .task { await loadChoicesAndRecord() }
+        .task(id: loaded) { await beginKept() }
         .task(id: rangeRequest) {
             await rangeBatch.load(rangeRequest, using: batchLibrary)
         }
@@ -1438,6 +1526,13 @@ struct CmsRecordFormSheet: View {
                 showing = nil
                 withAnimation { proxy.scrollTo(Self.place(name), anchor: .center) }
             }
+            // Save is in the bar, and why it was refused may be a screen away. In sight already, nothing moves.
+            .onChange(of: failure) { _, words in
+                guard let words else { return }
+                let times = timesReadAgain.map { Self.place($0.name) }
+                withAnimation { proxy.scrollTo(times ?? Self.refusal, anchor: times == nil ? nil : .top) }
+                AccessibilityNotification.Announcement(words).post()
+            }
         }
         .redacted(reason: loading ? .placeholder : [])
         .scrollDismissesKeyboard(.interactively)
@@ -1501,7 +1596,7 @@ struct CmsRecordFormSheet: View {
             }
             if position == 0 && presentation == .sheet && !sheetFooter && (!inCardSave || reviewing) {
                 ToolbarItem(placement: .cancellationAction) {
-                    Button("Cancel") { if dirty { requestDiscard() } else { close() } }
+                    Button("Cancel") { if leavingAsks { requestDiscard() } else { close() } }
                         .disabled(running)
                         .keyboardShortcut(.cancelAction)
                         .cmsFormCancel(runtime.theme)
@@ -1537,7 +1632,7 @@ struct CmsRecordFormSheet: View {
                         ProgressView()
                     } else {
                         let ready = canTapSave && loaded && (!reloadAfterSave || dirty)
-                        Button(form?.submitLabel.flatMap { $0.isEmpty ? nil : $0 } ?? "Save", action: save)
+                        Button(form?.submitLabel.flatMap { $0.isEmpty ? nil : $0 } ?? (mutation.action?.payment == nil ? "Save" : "Pay"), action: save)
                             .fontWeight(.semibold)
                             // A colour of its own isn't dimmed by the system while the button is off, and nor is one that says why.
                             .foregroundColor(mastheadStyle.lightStatusBar ? bandText?.opacity(ready ? 1 : 0.45) : nil)
@@ -1594,6 +1689,9 @@ struct CmsRecordFormSheet: View {
     private func groupedFormBody(position: Int, steps: [CmsFormSteps.VisibleStep],
                                  step: CmsFormSteps.VisibleStep?, advance: CmsActionInputDef?) -> some View {
         Form {
+            if showsKeptLine, position == stepPath.count {
+                Section { keptLine.listRowInsets(EdgeInsets()).listRowBackground(Color.clear) }
+            }
             if position == 0, let loadFailure {
                 Section {
                     Label(loadFailure, systemImage: "exclamationmark.triangle.fill").foregroundStyle(.ripul(.danger))
@@ -1642,6 +1740,7 @@ struct CmsRecordFormSheet: View {
                 Section {
                     Label(failure, systemImage: "exclamationmark.triangle.fill")
                         .foregroundStyle(.ripul(.danger))
+                        .id(Self.refusal)
                 }
                 .cmsSiteLettering(runtime.theme)
             }
@@ -1739,11 +1838,12 @@ struct CmsRecordFormSheet: View {
         // scroll-ok: a form's few cards, all of them needed; a long list inside one is a section's own
         ScrollView {
             VStack(alignment: .leading, spacing: headingsInside ? 14 : raisedCards ? 12 : panelSections ? 20 : 14) {
+                if showsKeptLine { keptLine }
                 if position == 0, let loadFailure {
                     cardBanner(loadFailure, retry: { Task { await runLoad() } })
                 }
                 if let failure, !inlineSave {
-                    cardBanner(failure, retry: nil)
+                    cardBanner(failure, retry: nil).id(Self.refusal)
                 }
                 if loadFailure == nil {
                     if form?.style == "singleCard" {
@@ -1842,8 +1942,9 @@ struct CmsRecordFormSheet: View {
     private var inlineFormBody: some View {
         let numbered = numberedCards && form?.submitHeading != nil
         return VStack(alignment: .leading, spacing: 12) {
+            if showsKeptLine { keptLine }
             // What went wrong is said beside the button. A form whose button has no place for it says it here.
-            if let failure, !showSubmit || (isProgressBadges && !numbered) { cardBanner(failure, retry: nil) }
+            if let failure, !showSubmit || (isProgressBadges && !numbered) { cardBanner(failure, retry: nil).id(Self.refusal) }
             if form?.style == "singleCard" {
                 FormLayer { AnyView(self.singleCard) }
             } else {
@@ -1857,6 +1958,14 @@ struct CmsRecordFormSheet: View {
                 } else {
                     submitRow
                 }
+            }
+            if hold.isOn, leavingAsks {
+                Button("Finish later") { hold.later() }
+                    .font(runtime.theme.font(.body, weight: .medium)).foregroundStyle(runtime.theme.primary)
+                    .frame(maxWidth: .infinity, minHeight: 44, alignment: .trailing)
+                    .buttonStyle(.plain)
+                    .disabled(running)
+                    .cmsInspectorID("Cms.recordForm.finishLater")
             }
         }
         .cmsInspectorID("Cms.recordForm.inline")
@@ -1949,7 +2058,7 @@ struct CmsRecordFormSheet: View {
             if sheetFooter {
                 submitRow
             } else {
-                if let failure { cardBanner(failure, retry: nil) }
+                if let failure { cardBanner(failure, retry: nil).id(Self.refusal) }
                 cardSaveButton(ready: canTapSave)
             }
         }
@@ -1961,7 +2070,7 @@ struct CmsRecordFormSheet: View {
     private var numberedSubmit: some View {
         return VStack(alignment: .leading, spacing: 12) {
             if let title = form?.submitHeading { numberedHeading(title, index: form?.sections.count ?? 0) }
-            if let failure { cardBanner(failure, retry: nil) }
+            if let failure { cardBanner(failure, retry: nil).id(Self.refusal) }
             cardSaveButton(ready: canTapSave)
         }
         .padding(16)
@@ -2044,7 +2153,7 @@ struct CmsRecordFormSheet: View {
     @ViewBuilder
     private var submitRow: some View {
         let result = submission
-        if let failure { cardBanner(failure, retry: nil) }
+        if let failure { cardBanner(failure, retry: nil).id(Self.refusal) }
         else if !placesMessages, reservesFeedback || result.message != nil {
             Self.feedbackText(result.message, reserveSpace: reservesFeedback, font: runtime.theme.font(.subheadline))
                 .foregroundStyle(result.canSave ? runtime.theme.textPrimary : runtime.theme.error)
@@ -2082,7 +2191,7 @@ struct CmsRecordFormSheet: View {
                 .cmsInspectorID("Cms.recordForm.revert")
             } else if inCardSave || sheetFooter || raisedCards {
                 Button {
-                    if dirty && form?.discardMessage != nil { requestDiscard() } else { close() }
+                    if leavingAsks && (hold.isOn || form?.discardMessage != nil) { requestDiscard() } else { close() }
                 } label: {
                     Text("Cancel").frame(minWidth: 44, minHeight: 44).contentShape(Rectangle())
                 }
@@ -2435,7 +2544,7 @@ struct CmsRecordFormSheet: View {
                 bits.append("\(items.count) \(inp.displayLabel.lowercased())")
             case .text(let s)? where !s.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty:
                 bits.append(inp.displayLabel)
-            case .bool(true)?:
+            case .bool(true)?, .preserved?:
                 bits.append(inp.displayLabel)
             case .list(let items, _)? where !items.isEmpty:
                 bits.append("\(items.count) \(inp.displayLabel.lowercased())")
@@ -2556,6 +2665,17 @@ struct CmsRecordFormSheet: View {
                 .cmsInspectorID("Cms.recordForm.choice")
         } else if control == .multiline && field.look == "compact" {
             compactMultiline(field)
+        } else if control == .file {
+            #if os(iOS)
+            CmsFileAnswerField(runtime: runtime, input: field, answer: .constant(CmsActionForm.fileAnswer(record.values.draft[field.name])))
+                .disabled(true)
+            #endif
+        } else if control == .rating || control == .location {
+            #if os(iOS)
+            let held = Binding.constant(record.values.text(field.name, format: nil))
+            if control == .rating { CmsRatingField(theme: runtime.theme, input: field, text: held).disabled(true) }
+            else { CmsPlaceField(theme: runtime.theme, input: field, text: held, fixed: true) }
+            #endif
         } else {
             VStack(alignment: .leading, spacing: 4) {
                 Text(field.displayLabel).font(runtime.theme.font(.subheadline)).foregroundStyle(runtime.theme.textSecondary)
@@ -3180,6 +3300,7 @@ struct CmsRecordFormSheet: View {
                 failure = refusal
             } else if reloadAfterSave {
                 // Save succeeded. Retry only the read if refreshing the record fails.
+                hold.end()
                 baseline = draft
                 loaded = false
                 await runLoad()
@@ -3237,7 +3358,7 @@ struct CmsRecordFormSheet: View {
         Task {
             let refusal = await onDelete(recordValues)
             running = false
-            if let refusal { failure = refusal } else { close() }
+            if let refusal { failure = refusal } else { hold.end(); close() }
         }
     }
 
@@ -3468,7 +3589,10 @@ struct CmsRecordFormSheet: View {
         let control = CmsActionForm.control(for: input)
         let tileTint = reviewItem == nil ? runtime.theme.formValue(runtime.theme.accent) : runtime.theme.warning
         let borderless = (control == .date && input.look == "underline") || (control == .time && input.look == "inlineValue")
-        if control == .choice, let readOnly {
+        if [.file, .rating, .location].contains(control) {
+            // It has a face of its own.
+            if let readOnly { recordedField(input, in: readOnly) } else { field(input) }
+        } else if control == .choice, let readOnly {
             recordedField(input, in: readOnly)
         } else if control == .choice {
             CmsPropertyTileChoice(
@@ -3482,6 +3606,9 @@ struct CmsRecordFormSheet: View {
                 disabled: running || loading
             )
             .cmsInspectorID("Cms.recordForm.tile")
+            #if os(iOS)
+            .modifier(scanning(input))
+            #endif
         } else {
             let shape = RoundedRectangle(cornerRadius: 14, style: .continuous)
             Group {
@@ -3744,6 +3871,7 @@ struct CmsRecordFormSheet: View {
     @ViewBuilder
     private func formField(_ input: CmsActionInputDef, sharesRow: Bool) -> some View {
         #if os(iOS)
+        Group {
         if input.look == "valueRow", input.optionsQuery == nil,
            [.text, .choice, .dateTime, .toggle].contains(CmsActionForm.control(for: input)) {
             CmsFormValueRow(theme: runtime.theme, input: input, tint: runtime.theme.formValue(runtime.theme.accent), selection: textBinding(input.name),
@@ -3752,10 +3880,23 @@ struct CmsRecordFormSheet: View {
         } else {
             standardField(input, sharesRow: sharesRow)
         }
+        }
+        .modifier(scanning(input))
         #else
         standardField(input, sharesRow: sharesRow)
         #endif
     }
+
+    #if os(iOS)
+    /// The button beside a field that reads a code into it, where it asks for one.
+    private func scanning(_ input: CmsActionInputDef) -> CmsScanning {
+        CmsScanning(theme: runtime.theme, input: input, value: choiceBinding(input), choices: {
+            guard CmsActionForm.control(for: input) == .choice else { return nil }
+            if let query = input.optionsQuery { return .init(rows: choiceRows(input), valueColumn: query.valueColumn) }
+            return .init(rows: (CmsActionForm.resolvedRules(input, showValues).options?.choices ?? []).map { ["value": .string($0.value)] }, valueColumn: "value")
+        })
+    }
+    #endif
 
     @ViewBuilder
     private func standardField(_ input: CmsActionInputDef, sharesRow: Bool) -> some View {
@@ -3792,7 +3933,7 @@ struct CmsRecordFormSheet: View {
                                  tint: runtime.theme.formSelected(runtime.theme.primary), timeOnly: input.asksTimeOnly) { carried.settle() }
             }
         case .choice:
-            if input.look == "tile" {
+            if input.look == "tile", input.choiceStyle != "times" {
                 CmsPropertyTileChoice(
                     runtime: runtime,
                     input: input,
@@ -3812,7 +3953,8 @@ struct CmsRecordFormSheet: View {
                                       fixed: reviewPage?.fixed.contains(input.name) == true || shut(input),
                                       autoOpen: input.autoOpen == true && opensChoices,
                                       stepTitle: form?.steps.first { CmsFormSteps.inputNames($0).contains(input.name) }?.title,
-                                      note: suggestionNote(input))
+                                      note: suggestionNote(input),
+                                      required: { self.input($0)?.isRequired ?? false }, own: baselineText(input.name))
                     // The heading belongs with the times under it, closer than a panel's other rows.
                     .padding(.bottom, panelSections && input.look == "header" ? -20 : 0)
             }
@@ -3958,6 +4100,23 @@ struct CmsRecordFormSheet: View {
             }
         case .dates:
             dateSetField(input)
+        case .file:
+            #if os(iOS)
+            CmsFileAnswerField(runtime: runtime, input: input, answer: Binding(
+                get: { CmsActionForm.fileAnswer(draft[input.name]) },
+                set: { set(input.name, $0.map { .preserved($0) } ?? .text("")) }))
+                .disabled(running || loading)
+            #else
+            Text("Open this form on an iPhone to add \(label).")
+            #endif
+        case .rating:
+            #if os(iOS)
+            CmsRatingField(theme: runtime.theme, input: input, text: textBinding(input.name)).disabled(running || loading)
+            #endif
+        case .location:
+            #if os(iOS)
+            CmsPlaceField(theme: runtime.theme, input: input, text: textBinding(input.name)).disabled(running || loading)
+            #endif
         case .unsupported:
             VStack(alignment: .leading, spacing: 3) {
                 Text(label)
@@ -4261,7 +4420,13 @@ struct CmsRecordFormSheet: View {
             if case .text(let t)? = draft[input.name], !t.isEmpty { continue }
             var values: [String: String] = [:]
             for name in (query.fills ?? [:]).keys { if case .text(let t)? = draft[name] { values[name] = t } }
-            if let v = query.choice(forValues: values, rows: rows) { draft[input.name] = .text(v) }
+            guard let v = query.choice(forValues: values, rows: rows) else { continue }
+            // Said by what the record holds already: it isn't something entered, to be kept.
+            if keptAs != nil {
+                if baseline[input.name] == draft[input.name] { baseline[input.name] = .text(v) }
+                hold.settled(input.name, from: draft[input.name], to: .text(v))
+            }
+            draft[input.name] = .text(v)
         }
     }
 
@@ -4605,9 +4770,17 @@ struct CmsRecordChoicePicker: View {
     /// A choice just added, shown until the list has it.
     @State private var added: CmsFormChoice?
 
+    /// Whether the form can't do without another input's answer, for a chooser of free times (`CmsTimesChoice`).
+    var required: (String) -> Bool = { _ in true }
+    /// What the form opened with, for the same.
+    var own = ""
+
     var body: some View {
         Group {
-            if let query = input.optionsQuery {
+            if input.choiceStyle == "times", input.optionsQuery != nil {
+                CmsTimesChoice(runtime: runtime, input: input, label: label, selection: $selection, formValues: formValues,
+                               labelFor: labelFor, required: required, own: own, disabled: disabled || fixed)
+            } else if let query = input.optionsQuery {
                 switch CmsFormSteps.optionsParams(query.params, values: formValues) {
                 case .waiting(let on):
                     // Waits on the inputs its params name.
@@ -5361,7 +5534,36 @@ struct CmsRecordFormPresenter: ViewModifier {
         }
     }
 
+    /// An unfinished form, by its key: read from this phone and the server, whichever was touched last, and opened as it was left.
+    private func show(kept template: String, _ request: CmsRecordFormRequest) {
+        let key = CmsFormText.fill(template) { name, _ in request.row[name].map { CmsCards.text($0) } ?? "" }
+        let runtime = runtime
+        Task {
+            guard !key.isEmpty, let owner = await runtime.keptForms.owner() else { return }
+            let here = await runtime.keptForms.here(key, owner)
+            let there = await runtime.keptForms.there(key, owner)
+            guard let copy = CmsKeptForms.newest(here, there, now: Date()) else {
+                await runtime.keptForms.forget(key, owner)
+                return runtime.showNotice("This form was finished, or was kept too long ago.")
+            }
+            guard runtime.mutationDefs[copy.mutation]?.action?.form?.finishLaterDays != nil else {
+                return runtime.showNotice("This form can’t be opened here any more.")
+            }
+            guard copy.missingOpened == nil || request.spec.load != nil else {
+                return runtime.showNotice("Open this from where it was started to finish it.")
+            }
+            await runtime.keptForms.keep(copy, owner)
+            var next = request
+            next.spec.kept = nil
+            next.spec.mutationSlug = copy.mutation
+            next.row.merge(copy.opened) { $1 }
+            next.kept.copy = copy
+            show(next)
+        }
+    }
+
     private func show(_ request: CmsRecordFormRequest) {
+        if let template = request.spec.kept { return show(kept: template, request) }
         if !request.spec.isReadOnly, let reason = runtime.client.readOnlyReason {
             runtime.showNotice(reason)
             return
@@ -5454,13 +5656,17 @@ struct CmsRecordFormPresenter: ViewModifier {
                                deleteLabel: custom.deleteLabel,
                                onSave: custom.onSave,
                                onDelete: custom.onDelete,
-                               editableValues: custom.editableValues,
+                               editableValues: custom.editableValues, kept: request.kept,
                                presentation: presentation, snapshot: request.snapshot, onFlip: onFlip, onClose: close)
         } else {
-            let values = request.sessionFields ?? CmsRecordFormRequest.values(request.spec, row: request.row)
+            let copy = request.kept.copy
+            let filled = request.sessionFields ?? CmsRecordFormRequest.values(request.spec, row: request.row)
+            let values = copy.map { filled.merging($0.opened) { $1 } } ?? filled
+            // What it was opened with, and over that the record as it is now.
+            let again = Set(copy.map { Array($0.opened.keys) + ($0.missingOpened ?? []) } ?? [])
             let delete = request.spec.deleteMutationSlug.flatMap { runtime.mutationDefs[$0] }
             CmsRecordFormSheet(
-                runtime: runtime, mutation: mutation, inputs: mutation.action?.inputs ?? [], values: values,
+                runtime: runtime, mutation: mutation, inputs: Self.inputs(mutation, of: copy), values: values,
                 locked: request.locked, updates: request.updates,
                 deleteMutation: delete,
                 deleteLabel: request.spec.deleteLabel,
@@ -5471,7 +5677,9 @@ struct CmsRecordFormPresenter: ViewModifier {
                                                      type: "string")
                     }
                     return (slug: load.querySlug, params: params,
-                            fill: { loaded in CmsRecordFormRequest.values(request.spec, row: loaded) })
+                            fill: { loaded in
+                                loaded.filter { again.contains($0.key) }.merging(CmsRecordFormRequest.values(request.spec, row: loaded)) { $1 }
+                            })
                 },
                 onSave: { params in await run(mutation.slug, params: params) },
                 onDelete: delete.map { def in { values in
@@ -5493,9 +5701,20 @@ struct CmsRecordFormPresenter: ViewModifier {
                         return await run(def.slug, params: typed)
                     })
                 },
-                reviewItem: reviewItem, reviewPage: request.pendingReview,
+                reviewItem: reviewItem, reviewPage: request.pendingReview, kept: request.kept,
                 presentation: presentation, snapshot: request.snapshot, initialChoice: request.initialChoice,
                 onFlip: onFlip, onClose: close)
+        }
+    }
+
+    /// One opened from a list asks for what it did where it was started: what the page gave it isn't on it.
+    private static func inputs(_ mutation: CmsMutationDef, of copy: CmsKeptForm?) -> [CmsActionInputDef] {
+        let unseen = Set(copy?.unseen ?? [])
+        return (mutation.action?.inputs ?? []).map { input in
+            guard unseen.contains(input.name) else { return input }
+            var input = input
+            input.hidden = true
+            return input
         }
     }
 

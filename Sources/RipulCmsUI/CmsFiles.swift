@@ -8,12 +8,18 @@ import UniformTypeIdentifiers
 struct CmsFilePicking: ViewModifier {
     let title: String?
     var kinds: [UTType] = []
+    /// One file for a form's own answer: brought as it is, since the form makes of it what it sends.
+    var forAnswer = false
+    /// Straight to the camera, where there is one: `user` for the one in front, `environment` for the one on the back.
+    var capture: String?
     @Binding var choosing: Bool
     @Binding var busy: Bool
     /// What a problem is headed with: the page's own words when it has them.
     private var titled: String? { kinds.isEmpty ? nil : title }
     private var pictures: Bool { !kinds.isEmpty && kinds.allSatisfy { $0.conforms(to: .image) } }
-    private var asks: Bool { kinds.isEmpty || pictures }
+    private var takesPictures: Bool { pictures || (forAnswer && kinds.contains { $0.conforms(to: .image) || $0 == .item }) }
+    private var asks: Bool { kinds.isEmpty || takesPictures }
+    private var shoots: Bool { takesPictures && capture != nil && CmsCamera.isAvailable }
     /// Given what was chosen, once it is copied to the phone. Says why, when some of it wasn't taken.
     let take: @MainActor ([CmsFormAttachment]) async -> String?
     @State private var files = false
@@ -24,28 +30,33 @@ struct CmsFilePicking: ViewModifier {
 
     func body(content: Content) -> some View {
         content
-            .ripulConfirmationDialog(title ?? "Add attachment", isPresented: Binding(get: { choosing && asks }, set: { choosing = $0 }),
+            .ripulConfirmationDialog(title ?? "Add attachment", isPresented: Binding(get: { choosing && asks && !shoots }, set: { choosing = $0 }),
                                      titleVisibility: .hidden) {
                 if CmsCamera.isAvailable { Button("Take a photo") { camera = true } }
-                Button("Upload a photo") { photos = true }
-                Button(pictures ? "Choose a file" : "Upload PDF") { files = true }
+                Button(forAnswer ? "Choose a photo" : "Upload a photo") { photos = true }
+                Button(pictures || forAnswer ? "Choose a file" : "Upload PDF") { files = true }
                 Button("Cancel", role: .cancel) {}
             }
-            .onChange(of: choosing) { _, now in if now, !asks { (choosing, files) = (false, true) } }
+            .onChange(of: choosing) { _, now in
+                guard now else { return }
+                if shoots { (choosing, camera) = (false, true) } else if !asks { (choosing, files) = (false, true) }
+            }
             .fileImporter(isPresented: $files, allowedContentTypes: kinds.isEmpty ? [.pdf, .image] : kinds, allowsMultipleSelection: kinds.isEmpty) { result in
                 switch result {
-                case .success(let urls): collect { try await CmsFormAttachment.pickedFiles(urls) }
+                case .success(let urls): collect { try await CmsFormAttachment.pickedFiles(urls, untouched: forAnswer) }
                 case .failure(let error): problem = error.localizedDescription
                 }
             }
-            .photosPicker(isPresented: $photos, selection: $selected, maxSelectionCount: pictures ? 1 : nil, matching: .images)
+            .photosPicker(isPresented: $photos, selection: $selected, maxSelectionCount: pictures || forAnswer ? 1 : nil, matching: .images)
             .onChange(of: selected) { _, picked in
                 guard !picked.isEmpty else { return }
                 selected = []
                 collect {
                     var photos: [CmsFormAttachment] = []
                     for item in picked {
-                        guard let file = try await item.loadTransferable(type: CmsFormAttachment.self) else {
+                        let file = forAnswer ? try await item.loadTransferable(type: CmsUntouchedPhoto.self)?.file
+                            : try await item.loadTransferable(type: CmsFormAttachment.self)
+                        guard let file else {
                             throw CocoaError(.fileReadCorruptFile)
                         }
                         photos.append(file)
@@ -55,7 +66,7 @@ struct CmsFilePicking: ViewModifier {
             }
             // real-screen-ok: the camera is the device's
             .fullScreenCover(isPresented: $camera) {
-                CmsCamera { image in
+                CmsCamera(front: capture == "user") { image in
                     camera = false
                     if let image { collect { [try await CmsFormAttachment.taken(image)] } }
                 }

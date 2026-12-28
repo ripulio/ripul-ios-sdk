@@ -1,0 +1,235 @@
+{
+ "id": "museum",
+ "landingPageId": "exhibit",
+ "shellPageId": "shell",
+ "queries": [
+  {
+   "slug": "visits"
+  }
+ ],
+ "mutations": [
+  {
+   "slug": "edit_visit",
+   "invalidateQueries": [
+    "visits"
+   ],
+   "action": {
+    "enabled": true,
+    "inputs": [
+     {
+      "name": "id",
+      "type": "integer",
+      "hidden": true
+     },
+     {
+      "name": "site",
+      "label": "Site",
+      "type": "string",
+      "required": true,
+      "defaultValue": "14 Harbour Road"
+     },
+     {
+      "name": "photo",
+      "label": "Photo",
+      "type": "image",
+      "store": "photos"
+     },
+     {
+      "name": "paper",
+      "label": "Delivery note",
+      "type": "file",
+      "accept": ".pdf,image/*",
+      "description": "A PDF or a photo of it",
+      "store": "photos"
+     },
+     {
+      "name": "signature",
+      "label": "Customer's signature",
+      "type": "image",
+      "look": "signature",
+      "required": true,
+      "store": "photos"
+     }
+    ],
+    "form": {
+     "title": "Site visit",
+     "sections": [
+      {
+       "title": "Visit",
+       "items": [
+        "site",
+        "photo",
+        "paper"
+       ]
+      },
+      {
+       "title": "Signed off",
+       "items": [
+        "signature"
+       ]
+      }
+     ]
+    },
+    "operation": "insert"
+   }
+  }
+ ],
+ "theme": {
+  "palette": {
+   "primary": "#0F766E"
+  },
+  "mode": "system"
+ },
+ "pages": [
+  {
+   "id": "shell",
+   "slug": "shell",
+   "title": "Shell",
+   "requiresAuth": false,
+   "bodyType": "blocks",
+   "body": "",
+   "blocks": {
+    "layout": "list",
+    "items": []
+   }
+  },
+  {
+   "id": "exhibit",
+   "slug": "exhibit",
+   "title": "Kept photos",
+   "requiresAuth": false,
+   "bodyType": "blocks",
+   "body": "",
+   "blocks": {
+    "layout": "list",
+    "items": [
+     {
+      "id": "layout",
+      "slug": "layout",
+      "type": "layout",
+      "props": {
+       "query": "visits",
+       "root": {
+        "kind": "stack",
+        "gap": "sm",
+        "children": [
+         {
+          "kind": "text",
+          "text": "In a layout"
+         },
+         {
+          "kind": "image",
+          "src": "photo",
+          "width": "fill",
+          "height": 120,
+          "shape": "rect"
+         },
+         {
+          "kind": "row",
+          "gap": "sm",
+          "children": [
+           {
+            "kind": "image",
+            "src": "{signature}",
+            "width": 120,
+            "height": 60,
+            "fit": "fit"
+           },
+           {
+            "kind": "text",
+            "text": "Open {site}",
+            "height": 44,
+            "tap": {
+             "open": {
+              "form": {
+               "mutationSlug": "edit_visit",
+               "values": {
+                "id": "{id}",
+                "site": "{site}",
+                "photo": "{photo}",
+                "signature": "{signature}"
+               }
+              }
+             }
+            }
+           }
+          ]
+         }
+        ]
+       }
+      }
+     },
+     {
+      "id": "cards",
+      "slug": "cards",
+      "type": "cards",
+      "props": {
+       "items": [
+        {
+         "card": {
+          "id": "v",
+          "query": "visits",
+          "title": "On a card",
+          "body": "{site}",
+          "media": {
+           "image": "photo"
+          }
+         }
+        }
+       ]
+      }
+     },
+     {
+      "id": "records",
+      "slug": "records",
+      "type": "recordCards",
+      "props": {
+       "imageColumn": "photo",
+       "fields": [
+        {
+         "key": "site",
+         "label": "Record"
+        },
+        {
+         "key": "signature",
+         "label": "Signature",
+         "image": {
+          "width": 100,
+          "height": 50
+         }
+        }
+       ],
+       "querySlug": "visits"
+      }
+     },
+     {
+      "id": "list",
+      "slug": "list",
+      "type": "agGrid",
+      "props": {
+       "listRow": {
+        "title": "In a list",
+        "lines": [
+         "{site}"
+        ],
+        "leading": {
+         "image": "photo"
+        }
+       },
+       "querySlug": "visits",
+       "columns": [
+        {
+         "key": "site"
+        },
+        {
+         "key": "photo",
+         "image": {}
+        }
+       ]
+      }
+     }
+    ]
+   }
+  }
+ ]
+}

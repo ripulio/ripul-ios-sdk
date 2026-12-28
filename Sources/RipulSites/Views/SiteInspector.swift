@@ -5,7 +5,7 @@ import RipulCmsUI
 /// Everything that can be set on what is selected: a block, or one of its cards.
 struct SiteInspector: View {
     @ObservedObject var workspace: SiteWorkspace
-    @State private var memories = SiteSettingsMemories()
+    @State var memories = SiteSettingsMemories()
 
     var body: some View {
         let editor = workspace.editor

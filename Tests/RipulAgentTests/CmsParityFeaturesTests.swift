@@ -1,3 +1,4 @@
+import SwiftUI
 import XCTest
 @testable import RipulCmsCore
 @testable import RipulCmsUI
@@ -142,5 +143,22 @@ final class CmsParityFeaturesTests: XCTestCase {
         try await sink.upload(recordKey: "77", account: "489495", points: pts, config: config, serviceSettings: [:])
         let fetched = try await sink.fetch(recordKey: "77", account: "489495", config: config, serviceSettings: [:])
         XCTAssertEqual(fetched, pts)
+    }
+
+    func testRichListGridEffectiveColumnsForAccessibilityDynamicType() {
+        // Standard sizes preserve the requested column count verbatim.
+        XCTAssertEqual(CmsRichListSpec.Grid.effectiveColumns(requested: 3, dynamicTypeSize: .large), 3)
+        XCTAssertEqual(CmsRichListSpec.Grid.effectiveColumns(requested: 3, dynamicTypeSize: .xxxLarge), 3)
+        XCTAssertEqual(CmsRichListSpec.Grid.effectiveColumns(requested: 2, dynamicTypeSize: .medium), 2)
+
+        // AX1–AX2 step 3+ columns down to 2 so tiles stay readable.
+        XCTAssertEqual(CmsRichListSpec.Grid.effectiveColumns(requested: 3, dynamicTypeSize: .accessibility1), 2)
+        XCTAssertEqual(CmsRichListSpec.Grid.effectiveColumns(requested: 3, dynamicTypeSize: .accessibility2), 2)
+        XCTAssertEqual(CmsRichListSpec.Grid.effectiveColumns(requested: 1, dynamicTypeSize: .accessibility1), 1)
+
+        // AX3–AX5 stack to a single column so brand titles never wrap mid-word.
+        XCTAssertEqual(CmsRichListSpec.Grid.effectiveColumns(requested: 3, dynamicTypeSize: .accessibility3), 1)
+        XCTAssertEqual(CmsRichListSpec.Grid.effectiveColumns(requested: 3, dynamicTypeSize: .accessibility5), 1)
+        XCTAssertEqual(CmsRichListSpec.Grid.effectiveColumns(requested: 2, dynamicTypeSize: .accessibility3), 1)
     }
 }

@@ -155,13 +155,13 @@ struct CmsImageBlockView: View {
     @Environment(\.cmsViewportWidth) private var viewportWidth
 
     var body: some View {
-        let src = runtime.resolveString(block: block, propKey: "src") ?? ""
+        let src = CmsPictureAddress.address(.string(runtime.resolveString(block: block, propKey: "src") ?? ""))
         let caption = runtime.resolveString(block: block, propKey: "caption")
         let shape = block.props.string("shape") ?? "square"
 
         VStack(alignment: .leading, spacing: 6) {
             if let url = URL(string: src), !src.isEmpty {
-                CmsRemoteImage(url: url) { phase in
+                CmsRemoteImage(url: url, runtime: runtime) { phase in
                     switch phase {
                     case .success(let image):
                         image

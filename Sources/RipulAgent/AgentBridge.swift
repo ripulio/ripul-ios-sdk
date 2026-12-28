@@ -5272,9 +5272,10 @@ public final class AgentBridge: NSObject {
     }
 
     /// Refresh the live page's host-prefs mirror so reloads of THIS webview see
-    /// the latest values (the documentStart script is baked at webview creation).
-    func pushHostPrefsToPage() {
-        evaluateJavaScript("window.__ripulHostPrefs = \(HostPreferences.injectionJSON);")
+    /// the latest values (the documentStart script is baked at webview creation),
+    /// and notify listeners (such as RemoteHostBridgeContext) of live updates.
+    public func pushHostPrefsToPage() {
+        evaluateJavaScript("window.__ripulHostPrefs = \(HostPreferences.injectionJSON); window.dispatchEvent(new CustomEvent('ripul:host-prefs-changed', { detail: window.__ripulHostPrefs }));")
     }
 
     private func handleCapabilityPing(_ message: [String: Any]) {

@@ -1,3 +1,4 @@
+import RipulCmsCore
 import SwiftUI
 
 /// Pure, runtime-free KPI view for standalone chat blocks (`strip`, `tiles`, `band`, `slim`).
@@ -42,6 +43,7 @@ package struct CmsStandaloneKpiView: View {
                         .font(.system(size: 12.5))
                         .foregroundStyle(theme.textSecondary)
                         .lineLimit(1)
+                    if let change = item.changeShown { CmsKpiChangePill(change: change, theme: theme, onFill: true) }
                 }
             }
         }
@@ -137,16 +139,22 @@ package struct CmsStandaloneKpiView: View {
                 .foregroundStyle(muted)
                 .multilineTextAlignment(align == .center ? .center : .leading)
                 .lineLimit(2)
-            Text(item.formattedValue)
-                .font(.system(size: heavy ? (compact ? 20 : 24) : 22, weight: heavy ? .heavy : .bold))
-                .foregroundStyle(fg)
-                .lineLimit(1)
-                .minimumScaleFactor(0.6)
+            CmsKpiFigure(change: item.changeShown, theme: theme, alignment: align, onFill: heavy) {
+                Text(item.formattedValue)
+                    .font(.system(size: heavy ? (compact ? 20 : 24) : 22, weight: heavy ? .heavy : .bold))
+                    .foregroundStyle(fg)
+                    .lineLimit(1)
+                    .minimumScaleFactor(0.6)
+            }
             if let sub = item.subtitle, !sub.isEmpty {
                 Text(sub)
                     .font(.system(size: 11))
                     .foregroundStyle(muted)
                     .lineLimit(2)
+            }
+            if let goal = item.goalShown {
+                CmsKpiGoalBar(goal: goal.share, name: item.label, label: goal.label, bar: heavy ? fg : theme.primary,
+                              track: (heavy ? fg : theme.textPrimary).opacity(heavy ? 0.28 : 0.1), words: muted)
             }
         }
         .frame(maxWidth: .infinity, alignment: align == .center ? .center : .leading)

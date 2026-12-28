@@ -15,8 +15,13 @@ public struct CmsActionConfigDef: Codable, Equatable {
     public var after: CmsJSON?
     /// Declarative offline queuing, temporary ID chaining, and optimistic cached-query overlays.
     public var offline: CmsJSON?
+    /// It is paid for before it runs (CmsPayments.swift). The server works out what is due; the app only has to know that it is.
+    public var payment: CmsJSON?
 
-    private enum CodingKeys: String, CodingKey { case enabled, operation, inputs, form, computed, after, offline }
+    /// The button that saves, where the form gives it no words of its own.
+    var usualSubmitLabel: String { payment == nil ? "Save" : "Continue to payment" }
+
+    private enum CodingKeys: String, CodingKey { case enabled, operation, inputs, form, computed, after, offline, payment }
 
     /// Lenient: an input that does not decode is dropped, not the contract.
     public init(from decoder: Decoder) throws {
@@ -32,6 +37,7 @@ public struct CmsActionConfigDef: Codable, Equatable {
         form = try? c.decodeIfPresent(CmsFormDef.self, forKey: .form)
         after = try? c.decodeIfPresent(CmsJSON.self, forKey: .after)
         offline = try? c.decodeIfPresent(CmsJSON.self, forKey: .offline)
+        payment = try? c.decodeIfPresent(CmsJSON.self, forKey: .payment)
         if let raw = try? c.decodeIfPresent([CmsJSON].self, forKey: .computed) {
             computed = raw.compactMap { item in
                 guard let o = item.objectValue, let name = o.string("name"), let expr = o.string("expr") else { return nil }
@@ -223,6 +229,8 @@ public struct CmsActionInputDef: Codable, Equatable, Identifiable {
     public var unit: String? = nil
     /// Sent with its `defaultValue`, never shown.
     public var hidden: Bool? = nil
+    /// Never kept with a form that is left to finish later, as a password never is (`CmsKeptForms.neverKept`).
+    public var `private`: Bool? = nil
     /// Keep a value supplied by the record visible but fixed in its editor.
     public var lockWhenBound: Bool?
     /// Sends a computed value (the only way one is sent).
@@ -259,6 +267,18 @@ public struct CmsActionInputDef: Codable, Equatable, Identifiable {
     public var allowOriginalDays: Bool?
     /// Shown on an unavailable day tap or when a different choice conflicts with selected dates.
     public var excludedDaysMessage: String?
+    /// `type: "file" | "image"`: the kinds taken (`image/*,.pdf`), the most megabytes (20 unless set), the most pixels a picture
+    /// is across (1600 unless set) and the camera opened at once (`user` in front, `environment` on the back).
+    public var accept: String? = nil
+    public var maxSizeMb: Double? = nil
+    public var maxDimension: Double? = nil
+    public var capture: String? = nil
+    /// A text or a choice read from a barcode or QR code: `true`, or `{ formats, column, auto }` (`CmsScan`).
+    public var scan: CmsJSON? = nil
+    /// `type: "rating"`: how many steps, what they are drawn as and their words.
+    var rating: CmsRating? = nil
+    /// `type: "location"`: a radius round the place, on a slider.
+    public var showRadius: Bool? = nil
     /// Graceful degradation hint when an older binary does not know `type`
     /// (`multiline`, `text`, or `readonly` preserving the original value on save).
     public var fallbackType: String? = nil
@@ -749,7 +769,7 @@ public struct CmsColumnConditional: Codable, Equatable {
 /// same rules as `validateActionValues`.
 public enum CmsActionForm {
     /// The choice styles an input can name.
-    static let choiceStyles: Set<String> = ["menu", "list", "inline", "cards", "chips", "dropdown", "segmented", "dayOfMonthGrid", "iconGrid", "colorGrid"]
+    static let choiceStyles: Set<String> = ["menu", "list", "inline", "cards", "chips", "dropdown", "segmented", "dayOfMonthGrid", "iconGrid", "colorGrid", "times"]
 
     /// How a choice input is offered: its own `choiceStyle`, else the site's default
     /// (`theme.inputs.choiceStyle`), else nil (the renderer's own). Only an input
@@ -773,7 +793,7 @@ public enum CmsActionForm {
         return CmsActionOptionsQuery.EmptyChoice(label: "None", description: nil)
     }
 
-    public enum Control: Equatable { case text, multiline, markdown, tags, number, toggle, date, dateTime, choice, unsupported, list, duration, dates, time }
+    public enum Control: Equatable { case text, multiline, markdown, tags, number, toggle, date, dateTime, choice, unsupported, list, duration, dates, time, file, rating, location }
 
     /// Static choices can suggest values for other editable inputs in this draft.
     /// Never write identifiers, calculated fields or an answer already entered.
@@ -817,6 +837,7 @@ public enum CmsActionForm {
     /// Input types understood by this version of the SDK.
     public static let knownInputTypes: Set<String> = [
         "string", "integer", "float", "boolean", "date", "timestamp", "time", "json", "blob", "list", "dates", "markdown", "tags",
+        "file", "image", "rating", "location",
     ]
 
     /// What a control holds while the person edits.
@@ -826,7 +847,8 @@ public enum CmsActionForm {
         case date(Date?)
         /// A tags input's deduplicated string chips.
         case tags([String])
-        /// An unsupported input's original value preserved untouched on Save.
+        /// An unsupported input's original value, preserved untouched on Save, or a file's answer as the text that is saved
+        /// (`CmsFileAnswer`): big enough that nothing here may read through it.
         case preserved(CmsJSON)
         /// A list input's items (each keeping its own keys), and the items
         /// removed that came with the record.
@@ -871,6 +893,9 @@ public enum CmsActionForm {
         if input.type == "dates" { return .dates }
         if input.type == "markdown" { return .markdown }
         if input.type == "tags" { return .tags }
+        if input.type == "file" || input.type == "image" { return .file }
+        if input.type == "rating" { return .rating }
+        if input.type == "location" { return .location }
         if !knownInputTypes.contains(input.type) {
             if input.fallbackType == "multiline" { return .multiline }
             if input.fallbackType == "text" { return .text }
@@ -891,6 +916,18 @@ public enum CmsActionForm {
         default: return .text
         }
     }
+
+    /// A file or a picture a record came with, as the text that is saved.
+    static func fileDraft(_ raw: CmsJSON) -> Draft {
+        switch raw {
+        case .string(let text): return text.isEmpty ? .text("") : .preserved(raw)
+        case .object: return CmsFileAnswer(raw).map { .preserved(.string($0.saved)) } ?? .text("")
+        default: return .text("")
+        }
+    }
+
+    /// A file input's answer; nil for none.
+    static func fileAnswer(_ draft: Draft?) -> CmsJSON? { if case .preserved(let answer)? = draft { return answer } else { return nil } }
 
     /// Normalize a tags value (array, JSON array string, or comma-separated string) into deduplicated tags.
     public static func tagsValue(_ raw: CmsJSON?) -> [String] {
@@ -960,6 +997,10 @@ public enum CmsActionForm {
                 draft[input.name] = .list(input.defaultValue.map(listValue) ?? [], removed: [])
             case .tags:
                 draft[input.name] = .tags(tagsValue(input.defaultValue))
+            case .file:
+                draft[input.name] = input.defaultValue.map(fileDraft) ?? .text("")
+            case .location:
+                draft[input.name] = .text(CmsPlaceAnswer(input.defaultValue).saved)
             case .unsupported:
                 if let def = input.defaultValue { draft[input.name] = .preserved(def) }
                 else { draft[input.name] = .text("") }
@@ -1251,6 +1292,10 @@ public enum CmsActionForm {
                 values[input.name] = .array(normalized.map(CmsJSON.string))
                 continue
             }
+            if control(for: input) == .file {
+                if case .object = raw { values[input.name] = CmsFileAnswer(raw).map { .string($0.saved) } ?? .null } else { values[input.name] = raw }
+                continue
+            }
             if !knownInputTypes.contains(input.type) && control(for: input) == .unsupported {
                 values[input.name] = raw
                 continue
@@ -1317,6 +1362,12 @@ public enum CmsActionForm {
                     || parseTimestamp(text) == nil {
                     invalid = "\(label) must include a date, time and timezone."
                 }
+            case "rating":
+                let steps = CmsRating.steps(input.rating?.max)
+                if let chosen = CmsRating.answer(text, steps: steps) { value = .number(Double(chosen)) }
+                else { invalid = "\(label) must be a whole rating between 1 and \(steps)." }
+            case "location":
+                invalid = CmsPlaceAnswer.refusal(text, label: label)
             case "json":
                 if (try? JSONSerialization.jsonObject(with: Data(text.utf8), options: .fragmentsAllowed)) == nil {
                     invalid = "\(label) must be valid JSON."
@@ -1328,7 +1379,7 @@ public enum CmsActionForm {
             else { values[input.name] = value }
         }
         for input in inputs {
-            guard let value = values[input.name],
+            guard control(for: input) != .file, let value = values[input.name],
                   let message = columnError(input, value: value, row: values) else { continue }
             errors.append(Issue(field: input.name, message: message))
         }

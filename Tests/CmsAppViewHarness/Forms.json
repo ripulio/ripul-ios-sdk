@@ -1,0 +1,415 @@
+{
+ "id": "museum",
+ "landingPageId": "exhibit",
+ "shellPageId": "shell",
+ "queries": [
+  {
+   "slug": "visits"
+  },
+  {
+   "slug": "assets"
+  }
+ ],
+ "mutations": [
+  {
+   "slug": "add_visit",
+   "invalidateQueries": [
+    "visits"
+   ],
+   "action": {
+    "enabled": true,
+    "inputs": [
+     {
+      "name": "site",
+      "label": "Site",
+      "type": "string",
+      "required": true,
+      "defaultValue": "14 Harbour Road"
+     },
+     {
+      "name": "photo",
+      "label": "Photo",
+      "type": "image"
+     },
+     {
+      "name": "paper",
+      "label": "Delivery note",
+      "type": "file",
+      "accept": ".pdf,image/*",
+      "description": "A PDF or a photo of it"
+     },
+     {
+      "name": "signature",
+      "label": "Customer's signature",
+      "type": "image",
+      "look": "signature",
+      "required": true
+     }
+    ],
+    "form": {
+     "title": "Site visit",
+     "sections": [
+      {
+       "title": "Visit",
+       "items": [
+        "site",
+        "photo",
+        "paper"
+       ]
+      },
+      {
+       "title": "Signed off",
+       "items": [
+        "signature"
+       ]
+      }
+     ]
+    },
+    "operation": "insert"
+   }
+  },
+  {
+   "slug": "add_visit_cards",
+   "invalidateQueries": [
+    "visits"
+   ],
+   "action": {
+    "enabled": true,
+    "inputs": [
+     {
+      "name": "site",
+      "label": "Site",
+      "type": "string",
+      "required": true,
+      "defaultValue": "14 Harbour Road"
+     },
+     {
+      "name": "photo",
+      "label": "Photo",
+      "type": "image"
+     },
+     {
+      "name": "paper",
+      "label": "Delivery note",
+      "type": "file",
+      "accept": ".pdf,image/*",
+      "description": "A PDF or a photo of it"
+     },
+     {
+      "name": "signature",
+      "label": "Customer's signature",
+      "type": "image",
+      "look": "signature",
+      "required": true
+     }
+    ],
+    "form": {
+     "title": "Site visit",
+     "sections": [
+      {
+       "title": "Visit",
+       "items": [
+        "site",
+        "photo",
+        "paper"
+       ]
+      },
+      {
+       "title": "Signed off",
+       "items": [
+        "signature"
+       ]
+      }
+     ],
+     "style": "singleCard",
+     "presentation": "page"
+    },
+    "operation": "insert"
+   }
+  },
+  {
+   "slug": "check_asset",
+   "invalidateQueries": [
+    "visits"
+   ],
+   "action": {
+    "enabled": true,
+    "operation": "insert",
+    "inputs": [
+     {
+      "name": "asset",
+      "label": "Asset",
+      "type": "integer",
+      "required": true,
+      "searchable": true,
+      "optionsQuery": {
+       "querySlug": "assets",
+       "valueColumn": "id",
+       "labelColumn": "name"
+      },
+      "scan": {
+       "column": "barcode"
+      }
+     },
+     {
+      "name": "serial",
+      "label": "Serial number",
+      "type": "string",
+      "scan": true
+     },
+     {
+      "name": "state",
+      "label": "Condition",
+      "type": "rating",
+      "required": true,
+      "rating": {
+       "labels": [
+        "Broken",
+        "Worn",
+        "Fair",
+        "Good",
+        "As new"
+       ]
+      }
+     },
+     {
+      "name": "likely",
+      "label": "Would you hire it again?",
+      "type": "rating",
+      "rating": {
+       "max": 10,
+       "icon": "number"
+      }
+     },
+     {
+      "name": "place",
+      "label": "Where it is",
+      "type": "location",
+      "showRadius": true
+     }
+    ],
+    "form": {
+     "title": "Check an asset",
+     "sections": [
+      {
+       "title": "Asset",
+       "items": [
+        "asset",
+        "serial"
+       ]
+      },
+      {
+       "title": "Condition",
+       "items": [
+        "state",
+        "likely"
+       ]
+      },
+      {
+       "title": "Place",
+       "items": [
+        "place"
+       ]
+      }
+     ]
+    }
+   }
+  },
+  {
+   "slug": "check_asset_cards",
+   "invalidateQueries": [
+    "visits"
+   ],
+   "action": {
+    "enabled": true,
+    "operation": "insert",
+    "inputs": [
+     {
+      "name": "asset",
+      "label": "Asset",
+      "type": "integer",
+      "required": true,
+      "searchable": true,
+      "optionsQuery": {
+       "querySlug": "assets",
+       "valueColumn": "id",
+       "labelColumn": "name"
+      },
+      "scan": {
+       "column": "barcode"
+      }
+     },
+     {
+      "name": "serial",
+      "label": "Serial number",
+      "type": "string",
+      "scan": true
+     },
+     {
+      "name": "state",
+      "label": "Condition",
+      "type": "rating",
+      "required": true,
+      "rating": {
+       "labels": [
+        "Broken",
+        "Worn",
+        "Fair",
+        "Good",
+        "As new"
+       ]
+      }
+     },
+     {
+      "name": "likely",
+      "label": "Would you hire it again?",
+      "type": "rating",
+      "rating": {
+       "max": 10,
+       "icon": "number"
+      }
+     },
+     {
+      "name": "place",
+      "label": "Where it is",
+      "type": "location",
+      "showRadius": true
+     }
+    ],
+    "form": {
+     "title": "Check an asset",
+     "sections": [
+      {
+       "title": "Asset",
+       "items": [
+        "asset",
+        "serial"
+       ]
+      },
+      {
+       "title": "Condition",
+       "items": [
+        "state",
+        "likely"
+       ]
+      },
+      {
+       "title": "Place",
+       "items": [
+        "place"
+       ]
+      }
+     ],
+     "style": "cards",
+     "presentation": "page"
+    }
+   }
+  }
+ ],
+ "theme": {
+  "palette": {
+   "primary": "#0F766E"
+  },
+  "mode": "system"
+ },
+ "pages": [
+  {
+   "id": "shell",
+   "slug": "shell",
+   "title": "Shell",
+   "requiresAuth": false,
+   "bodyType": "blocks",
+   "body": "",
+   "blocks": {
+    "layout": "list",
+    "items": []
+   }
+  },
+  {
+   "id": "exhibit",
+   "slug": "exhibit",
+   "title": "Site visits",
+   "requiresAuth": false,
+   "bodyType": "blocks",
+   "body": "",
+   "blocks": {
+    "layout": "list",
+    "items": [
+     {
+      "id": "add",
+      "slug": "add",
+      "type": "layout",
+      "props": {
+       "root": {
+        "kind": "stack",
+        "gap": "md",
+        "children": [
+         {
+          "kind": "text",
+          "text": "Add a visit",
+          "height": 44,
+          "tap": {
+           "open": {
+            "form": {
+             "mutationSlug": "add_visit"
+            }
+           }
+          }
+         },
+         {
+          "kind": "text",
+          "text": "Add a visit on cards",
+          "height": 44,
+          "tap": {
+           "open": {
+            "form": {
+             "mutationSlug": "add_visit_cards"
+            }
+           }
+          }
+         },
+         {
+          "kind": "text",
+          "text": "Check an asset",
+          "height": 44,
+          "tap": {
+           "open": {
+            "form": {
+             "mutationSlug": "check_asset"
+            }
+           }
+          }
+         },
+         {
+          "kind": "text",
+          "text": "Check an asset on cards",
+          "height": 44,
+          "tap": {
+           "open": {
+            "form": {
+             "mutationSlug": "check_asset_cards"
+            }
+           }
+          }
+         }
+        ]
+       }
+      }
+     },
+     {
+      "id": "kept",
+      "slug": "kept",
+      "type": "layout",
+      "props": {
+       "query": "visits",
+       "root": {
+        "kind": "text",
+        "text": "Kept: {kept}"
+       }
+      }
+     }
+    ]
+   }
+  }
+ ]
+}

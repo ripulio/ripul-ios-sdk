@@ -399,6 +399,9 @@ enum CmsCalendarDecorations {
     enum ImageCandidate: Equatable, Hashable {
         case url(String)
         case source(String, value: String)
+
+        /// One of the site's own files: refused as well as missing are answers, not failures to try again.
+        var isStored: Bool { if case .url(let address) = self { return CmsPictureAddress.stored(address) != nil }; return false }
     }
 
     struct DayMarker: Hashable {
@@ -413,6 +416,36 @@ enum CmsCalendarDecorations {
         var icon: String? = nil
     }
 
+    /// Names written on the days, as a wall calendar has them: `nameColumn`, `nameColorColumn`, `namesPerDay`.
+    struct DayNames: Equatable {
+        var column: String
+        var colorColumn: String?
+        /// Lines every day keeps for them, so the month is as tall whatever is on.
+        var lines: Int
+    }
+
+    struct DayName: Hashable {
+        var text: String
+        /// The row's own colour, when it holds a valid one.
+        var color: String?
+    }
+
+    static func dayNames(column: CmsJSON?, colorColumn: CmsJSON?, perDay: CmsJSON?) -> DayNames? {
+        guard let column = text(column) else { return nil }
+        var lines = 3
+        if case .number(let n)? = perDay, n.isFinite { lines = Int(n.rounded(.toNearestOrAwayFromZero)) }
+        return DayNames(column: column, colorColumn: text(colorColumn), lines: min(6, max(2, lines)))
+    }
+
+    /// The names on one day: all of them when they fit, else all but the last line's, which says how many more.
+    private static func names(on rows: [[String: CmsJSON]], _ config: DayNames) -> (names: [DayName], more: Int) {
+        let all = rows.compactMap { row -> DayName? in
+            guard let said = cellText(row[config.column])?.trimmingCharacters(in: .whitespacesAndNewlines), !said.isEmpty else { return nil }
+            return DayName(text: said, color: config.colorColumn.flatMap { color(row[$0]) })
+        }
+        return all.count <= config.lines ? (all, 0) : (Array(all.prefix(config.lines - 1)), all.count - config.lines + 1)
+    }
+
     struct Day: Hashable {
         var fill: FillValue?
         var markers: [DayMarker]
@@ -420,8 +453,14 @@ enum CmsCalendarDecorations {
         var overflow: Int
         var ring: RingMark? = nil
         var accessoryIcon: String? = nil
+        /// What is written on the day, and how many more there are than its lines hold.
+        var names: [DayName] = []
+        var moreNames = 0
 
         var hasMarkers: Bool { !markers.isEmpty || overflow > 0 }
+
+        /// The names as VoiceOver says them.
+        var spokenNames: [String] { names.map(\.text) + (moreNames > 0 ? ["\(moreNames) more"] : []) }
 
         var markerDescription: String {
             let labels = markers.map(\.label)
@@ -429,15 +468,21 @@ enum CmsCalendarDecorations {
         }
     }
 
-    /// What a row's image chain offers, in order: https or cms-local-image addresses, source lookups by value. Empty values skip.
+    /// An address a picture loads from: https, one kept on the phone, or a form's own picture (`CmsPictureAddress`).
+    static func picture(at address: String) -> ImageCandidate? {
+        let start = address.prefix(40).lowercased()
+        guard start.hasPrefix("cms-file://") || start.hasPrefix("data:image/")
+                || ((start.hasPrefix("https://") || start.hasPrefix("cms-local-image://")) && !address.contains(where: \.isWhitespace)) else { return nil }
+        return .url(address)
+    }
+
+    /// What a row's image chain offers, in order: addresses, source lookups by value. Empty values skip.
     static func imageCandidates(_ row: [String: CmsJSON], _ chain: [ImageEntry]) -> [ImageCandidate] {
         chain.compactMap { entry in
+            if entry.source == nil, CmsPictureAddress.isAnswer(row[entry.column]) { return picture(at: CmsPictureAddress.address(row[entry.column])) }
             guard let value = cellText(row[entry.column])?.trimmingCharacters(in: .whitespaces), !value.isEmpty else { return nil }
             if let source = entry.source { return .source(source, value: value) }
-            let lower = value.lowercased()
-            guard (lower.hasPrefix("https://") || lower.hasPrefix("cms-local-image://")),
-                  !value.contains(where: \.isWhitespace) else { return nil }
-            return .url(value)
+            return picture(at: value)
         }
     }
 
@@ -512,8 +557,8 @@ enum CmsCalendarDecorations {
 
     /// Each day's shape, ring and markers, keyed by local day. Days with none are left out.
     static func decorate(rows: [[String: CmsJSON]], dateColumn: String, fill: DayFill?, markers: Markers?,
-                         ring: DayRing? = nil) -> [String: Day] {
-        guard !dateColumn.isEmpty, fill != nil || markers != nil || ring != nil else { return [:] }
+                         ring: DayRing? = nil, names naming: DayNames? = nil) -> [String: Day] {
+        guard !dateColumn.isEmpty, fill != nil || markers != nil || ring != nil || naming != nil else { return [:] }
         var rank: [String: Int] = [:]
         for (i, v) in (fill?.values ?? []).enumerated() where rank[v.value] == nil { rank[v.value] = i }
         var ringRank: [String: Int] = [:]
@@ -528,9 +573,11 @@ enum CmsCalendarDecorations {
         var keys: [String: [(String, [String: CmsJSON])]] = [:]
         var seen: [String: Set<String>] = [:]
         var accessories: [String: String] = [:]
+        var written: [String: [[String: CmsJSON]]] = [:]
 
         for row in rows {
             guard let day = localDayKey(row[dateColumn]) else { continue }
+            if naming != nil { written[day, default: []].append(row) }
             if let fill, let v = cellText(row[fill.column]), let r = rank[v], r < (best[day] ?? .max) {
                 best[day] = r
             }
@@ -564,7 +611,7 @@ enum CmsCalendarDecorations {
 
         let max = markers?.max ?? defaultMax
         var out: [String: Day] = [:]
-        for day in Set(best.keys).union(keys.keys).union(ringBest.keys).union(accessories.keys) {
+        for day in Set(best.keys).union(keys.keys).union(ringBest.keys).union(accessories.keys).union(written.keys) {
             let dayFill = best[day].flatMap { fill?.values[$0] }
             // `onlyWithFill`: markers only on a day that has a fill colour.
             let all = markers?.onlyWithFill == true && dayFill == nil ? [] : (keys[day] ?? [])
@@ -582,9 +629,10 @@ enum CmsCalendarDecorations {
                 }
                 mark = RingMark(color: color, value: ring.values[r].value, several: several, labels: ringLabels[day] ?? [])
             }
-            guard dayFill != nil || !all.isEmpty || mark != nil || accessories[day] != nil else { continue }
+            let said = naming.map { names(on: written[day] ?? [], $0) } ?? ([], 0)
+            guard dayFill != nil || !all.isEmpty || mark != nil || accessories[day] != nil || !said.0.isEmpty else { continue }
             out[day] = Day(fill: dayFill, markers: shown, overflow: all.count - shown.count,
-                           ring: mark, accessoryIcon: accessories[day])
+                           ring: mark, accessoryIcon: accessories[day], names: said.0, moreNames: said.1)
         }
         return out
     }
@@ -730,6 +778,12 @@ final class CmsMarkerImageCache {
                     if address.hasPrefix("cms-local-image://") {
                         return (await CmsLocalImageStore.shared.loadImage(forLocalURL: address), false)
                     }
+                    if let kept = CmsPictureAddress.stored(address) {
+                        return (await CmsImageCache.shared.localImage(try await client.storedFile(cmsId: cmsId, store: kept.store, fileId: kept.fileId), limit: 25 * 1024 * 1024), false)
+                    }
+                    if address.utf8.count >= 65_536, CmsPrimitives.isSafeRasterDataImageURI(address) {
+                        return (await CmsImageCache.shared.image(inDataURL: address), false)
+                    }
                     if let decoded = CmsDataImageCache.image(forDataURL: address) {
                         return (decoded, false)
                     }
@@ -738,6 +792,8 @@ final class CmsMarkerImageCache {
                 }
                 return (await CmsImageCache.shared.localImage(data), false)
             } catch CmsClientError.http(404, _) {
+                return (nil, true)
+            } catch CmsClientError.http(403, _) where candidate.isStored {
                 return (nil, true)
             } catch {
                 return (nil, false)

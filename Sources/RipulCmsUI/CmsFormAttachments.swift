@@ -75,11 +75,16 @@ public final class CmsFormAttachment: Identifiable, Hashable, Transferable, Send
         FileRepresentation(importedContentType: .image) { try CmsFormAttachment(chosen: $0.file) }
     }
 
-    static func pickedFiles(_ urls: [URL]) async throws -> [CmsFormAttachment] {
+    /// One as it was given, for a form that makes of it what it sends. A photo too big to keep is made smaller.
+    fileprivate static func untouched(_ file: URL) throws -> CmsFormAttachment {
+        do { return try CmsFormAttachment(copying: file) } catch Problem.tooLarge { return try CmsFormAttachment(chosen: file) }
+    }
+
+    static func pickedFiles(_ urls: [URL], untouched: Bool = false) async throws -> [CmsFormAttachment] {
         try urls.map { url in
             let scoped = url.startAccessingSecurityScopedResource()
             defer { if scoped { url.stopAccessingSecurityScopedResource() } }
-            return try CmsFormAttachment(chosen: url)
+            return untouched ? try .untouched(url) : try CmsFormAttachment(chosen: url)
         }
     }
 
@@ -108,6 +113,14 @@ public final class CmsFormAttachment: Identifiable, Hashable, Transferable, Send
                                         kCGImageSourceThumbnailMaxPixelSize: 144]
         guard let image = CGImageSourceCreateThumbnailAtIndex(source, 0, options as CFDictionary) else { return nil }
         return UIImage(cgImage: image)
+    }
+}
+
+/// A photo from the library as it is there.
+struct CmsUntouchedPhoto: Transferable {
+    let file: CmsFormAttachment
+    static var transferRepresentation: some TransferRepresentation {
+        FileRepresentation(importedContentType: .image) { CmsUntouchedPhoto(file: try .untouched($0.file)) }
     }
 }
 
@@ -275,6 +288,7 @@ struct CmsCamera: UIViewControllerRepresentable {
         UIImagePickerController.isSourceTypeAvailable(.camera) && Bundle.main.object(forInfoDictionaryKey: "NSCameraUsageDescription") != nil
     }
 
+    var front = false
     /// The photo, or nil when it was cancelled.
     let done: (UIImage?) -> Void
 
@@ -282,6 +296,7 @@ struct CmsCamera: UIViewControllerRepresentable {
     func makeUIViewController(context: Context) -> UIImagePickerController {
         let camera = UIImagePickerController()
         camera.sourceType = .camera
+        if front, UIImagePickerController.isCameraDeviceAvailable(.front) { camera.cameraDevice = .front }
         camera.delegate = context.coordinator
         return camera
     }

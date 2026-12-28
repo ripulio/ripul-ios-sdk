@@ -1201,7 +1201,12 @@ public enum CmsPrimitives {
                 var src: String?
                 var imageWaiting = false
                 if let s = n.string("src"), !s.isEmpty {
-                    if s.contains("{") {
+                    // A column holding a form's picture: the picture itself, or which of the site's files it is.
+                    let alone = s.hasPrefix("{") && s.hasSuffix("}") ? String(s.dropFirst().dropLast()) : s
+                    let held = CmsPrimitives.rowValue(row, alone)
+                    if CmsPictureAddress.isAnswer(held) {
+                        src = CmsPictureAddress.address(held).nilIfEmpty
+                    } else if s.contains("{") {
                         let filled = CmsPrimitives.fill(s, valueOf: val)
                         if filled?.contains(CmsPrimitives.waitingMark) == true { imageWaiting = true }
                         else { src = filled }

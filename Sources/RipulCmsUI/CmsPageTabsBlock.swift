@@ -6,6 +6,10 @@ import SwiftUI
 /// a tab may float a chat as the floating ask button, and a tab may show a
 /// count of a query's rows (or those whose column equals a value).
 ///
+/// A tab can show another page of the site under the tabs (`page`), in place
+/// of blocks of this one: without its shell, reading the queries and the
+/// selections of the page around it. One this visitor may not open has no tab.
+///
 /// Presentation: the system segmented control, the count in the label. The
 /// open tab is remembered per site and block, as the web keeps it per browser.
 ///
@@ -16,11 +20,14 @@ struct CmsPageTabsBlockView: View {
     @EnvironmentObject var runtime: CmsRuntime
     @State private var active = 0
     @State private var restored = false
+    /// The pages being drawn around this block: one that shows itself would never end.
+    @Environment(\.cmsTabPages) private var around
 
     private struct Tab {
         var key: String
         var label: String
         var blocks: [String]
+        var page: String?
         var floats: [String]
         var countQuery: String?
         var countValue: String?
@@ -37,10 +44,13 @@ struct CmsPageTabsBlockView: View {
         return raw.compactMap { entry in
             guard let t = entry.objectValue, let label = t.string("label"), !label.isEmpty else { return nil }
             let key = t.string("key").flatMap { $0.isEmpty ? nil : $0 } ?? label
+            let page = t.string("page").flatMap { $0.isEmpty ? nil : $0 }
+            if let page, runtime.pagesOnOffer[page] == nil { return nil }
             return Tab(
                 key: key,
                 label: label,
                 blocks: Self.refs(t.string("blocks")),
+                page: page,
                 floats: Self.refs(t.string("floatBlocks")),
                 countQuery: t.string("countQuerySlug").flatMap { $0.isEmpty ? nil : $0 },
                 countValue: t.string("countValue").flatMap { $0.isEmpty ? nil : $0 },
@@ -111,69 +121,94 @@ struct CmsPageTabsBlockView: View {
         let tabs = self.tabs
         let storageKey = resolvedStorageKey
         if tabs.isEmpty {
-            Text("Add tabs, each naming the blocks it shows.")
+            // Every tab's page is somebody else's: nothing to say to this visitor.
+            if !CmsLevers.tabsShowPages(block) || runtime.isDesignMode {
+                Text("Add tabs, each naming the blocks or the page it shows.")
+                    .font(.system(size: 13))
+                    .foregroundColor(runtime.theme.textSecondary)
+            }
+        } else {
+            VStack(alignment: .leading, spacing: 16) {
+                bar(tabs, storageKey: storageKey)
+                // Not until the tab remembered is known: the first one's page isn't loaded for nothing.
+                if restored, let slug = tabs[min(active, tabs.count - 1)].page { tabPage(slug) }
+            }
+        }
+    }
+
+    @ViewBuilder
+    private func tabPage(_ slug: String) -> some View {
+        if around.contains(slug) {
+            Text("“\(runtime.pageTitles[slug] ?? slug)” is already open around this, so it isn’t shown again.")
                 .font(.system(size: 13))
                 .foregroundColor(runtime.theme.textSecondary)
-        } else {
-            Group {
-                if look == "pills" {
-                    ScrollView(.horizontal, showsIndicators: false) {
-                        HStack(spacing: 6) {
-                            ForEach(Array(tabs.enumerated()), id: \.offset) { index, tab in
-                                let selected = min(active, tabs.count - 1) == index
-                                Button {
-                                    choose(index, tabs: tabs, storageKey: storageKey)
-                                } label: {
-                                    Text(label(tab))
-                                        .font(runtime.theme.isHostTheme
-                                            ? .ripul(.subheadline, weight: selected ? .semibold : .regular)
-                                            : .system(size: 15, weight: selected ? .semibold : .regular))
-                                        .padding(.horizontal, 12)
-                                        .padding(.vertical, 7)
-                                        .background(
-                                            selected ? runtime.theme.primary.opacity(0.16) : runtime.theme.paper,
-                                            in: Capsule()
-                                        )
-                                        .foregroundStyle(selected ? runtime.theme.primary : runtime.theme.textSecondary)
-                                }
-                                .buttonStyle(.plain)
-                                .accessibilityAddTraits(selected ? .isSelected : [])
-                            }
-                        }
-                    }
-                    .ripulHideScrollEdgeEffects()
-                    .cmsInspectorID("Cms.pageTabs.pills")
-                } else {
-                    Picker("", selection: Binding(
-                        get: { min(active, tabs.count - 1) },
-                        set: { choose($0, tabs: tabs, storageKey: storageKey) }
-                    )) {
+        } else if let blocks = runtime.pagesOnOffer[slug]?.blocks {
+            CmsBlockContainerView(container: blocks)
+                .id(slug)
+                .environment(\.cmsTabPages, around + [slug])
+                .cmsInspectorID("Cms.pageTabs.page")
+        }
+    }
+
+    private func bar(_ tabs: [Tab], storageKey: String) -> some View {
+        Group {
+            if look == "pills" {
+                ScrollView(.horizontal, showsIndicators: false) {
+                    HStack(spacing: 6) {
                         ForEach(Array(tabs.enumerated()), id: \.offset) { index, tab in
-                            Text(label(tab)).tag(index)
+                            let selected = min(active, tabs.count - 1) == index
+                            Button {
+                                choose(index, tabs: tabs, storageKey: storageKey)
+                            } label: {
+                                Text(label(tab))
+                                    .font(runtime.theme.isHostTheme
+                                        ? .ripul(.subheadline, weight: selected ? .semibold : .regular)
+                                        : .system(size: 15, weight: selected ? .semibold : .regular))
+                                    .padding(.horizontal, 12)
+                                    .padding(.vertical, 7)
+                                    .background(
+                                        selected ? runtime.theme.primary.opacity(0.16) : runtime.theme.paper,
+                                        in: Capsule()
+                                    )
+                                    .foregroundStyle(selected ? runtime.theme.primary : runtime.theme.textSecondary)
+                            }
+                            .buttonStyle(.plain)
+                            .accessibilityAddTraits(selected ? .isSelected : [])
                         }
                     }
-                    .pickerStyle(.segmented)
-                    .labelsHidden()
-                    .cmsInspectorID("Cms.pageTabs.picker")
                 }
-            }
-            .onAppear {
-                if !restored {
-                    restored = true
-                    active = rememberSelection ? UserDefaults.standard.integer(forKey: storageKey) : 0
+                .ripulHideScrollEdgeEffects()
+                .cmsInspectorID("Cms.pageTabs.pills")
+            } else {
+                Picker("", selection: Binding(
+                    get: { min(active, tabs.count - 1) },
+                    set: { choose($0, tabs: tabs, storageKey: storageKey) }
+                )) {
+                    ForEach(Array(tabs.enumerated()), id: \.offset) { index, tab in
+                        Text(label(tab)).tag(index)
+                    }
                 }
-                for tab in tabs { if let q = tab.countQuery { runtime.ensureLoaded(q) } }
-                publish(tabs, notifyHost: true)
+                .pickerStyle(.segmented)
+                .labelsHidden()
+                .cmsInspectorID("Cms.pageTabs.picker")
             }
-            .onChange(of: storageKey) { nextKey in
-                active = rememberSelection ? UserDefaults.standard.integer(forKey: nextKey) : 0
-                publish(tabs, notifyHost: true)
+        }
+        .onAppear {
+            if !restored {
+                restored = true
+                active = rememberSelection ? UserDefaults.standard.integer(forKey: storageKey) : 0
             }
-            .onChange(of: active) { _ in publish(tabs, notifyHost: true) }
-            .onDisappear {
-                runtime.setTabsHidden(owner, [])
-                runtime.setTabsFloating(owner, [])
-            }
+            for tab in tabs { if let q = tab.countQuery { runtime.ensureLoaded(q) } }
+            publish(tabs, notifyHost: true)
+        }
+        .onChange(of: storageKey) { nextKey in
+            active = rememberSelection ? UserDefaults.standard.integer(forKey: nextKey) : 0
+            publish(tabs, notifyHost: true)
+        }
+        .onChange(of: active) { _ in publish(tabs, notifyHost: true) }
+        .onDisappear {
+            runtime.setTabsHidden(owner, [])
+            runtime.setTabsFloating(owner, [])
         }
     }
 
@@ -199,5 +234,16 @@ struct CmsPageTabsBlockView: View {
                 "index": .number(Double(index)),
             ])
         }
+    }
+}
+
+private struct CmsTabPagesKey: EnvironmentKey {
+    static let defaultValue: [String] = []
+}
+
+private extension EnvironmentValues {
+    var cmsTabPages: [String] {
+        get { self[CmsTabPagesKey.self] }
+        set { self[CmsTabPagesKey.self] = newValue }
     }
 }

@@ -1,0 +1,225 @@
+{
+ "id": "museum",
+ "landingPageId": "exhibit",
+ "shellPageId": "shell",
+ "queries": [
+  {
+   "slug": "figures"
+  },
+  {
+   "slug": "events"
+  }
+ ],
+ "mutations": [],
+ "theme": {
+  "palette": {
+   "primary": "#4C2258",
+   "gradientStart": "#2E1636",
+   "gradientEnd": "#4C2258"
+  },
+  "mode": "system"
+ },
+ "pages": [
+  {
+   "id": "shell",
+   "slug": "shell",
+   "title": "Shell",
+   "requiresAuth": false,
+   "bodyType": "blocks",
+   "body": "",
+   "blocks": {
+    "layout": "list",
+    "items": []
+   }
+  },
+  {
+   "id": "exhibit",
+   "slug": "exhibit",
+   "title": "This week",
+   "requiresAuth": false,
+   "bodyType": "blocks",
+   "body": "",
+   "blocks": {
+    "layout": "list",
+    "items": [
+     {
+      "id": "strip",
+      "slug": "strip",
+      "type": "kpiStrip",
+      "props": {
+       "appearance": "strip",
+       "items": [
+        {
+         "label": "Tickets this week",
+         "value": "{now}",
+         "format": "£#,##0",
+         "subtitle": "on last week",
+         "previous": "{before}",
+         "goal": "{target}",
+         "goalLabel": "of the target"
+        },
+        {
+         "label": "Late openings",
+         "value": "{late}",
+         "previous": "{late_before}",
+         "rising": "bad",
+         "subtitle": "since Monday"
+        },
+        {
+         "label": "Tours",
+         "value": "128",
+         "change": "+12%",
+         "goal": "120"
+        }
+       ],
+       "querySlug": "figures"
+      }
+     },
+     {
+      "id": "tiles",
+      "slug": "tiles",
+      "type": "kpiStrip",
+      "props": {
+       "appearance": "tiles",
+       "items": [
+        {
+         "label": "Tickets this week",
+         "value": "{now}",
+         "format": "£#,##0",
+         "subtitle": "on last week",
+         "previous": "{before}",
+         "goal": "{target}",
+         "goalLabel": "of the target"
+        },
+        {
+         "label": "Late openings",
+         "value": "{late}",
+         "previous": "{late_before}",
+         "rising": "bad",
+         "subtitle": "since Monday"
+        },
+        {
+         "label": "Tours",
+         "value": "128",
+         "change": "+12%",
+         "goal": "120"
+        }
+       ],
+       "querySlug": "figures"
+      }
+     },
+     {
+      "id": "band",
+      "slug": "band",
+      "type": "kpiStrip",
+      "props": {
+       "appearance": "band",
+       "items": [
+        {
+         "label": "Tickets this week",
+         "value": "{now}",
+         "format": "£#,##0",
+         "subtitle": "on last week",
+         "previous": "{before}",
+         "goal": "{target}",
+         "goalLabel": "of the target"
+        },
+        {
+         "label": "Late openings",
+         "value": "{late}",
+         "previous": "{late_before}",
+         "rising": "bad",
+         "subtitle": "since Monday"
+        }
+       ],
+       "querySlug": "figures"
+      }
+     },
+     {
+      "id": "tabs",
+      "slug": "tabs",
+      "type": "pageTabs",
+      "props": {
+       "pinned": true,
+       "rememberSelection": false,
+       "tabs": [
+        {
+         "label": "Notes",
+         "blocks": "",
+         "page": "notes"
+        },
+        {
+         "label": "Diary",
+         "blocks": "",
+         "page": "diary"
+        },
+        {
+         "label": "Gone",
+         "blocks": "",
+         "page": "nowhere"
+        }
+       ]
+      }
+     }
+    ]
+   }
+  },
+  {
+   "id": "notes",
+   "slug": "notes",
+   "title": "Notes",
+   "requiresAuth": false,
+   "bodyType": "blocks",
+   "body": "",
+   "blocks": {
+    "layout": "list",
+    "items": [
+     {
+      "id": "n1",
+      "slug": "n1",
+      "type": "text",
+      "props": {
+       "content": "The lift is back on Thursday"
+      }
+     }
+    ]
+   }
+  },
+  {
+   "id": "diary",
+   "slug": "diary",
+   "title": "Diary",
+   "requiresAuth": false,
+   "bodyType": "blocks",
+   "body": "",
+   "blocks": {
+    "layout": "list",
+    "items": [
+     {
+      "id": "month",
+      "slug": "month",
+      "type": "simpleCalendar",
+      "props": {
+       "view": "month",
+       "displayMode": "grid",
+       "allowModeToggle": false,
+       "showPredicateBar": false,
+       "querySlug": "events",
+       "dateColumn": "on",
+       "nameColumn": "who",
+       "nameColorColumn": "colour"
+      }
+     },
+     {
+      "id": "under",
+      "slug": "under",
+      "type": "text",
+      "props": {
+       "content": "Under the month"
+      }
+     }
+    ]
+   }
+  }
+ ]
+}

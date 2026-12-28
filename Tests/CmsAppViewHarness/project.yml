@@ -9,13 +9,15 @@ targets:
   CmsAppViewHost:
     type: application
     platform: iOS
-    sources: [App.swift, DevToolsFixture.swift, SitesFixture.swift, WebSignInFixture.swift, ../PhonePreview/App/MemoryServer.swift, MuseumLaunchFixture.swift, PresentationFixture.swift, MembershipFixture.swift, MuseumOfferKey.swift, CalendarFixture.swift, Presentation.json, FeatureTab.json, MuseumRooms.json, OrderGallery.json, Membership.json, Diary.json, Appearance.json, Embeds.json, Covers.json]
+    sources: [App.swift, DevToolsFixture.swift, SitesFixture.swift, WebSignInFixture.swift, ../PhonePreview/App/MemoryServer.swift, MuseumLaunchFixture.swift, PresentationFixture.swift, MembershipFixture.swift, MuseumOfferKey.swift, CalendarFixture.swift, Presentation.json, FeatureTab.json, MuseumRooms.json, OrderGallery.json, Membership.json, Diary.json, Appearance.json, Embeds.json, Covers.json, Maps.json, Figures.json, FormsKept.json, Forms.json, VisitsFixture.swift, Visits.json, KeptFormFixture.swift, KeptForms.json]
     settings:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: io.ripul.tests.cms-app-view-host
         GENERATE_INFOPLIST_FILE: YES
         INFOPLIST_KEY_UIApplicationSceneManifest_Generation: YES
         INFOPLIST_KEY_UILaunchScreen_Generation: YES
+        INFOPLIST_KEY_NSCameraUsageDescription: To photograph a visit and scan an asset.
+        INFOPLIST_KEY_NSLocationWhenInUseUsageDescription: To fill in where you are.
         CODE_SIGNING_ALLOWED: NO
     dependencies:
       - package: RipulAgent
@@ -29,7 +31,7 @@ targets:
   CmsAppViewUITests:
     type: bundle.ui-testing
     platform: iOS
-    sources: [UITests.swift, DevToolsChecks.swift, SitesChecks.swift, WebSignInChecks.swift, PanelPictures.swift, MuseumLaunchChecks.swift, PresentationChecks.swift, FeatureTabChecks.swift, MembershipChecks.swift, CalendarChecks.swift, NavigatorChecks.swift, MenuChecks.swift, ChoiceChecks.swift, AppearanceChecks.swift, EmbedChecks.swift, CoverChecks.swift, MuseumOfferKey.swift, {path: Membership.storekit, buildPhase: resources}]
+    sources: [UITests.swift, DevToolsChecks.swift, SitesChecks.swift, WebSignInChecks.swift, PanelPictures.swift, MuseumLaunchChecks.swift, PresentationChecks.swift, FeatureTabChecks.swift, MembershipChecks.swift, CalendarChecks.swift, NavigatorChecks.swift, MenuChecks.swift, ChoiceChecks.swift, AppearanceChecks.swift, EmbedChecks.swift, CoverChecks.swift, FigureChecks.swift, MapChecks.swift, VisitChecks.swift, FormChecks.swift, KeptFormChecks.swift, MuseumOfferKey.swift, {path: Membership.storekit, buildPhase: resources}]
     info:
       path: UITests-Info.plist  # written by xcodegen
       properties:

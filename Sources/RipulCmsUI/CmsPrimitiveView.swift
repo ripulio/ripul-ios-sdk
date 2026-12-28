@@ -1106,7 +1106,7 @@ private struct CmsPrimitiveDrawnBody: View {
                 }
             }
             .foregroundStyle(resolveColor(node.color, defaultRole: .text))
-        } else if let src = node.src, let dataImage = CmsDataImageCache.image(forDataURL: src) {
+        } else if let src = node.src, src.utf8.count < 65_536 || standalone != nil, let dataImage = CmsDataImageCache.image(forDataURL: src) {
             #if canImport(UIKit)
             let leaf = CmsLeafDataImageView(
                 image: dataImage,

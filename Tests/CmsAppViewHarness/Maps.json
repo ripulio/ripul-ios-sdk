@@ -1,0 +1,358 @@
+{
+ "id": "museum",
+ "landingPageId": "exhibit",
+ "shellPageId": "shell",
+ "queries": [
+  {
+   "slug": "map_jobs"
+  },
+  {
+   "slug": "map_round"
+  },
+  {
+   "slug": "map_walk"
+  },
+  {
+   "slug": "map_none"
+  }
+ ],
+ "mutations": [],
+ "theme": {
+  "palette": {
+   "primary": "#4C2258",
+   "gradientStart": "#2E1636",
+   "gradientEnd": "#4C2258"
+  },
+  "mode": "system"
+ },
+ "pages": [
+  {
+   "id": "shell",
+   "slug": "shell",
+   "title": "Shell",
+   "requiresAuth": false,
+   "bodyType": "blocks",
+   "body": "",
+   "blocks": {
+    "layout": "list",
+    "items": []
+   }
+  },
+  {
+   "id": "exhibit",
+   "slug": "exhibit",
+   "title": "Maps",
+   "requiresAuth": false,
+   "bodyType": "blocks",
+   "body": "",
+   "blocks": {
+    "layout": "list",
+    "items": [
+     {
+      "id": "h1",
+      "slug": "h1",
+      "type": "text",
+      "props": {
+       "content": "Jobs by status",
+       "element": "h2"
+      }
+     },
+     {
+      "id": "jobs",
+      "slug": "jobs",
+      "type": "map",
+      "props": {
+       "querySlug": "map_jobs",
+       "title": "{name}",
+       "subtitle": "{address} · {status}",
+       "icon": "store",
+       "colorBy": {
+        "column": "status",
+        "values": {
+         "Done": "success",
+         "Late": "error",
+         "On the way": "warning"
+        },
+        "other": "primary"
+       },
+       "open": {
+        "open": {
+         "modal": "job"
+        }
+       },
+       "openLabel": "Open the job",
+       "directions": true,
+       "myLocation": true,
+       "height": 380
+      }
+     },
+     {
+      "id": "steps",
+      "slug": "steps",
+      "type": "recordNavigator",
+      "props": {
+       "querySlug": "map_jobs",
+       "presentation": "stepper",
+       "labelColumn": "name",
+       "keyColumn": "id",
+       "autoSelectFirst": false
+      }
+     },
+     {
+      "id": "h2",
+      "slug": "h2",
+      "type": "text",
+      "props": {
+       "content": "One place",
+       "element": "h2"
+      }
+     },
+     {
+      "id": "place",
+      "slug": "place",
+      "type": "map",
+      "props": {
+       "places": [
+        {
+         "lat": 54.4874,
+         "lng": -0.6119,
+         "title": "Quayside Deli",
+         "subtitle": "8 Made Up Street"
+        }
+       ],
+       "zoom": 16,
+       "directions": true,
+       "height": 260
+      }
+     },
+     {
+      "id": "h3",
+      "slug": "h3",
+      "type": "text",
+      "props": {
+       "content": "A round",
+       "element": "h2"
+      }
+     },
+     {
+      "id": "round",
+      "slug": "round",
+      "type": "map",
+      "props": {
+       "querySlug": "map_round",
+       "title": "{name}",
+       "subtitle": "Due {due}",
+       "numbered": true,
+       "line": {},
+       "height": 340
+      }
+     },
+     {
+      "id": "h4",
+      "slug": "h4",
+      "type": "text",
+      "props": {
+       "content": "A walk",
+       "element": "h2"
+      }
+     },
+     {
+      "id": "walk",
+      "slug": "walk",
+      "type": "map",
+      "props": {
+       "querySlug": "map_walk",
+       "title": "{name}",
+       "line": {
+        "points": "track"
+       },
+       "height": 300
+      }
+     },
+     {
+      "id": "none",
+      "slug": "none",
+      "type": "map",
+      "props": {
+       "querySlug": "map_none",
+       "emptyText": "No visits today."
+      }
+     },
+     {
+      "id": "job",
+      "slug": "job",
+      "type": "modal",
+      "props": {
+       "title": "Job"
+      },
+      "children": {
+       "layout": "list",
+       "items": [
+        {
+         "id": "jobfig",
+         "slug": "jobfig",
+         "type": "kpiStrip",
+         "props": {
+          "querySlug": "map_jobs",
+          "items": [
+           {
+            "label": "{address}",
+            "value": "{name}",
+            "subtitle": "{status}"
+           }
+          ]
+         }
+        }
+       ]
+      }
+     }
+    ]
+   }
+  }
+ ],
+ "rows": {
+  "map_jobs": [
+   {
+    "id": 1,
+    "name": "Harbour Cafe",
+    "address": "3 Made Up Street",
+    "status": "Done",
+    "lat": 54.4891,
+    "lng": -0.6133
+   },
+   {
+    "id": 2,
+    "name": "The Old Mill",
+    "address": "4 Made Up Street",
+    "status": "To do",
+    "lat": 54.4869,
+    "lng": -0.6151
+   },
+   {
+    "id": 3,
+    "name": "Station Road",
+    "address": "5 Made Up Street",
+    "status": "Late",
+    "lat": 54.4846,
+    "lng": -0.6149
+   },
+   {
+    "id": 4,
+    "name": "Abbey Steps",
+    "address": "6 Made Up Street",
+    "status": "On the way",
+    "lat": 54.4893,
+    "lng": -0.6085
+   },
+   {
+    "id": 5,
+    "name": "Fisher Row",
+    "address": "7 Made Up Street",
+    "status": "Done",
+    "lat": 54.4879,
+    "lng": -0.6112
+   },
+   {
+    "id": 6,
+    "name": "Larpool Farm",
+    "address": "18 Made Up Street",
+    "status": "On the way",
+    "lat": 54.4756,
+    "lng": -0.6187
+   },
+   {
+    "id": 7,
+    "name": "Weir Cottage",
+    "address": "19 Made Up Street",
+    "status": "Done",
+    "lat": 54.4689,
+    "lng": -0.6297
+   },
+   {
+    "id": 8,
+    "name": "Bridge End",
+    "address": "20 Made Up Street",
+    "status": "To do",
+    "lat": 54.4549,
+    "lng": -0.6592
+   },
+   {
+    "id": 9,
+    "name": "Beach Stores",
+    "address": "21 Made Up Street",
+    "status": "Late",
+    "lat": 54.4998,
+    "lng": -0.6734
+   },
+   {
+    "id": 10,
+    "name": "Bay Stores",
+    "address": "23 Made Up Street",
+    "status": "Done",
+    "lat": 54.4342,
+    "lng": -0.5352
+   },
+   {
+    "id": 11,
+    "name": "Moor Depot",
+    "address": "24 Made Up Street",
+    "status": "To do",
+    "lat": 54.4575,
+    "lng": -0.5712
+   },
+   {
+    "id": 12,
+    "name": "New customer",
+    "address": "No address yet",
+    "status": "To do",
+    "lat": null,
+    "lng": null
+   }
+  ],
+  "map_round": [
+   {
+    "id": 1,
+    "name": "Harbour Cafe",
+    "due": "9:15",
+    "lat": 54.4891,
+    "lng": -0.6143
+   },
+   {
+    "id": 2,
+    "name": "Lantern House",
+    "due": "9:40",
+    "lat": 54.4857,
+    "lng": -0.6189
+   },
+   {
+    "id": 3,
+    "name": "Rope Walk",
+    "due": "10:05",
+    "lat": 54.4833,
+    "lng": -0.6171
+   },
+   {
+    "id": 4,
+    "name": "The Boatyard",
+    "due": "10:30",
+    "lat": 54.4811,
+    "lng": -0.6144
+   },
+   {
+    "id": 5,
+    "name": "Church Lane",
+    "due": "11:45",
+    "lat": 54.4884,
+    "lng": -0.6096
+   }
+  ],
+  "map_walk": [
+   {
+    "id": 1,
+    "name": "Cliff walk",
+    "track": "[{\"lat\": 54.4892, \"lng\": -0.6078, \"timestamp\": \"2026-12-20T09:04:00Z\"}, {\"lat\": 54.4882, \"lng\": -0.604, \"timestamp\": \"2026-12-20T09:13:00Z\"}, {\"lat\": 54.4866, \"lng\": -0.5994, \"timestamp\": \"2026-12-20T09:22:00Z\"}, {\"lat\": 54.4849, \"lng\": -0.5969, \"timestamp\": \"2026-12-20T09:31:00Z\"}, {\"lat\": 54.4817, \"lng\": -0.5898, \"timestamp\": \"2026-12-20T09:40:00Z\"}, {\"lat\": 54.4783, \"lng\": -0.5851, \"timestamp\": \"2026-12-20T09:49:00Z\"}, {\"lat\": 54.4771, \"lng\": -0.5816, \"timestamp\": \"2026-12-20T09:58:00Z\"}]"
+   }
+  ],
+  "map_none": []
+ }
+}

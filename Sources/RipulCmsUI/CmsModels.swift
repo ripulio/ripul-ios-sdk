@@ -568,11 +568,11 @@ public struct CmsMutationDef: Codable, Equatable {
 
     /// Whether its form is the record form (`CmsRecordFormSheet`) rather than
     /// the plain input list: it has a layout (`action.form`), or an input the
-    /// plain list can't serve (hidden, computed, or a choice that fills others).
+    /// plain list can't serve (hidden, computed, a choice that fills others, or a free time).
     /// The web's one dialog serves all of them.
     public var opensRecordForm: Bool {
         action?.form != nil || (action?.inputs ?? []).contains {
-            $0.hidden == true || $0.fromComputed != nil || $0.optionsQuery?.fills != nil
+            $0.hidden == true || $0.fromComputed != nil || $0.optionsQuery?.fills != nil || $0.choiceStyle == "times"
         }
     }
 }

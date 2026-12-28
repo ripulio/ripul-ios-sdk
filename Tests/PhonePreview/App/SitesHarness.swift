@@ -85,7 +85,7 @@ struct LocalServer: SiteServer {
 struct HarnessSize: ViewModifier {
     func body(content: Content) -> some View {
         #if targetEnvironment(macCatalyst)
-        content.frame(width: 1500, height: 860)
+        content.frame(width: 1500, height: Double(setting("tall")).map { CGFloat($0) } ?? 860)
         #else
         content
         #endif

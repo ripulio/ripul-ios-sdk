@@ -598,7 +598,10 @@ struct CmsSimpleCalendarBlockView: View {
     private var nativeMonthOrFallback: some View {
         gridHeader
         monthGrid
-        predicateSummary
+        // `showPredicateBar`; unset, only where a tap chooses a date (the web's `resolveShowPredicateBar`).
+        if block.props.bool("showPredicateBar") ?? (CmsCalendarDayDetails.tapAction(block.props) != .details) {
+            predicateSummary
+        }
     }
 
     /// Caption articulating the active predicate — carries the meaning the
@@ -673,7 +676,7 @@ struct CmsSimpleCalendarBlockView: View {
     private var pagedGrid: some View {
         let cal = calendar
         let (look, deco) = decoratedGrid
-        let marked = look.markers == nil ? markedDays : []
+        let marked = look.markers == nil && look.names == nil ? markedDays : []
         #if os(iOS)
         let common = pageSignatureBase
         let pages = (-1...1).map { offset -> CmsCalendarPager.Page in
@@ -884,7 +887,10 @@ struct CmsSimpleCalendarBlockView: View {
             markerGap: (markers.map { CGFloat(CmsCalendarDecorations.markerGap($0, size: Double(size))) } ?? 2) * scale,
             request: CmsCalendarDecorations.imageRequestSize(Double(size)),
             markerMetrics: metrics?.scaled(Double(scale)),
-            markerFitWidth: fitWidth)
+            markerFitWidth: fitWidth,
+            names: CmsCalendarDecorations.dayNames(column: block.props["nameColumn"], colorColumn: block.props["nameColorColumn"],
+                                                   perDay: block.props["namesPerDay"]),
+            narrowNames: column < 64)
         if monthView, reportPeriod?.mode != .between {
             look.fixedGrid = CmsCalendarPaging.FixedGrid(height: block.props.double("monthGridHeight"),
                                                          inset: look.ringRoom, minimumRow: look.minimumStep)
@@ -1023,11 +1029,12 @@ struct CmsSimpleCalendarBlockView: View {
                     if placement == .overlap {
                         Color.clear.frame(height: max(0, look.markerSize / 2 + look.accessoryRoom - look.ringOutset))
                     }
-                } else {
+                } else if look.names == nil {
                     Circle()
                         .fill(marked.contains(CmsCalendarDecorations.dayKey(day)) ? selectionColor : Color.clear)
                         .frame(width: dotSize, height: dotSize)
                 }
+                if look.names != nil { dayNames(decoration, look: look, dimmed: dimmed) }
             }
             // Every day its column's share, whatever it draws: nothing in a
             // day widens it or the grid.
@@ -1038,13 +1045,54 @@ struct CmsSimpleCalendarBlockView: View {
         .accessibilityLabel(Self.spokenDay.string(from: day))
         .accessibilityAddTraits(selected ? .isSelected : [])
         .accessibilityValue(([look.markers?.labelColumn == nil ? "" : decoration?.markerDescription ?? ""]
-            + (decoration?.ring?.labels ?? [])).filter { !$0.isEmpty }.joined(separator: ", "))
+            + (decoration?.ring?.labels ?? []) + (decoration?.spokenNames ?? [])).filter { !$0.isEmpty }.joined(separator: ", "))
         .modifier(CmsCalendarHoldToAdd(enabled: !sizing && (!scoped || selected) && block.props.object("dayDetails")?.bool("holdToAdd") == true) {
             guard let add = dayDetailsConfig?.add else { return }
             openDayForm(add.form, day: CmsCalendarDecorations.dayKey(day))
         })
         .disabled(scoped && !selected)
         .cmsInspectorID("Cms.simpleCalendar.day")
+    }
+
+    /// What is on a day, written under its number in the room every day keeps for it: on a phone small and cut off, as the
+    /// system's own calendar has it.
+    private func dayNames(_ decoration: CmsCalendarDecorations.Day?, look: CmsDayLook, dimmed: Bool) -> some View {
+        let narrow = look.narrowNames
+        let font = Font.system(size: narrow ? 9.5 : 11.5)
+        return VStack(spacing: look.nameGap) {
+            ForEach(Array((decoration?.names ?? []).enumerated()), id: \.offset) { _, name in
+                let colour = name.color.flatMap { runtime.color($0) } ?? selectionColor
+                Text(name.text)
+                    .font(font)
+                    .foregroundColor(surfaceText ?? runtime.theme.textPrimary)
+                    .lineLimit(1)
+                    .fixedSize(horizontal: narrow, vertical: false)
+                    .padding(.leading, narrow ? 4 : 8)
+                    .padding(.trailing, narrow ? 0 : 4)
+                    .frame(minWidth: 0, maxWidth: .infinity, alignment: .leading)
+                    .frame(height: look.nameLine)
+                    .clipped()
+                    .background(colour.opacity(0.14), in: RoundedRectangle(cornerRadius: 3, style: .continuous))
+                    .overlay(alignment: .leading) {
+                        UnevenRoundedRectangle(topLeadingRadius: 3, bottomLeadingRadius: 3, style: .continuous)
+                            .fill(colour)
+                            .frame(width: narrow ? 2 : 3)
+                    }
+            }
+            if let more = decoration?.moreNames, more > 0 {
+                Text(narrow ? "+\(more)" : "+\(more) more")
+                    .font(font.weight(.semibold))
+                    .foregroundColor(surfaceMuted ?? .secondary)
+                    .lineLimit(1)
+                    .padding(.leading, narrow ? 4 : 8)
+                    .frame(minWidth: 0, maxWidth: .infinity, alignment: .leading)
+                    .frame(height: look.nameLine)
+            }
+        }
+        .frame(minWidth: 0, maxWidth: .infinity)
+        .frame(height: look.namesHeight, alignment: .top)
+        .opacity(dimmed ? 0.45 : 1)
+        .accessibilityHidden(true)
     }
 
     /// Single-letter day label ("M T W…"), the web's `EEEEE` format.
@@ -1267,13 +1315,13 @@ struct CmsSimpleCalendarBlockView: View {
         return (look, days)
     }
 
-    /// Each day's shape, ring and markers, or nil when the block has none of them.
+    /// Each day's shape, ring, markers and names, or nil when the block has none of them.
     private func decorations(_ look: CmsDayLook) -> [String: CmsCalendarDecorations.Day]? {
-        guard look.fill != nil || look.markers != nil || look.ring != nil, !dateColumn.isEmpty else { return nil }
+        guard look.fill != nil || look.markers != nil || look.ring != nil || look.names != nil, !dateColumn.isEmpty else { return nil }
         let rows = calendarDisplayRows
         guard !rows.isEmpty else { return nil }
         return CmsCalendarDecorations.decorate(rows: rows, dateColumn: dateColumn, fill: look.fill,
-                                               markers: look.markers, ring: look.ring)
+                                               markers: look.markers, ring: look.ring, names: look.names)
     }
 
     /// One marker per key (an image, else its fallback), then the overflow.
@@ -1524,7 +1572,7 @@ struct CmsSimpleCalendarBlockView: View {
             if scoped || reportPeriod?.mode == .between {
                 let (look, deco) = decoratedGrid
                 page(anchor, weeks: monthWeeks(for: anchor, cal: calendar), look: look,
-                     deco: deco, marked: look.markers == nil ? markedDays : [], cal: calendar)
+                     deco: deco, marked: look.markers == nil && look.names == nil ? markedDays : [], cal: calendar)
                     .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { gridWidth = $0 }
             } else {
                 pagedGrid
@@ -1809,6 +1857,14 @@ struct CmsDayLook {
     var minimumDayHeight: CGFloat?
     var accessoryRoom: CGFloat = 0
     var accessorySize: CGFloat { min(markerSize, max(0, accessoryRoom - 1)) }
+    /// Names written on the days (`nameColumn`), in place of the dots.
+    var names: CmsCalendarDecorations.DayNames?
+    /// A phone's columns, where a name has room for a word.
+    var narrowNames = true
+    var nameLine: CGFloat { narrowNames ? 13 : 17 }
+    var nameGap: CGFloat { narrowNames ? 1 : 2 }
+    /// As tall for a day with nothing on it.
+    var namesHeight: CGFloat { names.map { CGFloat($0.lines) * (nameLine + nameGap) - nameGap } ?? 0 }
 
     private var hasAccessory: Bool { markers?.placement == .overlap && markers?.accessoryIconColumn != nil }
     private var cellHeight: CGFloat {
@@ -1817,9 +1873,9 @@ struct CmsDayLook {
         case .overlap: extra = max(0, markerSize / 2 - ringOutset) + 2
         case .below: extra = markerSize + (ring == nil ? 2 : 4)
         case .inside, .corner: extra = 0
-        case nil: extra = markerDot + 2
+        case nil: extra = names == nil ? markerDot + 2 : 0
         }
-        return side + ringOutset * 2 + extra
+        return side + ringOutset * 2 + extra + (names == nil ? 0 : namesHeight + 2)
     }
     var minimumStep: CGFloat { cellHeight + (hasAccessory ? 8 : 2) }
 

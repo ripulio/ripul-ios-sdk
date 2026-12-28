@@ -8,32 +8,68 @@ import UIKit
 
 /// `-mode panel -cms … -key … -origin … -out <folder> -kinds cards,agGrid [-dark 1]`: the editor with the first
 /// block of each of those kinds picked, every group of its settings open, and a picture of each. `theme`: the theme editor.
+/// `-site jobs` takes the made-up site instead (`JobsSite`), and `-taps KFC,Reminders` taps those words on its page, one
+/// after another, with a picture of what comes up for each. `-opens buttons,buttons/0,swipe`: the same settings again at
+/// the right, with those of them open; on an iPhone, over the whole screen.
 struct PanelCheckView: View {
     @State private var workspace: SiteWorkspace?
+    private let memories = SiteSettingsMemories(), opens = setting("opens").split(separator: ",").map { $0.split(separator: "/").map(String.init) }
 
     var body: some View {
         Group {
-            if let workspace { SiteWorkspaceView(workspace: workspace, name: "Playground", close: {}) { _, _ in } } else { ProgressView() }
+            if let workspace {
+                let editor = SiteWorkspaceView(workspace: workspace, name: "Playground", close: {}) { _, _ in }
+                #if targetEnvironment(macCatalyst)
+                HStack(spacing: 0) {
+                    editor
+                    if !opens.isEmpty { SiteInspector(workspace: workspace, memories: memories).frame(width: 300).padding(.top, 10) }
+                }
+                #else
+                editor.overlay { if !opens.isEmpty { SiteInspector(workspace: workspace, memories: memories).padding(.top, 60).background(SiteShade.ground).ignoresSafeArea() } }
+                #endif
+            } else { ProgressView() }
         }
         .modifier(HarnessSize())
         .preferredColorScheme(setting("dark").isEmpty ? .light : .dark)
         .task {
             UserDefaults.standard.set("frame|where", forKey: "ripul.sites.closedGroups")  // the two that start shut
-            guard let made = await publicWorkspace() else { return say("the site could not be read\nEND") }
+            guard let made = setting("site") == "jobs" ? await JobsSite.workspace() : await publicWorkspace() else { return say("the site could not be read\nEND") }
             workspace = made
             for _ in 0..<100 where made.active?.places.anyView == nil { try? await Task.sleep(for: .milliseconds(100)) }
+            for words in setting("taps").split(separator: ",").map(String.init) { await tap(words, in: made) }
             for kind in setting("kinds").split(separator: ",").map(String.init) {
                 if kind == "theme" { await theme(made); continue }
                 guard let ref = first(kind, in: made.editor.document), let page = made.page(ref.pageId) else { say("none of \(kind)"); continue }
                 made.open(page)
                 try? await Task.sleep(for: .seconds(1.5))
                 made.editor.selection = ref
+                openLines(in: made)
                 try? await Task.sleep(for: .seconds(1))
                 shotOfApp("panel-\(kind)\(setting("dark").isEmpty ? "" : "-dark")")
                 say("PANEL \(kind) \(made.title(of: ref))")
             }
             say("END")
         }
+    }
+
+    /// As a person does: the words are found on the page, and tapped where they are.
+    private func tap(_ words: String, in made: SiteWorkspace) async {
+        guard let phone = made.active else { return say("no phone") }
+        for _ in 0..<50 where !phone.words().contains(where: { $0.text.contains(words) }) { try? await Task.sleep(for: .milliseconds(100)) }
+        guard let seen = phone.words().first(where: { $0.text.contains(words) }) else { return say("none of \(words)") }
+        made.pick(at: CGPoint(x: seen.frame.midX, y: seen.frame.midY), on: phone)
+        openLines(in: made)
+        try? await Task.sleep(for: .seconds(1))
+        shotOfApp("panel-tap-\(words.lowercased().replacing(" ", with: "-"))\(setting("dark").isEmpty ? "" : "-dark")")
+        say("PANEL \(words): \(made.editor.item.map { made.title(of: $0, in: made.editor.selection!) } ?? made.editor.selection.map { made.title(of: $0) } ?? "nothing")")
+    }
+
+    /// The settings asked for by `-opens`, of what is picked: a card's from the card, a block's from its props.
+    private func openLines(in made: SiteWorkspace) {
+        guard !opens.isEmpty, let ref = made.editor.selection else { return }
+        let item = made.editor.item, home: [SiteKey] = item.map { $0.path + ($0.cardPath ?? []) } ?? ["props"]
+        func key(_ name: String) -> SiteKey { if let index = Int(name) { .index(index) } else { .key(name) } }
+        memories.of(ref, item?.part).open = Set(opens.map { names -> [SiteKey] in home + names.map(key) })
     }
 
     /// The theme editor before anything is picked, with a colour picked, that colour four ways, and what has changed once it has.

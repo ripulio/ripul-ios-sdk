@@ -56,11 +56,19 @@ final class SiteDeskTests: XCTestCase {
         func first(_ words: String) -> String? { SiteBlockSearch.find(words, in: types).first?.type }
         XCTAssertEqual(first("text"), "text")
         XCTAssertEqual(first("sign in"), "authForm")
-        XCTAssertEqual(first("qr"), "qrCode")
-        XCTAssertNotNil(first("booking calendar"))
+        XCTAssertEqual(SiteBlockSearch.find("qr", in: types).map(\.type), ["layout", "qrCode"], "the block that draws one now, then the one it replaced")
+        XCTAssertEqual(first("booking calendar"), "availabilityCalendar")
         XCTAssertNil(first("zebra crossing"))
+        // Half a word, and a plain word that several blocks have in their names.
+        XCTAssertEqual(first("calen"), "simpleCalendar")
+        XCTAssertEqual(first("form"), "recordForm")
+        // A whole request, with words in it that no block says.
+        XCTAssertEqual(first("a list of everyone in our swimming club"), "richList")
+        XCTAssertEqual(first("the opening times of our bakery, as questions and answers"), "accordion")
         let all = SiteBlockSearch.find("", in: types)
         XCTAssertFalse(all.contains { $0.type == "offerGrid" }, "a replaced block is not offered")
+        XCTAssertFalse(all.contains { $0.type == "ripulBug" }, "nor one of Ripul's own")
+        XCTAssertEqual(first("ripul bug"), "ripulBug", "but by name it is there")
         XCTAssertTrue(SiteBlockSearch.find("offers", in: types).contains { $0.type == "offerGrid" }, "but can be found")
         XCTAssertEqual(all.map(\.label), all.map(\.label).sorted { $0.localizedStandardCompare($1) == .orderedAscending })
     }

@@ -575,8 +575,14 @@ enum CmsLevers {
         block.type == "actionButton" && block.props.string("placement") == "toolbar"
     }
 
+    /// Whether any tab of a `pageTabs` block shows another page of the site.
+    static func tabsShowPages(_ block: CmsBlock) -> Bool {
+        block.props["tabs"]?.arrayValue?.contains { $0.objectValue?.string("page")?.isEmpty == false } == true
+    }
+
+    /// Tabs with pages under them stay where they are: the page scrolls, and pinned above the scroll view it couldn't.
     static func isPinnedPageTabs(_ block: CmsBlock) -> Bool {
-        block.type == "pageTabs" && block.props.bool("pinned") == true
+        block.type == "pageTabs" && block.props.bool("pinned") == true && !tabsShowPages(block)
     }
 
     /// Toolbar action buttons lifted into the native iOS navigation bar (`placement: "toolbar"`).

@@ -11,6 +11,10 @@ import UIKit
 /// row's pieces.
 struct CmsCardsBlockView: View {
     let block: CmsBlock
+    /// One row a card reads in place of its query's first: the pin tapped on a map (CmsMapBlock.swift).
+    var given: (query: String, row: [String: CmsJSON])? = nil
+    /// What putting a card away does instead of remembering it on the device.
+    var onClose: (() -> Void)? = nil
     @EnvironmentObject var runtime: CmsRuntime
     @Environment(\.dismiss) private var dismissPage
     @Environment(\.cmsCardSheets) private var cardSheets
@@ -188,6 +192,7 @@ struct CmsCardsBlockView: View {
     }
 
     private func rows(_ slug: String) -> [[String: CmsJSON]]? {
+        if let given, given.query == slug { return [given.row] }
         if case .ok(let result) = runtime.state(for: slug) { return result.rows }
         return nil
     }
@@ -560,7 +565,7 @@ struct CmsCardsBlockView: View {
                 // Like an Action Button, let the shared presenter respect the site's
                 // page/sheet choice. Only a plain input prompt always needs a sheet.
                 if def?.opensRecordForm == true {
-                    recordForm = CmsRecordFormRequest(mutationSlug: slug, inputs: asked, values: params, onSave: save)
+                    recordForm = CmsRecordFormRequest(mutationSlug: slug, inputs: asked, values: params, kept: .given(params), onSave: save)
                 } else {
                     asking = Ask(slug: slug, inputs: asked, label: label, onSave: save)
                 }
@@ -614,6 +619,7 @@ struct CmsCardsBlockView: View {
                 if case .failed(let message) = outcome { failure = message }
             }
         default:
+            if let onClose { onClose(); return }
             if runtime.client.launchSession == nil {
                 CmsCardsClosedStore.close(card.closeKey, cmsId: runtime.cmsId, blockId: blockKey)
             }

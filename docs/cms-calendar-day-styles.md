@@ -59,6 +59,10 @@ Unknown values fall back to their defaults when drawing; `check_site` reports th
 - **SwiftUI shapes, not layers.** Each part of a day is a `RoundedRectangle`, `Circle` or `Capsule` fill or `strokeBorder`, in overlays on the number's fixed frame, so nothing measures text or changes the layout from day to day. A month swipe moves one view with an identity per month, as before (`pageIdentity`).
 - **Colours.** Site colours and tokens go through `runtime.color`; the surface roles (`surface.text`, `surface.muted`) colour the neutral ring, the overflow and placeholders. CmsRender is outside the theme-token check (`check_theme_tokens.py` skips it): its colours are the site's.
 
+### Names written on the days
+
+`nameColumn`, `nameColorColumn` and `namesPerDay` (28 December 2026; the settings are in `chrome-extension/docs/architecture/cmsCalendarMarkers.md`). The names are in each `Day` of `decorate(…)`, so a page is drawn again only when its own names change. Their room is part of `CmsDayLook.cellHeight` and of the hidden sizing row, whatever is on, so the month's height still follows from its weeks alone. Under a 64-point column (`narrowNames`) a name is 9.5 points on a 13-point line and cut off by its own shape; wider it is 11.5 on 17, with dots. VoiceOver has them in the day's value.
+
 ## Paging
 
 Peter, 30 October 2026, on WAC Next's Records: "When we scroll a month the job dots appear first, then the dates arrive … If I swipe slowly I just see empty space as the last month's days leave … Swiping the month needs to feel like the surface is connected to my thumb, and icons and days need to be bolted together."

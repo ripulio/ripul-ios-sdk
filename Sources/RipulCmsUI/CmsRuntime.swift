@@ -398,6 +398,8 @@ public final class CmsRuntime: ObservableObject {
     /// Title of every page the visitor can open, by slug — links that name a
     /// page (a notification's, an account menu entry) read and check it here.
     public var pageTitles: [String: String] = [:]
+    /// The pages this visitor may open, by slug: what a Page tabs tab can show under it.
+    var pagesOnOffer: [String: CmsPage] = [:]
     /// An `agentChat` with `fab` on this page: the page draws its floating
     /// button. Registered by the block while it is on screen.
     @Published public var floatingChat: CmsBlock?
@@ -913,6 +915,8 @@ public final class CmsRuntime: ObservableObject {
     /// selected tab's stack (CmsMasthead.swift); false where it can't (a host
     /// tab), and the form opens as a sheet instead.
     var pushFormPage: ((UUID, @escaping () -> AnyView) -> Bool)?
+    /// Forms left to finish later.
+    private(set) lazy var keptForms = CmsKeptFormShelf(runtime: self)
     /// Pops a pushed record form, and the steps pushed after it.
     var closeFormPage: ((UUID, String?) -> Void)?
     var returnToPushedPage: ((String) -> Bool)?
@@ -1120,6 +1124,9 @@ public final class CmsRuntime: ObservableObject {
     @Published var showingAfter = false
     /// Whether something here draws the countdown (CmsMutationAfterOverlay).
     var drawsAfter = false
+    /// A payment an action waits for (CmsPayments.swift), and whether something here shows one (`CmsPaymentStep`).
+    @Published var payment: Payment?
+    var drawsPayments = false
     #if os(iOS)
     /// On a phone in Sites, where what this opens over everything is drawn. Nil in an app of its own, where iOS opens it.
     weak var phoneLayer: RipulPhoneLayer?
@@ -1852,6 +1859,7 @@ public final class CmsRuntime: ObservableObject {
         guard !querySlug.isEmpty else { return }
         if Self.isHostQuery(querySlug) {
             if let selling, CmsSelling.owns(querySlug) { return selling.wanted(querySlug) }
+            if querySlug == CmsKeptForms.query { return keptForms.wanted() }
             if case .idle = queryStorage[querySlug] ?? .idle {
                 setQueryState(querySlug, .ok(CmsQueryResult(rows: [], schema: [])), bumpVersion: true)
             }
@@ -1891,7 +1899,10 @@ public final class CmsRuntime: ObservableObject {
     }
 
     private func runQuery(_ querySlug: String, bypassCache: Bool = false) {
-        if Self.isHostQuery(querySlug) { return }
+        if Self.isHostQuery(querySlug) {
+            if querySlug == CmsKeptForms.query { keptForms.wanted(again: true) }
+            return
+        }
         if let view = viewDefs[querySlug] {
             // A view's params are its base query's.
             switch resolveParams(for: view.base) {
@@ -3023,7 +3034,17 @@ public final class CmsRuntime: ObservableObject {
         if let mutationExecutor {
             return try await mutationExecutor(slug, params)
         }
-        return try await client.runSavedMutationResult(cmsId: cmsId, mutationSlug: slug, params: params)
+        do {
+            return try await client.runSavedMutationResult(cmsId: cmsId, mutationSlug: slug, params: params, takesPayments: drawsPayments)
+        } catch let needed as CmsPaymentNeeded {
+            return try await paid(for: needed.asked)
+        } catch CmsClientError.http(409, let body) {
+            // A time somebody else took a moment ago: what is free is asked for again under the message.
+            for input in mutationDefs[slug]?.action?.inputs ?? [] where input.choiceStyle == "times" {
+                if let query = input.optionsQuery?.querySlug { invalidateOptions(query) }
+            }
+            throw CmsClientError.http(409, body)
+        }
     }
 
     /// How a change waits for a connection. Nil when it is to be made now or refused.

@@ -72,7 +72,7 @@ struct CmsRecordFormBlockView: View {
     private var submitLabel: String {
         if let custom = props.string("submitLabel"), !custom.isEmpty { return custom }
         if let formLabel = mutation?.action?.form?.submitLabel, !formLabel.isEmpty { return formLabel }
-        return "Save"
+        return mutation?.action?.usualSubmitLabel ?? "Save"
     }
 
     private var usesStructuredForm: Bool {
@@ -158,6 +158,7 @@ struct CmsRecordFormBlockView: View {
             onSave: { values in
                 await saveStructured(mutation: mutation, values: values)
             },
+            kept: .init(unseen: Array((props.object("paramMap") ?? [:]).keys)),
             presentation: .page,
             inline: true
         )

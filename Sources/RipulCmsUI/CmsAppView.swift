@@ -937,6 +937,8 @@ private struct CmsAppTabsView: View {
         .onReceive(runtime.queriesDidChange) { _ in anchorShellSources() }
         // A countdown, a summary or a page after a mutation (`action.after`).
         .modifier(CmsMutationAfterOverlay(runtime: runtime))
+        // What an action is paid for with, before it runs (`action.payment`).
+        .modifier(CmsPaymentStep(runtime: runtime))
         .modifier(CmsRecordFormPresenter(runtime: runtime, request: $runtime.switchedForm))
         .modifier(CmsRunningActivitySync(runtime: runtime))
         .modifier(CmsWidgetSync(runtime: runtime))

@@ -1046,7 +1046,7 @@ private struct CmsTabBarFeatureRunnerPresenter: ViewModifier {
                         return await runner.execute(ask.slug, params: merged, runtime: runtime, reportFailure: false)
                     }
                     if let def, def.opensRecordForm {
-                        CmsRecordFormSheet(runtime: runtime, mutation: def, inputs: ask.inputs, values: ask.params, onSave: save)
+                        CmsRecordFormSheet(runtime: runtime, mutation: def, inputs: ask.inputs, values: ask.params, onSave: save, kept: .given(ask.params))
                     } else {
                         CmsActionInputSheet(
                             runtime: runtime,

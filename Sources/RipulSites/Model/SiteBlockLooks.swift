@@ -95,6 +95,7 @@ public enum SiteBlockLooks {
         case .lists: """
             richList list.bullet.rectangle
             cards rectangle.grid.1x2
+            map mappin.and.ellipse
             recordCards rectangle.stack
             agGrid tablecells
             queryTable tablecells.badge.ellipsis

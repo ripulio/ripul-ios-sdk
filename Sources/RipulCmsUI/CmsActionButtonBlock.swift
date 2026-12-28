@@ -239,6 +239,11 @@ struct CmsActionButtonBlockView: View {
         withAnimation { if note == message { note = nil } }
     }
 
+    /// What the button gives its form, which isn't asked for in it.
+    private var keptAs: CmsKeptFormSource {
+        if case .some(.some(let given)) = params { return .given(given) }
+        return .given([:])
+    }
     private func formPresetValues() -> [String: CmsJSON] {
         guard let fv = act.object("formValues"),
               let querySlug = fv.string("querySlug"), !querySlug.isEmpty,
@@ -296,6 +301,7 @@ struct CmsActionButtonBlockView: View {
                     mutationSlug: mutationSlug,
                     inputs: askedInputs,
                     values: formPresetValues(),
+                    kept: keptAs,
                     onSave: executeWithInputs
                 )
             } else if !askedInputs.isEmpty { asking = true }
@@ -797,7 +803,7 @@ struct CmsActionButtonBlockView: View {
             let def = runtime.mutationDefs[mutationSlug]
             if let def, def.opensRecordForm {
                 CmsRecordFormSheet(runtime: runtime, mutation: def, inputs: askedInputs, values: formPresetValues(),
-                                   onSave: executeWithInputs)
+                                   onSave: executeWithInputs, kept: keptAs)
             } else {
             CmsActionInputSheet(
                 runtime: runtime,

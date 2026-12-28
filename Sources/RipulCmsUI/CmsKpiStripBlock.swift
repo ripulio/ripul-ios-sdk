@@ -1,8 +1,12 @@
+import RipulCmsCore
 import SwiftUI
 
 /// Native twin of the web `kpiStrip` block (KpiStripBlock.tsx). A row or
 /// column of KPI tiles: uppercase label, bold value (format pattern applied
-/// after `@slug.column` token resolution), optional subtitle, dividers.
+/// after `@slug.column` token resolution), optional subtitle, dividers. A
+/// figure can have its change beside it and a goal under it (CmsKpiFigures).
+/// With a `querySlug`, `{column}` in any of a figure's words is read from that
+/// query's row: the one picked on the page, else the first.
 ///
 /// Typography is the web's, literally: `responsiveText`'s container-query
 /// clamps are computed from each tile's measured width (label
@@ -18,6 +22,9 @@ struct CmsKpiStripBlockView: View {
         var label: String
         var value: String
         var subtitle: String
+        var change: CmsKpiFigures.Change?
+        var goal: CmsKpiFigures.Goal?
+        var goalLabel = ""
     }
 
     private var isRow: Bool { (block.props.string("direction") ?? "row") == "row" }
@@ -42,6 +49,8 @@ struct CmsKpiStripBlockView: View {
     private var items: [KpiItem] {
         let props = runtime.resolvedProps(for: block)
         guard case .array(let raw) = props["items"] ?? .null else { return [] }
+        let source = self.source
+        let row = source.flatMap { runtime.recordRow(for: $0) }
         return raw.compactMap { entry in
             guard let obj = entry.objectValue else { return nil }
             // A dot-path binding replaces the whole prop value — often with a
@@ -50,14 +59,37 @@ struct CmsKpiStripBlockView: View {
             // would drop the enclosing MainActor isolation.)
             let text: (String) -> String = { key in
                 guard let v = obj[key], v != .null else { return "" }
-                return runtime.resolveTemplate(v.displayString)
+                let written = v.displayString
+                return source != nil && written.contains("{") ? Self.fillWords(written, row: row) : runtime.resolveTemplate(written)
             }
-            var value = text("value")
-            if let format = obj.string("format"), !format.isEmpty {
-                value = CmsFormatValue.apply(value, pattern: format)
-            }
-            return KpiItem(label: text("label"), value: value, subtitle: text("subtitle"))
+            let format = obj.string("format").flatMap { $0.isEmpty ? nil : $0 }
+            let shown: (String) -> String = { raw in format.map { CmsFormatValue.apply(raw, pattern: $0) } ?? raw }
+            let value = text("value"), goal = text("goal"), goalLabel = text("goalLabel")
+            return KpiItem(
+                // A dash until there is a row to read it from.
+                label: text("label"), value: source != nil && value.isEmpty ? "—" : shown(value), subtitle: text("subtitle"),
+                change: CmsKpiFigures.change(value: value, written: text("change"), previous: text("previous"), rising: obj.string("rising")),
+                goal: CmsKpiFigures.goal(value: value, goal: goal),
+                goalLabel: goalLabel.isEmpty ? "Goal \(shown(goal))" : goalLabel)
         }
+    }
+
+    /// The query the figures come from.
+    private var source: String? { block.props.string("querySlug").flatMap { $0.isEmpty ? nil : $0 } }
+
+    /// `{takings}` is the column as it is, for the figure's own format to work on; words with slots in them are filled as a
+    /// list row's line is, each slot with its own `|format`.
+    static func fillWords(_ written: String, row: [String: CmsJSON]?) -> String {
+        guard let row else { return "" }
+        let slots = CmsListRowLayout.slots(written)
+        if slots.count == 1, written == "{\(slots[0])}", !slots[0].contains("|") {
+            return row[slots[0]].flatMap { $0 == .null ? nil : $0.displayString } ?? ""
+        }
+        return CmsListRowLayout.fill(written, row: row) { slot in
+            let parts = slot.split(separator: "|", maxSplits: 1).map { $0.trimmingCharacters(in: .whitespaces) }
+            guard parts.count == 2 else { return CmsColumnPresentation(key: slot, json: nil) }
+            return CmsColumnPresentation(key: parts[0], json: ["key": .string(parts[0]), "format": .string(parts[1])])
+        } ?? ""
     }
 
     private var appearance: String { block.props.string("appearance") ?? "strip" }
@@ -76,11 +108,10 @@ struct CmsKpiStripBlockView: View {
     }
 
     var body: some View {
-        if appearance == "band" || appearance == "tiles" {
-            filled
-        } else {
-            strip
+        Group {
+            if appearance == "band" || appearance == "tiles" { filled } else { strip }
         }
+        .onAppear { if let source { runtime.ensureLoaded(source) } }
     }
 
     /// `band`: one filled panel, figures centred in equal cells, light rules
@@ -102,12 +133,15 @@ struct CmsKpiStripBlockView: View {
                 labelColor: typographyColor("labelTypography") ?? muted,
                 valueColor: typographyColor("valueTypography") ?? fg,
                 subtitleColor: typographyColor("subtitleTypography") ?? muted,
-                heavy: true
+                theme: runtime.theme,
+                heavy: true,
+                onFill: fill.light
             )
         }
         return Group {
             if appearance == "band" {
-                HStack(spacing: 0) {
+                // Figures with a goal are taller: then the labels line up, not the middles.
+                HStack(alignment: items.contains { $0.goal != nil } ? .top : .center, spacing: 0) {
                     ForEach(Array(items.enumerated()), id: \.offset) { index, item in
                         if index > 0 { Rectangle().fill(rule).frame(width: 1) }
                         cell(item).padding(.horizontal, 8).padding(.vertical, 2)
@@ -123,6 +157,8 @@ struct CmsKpiStripBlockView: View {
                     ForEach(Array(items.enumerated()), id: \.offset) { _, item in
                         cell(item)
                             .padding(12)
+                            // As tall as the tallest beside it: one with a goal is taller.
+                            .frame(maxHeight: .infinity, alignment: .top)
                             .background(fill.style, in: RoundedRectangle(cornerRadius: radius, style: .continuous))
                     }
                 }
@@ -138,7 +174,7 @@ struct CmsKpiStripBlockView: View {
                     tiles(items, verticalDividers: false)
                 }
             } else if wraps {
-                LazyVGrid(columns: [GridItem(.adaptive(minimum: 100), spacing: gap)], spacing: gap) {
+                LazyVGrid(columns: [GridItem(.adaptive(minimum: 100), spacing: gap, alignment: .top)], spacing: gap) {
                     ForEach(Array(items.enumerated()), id: \.offset) { _, item in
                         tile(item)
                     }
@@ -177,7 +213,8 @@ struct CmsKpiStripBlockView: View {
             subtitleTypography: block.props.object("subtitleTypography"),
             labelColor: typographyColor("labelTypography"),
             valueColor: typographyColor("valueTypography"),
-            subtitleColor: typographyColor("subtitleTypography")
+            subtitleColor: typographyColor("subtitleTypography"),
+            theme: runtime.theme
         )
     }
 
@@ -210,8 +247,11 @@ private struct KpiTileView: View {
     let labelColor: Color?
     let valueColor: Color?
     let subtitleColor: Color?
+    let theme: CmsPortalTheme
     /// Tiles and band: the web's heavier value (800) and tighter label.
     var heavy = false
+    /// On a dark fill: the change has the page's ground and the goal's bar is the words' colour.
+    var onFill = false
 
     @State private var width: CGFloat = 0
 
@@ -246,17 +286,28 @@ private struct KpiTileView: View {
                     .multilineTextAlignment(heavy ? .center : .leading)
                     .foregroundColor(labelColor ?? .secondary)
             }
-            Text(item.value)
-                .font(valueFont)
-                .lineLimit(responsive ? 1 : nil)
-                .minimumScaleFactor(responsive ? 0.5 : 1)
-                .foregroundColor(valueColor ?? .primary)
+            CmsKpiFigure(change: item.change, theme: theme, alignment: alignment, onFill: onFill) {
+                Text(item.value)
+                    .font(valueFont)
+                    .lineLimit(responsive ? 1 : nil)
+                    .minimumScaleFactor(responsive ? 0.5 : 1)
+                    .foregroundColor(valueColor ?? .primary)
+            }
             if !item.subtitle.isEmpty {
                 Text(item.subtitle)
                     .font(subtitleFont)
                     .foregroundColor(subtitleColor ?? .secondary)
             }
+            if let goal = item.goal {
+                CmsKpiGoalBar(goal: goal, name: item.label, label: item.goalLabel,
+                              bar: onFill ? valueColor ?? .white : theme.primary,
+                              track: onFill ? (valueColor ?? .white).opacity(0.28) : theme.textPrimary.opacity(0.1),
+                              words: subtitleColor ?? theme.textSecondary)
+            }
         }
+        // Its own height, whatever it is offered: a stack shares out a height by the line, and the number, the one that can
+        // shrink, gave way to a label on two lines.
+        .fixedSize(horizontal: false, vertical: true)
         .frame(maxWidth: .infinity, alignment: frameAlignment)
         .background(GeometryReader { g in
             Color.clear.preference(key: KpiTileWidthKey.self, value: g.size.width)

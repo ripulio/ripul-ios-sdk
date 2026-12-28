@@ -148,6 +148,8 @@ public struct CmsFormDef: Codable, Equatable {
     public var discardOnBack = false
     /// A pushed form can also close an immediately preceding chooser with this page slug.
     public var dismissParentOnSave: String?
+    /// The days a half-filled one is kept for, to be finished later (`finishLater`); nil when it isn't.
+    public var finishLaterDays: Int?
     /// `sheet` | `page`: how this form opens; unset follows the theme (CmsMasthead.swift).
     public var presentation: String?
     /// As a page: the masthead style it opens under (nil = the theme's default).
@@ -241,6 +243,7 @@ public struct CmsFormDef: Codable, Equatable {
         discardMessage = o.string("discardMessage").flatMap { $0.isEmpty ? nil : $0 }
         discardOnBack = o.bool("discardOnBack") == true
         dismissParentOnSave = o.string("dismissParentOnSave").flatMap { $0.isEmpty ? nil : $0 }
+        finishLaterDays = CmsKeptForms.days(o["finishLater"])
         presentation = o.string("presentation")
         if case .bool(false)? = o["masthead"] { mastheadOff = true } else { masthead = o.string("masthead") }
         subtitle = o.string("subtitle")
@@ -371,6 +374,7 @@ public struct CmsFormDef: Codable, Equatable {
         if let discardMessage { out["discardMessage"] = .string(discardMessage) }
         if discardOnBack { out["discardOnBack"] = .bool(true) }
         if let dismissParentOnSave { out["dismissParentOnSave"] = .string(dismissParentOnSave) }
+        if let finishLaterDays { out["finishLater"] = .object(["days": .number(Double(finishLaterDays))]) }
         if let presentation { out["presentation"] = .string(presentation) }
         if mastheadOff { out["masthead"] = .bool(false) } else if let masthead { out["masthead"] = .string(masthead) }
         if let subtitle { out["subtitle"] = .string(subtitle) }
@@ -608,6 +612,8 @@ public struct CmsRowFormSpec: Equatable {
         public var params: [String: String]
     }
     public var opens: Opens?
+    /// The row is an unfinished form (`host:kept_forms`), and this template its key: it opens as it was left, whichever form it is.
+    public var kept: String?
     /// What a plan has to open (`CmsNeed`), for these rows: anybody else gets the paywall, and the form after they buy.
     /// `grantedBy` is a column of the row. A row that is only read is open to everybody.
     public var needs: CmsJSON?
@@ -670,6 +676,7 @@ public struct CmsRowFormSpec: Equatable {
                                 source: source, placeholders: placeholders.compactMapValues(\.stringValue), note: view.string("note"), open: open)
         }
         needs = o["needs"]
+        kept = o.string("kept").flatMap { $0.isEmpty ? nil : $0 }
         unavailableMessageColumn = o.string("unavailableMessageColumn")
         if let condition = o["onlyWhen"] {
             guard let rule = CmsRowCondition(condition) else { return nil }
@@ -1108,6 +1115,14 @@ extension CmsActionForm {
             }
             if input.type == "tags" {
                 draft[input.name] = .tags(tagsValue(raw))
+                continue
+            }
+            if control(for: input) == .file {
+                draft[input.name] = fileDraft(raw)
+                continue
+            }
+            if control(for: input) == .location {
+                draft[input.name] = .text(CmsPlaceAnswer(raw).saved)
                 continue
             }
             if control(for: input) == .unsupported {

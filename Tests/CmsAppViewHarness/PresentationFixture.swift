@@ -70,6 +70,13 @@ private final class ExhibitionTransport: URLProtocol {
     override func stopLoading() {}
 
     override func startLoading() {
+        if let url = request.url, let answer = VisitsFixture.answer(request) {
+            client?.urlProtocol(self, didReceive: HTTPURLResponse(url: url, statusCode: answer.status, httpVersion: nil, headerFields: ["Content-Type": "application/json"])!,
+                                cacheStoragePolicy: .notAllowed)
+            client?.urlProtocol(self, didLoad: answer.body)
+            client?.urlProtocolDidFinishLoading(self)
+            return
+        }
         guard let url = request.url, url.host == "museum.invalid",
               let body = try? Self.lock.withLock({ try reply(url.path) }) else {
             client?.urlProtocol(self, didFailWithError: URLError(.unsupportedURL))
@@ -85,9 +92,51 @@ private final class ExhibitionTransport: URLProtocol {
             context.cgContext.setStrokeColor(CGColor(red: 0, green: 0.55, blue: 0.38, alpha: 1))
             context.cgContext.setLineWidth(6)
             context.cgContext.strokeEllipse(in: CGRect(x: 5, y: 5, width: 54, height: 54))
-        } : body
+        } : url.path.contains("/files/photos/") ? Self.stored(url.lastPathComponent == "content" ? url.deletingLastPathComponent().lastPathComponent : "") : body
         client?.urlProtocol(self, didLoad: bytes)
         client?.urlProtocolDidFinishLoading(self)
+    }
+
+    /// A file in the made-up site's store: a roof against the sky, or a signature.
+    private static func stored(_ id: String) -> Data {
+        UIGraphicsImageRenderer(size: CGSize(width: 800, height: id == "f_sign" ? 400 : 600)).pngData { context in
+            let draw = context.cgContext
+            draw.setFillColor(UIColor(red: 0.55, green: 0.75, blue: 0.92, alpha: 1).cgColor)
+            if id == "f_sign" { draw.setFillColor(UIColor.white.cgColor) }
+            draw.fill(CGRect(x: 0, y: 0, width: 800, height: 600))
+            draw.setLineWidth(8)
+            draw.setStrokeColor(UIColor(white: 0.1, alpha: 1).cgColor)
+            draw.addLines(between: id == "f_sign" ? [.init(x: 100, y: 300), .init(x: 250, y: 90), .init(x: 380, y: 310), .init(x: 700, y: 180)]
+                          : [.init(x: 60, y: 420), .init(x: 400, y: 140), .init(x: 740, y: 420), .init(x: 60, y: 420)])
+            draw.setFillColor(UIColor(red: 0.70, green: 0.29, blue: 0.20, alpha: 1).cgColor)
+            draw.drawPath(using: id == "f_sign" ? .stroke : .fillStroke)
+        }
+    }
+
+    /// The visit a form saved, and in words what each of its files is: read out of what was sent, as a server would.
+    private static var visit: [String: Any]?
+
+    private static func kept(from request: URLRequest) -> [String: Any]? {
+        var data = request.httpBody ?? Data()
+        if data.isEmpty, let stream = request.httpBodyStream {
+            stream.open()
+            defer { stream.close() }
+            var part = [UInt8](repeating: 0, count: 65536)
+            while case let n = stream.read(&part, maxLength: part.count), n > 0 { data.append(part, count: n) }
+        }
+        guard let params = (try? JSONSerialization.jsonObject(with: data) as? [String: Any])?["params"] as? [String: [String: Any]] else { return nil }
+        var row = params.compactMapValues { $0["value"] }
+        row["kept"] = params.keys.sorted().compactMap { name -> String? in
+            guard let value = params[name]?["value"], !(value is NSNull) else { return nil }
+            guard let text = value as? String, text.hasPrefix("{"),
+                  let file = try? JSONSerialization.jsonObject(with: Data(text.utf8)) as? [String: Any] else { return "\(name) \(value)" }
+            if let place = file["address"] { return "\(name) \(place) at \(file["lat"] ?? "nowhere")" }
+            guard let address = file["dataUrl"] as? String, let bytes = Data(base64Encoded: String(address.split(separator: ",")[1])),
+                  bytes.count == file["size"] as? Int else { return nil }
+            let picture = UIImage(data: bytes)
+            return "\(name) \(file["mimeType"] ?? "") \(Int(picture?.size.width ?? 0)) by \(Int(picture?.size.height ?? 0))"
+        }.joined(separator: ", ")
+        return row
     }
 
     private func reply(_ path: String) throws -> Data {
@@ -98,7 +147,12 @@ private final class ExhibitionTransport: URLProtocol {
                 : CommandLine.arguments.contains("--rooms") ? "MuseumRooms"
                 : CommandLine.arguments.contains("--appearance") ? "Appearance"
                 : CommandLine.arguments.contains("--embeds") ? "Embeds"
-                : CommandLine.arguments.contains("--covers") ? "Covers" : standard
+                : CommandLine.arguments.contains("--covers") ? "Covers"
+                : CommandLine.arguments.contains("--forms-kept") ? "FormsKept"
+                : CommandLine.arguments.contains("--forms") ? "Forms"
+                : CommandLine.arguments.contains("--maps") ? "Maps"
+                : CommandLine.arguments.contains("--figures") ? "Figures"
+                : VisitsFixture.isOn ? "Visits" : standard
             let url = Bundle.main.url(forResource: resource, withExtension: "json")!
             let data = try Data(contentsOf: url)
             if resource == "OrderGallery", let mode = CommandLine.arguments.first(where: { ["--inherit", "--opt-out"].contains($0) }) {
@@ -137,6 +191,37 @@ private final class ExhibitionTransport: URLProtocol {
                 ["id":"b","key":"absent","name":"Poster","symbol":"star.fill","date":date]
             ]
             return try JSONSerialization.data(withJSONObject: ["ok":true,"rows":rows] as [String:Any])
+        case "/v1/cms-definitions/museum/queries/visits/run":
+            if CommandLine.arguments.contains("--forms-kept") {
+                // As a server with a file store keeps them: which file each is, no bytes.
+                let kept = { (name: String, type: String, id: String) in #"{"name":"\#(name)","mimeType":"\#(type)","size":48213,"store":"photos","fileId":"\#(id)"}"# }
+                return try JSONSerialization.data(withJSONObject: ["ok": true, "rows": [["id": 1, "site": "14 Harbour Road",
+                    "photo": kept("Roof.jpg", "image/jpeg", "f_roof"), "signature": kept("Signature.png", "image/png", "f_sign")]]] as [String: Any])
+            }
+            return try JSONSerialization.data(withJSONObject: ["ok": true, "rows": Self.visit.map { [$0] } ?? []] as [String: Any])
+        case "/v1/cms-definitions/museum/mutations/add_visit/run", "/v1/cms-definitions/museum/mutations/add_visit_cards/run",
+             "/v1/cms-definitions/museum/mutations/check_asset/run", "/v1/cms-definitions/museum/mutations/check_asset_cards/run":
+            Self.visit = Self.kept(from: request)
+        case let file where file.hasPrefix("/v1/cms-definitions/museum/files/photos/"): break
+        case "/v1/cms-definitions/museum/queries/assets/run":
+            return Data(#"{"ok":true,"rows":[{"id":1,"name":"Scissor lift","barcode":"BIN-1"},{"id":2,"name":"Tower light","barcode":"BIN-2"},{"id":3,"name":"Water pump","barcode":"BIN-3"}]}"#.utf8)
+        case "/v1/cms-definitions/museum/queries/figures/run":
+            return Data(#"{"ok":true,"rows":[{"now":4820,"before":4100,"target":6000,"late":7,"late_before":4}]}"#.utf8)
+        case let path where path.hasPrefix("/v1/cms-definitions/museum/queries/map_"):
+            // The maps' rows are kept beside their site, in Maps.json.
+            let site = try JSONSerialization.jsonObject(with: Data(contentsOf: Bundle.main.url(forResource: "Maps", withExtension: "json")!)) as! [String: Any]
+            let slug = path.split(separator: "/").dropLast().last.map(String.init) ?? ""
+            return try JSONSerialization.data(withJSONObject: ["ok": true, "rows": (site["rows"] as! [String: Any])[slug] ?? []] as [String: Any])
+        case "/v1/cms-definitions/museum/queries/events/run":
+            let formatter = DateFormatter()
+            formatter.locale = Locale(identifier: "en_US_POSIX")
+            formatter.dateFormat = "yyyy-MM-"
+            let month = formatter.string(from: Date())
+            let rows = [("01", "School visit", "#0A7D4F"), ("03", "Boiler service", "#C2410C"), ("03", "Trustees", "#1D4ED8"), ("09", "Members' evening", "#7C3AED"),
+                        ("14", "School visit", "#0A7D4F"), ("14", "Key handover", ""), ("14", "Gas check", "#C2410C"), ("14", "Inventory", "#1D4ED8"),
+                        ("18", "Annual inspection of the roof", "#1D4ED8"), ("25", "Closed", "#B91C1C"), ("26", "Closed", "#B91C1C")]
+                .map { ["on": month + $0.0, "who": $0.1, "colour": $0.2] }
+            return try JSONSerialization.data(withJSONObject: ["ok": true, "rows": rows] as [String: Any])
         case "/v1/cms-definitions/museum/images/prints", "/v1/cms-definitions/museum/images/crests":
             return Data()
         case "/v1/cms-definitions/museum/mutations/fold/run":
