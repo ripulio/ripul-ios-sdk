@@ -111,4 +111,36 @@ final class CmsParityFeaturesTests: XCTestCase {
         let col = CmsColumnPresentation(key: "local_icon", json: ["image": .object([:])])
         XCTAssertEqual(col.pictureCandidates(row), [.url("cms-local-image://JobIcons/543480")])
     }
+
+    func testLocationTrailSinkDefaultFetchAndCustomFetch() async throws {
+        @MainActor final class UploadOnlySink: CmsLocationTrailSink {
+            let kind = "memory"
+            func upload(recordKey: String, account: String, points: [CmsLocationTrailPoint],
+                        config: CmsLocationTrailUploadConfig, serviceSettings: [String: String]) async throws {}
+        }
+        let config = try XCTUnwrap(CmsLocationTrailUploadConfig(.object(["kind": .string("memory")])))
+        let empty = try await UploadOnlySink().fetch(recordKey: "123", account: "42", config: config, serviceSettings: [:])
+        XCTAssertTrue(empty.isEmpty)
+
+        @MainActor final class RoundTripSink: CmsLocationTrailSink {
+            let kind = "memory"
+            var stored: [String: [CmsLocationTrailPoint]] = [:]
+            func upload(recordKey: String, account: String, points: [CmsLocationTrailPoint],
+                        config: CmsLocationTrailUploadConfig, serviceSettings: [String: String]) async throws {
+                stored["\(account)/\(recordKey)"] = points
+            }
+            func fetch(recordKey: String, account: String,
+                       config: CmsLocationTrailUploadConfig, serviceSettings: [String: String]) async throws -> [CmsLocationTrailPoint] {
+                stored["\(account)/\(recordKey)"] ?? []
+            }
+        }
+        let sink = RoundTripSink()
+        let pts = [
+            CmsLocationTrailPoint(lat: 51.5074, lng: -0.1278, timestamp: Date(timeIntervalSince1970: 1_700_000_000)),
+            CmsLocationTrailPoint(lat: 51.5082, lng: -0.1265, timestamp: Date(timeIntervalSince1970: 1_700_000_600)),
+        ]
+        try await sink.upload(recordKey: "77", account: "489495", points: pts, config: config, serviceSettings: [:])
+        let fetched = try await sink.fetch(recordKey: "77", account: "489495", config: config, serviceSettings: [:])
+        XCTAssertEqual(fetched, pts)
+    }
 }

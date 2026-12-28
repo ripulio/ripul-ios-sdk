@@ -1,4 +1,5 @@
 import Foundation
+import OSLog
 import SwiftUI
 #if os(iOS)
 import CoreLocation
@@ -6,6 +7,8 @@ import CoreLocation
 import CoreMotion
 #endif
 #endif
+
+private let cmsTrailLog = Logger(subsystem: "io.ripul.sdk", category: "locationTrail")
 
 // MARK: - Data Model
 
@@ -145,21 +148,53 @@ public struct CmsLocationTrailUploadConfig: Equatable, Sendable {
     }
 }
 
-/// Pluggable sink for uploading sealed CMS location trails (e.g. `RipulFirebaseTrails` for Firestore).
+/// Pluggable sink for uploading and fetching sealed CMS location trails (e.g. `RipulFirebaseTrails` for Firestore).
 @MainActor
 public protocol CmsLocationTrailSink: AnyObject {
     var kind: String { get }
     func upload(recordKey: String, account: String, points: [CmsLocationTrailPoint],
                 config: CmsLocationTrailUploadConfig, serviceSettings: [String: String]) async throws
+    func fetch(recordKey: String, account: String,
+               config: CmsLocationTrailUploadConfig, serviceSettings: [String: String]) async throws -> [CmsLocationTrailPoint]
 }
 
-/// Registers optional location trail upload sinks linked into the app binary.
+public extension CmsLocationTrailSink {
+    func fetch(recordKey: String, account: String,
+               config: CmsLocationTrailUploadConfig, serviceSettings: [String: String]) async throws -> [CmsLocationTrailPoint] {
+        []
+    }
+}
+
+/// Registers optional location trail upload/fetch sinks linked into the app binary.
 @MainActor
 public enum CmsLocationTrails {
     public private(set) static var sinks: [any CmsLocationTrailSink] = []
 
     public static func start(sinks: [any CmsLocationTrailSink]) {
         self.sinks = sinks
+    }
+
+    static func serviceSettings(for config: CmsLocationTrailUploadConfig, runtime: CmsRuntime) -> [String: String]? {
+        let bundle = Bundle.main.bundleIdentifier
+        return config.settings(for: bundle)
+            ?? CmsSiteNotifications(runtime.notifications.value)?.service?.settings(for: bundle)
+            ?? CmsSiteAnalytics(runtime.analytics.value)?.providers(for: bundle)?["firebase"]?.compactMapValues(\.stringValue)
+    }
+
+    /// Fetch a previously uploaded trail from the matching registered sink, or `[]` when unavailable.
+    static func fetch(recordKey: String, config: CmsLocationTrailUploadConfig, runtime: CmsRuntime) async -> [CmsLocationTrailPoint] {
+        guard !recordKey.isEmpty,
+              let account = runtime.person, !account.isEmpty,
+              let sink = sinks.first(where: { $0.kind.lowercased() == config.kind }),
+              let settings = serviceSettings(for: config, runtime: runtime), !settings.isEmpty else {
+            return []
+        }
+        do {
+            return try await sink.fetch(recordKey: recordKey, account: account, config: config, serviceSettings: settings)
+        } catch {
+            cmsTrailLog.error("[CMS trail] fetch failed for \(recordKey, privacy: .public): \(error.localizedDescription, privacy: .public)")
+            return []
+        }
     }
 }
 
@@ -605,8 +640,12 @@ final class CmsLocationTrailService: NSObject, ObservableObject, @preconcurrency
                 stopSensors()
                 loadTask?.cancel()
                 let hostQuery = spec.hostQuery
+                let uploadConfig = spec.upload
                 loadTask = Task { @MainActor [weak runtime] in
-                    let saved = await CmsLocationTrailStore.load(siteId: siteId, recordKey: recordKey)
+                    var saved = await CmsLocationTrailStore.load(siteId: siteId, recordKey: recordKey)
+                    if saved.isEmpty, let uploadConfig, let runtime {
+                        saved = await CmsLocationTrails.fetch(recordKey: recordKey, config: uploadConfig, runtime: runtime)
+                    }
                     guard !Task.isCancelled, let runtime else { return }
                     runtime.setHostQuery(hostQuery, rows: CmsLocationTrailRecorder.hostRows(
                         recordKey: recordKey, points: saved, sealed: true
@@ -626,12 +665,8 @@ final class CmsLocationTrailService: NSObject, ObservableObject, @preconcurrency
     private func uploadIfConfigured(spec: CmsLocationTrailSpec, recordKey: String, points: [CmsLocationTrailPoint], runtime: CmsRuntime) {
         guard let upload = spec.upload, !points.isEmpty,
               let account = runtime.person, !account.isEmpty,
-              let sink = CmsLocationTrails.sinks.first(where: { $0.kind.lowercased() == upload.kind }) else { return }
-        let bundle = Bundle.main.bundleIdentifier
-        let settings: [String: String]? = upload.settings(for: bundle)
-            ?? CmsSiteNotifications(runtime.notifications.value)?.service?.settings(for: bundle)
-            ?? CmsSiteAnalytics(runtime.analytics.value)?.providers(for: bundle)?["firebase"]?.compactMapValues(\.stringValue)
-        guard let settings, !settings.isEmpty else { return }
+              let sink = CmsLocationTrails.sinks.first(where: { $0.kind.lowercased() == upload.kind }),
+              let settings = CmsLocationTrails.serviceSettings(for: upload, runtime: runtime), !settings.isEmpty else { return }
         Task {
             do {
                 try await sink.upload(recordKey: recordKey, account: account, points: points, config: upload, serviceSettings: settings)

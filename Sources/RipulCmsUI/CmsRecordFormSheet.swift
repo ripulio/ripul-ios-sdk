@@ -2110,6 +2110,7 @@ struct CmsRecordFormSheet: View {
             .frame(minWidth: 88, minHeight: 32)
         }
         .buttonStyle(.borderedProminent)
+        .cmsFormSave(runtime.theme)
         .controlSize(.large)
         .opacity(!enabled && explainsSave ? 0.45 : 1)
         .disabled(!explainsSave && (running || !enabled || !loaded || (reloadAfterSave && !dirty)))

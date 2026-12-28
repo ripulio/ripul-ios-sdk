@@ -22,11 +22,19 @@ import MapKit
 struct CmsTrailMapBlockView: View {
     let block: CmsBlock
     @EnvironmentObject var runtime: CmsRuntime
+    @State private var remoteLoaded: (key: String, points: [CmsLocationTrailPoint])?
+    @State private var loadingRemote = false
 
     // MARK: - Props
 
     private var querySlug: String { block.props.string("querySlug") ?? "" }
     private var pointsColumn: String { block.props.string("pointsColumn") ?? "data" }
+    private var remoteConfig: CmsLocationTrailUploadConfig? { CmsLocationTrailUploadConfig(block.props["remote"]) }
+    private var recordKeyColumn: String { block.props.string("recordKeyColumn") ?? "id" }
+    private var explicitRecordKey: String? {
+        guard let raw = block.props.string("recordKey"), !raw.isEmpty else { return nil }
+        return raw
+    }
     /// Web `strokeWeight > 0 ? strokeWeight : 3`.
     private var strokeWeight: CGFloat {
         let w = CGFloat(block.props.double("strokeWeight") ?? 3)
@@ -46,6 +54,25 @@ struct CmsTrailMapBlockView: View {
         max(CGFloat(block.props.double("height") ?? 400), 120)
     }
 
+    private func resolvedRecordKey(row: [String: CmsJSON]?) -> String? {
+        if let explicitRecordKey {
+            let filled = CmsPrimitives.fill(explicitRecordKey) { name, _ in
+                if let row, let v = row[name]?.stringValue, !v.isEmpty { return v }
+                if let row, let n = row[name]?.doubleValue {
+                    return n == n.rounded() ? String(Int64(n)) : String(n)
+                }
+                return runtime.parameters[name]?.stringValue ?? ""
+            }
+            if let filled, !filled.isEmpty { return filled }
+        }
+        guard let row else { return nil }
+        switch row[recordKeyColumn] {
+        case .string(let s)?: return s.isEmpty ? nil : s
+        case .number(let n)?: return n == n.rounded() ? String(Int64(n)) : String(n)
+        default: return nil
+        }
+    }
+
     // MARK: - Body
 
     var body: some View {
@@ -55,13 +82,51 @@ struct CmsTrailMapBlockView: View {
                     runtime.ensureLoaded(querySlug)
                 }
             }
+            .task(id: remoteTaskId) {
+                guard let config = remoteConfig, let key = activeRemoteKey, !key.isEmpty else { return }
+                if remoteLoaded?.key == key { return }
+                loadingRemote = true
+                let fetched = await CmsLocationTrails.fetch(recordKey: key, config: config, runtime: runtime)
+                guard !Task.isCancelled else { return }
+                remoteLoaded = (key, fetched)
+                loadingRemote = false
+            }
+    }
+
+    private var activeRemoteKey: String? {
+        guard remoteConfig != nil else { return nil }
+        let row: [String: CmsJSON]? = if !querySlug.isEmpty, case .ok(let result) = runtime.state(for: querySlug) {
+            result.rows.first
+        } else {
+            nil
+        }
+        return resolvedRecordKey(row: row)
+    }
+
+    private var remoteTaskId: String {
+        guard let config = remoteConfig, let key = activeRemoteKey else { return "" }
+        return "\(config.kind)|\(config.collection)|\(key)|\(runtime.person ?? "")"
     }
 
     @ViewBuilder
     private var content: some View {
-        if querySlug.isEmpty {
+        if querySlug.isEmpty && remoteConfig == nil {
             if !hideWhenEmpty {
                 placeholder("Bind this block to a trail query in the settings.")
+            }
+        } else if querySlug.isEmpty, let key = activeRemoteKey {
+            if let loaded = remoteLoaded, loaded.key == key, !loaded.points.isEmpty {
+                let summary = CmsLocationTrailSummary.compute(loaded.points)
+                renderedMap(
+                    points: loaded.points.map { LatLng(lat: $0.lat, lng: $0.lng) },
+                    duration: summary.formattedDuration,
+                    distance: summary.formattedDistance,
+                    partial: summary.partiallyTracked
+                )
+            } else if loadingRemote {
+                if !hideWhenEmpty { placeholder("Loading location trail…") }
+            } else if !hideWhenEmpty {
+                placeholder("No location trail recorded for this shift.")
             }
         } else {
             switch runtime.state(for: querySlug) {
@@ -77,26 +142,26 @@ struct CmsTrailMapBlockView: View {
             case .ok(let result):
                 let row = result.rows.first
                 let points = Self.extractPoints(row?[pointsColumn])
-                if points.isEmpty {
+                if !points.isEmpty {
+                    renderedMap(
+                        points: points,
+                        duration: row?["duration_label"]?.stringValue,
+                        distance: row?["distance_label"]?.stringValue,
+                        partial: row?["partially_tracked"]?.boolValue ?? false
+                    )
+                } else if let key = activeRemoteKey, let loaded = remoteLoaded, loaded.key == key, !loaded.points.isEmpty {
+                    let summary = CmsLocationTrailSummary.compute(loaded.points)
+                    renderedMap(
+                        points: loaded.points.map { LatLng(lat: $0.lat, lng: $0.lng) },
+                        duration: summary.formattedDuration,
+                        distance: summary.formattedDistance,
+                        partial: summary.partiallyTracked
+                    )
+                } else if loadingRemote {
+                    if !hideWhenEmpty { placeholder("Loading location trail…") }
+                } else {
                     if !hideWhenEmpty {
                         placeholder("No location trail recorded for this shift.")
-                    }
-                } else {
-                    VStack(alignment: .leading, spacing: 8) {
-                        if showSummary {
-                            trailSummaryStrip(row: row)
-                        }
-                        CmsTrailMapView(
-                            points: points,
-                            strokeColor: strokeColor,
-                            strokeWeight: strokeWeight,
-                            showMarkers: showMarkers
-                        )
-                        .frame(height: height)
-                        .frame(maxWidth: .infinity)
-                        // scroll-ok: single embedded trail map view
-                        .clipShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
-                        .cmsInspectorID("Cms.trailMap.map")
                     }
                 }
             }
@@ -104,14 +169,32 @@ struct CmsTrailMapBlockView: View {
     }
 
     @ViewBuilder
-    private func trailSummaryStrip(row: [String: CmsJSON]?) -> some View {
-        let duration = row?["duration_label"]?.stringValue
-        let distance = row?["distance_label"]?.stringValue
+    private func renderedMap(points: [LatLng], duration: String?, distance: String?, partial: Bool) -> some View {
+        VStack(alignment: .leading, spacing: 8) {
+            if showSummary {
+                trailSummaryStrip(duration: duration, distance: distance, partial: partial)
+            }
+            CmsTrailMapView(
+                points: points,
+                strokeColor: strokeColor,
+                strokeWeight: strokeWeight,
+                showMarkers: showMarkers
+            )
+            .frame(height: height)
+            .frame(maxWidth: .infinity)
+            // scroll-ok: single embedded trail map view
+            .clipShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
+            .cmsInspectorID("Cms.trailMap.map")
+        }
+    }
+
+    @ViewBuilder
+    private func trailSummaryStrip(duration: String?, distance: String?, partial: Bool) -> some View {
         HStack(spacing: 8) {
             Image(systemName: "location.fill")
                 .font(.caption.weight(.semibold))
                 .foregroundStyle(runtime.theme.primary)
-            Text("Location trail")
+            Text(partial ? "Partially tracked" : "Location trail")
                 .font(runtime.theme.font(.footnote, weight: .semibold))
                 .foregroundStyle(runtime.theme.textPrimary)
             Spacer()
