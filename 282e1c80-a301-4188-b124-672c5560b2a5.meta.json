@@ -5059,10 +5059,22 @@
       "timestamp": "2026-12-28T01:00:17.000Z"
     },
     {
+      "repo": "1",
+      "sha": "9ab29b48cdf925d985dea162184f97e991356dd3",
+      "subject": "chore(sdk): stamp ripulSDKVersion 0.10.20",
+      "timestamp": "2026-12-28T01:00:21.000Z"
+    },
+    {
       "repo": "ripul-ios-sdk",
       "sha": "bba16daeb848ab76e1c5824e83c2b4f8902614c4",
       "subject": "Release v0.10.20 — sync from monorepo RipulAgent SDK",
       "timestamp": "2026-12-28T01:00:24.000Z"
+    },
+    {
+      "repo": "ripul-ios-firebase",
+      "sha": "2bd6aee2c2c1a16474fb9ead52a6c6f7031a9acb",
+      "subject": "RipulFirebase 0.2.2",
+      "timestamp": "2026-12-28T01:00:29.000Z"
     }
   ],
   "composerGoal": "5h deep wac vs WAC Next parity run",
@@ -6309,5 +6321,5 @@
     }
   ],
   "tags": [],
-  "updatedAt": "2026-12-28T01:00:27.813Z"
+  "updatedAt": "2026-12-28T01:00:36.486Z"
 }
