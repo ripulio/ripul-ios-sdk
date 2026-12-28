@@ -5081,16 +5081,34 @@
       "sha": "ae9b30386c976578e56eceb87ce5de4fa2c3d8e5",
       "subject": "Parity pass fixes: Money Manager isPayday, Dark Mode logos, Dispute Next step, ProviderOptions cache, SDK 0.10.20 & RipulFirebase 0.2.2",
       "timestamp": "2026-12-28T01:01:22.000Z"
+    },
+    {
+      "repo": "1",
+      "sha": "2b8f665a6e41665bde0cf206bf6949c0b12dd205",
+      "subject": "Assert loadedBackground (not background) on job badge overlays in job_logos.test.cjs",
+      "timestamp": "2026-12-28T01:03:15.000Z"
+    },
+    {
+      "repo": "1",
+      "sha": "ea9356d20a151673c8bd3647070d410e270b590a",
+      "subject": "Support host-owned static CMS definitions, asset prefixes, and image source resolvers",
+      "timestamp": "2026-12-28T15:40:28.000Z"
+    },
+    {
+      "repo": "ripul-ios-sdk",
+      "sha": "c99c11ef6ba92822faa142e58a13d0dcbf9c54f1",
+      "subject": "Release v0.10.22 — sync from monorepo RipulAgent SDK",
+      "timestamp": "2026-12-28T15:40:35.000Z"
     }
   ],
-  "composerGoal": "5h deep wac vs WAC Next parity run",
+  "composerGoal": "Moving WAC Next assets to wac GCS",
   "contributors": [
     {
       "clientId": "web-user_3AONWcmlO5RS8dj3lRzQZtYXFxA",
       "clientType": "web",
       "displayName": "Peter Maude",
       "firstSeenAt": "2026-12-21T23:46:12.285Z",
-      "lastSeenAt": "2026-12-27T23:55:20.391Z"
+      "lastSeenAt": "2026-12-28T15:03:39.415Z"
     }
   ],
   "createdAt": "2026-12-21T23:46:12.299Z",
@@ -5284,8 +5302,8 @@
       "toolName": "Edit"
     }
   ],
-  "goal": "Run a comprehensive 5-hour side-by-side comparison of WAC Next vs wac 3.1.3 across all screens, edge cases, dark mode, upgrade flow, and fix every issue found.",
-  "goalSetAt": "2026-12-27T23:55:48.096Z",
+  "goal": "Move all WAC Next CMS definitions, static PNGs, and company logos off ripul.io onto wac's own GCS bucket and logo.dev",
+  "goalSetAt": "2026-12-28T15:28:40.388Z",
   "id": "cli_282e1c80-a301-4188-b124-672c5560b2a5",
   "milestones": [
     {
@@ -6244,6 +6262,46 @@
       "kind": "delivered",
       "title": "com.WAC store Release build & full test suites verified clean",
       "updatedAt": "2026-12-27T23:23:43.807Z"
+    },
+    {
+      "anchor": {
+        "correlationId": "cli_import_user_abs2769",
+        "ts": 1798419201000
+      },
+      "at": "2026-12-28T01:23:32.775Z",
+      "author": "agent",
+      "createdAt": "2026-12-28T01:23:32.843Z",
+      "detail": "Independent Rev 8 published (art_10099dbd): 97% parity, 53/66 cleared, 0 open core-app bugs; GAP-14, GAP-67, GAP-24, Money Manager payday, purple Save buttons & Dark Mode logos all live-verified on 0.10.20 / OTA 202612280115.",
+      "id": "ms_my6lfqjr_7fe9",
+      "kind": "delivered",
+      "title": "Rev 8 complete: 97% parity, 0 open core bugs, OTA 0.10.20 live",
+      "updatedAt": "2026-12-28T01:39:28.371Z"
+    },
+    {
+      "anchor": {
+        "ts": 1798451112084
+      },
+      "at": "2026-12-28T09:45:12.084Z",
+      "author": "agent",
+      "createdAt": "2026-12-28T09:45:12.124Z",
+      "detail": "Verified live CRUD (fixed hourly freelance saved entries in v442 / c1d842e1), penny-exact Payslip Estimates vs wac 3.1.3, seamless live in-place upgrade from wac 3.1.3, offline clock/break/outbox replay across cold restart, physical iPhone 15 launch, and 809/809 Node+QuickJS checks.",
+      "id": "ms_my73cvbo_2pfm",
+      "kind": "delivered",
+      "title": "Deep parity pass passed: upgrade, offline sync, payslips & CRUD verified",
+      "updatedAt": "2026-12-28T09:45:12.124Z"
+    },
+    {
+      "anchor": {
+        "ts": 1798466553372
+      },
+      "at": "2026-12-28T14:02:33.372Z",
+      "author": "agent",
+      "createdAt": "2026-12-28T14:02:33.420Z",
+      "detail": "Verified Free tier, Money Manager, employer-connected jobs, overnight shifts, EUR currency, America/New_York timezone, in-place earlierApp upgrade, Legal Hub, batch delete, pending approval, Delete Account, and AX3 Dynamic Type; shipped SDK 0.10.21 + wac_next_ios 4b46e05d + signed OTA 202612281356.",
+      "id": "ms_my7cjtwc_hdfo",
+      "kind": "delivered",
+      "title": "Completed deep parity sweep & shipped WAC Next 0.10.21 OTA",
+      "updatedAt": "2026-12-28T14:02:33.420Z"
     }
   ],
   "modelHistory": [],
@@ -6255,7 +6313,7 @@
       "group": "web",
       "id": "human-user_3AONWcmlO5RS8dj3lRzQZtYXFxA",
       "kind": "human",
-      "lastSeenAt": "2026-12-27T23:55:20.557Z"
+      "lastSeenAt": "2026-12-28T15:03:39.631Z"
     },
     {
       "displayName": "Claude",
@@ -6271,7 +6329,7 @@
       "group": "Local · Antigravity CLI",
       "id": "antigravity-cli-raw-default",
       "kind": "agent",
-      "lastSeenAt": "2026-12-27T23:55:20.149Z"
+      "lastSeenAt": "2026-12-28T15:03:38.970Z"
     }
   ],
   "shortcuts": [
@@ -6327,5 +6385,5 @@
     }
   ],
   "tags": [],
-  "updatedAt": "2026-12-28T01:02:08.306Z"
+  "updatedAt": "2026-12-28T15:40:46.076Z"
 }
