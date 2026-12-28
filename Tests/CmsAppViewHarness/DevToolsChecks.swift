@@ -139,6 +139,45 @@ final class DevToolsUITests: XCTestCase {
         shot("box-2-typed")
     }
 
+    /// What a card hasn't got waits under Add. Pressed, it is there to be typed in, letter after letter in the one box, and
+    /// the page shows it; a day is chosen on a calendar.
+    func testWhatACardHasNotGotIsAdded() {
+        launch("--dev-tools")
+        startEditing()
+        words("Shift timing").tap()
+        let settings = element("Sites.inspector")
+        XCTAssertTrue(settings.waitForExistence(timeout: 10))
+        let grip = element("Sites.grip").coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5))
+        grip.press(forDuration: 0.05, thenDragTo: grip.withOffset(CGVector(dx: 0, dy: -300)))
+        func press(_ name: String) {
+            let chip = app.buttons["Add \(name)"].firstMatch
+            for _ in 0..<8 where !chip.isHittable { settings.swipeUp(velocity: .slow) }
+            XCTAssertTrue(chip.isHittable, name)
+            chip.tap()
+        }
+        press("Small heading")
+        shot("add-1-asked")
+        XCTAssertTrue(app.keyboards.firstMatch.waitForExistence(timeout: 5), "it is typed in at once")
+        app.typeText("Hours")
+        XCTAssertEqual(app.textFields["Sites.field.eyebrow"].firstMatch.value as? String, "Hours", "every letter, in the box it began in")
+        XCTAssertTrue(words("HOURS").waitForExistence(timeout: 5) || words("Hours").exists, "and the page says it")
+        XCTAssertFalse(app.buttons["Add Small heading"].exists, "it has it now")
+        XCTAssertTrue(app.staticTexts["Shift timing"].exists, "it is still called by its title")
+        shot("add-2-typed")
+        app.typeText("\n")
+        press("From this day")
+        let day = app.buttons.matching(NSPredicate(format: "label == 'Any day'")).firstMatch
+        XCTAssertTrue(day.waitForExistence(timeout: 5))
+        for _ in 0..<6 where !day.isHittable { settings.swipeDown(velocity: .slow) }
+        day.tap()
+        let choose = app.buttons["Choose"].firstMatch
+        XCTAssertTrue(choose.waitForExistence(timeout: 5))
+        shot("add-3-calendar")
+        choose.tap()
+        XCTAssertTrue(day.waitForNonExistence(timeout: 5), "the day is there instead")
+        shot("add-4-day")
+    }
+
     /// One that was scrolled to, and not on screen as its group opened (B171).
     func testALowBoxOverThePagesFootIsTypedIn() {
         launch("--dev-tools")

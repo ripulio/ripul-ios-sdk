@@ -21,6 +21,10 @@ struct SiteLine: Identifiable {
         case pair(SitePairList, String), newPair(SitePairList)
         /// One of several, ticked or not.
         case option(SiteTickList, SiteBlockCatalogue.Field.Option)
+        /// What could be set and isn't, each a press away.
+        case adds([SiteAsked])
+        /// Takes away one that was added.
+        case remove(SiteBlockCatalogue.Field)
         case nothing(String)
     }
 
@@ -39,6 +43,8 @@ struct SiteLine: Identifiable {
         case .option(_, let option): "\(place)=\(option.value)"
         case .newItem, .newWord, .newPair: place + "+"
         case .nothing: place + "-"
+        case .adds: place + "++"
+        case .remove: place + "--"
         }
     }
 
@@ -55,15 +61,22 @@ struct SiteLines {
     init(_ context: SiteFieldContext) { self.context = context }
 
     mutating func add(_ fields: [SiteBlockCatalogue.Field], at path: [SiteKey], depth: Int = 0, fallbacks: [String: CmsJSON] = [:]) {
-        for field in fields { add(field, at: path + [.key(field.key)], fallback: fallbacks[field.key], depth: depth) }
+        let asked = context.asked(fields.map { SiteAsked(field: $0, path: path + [.key($0.key)]) })
+        for one in asked.listed { add(one.field, at: one.path, fallback: fallbacks[one.field.key], depth: depth) }
+        add(asked.waiting, at: path, depth: depth)
     }
+
+    /// What waits to be asked for, all on one line.
+    mutating func add(_ waiting: [SiteAsked], at path: [SiteKey], depth: Int = 0) { if !waiting.isEmpty { put(.adds(waiting), path, depth) } }
 
     /// A setting, and what is in it when it is open. `fallback` is what stands when it isn't set.
     mutating func add(_ field: SiteBlockCatalogue.Field, at path: [SiteKey], fallback: CmsJSON? = nil, depth: Int = 0) {
         let value = context.value(path) ?? fallback, settled = field.settled(for: value)
         guard settled.holdsMore else { return put(.setting(field, fallback: fallback), path, depth) }
         put(.opener(settled, value: value, help: field.help), path, depth)
-        if context.isOpen(path) { addInside(settled, described: field, at: path, value, depth + 1) }
+        guard context.isOpen(path) else { return }
+        addInside(settled, described: field, at: path, value, depth + 1)
+        if field.asking.isExtra, context.value(path) != nil { put(.remove(field), path, depth + 1) }
     }
 
     /// The one setting of a group. When it holds others they are the group's: a block's cards need no line

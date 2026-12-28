@@ -13,7 +13,7 @@ final class VisitChecks: XCTestCase {
         let book = app.buttons["Book a tour"].firstMatch
         XCTAssertTrue(book.waitForExistence(timeout: 30))
         book.tap()
-        if !largest { XCTAssertTrue(any("Choose Which tour? first").waitForExistence(timeout: 10), "no times until the tour is chosen") }
+        if !largest { XCTAssertTrue(any("Choose “Which tour?” first").waitForExistence(timeout: 10), "no times until the tour is chosen") }
         XCTAssertTrue(any("Behind the scenes").waitForExistence(timeout: 10))
         any("Behind the scenes").tap()
         if largest {

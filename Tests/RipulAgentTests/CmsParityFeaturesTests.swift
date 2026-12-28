@@ -161,4 +161,104 @@ final class CmsParityFeaturesTests: XCTestCase {
         XCTAssertEqual(CmsRichListSpec.Grid.effectiveColumns(requested: 3, dynamicTypeSize: .accessibility5), 1)
         XCTAssertEqual(CmsRichListSpec.Grid.effectiveColumns(requested: 2, dynamicTypeSize: .accessibility3), 1)
     }
+
+    func testPublicAssetsPrefixRegistration() {
+        defer { CmsPublicAssets.resetForTesting() }
+        let gcsImage = URL(string: "https://storage.googleapis.com/wac-app-assets/assets/cms_abc/asset_123.png")!
+        XCTAssertFalse(CmsImageCache.isPublicAsset(gcsImage))
+
+        CmsPublicAssets.register(prefix: URL(string: "https://storage.googleapis.com/wac-app-assets/assets")!)
+        XCTAssertTrue(CmsImageCache.isPublicAsset(gcsImage))
+        // Reject query strings, non-image extensions, and other buckets.
+        XCTAssertFalse(CmsImageCache.isPublicAsset(URL(string: "https://storage.googleapis.com/wac-app-assets/assets/cms_abc/asset_123.png?token=1")!))
+        XCTAssertFalse(CmsImageCache.isPublicAsset(URL(string: "https://storage.googleapis.com/wac-app-assets/cms/layout.json")!))
+        XCTAssertFalse(CmsImageCache.isPublicAsset(URL(string: "https://storage.googleapis.com/other-bucket/assets/a.png")!))
+        XCTAssertFalse(CmsImageCache.isPublicAsset(URL(string: "http://storage.googleapis.com/wac-app-assets/assets/a.png")!))
+    }
+
+    func testStaticDefinitionURLFetchAndETag304() async throws {
+        final class StaticStubProtocol: URLProtocol, @unchecked Sendable {
+            static let lock = NSLock()
+            static var calls: [(method: String, ifNoneMatch: String?)] = []
+            static var payload = Data()
+            static var etag = "\"CKi+abc/123==\""
+
+            override class func canInit(with request: URLRequest) -> Bool { true }
+            override class func canonicalRequest(for request: URLRequest) -> URLRequest { request }
+            override func stopLoading() {}
+            override func startLoading() {
+                let url = request.url!
+                let ifNoneMatch = request.value(forHTTPHeaderField: "If-None-Match")
+                let method = request.httpMethod ?? "GET"
+                let (data, tag) = Self.lock.withLock { () -> (Data, String) in
+                    Self.calls.append((method, ifNoneMatch))
+                    return (Self.payload, Self.etag)
+                }
+                if ifNoneMatch == tag {
+                    let resp = HTTPURLResponse(url: url, statusCode: 304, httpVersion: nil, headerFields: ["ETag": tag])!
+                    client?.urlProtocol(self, didReceive: resp, cacheStoragePolicy: .notAllowed)
+                    client?.urlProtocolDidFinishLoading(self)
+                    return
+                }
+                let resp = HTTPURLResponse(url: url, statusCode: 200, httpVersion: nil,
+                                           headerFields: ["Content-Type": "application/json", "ETag": tag])!
+                client?.urlProtocol(self, didReceive: resp, cacheStoragePolicy: .notAllowed)
+                client?.urlProtocol(self, didLoad: data)
+                client?.urlProtocolDidFinishLoading(self)
+            }
+        }
+
+        let dir = FileManager.default.temporaryDirectory.appendingPathComponent("cms-static-test-\(UUID().uuidString)")
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let config = URLSessionConfiguration.ephemeral
+        config.protocolClasses = [StaticStubProtocol.self]
+        let session = URLSession(configuration: config)
+        let cache = CmsSiteCache(transport: session, directory: dir)
+
+        let body: [String: Any] = [
+            "cmsDefinitionId": "cms_static_test",
+            "cms": [
+                "pages": [["id": "p1", "slug": "home", "title": "Home", "blocks": []]],
+                "landingPageId": "p1",
+            ],
+        ]
+        StaticStubProtocol.lock.withLock {
+            StaticStubProtocol.calls = []
+            StaticStubProtocol.payload = try! JSONSerialization.data(withJSONObject: body)
+        }
+
+        let url = URL(string: "https://storage.googleapis.com/wac-app-assets/cms/layout.json")!
+        let site = CmsPublicSite(origin: "https://wac-next.app", cmsId: "cms_static_test", definitionURL: url)
+
+        let first = try await cache.latest(for: site)
+        let decoded = try XCTUnwrap(try JSONSerialization.jsonObject(with: first) as? [String: Any])
+        XCTAssertEqual(decoded["cmsDefinitionId"] as? String, "cms_static_test")
+
+        let second = try await cache.latest(for: site)
+        XCTAssertEqual(second, first)
+
+        let calls = StaticStubProtocol.lock.withLock { StaticStubProtocol.calls }
+        XCTAssertEqual(calls.count, 2)
+        XCTAssertEqual(calls[0].method, "GET")
+        XCTAssertNil(calls[0].ifNoneMatch)
+        XCTAssertEqual(calls[1].method, "GET")
+        XCTAssertEqual(calls[1].ifNoneMatch, "\"CKi+abc/123==\"")
+    }
+
+    func testCustomImageSourceResolverRegistration() async {
+        let source = "test_brand_logos_\(UUID().uuidString)"
+        defer { CmsImageSources.unregister(source: source) }
+
+        XCTAssertNil(CmsImageSources.resolver(for: source))
+        CmsImageSources.register(source: source) { value, size in
+            guard value == "Tesco", size > 0 else { return nil }
+            return Data([0x89, 0x50, 0x4E, 0x47])
+        }
+        let resolver = CmsImageSources.resolver(for: source)
+        XCTAssertNotNil(resolver)
+        let hit = await resolver?("Tesco", 100)
+        XCTAssertEqual(hit, Data([0x89, 0x50, 0x4E, 0x47]))
+        let miss = await resolver?("Unknown", 100)
+        XCTAssertNil(miss)
+    }
 }

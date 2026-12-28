@@ -1026,6 +1026,9 @@ struct CmsReadOnlyRecord {
 // MARK: - Formats and templates
 
 public enum CmsFormText {
+    /// Another input's label inside a sentence. One that is a question is quoted: Choose “What for?” first.
+    static func named(_ label: String) -> String { label.hasSuffix("?") ? "“\(label)”" : label }
+
     /// `duration`: minutes as "8h", "7h 30m", "45m", "0m".
     public static func duration(_ minutes: Double) -> String {
         duration(minutes, includeHours: false)

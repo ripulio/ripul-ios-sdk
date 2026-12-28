@@ -103,6 +103,10 @@ public struct CmsClientConfig {
     /// then run queries and mutations with `getToken` (the caller's Ripul Clerk
     /// JWT) instead of the anonymous visitor token.
     public var preferClerkToken: Bool
+    /// Optional HTTPS static definition JSON URL (e.g. a host-owned GCS/S3/R2
+    /// bucket) loaded via plain `GET` with `ETag` / `304` instead of Ripul's
+    /// `/api/v1/site-key/validate` endpoint.
+    public var definitionURL: URL?
 
     public init(
         getToken: @escaping () async -> String?,
@@ -115,7 +119,8 @@ public struct CmsClientConfig {
         origin: String? = nil,
         visitorSendsSiteKey: Bool = false,
         portalTokenProvider: (() async -> String?)? = nil,
-        preferClerkToken: Bool = false
+        preferClerkToken: Bool = false,
+        definitionURL: URL? = nil
     ) {
         self.getToken = getToken
         self.baseUrl = baseUrl
@@ -128,6 +133,7 @@ public struct CmsClientConfig {
         self.visitorSendsSiteKey = visitorSendsSiteKey
         self.portalTokenProvider = portalTokenProvider
         self.preferClerkToken = preferClerkToken
+        self.definitionURL = definitionURL
     }
 }
 
@@ -153,6 +159,7 @@ public final class CmsClient {
     private let config: CmsClientConfig
     private var userRoleOverride: String?
     var launchSession: CmsLaunchSession? { config.launchSession }
+    var definitionURL: URL? { config.definitionURL }
     var resources: CmsSessionResources { config.operationHost?.resources ?? launchSession?.resources ?? config.resources }
     var operationHost: CmsApiOperationRunner.Host? { config.operationHost }
     var operationLibrary: (() async throws -> CmsApiOperationRunner)? { config.operationLibrary }

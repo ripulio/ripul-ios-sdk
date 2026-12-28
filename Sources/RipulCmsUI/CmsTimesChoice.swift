@@ -34,7 +34,7 @@ struct CmsTimesChoice: View {
             switch CmsTimes.params(input.optionsQuery?.params, values: formValues, required: required) {
             case .waiting(let on):
                 title(nil)
-                Text("Choose \(on.map(labelFor).joined(separator: " and ")) first.")
+                Text("Choose \(on.map { CmsFormText.named(labelFor($0)) }.joined(separator: " and ")) first.")
                     .font(theme.words(.subheadline)).foregroundStyle(theme.textSecondary)
             case .ready(let params):
                 VStack(alignment: .leading, spacing: 12) { chooser(params) }

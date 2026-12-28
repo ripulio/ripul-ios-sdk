@@ -108,7 +108,8 @@ extension SiteWorkspace {
         // Nothing of it seen, it may be off the page: then all of it, as its settings tell.
         let showing = now.isEmpty ? all.filter(\.isWords) : now
         let paths = Set(showing.flatMap { [$0.path] + $0.copies })
-        let rest = all.filter { $0.isWords && !paths.contains($0.path) }
+        // What a swipe or a button at its corner says is with the swipe and the button.
+        let rest = all.filter { $0.isWords && !paths.contains($0.path) && item?.isShownWithItsAction($0) != true }
         return (named(showing), (rest.isEmpty ? [] : [("", named(rest))]) + (item?.otherWords ?? []))
     }
 

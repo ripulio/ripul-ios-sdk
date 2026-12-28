@@ -117,7 +117,7 @@ public struct SiteBlockCatalogue: Sendable {
             case toggle
             case choice([Option], sideBySide: Bool)
             case choices([Option])
-            case size, colour, image, format, link
+            case size, colour, image, format, link, day
             case typography(without: Set<String>)
             case styledText(multiline: Bool, without: Set<String>)
             case query, mutation, table, grid, columnDefs, columnView, cardView, slot
@@ -142,6 +142,26 @@ public struct SiteBlockCatalogue: Sendable {
             public var id: String { value }
         }
 
+        /// How a setting that only its value's shape describes is asked for (`forPeople` in the web's `jsonSchema.ts`).
+        struct Asking: Sendable, Equatable {
+            /// What stands while it isn't set ("Always"). One with these words is always listed.
+            var unset: String?
+            /// The heading it goes under.
+            var section: String?
+            /// Its value can do without it: until it is set or asked for, it waits under Add.
+            var isExtra = false
+            /// Listed when it is set and never offered: it is for whoever writes a site.
+            var isOffered = true
+            /// The setting beside it that it means nothing without.
+            var beside: String?
+            /// Alike in this, they can't be together: with one of them set, the others aren't offered.
+            var either: String?
+            /// What one of its things is called, where its own name doesn't say.
+            var itemName: String?
+            /// On is all it can say. Off, it isn't there.
+            var isMark = false
+        }
+
         public let key: String
         public let label: String
         public let help: String?
@@ -158,11 +178,12 @@ public struct SiteBlockCatalogue: Sendable {
         public let minItems: Int?
         public let maxItems: Int?
         private let condition: Condition?
+        let asking: Asking
         public var id: String { key }
 
-        init(key: String, label: String, help: String? = nil, kind: Kind) {
-            (self.key, self.label, self.help, self.kind) = (key, label, help, kind)
-            (group, placeholder, emptyLabel, itemName, minItems, maxItems, condition) = (nil, nil, nil, nil, nil, nil, nil)
+        init(key: String, label: String, help: String? = nil, kind: Kind, asking: Asking = Asking()) {
+            (self.key, self.label, self.help, self.kind, self.asking) = (key, label, help, kind, asking)
+            (group, placeholder, emptyLabel, itemName, minItems, maxItems, condition) = (nil, nil, nil, asking.itemName, nil, nil, nil)
             isOptional = true
             resets = []
         }
@@ -181,6 +202,7 @@ public struct SiteBlockCatalogue: Sendable {
             minItems = object.double("minItems").map(Int.init)
             maxItems = object.double("maxItems").map(Int.init)
             condition = object["visibleWhen"].flatMap(Condition.init)
+            asking = Asking()
             self.kind = Self.kind(kind, key: key, object)
         }
 
@@ -194,7 +216,7 @@ public struct SiteBlockCatalogue: Sendable {
             // Many blocks draw a picker of their own for a page's slug: the name says what it is.
             let names = object.string("refersTo") ?? SiteFieldShape.names(key)
             switch name {
-            case "string": return .text(multiline: multiline, code: object.bool("monospace") ?? false, names: names)
+            case "string": return .text(multiline: multiline, code: object.bool("monospace") ?? false, names: object.string("refersTo") ?? SiteFieldShape.namesOfWords(key))
             case "number": return .number(min: object.double("min"), max: object.double("max"), step: object.double("step"))
             case "boolean": return .toggle
             case "select": return .choice(options, sideBySide: object.bool("segmented") ?? false)

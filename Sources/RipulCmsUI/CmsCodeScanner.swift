@@ -3,7 +3,9 @@ import AVFoundation
 import PhotosUI
 import SwiftUI
 import Vision
+#if !targetEnvironment(macCatalyst)
 import VisionKit
+#endif
 
 /// The camera, looking for a barcode or QR code until it sees one, or a photo of one.
 struct CmsCodeScanner: View {
@@ -31,8 +33,10 @@ struct CmsCodeScanner: View {
                     case .starting: ProgressView()
                     case .live:
                         Group {
+                            #if !targetEnvironment(macCatalyst)
                             if DataScannerViewController.isSupported { CmsLiveScanner(formats: formats, seen: seen) }
                             else { CmsPlainScanner(formats: formats, seen: seen) }
+                            #endif
                         }
                         .clipShape(RoundedRectangle(cornerRadius: 16, style: .continuous)) // scroll-ok: a sheet that doesn't scroll
                         .accessibilityLabel("What the camera sees")
@@ -40,7 +44,7 @@ struct CmsCodeScanner: View {
                         VStack(spacing: 12) {
                             Image(systemName: "barcode.viewfinder").font(.largeTitle).foregroundStyle(theme.textSecondary)
                             Text(camera == .refused ? "This app may not use the camera. Allow it in Settings, or use a photo of the code."
-                                 : "There is no camera to use here. Use a photo of the code, or type it instead.")
+                                 : Self.noCamera)
                                 .font(theme.words(.body)).foregroundStyle(theme.textSecondary).multilineTextAlignment(.center)
                             if camera == .refused {
                                 Button("Open Settings") { if let url = URL(string: UIApplication.openSettingsURLString) { openURL(url) } }
@@ -77,7 +81,17 @@ struct CmsCodeScanner: View {
         .onChange(of: photo) { _, picked in if let picked { look(in: picked) } }
     }
 
+    #if targetEnvironment(macCatalyst)
+    /// The system's scanner isn't on a Mac: a photo of the code is.
+    static let noCamera = "The camera can’t scan on a Mac. Use a photo of the code, or type it instead."
+    static let canScanLive = false
+    #else
+    static let noCamera = "There is no camera to use here. Use a photo of the code, or type it instead."
+    static let canScanLive = true
+    #endif
+
     private static func cameraNow() async -> Camera {
+        guard canScanLive else { return .none }
         guard AVCaptureDevice.default(for: .video) != nil, Bundle.main.object(forInfoDictionaryKey: "NSCameraUsageDescription") != nil else { return .none }
         switch AVCaptureDevice.authorizationStatus(for: .video) {
         case .authorized: return .live
@@ -142,6 +156,7 @@ enum CmsCodeReader {
     }
 }
 
+#if !targetEnvironment(macCatalyst)
 /// The system's own scanner, on every phone iOS 17 runs on.
 private struct CmsLiveScanner: UIViewControllerRepresentable {
     let formats: [String]
@@ -214,6 +229,7 @@ private struct CmsPlainScanner: UIViewRepresentable {
         }
     }
 }
+#endif
 
 /// A button beside a text or a choice that reads a code into it (`scan`). On a choice the code picks the row that holds it, and says
 /// so when none does. Around every such field, so it draws nothing of its own without a `scan`.
@@ -263,7 +279,7 @@ struct CmsScanning: ViewModifier {
             .onAppear {
                 guard !asked else { return }
                 asked = true
-                if scan.auto, value.isEmpty, isEnabled, CmsCamera.isAvailable { scanning = true }
+                if scan.auto, value.isEmpty, isEnabled, CmsCodeScanner.canScanLive, CmsCamera.isAvailable { scanning = true }
             }
             // What was picked or typed since says more than the last scan does.
             .onChange(of: value) { none = nil }

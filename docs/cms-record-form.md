@@ -257,7 +257,7 @@ From SDK 0.10.21. Both are the site's configuration, and the server keeps the ru
 
 28 December 2026; the words are the web's (`cmsRecordForm.md`, the same section).
 
-- **A scan** (`CmsScan.swift`, `CmsCodeScanner.swift`): `scan` on a text or one choice puts a button beside it. Apple's own scanner reads the code (`DataScannerViewController`, or the camera's reader on an iPad too old for it), or a photo of one does (Vision). Every Vision reader is tried, newest first: only the first runs in a simulator, which has no camera to scan with, so a photo of a code is how to try it there. On a choice the code picks the row, and one no row holds says so. `cmsScan.cases.json`.
+- **A scan** (`CmsScan.swift`, `CmsCodeScanner.swift`): `scan` on a text or one choice puts a button beside it. Apple's own scanner reads the code (`DataScannerViewController`, or the camera's reader on an iPad too old for it), or a photo of one does (Vision). In the Mac app only the photo does: Apple's scanner isn't there, and doesn't compile for it. Every Vision reader is tried, newest first: only the first runs in a simulator, which has no camera to scan with, so a photo of a code is how to try it there. On a choice the code picks the row, and one no row holds says so. `cmsScan.cases.json`.
 - **A rating** (`CmsRatingField.swift`): stars, hearts or numbers. VoiceOver reads it as one adjustable control. `cmsRating.cases.json`.
 - **A place** (`CmsPlaceField.swift`): the system's own suggestions as an address is typed, "Use where I am" where the app has an `NSLocationWhenInUseUsageDescription`, and a distance round it with `showRadius`. `cmsPlaceAnswer.cases.json`.
 

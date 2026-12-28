@@ -105,12 +105,12 @@ struct CmsMapBlockView: View {
         let row = slug.isEmpty ? own?.row : CmsMapModel.selected(runtime.selectedRow(slug), in: rows)
         let here = model.pins.filter { $0.row == row }
         let selected = here.first { $0.end == own?.end } ?? here.first
-        // At the accessibility sizes a card would hide the map, so it stands under it.
+        // At the accessibility sizes a card would hide the map, so it stands under it, as a trail's length does.
         let under = typeSize.isAccessibilitySize
         VStack(alignment: .leading, spacing: 8) {
             surface(props, model: model, rows: rows, selected: selected, slug: slug)
                 .frame(height: height(props))
-                .overlay(alignment: .topLeading) { trailLength(model) }
+                .overlay(alignment: .topLeading) { if !under { trailLength(model).padding(10) } }
                 .overlay(alignment: .top) { refusal }
                 .overlay(alignment: .bottom) {
                     if !under, let selected {
@@ -123,6 +123,7 @@ struct CmsMapBlockView: View {
                 }
                 .clipShape(RoundedRectangle(cornerRadius: 16, style: .continuous)) // scroll-ok: one map, whose own layer it rounds
                 .overlay { RoundedRectangle(cornerRadius: 16, style: .continuous).strokeBorder(runtime.theme.divider, lineWidth: 0.5).allowsHitTesting(false) }
+            if under { trailLength(model) }
             if under, let selected { card(selected, props: props, slug: slug, rows: rows) }
             if model.missing > 0 {
                 Text(model.missing == 1 ? "1 has no place, so it isn’t on the map." : "\(model.missing) have no place, so they aren’t on the map.")
@@ -207,12 +208,13 @@ struct CmsMapBlockView: View {
             Text(CmsMapModel.trailText(trail.points))
                 .font(runtime.theme.words(.footnote).weight(.semibold))
                 .monospacedDigit()
+                .lineLimit(1)
+                .minimumScaleFactor(0.6)
                 .foregroundStyle(runtime.theme.textPrimary)
                 .padding(.horizontal, 10)
                 .padding(.vertical, 5)
                 .background(runtime.theme.paper, in: Capsule())
                 .overlay { Capsule().strokeBorder(runtime.theme.divider, lineWidth: 1) }
-                .padding(10)
         }
     }
 

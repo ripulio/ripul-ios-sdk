@@ -129,19 +129,40 @@ final class SitePhraseTests: XCTestCase {
             item.settings(in: type, without: Set(item.phrases.filter(\.isWords).flatMap { [$0.path] + $0.copies })).map { ($0.title, places($0.settings.map(\.path))) }
         }
         let laidOut = settings(item(greeting))
-        XCTAssertEqual(laidOut.map(\.title), ["Card"])
-        for key: SiteKey in ["title", "value", "eyebrow", "id"] { XCTAssertFalse(laidOut[0].paths.contains(["card", key]), "\(key) would change nothing on the page") }
-        for key: SiteKey in ["tone", "tap", "accessory", "layout", "variants"] { XCTAssertTrue(laidOut[0].paths.contains(["card", key]), "\(key)") }
+        XCTAssertEqual(laidOut.map(\.title), ["What it does", "How it looks", "What it shows, and when"], "under the headings its form has")
+        for key: SiteKey in ["title", "value", "eyebrow", "id"] { XCTAssertFalse(laidOut.flatMap(\.paths).contains(["card", key]), "\(key) would change nothing on the page") }
+        XCTAssertEqual(laidOut[0].paths.first, ["card", "tap"], "in its order, not by name")
+        for key: SiteKey in ["tone", "layout", "variants"] { XCTAssertTrue(laidOut[1].paths.contains(["card", key]), "\(key)") }
+        XCTAssertTrue(laidOut[2].paths.contains(["card", "query"]))
 
-        let drawn = settings(item(greeting, look: "no_name"))[0].paths
+        let drawn = settings(item(greeting, look: "no_name")).flatMap(\.paths)
         XCTAssertTrue(drawn.contains(["card", "variants", 0, "layout"]), "a look's own part is changed where the look keeps it")
         XCTAssertTrue(drawn.contains(["card", "tone"]))
 
         let rows = settings(item(#"{"rows":{"query":"pay","key":"id","card":{"title":"Payday"}}}"#))
-        XCTAssertEqual(rows.map(\.title), ["Card", "Rows"])
+        XCTAssertEqual(rows.map(\.title), ["More words", "What it does", "How it looks", "What it shows, and when"])
         XCTAssertTrue(rows[0].paths.contains(["rows", "card", "body"]), "a part it hasn't got can be added")
         XCTAssertFalse(rows[0].paths.contains(["rows", "card", "title"]), "its words are listed already")
-        XCTAssertTrue(rows[1].paths.contains(["rows", "query"]))
+        XCTAssertEqual(rows[3].paths.first, ["rows", "query"], "which list, and then which of it")
+        XCTAssertTrue(rows[3].paths.contains(["rows", "card", "when"]))
+        XCTAssertFalse(rows[3].paths.contains(["rows", "card", "query"]), "a list of the card's own fills in nothing here")
+    }
+
+    /// WAC Next's Jobs page called the card of every job "Archive", after its swipe (Peter, 28 December 2026).
+    func testACardIsNotCalledAfterWhatIsDoneToIt() {
+        let swipe = #""swipe":{"trailing":[{"label":"Archive","run":"archive_job"}]}"#
+        let every = item(#"{"rows":{"query":"jobs","key":"id","card":{"title":"{name}","body":"{role}",\#(swipe)}}}"#)
+        XCTAssertEqual(every.title, "Card design", "it is no one job's")
+        XCTAssertEqual(every.firstWords?.text, "{name}")
+        let archive = every.phrases.first { $0.text == "Archive" }!
+        XCTAssertTrue(every.isShownWithItsAction(archive))
+        XCTAssertFalse(every.isShownWithItsAction(every.firstWords!))
+        XCTAssertEqual(item(#"{"rows":{"query":"pay","cardsBy":{"column":"kind","cards":{"bonus":{"title":"{x}"}}}}}"#, kind: "bonus").title, "Bonus card design")
+        XCTAssertEqual(item(#"{"card":{"id":"a","title":"{name}",\#(swipe)}}"#).title, "{name}", "which the page fills in")
+        XCTAssertEqual(item(#"{"card":{"id":"a","title":"Shift timing",\#(swipe)}}"#).title, "Shift timing")
+        XCTAssertEqual(item(#"{"card":{"id":"a",\#(swipe)}}"#).title, "Card 1")
+        XCTAssertEqual(item(#"{"card":{"id":"a","eyebrow":"Hours","title":"Shift timing"}}"#).title, "Shift timing", "not its small heading")
+        XCTAssertEqual(item(#"{"card":{"id":"a","eyebrow":"Hours","body":"How long"}}"#).title, "Hours")
     }
 
     func testSettingsAreFollowedDownToAnyThing() async {

@@ -33,7 +33,7 @@ enum JobsSite {
             {"kind":"text","id":"title","style":"headline","text":"{name}"},{"kind":"text","id":"body","style":"subheadline","color":"mutedText","text":"{role_label}"}]}]},
           "tap":{"open":{"page":"job"}},"swipe":{"trailing":[{"label":"Archive","icon":"archive","color":"warning","run":"archive_job","inputs":{"id":"{id}"}}]}}}}]}},
         {"id":"b_more","slug":"reminders","type":"cards","name":"Reminders","props":{"display":"stack","items":[
-          {"card":{"id":"timing","title":"Shift timing","body":"How a shift is rounded","tone":"info","from":"2026-12-01","buttons":[{"label":"Change","run":"edit_job"},{"label":"Not now","look":"plain"}]}},
+          {"card":{"id":"timing","title":"Shift timing","body":"How a shift is rounded","tone":"tint","from":"2026-12-01","buttons":[{"label":"Change","run":"edit_job"},{"label":"Not now","look":"plain"}]}},
           {"card":{"id":"alerts","title":"Clock-in reminders","body":"When to be told"}}]}},
         {"id":"b_words","slug":"note","type":"text","name":"Note","props":{"content":"Hours are kept for a year.","align":"center","typography":{"size":"18px","weight":600,"color":"color.primary"}}},
         {"id":"b_figures","slug":"figures","type":"kpiStrip","name":"Figures","props":{"items":[{"label":"Worked","value":"12h"},{"label":"Earned","value":"£140"}]}}]}},

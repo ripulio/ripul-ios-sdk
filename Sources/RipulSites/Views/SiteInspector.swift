@@ -62,6 +62,9 @@ private struct SiteSettings: View {
                     Color.clear.frame(height: 0).id(Self.top)
                     // One of many words is brought into sight.
                     SitesPage(slug: "site_settings", rows: ["host:site_settings_state": [state], "host:site_settings": rows.map(\.cells)],
+                              slots: ["settings.day": { [memory] row in
+                                  AnyView(SiteDayBox(day: row.string("value") ?? "", hint: row.string("hint") ?? "") { memory.rows[row.string("key") ?? ""]?.act("set", $0) })
+                              }],
                               within: EdgeInsets(top: 10, leading: SitePanelRoom.side, bottom: 32 + homeBar, trailing: SitePanelRoom.side), shows: rowOfTouched ?? "", act: act)
                 }
                 .scrollDismissesKeyboard(.interactively)
@@ -94,12 +97,13 @@ private struct SiteSettings: View {
 
     private var head: [String: CmsJSON] {
         let title = item.map { workspace.title(of: $0, in: ref) } ?? workspace.title(of: ref), holders = holders
-        // "Card in", "Cards in", "Cards". A block with no name of its own goes by its kind already.
+        // "Card in", "Cards in", "Cards". A block with no name of its own goes by its kind already, and so does a card's design.
         var kind = item.map { $0.cardPath == nil ? type?.itemName(at: $0.path) ?? "Item" : "Card" } ?? type?.label ?? block.string("type") ?? ""
         if item == nil, kind == title { kind = "Block" }
+        let isDesign = item?.query != nil
         return [
             "sf": .string(SiteBlockLooks.symbol(type?.type ?? "")), "material": .string("widgets"), "title": .string(title), "name": .string(block.string("name") ?? ""),
-            "canName": SiteSettingsRows.yes(item == nil && !isPageTitle), "kindWords": .string(isPageTitle ? "The page’s own title" : holders.isEmpty ? kind : kind + " in"),
+            "canName": SiteSettingsRows.yes(item == nil && !isPageTitle), "kindWords": .string(isPageTitle ? "The page’s own title" : isDesign ? "In" : holders.isEmpty ? kind : kind + " in"),
             "holder": .string(holders.last?.title ?? ""), "holderId": .string("\(holders.count - 1)"),
             "holders": .array(holders.count > 1 ? holders.enumerated().map { .object(["id": .string("\($0)"), "label": .string($1.title)]) } : []),
         ]
@@ -128,7 +132,11 @@ private struct SiteSettings: View {
     private var state: [String: CmsJSON] {
         func note(_ words: String, _ sf: String, _ material: String, id: String = "Sites.note") -> CmsJSON { .object(["id": .string(sf), "words": .string(words), "sf": .string(sf), "material": .string(material), "testId": .string(id)]) }
         var notes: [CmsJSON] = []
-        if let query = item?.query { notes.append(note("One is drawn for each row of \(workspace.title(ofQuery: query)).", "square.stack", "layers")) }
+        // It is not one job's card that is changed, but every one's.
+        if let item, item.query != nil {
+            let one = item.firstWords.flatMap { workspace.reads($0, in: ref) }
+            notes.append(note("Every item in this list uses this design." + (one.map { " This one is \($0)." } ?? ""), "info.circle", "info"))
+        }
         if let use = type?.replacedBy, item == nil { notes.append(note(use.isEmpty ? "An older block, kept for sites that have it." : use, "clock.arrow.circlepath", "history")) }
         if let foreign = workspace.seen?.foreign, workspace.seen?.block == ref {
             notes.append(note("“\(foreign)” isn’t written in the site. It comes from its data, or from the app.", "info.circle", "info", id: "Sites.foreign"))
@@ -159,10 +167,13 @@ private struct SiteSettings: View {
     private func rows() -> [SiteSettingRow] {
         let type = type, props = (type?.defaults ?? [:]).merging(block.object("props") ?? [:]) { _, own in own }
         let context = SiteFieldContext(ref: ref, block: block, workspace: workspace, props: props, open: Binding(get: { [memory] in memory.open }, set: { [memory] in memory.open = $0 }))
-        let words = workspace.words(of: block, ref), hidden = words.hidden.flatMap(\.phrases)
-        for phrase in words.showing + hidden where memory.found[phrase.path] == nil { memory.found[phrase.path] = phrase }
+        // Words that were asked for under Add are typed where they came up. With the first letter they are words like the rest,
+        // and in the lists of those the box would be another one, without the keyboard.
+        let words = workspace.words(of: block, ref), asked = memory.open
+        let showing = words.showing.filter { !asked.contains($0.path) }, hidden = words.hidden.flatMap(\.phrases).filter { !asked.contains($0.path) }
+        for phrase in showing + hidden where memory.found[phrase.path] == nil { memory.found[phrase.path] = phrase }
         /// Settings that are all in the lists of words, and need no place further down.
-        let listed = Set((words.showing + hidden).flatMap { [$0.path] + $0.copies })
+        let listed = Set((showing + hidden).flatMap { [$0.path] + $0.copies })
         func lines(_ add: (inout SiteLines) -> Void) -> [SiteLine] {
             var lines = SiteLines(context)
             add(&lines)
@@ -175,11 +186,11 @@ private struct SiteSettings: View {
         }
 
         // What it says comes first: that is what most people want to change.
-        if words.showing.count > 8 {
+        if showing.count > 8 {
             // A calendar picked whole has many small ones. Shut by a person or not, a tap on words is answered with them.
-            group("Words", "character.cursor.ibeam", key: "words", startsClosed: true, isHeldOpen: touched != nil) { $0.add(words.showing, touched: touched) }
+            group("Words", "character.cursor.ibeam", key: "words", startsClosed: true, isHeldOpen: touched != nil) { $0.add(showing, touched: touched) }
         } else {
-            rows.plain("words") { $0.add(words.showing, touched: touched) }
+            rows.plain("words") { $0.add(showing, touched: touched) }
         }
         if !hidden.isEmpty {
             // An empty state, a question asked first, a card's other looks.
@@ -188,10 +199,17 @@ private struct SiteSettings: View {
             }
         }
         if let item {
+            var waiting: [SiteAsked] = []
             for part in type.map({ item.settings(in: $0, without: listed) }) ?? [] {
-                group(part.title, SiteBlockLooks.symbol(ofGroup: part.title), key: "item.\(part.title)", startsClosed: part.title == "Rows") {
-                    $0.add(lines { lines in for setting in part.settings { lines.add(setting.field, at: setting.path) } })
+                let asked = context.asked(part.settings.map { SiteAsked(field: $0.field, path: $0.path) })
+                waiting += asked.waiting
+                guard !asked.listed.isEmpty else { continue }
+                group(part.title, SiteBlockLooks.symbol(ofGroup: part.title), key: "item.\(part.title)", startsClosed: false) {
+                    $0.add(lines { lines in for one in asked.listed { lines.add(one.field, at: one.path) } })
                 }
+            }
+            if !waiting.isEmpty {
+                group(item.cardPath == nil ? "Add to this" : "Add to this card", "plus", key: "item.add", startsClosed: false) { $0.add(lines { $0.add(waiting, at: item.path) }) }
             }
         } else {
             for part in type?.sections(for: block.object("props") ?? [:]) ?? [] {

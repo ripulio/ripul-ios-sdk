@@ -156,6 +156,57 @@ final class CmsKeptFormsTests: XCTestCase {
         XCTAssertNil(gone)
     }
 
+    func testOneThatIsFinishedLeavesTheList() async throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: root) }
+        func form(_ key: String, _ day: Int) -> CmsKeptForm {
+            let at = "2026-12-0\(day)T09:00:00.000Z"
+            return .init(key: key, mutation: "visit_save", title: key, startedAt: at, changedAt: at, until: "2099-01-01T00:00:00.000Z", opened: [:], values: ["place": .string("Pier")])
+        }
+        KeptServer.start(with: [form("elsewhere.new", 1)])
+        let session = URLSessionConfiguration.ephemeral
+        session.protocolClasses = [KeptServer.self]
+        var config = CmsClientConfig(getToken: { "ada" }, baseUrl: "https://museum.invalid")
+        config.urlSession = URLSession(configuration: session)
+        let runtime = CmsRuntime(cmsId: "museum", client: CmsClient(config: config))
+        let shelf = CmsKeptFormShelf(runtime: runtime, store: CmsKeptFormStore(root: root))
+        func listed() -> [String] {
+            guard case .ok(let result) = runtime.state(for: CmsKeptForms.query) else { return ["-"] }
+            return result.rows.compactMap { $0.string("key") }
+        }
+        func shows(_ keys: [String], _ why: String) async throws {
+            for _ in 0..<100 where listed() != keys { try await Task.sleep(for: .milliseconds(20)) }
+            XCTAssertEqual(listed(), keys, why)
+        }
+        let known = await shelf.owner(), owner = try XCTUnwrap(known)
+        XCTAssertTrue(owner.signedIn)
+        shelf.wanted()
+        try await shows(["elsewhere.new"], "the server's")
+        shelf.opened()
+        _ = await shelf.leave(form("visit_save.new", 2), owner)
+        shelf.closed()
+        try await shows(["visit_save.new", "elsewhere.new"], "left, and drawn once the form has gone")
+
+        // Saved, while the page asks for the list again: the answer is from before the server let go of it.
+        shelf.opened()
+        KeptServer.holdsLists = true
+        shelf.wanted(again: true)
+        try await Task.sleep(for: .milliseconds(100))
+        async let dropped: Void = shelf.drop("visit_save.new", owner)
+        await Task.yield()
+        KeptServer.letGo()
+        await dropped
+        shelf.closed()
+        try await shows(["elsewhere.new"], "it is over")
+        try await Task.sleep(for: .milliseconds(200))
+        XCTAssertEqual(listed(), ["elsewhere.new"], "and stays so")
+
+        // One started afresh has the same key, and is another form.
+        _ = await shelf.leave(form("visit_save.new", 3), owner)
+        shelf.wanted(again: true)
+        try await shows(["visit_save.new", "elsewhere.new"], "a new one")
+    }
+
     func testWhenItWasStarted() throws {
         var calendar = Calendar(identifier: .gregorian)
         calendar.timeZone = try XCTUnwrap(TimeZone(identifier: "Europe/London"))
@@ -165,5 +216,60 @@ final class CmsKeptFormsTests: XCTestCase {
         XCTAssertEqual(said("2026-12-27T23:15:00.000Z"), "yesterday at 23:15")
         XCTAssertEqual(said("2026-12-03T10:15:00.000Z"), "on 3 December at 10:15")
         XCTAssertEqual(said("2025-12-03T10:15:00.000Z"), "on 3 December 2025 at 10:15")
+    }
+}
+
+/// The kept forms of one person on a server in memory. `holdsLists` keeps its lists back, as they were when they were asked for.
+private final class KeptServer: URLProtocol, @unchecked Sendable {
+    private static let lock = NSLock()
+    private static var forms: [String: CmsJSON] = [:]
+    private static var held: [() -> Void] = []
+    static var holdsLists = false
+
+    static func start(with some: [CmsKeptForm]) {
+        lock.withLock { (forms, held, holdsLists) = (Dictionary(uniqueKeysWithValues: some.map { ($0.key, .object($0.json)) }), [], false) }
+    }
+    static func letGo() {
+        let waiting = lock.withLock { defer { (held, holdsLists) = ([], false) }; return held }
+        waiting.forEach { $0() }
+    }
+
+    override class func canInit(with request: URLRequest) -> Bool { true }
+    override class func canonicalRequest(for request: URLRequest) -> URLRequest { request }
+    override func stopLoading() {}
+
+    override func startLoading() {
+        let key = request.url?.path.components(separatedBy: "/kept-forms/").dropFirst().first
+        let (status, answer): (Int, [String: CmsJSON]) = Self.lock.withLock {
+            switch (request.httpMethod, key) {
+            case ("PUT", let key?):
+                guard var form = body()?.object("form") else { return (422, [:]) }
+                form["changedAt"] = .string(ISO8601DateFormatter.string(from: Date(), timeZone: .gmt, formatOptions: [.withInternetDateTime, .withFractionalSeconds]))
+                Self.forms[key] = .object(form)
+                return (200, ["form": .object(form)])
+            case ("DELETE", let key?):
+                Self.forms[key] = nil
+                return (200, ["ok": .bool(true)])
+            case (_, let key?): return Self.forms[key].map { (200, ["form": $0]) } ?? (404, ["error": .string("Not found")])
+            default: return (200, ["forms": .array(Array(Self.forms.values))])
+            }
+        }
+        let send = { [self] in
+            let response = HTTPURLResponse(url: request.url!, statusCode: status, httpVersion: nil, headerFields: ["Content-Type": "application/json"])!
+            client?.urlProtocol(self, didReceive: response, cacheStoragePolicy: .notAllowed)
+            client?.urlProtocol(self, didLoad: (try? JSONEncoder().encode(answer)) ?? Data())
+            client?.urlProtocolDidFinishLoading(self)
+        }
+        let waits = Self.lock.withLock { key == nil && Self.holdsLists ? { Self.held.append(send); return true }() : false }
+        if !waits { send() }
+    }
+
+    private func body() -> [String: CmsJSON]? {
+        guard let stream = request.httpBodyStream else { return request.httpBody.flatMap { try? JSONDecoder().decode([String: CmsJSON].self, from: $0) } }
+        stream.open()
+        defer { stream.close() }
+        var data = Data(), some = [UInt8](repeating: 0, count: 4096)
+        while case let n = stream.read(&some, maxLength: some.count), n > 0 { data.append(some, count: n) }
+        return try? JSONDecoder().decode([String: CmsJSON].self, from: data)
     }
 }

@@ -397,6 +397,12 @@ public final class SiteWorkspace: ObservableObject {
         return (roles + own).compactMap { name, label in runtime.color(name).map { Colour(name: name, label: label, colour: $0) } }
     }
 
+    /// One of the theme's, by its role alone.
+    func colour(ofRole role: String) -> Colour? {
+        guard CmsPaletteRole(rawValue: role) != nil, let runtime = active?.places.runtime else { return nil }
+        return (runtime.color("color.\(role)") ?? runtime.color("color.\(role).primary")).map { Colour(name: role, label: SiteFieldShape.words(role), colour: $0) }
+    }
+
     /// The columns of a query, from the rows any phone has loaded.
     func columns(of query: String) -> [String] {
         for runtime in phones.compactMap(\.places.runtime) {

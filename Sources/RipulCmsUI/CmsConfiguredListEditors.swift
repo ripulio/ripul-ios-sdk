@@ -5,8 +5,9 @@ public extension View {
     /// Bind the visitor site's named list editors to the existing record form.
     /// The page used for picking a new item gets no parent data or credentials.
     func cmsListEditors(siteID: String, visitorSiteKey: String, origin: String,
-                        capabilities: Set<String> = [], launchSession: CmsLaunchSession? = nil) -> some View {
-        modifier(CmsListEditorLoader(site: .init(id: siteID, key: visitorSiteKey, origin: origin),
+                        capabilities: Set<String> = [], launchSession: CmsLaunchSession? = nil,
+                        definitionURL: URL? = nil) -> some View {
+        modifier(CmsListEditorLoader(site: .init(id: siteID, key: visitorSiteKey, origin: origin, definitionURL: definitionURL),
                                      capabilities: capabilities, launchSession: launchSession))
     }
 }
@@ -15,6 +16,7 @@ private struct EditorSite: Equatable {
     let id: String
     let key: String
     let origin: String
+    let definitionURL: URL?
 }
 
 private struct CmsListEditorLoader: ViewModifier {
@@ -70,7 +72,7 @@ private struct CmsListEditorLoader: ViewModifier {
             if site != loaded || launchSession == nil { loaded = nil; library = nil }
             if let launchSession {
                 let input = CmsPublicSite(origin: site.origin, cmsId: site.id, visitorSiteKey: site.key,
-                                          baseURL: URL(string: RipulDomain.demoURL)!)
+                                          baseURL: URL(string: RipulDomain.demoURL)!, definitionURL: site.definitionURL)
                 do {
                     for try await bytes in launchSession.sites.updates(for: input) {
                         let result = await Task.detached(priority: .userInitiated) {
@@ -82,6 +84,24 @@ private struct CmsListEditorLoader: ViewModifier {
                     }
                 } catch {
                     guard !Task.isCancelled, launchSession.isActive else { return }
+                    if case CmsSiteCache.Failure.denied = error { library = nil }
+                    loaded = site
+                }
+                return
+            }
+            if let definitionURL = site.definitionURL {
+                let input = CmsPublicSite(origin: site.origin, cmsId: site.id, definitionURL: definitionURL)
+                do {
+                    for try await bytes in CmsSiteCache.shared.updates(for: input) {
+                        let result = await Task.detached(priority: .userInitiated) {
+                            try? CmsListEditorLibrary(config: bytes, siteID: input.cmsId, visitorSiteKey: input.visitorSiteKey)
+                        }.value
+                        guard !Task.isCancelled else { return }
+                        library = result
+                        loaded = site
+                    }
+                } catch {
+                    guard !Task.isCancelled else { return }
                     if case CmsSiteCache.Failure.denied = error { library = nil }
                     loaded = site
                 }
@@ -293,7 +313,8 @@ private struct ConfiguredCollection: View {
     }
 
     private func chooser(_ page: String, action: String) -> some View {
-        let client = CmsClientConfig(getToken: { nil }, baseUrl: "https://visitor.invalid", origin: site.origin)
+        var client = CmsClientConfig(getToken: { nil }, baseUrl: "https://visitor.invalid", origin: site.origin)
+        client.definitionURL = site.definitionURL
         let pick: @MainActor (String, Row) -> Void = { name, params in
             guard name == action, selected == nil, enabled else { return }
             do {

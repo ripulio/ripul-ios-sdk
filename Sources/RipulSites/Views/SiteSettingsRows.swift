@@ -39,6 +39,8 @@ final class SiteSettingsMemory: ObservableObject {
     @Published var drafts: [String: String] = [:]
     /// The lines whose explanation is shown whole.
     @Published var whole: Set<String> = []
+    /// A box that was asked for just now, to be typed in at once.
+    @Published var asked: [SiteKey]?
     /// Each phrase as it was found: once its box is emptied, nothing else ties the places it is kept in.
     var found: [[SiteKey]: SitePhrase] = [:]
     /// As a box was when it came up. One that turned into the other kind as its words grew would lose the keyboard.
@@ -58,9 +60,10 @@ struct SiteSettingsRows {
     init(_ context: SiteFieldContext, _ memory: SiteSettingsMemory) { (self.context, self.memory) = (context, memory) }
 
     static func yes(_ holds: Bool) -> CmsJSON { .string(holds ? "true" : "false") }
+    private static func key(_ memory: SiteSettingsMemory, _ section: String, _ id: String) -> String { "\(memory.name)|\(section)|\(id)" }
 
     private mutating func put(_ id: String, _ kind: String, _ title: String, depth: Int = 0, _ more: [String: CmsJSON] = [:], act: @escaping (String, String) -> Void = { _, _ in }) {
-        let key = "\(memory.name)|\(section)|\(id)"
+        let key = Self.key(memory, section, id)
         var cells: [String: CmsJSON] = [
             "key": .string(key), "section": .string(section), "kind": .string(kind), "title": .string(title), "indent": depth == 0 ? .string("") : .number(Double(depth) * Self.step),
             "help": .string(""), "isWhole": Self.yes(memory.whole.contains(key)), "hasUsual": Self.yes(false), "lit": .string(""), "isLine": Self.yes(kind != "group" && kind != "phrase"), "carried": .string(""), "testId": .string("Sites.line.\(kind)"), "boxId": .string("Sites.box"),
@@ -102,7 +105,7 @@ struct SiteSettingsRows {
             let isTouched = isShowing && phrases.count > 1 && touched == phrase.path
             put(Self.name(phrase.path), "phrase", look.isEmpty ? phrase.label : "\(look): \(phrase.label)", [
                 "phrase": .string(phrase.label), "value": .string(text), "isLong": Self.yes(phrase.text.count > 34 || phrase.text.contains("\n")),
-                "reads": .string(isShowing ? workspace.reads(phrase.saying(text), in: context.ref).map { "Reads “\($0)”" } ?? "" : ""),
+                "reads": .string(isShowing ? workspace.reads(phrase.saying(text), in: context.ref).map { "Shows “\($0)” here" } ?? "" : ""),
                 "lit": .string(isTouched || memory.typing == phrase.path ? "primary" : ""),
                 // Tapped a second time on the page, to be typed over at once.
                 "isAsked": Self.yes(workspace.types == phrase.path),
@@ -131,11 +134,32 @@ struct SiteSettingsRows {
         case .setting(let field, let fallback):
             setting(field.settled(for: own ?? fallback), line, value: own ?? fallback, isSet: own != nil, help: field.help ?? "") { reset(field.label) }
         case .opener(let field, let value, let help):
-            let isOpen = context.isOpen(line.path)
+            let isOpen = context.isOpen(line.path), summary = context.summary.of(value, as: field.kind)
             put(line.id, "opener", field.label, depth: line.depth, [
                 "testId": .string("Sites.field.\(field.key)"), "help": .string(help ?? ""), "hasUsual": Self.yes(own != nil), "turn": .number(isOpen ? 90 : 0), "says": .string(isOpen ? "Open" : "Closed"),
-                "shown": .string(isOpen ? "" : SiteFieldSummary.of(value) ?? ""),
+                "shown": .string(summary ?? field.asking.unset ?? ""), "ink": .string(summary == nil ? "mutedText" : "text"),
             ]) { what, _ in if what == "reset" { reset(field.label) } else { context.toggle(line.path) } }
+        case .adds(let waiting):
+            // Each says whose it is: a press on one is told nothing of the line it is on.
+            let key = Self.key(memory, section, line.id)
+            put(line.id, "adds", "Add", depth: line.depth, ["options": .array(waiting.map { one in
+                .object(["key": .string(key), "id": .string(Self.name(one.path)), "label": .string(one.field.label), "name": .string("Add \(one.field.label)")])
+            })]) { _, to in
+                guard let one = waiting.first(where: { Self.name($0.path) == to }) else { return }
+                if one.field.asking.isMark { return context.set(one.path, to: .bool(true), name: "Add \(one.field.label)") }
+                context.open.wrappedValue.insert(one.path)
+                memory.asked = one.path
+                // Said once: a row that comes back into sight must not take the keyboard from another.
+                Task { @MainActor in
+                    try? await Task.sleep(for: .seconds(1))
+                    if memory.asked == one.path { memory.asked = nil }
+                }
+            }
+        case .remove(let field):
+            put(line.id, "remove", "Remove \(field.label)", depth: line.depth) { _, _ in
+                context.open.wrappedValue = context.open.wrappedValue.filter { !$0.starts(with: line.path) }
+                context.set(line.path, to: nil, name: "Remove \(field.label)")
+            }
         case .item(let list, let index): item(list, index, line)
         case .newItem(let list): put(line.id, "add", "Add \(list.name)", depth: line.depth) { _, _ in list.add() }
         case .word(let list, let index):
@@ -212,21 +236,22 @@ struct SiteSettingsRows {
         func put(_ kind: String, _ more: [String: CmsJSON], _ use: @escaping (String, String) -> Void) {
             let isTyped = ["number", "text", "stacked", "long", "size"].contains(kind)
             // On a phone a name is one element's: the box's, where there is one.
-            self.put(line.id, kind, field.label, depth: line.depth, ["testId": .string(isTyped ? "" : "Sites.field.\(field.key)"), "boxId": .string("Sites.field.\(field.key)"), "help": .string(help), "hasUsual": Self.yes(isSet || isTyped)].merging(more) { $1 }) { what, to in
+            self.put(line.id, kind, field.label, depth: line.depth, ["testId": .string(isTyped ? "" : "Sites.field.\(field.key)"), "boxId": .string("Sites.field.\(field.key)"), "help": .string(help), "hasUsual": Self.yes(isSet || isTyped), "isAsked": Self.yes(isTyped && memory.asked == path)].merging(more) { $1 }) { what, to in
                 if what == "reset" { reset() } else { use(what, to) }
             }
         }
         func box(_ hint: String?, isMultiline: Bool = false, isCode: Bool = false) {
             let key = "\(section)|\(line.id)", isLong = memory.long[key] ?? (isMultiline || words.count > 22)
             memory.long[key] = isLong
-            put(isMultiline ? "long" : isLong ? "stacked" : "text", ["value": .string(words), "hint": .string(hint ?? "Not set"), "isCode": Self.yes(isCode)]) { _, to in type(to) }
+            put(isMultiline ? "long" : isLong ? "stacked" : "text", ["value": .string(words), "hint": .string(hint ?? field.asking.unset ?? "Not set"), "isCode": Self.yes(isCode)]) { _, to in type(to) }
         }
         func choice(_ options: [(value: String, label: String)], none: String?, now: String? = nil, use: ((String) -> Void)? = nil) {
             put("choice", Self.choices(options, none: none, now: now ?? value?.stringValue ?? "", isSet: isSet)) { _, to in (use ?? pick)(to) }
         }
 
         switch field.kind {
-        case .toggle: put("toggle", ["isOn": Self.yes(value?.boolValue ?? false)]) { _, to in set(.bool(to == "true")) }
+        case .toggle: put("toggle", ["isOn": Self.yes(value?.boolValue ?? false)]) { _, to in set(to == "true" || !field.asking.isMark ? .bool(to == "true") : nil) }
+        case .day: put("day", ["value": .string(words), "shown": .string(SiteDay.words(words) ?? words), "path": .string(Self.name(path)), "hint": .string("Any day")]) { _, to in type(to) }
         case .choice(let options, let sideBySide):
             let pictures = options.compactMap { Self.alignments[$0.value] }, isPictured = options.count > 1 && pictures.count == options.count
             if isPictured || sideBySide && options.count <= 4 && options.map(\.label.count).reduce(0, +) <= 30 && options.count > 1 {
@@ -239,7 +264,7 @@ struct SiteSettingsRows {
                     }),
                 ]) { _, to in pick(to) }
             } else {
-                choice(options.map { ($0.value, $0.label) }, none: options.contains { $0.value.isEmpty } ? nil : "Default")
+                choice(options.map { ($0.value, $0.label) }, none: options.contains { $0.value.isEmpty } ? nil : field.asking.unset ?? "Default")
             }
         // A weight by its name: few people know that 600 is semibold.
         case .number(100, 900, 100):
@@ -256,7 +281,9 @@ struct SiteSettingsRows {
                 else if let number = Double(typed.replacingOccurrences(of: ",", with: ".")) { set(within(number)) }
             }
         case .text(let isMultiline, let isCode, _):
-            if let choices = context.choices(for: field) { choice(choices.names, none: choices.none) } else { box(field.placeholder, isMultiline: isMultiline, isCode: isCode) }
+            // Something that is no name (`{column}`, a list of the app's own) is written, and stays as it was written.
+            let isWritten = words.contains { "{:@".contains($0) }
+            if !isWritten, let choices = context.choices(for: field) { choice(choices.names, none: choices.none) } else { box(field.placeholder, isMultiline: isMultiline, isCode: isCode) }
         case .size:
             // As CSS writes it, with the everyday ones a tap away.
             let everyday = Self.isSpace(field.key) ? ["0", "2px", "4px", "8px", "12px", "16px", "20px", "24px", "32px"] : ["auto", "100%", "50%", "44px", "120px", "200px", "320px", "480px"]
@@ -267,9 +294,11 @@ struct SiteSettingsRows {
         case .colour:
             // The theme's first, by name, so a page follows the theme; any other after.
             let named = context.workspace.colours, now = value?.stringValue
+            // A swipe's is kept by its role alone ("warning"), and a role may be one the menu doesn't offer.
+            let colour = named.first { $0.name == now } ?? now.flatMap(context.workspace.colour(ofRole:))
             put("colour", [
-                "shown": .string(named.first { $0.name == now }?.label ?? now ?? "Default"), "ink": .string(isSet ? "text" : "mutedText"),
-                "colour": .string((named.first { $0.name == now }?.colour ?? CmsCss.color(now)).map(CmsHex.of) ?? ""),
+                "shown": .string(colour?.label ?? now ?? "Default"), "ink": .string(isSet ? "text" : "mutedText"),
+                "colour": .string((colour?.colour ?? CmsCss.color(now)).map(CmsHex.of) ?? ""),
                 "options": .array([.object(["id": .string(""), "label": .string("Default"), "isChosen": Self.yes(now == nil)])]
                     + named.map { .object(["id": .string($0.name), "label": .string($0.label), "colour": .string(CmsHex.of($0.colour)), "isChosen": Self.yes($0.name == now)]) }),
             ]) { _, to in set(to.isEmpty ? nil : .string(to)) }

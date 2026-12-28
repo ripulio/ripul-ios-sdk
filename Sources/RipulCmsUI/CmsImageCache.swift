@@ -6,6 +6,45 @@ import UIKit
 import AppKit
 #endif
 
+/// Host-owned immutable public asset prefixes (e.g. a host's GCS/S3/R2 bucket)
+/// eligible for the shared `CmsImageCache` memory and disk tiers.
+public enum CmsPublicAssets {
+    private struct Prefix: Equatable {
+        let host: String
+        let path: String
+    }
+    private static let lock = NSLock()
+    private static var prefixes: [Prefix] = []
+
+    /// Register an HTTPS URL prefix whose static images (`.png`, `.jpg`, `.jpeg`,
+    /// `.webp`, `.heic`) may be cached in the shared public asset cache.
+    public static func register(prefix url: URL) {
+        guard url.scheme == "https", let host = url.host?.lowercased(), !host.isEmpty,
+              url.user == nil, url.password == nil, url.port == nil,
+              url.query == nil, url.fragment == nil, !url.path.contains("..") else { return }
+        let normalized = url.path.hasSuffix("/") ? url.path : (url.path + "/")
+        let entry = Prefix(host: host, path: normalized)
+        lock.withLock {
+            if !prefixes.contains(entry) { prefixes.append(entry) }
+        }
+    }
+
+    static func resetForTesting() {
+        lock.withLock { prefixes.removeAll() }
+    }
+
+    static func matches(_ url: URL) -> Bool {
+        guard let host = url.host?.lowercased() else { return false }
+        let path = url.path
+        guard !path.contains(".."),
+              path.range(of: #"^/[a-zA-Z0-9/_.-]+\.(png|jpe?g|webp|heic)$"#, options: .regularExpression) != nil
+        else { return false }
+        return lock.withLock {
+            prefixes.contains { $0.host == host && path.hasPrefix($0.path) }
+        }
+    }
+}
+
 /// Only immutable public asset paths are shared. Dynamic image sources and
 /// signed, authenticated or third-party addresses never enter either tier.
 actor CmsImageCache {
@@ -33,11 +72,14 @@ actor CmsImageCache {
     }
 
     nonisolated static func isPublicAsset(_ url: URL) -> Bool {
-        guard url.scheme == "https", url.host == URL(string: RipulDomain.llmProxyURL)?.host,
+        guard url.scheme == "https",
               url.user == nil, url.password == nil, url.port == nil, url.query == nil, url.fragment == nil,
               !url.absoluteString.contains("%"), url.path.utf8.count < 256 else { return false }
-        return url.path.range(of: #"^/v1/files/assets/cms_[a-zA-Z0-9_-]+/asset_[a-zA-Z0-9_-]+\.(png|jpe?g|webp|heic)$"#,
-                              options: .regularExpression) != nil
+        if url.host == URL(string: RipulDomain.llmProxyURL)?.host {
+            return url.path.range(of: #"^/v1/files/assets/cms_[a-zA-Z0-9_-]+/asset_[a-zA-Z0-9_-]+\.(png|jpe?g|webp|heic)$"#,
+                                  options: .regularExpression) != nil
+        }
+        return CmsPublicAssets.matches(url)
     }
 
     nonisolated func cached(_ address: String) -> CmsPlatformImage? {

@@ -2010,10 +2010,11 @@ final class CmsPageLoader: ObservableObject {
         }
         let request = UUID()
         revision = request
+        let staticURL = client.definitionURL
         if let launch = client.launchSession, let origin = client.origin,
            client.signsInAsMember || client.visitorSendsSiteKey || client.preferClerkToken {
             let site = CmsPublicSite(origin: origin, cmsId: cmsId, visitorSiteKey: publishableKey,
-                                     baseURL: baseURL, seedURL: launch.seedURL)
+                                     baseURL: baseURL, seedURL: launch.seedURL, definitionURL: staticURL)
             do {
                 client.imageSite = site
                 for try await data in launch.sites.updates(for: site, imagesFor: launch) {
@@ -2030,6 +2031,29 @@ final class CmsPageLoader: ObservableObject {
                     lastDefinition = nil
                     state = .noAccess("Access to this site is unavailable.")
                 } else if lastDefinition == nil {
+                    state = .error("Couldn’t load the site. Check your connection and try again.")
+                }
+            }
+            return
+        }
+        if let staticURL {
+            let site = CmsPublicSite(origin: client.origin ?? "", cmsId: cmsId, definitionURL: staticURL)
+            do {
+                client.imageSite = site
+                for try await data in CmsSiteCache.shared.updates(for: site) {
+                    guard !Task.isCancelled, revision == request else { return }
+                    if case .loaded = state, data == lastDefinition { continue }
+                    let selected = lastDefinition == nil ? pageSlug : runtime.currentPageSlug
+                    await installVisitor(publishableKey, token: nil, configData: data, pageSlug: selected,
+                                         isBackgroundRefresh: isBackgroundRefresh, request: request)
+                    if case .loaded = state { lastDefinition = data }
+                }
+            } catch {
+                guard revision == request else { return }
+                if case CmsSiteCache.Failure.denied = error {
+                    lastDefinition = nil
+                    state = .noAccess("Access to this site is unavailable.")
+                } else if lastDefinition == nil && !isBackgroundRefresh {
                     state = .error("Couldn’t load the site. Check your connection and try again.")
                 }
             }

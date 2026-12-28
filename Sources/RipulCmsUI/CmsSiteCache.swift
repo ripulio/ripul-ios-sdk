@@ -8,22 +8,40 @@ public struct CmsPublicSite: Sendable {
     package let cmsId: String
     package let visitorSiteKey: String
     let baseURL: URL
+    public let definitionURL: URL?
     let capabilities: [String]
     let seedURL: URL?
 
     public init(origin: String, cmsId: String, visitorSiteKey: String, baseURL: URL,
-                capabilities: [String] = CmsBlockRegistry.capabilities, seedURL: URL? = nil) {
+                capabilities: [String] = CmsBlockRegistry.capabilities, seedURL: URL? = nil,
+                definitionURL: URL? = nil) {
         self.origin = origin
         self.cmsId = cmsId
         self.visitorSiteKey = visitorSiteKey
         self.baseURL = baseURL
+        self.definitionURL = definitionURL
+        self.capabilities = capabilities.sorted()
+        self.seedURL = seedURL
+    }
+
+    public init(origin: String, cmsId: String, definitionURL: URL,
+                capabilities: [String] = CmsBlockRegistry.capabilities, seedURL: URL? = nil) {
+        self.origin = origin
+        self.cmsId = cmsId
+        self.visitorSiteKey = ""
+        self.baseURL = definitionURL
+        self.definitionURL = definitionURL
         self.capabilities = capabilities.sorted()
         self.seedURL = seedURL
     }
 
     var key: String {
-        CmsCacheKey.digest(["site-v1", baseURL.absoluteString, origin, cmsId, visitorSiteKey,
-                            CmsCacheKey.digest(capabilities)])
+        if let definitionURL {
+            return CmsCacheKey.digest(["site-static-v1", definitionURL.absoluteString, origin, cmsId,
+                                       CmsCacheKey.digest(capabilities)])
+        }
+        return CmsCacheKey.digest(["site-v1", baseURL.absoluteString, origin, cmsId, visitorSiteKey,
+                                   CmsCacheKey.digest(capabilities)])
     }
 }
 
@@ -79,6 +97,17 @@ public actor CmsSiteCache {
         updates(for: site, imagesFor: nil)
     }
 
+    /// Returns the freshest projected definition available for `site`, using the on-disk
+    /// ETag cache and falling back to the cached/seed copy on transient network failure.
+    public func latest(for site: CmsPublicSite) async throws -> Data {
+        var result: Data?
+        for try await data in updates(for: site) {
+            result = data
+        }
+        guard let result else { throw Failure.unavailable }
+        return result
+    }
+
     nonisolated func updates(for site: CmsPublicSite, imagesFor launch: CmsLaunchSession?) -> AsyncThrowingStream<Data, Error> {
         AsyncThrowingStream { continuation in
             let task = Task {
@@ -92,11 +121,17 @@ public actor CmsSiteCache {
     }
 
     private func load(_ site: CmsPublicSite, imagesFor launch: CmsLaunchSession?, into output: AsyncThrowingStream<Data, Error>.Continuation) async throws {
-        guard !site.visitorSiteKey.isEmpty, !site.cmsId.isEmpty, !site.origin.isEmpty,
-              site.baseURL.scheme == "https", site.baseURL.host != nil else { throw Failure.invalidDefinition }
+        if let definitionURL = site.definitionURL {
+            guard !site.cmsId.isEmpty, definitionURL.scheme == "https", definitionURL.host != nil else {
+                throw Failure.invalidDefinition
+            }
+        } else {
+            guard !site.visitorSiteKey.isEmpty, !site.cmsId.isEmpty, !site.origin.isEmpty,
+                  site.baseURL.scheme == "https", site.baseURL.host != nil else { throw Failure.invalidDefinition }
+            // Supersede any legacy validation envelope for this exact key.
+            SiteKeyValidator.forgetValidation(siteKey: site.visitorSiteKey, baseURL: site.baseURL)
+        }
         let key = site.key
-        // Supersede any legacy validation envelope for this exact key.
-        SiteKeyValidator.forgetValidation(siteKey: site.visitorSiteKey, baseURL: site.baseURL)
         var local = cachedEntry(key: key, expected: site.cmsId)
         if local == nil, let seed = site.seedURL, seed.isFileURL,
            let size = try? seed.resourceValues(forKeys: [.fileSizeKey]).fileSize, size <= Self.maxSize,
@@ -165,6 +200,7 @@ public actor CmsSiteCache {
     // A disk hit followed by a 304 has no visitor session. Ask for one
     // only on a source miss, sharing any ongoing definition refresh.
     func imageVisitor(_ site: CmsPublicSite) async throws -> String {
+        if site.definitionURL != nil && site.visitorSiteKey.isEmpty { throw Failure.denied }
         if let flight = flights[site.key], let visitor = try await flight.task.value.visitor { return visitor }
         try Task.checkCancellation()
         guard let visitor = try await refresh(site, prior: nil).visitor else { throw Failure.denied }
@@ -172,28 +208,53 @@ public actor CmsSiteCache {
     }
 
     private func refresh(_ site: CmsPublicSite, prior: Entry?) async throws -> Refresh {
-        var request = URLRequest(url: site.baseURL.appendingPathComponent("api/v1/site-key/validate"),
-                                 cachePolicy: .reloadIgnoringLocalCacheData, timeoutInterval: 15)
-        request.httpMethod = "POST"
-        request.setValue(site.origin, forHTTPHeaderField: "Origin")
-        request.setValue("application/json", forHTTPHeaderField: "Content-Type")
-        request.setValue(site.capabilities.joined(separator: ","), forHTTPHeaderField: "X-Ripul-Cms-Capabilities")
-        request.setValue(prior?.etag, forHTTPHeaderField: "If-None-Match")
-        request.httpBody = try JSONSerialization.data(withJSONObject: ["siteKey":site.visitorSiteKey]) // main-thread-ok: this actor's own work
+        let request: URLRequest
+        if let definitionURL = site.definitionURL {
+            var get = URLRequest(url: definitionURL, cachePolicy: .reloadIgnoringLocalCacheData, timeoutInterval: 15)
+            get.httpMethod = "GET"
+            get.setValue("application/json", forHTTPHeaderField: "Accept")
+            get.setValue(prior?.etag, forHTTPHeaderField: "If-None-Match")
+            request = get
+        } else {
+            var post = URLRequest(url: site.baseURL.appendingPathComponent("api/v1/site-key/validate"),
+                                  cachePolicy: .reloadIgnoringLocalCacheData, timeoutInterval: 15)
+            post.httpMethod = "POST"
+            post.setValue(site.origin, forHTTPHeaderField: "Origin")
+            post.setValue("application/json", forHTTPHeaderField: "Content-Type")
+            post.setValue(site.capabilities.joined(separator: ","), forHTTPHeaderField: "X-Ripul-Cms-Capabilities")
+            post.setValue(prior?.etag, forHTTPHeaderField: "If-None-Match")
+            post.httpBody = try JSONSerialization.data(withJSONObject: ["siteKey":site.visitorSiteKey]) // main-thread-ok: this actor's own work
+            request = post
+        }
         let (bytes, response) = try await session.data(for: request)
         guard let http = response as? HTTPURLResponse, response.url == request.url else { throw Failure.unavailable }
         if http.statusCode == 304, let prior, prior.etag != nil { return Refresh(entry: prior, visitor: nil) }
         if [401,403,404].contains(http.statusCode) { throw Failure.denied }
         guard http.statusCode == 200, bytes.count <= Self.maxSize,
               let envelope = try JSONSerialization.jsonObject(with: bytes) as? [String: Any] else { throw Failure.unavailable } // main-thread-ok: this actor's own work
-        guard envelope["valid"] as? Bool == true, let config = envelope["config"] else { throw Failure.denied }
+        let config: Any
+        let visitor: String?
+        if site.definitionURL != nil {
+            if envelope["cmsDefinitionId"] is String, envelope["cms"] is [String: Any] {
+                config = envelope
+            } else if envelope["valid"] as? Bool == true, let wrapped = envelope["config"] {
+                config = wrapped
+            } else {
+                throw Failure.invalidDefinition
+            }
+            visitor = nil
+        } else {
+            guard envelope["valid"] as? Bool == true, let wrapped = envelope["config"] else { throw Failure.denied }
+            config = wrapped
+            visitor = envelope["sessionToken"] as? String
+        }
         let tag = http.value(forHTTPHeaderField: "ETag").flatMap { value -> String? in
             guard value.utf8.count <= 160,
-                  value.range(of: #"^(W/)?"[a-zA-Z0-9._:-]+"$"#, options: .regularExpression) != nil else { return nil }
+                  value.range(of: #"^(W/)?"[a-zA-Z0-9._:/+=-]+"$"#, options: .regularExpression) != nil else { return nil }
             return value
         }
         let entry = Entry(etag: tag, definition: try Self.project(config, expected: site.cmsId))
-        return Refresh(entry: entry, visitor: envelope["sessionToken"] as? String)
+        return Refresh(entry: entry, visitor: visitor)
     }
 
     /// Explicitly project the public definition. Never serialize the validation

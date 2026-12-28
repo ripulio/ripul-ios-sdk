@@ -40,6 +40,9 @@ public enum SiteBlockLooks {
     }
 
     private static let groups: [(words: [String], symbol: String)] = [
+        (["what it does"], "hand.tap"),
+        (["how it looks"], "paintbrush"),
+        (["what it shows"], "eye"),
         (["data", "binding", "param", "query", "output"], "cylinder.split.1x2"),
         (["typography"], "textformat.size"),
         (["style", "appearance", "color", "brand", "decoration"], "paintbrush"),

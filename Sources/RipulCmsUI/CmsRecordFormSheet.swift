@@ -4785,7 +4785,7 @@ struct CmsRecordChoicePicker: View {
                 case .waiting(let on):
                     // Waits on the inputs its params name.
                     LabeledContent(label) {
-                        Text("Choose \(on.map(labelFor).joined(separator: ", ")) first")
+                        Text("Choose \(on.map { CmsFormText.named(labelFor($0)) }.joined(separator: ", ")) first")
                             .foregroundStyle(.ripul(.textTertiary))
                     }
                     .cmsInspectorID("Cms.recordForm.choiceWaiting")

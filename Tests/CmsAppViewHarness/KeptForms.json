@@ -141,6 +141,7 @@
    "gradientStart": "#2E1636",
    "gradientEnd": "#4C2258"
   },
+  "darkPalette": { "primary": "#C79BD6", "accent": "#C79BD6" },
   "mode": "system"
  },
  "pages": [

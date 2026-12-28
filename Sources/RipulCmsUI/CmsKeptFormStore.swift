@@ -199,10 +199,12 @@ final class CmsKeptFormShelf {
 
     /// Saved, discarded or started again.
     func drop(_ key: String, _ owner: Owner) async {
+        // From here on, not from when the server is told: a page asks for its rows again the moment a form has saved.
+        let there = owner.signedIn && notThere.insert(key).inserted
+        if there { ending.insert(key) }
         listed?.removeAll { $0.key == key }
         await store.drop(shelf(owner), key)
-        guard owner.signedIn, notThere.insert(key).inserted else { return }
-        ending.insert(key)
+        guard there else { return }
         do {
             _ = try await client.json(path(key), method: "DELETE")
             ends += 1

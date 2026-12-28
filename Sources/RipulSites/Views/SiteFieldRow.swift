@@ -32,6 +32,12 @@ struct SiteFieldContext {
     func isOpen(_ path: [SiteKey]) -> Bool { open.wrappedValue.contains(path) }
     func toggle(_ path: [SiteKey]) { open.wrappedValue.formSymmetricDifference([path]) }
 
+    /// The settings that are listed now, and the ones that wait under Add. One that is asked for is opened, and is the site's
+    /// once something is put in it.
+    func asked(_ all: [SiteAsked]) -> (listed: [SiteAsked], waiting: [SiteAsked]) { SiteAsked.sorted(all) { value($0) != nil || isOpen($0) } }
+
+    var summary: SiteFieldSummary { SiteFieldSummary { kind, slug in names(kind).first { $0.value == slug }?.label } }
+
     /// Names to pick from, for a setting that names another part of the site.
     func names(_ kind: String) -> [(value: String, label: String)] {
         func list(_ key: String) -> [(String, String)] {
@@ -73,12 +79,19 @@ struct SiteFieldContext {
         case "style" where block.string("type") == "masthead": (key, everySite) = ("mastheads", ["standard"])
         default:
             guard let kind else { return nil }
-            let list = names(kind)
+            let list = kind == "cardTone" ? tones : names(kind)
             if list.isEmpty { return nil }
-            return (names: list, none: field.emptyLabel ?? "None")
+            return (names: list, none: field.asking.unset ?? field.emptyLabel ?? "None")
         }
         let own = (site.json.object("theme")?.object(key) ?? [:]).keys.sorted().filter { !everySite.contains($0) }
         return (names: (everySite + own).map { (value: $0, label: SiteFieldShape.words($0)) }, none: "The site's usual")
+    }
+
+    /// The colour styles a card can take: the ones every card style has, and then the site's own.
+    private var tones: [(value: String, label: String)] {
+        let every = ["tint", "success", "warning", "error"], styles = (site.json.object("theme")?.object("cardStyles") ?? [:]).values
+        let own = Set(styles.compactMap { $0.objectValue?.object("tones") }.flatMap(\.keys)).subtracting(every).sorted()
+        return (every + own).map { ($0, SiteFieldShape.words($0)) }
     }
 
     /// The columns a query gives, read from the rows a phone has shown.
@@ -118,18 +131,6 @@ struct SiteSettingName: View {
     init(_ words: String) { self.words = words }
 
     var body: some View { Text(verbatim: words).font(.ripul(SiteText.setting)).foregroundStyle(Color.ripul(.text)).lineLimit(2) }
-}
-
-/// "3 items", "On", a colour's name: a closed setting in a word.
-enum SiteFieldSummary {
-    static func of(_ value: CmsJSON?) -> String? {
-        switch value {
-        case .array(let list): list.isEmpty ? "None" : "\(list.count)"
-        case .object(let object): object.string("text") ?? object.string("label") ?? (object.isEmpty ? "None" : "Set")
-        case .string(let text): text
-        default: nil
-        }
-    }
 }
 
 extension SiteBlockCatalogue.Field {

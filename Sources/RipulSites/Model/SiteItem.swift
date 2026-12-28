@@ -110,15 +110,38 @@ struct SiteItem {
         }
         var seen = Set(phrases.map(\.path)), out: [(String, [SitePhrase])] = []
         for other in [nil] + looks.map(Optional.some) where other?.name != look?.name {
-            let own = SitePhrase.all(in: parts(with: other)).filter { $0.isWords && !seen.contains($0.path) }
+            let own = SitePhrase.all(in: parts(with: other)).filter { $0.isWords && !seen.contains($0.path) && !isIn(Self.unseen, $0) }
             seen.formUnion(own.map(\.path))
             if !own.isEmpty { out.append((other.map { SiteFieldShape.words($0.name) } ?? "Usually", own)) }
         }
         return out
     }
 
-    /// What to call it: the first thing it says.
-    var title: String { SiteBlockCatalogue.Field.itemTitle(json, words: phrases.filter(\.isWords), at: index, name: nil) }
+    /// Its words that are nowhere on it: said once something is done to it, or only aloud.
+    private static let unseen: Set<String> = ["tap", "swipe", "accessory", "close"]
+    private func isIn(_ parts: Set<String>, _ phrase: SitePhrase) -> Bool {
+        let home = path + (cardPath ?? [])
+        guard phrase.path.count > home.count, phrase.path.starts(with: home) else { return false }
+        return phrase.path[home.count...].contains { if case .key(let key) = $0 { parts.contains(key) } else { false } }
+    }
+    /// What it says for itself. What a button on it says is no name for it either.
+    /// Its title first, whatever small heading stands over that.
+    private var ownWords: [SitePhrase] {
+        let all = phrases.filter { $0.isWords && !$0.text.isEmpty && !isIn(Self.unseen.union(["buttons"]), $0) }
+        return all.filter { $0.label == "Title" } + all.filter { $0.label != "Title" }
+    }
+
+    /// What to call it: the first thing it says. The one card that every row is drawn with is none of theirs.
+    var title: String {
+        if query != nil { return [part.kind.map(SiteFieldShape.words), "card design"].compactMap(\.self).joined(separator: " ").capitalizedFirst }
+        let said = ownWords
+        let name = SiteBlockCatalogue.Field.itemTitle(json, words: said, at: index, name: cardPath == nil ? nil : "Card")
+        // Nothing but what a row fills in: `SiteWorkspace.title(of:in:)` reads it.
+        return said.contains { SitePhrase.hasWords($0.text) } ? name : said.first?.text ?? name
+    }
+
+    /// What it says of the row it was picked on: "KFC".
+    var firstWords: SitePhrase? { ownWords.first }
 
     // MARK: - Its other settings
 
@@ -129,7 +152,10 @@ struct SiteItem {
         var id: [SiteKey] { path }
     }
 
-    /// Everything about it but the words already listed, group by group.
+    /// The words it says only once something is done to it are with what is done.
+    func isShownWithItsAction(_ phrase: SitePhrase) -> Bool { cardPath != nil && isIn(Self.unseen, phrase) }
+
+    /// Everything about it but the words already listed, under the headings its form has for them.
     func settings(in type: SiteBlockCatalogue.BlockType, without listed: Set<[SiteKey]>) -> [(title: String, settings: [Setting])] {
         guard let cardPath else {
             let own = type.fields(at: path, in: block).map { Setting(field: $0, path: path + [.key($0.key)]) }
@@ -140,9 +166,24 @@ struct SiteItem {
             .filter { $0.key != "id" && !(isLaidOut && SitePhrase.replaced.contains($0.key)) }
             .map { Setting(field: $0, path: parts[$0.key]?.path ?? path + cardPath + [.key($0.key)]) }
             .filter { !listed.contains($0.path) }
-        guard query != nil else { return [("Card", card)] }
-        let rows = type.fields(at: path + ["rows"], in: block).filter { !["card", "cardsBy"].contains($0.key) }
-        return [("Card", card), ("Rows", rows.map { Setting(field: $0, path: path + ["rows", .key($0.key)]) })]
+        guard query != nil else { return Self.headed(card, else: "Card") }
+        // Its words come from the row it is drawn for: a list of the card's own would fill in nothing.
+        let own = card.filter { $0.field.key != "query" || json[cardPath + ["query"]] != nil }
+        let rows = type.fields(at: path + ["rows"], in: block).filter { !["card", "cardsBy"].contains($0.key) }.map { Setting(field: $0, path: path + ["rows", .key($0.key)]) }
+        // What belongs together is asked for together, the rows' first: which list, and then which of it.
+        var out = Self.headed(own, else: "Card")
+        for part in Self.headed(rows, else: "Rows") {
+            if let same = out.firstIndex(where: { $0.title == part.title }) { out[same].settings.insert(contentsOf: part.settings, at: 0) } else { out.append(part) }
+        }
+        return out
+    }
+
+    /// In the order they came, those of one heading together.
+    private static func headed(_ settings: [Setting], else usual: String) -> [(title: String, settings: [Setting])] {
+        settings.reduce(into: []) { out, setting in
+            let title = setting.field.asking.section ?? usual
+            if let same = out.firstIndex(where: { $0.title == title }) { out[same].settings.append(setting) } else { out.append((title, [setting])) }
+        }
     }
 }
 
@@ -177,4 +218,8 @@ extension SiteBlockCatalogue.Field {
     func fields(for item: CmsJSON) -> [SiteBlockCatalogue.Field] {
         if case .list(let fields, _) = settled(for: .array([item])).kind { fields } else { [] }
     }
+}
+
+private extension String {
+    var capitalizedFirst: String { prefix(1).uppercased() + dropFirst() }
 }

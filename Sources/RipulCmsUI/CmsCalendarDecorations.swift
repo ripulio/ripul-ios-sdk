@@ -768,6 +768,10 @@ final class CmsMarkerImageCache {
                 let data: Data
                 switch candidate {
                 case .source(let source, let value):
+                    if let resolver = CmsImageSources.resolver(for: source) {
+                        guard let bytes = await resolver(value, size) else { return (nil, true) }
+                        return (await CmsImageCache.shared.localImage(bytes), false)
+                    }
                     var allowed = CharacterSet.urlQueryAllowed
                     allowed.remove(charactersIn: "&=+?#")
                     let v = value.addingPercentEncoding(withAllowedCharacters: allowed) ?? value

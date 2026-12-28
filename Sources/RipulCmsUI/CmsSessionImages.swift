@@ -6,6 +6,27 @@ import UIKit
 import AppKit
 #endif
 
+/// Host-supplied resolvers for named dynamic image sources (such as `brand_logos`).
+/// When registered, the SDK resolves the source through the host's closure and caches
+/// the decoded PNG in the session image store instead of calling `llm-proxy.ripul.io`.
+public enum CmsImageSources {
+    public typealias Resolver = @Sendable (_ value: String, _ size: Int) async -> Data?
+    private static let lock = NSLock()
+    private static var resolvers: [String: Resolver] = [:]
+
+    public static func register(source: String, resolver: @escaping Resolver) {
+        lock.withLock { resolvers[source] = resolver }
+    }
+
+    public static func unregister(source: String) {
+        lock.withLock { resolvers.removeValue(forKey: source) }
+    }
+
+    static func resolver(for source: String) -> Resolver? {
+        lock.withLock { resolvers[source] }
+    }
+}
+
 /// Owned exclusively by the snapshot actor. Dynamic pictures cannot enter
 /// the shared public asset cache. Neither a lookup value nor credentials
 /// appear in the filenames or the serialized representation.
@@ -135,8 +156,24 @@ extension CmsQuerySnapshotCache {
 
     func sourceImage(_ site: CmsPublicSite, source: String, value: String, size: Int,
                      launch: CmsLaunchSession, now: Date = Date()) async -> CmsPlatformImage? {
-        guard let prefix = activeImageScope(launch.id), !Task.isCancelled,
-              let url = CmsSessionImages.address(site, source: source, value: value, size: size) else { return nil }
+        guard let prefix = activeImageScope(launch.id), !Task.isCancelled else { return nil }
+        if let custom = CmsImageSources.resolver(for: source) {
+            let key = prefix + CmsCacheKey.digest([site.key, "custom", source, value, String(size)])
+            if let hit = sourceImages.read(key, now: now) { return hit.image }
+            let flight: CmsSessionImages.Flight
+            if let pending = sourceImages.flights[key] {
+                flight = pending
+            } else {
+                flight = .init(task: Task {
+                    await self.resolveCustomImage(custom, value: value, size: size, launch: launch, key: key, now: now)
+                })
+                sourceImages.flights[key] = flight
+            }
+            let result = await flight.task.value
+            if sourceImages.flights[key]?.id == flight.id { sourceImages.flights[key] = nil }
+            return launch.isActive && !Task.isCancelled ? result : nil
+        }
+        guard let url = CmsSessionImages.address(site, source: source, value: value, size: size) else { return nil }
         let key = prefix + CmsCacheKey.digest([site.key, source, value, String(size)])
         if let hit = sourceImages.read(key, now: now) { return hit.image }
         let flight: CmsSessionImages.Flight
@@ -151,6 +188,30 @@ extension CmsQuerySnapshotCache {
         let result = await flight.task.value
         if sourceImages.flights[key]?.id == flight.id { sourceImages.flights[key] = nil }
         return launch.isActive && !Task.isCancelled ? result : nil
+    }
+
+    private func resolveCustomImage(_ resolver: @escaping CmsImageSources.Resolver, value: String, size: Int,
+                                    launch: CmsLaunchSession, key: String, now: Date) async -> CmsPlatformImage? {
+        guard activeImageScope(launch.id) != nil, !Task.isCancelled else { return nil }
+        let bytes = await resolver(value, size)
+        guard activeImageScope(launch.id) != nil, !Task.isCancelled else { return nil }
+        let image: CmsPlatformImage?
+        if let bytes {
+            guard bytes.count <= 1024 * 1024, let decoded = CmsImageCache.decode(bytes) else { return nil }
+            image = decoded
+        } else {
+            image = nil
+        }
+        let age: TimeInterval = image == nil ? 3600 : 86_400
+        let until = now.addingTimeInterval(age)
+        let png = image.flatMap(CmsSessionImages.png)
+        guard image == nil || png != nil, launch.isActive else { return image }
+        let entry = CmsSessionImages.Entry(until: until, png: png)
+        sourceImages.remember(.init(until: until, image: image), key: key)
+        if let data = try? PropertyListEncoder().encode(entry) { // main-thread-ok: this actor's own work
+            sourceImages.writes.schedule(data, key: key) { [weak self] in await self?.flush() }
+        }
+        return image
     }
 
     private func fetchImage(_ site: CmsPublicSite, url: URL, launch: CmsLaunchSession,
