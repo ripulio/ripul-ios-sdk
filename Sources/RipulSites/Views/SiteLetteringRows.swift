@@ -18,16 +18,18 @@ extension SiteSettingsRows {
         func option(_ id: String, _ label: String, _ sf: String = "", _ more: [String: CmsJSON] = [:]) -> CmsJSON {
             .object(["id": .string(id), "label": .string(label), "sf": .string(sf), "isChosen": Self.yes(false), "divider": Self.yes(false), "behind": .array([])].merging(more) { $1 })
         }
-        func put(_ shown: String, says: String, _ options: [CmsJSON], isNamed: Bool, note: String = "", former: String = "", _ use: @escaping (String, String) -> Void) {
+        func put(_ shown: String, given: String = "", says: String, _ options: [CmsJSON], isNamed: Bool, note: String = "", former: String = "", _ use: @escaping (String, String) -> Void) {
             self.put(line.id, "themeColour", field.label, depth: line.depth, [
-                "testId": .string("Sites.field.\(field.key)"), "help": .string(help), "hasUsual": Self.yes(!isNamed && isSet), "shown": .string(shown), "ink": .string("text"), "colour": .string(""), "swatch": .string(""),
+                "testId": .string("Sites.field.\(field.key)"), "help": .string(help), "hasUsual": Self.yes(!isNamed && isSet), "shown": .string(shown), "given": .string(given), "ink": .string("text"), "colour": .string(""), "swatch": .string(""),
                 "isNamed": Self.yes(isNamed), "isFixed": Self.yes(false), "options": .array(options), "says": .string(says), "note": .string(note), "former": .string(former),
             ], act: use)
         }
         let isSize = field.key == "style", sizes = Self.sizes(options) ?? []
         if !link.isOwn {
-            guard let shown = isSize ? link.has.size.map({ SiteThemeWords.lettering(CmsLettering(size: $0)) }) : link.has.weight.map({ weight in options.first { $0.value == weight }?.label ?? weight }) else { return false }
-            put(shown, says: "\(shown), follows the theme", [
+            // The name, as the colour has it, and what the name gives beside it. With the value alone it wasn't seen to be the
+            // theme's (Peter, 30 December 2026: "they don't use token names. It's still 17 and semibold").
+            guard let given = isSize ? link.has.size.map({ SiteThemeWords.lettering(CmsLettering(size: $0)) }) : link.has.weight.map({ weight in options.first { $0.value == weight }?.label ?? weight }) else { return false }
+            put(link.title, given: given, says: "\(link.title), \(given), follows the theme", [
                 option(Self.toTheme, "Change “\(link.title)” Everywhere…", "textformat.size"),
                 option(Self.toOwn, "Its Own Size and Weight, Just Here…", "pin", ["divider": Self.yes(true)]),
             ], isNamed: true) { what, to in

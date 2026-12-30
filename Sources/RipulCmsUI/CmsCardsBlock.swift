@@ -111,7 +111,7 @@ struct CmsCardsBlockView: View {
                     // A query can remove an invisible loading place while a sibling
                     // replaces its placeholders. Animate explicit actions in close()
                     // and run(), so loading never animates the entire stack.
-                    VStack(alignment: .leading, spacing: style.number("surface", "gap")) {
+                    CmsContentColumnLayout(stack: VStackLayout(alignment: .leading, spacing: style.number("surface", "gap"))) {
                         ForEach(shown) { place in
                             placeView(place, props: props, style: style)
                                 // A bleeding block: only its first card runs under the status bar.
@@ -290,7 +290,7 @@ struct CmsCardsBlockView: View {
                 case "first":
                     if let first = cards.first { cardView(first, style: style) }
                 case "stack":
-                    VStack(spacing: style.number("surface", "gap")) {
+                    CmsContentColumnLayout(stack: VStackLayout(spacing: style.number("surface", "gap"))) {
                         ForEach(cards) { cardView($0, style: style) }
                     }
                 default:

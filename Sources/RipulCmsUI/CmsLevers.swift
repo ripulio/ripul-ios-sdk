@@ -440,6 +440,9 @@ struct CmsPinnedLayers<Pinned: View, List: View>: View {
                 // CmsPinnedHeightReport writes the block's height here; the place observes it.
                 .environment(\.cmsPinnedHeight, placeHeight)
             list()
+                // At its own height. These layers offer the list the whole height it asked for, and its stacks share an offer out:
+                // a home page of cards cut one off at the top and lost a line of another (30 December 2026).
+                .fixedSize(horizontal: false, vertical: true)
                 .environment(\.cmsPinnedHeight, placeHeight)
                 .environment(\.cmsPinnedGeometryReport, CmsPinnedGeometryReport { take($0) })
                 .background(alignment: .top) {

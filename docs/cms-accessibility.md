@@ -19,6 +19,10 @@ above the default, so look at both.
   list under a heading that wraps lost the end of its one long line to "…", with the room for it empty underneath. That was at any
   text size: a heading of two lines and one long line under it were enough. A site can hold a text itself for older apps, with
   `lines` and `minScale` (8 and 0.99, say), and it is then drawn at its own height.
+- **What scrolls over a pinned header has all the height it needs** (from engine 0.10.27). The layers that hold the two offered the page
+  the height it had asked for, and its stacks shared that out in the same way: a home page of cards cut one off at its top and lost the
+  end of the one above it. The page takes its own height there now (`CmsPinnedLayers`),
+  and a stack of cards gives each card its own (`CmsContentColumnLayout`).
 - **What stands side by side goes one under another at the accessibility sizes**: a card's figures, totals and buttons, a
   breakdown's label over its amounts, a section's heading over its button, two dates or times in a form's row, a choice's name over
   what stands at the row's end, a form's heading over its chip.

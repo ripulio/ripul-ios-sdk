@@ -6,6 +6,27 @@ import QuartzCore
 enum CmsFeatureTabRow {
     typealias Button = (position: CGFloat, length: CGFloat, alpha: CGFloat)
 
+    /// Which of the controls found round a bar are its own, and whether they run down a strip.
+    ///
+    /// Where the bar holds more than one of them, it is those. A page's own controls can be found too, once somebody has come back
+    /// to it (iOS 27.2): two carousels' dots, one far above the other, made a site's bar look like a strip, and its middle button
+    /// was gone until another tab was opened (30 December 2026). The iPhone Duo's strip is outside its bar, so there it is all of
+    /// them, by the line most of them share.
+    static func row(_ frames: [CGRect], bar: CGRect) -> (members: [Int], vertical: Bool) {
+        let inBar = frames.indices.filter { bar.contains(CGPoint(x: frames[$0].midX, y: frames[$0].midY)) }
+        let apart = inBar.contains { abs(frames[$0].midX - frames[inBar[0]].midX) >= 8 || abs(frames[$0].midY - frames[inBar[0]].midY) >= 8 }
+        let found = apart ? inBar : Array(frames.indices)
+        let xs = found.map { frames[$0].midX }, ys = found.map { frames[$0].midY }
+        let vertical = (ys.max() ?? 0) - (ys.min() ?? 0) > (xs.max() ?? 0) - (xs.min() ?? 0)
+        var lines: [(cross: CGFloat, members: [Int])] = []
+        for i in found {
+            let cross = vertical ? frames[i].midX : frames[i].midY
+            if let line = lines.firstIndex(where: { abs($0.cross - cross) < 6 }) { lines[line].members.append(i) }
+            else { lines.append((cross, [i])) }
+        }
+        return (lines.max { $0.members.count < $1.members.count }?.members ?? [], vertical)
+    }
+
     static func indices(_ row: [Button], tabCount: Int) -> [Int] {
         guard !row.isEmpty else { return [] }
         let median = row.map { $0.length }.sorted()[row.count / 2]

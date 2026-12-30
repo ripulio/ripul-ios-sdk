@@ -46,8 +46,11 @@ struct SiteColourKey: Sendable {
         made["primitives"] = .object([:])
         made["palette"] = roles
         made["darkPalette"] = roles
-        made["semantic"] = .object(Dictionary(uniqueKeysWithValues: map.allItems.filter { $0.kind == .own }.map { ($0.id, of[$0.id]!) }))
-        made["components"] = .object(Dictionary(uniqueKeysWithValues: CmsThemePart.allCases.map { ($0.rawValue, of[SiteThemeMap.id(of: $0)]!) }))
+        // Each with the size and weight it has, its own or by what it follows, which it doesn't here: words of another size
+        // stand somewhere else, and so does all that is under them.
+        func flat(_ id: String) -> CmsJSON { map.lettering(of: id)?.whole.said(by: of[id]) ?? of[id]! }
+        made["semantic"] = .object(Dictionary(uniqueKeysWithValues: map.allItems.filter { $0.kind == .own }.map { ($0.id, flat($0.id)) }))
+        made["components"] = .object(Dictionary(uniqueKeysWithValues: CmsThemePart.allCases.map { ($0.rawValue, flat(SiteThemeMap.id(of: $0))) }))
         fade = ends.compactMap { ids.firstIndex(of: $0) }
         hasOwnFade = !stops.isEmpty
         if !stops.isEmpty {

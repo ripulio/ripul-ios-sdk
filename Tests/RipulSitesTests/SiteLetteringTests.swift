@@ -78,6 +78,18 @@ final class SiteLetteringTests: XCTestCase {
         XCTAssertEqual(changes.reduce(made) { $1.undone(live: live, draft: $0) }, live)
     }
 
+    /// The page is drawn for an instant in a colour for each name, to see where each is. Words of another size stand somewhere
+    /// else: with the sizes left out, the outlines were where the words had been.
+    func testThePictureOfWhatIsWhereHasTheSameLettering() throws {
+        var site = site
+        site.letter("rowTitle", CmsLettering(size: 24, weight: "bold")); site.letter("components.form.value", CmsLettering(size: 19))
+        let flat = SiteColourKey(theme: site.themeJSON), now = map(site), drawn = SiteThemeMap(theme: flat.theme)
+        for item in now.allItems where item.kind == .own || item.kind == .part { XCTAssertEqual(drawn.lettering(of: item.id)?.whole, now.lettering(of: item.id)?.whole, item.id) }
+        XCTAssertEqual(drawn.lettering(of: "jobName")?.whole, CmsLettering(size: 24, weight: "bold"), "by the name it follows")
+        XCTAssertNotEqual(drawn.css(of: "jobName"), drawn.css(of: "rowTitle"), "and each still has a colour of its own")
+        XCTAssertNotEqual(flat.theme, SiteColourKey(theme: self.site.themeJSON).theme, "another size is another picture")
+    }
+
     func testATextWithItsOwnIsSaidOnPublishing() {
         let row = ##"{"children":[{"kind":"text","text":"{name}","color":"color.jobName","style":"headline"}]}"##
         let own = row.replacingOccurrences(of: "\"style\"", with: "\"lettering\":\"own\",\"style\"")

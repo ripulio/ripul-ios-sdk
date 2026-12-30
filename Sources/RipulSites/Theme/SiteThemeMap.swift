@@ -139,6 +139,9 @@ public struct SiteThemeMap: Equatable, Sendable {
         var whole: CmsLettering { CmsLettering(size: size?.value, weight: weight?.value) }
     }
 
+    /// What each says of it by itself.
+    var letters: [String: CmsLettering] { items.compactMapValues(\.lettering) }
+
     /// Nil where neither it nor what it follows says, and each text has its own.
     public func lettering(of item: String) -> Lettering? {
         var found = Lettering()

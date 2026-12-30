@@ -31,6 +31,7 @@ import RipulCmsCore
 ///     report                             what Publish says it would do
 ///     expect <count>                     how many changes it lists
 ///     keep <name>                        the live site's own words, into the folder given by `-out`
+///     size <points>                      weight regular|medium|semibold|bold
 ///     names on|off                       a tag beside each thing on the phones
 ///     dark <phone>                       say      shot <name>      (into the folder given by `-out`)
 struct ThemeHarness: View {
@@ -119,6 +120,8 @@ struct ThemeHarness: View {
             case "use": studio?.use(last, called: "Deep")
             case "link": if let colour = studio?.map.colour(last) { studio?.link(to: colour) }
             case "hold": studio?.hold(last == "on")
+            case "size": studio?.letter(size: numbers.first)
+            case "weight": studio?.letter(weight: last)
             case "names": studio?.showsNames = last != "off"
             case "sheet": studio?.sheet = last == "versions" ? .versions : last == "changes" ? .changes : nil
             case "undo": workspace.editor.undo()

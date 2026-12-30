@@ -51,6 +51,12 @@ final class SiteThemeLens {
         onMove()
     }
 
+    /// Its words are to be another size. What is drawn over it goes until it has been looked at again, as while it scrolls.
+    func unsettle() {
+        (isCurrent, marks.isHidden) = (false, true)
+        onMove()
+    }
+
     /// See what is on the phone now. Quick when nothing has moved since the last time. False when the phone
     /// isn't on screen.
     @discardableResult

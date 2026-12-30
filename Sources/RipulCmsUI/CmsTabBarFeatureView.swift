@@ -380,8 +380,9 @@ final class CmsTabBarFeatureSlotTracker: ObservableObject {
     /// 1. The tab bar controller's chrome (the `UITabBar`'s controller's view,
     ///    the tabs' own screens skipped; the iPhone Duo's strip sits outside
     ///    the bar), its `UIControl`s in bar order, copies at one place merged.
-    ///    Only the row most of them share counts (the selection's lens keeps a
-    ///    copy of the selected tab elsewhere).
+    ///    Only the row most of them share counts (`CmsFeatureTabRow.row`: a
+    ///    page's own controls can be among them, and the selection's lens keeps
+    ///    a copy of the selected tab elsewhere).
     /// 2. With as many buttons as tabs, the one at the slot's index; the
     ///    accessibility label confirms it when there is one.
     /// 3. With one fewer (the reserved tab drawn at no width), its neighbours.
@@ -411,16 +412,8 @@ final class CmsTabBarFeatureSlotTracker: ObservableObject {
         }
         collect(root)
         let framed = controls.map { (view: $0 as UIView, frame: $0.convert($0.bounds, to: window)) }
-        let xs = framed.map(\.frame.midX), ys = framed.map(\.frame.midY)
-        let vertical = (ys.max() ?? 0) - (ys.min() ?? 0) > (xs.max() ?? 0) - (xs.min() ?? 0)
-        // The row most of them share: the bar's (or the strip's column).
-        var rows: [(cross: CGFloat, members: [(view: UIView, frame: CGRect)])] = []
-        for f in framed {
-            let cross = vertical ? f.frame.midX : f.frame.midY
-            if let i = rows.firstIndex(where: { abs($0.cross - cross) < 6 }) { rows[i].members.append(f) }
-            else { rows.append((cross, [f])) }
-        }
-        let row = rows.max { $0.members.count < $1.members.count }?.members ?? []
+        let (members, vertical) = CmsFeatureTabRow.row(framed.map(\.frame), bar: bar.convert(bar.bounds, to: window))
+        let row = members.map { framed[$0] }
         let positions: [CmsFeatureTabRow.Button] = row.map {
             (vertical ? $0.frame.midY : $0.frame.midX,
              vertical ? $0.frame.height : $0.frame.width, $0.view.alpha)

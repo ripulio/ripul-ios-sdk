@@ -27,6 +27,7 @@ final class SiteThemeTool: SiteTool {
         let studio = studio ?? SiteThemeStudio(workspace: workspace)
         self.studio = studio
         studio.onShow = { [weak self] in self?.show() }
+        studio.onResize = { [weak self] in self?.lenses.values.forEach { $0.unsettle() } }
         studio.find = { [weak self] in self?.find($0, in: $1) }
         studio.onMix = { [weak self] in self?.show(mixed: $0) ?? false }
         studio.wake()

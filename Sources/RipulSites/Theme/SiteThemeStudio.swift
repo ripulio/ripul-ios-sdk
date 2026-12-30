@@ -83,6 +83,8 @@ final class SiteThemeStudio {
     @ObservationIgnored private weak var workspace: SiteWorkspace?
     /// Told when what is drawn over the phones should change.
     @ObservationIgnored var onShow: () -> Void = {}
+    /// Words are to be larger, smaller or heavier: what is drawn over a phone will be in the wrong place.
+    @ObservationIgnored var onResize: () -> Void = {}
     /// The phone a set of things shows best on, with where on it they are: one in the light, in the dark, or either.
     @ObservationIgnored var find: (Set<String>, SiteThemeChange.Mode) -> (phone: SitePhone, pieces: [SiteColourPicture.Piece])? = { _, _ in nil }
 
@@ -147,11 +149,13 @@ final class SiteThemeStudio {
         let theme = site.themeJSON
         if drawn == nil || theme != drawn?.themeJSON {
             if !isEditing { (aim, mixed) = (nil, nil); _ = onMix(nil) }  // an undo, or someone else's change
+            let letters = map.letters
             map = SiteThemeMap(theme: theme, dark: isDark)
             keepPick()
             if !isEditing { keepScope(theme) }
             list()
             compareSoon()
+            if map.letters != letters { onResize() }
             onShow()
         }
         let parts = ["pages", "mutations", "functions", "queries", "views", "columnViews", "cardViews", "widgets"]
