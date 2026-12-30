@@ -87,6 +87,75 @@ public struct ChatTrainyardItem: Equatable, Identifiable {
 
     public var isLive: Bool { state == .running || state == .waiting }
 
+    /// Detail text to show inside the expanded body, omitting lines that merely echo
+    /// output already rendered in `recentLogLines` (or stripping a duplicate trailing
+    /// ` · <logLine>` suffix while keeping the leading status context).
+    public var expandedDetail: String? {
+        let trimmed = detail.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { return nil }
+        guard !recentLogLines.isEmpty else { return trimmed }
+        if recentLogLines.contains(where: { Self.matchesLogLine(trimmed, $0) }) {
+            return nil
+        }
+        if let sep = trimmed.range(of: " · ", options: .backwards) {
+            let prefix = trimmed[..<sep.lowerBound].trimmingCharacters(in: .whitespacesAndNewlines)
+            let suffix = trimmed[sep.upperBound...].trimmingCharacters(in: .whitespacesAndNewlines)
+            if !suffix.isEmpty, recentLogLines.contains(where: { Self.matchesLogLine(suffix, $0) }) {
+                return prefix.isEmpty ? nil : prefix
+            }
+        }
+        return trimmed
+    }
+
+    private static func normalizeLogComparison(_ value: String) -> String {
+        value.split(whereSeparator: \.isWhitespace).joined(separator: " ")
+    }
+
+    private static func matchesLogLine(_ candidate: String, _ logLine: String) -> Bool {
+        let a = normalizeLogComparison(candidate)
+        let b = normalizeLogComparison(logLine)
+        guard !a.isEmpty, !b.isEmpty else { return false }
+        if a == b { return true }
+
+        // Trailing ellipsis truncation (forRow / text(max:)).
+        if a.hasSuffix("…") {
+            let aTrim = String(a.dropLast()).trimmingCharacters(in: .whitespaces)
+            if aTrim.count >= 24 && b.hasPrefix(aTrim) { return true }
+        }
+        if b.hasSuffix("…") {
+            let bTrim = String(b.dropLast()).trimmingCharacters(in: .whitespaces)
+            if bTrim.count >= 24 && a.hasPrefix(bTrim) { return true }
+        }
+
+        // Middle ellipsis truncation (`clipLine` at 200 vs 160 chars in jobs.mjs).
+        let aMid = splitMiddleEllipsis(a)
+        let bMid = splitMiddleEllipsis(b)
+        if let (aPre, aSuf) = aMid, let (bPre, bSuf) = bMid {
+            if min(aPre.count, bPre.count) >= 20,
+               min(aSuf.count, bSuf.count) >= 20,
+               (aPre.hasPrefix(bPre) || bPre.hasPrefix(aPre)),
+               (aSuf.hasSuffix(bSuf) || bSuf.hasSuffix(aSuf)) {
+                return true
+            }
+        } else if let (bPre, bSuf) = bMid {
+            if bPre.count >= 20, bSuf.count >= 20, a.hasPrefix(bPre), a.hasSuffix(bSuf) {
+                return true
+            }
+        } else if let (aPre, aSuf) = aMid {
+            if aPre.count >= 20, aSuf.count >= 20, b.hasPrefix(aPre), b.hasSuffix(aSuf) {
+                return true
+            }
+        }
+        return false
+    }
+
+    private static func splitMiddleEllipsis(_ text: String) -> (String, String)? {
+        guard let range = text.range(of: " … ") else { return nil }
+        let prefix = String(text[..<range.lowerBound])
+        let suffix = String(text[range.upperBound...])
+        return (prefix, suffix)
+    }
+
     /// Notification payload for `.ripulTrainRowOpened` so tapping opens the full Trainyard sheet.
     public var openTarget: [String: String]? {
         openTarget(fallbackMachineId: nil)
@@ -190,6 +259,21 @@ public struct ChatTrainyardPanelSnapshot: Equatable {
     public let failedCount: Int
     public let hasAttention: Bool
     public let items: [ChatTrainyardItem]
+
+    /// Summary header title shown when expanded with multiple items so item 0 is not
+    /// duplicated in both the disclosure bar and the item list below.
+    public var expandedSummaryTitle: String {
+        let doneCount = items.filter { $0.state == .done }.count
+        var parts: [String] = []
+        if runningCount > 0 { parts.append("\(runningCount) running") }
+        if waitingCount > 0 { parts.append("\(waitingCount) waiting") }
+        if failedCount > 0 { parts.append("\(failedCount) failed") }
+        if doneCount > 0 { parts.append("\(doneCount) done") }
+        if parts.isEmpty {
+            return "Trainyard · \(items.count) \(items.count == 1 ? "item" : "items")"
+        }
+        return "Trainyard · " + parts.joined(separator: ", ")
+    }
 
     public init?(dict: [String: Any]) {
         guard let chatId = dict["chatId"] as? String, !chatId.isEmpty,
@@ -363,36 +447,43 @@ struct ChatTrainyardPanel: View {
     @ViewBuilder
     private func panelCard(snapshot: ChatTrainyardPanelSnapshot, primary: ChatTrainyardItem) -> some View {
         let accent = tintColor(for: primary)
+        let isSingleItem = snapshot.items.count == 1
         VStack(alignment: .leading, spacing: 0) {
-            headerButton(snapshot: snapshot, primary: primary, accent: accent)
+            headerButton(snapshot: snapshot, primary: primary, accent: accent, isSingleItem: isSingleItem)
 
             if expanded {
-                Rectangle()
-                    .fill(Color.ripul(.textQuaternary).opacity(0.6))
-                    .frame(height: 0.5)
-                    .padding(.horizontal, 12)
+                if isSingleItem {
+                    expandedItemBody(item: primary, chatId: snapshot.chatId)
+                        .padding(.horizontal, 12)
+                        .padding(.bottom, 10)
+                } else {
+                    Rectangle()
+                        .fill(Color.ripul(.textQuaternary).opacity(0.6))
+                        .frame(height: 0.5)
+                        .padding(.horizontal, 12)
 
-                VStack(alignment: .leading, spacing: 0) {
-                    let visibleItems = Array(snapshot.items.prefix(6))
-                    ForEach(Array(visibleItems.enumerated()), id: \.element.id) { index, item in
-                        if index > 0 {
-                            Rectangle()
-                                .fill(Color.ripul(.textQuaternary).opacity(0.45))
-                                .frame(height: 0.5)
-                                .padding(.leading, CGFloat(12 + item.indentLevel * 14))
-                                .padding(.trailing, 12)
+                    VStack(alignment: .leading, spacing: 0) {
+                        let visibleItems = Array(snapshot.items.prefix(6))
+                        ForEach(Array(visibleItems.enumerated()), id: \.element.id) { index, item in
+                            if index > 0 {
+                                Rectangle()
+                                    .fill(Color.ripul(.textQuaternary).opacity(0.45))
+                                    .frame(height: 0.5)
+                                    .padding(.leading, CGFloat(12 + item.indentLevel * 14))
+                                    .padding(.trailing, 12)
+                            }
+                            expandedRow(item: item, chatId: snapshot.chatId)
                         }
-                        expandedRow(item: item, chatId: snapshot.chatId)
+                        if snapshot.items.count > 6 {
+                            Text("+\(snapshot.items.count - 6) more in Trainyard")
+                                .font(.ripul(.caption2))
+                                .foregroundStyle(.ripul(.textTertiary))
+                                .padding(.horizontal, 12)
+                                .padding(.vertical, 6)
+                        }
                     }
-                    if snapshot.items.count > 6 {
-                        Text("+\(snapshot.items.count - 6) more in Trainyard")
-                            .font(.ripul(.caption2))
-                            .foregroundStyle(.ripul(.textTertiary))
-                            .padding(.horizontal, 12)
-                            .padding(.vertical, 6)
-                    }
+                    .padding(.bottom, 6)
                 }
-                .padding(.bottom, 6)
             }
         }
         .modifier(ChatTrainyardGlassCardModifier(accent: accent, hasAttention: snapshot.hasAttention || primary.state == .failed))
@@ -400,8 +491,15 @@ struct ChatTrainyardPanel: View {
     }
 
     @ViewBuilder
-    private func headerButton(snapshot: ChatTrainyardPanelSnapshot, primary: ChatTrainyardItem, accent: Color) -> some View {
+    private func headerButton(
+        snapshot: ChatTrainyardPanelSnapshot,
+        primary: ChatTrainyardItem,
+        accent: Color,
+        isSingleItem: Bool
+    ) -> some View {
         let extraCount = max(0, snapshot.items.count - 1)
+        let showsMultiSummary = expanded && !isSingleItem
+        let showsSingleExpanded = expanded && isSingleItem
         HStack(alignment: .center, spacing: 8) {
             Button {
                 expanded.toggle()
@@ -409,49 +507,54 @@ struct ChatTrainyardPanel: View {
                 VStack(alignment: .leading, spacing: 4) {
                     HStack(alignment: .center, spacing: 7) {
                         RenderServerPulsingSymbol(
-                            systemName: symbol(for: primary),
+                            systemName: showsMultiSummary ? "tram.fill" : symbol(for: primary),
                             color: accent,
-                            animates: primary.state == .running,
+                            animates: showsMultiSummary ? snapshot.runningCount > 0 : primary.state == .running,
                             pointSize: 13,
                             canvasWidth: 18,
                             canvasHeight: 16
                         )
                         .accessibilityHidden(true)
 
-                        Text(primary.title)
+                        Text(showsMultiSummary ? snapshot.expandedSummaryTitle : primary.title)
                             .font(.ripul(.caption, weight: .semibold))
                             .foregroundStyle(.ripul(.text))
                             .lineLimit(1)
                             .layoutPriority(1)
                             .accessibilityIdentifier("ChatTrainyardPanel.title")
 
-                        if extraCount > 0 {
-                            Text("+\(extraCount)")
-                                .font(.ripul(.caption2, weight: .semibold))
-                                .monospacedDigit()
-                                .foregroundStyle(accent)
-                                .padding(.horizontal, 6)
-                                .padding(.vertical, 1)
-                                .background(accent.opacity(0.14), in: Capsule())
-                                .accessibilityIdentifier("ChatTrainyardPanel.extraCount")
-                        }
+                        if showsSingleExpanded {
+                            statusBadge(for: primary, accent: accent)
+                        } else if !expanded {
+                            if extraCount > 0 {
+                                Text("+\(extraCount)")
+                                    .font(.ripul(.caption2, weight: .semibold))
+                                    .monospacedDigit()
+                                    .foregroundStyle(accent)
+                                    .padding(.horizontal, 6)
+                                    .padding(.vertical, 1)
+                                    .background(accent.opacity(0.14), in: Capsule())
+                                    .fixedSize()
+                                    .accessibilityIdentifier("ChatTrainyardPanel.extraCount")
+                            }
 
-                        if let machine = primary.machineName, !machine.isEmpty {
-                            Text(machine)
-                                .font(.ripul(.caption2, weight: .medium))
-                                .foregroundStyle(.ripul(.textSecondary))
-                                .lineLimit(1)
-                                .padding(.horizontal, 6)
-                                .padding(.vertical, 1)
-                                .background(Color.ripul(.textQuaternary).opacity(0.55), in: Capsule())
+                            if let machine = primary.machineName, !machine.isEmpty {
+                                Text(machine)
+                                    .font(.ripul(.caption2, weight: .medium))
+                                    .foregroundStyle(.ripul(.textSecondary))
+                                    .lineLimit(1)
+                                    .padding(.horizontal, 6)
+                                    .padding(.vertical, 1)
+                                    .background(Color.ripul(.textQuaternary).opacity(0.55), in: Capsule())
+                            }
                         }
 
                         Spacer(minLength: 4)
 
-                        clockView(for: primary)
-                            .font(.ripul(.caption2).monospacedDigit())
-                            .foregroundStyle(.ripul(.textSecondary))
-                            .accessibilityIdentifier("ChatTrainyardPanel.elapsed")
+                        if !showsMultiSummary {
+                            elapsedWithExpected(for: primary, includeExpected: showsSingleExpanded)
+                                .accessibilityIdentifier("ChatTrainyardPanel.elapsed")
+                        }
 
                         Image(systemName: expanded ? "chevron.down" : "chevron.up")
                             .font(.ripulIcon(.caption2, weight: .semibold))
@@ -481,7 +584,11 @@ struct ChatTrainyardPanel: View {
                 .contentShape(Rectangle())
             }
             .buttonStyle(.plain)
-            .accessibilityLabel("\(primary.title), \(primary.statusLabel), \(primary.detail)")
+            .accessibilityLabel(
+                showsMultiSummary
+                    ? snapshot.expandedSummaryTitle
+                    : "\(primary.title), \(primary.statusLabel), \(primary.detail)"
+            )
             .accessibilityHint(expanded ? "Collapses Trainyard progress" : "Expands Trainyard progress")
             .accessibilityIdentifier("ChatTrainyardPanel.toggle")
 
@@ -501,7 +608,33 @@ struct ChatTrainyardPanel: View {
             }
         }
         .padding(.horizontal, 12)
-        .padding(.vertical, 8)
+        .padding(.top, 9)
+        .padding(.bottom, showsSingleExpanded ? 6 : 8)
+    }
+
+    @ViewBuilder
+    private func statusBadge(for item: ChatTrainyardItem, accent: Color) -> some View {
+        Text(item.statusLabel)
+            .font(.ripul(.caption2, weight: .semibold))
+            .foregroundStyle(accent)
+            .padding(.horizontal, 6)
+            .padding(.vertical, 1)
+            .background(accent.opacity(0.14), in: Capsule())
+            .fixedSize()
+    }
+
+    @ViewBuilder
+    private func elapsedWithExpected(for item: ChatTrainyardItem, includeExpected: Bool) -> some View {
+        HStack(spacing: 3) {
+            clockView(for: item)
+            if includeExpected, let expected = item.expectedSeconds, expected > 0, item.isLive {
+                Text("/ ~\(NativeTrainSnapshot.elapsedText(expected))")
+                    .foregroundStyle(.ripul(.textTertiary))
+                    .fixedSize()
+            }
+        }
+        .font(.ripul(.caption2).monospacedDigit())
+        .foregroundStyle(.ripul(.textSecondary))
     }
 
     @ViewBuilder
@@ -528,38 +661,39 @@ struct ChatTrainyardPanel: View {
                     .font(.ripul(.caption, weight: .semibold))
                     .foregroundStyle(.ripul(.text))
                     .lineLimit(1)
+                    .layoutPriority(1)
 
-                Text(item.statusLabel)
-                    .font(.ripul(.caption2, weight: .semibold))
-                    .foregroundStyle(accent)
-                    .padding(.horizontal, 6)
-                    .padding(.vertical, 1)
-                    .background(accent.opacity(0.14), in: Capsule())
+                statusBadge(for: item, accent: accent)
 
                 Spacer(minLength: 4)
 
-                HStack(spacing: 3) {
-                    clockView(for: item)
-                    if let expected = item.expectedSeconds, expected > 0, item.isLive {
-                        Text("/ ~\(NativeTrainSnapshot.elapsedText(expected))")
-                            .foregroundStyle(.ripul(.textTertiary))
-                    }
-                }
-                .font(.ripul(.caption2).monospacedDigit())
-                .foregroundStyle(.ripul(.textSecondary))
+                elapsedWithExpected(for: item, includeExpected: true)
             }
 
+            expandedItemBody(item: item, chatId: chatId)
+        }
+        .padding(.leading, CGFloat(12 + item.indentLevel * 14))
+        .padding(.trailing, 12)
+        .padding(.vertical, 8)
+    }
+
+    @ViewBuilder
+    private func expandedItemBody(item: ChatTrainyardItem, chatId: String) -> some View {
+        let accent = tintColor(for: item)
+        VStack(alignment: .leading, spacing: 6) {
             if let why = item.why {
                 Text(why)
                     .font(.ripul(.caption2))
                     .foregroundStyle(.ripul(.textSecondary))
-                    .lineLimit(2)
+                    .lineLimit(3)
             }
 
-            Text(item.detail)
-                .font(.ripul(.caption2))
-                .foregroundStyle(detailColor(for: item))
-                .lineLimit(2)
+            if let detail = item.expandedDetail {
+                Text(detail)
+                    .font(.ripul(.caption2))
+                    .foregroundStyle(detailColor(for: item))
+                    .lineLimit(2)
+            }
 
             progressTrack(for: item, accent: accent)
 
@@ -581,17 +715,33 @@ struct ChatTrainyardPanel: View {
             }
 
             if !item.artifacts.isEmpty || item.processSummary != nil || item.machineName != nil {
-                HStack(spacing: 6) {
-                    if let machine = item.machineName {
-                        Text("on \(machine)")
-                            .font(.ripul(.caption2))
-                            .foregroundStyle(.ripul(.textTertiary))
-                    }
-                    if let procs = item.processSummary {
-                        Text(procs)
-                            .font(.ripul(.caption2))
-                            .monospacedDigit()
-                            .foregroundStyle(item.attention == .heavy ? Color.ripul(.warning) : Color.ripul(.textTertiary))
+                NativeJobMetaFlowLayout(horizontalSpacing: 6, verticalSpacing: 4) {
+                    if let machine = item.machineName, let procs = item.processSummary {
+                        HStack(spacing: 4) {
+                            Text("on \(machine)")
+                                .foregroundStyle(.ripul(.textTertiary))
+                            Text("·")
+                                .foregroundStyle(.ripul(.textTertiary))
+                            Text(procs)
+                                .monospacedDigit()
+                                .foregroundStyle(item.attention == .heavy ? Color.ripul(.warning) : Color.ripul(.textTertiary))
+                        }
+                        .font(.ripul(.caption2))
+                        .padding(.vertical, 1)
+                    } else {
+                        if let machine = item.machineName {
+                            Text("on \(machine)")
+                                .font(.ripul(.caption2))
+                                .foregroundStyle(.ripul(.textTertiary))
+                                .padding(.vertical, 1)
+                        }
+                        if let procs = item.processSummary {
+                            Text(procs)
+                                .font(.ripul(.caption2))
+                                .monospacedDigit()
+                                .foregroundStyle(item.attention == .heavy ? Color.ripul(.warning) : Color.ripul(.textTertiary))
+                                .padding(.vertical, 1)
+                        }
                     }
                     ForEach(item.artifacts.prefix(3)) { artifact in
                         Text("✓ \(artifact.name)")
@@ -607,7 +757,7 @@ struct ChatTrainyardPanel: View {
             let resolvedTarget = item.openTarget(fallbackMachineId: fallbackMachineId)
             let hasActions = resolvedTarget != nil || item.canStop || item.canForce || item.canBuildAnyway || item.canRunNow || item.canRetryBatch || item.canCancelBatch
             if hasActions {
-                HStack(spacing: 8) {
+                NativeJobMetaFlowLayout(horizontalSpacing: 8, verticalSpacing: 6) {
                     if let target = resolvedTarget {
                         Button {
                             NotificationCenter.default.post(name: .ripulTrainRowOpened, object: nil, userInfo: target)
@@ -689,15 +839,10 @@ struct ChatTrainyardPanel: View {
                             )
                         }
                     }
-
-                    Spacer(minLength: 0)
                 }
                 .padding(.top, 2)
             }
         }
-        .padding(.leading, CGFloat(12 + item.indentLevel * 14))
-        .padding(.trailing, 12)
-        .padding(.vertical, 8)
     }
 
     @ViewBuilder

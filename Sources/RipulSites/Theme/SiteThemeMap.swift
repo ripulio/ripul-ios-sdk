@@ -1,4 +1,5 @@
 import Foundation
+import RipulCmsCore
 import RipulCmsUI
 
 /// A site's theme as a person reads it: each named colour, what follows it, and what follows that.
@@ -31,9 +32,11 @@ public struct SiteThemeMap: Equatable, Sendable {
         public let link: String
         /// False when the site leaves this to the CMS.
         public let isSet: Bool
+        /// How it says words in it are lettered. Nil where it leaves that to what it follows.
+        public let lettering: CmsLettering?
 
-        init(id: String, kind: Kind, key: String, title: String, about: String?, link: String, isSet: Bool = true) {
-            self.id = id; self.kind = kind; self.key = key; self.title = title; self.about = about; self.link = link; self.isSet = isSet
+        init(id: String, kind: Kind, key: String, title: String, about: String?, link: String, isSet: Bool = true, lettering: CmsLettering? = nil) {
+            self.id = id; self.kind = kind; self.key = key; self.title = title; self.about = about; self.link = link; self.isSet = isSet; self.lettering = lettering
         }
     }
 
@@ -129,6 +132,24 @@ public struct SiteThemeMap: Equatable, Sendable {
         return out
     }
 
+    /// How words in an item are lettered, and which name it has each from: itself, or one that it follows.
+    public struct Lettering: Equatable, Sendable {
+        public struct Said<Value: Equatable & Sendable>: Equatable, Sendable { public let value: Value, from: String }
+        public var size: Said<Double>?, weight: Said<String>?
+        var whole: CmsLettering { CmsLettering(size: size?.value, weight: weight?.value) }
+    }
+
+    /// Nil where neither it nor what it follows says, and each text has its own.
+    public func lettering(of item: String) -> Lettering? {
+        var found = Lettering()
+        for id in [item] + path(from: item) {
+            guard let own = items[id]?.lettering else { continue }
+            if found.size == nil { found.size = own.size.map { .init(value: $0, from: id) } }
+            if found.weight == nil { found.weight = own.weight.map { .init(value: $0, from: id) } }
+        }
+        return found == Lettering() ? nil : found
+    }
+
     /// Everything that changes with a colour or an item, the item itself among them.
     public func changes(with id: String) -> [Item] {
         if let colour = colour(id) { return colour.everything }
@@ -162,11 +183,11 @@ public struct SiteThemeMap: Equatable, Sendable {
         let own = theme?.objectValue?["semantic"]?.objectValue ?? [:]
         for name in tokens.semantic.keys.sorted() {
             guard let link = (dark ? text(tokens.semantic[name]?.dark) : nil) ?? text(tokens.semantic[name]?.light) else { continue }
-            out.append(Item(id: name, kind: .own, key: name, title: SiteThemeWords.title(name), about: text(own[name]?.objectValue?["about"]?.stringValue), link: link))
+            out.append(Item(id: name, kind: .own, key: name, title: SiteThemeWords.title(name), about: text(own[name]?.objectValue?["about"]?.stringValue), link: link, lettering: tokens.semantic[name]?.lettering))
         }
         for part in CmsThemePart.allCases {
             let link = (dark ? text(tokens.components[part.rawValue]?.dark) : nil) ?? text(tokens.components[part.rawValue]?.light)
-            out.append(Item(id: id(of: part), kind: .part, key: part.rawValue, title: SiteThemeWords.title(part: part), about: SiteThemeWords.about(part: part), link: link ?? part.usual.rawValue, isSet: link != nil))
+            out.append(Item(id: id(of: part), kind: .part, key: part.rawValue, title: SiteThemeWords.title(part: part), about: SiteThemeWords.about(part: part), link: link ?? part.usual.rawValue, isSet: link != nil, lettering: tokens.components[part.rawValue]?.lettering))
         }
         let stops = fade(theme, dark: dark)
         for (index, stop) in stops.enumerated() {
@@ -210,10 +231,10 @@ extension CmsThemePart {
     /// The meaning a part is nearest to when a site gives it no colour ("Usually" in cmsThemeTokens.md).
     var usual: CmsPaletteRole {
         switch self {
-        case .tabBarSelected, .link, .formSelected, .formSave, .formCancel: return .primary
-        case .formValue: return .text
+        case .tabBarSelected, .link, .formSelected, .formAction, .formSave, .formCancel: return .primary
+        case .formValue, .formChoice: return .text
         case .formDelete, .formError: return .error
-        case .formLabel, .formHint, .formSmallPrint: return .mutedText
+        case .formLabel, .formHeading, .formHint, .formSmallPrint: return .mutedText
         case .formLine: return .divider
         }
     }
@@ -236,13 +257,21 @@ enum SiteThemeWords {
         "warning": ("Warning", "Needs attention"),
         "error": ("Error", "Problems, and deleting"),
     ]
+    /// "17, semibold".
+    static func lettering(_ lettering: CmsLettering?) -> String {
+        [lettering?.size.map { $0.formatted(.number.precision(.fractionLength(0...1))) }, lettering?.weight].compactMap(\.self).joined(separator: ", ")
+    }
+
     private static func words(_ part: CmsThemePart) -> (title: String, about: String) {
         switch part {
         case .tabBarSelected: return ("Selected tab", "The tab you are on")
         case .link: return ("Links in text", "Words that open something")
         case .formSelected: return ("Ticks and switches", "What is ticked, chosen or switched on")
         case .formValue: return ("Filled-in answers", "What people type or choose on a form")
-        case .formLabel: return ("Field names", "What each field on a form is called, and the headings over them")
+        case .formHeading: return ("Form headings", "Over several fields")
+        case .formLabel: return ("Field names", "What each field on a form is called")
+        case .formChoice: return ("Choices", "What a switch, a tick box or a choice says")
+        case .formAction: return ("Words you tap", "Add another, and what else does something on a form")
         case .formHint: return ("Hints", "What an empty field says, and the line that explains one")
         case .formSmallPrint: return ("Small print", "What a form says about itself, or about a part of it")
         case .formLine: return ("Form lines", "Under a field, and between the parts of a form")

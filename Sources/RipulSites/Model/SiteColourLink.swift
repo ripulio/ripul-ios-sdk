@@ -39,14 +39,18 @@ enum SiteColourLink: Equatable, Sendable {
     }
 }
 
-/// A colour that was the theme's, and is written out on the block now.
+/// A colour that was the theme's, and is written out on the block now. Or a size and weight, which came with the name.
 struct SiteThemeCut: Hashable, Sendable {
     /// The words it colours, where it colours any.
     let words: String?
     /// The name it went by.
     let name: String
+    var isLettering = false
 
-    var line: String { "\(words.map { "“\($0)”" } ?? "A colour") no longer follows “\(name)” in the theme" }
+    var line: String {
+        isLettering ? "\(words.map { "“\($0)”" } ?? "A text") has a size and weight of its own, not those of “\(name)” in the theme"
+            : "\(words.map { "“\($0)”" } ?? "A colour") no longer follows “\(name)” in the theme"
+    }
 
     /// All there are between two copies of a block, or of anything else that is kept as one.
     static func all(from old: CmsJSON?, to new: CmsJSON?) -> [SiteThemeCut] {
@@ -56,6 +60,10 @@ struct SiteThemeCut: Hashable, Sendable {
             switch (old, new) {
             case (.object(let a), .object(let b)):
                 let words = Self.words(of: b) ?? words
+                if b.string("lettering") == "own", a.string("lettering") != "own", let name = SiteColourLink(b.string("color")).title {
+                    let cut = SiteThemeCut(words: words, name: name, isLettering: true)
+                    if !found.contains(cut) { found.append(cut) }
+                }
                 for key in b.keys.sorted() { if let was = a[key], let now = b[key] { walk(was, now, key, words) } }
             case (.array(let a), .array(let b)):
                 if a.count == b.count { for (was, now) in zip(a, b) { walk(was, now, key, words) }; return }

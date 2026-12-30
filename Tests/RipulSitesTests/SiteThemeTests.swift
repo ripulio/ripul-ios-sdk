@@ -155,7 +155,7 @@ final class SiteThemeTests: XCTestCase {
 
     func testWhatASiteLeavesToTheCMSIsThereToo() {
         let map = SiteThemeMap(theme: json(##"{"palette":{"primary":"#6F2D80","text":"#222222"}}"##))
-        XCTAssertEqual(map.colour("#6F2D80")?.everything.map(\.id), ["primary", "components.tabBar.selected", "components.link", "components.form.selected", "components.form.save", "components.form.cancel"])
+        XCTAssertEqual(map.colour("#6F2D80")?.everything.map(\.id), ["primary", "components.tabBar.selected", "components.link", "components.form.selected", "components.form.action", "components.form.save", "components.form.cancel"])
         XCTAssertEqual(map.item("components.link")?.isSet, false)
         XCTAssertEqual(map.css(of: "components.form.value"), "#222222")
         XCTAssertEqual(map.unset.map(\.id), ["secondary", "accent", "tint", "background", "paper", "surfaceMuted", "divider", "mutedText", "success", "warning", "error"])
@@ -482,7 +482,7 @@ final class SiteThemeTests: XCTestCase {
         }
         XCTAssertEqual(key.theme.objectValue?["typography"], site.themeJSON?.objectValue?["typography"], "only colours change")
         let many = SiteColourKey(theme: json("{\"semantic\":{" + (0..<300).map { "\"m\($0)\":\"primary\"" }.joined(separator: ",") + "}}"))
-        XCTAssertEqual(many.ids.count, 325, "more than there are colours for")
+        XCTAssertEqual(many.ids.count, 328, "more than there are colours for")
     }
 
     /// WAC Next's headers: a title and a see-through line under it, on a fade that is another colour every pixel or two.

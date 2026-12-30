@@ -38,10 +38,10 @@ struct CmsPlaceField: View {
                 VStack(alignment: .leading, spacing: 8) { chips(place) }
             }
             if let problem {
-                Text(problem).font(theme.words(.footnote)).foregroundStyle(theme.formError(Color.ripul(.danger))).fixedSize(horizontal: false, vertical: true)
+                Text(problem).font(theme.lettered(.formError, theme.words(.footnote))).foregroundStyle(theme.formError(Color.ripul(.danger))).fixedSize(horizontal: false, vertical: true)
             }
             if place.point != nil, !place.address.isEmpty {
-                Text(point(place)).font(theme.words(.footnote)).monospacedDigit().foregroundStyle(theme.formHint(theme.textSecondary))
+                Text(point(place)).font(theme.lettered(.formHint, theme.words(.footnote))).monospacedDigit().foregroundStyle(theme.formHint(theme.textSecondary))
                     .accessibilityLabel("Coordinates " + point(place)).cmsInspectorID("Cms.place.point")
             }
             if input.showRadius == true { radius(place) }
@@ -106,7 +106,7 @@ struct CmsPlaceField: View {
         let metres = place.radiusMeters ?? 150
         return VStack(alignment: .leading, spacing: 0) {
             HStack {
-                Text("Radius").foregroundStyle(theme.formLabel(theme.textSecondary))
+                Text("Radius").cmsLettered(theme, .formLabel).foregroundStyle(theme.formLabel(theme.textSecondary))
                 Spacer()
                 Text("\(metres) m").fontWeight(.semibold).monospacedDigit().foregroundStyle(theme.textPrimary)
             }

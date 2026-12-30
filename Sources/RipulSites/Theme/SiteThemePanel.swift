@@ -106,6 +106,9 @@ struct SiteThemePanel: View {
         case "theme.usual": studio.leaveToCMS()
         case "theme.edit": if let block = studio.missed?.block { studio.edit(block) }
         case "theme.names": studio.showsNames.toggle()
+        case "theme.size": if let size = Double(said.string("to") ?? ""), CmsLettering.sizes.contains(size) { studio.letter(size: size) }
+        case "theme.weight": if let weight = said.string("id"), CmsLettering.weights.contains(weight) { studio.letter(weight: weight) }
+        case "theme.unletter": studio.unletter()
         case "theme.compare": studio.sheet = .versions
         case "theme.changes": studio.sheet = .changes
         default: break

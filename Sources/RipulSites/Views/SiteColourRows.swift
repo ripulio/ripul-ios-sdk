@@ -39,7 +39,7 @@ extension SiteSettingsRows {
         // With none set, a text is in the theme's colour for text.
         let usual = isPiece && context.value(Array(path.dropLast()))?.objectValue?.string("kind") == "text" && field.key == "color" ? SiteThemeWords.title("text") : "Default"
         let shown = link.title ?? now.map { $0.contains("{") ? SiteTemplate($0).plain { SiteValue.label($0, among: []) } : $0 } ?? usual
-        func set(_ value: String?, _ name: String) { context.set(path, to: value.map(CmsJSON.string), name: name) }
+        func set(_ value: String?, _ name: String) { context.colour(path, to: value.map(CmsJSON.string), name: name) }
         put(line.id, "themeColour", field.label, depth: line.depth, [
             "testId": .string("Sites.field.\(field.key)"), "help": .string(help), "hasUsual": Self.yes(isSet), "shown": .string(shown), "ink": .string(isSet ? "text" : "mutedText"), "colour": .string(css),
             "isNamed": Self.yes(link.title != nil), "isFixed": Self.yes(link == .fixed), "swatch": .string(link == .fixed ? "" : css), "options": .array(options.map(CmsJSON.object)),

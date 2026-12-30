@@ -8,6 +8,8 @@ public struct SiteThemeChange: Identifiable, Equatable, Sendable {
         case colour(name: String, from: String, to: String)
         /// An item uses another colour.
         case link(item: SiteThemeMap.Item, from: String, to: String)
+        /// Words in an item have another size or weight.
+        case lettering(item: SiteThemeMap.Item, from: String, to: String)
         /// A colour (`item` nil) or an item the live theme doesn't have, or has and the draft doesn't.
         case added(String, item: SiteThemeMap.Item?), removed(String, item: SiteThemeMap.Item?)
         /// Anything else in the theme: its type, corners, styles.
@@ -25,6 +27,7 @@ public struct SiteThemeChange: Identifiable, Equatable, Sendable {
         switch what {
         case .colour(let name, _, _): return "colour." + name
         case .link(let item, _, _): return "link." + item.id + (mode == .both ? "" : mode == .dark ? ".dark" : ".light")
+        case .lettering(let item, _, _): return "lettering." + item.id
         case .added(let name, let item): return "added." + (item?.id ?? "colour." + name)
         case .removed(let name, let item): return "removed." + (item?.id ?? "colour." + name)
         case .other(let key): return "other." + key
@@ -36,6 +39,7 @@ public struct SiteThemeChange: Identifiable, Equatable, Sendable {
         switch what {
         case .colour(let name, let from, let to): return "\(name) goes from \(from) to \(to)"
         case .link(let item, let from, let to): return (mode == .both ? "" : mode == .dark ? "In the dark, " : "In the light, ") + "\(item.title) uses \(to) instead of \(from)"
+        case .lettering(let item, let from, let to): return "\(item.title) is \(to) instead of \(from)"
         case .added(let name, let item): return "\(item?.title ?? name) is new"
         case .removed(let name, let item): return "\(item?.title ?? name) is gone"
         case .other(let key): return "The theme's \(SiteThemeWords.title(key).lowercased()) changed"
@@ -74,6 +78,10 @@ public struct SiteThemeChange: Identifiable, Equatable, Sendable {
         }
         for item in new.allItems {
             guard let before = old.item(item.id) else { out.append(.init(what: .added(item.key, item: item), changes: [item.id])); continue }
+            if before.lettering != item.lettering, !dark {
+                func said(_ map: SiteThemeMap) -> String { map.lettering(of: item.id).map { SiteThemeWords.lettering($0.whole) } ?? "as each text has it" }
+                out.append(.init(what: .lettering(item: item, from: said(old), to: said(new)), changes: new.changes(with: item.id).map(\.id)))
+            }
             guard SiteThemeMap.written(before.link) != SiteThemeMap.written(item.link) || before.isSet != item.isSet else { continue }
             func said(_ item: SiteThemeMap.Item, _ map: SiteThemeMap) -> String {
                 if !item.isSet, item.kind == .everySite || before.link == item.link { return "the usual colour" }
@@ -106,6 +114,7 @@ public struct SiteThemeChange: Identifiable, Equatable, Sendable {
         switch what {
         case .colour(let name, _, _): return [["primitives", .key(name)]]
         case .link(let item, _, _): return [["primitives", .key(item.link)]] + place(of: item)
+        case .lettering: return []
         case .added(let name, let item), .removed(let name, let item):
             return item.map(place) ?? [["primitives", .key(name)]]
         case .other(let key): return [[.key(key)]]
@@ -116,18 +125,29 @@ public struct SiteThemeChange: Identifiable, Equatable, Sendable {
         paths.reduce(to ?? .object([:])) { theme, path in theme.setting(path[...], to: from?[path]) ?? .object([:]) }
     }
 
+    /// `to` with this item lettered as in `from`, and the colour it has: the two are changed, and taken back, by themselves.
+    private static func letter(_ item: SiteThemeMap.Item, from: CmsJSON?, to: CmsJSON) -> CmsJSON {
+        guard item.kind == .own || item.kind == .part else { return to }
+        let path: [SiteKey] = [item.kind == .own ? "semantic" : "components", .key(item.key)]
+        return to.setting(path[...], to: (CmsLettering(from?[path]) ?? CmsLettering()).said(by: to[path])) ?? to
+    }
+
     /// The live theme with only this change, for a picture of it before and after.
     public func alone(live: CmsJSON?, draft: CmsJSON?) -> CmsJSON {
+        if case .lettering(let item, _, _) = what { return Self.letter(item, from: draft, to: live ?? .object([:])) }
         // A colour the live theme has already keeps its live value: that it changed is another change.
         let paths = paths(live: live, draft: draft).filter { path in
             if case .link = what, path.first == "primitives" { return live?[path] == nil && draft?[path] != nil }
             return true
         }
-        return Self.copy(paths, from: draft, to: live)
+        let made = Self.copy(paths, from: draft, to: live)
+        if case .link(let item, _, _) = what { return Self.letter(item, from: live, to: made) }
+        return made
     }
 
     /// The draft without this change.
     public func undone(live: CmsJSON?, draft: CmsJSON?) -> CmsJSON {
+        if case .lettering(let item, _, _) = what { return Self.letter(item, from: live, to: draft ?? .object([:])) }
         var paths = paths(live: live, draft: draft)
         if case .link(let item, _, _) = what {
             // The colour made for it goes too, unless something else has come to use it.
@@ -136,6 +156,8 @@ public struct SiteThemeChange: Identifiable, Equatable, Sendable {
             let others = followers.allSatisfy { $0 == nil } || zip(followers, mine).contains { all, isMine in (all ?? []).contains { $0 != item.id || !isMine } }
             paths.removeAll { $0.first == "primitives" && (live?[$0] != nil || others) }
         }
-        return Self.copy(paths, from: live, to: draft)
+        let made = Self.copy(paths, from: live, to: draft)
+        if case .link(let item, _, _) = what { return Self.letter(item, from: draft, to: made) }
+        return made
     }
 }

@@ -441,6 +441,7 @@ struct SiteSettingsRows {
             put("choice", Self.choices(options, none: none, now: now ?? value?.stringValue ?? "", isSet: isSet).merging(["isTheme": Self.yes(isTheme)]) { $1 }) { _, to in (use ?? pick)(to) }
         }
 
+        if ["style", "weight"].contains(field.key), addLettering(field, line, isSet: isSet, help: help) { return }
         switch field.kind {
         case .toggle: put("toggle", ["isOn": Self.yes(value?.boolValue ?? false)]) { _, to in set(to == "true" || !field.asking.isMark ? .bool(to == "true") : nil) }
         case .day: put("day", ["value": .string(words), "shown": .string(SiteDay.words(words) ?? words), "path": .string(Self.name(path)), "hint": .string("Any day")]) { _, to in type(to) }

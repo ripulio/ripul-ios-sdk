@@ -161,7 +161,8 @@ struct SiteLines {
     mutating func addSettings(of piece: SitePiece, without named: Set<String> = [], depth: Int) {
         let fields = context.workspace.catalogue.piece(piece.kind)?.fields.filter { !named.contains($0.key) } ?? []
         // A key that nobody has a name for is still there to be seen.
-        let known = Set(fields.map(\.key)).union(named).union(SitePiece.nodes)
+        // What says that a text has a size of its own is said on its size.
+        let known = Set(fields.map(\.key)).union(named).union(SitePiece.nodes).union(["lettering"])
         let own = fields + piece.json.keys.filter { !known.contains($0) }.sorted().map { .init(key: $0, label: SiteFieldShape.words($0), kind: .value(shape: nil)) }
         let asked = context.asked(own.map { SiteAsked(field: $0, path: piece.path + [.key($0.key)]) })
         let isWhole = context.isOpen(piece.path + ["#more"]), quiet = isWhole ? [] : asked.listed.filter(\.field.asking.isQuiet), listed = asked.listed.filter { isWhole || !$0.field.asking.isQuiet }

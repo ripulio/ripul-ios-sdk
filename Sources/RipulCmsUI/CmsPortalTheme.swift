@@ -265,10 +265,11 @@ public struct CmsPortalThemeConfig: Codable, Equatable {
         spacing = c.lossyDouble(.spacing)
         shape = try? c.decodeIfPresent(Shape.self, forKey: .shape)
         buttons = try? c.decodeIfPresent(Buttons.self, forKey: .buttons)
-        // A style that names a colour the site doesn't have keeps its built-in one.
+        // A style that names a colour the site doesn't have keeps its built-in one. A name that says how its words are lettered
+        // says it here too.
         let tokens = tokens
         func styles(_ key: CodingKeys) -> [String: CmsJSON]? {
-            (try? c.decodeIfPresent([String: CmsJSON].self, forKey: key))?.mapValues(tokens.withoutUnknownColours)
+            (try? c.decodeIfPresent([String: CmsJSON].self, forKey: key))?.mapValues { tokens.lettered(tokens.withoutUnknownColours($0)) }
         }
         listStyles = styles(.listStyles)?.compactMapValues(CmsListStyle.init(json:))
         defaultListStyle = c.lossyString(.defaultListStyle)
@@ -416,6 +417,9 @@ public struct CmsPortalTheme {
     let ownRGBA: [String: CmsRGBA]
     /// The parts the site gives a colour of its own.
     let partRGBA: [CmsThemePart: CmsRGBA]
+    /// How words in the site's own meanings and in its parts are lettered, where its theme says: by `color.jobName`, and by part.
+    package let ownLettering: [String: CmsLettering]
+    let partLettering: [CmsThemePart: CmsLettering]
     /// Brand gradient: the theme's stops (its dark ones when dark), or
     /// accent → primary, at `gradientAngle` CSS degrees.
     package let gradient: LinearGradient
@@ -599,6 +603,8 @@ public struct CmsPortalTheme {
         var parts: [CmsThemePart: CmsRGBA] = [:]
         for part in CmsThemePart.allCases { parts[part] = tokens.part(part, dark: dark).flatMap(colour) }
         partRGBA = parts
+        ownLettering = Dictionary(uniqueKeysWithValues: tokens.semantic.keys.compactMap { name in tokens.lettering(of: name).map { ("color.\(name)", $0) } })
+        partLettering = Dictionary(uniqueKeysWithValues: CmsThemePart.allCases.compactMap { part in tokens.lettering(of: part).map { (part, $0) } })
         // brandGradient (portalTheme.ts): own stops, dark ones when dark, else
         // accent → primary; fewer than two readable stops is no gradient of its own.
         func readable(_ stops: [String]?) -> [CmsRGBA]? {

@@ -486,7 +486,7 @@ public struct CmsAmountListEditor<Actions: View>: View {
                 lines(receipt.lines, rows: receipt.rows)
                 if !shut { addMenu(calculation) }
             case .failure(let problem):
-                Text(problem.localizedDescription).font(theme.font(.subheadline)).foregroundStyle(theme.formError(theme.error))
+                Text(problem.localizedDescription).font(theme.lettered(.formError, theme.font(.subheadline))).foregroundStyle(theme.formError(theme.error))
                 if let calculation { recovery(original, option: calculation.option) }
             }
         }
@@ -679,7 +679,7 @@ public struct CmsAmountListEditor<Actions: View>: View {
 
     private func sheetCard<Content: View>(_ label: String, @ViewBuilder field: () -> Content) -> some View {
         VStack(alignment: .leading, spacing: 6) {
-            Text(label).font(theme.font(size: 14, weight: .medium)).foregroundStyle(theme.formLabel(theme.textSecondary))
+            Text(label).font(theme.lettered(.formLabel, theme.font(size: 14, weight: .medium))).foregroundStyle(theme.formLabel(theme.textSecondary))
             field().font(theme.font(size: 17, weight: .regular)).accessibilityLabel(label)
         }
         .padding(16)
@@ -746,14 +746,15 @@ struct CmsAmountLine: View {
         HStack(alignment: .firstTextBaseline, spacing: 8) {
             VStack(alignment: .leading, spacing: 1) {
                 // The rows' heights are worked out before they are drawn: a long name shrinks rather than taking another line.
-                Text(name).lineLimit(detail == nil ? 2 : 1).minimumScaleFactor(0.7).fixedSize(horizontal: false, vertical: true)
+                Text(name).font(theme.lettered(isTotal ? .formHeading : .formLabel, usual)).foregroundStyle((isTotal ? theme.part(.formHeading) : theme.part(.formLabel)) ?? theme.textPrimary)
+                    .lineLimit(detail == nil ? 2 : 1).minimumScaleFactor(0.7).fixedSize(horizontal: false, vertical: true)
                 if let detail {
                     Text(Self.accented(detail, end: accent, theme.accent))
-                        .font(theme.font(size: 12, weight: .regular)).foregroundStyle(theme.formHint(theme.textSecondary))
+                        .font(theme.lettered(.formHint, theme.font(size: 12, weight: .regular))).foregroundStyle(theme.formHint(theme.textSecondary))
                 }
             }
             Spacer(minLength: 0)
-            Text(amount)
+            Text(amount).font(theme.lettered(isTotal ? .formHeading : .formValue, usual))
                 .foregroundStyle(accentsAmount ? theme.formValue(theme.accent) : theme.textPrimary)
                 .fixedSize()
             if editable {
@@ -761,9 +762,11 @@ struct CmsAmountLine: View {
                     .accessibilityHidden(true)
             }
         }
-        .font(theme.font(size: isTotal ? 16 : 15, weight: isTotal ? .semibold : .regular))
+        .font(usual)
         .foregroundStyle(theme.textPrimary)
     }
+
+    private var usual: Font { theme.font(size: isTotal ? 16 : 15, weight: isTotal ? .semibold : .regular) }
 
     /// The text with its end, when it ends so, in another colour.
     static func accented(_ text: String, end: String?, _ colour: Color) -> AttributedString {

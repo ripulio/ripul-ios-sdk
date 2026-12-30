@@ -1775,7 +1775,7 @@ struct CmsRecordFormSheet: View {
             }
             if position == 0, let loadFailure {
                 Section {
-                    Label(loadFailure, systemImage: "exclamationmark.triangle.fill").foregroundStyle(runtime.theme.formError(Color.ripul(.danger)))
+                    Label(loadFailure, systemImage: "exclamationmark.triangle.fill").cmsLettered(runtime.theme, .formError).foregroundStyle(runtime.theme.formError(Color.ripul(.danger)))
                     Button("Try again") { Task { await runLoad() } }
                 }
             } else if hasSteps {
@@ -1820,7 +1820,7 @@ struct CmsRecordFormSheet: View {
             if let failure, !hasSteps || position == steps.count - 1 {
                 Section {
                     Label(failure, systemImage: "exclamationmark.triangle.fill")
-                        .foregroundStyle(runtime.theme.formError(Color.ripul(.danger)))
+                        .cmsLettered(runtime.theme, .formError).foregroundStyle(runtime.theme.formError(Color.ripul(.danger)))
                         .id(Self.refusal)
                 }
                 .cmsSiteLettering(runtime.theme)
@@ -1876,7 +1876,7 @@ struct CmsRecordFormSheet: View {
                     .fixedSize(horizontal: false, vertical: true)
                 }
                 .accessibilityElement(children: .combine)
-                .font(runtime.theme.font(.subheadline)).foregroundStyle(runtime.theme.formSmallPrint(runtime.theme.textSecondary))
+                .font(runtime.theme.lettered(.formSmallPrint, runtime.theme.font(.subheadline))).foregroundStyle(runtime.theme.formSmallPrint(runtime.theme.textSecondary))
                 .padding(.horizontal, 24).padding(.top, 16)
             }
             lockNote.padding(.horizontal, 24).padding(.top, 16)
@@ -1940,7 +1940,7 @@ struct CmsRecordFormSheet: View {
                 }
                 if let instructions = reviewItem?.spec.instructions {
                     Text(instructions)
-                        .font(runtime.theme.font(size: 13, weight: .regular))
+                        .font(runtime.theme.lettered(.formSmallPrint, runtime.theme.font(size: 13, weight: .regular)))
                         .foregroundStyle(runtime.theme.formSmallPrint(runtime.theme.textSecondary))
                         .multilineTextAlignment(.center)
                         .padding(.horizontal, 12)
@@ -2190,7 +2190,7 @@ struct CmsRecordFormSheet: View {
         HStack(alignment: .top, spacing: 8) {
             VStack(alignment: .leading, spacing: 5) {
                 if let label = item.spec.contextLabel {
-                    Text(label).font(runtime.theme.font(size: 13, weight: .regular)).foregroundStyle(runtime.theme.formSmallPrint(runtime.theme.textSecondary))
+                    Text(label).font(runtime.theme.lettered(.formSmallPrint, runtime.theme.font(size: 13, weight: .regular))).foregroundStyle(runtime.theme.formSmallPrint(runtime.theme.textSecondary))
                 }
                 if let context = item.context {
                     Text(context).font(runtime.theme.font(size: 15, weight: .semibold))
@@ -2348,10 +2348,10 @@ struct CmsRecordFormSheet: View {
                         }
                     } label: {
                         HStack(spacing: 6) {
-                            Text(heading).font(runtime.theme.font(size: 14, weight: .regular))
+                            Text(heading).font(runtime.theme.lettered(.formHeading, runtime.theme.font(size: 14, weight: .regular)))
                             Image(systemName: open ? "chevron.down" : "chevron.right").font(.caption2)
                         }
-                        .foregroundStyle(runtime.theme.formLabel(runtime.theme.textSecondary))
+                        .foregroundStyle(runtime.theme.formHeading(runtime.theme.textSecondary))
                         .padding(.horizontal, 13)
                         .frame(minHeight: 30)
                         .background(runtime.theme.paper, in: Capsule())
@@ -2380,7 +2380,7 @@ struct CmsRecordFormSheet: View {
                 .padding(.top, 20)
             } else {
                 VStack(alignment: .leading, spacing: 37) {
-                    if let heading = section.heading { Text(heading).font(runtime.theme.font(.headline, weight: .semibold)) }
+                    if let heading = section.heading { Text(heading).font(runtime.theme.lettered(.formHeading, runtime.theme.font(.headline, weight: .semibold))).cmsFormHeading(runtime.theme) }
                     ForEach(Array(entries.enumerated()), id: \.offset) { _, entry in cardItem(entry).modifier(entryPlace(entry, in: section, at: index)) }
                 }
                 .padding(.top, 13)
@@ -2400,7 +2400,7 @@ struct CmsRecordFormSheet: View {
                 Image(systemName: "exclamationmark.triangle.fill")
                     .foregroundStyle(runtime.theme.formError(runtime.theme.error))
                 Text(message)
-                    .font(runtime.theme.font(size: 14, weight: .regular))
+                    .font(runtime.theme.lettered(.formError, runtime.theme.font(size: 14, weight: .regular)))
                     .foregroundStyle(runtime.theme.formError(runtime.theme.error))
             }
             if let retry {
@@ -2438,13 +2438,13 @@ struct CmsRecordFormSheet: View {
                 VStack(alignment: .leading, spacing: 12) {
                     VStack(alignment: .leading, spacing: 4) {
                         Text(heading)
-                            .font(runtime.theme.font(size: 16, weight: .semibold))
-                            .foregroundStyle(runtime.theme.textPrimary)
+                            .font(runtime.theme.lettered(.formHeading, runtime.theme.font(size: 16, weight: .semibold)))
+                            .foregroundStyle(runtime.theme.part(.formHeading) ?? runtime.theme.textPrimary)
                             .fixedSize(horizontal: false, vertical: true)
                             .accessibilityAddTraits(.isHeader)
                         if let desc {
                             Text(desc)
-                                .font(runtime.theme.font(size: 13, weight: .medium))
+                                .font(runtime.theme.lettered(.formSmallPrint, runtime.theme.font(size: 13, weight: .medium)))
                                 .foregroundStyle(runtime.theme.formSmallPrint(runtime.theme.textSecondary))
                                 .fixedSize(horizontal: false, vertical: true)
                         }
@@ -2484,8 +2484,8 @@ struct CmsRecordFormSheet: View {
                         } label: {
                             HStack(spacing: 8) {
                                 Text(heading)
-                                    .font(runtime.theme.font(size: 12, weight: .semibold))
-                                    .foregroundStyle(runtime.theme.formLabel(runtime.theme.textSecondary))
+                                    .font(runtime.theme.lettered(.formHeading, runtime.theme.font(size: 12, weight: .semibold)))
+                                    .foregroundStyle(runtime.theme.formHeading(runtime.theme.textSecondary))
                                 Spacer()
                                 if !open, let summary = collapsedSummary(for: section) {
                                     Text(summary)
@@ -2503,12 +2503,12 @@ struct CmsRecordFormSheet: View {
                         .accessibilityAddTraits(.isHeader)
                     } else {
                         Text(heading)
-                            .font(runtime.theme.font(size: 12, weight: .semibold))
-                            .foregroundStyle(runtime.theme.formLabel(runtime.theme.textSecondary))
+                            .font(runtime.theme.lettered(.formHeading, runtime.theme.font(size: 12, weight: .semibold)))
+                            .foregroundStyle(runtime.theme.formHeading(runtime.theme.textSecondary))
                     }
                     if open, let desc = resolvedSectionDescription(section) {
                         Text(desc)
-                            .font(runtime.theme.font(size: 13, weight: .regular))
+                            .font(runtime.theme.lettered(.formSmallPrint, runtime.theme.font(size: 13, weight: .regular)))
                             .foregroundStyle(runtime.theme.formSmallPrint(runtime.theme.textSecondary))
                             .fixedSize(horizontal: false, vertical: true)
                     }
@@ -2584,8 +2584,8 @@ struct CmsRecordFormSheet: View {
 
     private func raisedHeading(_ heading: String, size: CGFloat, weight: Font.Weight) -> some View {
         Text(heading)
-            .font(runtime.theme.font(size: size, weight: weight))
-            .foregroundStyle(runtime.theme.formLabel(runtime.theme.textSecondary))
+            .font(runtime.theme.lettered(.formHeading, runtime.theme.font(size: size, weight: weight)))
+            .foregroundStyle(runtime.theme.formHeading(runtime.theme.textSecondary))
             .accessibilityAddTraits(.isHeader)
     }
 
@@ -2764,12 +2764,12 @@ struct CmsRecordFormSheet: View {
             #endif
         } else {
             VStack(alignment: .leading, spacing: 4) {
-                Text(field.displayLabel).font(runtime.theme.font(.subheadline)).foregroundStyle(runtime.theme.formLabel(runtime.theme.textSecondary))
+                Text(field.displayLabel).font(runtime.theme.lettered(.formLabel, runtime.theme.font(.subheadline))).foregroundStyle(runtime.theme.formLabel(runtime.theme.textSecondary))
                 if field.type == "timestamp", record.values.moment(field.name) != nil {
                     Text(record.values.text(field.name, format: "HH:mm")).font(runtime.theme.font(.title3, weight: .medium)).monospacedDigit()
                     Text(record.values.text(field.name, format: field.detail ?? "d MMM yyyy")).font(runtime.theme.font(.subheadline))
                 } else {
-                    Text(record.displayText(field)).font(runtime.theme.font(.body, weight: .medium))
+                    Text(record.displayText(field)).font(runtime.theme.lettered(.formValue, runtime.theme.font(.body, weight: .medium)))
                 }
             }
             .foregroundStyle(runtime.theme.textPrimary)
@@ -2801,7 +2801,7 @@ struct CmsRecordFormSheet: View {
                     let trimmed = filled.trimmingCharacters(in: .whitespacesAndNewlines)
                     if !trimmed.isEmpty {
                         Text(trimmed)
-                            .font(runtime.theme.font(size: 12, weight: .regular))
+                            .font(runtime.theme.lettered(.formHint, runtime.theme.font(size: 12, weight: .regular)))
                             .foregroundStyle(runtime.theme.formHint(runtime.theme.textSecondary))
                             .fixedSize(horizontal: false, vertical: true)
                             .cmsFormBox(name)
@@ -2848,7 +2848,7 @@ struct CmsRecordFormSheet: View {
                 if let total, let shown = values.summary([total]).first {
                     if inCardSave && reviewItem == nil && lines.isEmpty && total.input == nil && total.detail == nil {
                         VStack(alignment: .leading, spacing: 2) {
-                            Text(shown.label).font(runtime.theme.font(.subheadline, weight: .semibold))
+                            Text(shown.label).font(runtime.theme.lettered(.formLabel, runtime.theme.font(.subheadline, weight: .semibold))).cmsFormLabel(runtime.theme)
                             Text(shown.amount).font(runtime.theme.font(.title2, weight: .bold)).foregroundStyle(runtime.theme.primary)
                         }
                         .opacity(canTapSave ? 1 : 0.45)
@@ -2869,7 +2869,7 @@ struct CmsRecordFormSheet: View {
 
     private func messageText(_ message: (text: String, refused: Bool)) -> some View {
         Text(message.text)
-            .font(runtime.theme.font(size: 13, weight: .regular))
+            .font(runtime.theme.lettered(message.refused ? .formError : .formSmallPrint, runtime.theme.font(size: 13, weight: .regular)))
             .foregroundStyle(message.refused ? runtime.theme.formError(runtime.theme.error) : runtime.theme.formSmallPrint(runtime.theme.textSecondary))
             .fixedSize(horizontal: false, vertical: true)
             .frame(maxWidth: .infinity, alignment: .leading)
@@ -2918,17 +2918,17 @@ struct CmsRecordFormSheet: View {
                 if let symbol = CmsNavIcon.symbol(for: link.icon) {
                     Image(systemName: symbol)
                         .font(.system(size: runs ? 15 : 18, weight: runs ? .medium : .semibold)) // theme-exempt: an SF Symbol's size, not text
-                        .foregroundStyle(runs ? runtime.theme.accent : runtime.theme.primary)
+                        .foregroundStyle(runs ? runtime.theme.formAction(runtime.theme.accent) : runtime.theme.primary)
                         .frame(width: runs ? nil : 28)
                         .accessibilityHidden(true)
                 }
                 VStack(alignment: .leading, spacing: 2) {
                     Text(link.title)
-                        .font(runs ? runtime.theme.font(size: 14, weight: .medium) : runtime.theme.font(size: 16, weight: .semibold))
-                        .foregroundStyle(runs ? runtime.theme.accent : runtime.theme.textPrimary)
+                        .font(runs ? runtime.theme.lettered(.formAction, runtime.theme.font(size: 14, weight: .medium)) : runtime.theme.font(size: 16, weight: .semibold))
+                        .foregroundStyle(runs ? runtime.theme.formAction(runtime.theme.accent) : runtime.theme.textPrimary)
                     if let detail = link.detail, !detail.isEmpty {
                         Text(detail)
-                            .font(runtime.theme.font(size: 13, weight: .regular))
+                            .font(runtime.theme.lettered(.formHint, runtime.theme.font(size: 13, weight: .regular)))
                             .foregroundStyle(runtime.theme.formHint(runtime.theme.textSecondary))
                     }
                 }
@@ -2960,7 +2960,7 @@ struct CmsRecordFormSheet: View {
                 case "none":
                     EmptyView()
                 case "count":
-                    Text(progress.text).font(runtime.theme.words(.footnote)).foregroundStyle(runtime.theme.formSmallPrint(Color.ripul(.textSecondary)))
+                    Text(progress.text).font(runtime.theme.lettered(.formSmallPrint, runtime.theme.words(.footnote))).foregroundStyle(runtime.theme.formSmallPrint(Color.ripul(.textSecondary)))
                         .cmsInspectorID("Cms.recordForm.stepCount")
                 default:
                     ProgressView(value: progress.fraction)
@@ -2968,7 +2968,7 @@ struct CmsRecordFormSheet: View {
                         .cmsInspectorID("Cms.recordForm.stepProgress")
                 }
                 if let title = step.step.title, !title.isEmpty {
-                    Text(values.fill(title)).font(runtime.theme.words(.footnote, weight: .semibold)).foregroundStyle(runtime.theme.formLabel(Color.ripul(.textSecondary)))
+                    Text(values.fill(title)).font(runtime.theme.lettered(.formHeading, runtime.theme.words(.footnote, weight: .semibold))).foregroundStyle(runtime.theme.formHeading(Color.ripul(.textSecondary)))
                         .modifier(CmsOnBandText(color: bandText))
                 }
                 if let question = step.step.question, !question.isEmpty {
@@ -2979,7 +2979,7 @@ struct CmsRecordFormSheet: View {
                         .cmsInspectorID("Cms.recordForm.stepQuestion")
                 }
                 if let description = step.step.description, !description.isEmpty {
-                    Text(values.fill(description)).font(runtime.theme.words(.subheadline)).foregroundStyle(runtime.theme.formSmallPrint(Color.ripul(.textSecondary)))
+                    Text(values.fill(description)).font(runtime.theme.lettered(.formSmallPrint, runtime.theme.words(.subheadline))).foregroundStyle(runtime.theme.formSmallPrint(Color.ripul(.textSecondary)))
                         .fixedSize(horizontal: false, vertical: true)
                 }
             }
@@ -3491,10 +3491,10 @@ struct CmsRecordFormSheet: View {
             HStack {
                 VStack(alignment: .leading, spacing: 7) {
                     Text(page.selector.displayLabel)
-                        .font(runtime.theme.font(size: 14, weight: .regular))
+                        .font(runtime.theme.lettered(.formLabel, runtime.theme.font(size: 14, weight: .regular)))
                         .foregroundStyle(runtime.theme.formLabel(runtime.theme.textSecondary))
                     Text(page.text(draft) ?? "Choose")
-                        .font(runtime.theme.font(size: 18, weight: .medium))
+                        .font(runtime.theme.lettered(.formValue, runtime.theme.font(size: 18, weight: .medium)))
                         .foregroundStyle(runtime.theme.formValue(runtime.theme.accent))
                 }
                 Spacer()
@@ -3517,7 +3517,7 @@ struct CmsRecordFormSheet: View {
             if headingInside, let heading = section.heading {
                 Text(heading)
                     .modifier(sectionPlace(index))
-                    .font(runtime.theme.words(.title3, weight: .bold))
+                    .font(runtime.theme.lettered(.formHeading, runtime.theme.words(.title3, weight: .bold))).cmsFormHeading(runtime.theme)
                     .accessibilityAddTraits(.isHeader)
                     .listRowSeparator(.hidden)
             }
@@ -3545,11 +3545,11 @@ struct CmsRecordFormSheet: View {
                     }
                     .buttonStyle(.plain)
                     .accessibilityAddTraits(.isHeader)
-                    .modifier(CmsOnBandText(color: index == 0 ? bandText : nil))
+                    .modifier(CmsGroupHeading(theme: runtime.theme, onBand: index == 0 ? bandText : nil))
                     .modifier(sectionPlace(index))
                 } else {
                     Text(heading)
-                        .modifier(CmsOnBandText(color: index == 0 ? bandText : nil))
+                        .modifier(CmsGroupHeading(theme: runtime.theme, onBand: index == 0 ? bandText : nil))
                         .modifier(sectionPlace(index))
                 }
             }
@@ -3637,9 +3637,10 @@ struct CmsRecordFormSheet: View {
         let ink = compact ? tileTint : Color.ripul(.textSecondary), name = runtime.theme.formLabel(ink)
         if control == .time && input.look == "inlineValue" {
             HStack {
-                Text(input.displayLabel).foregroundStyle(runtime.theme.formLabel(runtime.theme.textPrimary))
+                Text(input.displayLabel).cmsLettered(runtime.theme, .formLabel).foregroundStyle(runtime.theme.formLabel(runtime.theme.textPrimary))
                 Spacer()
                 Text(empty ? input.placeholder ?? "Choose" : values.text(input.name, format: "HH:mm"))
+                    .cmsLettered(runtime.theme, .formValue)
                     .foregroundStyle(empty ? tileTint : runtime.theme.textPrimary)
                     .padding(.horizontal, 12).padding(.vertical, 6)
                     .background(empty ? Color.clear : runtime.theme.surfaceMuted, in: Capsule())
@@ -3779,20 +3780,20 @@ struct CmsRecordFormSheet: View {
             Button { addItem(to: input) } label: {
                 VStack(spacing: 4) {
                     Image(systemName: "plus.circle.fill").font(.title3)
-                    Text(input.addLabel ?? "Add").font(runtime.theme.words(.subheadline, weight: .semibold))
+                    Text(input.addLabel ?? "Add").font(runtime.theme.lettered(.formAction, runtime.theme.words(.subheadline, weight: .semibold)))
                         .multilineTextAlignment(.center)
                     let count = CmsActionForm.listItems(draft[input.name]).count
                     if count > 0 {
-                        Text("\(count) added").font(runtime.theme.words(.caption)).foregroundStyle(runtime.theme.formHint(Color.ripul(.textSecondary)))
+                        Text("\(count) added").font(runtime.theme.lettered(.formHint, runtime.theme.words(.caption))).foregroundStyle(runtime.theme.formHint(Color.ripul(.textSecondary)))
                     }
                 }
-                .foregroundStyle(runtime.theme.primary)
+                .foregroundStyle(runtime.theme.formAction(runtime.theme.primary))
                 .frame(maxWidth: .infinity, minHeight: 72)
                 .contentShape(shape)
             }
         default:
             VStack(spacing: 2) {
-                Text(input.displayLabel).font(runtime.theme.words(.caption2)).foregroundStyle(runtime.theme.formLabel(Color.ripul(.textSecondary)))
+                Text(input.displayLabel).font(runtime.theme.lettered(.formLabel, runtime.theme.words(.caption2))).foregroundStyle(runtime.theme.formLabel(Color.ripul(.textSecondary)))
                 field(input).labelsHidden()
             }
             .frame(maxWidth: .infinity, minHeight: 72)
@@ -3885,14 +3886,15 @@ struct CmsRecordFormSheet: View {
             } else {
                 HStack(alignment: .firstTextBaseline) {
                     VStack(alignment: .leading, spacing: 2) {
-                        Text(line.label).font(runtime.theme.font(.body, weight: bold ? .bold : .regular))
+                        Text(line.label).font(runtime.theme.lettered(bold ? .formHeading : .formLabel, runtime.theme.font(.body, weight: bold ? .bold : .regular)))
+                            .foregroundStyle((bold ? runtime.theme.part(.formHeading) : runtime.theme.part(.formLabel)) ?? Color.ripul(.text))
                         if let detail = line.detail {
                             Text(CmsAmountLine.accented(detail, end: isPrompt ? changed(detail, prefix: editable?.prefix) : nil, runtime.theme.accent))
-                                .font(runtime.theme.words(.footnote)).foregroundStyle(runtime.theme.formHint(Color.ripul(.textSecondary)))
+                                .font(runtime.theme.lettered(.formHint, runtime.theme.words(.footnote))).foregroundStyle(runtime.theme.formHint(Color.ripul(.textSecondary)))
                         }
                     }
                     Spacer()
-                    Text(line.amount).font(runtime.theme.font(.body, weight: bold ? .bold : .medium)).monospacedDigit()
+                    Text(line.amount).font(runtime.theme.lettered(bold ? .formHeading : .formValue, runtime.theme.font(.body, weight: bold ? .bold : .medium))).monospacedDigit()
                     if editable != nil {
                         Image(systemName: "chevron.right").font(.ripul(.footnote)).foregroundStyle(.ripul(.textTertiary))
                     }
@@ -3999,14 +4001,14 @@ struct CmsRecordFormSheet: View {
         let label = input.displayLabel
         switch CmsActionForm.control(for: input) {
         case .toggle where input.look == "checkbox":
-            Toggle(isOn: boolBinding(input.name)) { CmsFieldName(label) }
+            Toggle(isOn: boolBinding(input.name)) { CmsFieldName(label, isChoice: true) }
                 .toggleStyle(CmsCheckboxStyle(tint: runtime.theme.formSelected(runtime.theme.accent),
                                               font: raisedCards ? runtime.theme.font(.footnote)
                                                                 : runtime.theme.font(.subheadline, weight: .medium),
                                               round: raisedCards || panelSections, compact: raisedCards))
                 .cmsInspectorID("Cms.recordForm.checkbox." + input.name)
         case .toggle:
-            Toggle(isOn: boolBinding(input.name)) { CmsFieldName(label) }
+            Toggle(isOn: boolBinding(input.name)) { CmsFieldName(label, isChoice: true) }
                 .font(runtime.theme.font(.body))
         case .date where input.confirmsDay || opensEmpty(input.name):
             confirmedDay(input)
@@ -4017,7 +4019,7 @@ struct CmsRecordFormSheet: View {
                 let justTime = input.asksTimeOnly || CmsCalendar.current.isDate(range.lowerBound, inSameDayAs: range.upperBound)
                 DatePicker(selection: dateBinding(input.name), in: input.asksTimeOnly ? .distantPast ... .distantFuture : range,
                            displayedComponents: justTime ? [.hourAndMinute] : [.date, .hourAndMinute]) {
-                    Text(label).foregroundStyle(runtime.theme.formLabel(raisedCards ? runtime.theme.textPrimary : .primary))
+                    Text(label).cmsLettered(runtime.theme, .formLabel).foregroundStyle(runtime.theme.formLabel(raisedCards ? runtime.theme.textPrimary : .primary))
                 }
                 .font(raisedCards ? runtime.theme.font(size: 17, weight: .regular) : runtime.theme.font(.body))
             } else if style == .sheet {
@@ -4060,10 +4062,10 @@ struct CmsRecordFormSheet: View {
             } else if isCardStyle {
                 VStack(alignment: .leading, spacing: 6) {
                     Text(label)
-                        .font(runtime.theme.font(size: 12, weight: .semibold))
+                        .font(runtime.theme.lettered(.formLabel, runtime.theme.font(size: 12, weight: .semibold)))
                         .foregroundStyle(runtime.theme.formLabel(runtime.theme.textSecondary))
                     TextField(input.placeholder ?? input.description ?? label, text: textBinding(input.name), prompt: runtime.theme.formPrompt(input.placeholder ?? input.description ?? label), axis: .vertical)
-                        .font(runtime.theme.font(size: 16, weight: .regular))
+                        .font(runtime.theme.lettered(.formValue, runtime.theme.font(size: 16, weight: .regular)))
                         .foregroundStyle(runtime.theme.formValue(runtime.theme.textPrimary))
                         .lineLimit(3...8)
                         .padding(.horizontal, 11)
@@ -4072,7 +4074,7 @@ struct CmsRecordFormSheet: View {
                 }
                 .cmsInspectorID("Cms.recordForm.multiline")
             } else {
-                TextField(label, text: textBinding(input.name), axis: .vertical)
+                TextField(label, text: textBinding(input.name), prompt: runtime.theme.formPrompt(input.placeholder ?? label), axis: .vertical)
                     .lineLimit(3...8)
                     .cmsFormValue(runtime.theme)
                     .cmsInspectorID("Cms.recordForm.multiline")
@@ -4080,7 +4082,7 @@ struct CmsRecordFormSheet: View {
         case .markdown:
             VStack(alignment: .leading, spacing: 6) {
                 Text(label)
-                    .font(runtime.theme.font(size: 12, weight: .semibold))
+                    .font(runtime.theme.lettered(.formLabel, runtime.theme.font(size: 12, weight: .semibold)))
                     .foregroundStyle(runtime.theme.formLabel(runtime.theme.textSecondary))
                 #if os(iOS)
                 if #available(iOS 26.0, *) {
@@ -4174,7 +4176,7 @@ struct CmsRecordFormSheet: View {
                                 .environment(\.cmsAmountMenu, input.amountMenu)
                                 .environment(\.cmsRaisedCards, raisedCards)
                         } else if loaded {
-                            Text("Can't edit \(input.displayLabel) on this record.").foregroundStyle(runtime.theme.formHint(runtime.theme.textSecondary))
+                            Text("Can't edit \(input.displayLabel) on this record.").cmsLettered(runtime.theme, .formHint).foregroundStyle(runtime.theme.formHint(runtime.theme.textSecondary))
                         }
                     } else {
                         build(Binding(get: items, set: { set(input.name, .list($0, removed: [])) }),
@@ -4186,12 +4188,13 @@ struct CmsRecordFormSheet: View {
                     }
                 } else {
                     Text("Open this form in an app that supports \(input.displayLabel).")
-                        .foregroundStyle(runtime.theme.formHint(runtime.theme.textSecondary))
+                        .cmsLettered(runtime.theme, .formHint).foregroundStyle(runtime.theme.formHint(runtime.theme.textSecondary))
                 }
             } else {
                 listItems(input)
                 Button { addItem(to: input) } label: {
                     Label(input.addLabel ?? "Add", systemImage: "plus.circle.fill")
+                        .cmsFormAction(runtime.theme)
                         .frame(minHeight: isCardStyle ? 44 : nil)
                         .contentShape(Rectangle())
                 }
@@ -4305,7 +4308,7 @@ struct CmsRecordFormSheet: View {
                     helpAction: input.helpAction
                 )
                 if format == nil, let detail = hint, !detail.isEmpty {
-                    Text(detail).font(runtime.theme.words(.footnote)).foregroundStyle(runtime.theme.formHint(runtime.theme.textSecondary))
+                    Text(detail).font(runtime.theme.lettered(.formHint, runtime.theme.words(.footnote))).foregroundStyle(runtime.theme.formHint(runtime.theme.textSecondary))
                         .fixedSize(horizontal: false, vertical: true)
                 }
             } else {
@@ -4326,7 +4329,7 @@ struct CmsRecordFormSheet: View {
                                         name: input.name, text: textBinding(input.name).wrappedValue)
                     }
                     }
-                } label: { Text(label).cmsFormLabel(runtime.theme) }
+                } label: { Text(label).cmsLettered(runtime.theme, .formLabel).cmsFormLabel(runtime.theme) }
             }
             #if os(iOS)
             if control == .text, !reviewing, input.address != nil, typedAddress == input.name {
@@ -4363,7 +4366,7 @@ struct CmsRecordFormSheet: View {
                 issueLine(input.excludedDaysMessage ?? "A selected date is unavailable. Choose another date.")
             }
             if let description = input.description, !description.isEmpty {
-                Text(description).font(runtime.theme.font(.footnote)).foregroundStyle(runtime.theme.formHint(runtime.theme.textSecondary))
+                Text(description).font(runtime.theme.lettered(.formHint, runtime.theme.font(.footnote))).foregroundStyle(runtime.theme.formHint(runtime.theme.textSecondary))
             }
         } else { field }
         #else
@@ -4480,7 +4483,7 @@ struct CmsRecordFormSheet: View {
                 CmsKeptLinesField(input: input, theme: runtime.theme, before: baselineText(input.name), text: textBinding(input.name))
             }
         }
-        .font(runtime.theme.font(size: 16, weight: .regular))
+        .font(runtime.theme.lettered(.formValue, runtime.theme.font(size: 16, weight: .regular)))
         .padding(.horizontal, 9)
         .frame(minHeight: 46)
         .background(runtime.theme.surfaceMuted, in: RoundedRectangle(cornerRadius: 8, style: .continuous))
@@ -4589,7 +4592,7 @@ struct CmsRecordFormSheet: View {
 
     private func issueLine(_ text: String) -> some View {
         Label(text, systemImage: "exclamationmark.circle.fill")
-            .font(runtime.theme.words(.footnote))
+            .font(runtime.theme.lettered(.formError, runtime.theme.words(.footnote)))
             .foregroundStyle(runtime.theme.formError(Color.ripul(.danger)))
             .cmsInspectorID("Cms.recordForm.issue")
     }
@@ -4798,13 +4801,13 @@ struct CmsRecordChoicePicker: View {
                 VStack(alignment: .leading, spacing: 3) {
                     CmsChoiceName(mark: option.mark, theme: runtime.theme) {
                         Text(option.label)
-                            .font(runtime.theme.font(size: 16, weight: .semibold))
-                            .foregroundStyle(runtime.theme.textPrimary)
+                            .font(runtime.theme.lettered(.formChoice, runtime.theme.font(size: 16, weight: .semibold)))
+                            .foregroundStyle(runtime.theme.formChoice(runtime.theme.textPrimary))
                             .fixedSize(horizontal: false, vertical: true)
                     }
                     if let desc = option.description, !desc.isEmpty {
                         Text(desc)
-                            .font(runtime.theme.font(size: 13, weight: .regular))
+                            .font(runtime.theme.lettered(.formHint, runtime.theme.font(size: 13, weight: .regular)))
                             .foregroundStyle(runtime.theme.formHint(runtime.theme.textSecondary))
                             .fixedSize(horizontal: false, vertical: true)
                     }
@@ -4852,8 +4855,8 @@ struct CmsRecordChoicePicker: View {
 
     private func choiceFailure(_ message: String, retry: @escaping () -> Void) -> some View {
         VStack(alignment: .leading, spacing: 4) {
-            Text(label).font(runtime.theme.words(.subheadline))
-            Text(message).font(runtime.theme.words(.footnote)).foregroundStyle(runtime.theme.formError(Color.ripul(.danger)))
+            Text(label).font(runtime.theme.lettered(.formLabel, runtime.theme.words(.subheadline))).cmsFormLabel(runtime.theme)
+            Text(message).font(runtime.theme.lettered(.formError, runtime.theme.words(.footnote))).foregroundStyle(runtime.theme.formError(Color.ripul(.danger)))
                 .fixedSize(horizontal: false, vertical: true)
             Button(action: retry) {
                 Label("Try again", systemImage: "arrow.clockwise").frame(minHeight: 44)
@@ -4884,7 +4887,9 @@ struct CmsRecordChoicePicker: View {
                     // Waits on the inputs its params name.
                     LabeledContent {
                         Text("Choose \(on.map { CmsFormText.named(labelFor($0)) }.joined(separator: ", ")) first")
-                            .foregroundStyle(.ripul(.textTertiary))
+                            .cmsLettered(runtime.theme, .formValue)
+                            // Beside answers the site letters, as quiet as "Choose" is on one that can be answered.
+                            .foregroundStyle(runtime.theme.formHint(runtime.theme.partFont(.formValue) == nil ? Color.ripul(.textTertiary) : runtime.theme.textSecondary))
                     } label: { CmsFieldName(label) }
                     .cmsInspectorID("Cms.recordForm.choiceWaiting")
                 case .ready(let params):
@@ -4951,7 +4956,7 @@ struct CmsRecordChoicePicker: View {
         let listed = input.searchable == true || (query?.create != nil && !(resolved == "dropdown" && query?.create?.ask != nil))
         let style = (resolved == "dropdown" && listed ? nil : resolved) ?? (picture != nil || listed ? "list" : "menu")
         switch style == "menu" && listed ? "list" : style {
-        case "menu" where input.look == "inlineValue" && inCard && input.isRequired:
+        case "menu" where input.look == "inlineValue" && inCard && input.isRequired && runtime.theme.partFont(.formValue) == nil:
             LabeledContent {
                 RipulPicker(label, selection: $selection) {
                     if selection.isEmpty { Text(input.placeholder ?? "Choose").tag("") }
@@ -4960,7 +4965,7 @@ struct CmsRecordChoicePicker: View {
                 .labelsHidden().pickerStyle(.menu).tint(runtime.theme.formValue(runtime.theme.accent))
                 .disabled(disabled)
             } label: {
-                Text(label).foregroundStyle(runtime.theme.formLabel(runtime.theme.textSecondary))
+                Text(label).cmsLettered(runtime.theme, .formLabel).foregroundStyle(runtime.theme.formLabel(runtime.theme.textSecondary))
             }
         case "segmented" where input.look == "system" && !typeSize.isAccessibilitySize:
             CmsSystemSegments(theme: runtime.theme, label: label, options: options, selection: $selection)
@@ -5004,7 +5009,7 @@ struct CmsRecordChoicePicker: View {
             VStack(alignment: .leading, spacing: 10) {
                 if !label.isEmpty {
                     Text(label)
-                        .font(runtime.theme.font(size: 14, weight: .regular))
+                        .font(runtime.theme.lettered(.formLabel, runtime.theme.font(size: 14, weight: .regular)))
                         .foregroundStyle(runtime.theme.formLabel(runtime.theme.textSecondary))
                 }
                 if let none = CmsActionForm.emptyChoice(input) {
@@ -5022,7 +5027,7 @@ struct CmsRecordChoicePicker: View {
             // Inline Picker outside a system Form falls back to a wheel.
             VStack(alignment: .leading, spacing: raised ? 18 : 4) {
                 if !raised || input.look != "plain" {
-                    Text(label).font(runtime.theme.font(size: 14, weight: .regular))
+                    Text(label).font(runtime.theme.lettered(.formLabel, runtime.theme.font(size: 14, weight: .regular)))
                         .foregroundStyle(runtime.theme.formLabel(runtime.theme.textSecondary))
                 }
                 if let none = CmsActionForm.emptyChoice(input) {
@@ -5031,7 +5036,7 @@ struct CmsRecordChoicePicker: View {
                 ForEach(options) { cardOption($0, picture) }
             }
         case "inline":
-            let picker = RipulPicker(label, selection: $selection) {
+            let picker = RipulPicker(selection: $selection) {
                 // An optional input's empty choice is the first row, so a choice made can be taken back.
                 if let none = CmsActionForm.emptyChoice(input) {
                     CmsChoiceRow(option: CmsFormChoice(value: "", label: none.label, description: empty?.description, row: [:]),
@@ -5040,7 +5045,7 @@ struct CmsRecordChoicePicker: View {
                 ForEach(options) { option in
                     CmsChoiceRow(option: option, picture: picture, theme: runtime.theme).tag(option.value)
                 }
-            }
+            } label: { CmsFieldName(label) }
             #if os(iOS)
             .pickerStyle(.inline)
             #endif
@@ -5069,7 +5074,8 @@ struct CmsRecordChoicePicker: View {
             NavigationLink { destination } label: { choiceLabel(options) }
             #endif
         default:
-            RipulPicker(label, selection: $selection) {
+            CmsMenuChoice(theme: runtime.theme, label: label, selection: $selection, shown: options.first { $0.value == selection }?.menuLabel ?? (input.isRequired ? "Choose" : empty?.label ?? "None"),
+                          waits: selection.isEmpty && input.isRequired) {
                 // One that has to be answered has nothing to go back to once it is.
                 if !input.isRequired || selection.isEmpty { Text(input.isRequired ? "Choose" : empty?.label ?? "None").tag("") }
                 ForEach(options) { Text($0.menuLabel).tag($0.value) }
@@ -5083,10 +5089,10 @@ struct CmsRecordChoicePicker: View {
             options.first { $0.value == selection }?.label ?? (selection.isEmpty ? "Choose" : selection)
         if input.look == "underline" {
             VStack(alignment: .leading, spacing: 7) {
-                Text(label).font(runtime.theme.font(size: 14, weight: .regular))
+                Text(label).font(runtime.theme.lettered(.formLabel, runtime.theme.font(size: 14, weight: .regular)))
                     .foregroundStyle(runtime.theme.formLabel(fullScreen ? runtime.theme.accent : runtime.theme.textSecondary))
                 HStack {
-                    Text(answer).font(runtime.theme.font(size: 18, weight: .medium))
+                    Text(answer).font(runtime.theme.lettered(.formValue, runtime.theme.font(size: 18, weight: .medium)))
                         .foregroundStyle(fullScreen && selection.isEmpty ? runtime.theme.formHint(runtime.theme.textSecondary) : runtime.theme.formValue(runtime.theme.accent))
                     Spacer()
                     if inCard && !fullScreen {
@@ -5095,7 +5101,7 @@ struct CmsRecordChoicePicker: View {
                 }
                 CmsFormLine(theme: runtime.theme)
                 if let hint = note ?? (fullScreen && selection.isEmpty ? input.description : nil), !hint.isEmpty {
-                    Text(hint).font(runtime.theme.words(.footnote)).foregroundStyle(runtime.theme.formHint(runtime.theme.textSecondary))
+                    Text(hint).font(runtime.theme.lettered(.formHint, runtime.theme.words(.footnote))).foregroundStyle(runtime.theme.formHint(runtime.theme.textSecondary))
                 }
             }
             .padding(.vertical, 6)
@@ -5104,13 +5110,13 @@ struct CmsRecordChoicePicker: View {
             VStack(alignment: .leading, spacing: 6) {
                 if input.look != "plain" && !label.isEmpty {
                     Text(label)
-                        .font(runtime.theme.font(size: 12, weight: .semibold))
+                        .font(runtime.theme.lettered(.formLabel, runtime.theme.font(size: 12, weight: .semibold)))
                         .foregroundStyle(runtime.theme.formLabel(runtime.theme.textSecondary))
                 }
                 HStack(spacing: 8) {
                     Text(answer)
-                        .font(runtime.theme.font(size: 15, weight: selection.isEmpty ? .regular : .medium))
-                        .foregroundStyle(selection.isEmpty ? runtime.theme.formHint(runtime.theme.textSecondary) : runtime.theme.textPrimary)
+                        .font(runtime.theme.lettered(.formValue, runtime.theme.font(size: 15, weight: selection.isEmpty ? .regular : .medium)))
+                        .foregroundStyle(selection.isEmpty ? runtime.theme.formHint(runtime.theme.textSecondary) : runtime.theme.formValue(runtime.theme.textPrimary))
                     Spacer()
                     Image(systemName: "chevron.right")
                         .font(.system(size: 13, weight: .semibold))
@@ -5122,7 +5128,10 @@ struct CmsRecordChoicePicker: View {
                 .contentShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
             }
         } else {
-            LabeledContent { Text(answer).foregroundStyle(.ripul(.textSecondary)) } label: { CmsFieldName(label) }
+            LabeledContent {
+                Text(answer).cmsLettered(runtime.theme, .formValue)
+                    .foregroundStyle(selection.isEmpty ? runtime.theme.formHint(Color.ripul(.textSecondary)) : runtime.theme.formValue(Color.ripul(.textSecondary)))
+            } label: { CmsFieldName(label) }
                 // All of the row, and not its words alone: a plain button is pressed where something is drawn.
                 .contentShape(Rectangle())
         }
@@ -5179,12 +5188,12 @@ private struct CmsChoiceRow: View {
             VStack(alignment: .leading, spacing: 2) {
                 CmsChoiceName(mark: option.mark, theme: theme) {
                     Text(option.label)
-                        .font(raised ? theme.font(.headline, weight: .semibold, size: 18) : theme.font(.body))
-                        .foregroundStyle(theme.textPrimary)
+                        .font(theme.lettered(.formChoice, raised ? theme.font(.headline, weight: .semibold, size: 18) : theme.font(.body)))
+                        .foregroundStyle(theme.formChoice(theme.textPrimary))
                 }
                 if let description = option.description {
                     Text(description)
-                        .font(theme.font(.footnote))
+                        .font(theme.lettered(.formHint, theme.font(.footnote)))
                         .foregroundStyle(theme.formHint(theme.textSecondary))
                 }
             }
@@ -5314,7 +5323,7 @@ public struct CmsChoiceListScreen: View {
     private var rows: some View {
         List {
             if let failure {
-                Section { Label(failure, systemImage: "exclamationmark.triangle.fill").foregroundStyle(runtime.theme.formError(Color.ripul(.danger))) }
+                Section { Label(failure, systemImage: "exclamationmark.triangle.fill").cmsLettered(runtime.theme, .formError).foregroundStyle(runtime.theme.formError(Color.ripul(.danger))) }
             }
             if let create, CmsFormSteps.offersCreate(search, labels: options.map(\.label)) {
                 Section {
@@ -5334,7 +5343,7 @@ public struct CmsChoiceListScreen: View {
                     ForEach(part.choices) { row($0) }
                 } header: {
                     if let heading = part.heading {
-                        Text(heading).font(runtime.theme.font(.footnote, weight: .semibold)).foregroundStyle(runtime.theme.formLabel(runtime.theme.textSecondary)).textCase(nil)
+                        Text(heading).font(runtime.theme.lettered(.formHeading, runtime.theme.font(.footnote, weight: .semibold))).foregroundStyle(runtime.theme.formHeading(runtime.theme.textSecondary)).textCase(nil)
                     }
                 }
             }
@@ -5848,15 +5857,15 @@ struct CmsDateSetField: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
             HStack(alignment: .firstTextBaseline) {
-                Text(input.displayLabel).font(theme.words(.body, weight: .semibold)).cmsFormLabel(theme)
+                Text(input.displayLabel).font(theme.lettered(.formLabel, theme.words(.body, weight: .semibold))).cmsFormLabel(theme)
                 Spacer()
                 if free, !chosen.isEmpty {
                     Text(chosen.count == 1 ? "1 day" : "\(chosen.count) days")
-                        .font(theme.words(.footnote)).foregroundStyle(theme.formHint(Color.ripul(.textSecondary))).monospacedDigit()
+                        .font(theme.lettered(.formHint, theme.words(.footnote))).foregroundStyle(theme.formHint(Color.ripul(.textSecondary))).monospacedDigit()
                         .cmsInspectorID("Cms.recordForm.dateSet.count")
                 } else if !days.isEmpty {
                     Text("\(chosen.count) of \(days.count)")
-                        .font(theme.words(.footnote)).foregroundStyle(theme.formHint(Color.ripul(.textSecondary))).monospacedDigit()
+                        .font(theme.lettered(.formHint, theme.words(.footnote))).foregroundStyle(theme.formHint(Color.ripul(.textSecondary))).monospacedDigit()
                         .cmsInspectorID("Cms.recordForm.dateSet.count")
                 }
             }
@@ -5864,12 +5873,12 @@ struct CmsDateSetField: View {
                 freePicker
             } else if days.isEmpty {
                 Text("Choose the dates first.")
-                    .font(theme.words(.subheadline)).foregroundStyle(theme.formHint(Color.ripul(.textSecondary)))
+                    .font(theme.lettered(.formHint, theme.words(.subheadline))).foregroundStyle(theme.formHint(Color.ripul(.textSecondary)))
             } else {
                 picker
             }
             if let description = input.description, !description.isEmpty {
-                Text(description).font(theme.words(.footnote)).foregroundStyle(theme.formHint(Color.ripul(.textSecondary)))
+                Text(description).font(theme.lettered(.formHint, theme.words(.footnote))).foregroundStyle(theme.formHint(Color.ripul(.textSecondary)))
             }
         }
         .padding(.vertical, 4)
@@ -5935,10 +5944,10 @@ private struct CmsUnderlinedValue: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 7) {
-            Text(label).font(theme.font(.subheadline)).foregroundStyle(theme.formLabel(.secondary))
+            Text(label).font(theme.lettered(.formLabel, theme.font(.subheadline))).foregroundStyle(theme.formLabel(.secondary))
             HStack(spacing: 6) {
                 if let image { Image(cmsPlatformImage: image).resizable().frame(width: 24, height: 24) }
-                Text(value).font(theme.font(.body, weight: .medium)).foregroundStyle(tint)
+                Text(value).font(theme.lettered(.formValue, theme.font(.body, weight: .medium))).foregroundStyle(tint)
                     .lineLimit(1).minimumScaleFactor(0.8)
                 Spacer(minLength: 0)
                 Image(systemName: "chevron.right").font(.footnote.weight(.medium)).foregroundStyle(.secondary)
@@ -6074,7 +6083,7 @@ struct CmsDropdownChoice: View {
         layout {
             if (!capsule || compact) && !underlined && !header {
                 Text(label)
-                    .font(runtime.theme.words(.footnote, weight: .semibold))
+                    .font(runtime.theme.lettered(.formLabel, runtime.theme.words(.footnote, weight: .semibold)))
                     .foregroundStyle(runtime.theme.formLabel(horizontal ? runtime.theme.accent : Color.ripul(.textSecondary)))
                     .padding(.leading, compact && capsule ? 0 : 4)
             }
@@ -6193,7 +6202,7 @@ struct CmsDropdownChoice: View {
                                     .font(runtime.theme.words(.body, weight: .medium))
                                     .foregroundStyle(.ripul(.text))
                                 if let line = empty?.description {
-                                    Text(line).font(runtime.theme.words(.footnote)).foregroundStyle(runtime.theme.formHint(Color.ripul(.textSecondary)))
+                                    Text(line).font(runtime.theme.lettered(.formHint, runtime.theme.words(.footnote))).foregroundStyle(runtime.theme.formHint(Color.ripul(.textSecondary)))
                                 }
                             }
                             Spacer(minLength: 8)
@@ -6323,7 +6332,7 @@ struct CmsDropdownChoice: View {
                         .lineLimit(lines)
                 }
                 if let description = detail ?? (describes ? option.description : nil) {
-                    Text(description).font(runtime.theme.words(.footnote)).foregroundStyle(runtime.theme.formHint(Color.ripul(.textSecondary))).lineLimit(lines)
+                    Text(description).font(runtime.theme.lettered(.formHint, runtime.theme.words(.footnote))).foregroundStyle(runtime.theme.formHint(Color.ripul(.textSecondary))).lineLimit(lines)
                 }
             }
             .multilineTextAlignment(.leading)
@@ -6375,15 +6384,15 @@ struct CmsDropdownChoice: View {
                     .accessibilityHidden(true)
             }
             VStack(alignment: .leading, spacing: 1) {
-                Text(label).font(runtime.theme.font(size: 14, weight: .regular)).foregroundStyle(runtime.theme.formLabel(runtime.theme.textSecondary))
+                Text(label).font(runtime.theme.lettered(.formLabel, runtime.theme.font(size: 14, weight: .regular))).foregroundStyle(runtime.theme.formLabel(runtime.theme.textSecondary))
                 HStack(spacing: 6) {
                     VStack(alignment: .leading, spacing: 1) {
                         let title = shown?.title ?? placeholder ?? "Choose"
                         Text(title)
-                            .font(runtime.theme.font(size: 18, weight: .bold)).foregroundStyle(ink)
+                            .font(runtime.theme.lettered(.formValue, runtime.theme.font(size: 18, weight: .bold))).foregroundStyle(ink)
                             .cmsWholeWords(title)
                         if let line = shown?.subtitle {
-                            Text(line).font(runtime.theme.font(size: 13, weight: .regular)).foregroundStyle(runtime.theme.formHint(runtime.theme.textSecondary))
+                            Text(line).font(runtime.theme.lettered(.formHint, runtime.theme.font(size: 13, weight: .regular))).foregroundStyle(runtime.theme.formHint(runtime.theme.textSecondary))
                         }
                     }
                     if !locked {
@@ -6439,19 +6448,19 @@ struct CmsDropdownChoice: View {
             VStack(alignment: .leading, spacing: 2) {
                 let emptyShown = display == nil && allowsNone && empty != nil
                 Text(display?.title ?? (emptyShown ? empty!.label : placeholder ?? "Choose"))
-                    .font(runtime.theme.words(.body, weight: .semibold))
+                    .font(runtime.theme.lettered(.formValue, runtime.theme.words(.body, weight: .semibold)))
                     .foregroundStyle(display == nil && !emptyShown ? runtime.theme.formHint(Color.ripul(.textSecondary)) :
                                         (capsule ? runtime.theme.formValue(runtime.theme.accent) : Color.ripul(.text)))
                     .lineLimit(readOnly ? nil : 1)
                     .minimumScaleFactor(paired ? 0.82 : 1)
                 if hasSubtitle, let description = display?.subtitle {
                     Text(description)
-                        .font(runtime.theme.words(.footnote))
+                        .font(runtime.theme.lettered(.formHint, runtime.theme.words(.footnote)))
                         .foregroundStyle(runtime.theme.formHint(Color.ripul(.textSecondary)))
                         .lineLimit(readOnly ? nil : 1)
                 } else if emptyShown, let description = empty?.description {
                     Text(description)
-                        .font(runtime.theme.words(.footnote))
+                        .font(runtime.theme.lettered(.formHint, runtime.theme.words(.footnote)))
                         .foregroundStyle(runtime.theme.formHint(Color.ripul(.textSecondary)))
                         .lineLimit(readOnly ? nil : 1)
                 }

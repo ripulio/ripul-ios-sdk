@@ -297,23 +297,30 @@ final class CmsParityFeaturesTests: XCTestCase {
     }
 
     func testCardsAnimatedCarouselInitialColumnAndFromColumn() {
-        // animateHeight defaults to true, and supports explicit false opt-out.
+        // animateHeight defaults to true, stopPerCard defaults to false, and both are configurable.
         let defaultProps = CmsCardsProps(["items": .array([])])
         XCTAssertTrue(defaultProps.carousel.animateHeight)
+        XCTAssertFalse(defaultProps.carousel.stopPerCard)
 
         let optOutProps = CmsCardsProps([
-            "carousel": .object(["animateHeight": .bool(false), "initialColumn": .string("is_current")]),
+            "carousel": .object([
+                "animateHeight": .bool(false),
+                "initialColumn": .string("is_current"),
+                "stopPerCard": .bool(true),
+            ]),
             "items": .array([]),
         ])
         XCTAssertFalse(optOutProps.carousel.animateHeight)
         XCTAssertEqual(optOutProps.carousel.initialColumn, "is_current")
+        XCTAssertTrue(optOutProps.carousel.stopPerCard)
 
         // Per-group carousel inherits unspecified options from block carousel.
-        let parent = CmsCardsProps.Carousel(indicator: "both", sharedSurface: true, animateHeight: true)
+        let parent = CmsCardsProps.Carousel(indicator: "both", sharedSurface: true, animateHeight: true, stopPerCard: true)
         let merged = CmsCardsProps.Carousel(["indicator": .string("dots"), "initialColumn": .string("is_current")], fallback: parent)
         XCTAssertEqual(merged.indicator, "dots")
         XCTAssertTrue(merged.sharedSurface)
         XCTAssertTrue(merged.animateHeight)
+        XCTAssertTrue(merged.stopPerCard)
         XCTAssertEqual(merged.initialColumn, "is_current")
 
         // fromColumn expands a nested array-of-objects column from a summary row into cards, and initialCardID picks the truthy middle row.

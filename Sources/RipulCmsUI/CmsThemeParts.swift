@@ -32,8 +32,14 @@ extension CmsPortalTheme {
     func formSelected(_ usual: Color) -> Color { part(.formSelected) ?? usual }
     /// What has been entered or chosen in a field: the site's own (`form.value`), else `usual`.
     func formValue(_ usual: Color) -> Color { part(.formValue) ?? usual }
-    /// A field's name, and a heading over several: the site's own (`form.label`), else `usual`.
+    /// The heading over several fields: the site's own (`form.heading`), else what it calls a field's name in, else `usual`.
+    func formHeading(_ usual: Color) -> Color { part(.formHeading) ?? part(.formLabel) ?? usual }
+    /// A field's name: the site's own (`form.label`), else `usual`.
     func formLabel(_ usual: Color) -> Color { part(.formLabel) ?? usual }
+    /// What a switch, a tick box or a choice says: the site's own (`form.choice`), else `usual`.
+    func formChoice(_ usual: Color) -> Color { part(.formChoice) ?? usual }
+    /// Words on a form that do something when they are tapped: the site's own (`form.action`), else `usual`.
+    func formAction(_ usual: Color) -> Color { part(.formAction) ?? usual }
     /// What an empty field says, and the line that explains one: the site's own (`form.hint`), else `usual`.
     func formHint(_ usual: Color) -> Color { part(.formHint) ?? usual }
     /// Words about the whole form, or a part of it: the site's own (`form.smallPrint`), else `usual`.
@@ -44,29 +50,120 @@ extension CmsPortalTheme {
     func formError(_ usual: Color) -> Color { part(.formError) ?? usual }
     /// An empty field's words in the site's colour for them. Nil where it names none, and the field shows its title as the system does.
     func formPrompt(_ words: String) -> Text? { part(.formHint).map { Text(verbatim: words).foregroundStyle($0) } }
+    // MARK: Lettering
+
+    /// Words in one of a form's parts, lettered as the theme has it, else in `usual`, which is what each place always had.
+    func lettered(_ part: CmsThemePart, _ usual: Font) -> Font { partFont(part) ?? usual }
+
+    /// Nil where the theme says nothing of how the part is lettered.
+    func partFont(_ part: CmsThemePart) -> Font? { partLettering[part].map { font($0) } }
+
+    /// How a text of a layout is lettered by the name of its colour. Nil where that says nothing, or the text asks for its own.
+    func lettering(of node: CmsPrimitive) -> CmsLettering? {
+        guard !isHostTheme, !node.ownLettering, case .role(let role)? = node.color else { return nil }
+        return ownLettering[role.rawValue]
+    }
+
+    /// It grows with the phone's text size as the nearest of the system's own sizes does.
+    func font(_ lettering: CmsLettering) -> Font {
+        let size = lettering.size ?? 17, style = CmsPrimitiveDrawnBody.textStyle(CmsLettering.style(near: size)), weight = CmsLettering.weight(lettering.weight) ?? .regular
+        guard fontFamily == nil else { return font(size: size, weight: weight, relativeTo: style) }
+        return CmsPrimitives.textStyles.values.contains(size) && size < 40 ? .system(style, weight: weight) : .system(size: size, weight: weight)
+    }
+
     /// The words on a form's Save, readable on the site's own fill for it (`form.save`), else white.
     var formSaveInk: Color { partRGBA[.formSave]?.contrastText.color ?? .white } // theme-exempt: ink on the brand colour, as it always was
 }
 
-/// The site's own colours for a field's name and for an empty field's words, for the rows in a form that have no theme to ask.
+/// The site's own colours and lettering for a field's name, its answer and an empty one's words, for the rows in a form that have
+/// no theme to ask.
 struct CmsFormInk: Equatable {
     var label: Color?
     var hint: Color?
+    var choice: Color?
+    var value: Color?
+    var labelFont: Font?
+    var choiceFont: Font?
+    var valueFont: Font?
+}
+
+extension CmsLettering {
+    static func weight(_ name: String?) -> Font.Weight? {
+        switch name {
+        case "regular": .regular
+        case "medium": .medium
+        case "semibold": .semibold
+        case "bold": .bold
+        default: nil
+        }
+    }
 }
 
 extension EnvironmentValues {
     @Entry var cmsFormInk = CmsFormInk()
 }
 
-/// A field's name on a row of the system's own, such as a switch: in the site's colour for it (`form.label`), else the row's.
+/// A field's name on a row of the system's own: as the site has one (`form.label`), else the row's. A switch says something, and
+/// is what a person chooses (`form.choice`).
 struct CmsFieldName: View {
     let words: String
+    var isChoice = false
     @Environment(\.cmsFormInk) private var ink
+    @Environment(\.font) private var font
 
-    init(_ words: String) { self.words = words }
+    init(_ words: String, isChoice: Bool = false) { (self.words, self.isChoice) = (words, isChoice) }
 
     var body: some View {
-        if let label = ink.label { Text(words).foregroundStyle(label) } else { Text(words) }
+        let words = Text(words).font((isChoice ? ink.choiceFont : ink.labelFont) ?? font)
+        if let colour = isChoice ? ink.choice : ink.label { words.foregroundStyle(colour) } else { words }
+    }
+}
+
+/// A heading over a group of the system's own rows, lettered and coloured as the theme has one (`form.heading`), else the system's.
+/// The first can lie on the page's header, where it keeps the ink that is read there.
+struct CmsGroupHeading: ViewModifier {
+    let theme: CmsPortalTheme
+    let onBand: Color?
+
+    func body(content: Content) -> some View {
+        // Older phones draw such a heading in capitals, which is no way to have a large one.
+        if let font = theme.partFont(.formHeading) { inked(content.font(font).textCase(nil)) } else { inked(content) }
+    }
+
+    @ViewBuilder
+    private func inked(_ words: some View) -> some View { if let onBand { words.foregroundStyle(onBand) } else { words.cmsFormHeading(theme) } }
+}
+
+/// One of a few choices, from a menu opposite its name. The system draws what is chosen its own way, whatever font is around it, so
+/// where the theme letters answers (`form.value`) the row is drawn here.
+struct CmsMenuChoice<Choices: View>: View {
+    let theme: CmsPortalTheme
+    let label: String
+    @Binding var selection: String
+    /// What is chosen, or what stands there until something is.
+    let shown: String
+    var waits = false
+    @ViewBuilder let choices: () -> Choices
+
+    var body: some View {
+        if let font = theme.partFont(.formValue) {
+            RipulMenu {
+                RipulMenuPicker(selection: $selection, content: choices) { Text(label) }
+            } label: {
+                LabeledContent {
+                    HStack(spacing: 4) {
+                        Text(shown).font(font).multilineTextAlignment(.trailing)
+                        Image(systemName: "chevron.up.chevron.down").font(.system(size: 11, weight: .medium)).accessibilityHidden(true) // theme-exempt: an SF Symbol's size, not text
+                    }
+                    .foregroundStyle(waits ? theme.formHint(theme.textSecondary) : theme.formValue(theme.accent))
+                } label: { CmsFieldName(label) }
+                .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .accessibilityLabel(label).accessibilityValue(shown)
+        } else {
+            RipulPicker(label, selection: $selection, content: choices)
+        }
     }
 }
 
@@ -88,10 +185,28 @@ extension View {
         if let ink = theme.part(.formLabel) { foregroundStyle(ink) } else { self }
     }
 
+    /// Words in one of a form's parts that take their font from around them, lettered as the theme has it.
+    func cmsLettered(_ theme: CmsPortalTheme, _ part: CmsThemePart) -> some View {
+        transformEnvironment(\.font) { font in if let own = theme.partFont(part) { font = own } }
+    }
+
+    /// A heading over fields where nothing else colours it, in the site's colour for it (`form.heading`).
+    @ViewBuilder
+    func cmsFormHeading(_ theme: CmsPortalTheme) -> some View {
+        if let ink = theme.part(.formHeading) { foregroundStyle(ink) } else { self }
+    }
+
+    /// Words that do something, with what stands beside them, as the theme has such words (`form.action`).
+    @ViewBuilder
+    func cmsFormAction(_ theme: CmsPortalTheme) -> some View {
+        if let ink = theme.part(.formAction) { cmsLettered(theme, .formAction).foregroundStyle(ink) } else { cmsLettered(theme, .formAction) }
+    }
+
     /// A form's fields: what is ticked, chosen or switched on in the site's colour for it, else its
     /// primary. Put it on the fields, not on the whole form: a form's buttons have parts of their own.
     func cmsFormFields(_ theme: CmsPortalTheme) -> some View {
-        tint(theme.formSelected(theme.primary)).environment(\.cmsFormInk, .init(label: theme.part(.formLabel), hint: theme.part(.formHint)))
+        tint(theme.formSelected(theme.primary)).environment(\.cmsFormInk, .init(label: theme.part(.formLabel), hint: theme.part(.formHint), choice: theme.part(.formChoice), value: theme.part(.formValue),
+                                                                                                         labelFont: theme.partFont(.formLabel), choiceFont: theme.partFont(.formChoice), valueFont: theme.partFont(.formValue)))
     }
 
     /// A form's Save, filled with the site's colour for it (`form.save`).
@@ -119,7 +234,7 @@ extension View {
     /// Words entered or chosen in a field, in the site's colour for them (`form.value`).
     @ViewBuilder
     func cmsFormValue(_ theme: CmsPortalTheme) -> some View {
-        if let ink = theme.part(.formValue) { foregroundStyle(ink) } else { self }
+        if let ink = theme.part(.formValue) { cmsLettered(theme, .formValue).foregroundStyle(ink) } else { cmsLettered(theme, .formValue) }
     }
 }
 

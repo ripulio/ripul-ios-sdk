@@ -120,7 +120,7 @@ struct SiteThemeRows {
     /// Everything on the panel, and which of its cards there are.
     func panel(showsWhere: Bool, showsWires: Bool, isRefused: Bool) -> Row {
         var row: Row = ["why": .string(""), "mixTitle": .string("Mix it"), "mixWhy": .string(""), "back": .string("")]
-        for card in ["hasDrift", "canSplit", "hasMixTitle", "hasWires", "showsWires", "hasBack", "hasWhy", "hasLinks", "isColour", "isItem", "hasPalette", "hasMix", "hasFollows", "hasPlaces", "canUsual", "hasMissed", "isStart", "isDark", "isTitled", "compares", "isRefused"] { row[card] = Self.yes(false) }
+        for card in ["hasDrift", "canSplit", "hasMixTitle", "hasWires", "showsWires", "hasBack", "hasWhy", "hasLinks", "isColour", "isItem", "hasPalette", "hasMix", "hasFollows", "hasPlaces", "canUsual", "hasMissed", "isStart", "isDark", "isTitled", "compares", "isRefused", "hasLettering", "canLetter"] { row[card] = Self.yes(false) }
         switch pick {
         case .item(let id): if let item = map.item(id) { add(item, showsWires, to: &row) }
         case .colour(let id):
@@ -176,8 +176,35 @@ struct SiteThemeRows {
             "paletteMore": .string(all.count > most ? "and \(all.count - most) more, in the list of colours" : ""),
             "canUsual": Self.yes(item.isSet && (item.kind == .everySite || item.kind == .part)),
         ]) { $1 }
+        addLettering(item, to: &row)
         // On the larger panel they are in the choice's own words.
         if studio.reach != .item, !studio.isOpen { addFollows(scope.changes(with: studio.reach).filter { $0.id != item.id }, title: "These change too", to: &row) }
+    }
+
+    /// The parts of a form that are words.
+    private static let words = Set([CmsThemePart.formHeading, .formLabel, .formChoice, .formValue, .formAction, .formHint, .formSmallPrint, .formError].map(SiteThemeMap.id(of:)))
+    static let weights = [("regular", "Regular"), ("medium", "Medium"), ("semibold", "Semibold"), ("bold", "Bold")]
+
+    /// How large and how heavy its words are, for something that has any, and where it has that from.
+    private func addLettering(_ item: SiteThemeMap.Item, to row: inout Row) {
+        guard item.kind == .part ? Self.words.contains(item.id) : item.kind == .own && (map.lettering(of: item.id) != nil || (studio.uses?.use(of: item.id).words ?? 0) > 0) else { return }
+        let target = studio.lettered.flatMap(map.item), shown = target ?? item, has = map.lettering(of: shown.id), above = map.path(from: shown.id).lazy.compactMap(map.item).first
+        // Those with their own are left as they are, whatever this one is given.
+        let apart = map.changes(with: shown.id).filter { $0.id != shown.id && $0.lettering != nil }.map(\.title)
+        let kept = apart.isEmpty ? "" : apart.count > 3 ? " \(apart.count) others that follow it have their own, and keep it." : " \(apart.formatted(.list(type: .and))) \(apart.count == 1 ? "has its own, and keeps it" : "have their own, and keep it")."
+        let why = target == nil ? "Size and weight go by name. Choose “\(studio.scope?.words(.item, uses: studio.uses)?.title ?? item.title)” above to change them."
+            : has == nil ? "Each text has its own now. Set one here, and they all have it."
+            : shown.lettering == nil ? "From “\(has.flatMap { map.item($0.size?.from ?? $0.weight?.from ?? "") }?.title ?? "")”, which it follows. Changed here, it is this one’s own.\(kept)"
+            : "Wherever a page says “\(shown.title)”.\(kept)"
+        // Where there is little room, only what can't be seen beside it.
+        let note = target == nil || has == nil ? why : shown.lettering == nil ? "From “\(has.flatMap { map.item($0.size?.from ?? $0.weight?.from ?? "") }?.title ?? "")”" : ""
+        let again = shown.lettering == nil || target == nil ? nil : above.flatMap { map.lettering(of: $0.id) == nil ? nil : "Follow “\($0.title)” Again" }
+        row.merge([
+            "hasLettering": Self.yes(true), "canLetter": Self.yes(target != nil), "letterWhy": .string(why), "letterNote": .string(note), "again": .string(again ?? ""), "unletter": .string(again ?? (shown.lettering == nil || target == nil ? "" : "Leave It to Each Text")),
+            "size": .string(has?.size.map { SiteThemeWords.lettering(CmsLettering(size: $0.value)) } ?? "Varies"), "sizeNow": .number(has?.size?.value ?? 17), "sizeInk": .string(shown.lettering?.size == nil ? "mutedText" : "text"),
+            "weight": .string(Self.weights.first { $0.0 == has?.weight?.value }?.1 ?? "Varies"), "weightInk": .string(shown.lettering?.weight == nil ? "mutedText" : "text"),
+            "weights": .array(Self.weights.map { .object(["id": .string($0.0), "label": .string($0.1), "isChosen": Self.yes($0.0 == has?.weight?.value)]) }),
+        ]) { $1 }
     }
 
     private func addFollows(_ all: [SiteThemeMap.Item], title: String, to row: inout Row) {

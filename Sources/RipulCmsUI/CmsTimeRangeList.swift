@@ -57,8 +57,8 @@ struct CmsTimeRangeList: View {
                     rows = visibleRows + [[:]]
                 } label: {
                     Text("+ " + (input.addLabel ?? "Add another"))
-                        .font(theme.font(size: 15, weight: .semibold))
-                        .foregroundStyle(theme.accent).frame(minHeight: 34)
+                        .font(theme.lettered(.formAction, theme.font(size: 15, weight: .semibold)))
+                        .foregroundStyle(theme.formAction(theme.accent)).frame(minHeight: 34)
                 }
                 .buttonStyle(.plain)
                 .cmsInspectorID("Cms.timeRanges.add")
@@ -111,7 +111,7 @@ struct CmsTimeRangeList: View {
             }
             if conflict {
                 Text(input.excludedDaysMessage ?? "A selected day is unavailable.")
-                    .font(theme.font(.footnote)).foregroundStyle(theme.formError(theme.error))
+                    .font(theme.lettered(.formError, theme.font(.footnote))).foregroundStyle(theme.formError(theme.error))
             }
         }
         .buttonStyle(.plain)

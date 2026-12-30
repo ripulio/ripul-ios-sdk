@@ -9,6 +9,9 @@ import Foundation
 //               primitive, or to another meaning: `recordPending`: `warning`.
 //   parts       `components`: what the CMS draws by itself, such as the selected tab.
 //
+// A meaning or a part may also say how large and how heavy words in it are (`size`, `weight`), and one that
+// doesn't has it from the meaning it links to: Job name → Row title.
+//
 // The twin of `chrome-extension/packages/shared-types/src/cmsThemeTokens.ts`, held to
 // what the web gives by `cmsThemeTokens.cases.json` (CmsThemeTokensTests).
 
@@ -96,8 +99,14 @@ public enum CmsThemePart: String, CaseIterable, Sendable {
     case formSelected = "form.selected"
     /// What has been entered or chosen in a field.
     case formValue = "form.value"
-    /// A field's name, and a heading over several.
+    /// The heading over several fields.
+    case formHeading = "form.heading"
+    /// A field's name.
     case formLabel = "form.label"
+    /// What a switch, a tick box or a choice says.
+    case formChoice = "form.choice"
+    /// Words on a form that do something when they are tapped, such as Add another.
+    case formAction = "form.action"
     /// What an empty field says, and the line that explains one.
     case formHint = "form.hint"
     /// Words about the whole form, or a part of it.
@@ -114,6 +123,49 @@ public enum CmsThemePart: String, CaseIterable, Sendable {
     case formDelete = "form.delete"
 }
 
+// MARK: - Lettering
+
+/// How words in a meaning are lettered, as far as the theme says.
+public struct CmsLettering: Hashable, Sendable {
+    /// In points, at the phone's usual text size.
+    public var size: Double?
+    /// One of `weights`.
+    public var weight: String?
+
+    public init(size: Double? = nil, weight: String? = nil) { self.size = size; self.weight = weight }
+
+    public static let weights = ["regular", "medium", "semibold", "bold"]
+    /// Outside these a slip would hide words, or fill the screen with one.
+    public static let sizes: ClosedRange<Double> = 8...96
+
+    /// What a token says of it: nil for a bare link, and a value of the wrong kind is left out.
+    package init?(_ token: CmsJSON?) {
+        guard let token = token?.objectValue else { return nil }
+        size = token["size"]?.doubleValue.flatMap { Self.sizes.contains($0) ? $0 : nil }
+        weight = token["weight"]?.stringValue.flatMap { Self.weights.contains($0) ? $0 : nil }
+        if isEmpty { return nil }
+    }
+
+    public var isEmpty: Bool { size == nil && weight == nil }
+
+    /// A token that says this of it, and keeps the rest of what it says. One that says no more than its link is that link again.
+    package func said(by token: CmsJSON?) -> CmsJSON? {
+        var o = token?.objectValue ?? token.map { ["light": $0] } ?? [:]
+        o["size"] = size.map(CmsJSON.number)
+        o["weight"] = weight.map(CmsJSON.string)
+        return o.isEmpty ? nil : o.count == 1 ? o["light"] ?? .object(o) : .object(o)
+    }
+
+    /// This, and what `other` says where this says nothing.
+    func over(_ other: CmsLettering?) -> CmsLettering { CmsLettering(size: size ?? other?.size, weight: weight ?? other?.weight) }
+
+    /// The nearest of the CMS's own text sizes, which says how it grows with the phone's.
+    public static func style(near size: Double) -> String {
+        // `headline` and `body` are as large as each other.
+        CmsPrimitives.textStyles.filter { $0.key != "headline" }.min { (abs($0.value - size), $0.value) < (abs($1.value - size), $1.value) }?.key ?? "body"
+    }
+}
+
 // MARK: - The links
 
 /// The part of a site's theme that is names linked to names, and the way through them.
@@ -122,14 +174,16 @@ public struct CmsThemeTokens: Equatable, Sendable {
     public struct Link: Equatable, Sendable {
         public var light: String?
         public var dark: String?
+        /// The same in both modes.
+        public var lettering: CmsLettering?
 
-        public init(light: String?, dark: String? = nil) { self.light = light; self.dark = dark }
+        public init(light: String?, dark: String? = nil, lettering: CmsLettering? = nil) { self.light = light; self.dark = dark; self.lettering = lettering }
 
-        /// A name, or `{ light, dark, about }`; nil for anything else.
+        /// A name, or `{ light, dark, about, size, weight }`; nil for anything else.
         init?(_ json: CmsJSON) {
             if let name = json.stringValue { self.init(light: name); return }
             guard let o = json.objectValue else { return nil }
-            self.init(light: o["light"]?.stringValue, dark: o["dark"]?.stringValue)
+            self.init(light: o["light"]?.stringValue, dark: o["dark"]?.stringValue, lettering: CmsLettering(json))
         }
 
         func link(dark isDark: Bool) -> String? {
@@ -234,6 +288,37 @@ public struct CmsThemeTokens: Equatable, Sendable {
         guard let link = components[part.rawValue]?.link(dark: dark) else { return nil }
         let trace = follow(link, dark: dark)
         return trace.end == .broken ? nil : trace
+    }
+
+    // MARK: Lettering
+
+    /// How words in a meaning are lettered: what it says itself, else what the next on its way does. Nil where none says.
+    public func lettering(of name: String) -> CmsLettering? { lettering(along: meaning(name, dark: false).path, from: semantic[name]?.lettering) }
+
+    /// The same of one of the CMS's parts.
+    public func lettering(of part: CmsThemePart) -> CmsLettering? {
+        guard let own = components[part.rawValue] else { return nil }
+        return lettering(along: own.link(dark: false).map { follow($0, dark: false).path } ?? [], from: own.lettering)
+    }
+
+    private func lettering(along path: [String], from own: CmsLettering?) -> CmsLettering? {
+        let all = path.reduce(own ?? CmsLettering()) { $0.over(semantic[$1]?.lettering) }
+        return all.isEmpty ? nil : all
+    }
+
+    /// A style's JSON with the size and weight of each part whose colour's name says them. One name has one look, wherever it is.
+    package func lettered(_ json: CmsJSON) -> CmsJSON {
+        switch json {
+        case .object(var o):
+            for (key, value) in o { o[key] = lettered(value) }
+            guard o["size"] != nil || o["weight"] != nil, let name = o["color"]?.stringValue.flatMap(CmsColourName.init), !name.isRole, name.variant == nil, let own = lettering(of: name.name) else { return .object(o) }
+            if let size = own.size { o["size"] = .number(size) }
+            let weights: [String: Double] = ["regular": 400, "medium": 500, "semibold": 600, "bold": 700]
+            if let weight = own.weight.flatMap({ weights[$0] }) { o["weight"] = .number(weight) }
+            return .object(o)
+        case .array(let list): return .array(list.map(lettered))
+        default: return json
+        }
     }
 
     /// The palette in one mode with every link followed to its colour. A role left unset, or

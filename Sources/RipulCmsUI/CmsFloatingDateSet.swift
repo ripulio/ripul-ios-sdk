@@ -33,12 +33,12 @@ struct CmsFloatingDateSet: View {
                 ? AnyLayout(VStackLayout(alignment: .leading, spacing: 6))
                 : AnyLayout(HStackLayout(spacing: 8))
             layout {
-                Text(input.displayLabel).font(theme.font(.subheadline)).fixedSize(horizontal: false, vertical: true)
+                Text(input.displayLabel).font(theme.lettered(.formLabel, theme.font(.subheadline))).cmsFormLabel(theme).fixedSize(horizontal: false, vertical: true)
                 HStack(spacing: 8) {
                     Spacer(minLength: 0)
                     Text(caption ?? empty)
-                        .font(theme.font(.body, weight: .medium))
-                        .foregroundStyle(caption == nil ? Color.secondary : tint)
+                        .font(theme.lettered(.formValue, theme.font(.body, weight: .medium)))
+                        .foregroundStyle(caption == nil ? theme.formHint(.secondary) : theme.formValue(tint))
                         .multilineTextAlignment(.trailing)
                         .minimumScaleFactor(0.75)
                     Image(systemName: "calendar")

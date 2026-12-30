@@ -92,7 +92,7 @@ struct CmsLockedField: View {
     var body: some View {
         Button(action: open) {
             HStack(spacing: 8) {
-                if showsName { Text(name).font(theme.font(.body)).foregroundStyle(theme.formLabel(theme.textSecondary)) }
+                if showsName { Text(name).font(theme.lettered(.formLabel, theme.font(.body))).foregroundStyle(theme.formLabel(theme.textSecondary)) }
                 CmsLockMark(label: mark?.string("label"), symbol: mark?.string("symbol"), theme: theme)
                 if !showsName, mark?.string("symbol") != nil, let words = mark?.string("label") {
                     Text(words).font(theme.font(.footnote)).foregroundStyle(theme.textSecondary)

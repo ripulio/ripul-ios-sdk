@@ -80,12 +80,12 @@ struct CmsActionInputSheet: View {
                         field(input).cmsFormBox(input.name)
                         if let message = validation.errors.first(where: { $0.field == input.name })?.message {
                             Text(message)
-                                .font(.ripul(.footnote))
+                                .font(runtime.theme.lettered(.formError, .ripul(.footnote)))
                                 .foregroundStyle(runtime.theme.formError(Color.ripul(.danger)))
                                 .cmsInspectorID("Cms.actionInputSheet.fieldError")
                         } else if let note = input.description, !note.isEmpty {
                             Text(note)
-                                .font(.ripul(.footnote))
+                                .font(runtime.theme.lettered(.formHint, .ripul(.footnote)))
                                 .foregroundStyle(runtime.theme.formHint(Color.ripul(.textSecondary)))
                                 .cmsFormBox(input.name)
                         }
@@ -230,7 +230,7 @@ struct CmsActionInputSheet: View {
         let label = input.displayLabel
         switch CmsActionForm.control(for: input) {
         case .toggle:
-            Toggle(isOn: boolBinding(input.name)) { CmsFieldName(label) }
+            Toggle(isOn: boolBinding(input.name)) { CmsFieldName(label, isChoice: true) }
                 .cmsInspectorID("Cms.actionInputSheet.toggle")
         case .date, .dateTime, .time:
             dateField(input, label: label)
@@ -238,13 +238,13 @@ struct CmsActionInputSheet: View {
             if let query = input.optionsQuery {
                 CmsActionQueryPicker(runtime: runtime, input: input, query: query, label: label, selection: textBinding(input.name))
             } else {
-                choicePicker(input, label: label,
+                choicePicker(input, theme: runtime.theme, label: label,
                              choices: (input.options?.choices ?? []).map { ($0.value, ($0.label?.isEmpty == false ? $0.label : nil) ?? $0.value) },
                              selection: textBinding(input.name))
             }
         case .multiline:
             VStack(alignment: .leading, spacing: 4) {
-                Text(label).font(.ripul(.footnote)).foregroundStyle(runtime.theme.formLabel(Color.ripul(.textSecondary)))
+                Text(label).font(runtime.theme.lettered(.formLabel, .ripul(.footnote))).foregroundStyle(runtime.theme.formLabel(Color.ripul(.textSecondary)))
                 TextField(input.isRequired ? "Required" : "Optional", text: textBinding(input.name), axis: .vertical)
                     .lineLimit(3...8)
                     .cmsFormValue(runtime.theme)
@@ -253,7 +253,7 @@ struct CmsActionInputSheet: View {
             }
         case .markdown:
             VStack(alignment: .leading, spacing: 6) {
-                Text(label).font(.ripul(.footnote)).foregroundStyle(runtime.theme.formLabel(Color.ripul(.textSecondary)))
+                Text(label).font(runtime.theme.lettered(.formLabel, .ripul(.footnote))).foregroundStyle(runtime.theme.formLabel(Color.ripul(.textSecondary)))
                 #if os(iOS)
                 if #available(iOS 26.0, *) {
                     RipulMarkdownEditor(
@@ -310,16 +310,14 @@ struct CmsActionInputSheet: View {
             CmsDurationField(label: label, unit: input.unit ?? "minutes", value: textBinding(input.name))
         case .number, .text:
             LabeledContent {
-                TextField(label, text: textBinding(input.name), prompt: Text(input.isRequired ? "Required" : "Optional"))
+                TextField(label, text: textBinding(input.name), prompt: runtime.theme.formPrompt(input.isRequired ? "Required" : "Optional") ?? Text(input.isRequired ? "Required" : "Optional"))
                     .multilineTextAlignment(.trailing)
                     .cmsFormValue(runtime.theme)
                     #if os(iOS)
                     .cmsTyping(CmsTyping(input))
                     #endif
                     .cmsInspectorID("Cms.actionInputSheet.textField")
-            } label: {
-                Text(label)
-            }
+            } label: { CmsFieldName(label) }
         }
     }
 
@@ -476,23 +474,22 @@ private struct DateDraftBinding {
 
 /// A picker of an input's choices: a menu for a few, a pushed list for many.
 @ViewBuilder
-private func choicePicker(_ input: CmsActionInputDef, label: String, choices: [(value: String, label: String)],
+private func choicePicker(_ input: CmsActionInputDef, theme: CmsPortalTheme, label: String, choices: [(value: String, label: String)],
                           selection: Binding<String>) -> some View {
-    let picker = RipulPicker(label, selection: selection) {
-        // Something that has to be answered isn't put back to nothing: "Choose" is there until it is (as in a form's page).
-        if !input.isRequired || selection.wrappedValue.isEmpty { Text(input.isRequired ? "Choose" : "None").tag("") }
-        ForEach(choices, id: \.value) { choice in
-            Text(choice.label).tag(choice.value)
-        }
-    }
+    let none = input.isRequired ? "Choose" : "None"
+    // Something that has to be answered isn't put back to nothing: "Choose" is there until it is (as in a form's page).
+    let all = (!input.isRequired || selection.wrappedValue.isEmpty ? [(value: "", label: none)] : []) + choices
+    let picker = RipulPicker(label, selection: selection) { ForEach(all, id: \.value) { Text($0.label).tag($0.value) } }
+    let menu = CmsMenuChoice(theme: theme, label: label, selection: selection, shown: choices.first { $0.value == selection.wrappedValue }?.label ?? none,
+                             waits: selection.wrappedValue.isEmpty && input.isRequired) { ForEach(all, id: \.value) { Text($0.label).tag($0.value) } }
     #if os(iOS)
     if choices.count > 7 {
         picker.pickerStyle(.navigationLink).cmsInspectorID("Cms.actionInputSheet.picker")
     } else {
-        picker.pickerStyle(.menu).cmsInspectorID("Cms.actionInputSheet.picker")
+        menu.pickerStyle(.menu).cmsInspectorID("Cms.actionInputSheet.picker")
     }
     #else
-    picker.pickerStyle(.menu).cmsInspectorID("Cms.actionInputSheet.picker")
+    menu.pickerStyle(.menu).cmsInspectorID("Cms.actionInputSheet.picker")
     #endif
 }
 
@@ -519,11 +516,11 @@ private struct CmsActionQueryPicker: View {
                                       picture: CmsDropdownChoice.picture(input: input, query: query),
                                       allowsNone: !input.isRequired, selection: selection)
                 } else {
-                    choicePicker(input, label: label, choices: choices, selection: selection)
+                    choicePicker(input, theme: runtime.theme, label: label, choices: choices, selection: selection)
                 }
             case .error(let message):
                 LabeledContent {
-                    Text(message).font(.ripul(.footnote)).foregroundStyle(runtime.theme.formError(Color.ripul(.danger))).lineLimit(3)
+                    Text(message).font(runtime.theme.lettered(.formError, .ripul(.footnote))).foregroundStyle(runtime.theme.formError(Color.ripul(.danger))).lineLimit(3)
                 } label: { CmsFieldName(label) }
             case .waiting(let reason):
                 LabeledContent { Text(reason).font(.ripul(.footnote)).foregroundStyle(.ripul(.textSecondary)) } label: { CmsFieldName(label) }

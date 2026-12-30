@@ -112,4 +112,101 @@ final class ChatTrainyardPanelTests: XCTestCase {
         queue.endSlide()
         XCTAssertNil(store.snapshot(for: "cli_a"))
     }
+
+    func testExpandedDetailOmitsLinesAlreadyInRecentLogPreview() {
+        // Exact match modulo repeated whitespace (e.g. git push line in proportional vs monospace).
+        let echoJob = ChatTrainyardItem(dict: [
+            "id": "job_echo",
+            "kind": "job",
+            "title": "SDK 0.10.25 tests, release check & publish",
+            "statusLabel": "Running",
+            "detail": "90c038559..5cc20c348 HEAD -> main",
+            "state": "running",
+            "recentLogLines": [
+                "HEAD is up to date.",
+                "To https://github.com/ripulio/ripul.git",
+                "90c038559..5cc20c348  HEAD -> main",
+            ],
+        ])
+        XCTAssertNil(echoJob?.expandedDetail)
+
+        // Distinct ::progress:: summary stays visible above the log preview.
+        let progressJob = ChatTrainyardItem(dict: [
+            "id": "job_prog",
+            "kind": "job",
+            "title": "Unit tests",
+            "statusLabel": "Running",
+            "detail": "2/5 · Running auth suite",
+            "state": "running",
+            "recentLogLines": ["RUN auth.test.ts", "PASS login.test.ts"],
+        ])
+        XCTAssertEqual(progressJob?.expandedDetail, "2/5 · Running auth suite")
+
+        // Compound train/status detail strips only the duplicated trailing log line.
+        let trainItem = ChatTrainyardItem(dict: [
+            "id": "train_9",
+            "kind": "train",
+            "title": "web train",
+            "statusLabel": "Running",
+            "detail": "Running the job · Built bundle in 4.2s",
+            "state": "running",
+            "recentLogLines": ["Building client...", "Built bundle in 4.2s"],
+        ])
+        XCTAssertEqual(trainItem?.expandedDetail, "Running the job")
+
+        // Middle-ellipsized long log line (200-char lastLogLine vs 160-char recentLogLines).
+        let longPrefix = "Compiling /Users/petermaude/Documents/ripul/ripul-ios-sdk/Sources/RipulAgent"
+        let longSuffix = "ChatTrainyardPanel.swift -target arm64-apple-ios26.0"
+        let clippedJob = ChatTrainyardItem(dict: [
+            "id": "job_clip",
+            "kind": "job",
+            "title": "Build",
+            "statusLabel": "Running",
+            "detail": "\(longPrefix)/ExtraDir/SubDir/\(longSuffix)",
+            "state": "running",
+            "recentLogLines": ["\(longPrefix) … \(longSuffix)"],
+        ])
+        XCTAssertNil(clippedJob?.expandedDetail)
+
+        // Without log lines, detail always remains visible.
+        let queuedJob = ChatTrainyardItem(dict: [
+            "id": "job_wait",
+            "kind": "job",
+            "title": "Build iOS app",
+            "statusLabel": "Queued",
+            "detail": "Queued after job_55",
+            "state": "waiting",
+        ])
+        XCTAssertEqual(queuedJob?.expandedDetail, "Queued after job_55")
+    }
+
+    func testExpandedSummaryTitleDescribesMultiItemCounts() {
+        let snapshot = ChatTrainyardPanelSnapshot(dict: [
+            "chatId": "cli_multi",
+            "items": [
+                [
+                    "id": "job_1",
+                    "kind": "job",
+                    "title": "Unit tests",
+                    "detail": "Running",
+                    "state": "running",
+                ],
+                [
+                    "id": "job_2",
+                    "kind": "job",
+                    "title": "Build iOS",
+                    "detail": "Queued",
+                    "state": "waiting",
+                ],
+                [
+                    "id": "job_3",
+                    "kind": "job",
+                    "title": "Lint",
+                    "detail": "Done",
+                    "state": "done",
+                ],
+            ],
+        ])
+        XCTAssertEqual(snapshot?.expandedSummaryTitle, "Trainyard · 1 running, 1 waiting, 1 done")
+    }
 }

@@ -245,7 +245,7 @@ final class SiteThemeStudio {
             changed = Set(found.compactMap { change -> String? in
                 switch change.what {
                 case .colour(let name, _, _): return name
-                case .link(let item, _, _): return item.id
+                case .link(let item, _, _), .lettering(let item, _, _): return item.id
                 case .added(let name, let item), .removed(let name, let item): return item?.id ?? name
                 case .other: return nil
                 }
@@ -478,7 +478,7 @@ final class SiteThemeStudio {
         self.reach = reach
         guard case .item(let id) = pick, let scope, let css = map.css(of: id), css != scope.css else { return }
         let named = scope.named(from, in: map)
-        edit("Change \(title(of: .item(id)))", tidies: true) { $0.set(["theme"], to: scope.theme(giving: css, named: named, to: reach)); return true }
+        edit("Change \(title(of: .item(id)))", tidies: true) { $0.recolour(from: scope.theme(giving: css, named: named, to: reach)); return true }
         list()
     }
 
@@ -487,7 +487,7 @@ final class SiteThemeStudio {
         settle()
         guard let scope, let theme = scope.theme else { return }
         aim = nil
-        edit("Put \(title(of: .item(scope.item))) Back", tidies: true) { $0.set(["theme"], to: theme); return true }
+        edit("Put \(title(of: .item(scope.item))) Back", tidies: true) { $0.recolour(from: theme); return true }
         list()
     }
 
@@ -514,7 +514,7 @@ final class SiteThemeStudio {
         guard let scope, let css = drifted?.css else { return }
         aim = nil
         let reach = reach
-        edit("Name a Colour", tidies: true) { $0.set(["theme"], to: scope.splitting(css, for: reach)); return true }
+        edit("Name a Colour", tidies: true) { $0.recolour(from: scope.splitting(css, for: reach)); return true }
         list()
     }
 
@@ -528,6 +528,29 @@ final class SiteThemeStudio {
             paint(css)
         }
         aim = nil
+    }
+
+    /// What a size or a weight is given to: the thing itself, or the name that all of what is chosen follows. The colours, and the
+    /// 13 every site has, have none to give.
+    var lettered: String? {
+        guard case .item(let id) = pick else { return nil }
+        let target = switch reach { case .item: id; case .follows(let name): name; case .colour: "" }
+        return map.item(target).flatMap { $0.kind == .own || $0.kind == .part ? target : nil }
+    }
+
+    /// Words in it, and in all that follows it and says nothing itself, have another size or weight.
+    func letter(size: Double? = nil, weight: String? = nil) {
+        settle()
+        guard let id = lettered, let now = map.item(id) else { return }
+        let next = CmsLettering(size: size ?? now.lettering?.size, weight: weight ?? now.lettering?.weight)
+        edit("Change the \(size == nil ? "Weight" : "Size") of \(now.title)", field: "\(size == nil ? "weight" : "size")/\(id)") { $0.letter(id, next) }
+    }
+
+    /// They are lettered as what it follows is.
+    func unletter() {
+        settle()
+        guard let id = lettered else { return }
+        edit("Reset the Size of \(title(of: .item(id)))") { $0.letter(id, CmsLettering()) }
     }
 
     func leaveToCMS() {
@@ -679,7 +702,7 @@ final class SiteThemeStudio {
         case .link(let item, _, _): return (was.css(of: item.id), map.css(of: item.id))
         case .added(let name, let item): return (nil, item.map { map.css(of: $0.id) } ?? map.colour(name)?.css)
         case .removed(let name, let item): return (item.map { was.css(of: $0.id) } ?? was.colour(name)?.css, nil)
-        case .other: return (nil, nil)
+        case .lettering, .other: return (nil, nil)
         }
     }
 

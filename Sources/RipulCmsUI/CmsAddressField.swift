@@ -109,7 +109,7 @@ struct CmsAddressSuggestions: View {
                         VStack(alignment: .leading, spacing: 1) {
                             Text(place.title).font(theme.words(.subheadline, weight: .medium)).foregroundStyle(theme.textPrimary)
                             if !place.subtitle.isEmpty {
-                                Text(place.subtitle).font(theme.words(.footnote)).foregroundStyle(theme.formHint(theme.textSecondary))
+                                Text(place.subtitle).font(theme.lettered(.formHint, theme.words(.footnote))).foregroundStyle(theme.formHint(theme.textSecondary))
                             }
                         }
                         .lineLimit(2)

@@ -70,6 +70,19 @@ theme, never from SwiftUI's own styles:
   text field, a system row. Put it on a grouped form's rows, not on the form, or
   the system's headings grow to the size of the rows.
 
+Where the theme says how a name's words are lettered (`size`, `weight`):
+
+- a layout's text: `theme.lettering(of: node)`, by the name of its colour;
+- a form: `theme.lettered(.formLabel, usual)`. `usual` is what the place always
+  had, and what it keeps until the theme says. `.cmsLettered(theme, .formLabel)`
+  is for words that take their font from around them, and `CmsFormInk` for rows
+  that have no theme to ask;
+- `CmsMenuChoice` draws a choice's row where answers are lettered: the system
+  draws what is chosen in a menu picker its own way, whatever font it is given.
+
+An empty field's words are as large as its answer, in the hint's colour. The
+hint's own size is for the line that explains a field.
+
 Ask for a weight with the font. `.fontWeight(.semibold)` on its own is lost on a
 family like Avenir Next, where each weight is a face of its own.
 
@@ -97,17 +110,20 @@ everybody's app.
 
 `CmsThemeTokensTests` holds all of this to what the web gives, from
 `cmsThemeTokens.cases.json`: names, links in light and dark, washes and inks,
-parts, gradients, and styles and layout nodes that name a colour.
+parts, gradients, lettering, and styles and layout nodes that name a colour.
+`CmsLetteringTests` has how words are lettered by it.
 
 ## Limits
 
-- Colours only. Sizes, corners and shadows are still written in each style.
+- Colours, and how words are lettered. Corners and shadows are still written in
+  each style.
 - The site's font reaches the calendar and its report, forms, lists, grids shown
   as a list, cards, totals, section headings, the elapsed timer, reports and the
   location trail. Other blocks, such as the rota builder, guest bookings, the
   file library and comments, still draw some words in the system font.
 - `form.value` reaches typed text, chosen values shown in a row and date tiles.
-  A menu picker's value is the system's to colour, and follows `form.selected`.
+  A menu picker's value is the system's to colour, and follows `form.selected`,
+  until the theme letters answers.
 - `form.label`, `form.hint`, `form.smallPrint`, `form.line` and `form.error` each
   leave a form exactly as it was until the theme names them. A field's own
   `labelColor` stands over `form.label`. A plain system row (`Picker`, `Toggle`

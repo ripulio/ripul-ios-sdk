@@ -21,7 +21,7 @@ struct CmsDurationTileFace: View {
         VStack(spacing: 2) {
             Image(systemName: input.icon ?? "timer").font(.title3)
                 .accessibilityHidden(true)
-            Text(text).font(theme.font(.subheadline, weight: .medium))
+            Text(text).font(theme.lettered(.formAction, theme.font(.subheadline, weight: .medium)))
                 .multilineTextAlignment(.center)
                 .minimumScaleFactor(0.85)
             if let detail {
@@ -201,7 +201,7 @@ struct CmsDurationListPanel: View {
     private func panel(finish: @escaping () -> Void) -> some View {
         VStack(spacing: 7) {
             HStack {
-                Text(input.displayLabel).font(theme.font(.headline, weight: .semibold)).cmsFormLabel(theme)
+                Text(input.displayLabel).font(theme.lettered(.formLabel, theme.font(.headline, weight: .semibold))).cmsFormLabel(theme)
                 Spacer()
                 CmsSystemSegments(theme: theme, label: input.displayLabel,
                                   options: [.init(value: "off", label: spec.offLabel, row: [:]),
@@ -236,7 +236,7 @@ struct CmsDurationListPanel: View {
                 if timed { timeControls(window) }
             }
             if let reason = error ?? problem {
-                Text(reason).font(theme.font(.footnote)).foregroundStyle(theme.formError(Color.ripul(.danger)))
+                Text(reason).font(theme.lettered(.formError, theme.font(.footnote))).foregroundStyle(theme.formError(Color.ripul(.danger)))
             }
             CmsFormLine(theme: theme)
             HStack {

@@ -26,14 +26,14 @@ struct CmsFormValueRow: View {
             : AnyLayout(HStackLayout(spacing: 12))
         VStack(alignment: .leading, spacing: 2) {
             layout {
-                Text(input.displayLabel).font(theme.font(.footnote)).cmsFormLabel(theme).fixedSize(horizontal: false, vertical: true)
+                Text(input.displayLabel).font(theme.lettered(.formLabel, theme.font(.footnote))).cmsFormLabel(theme).fixedSize(horizontal: false, vertical: true)
                 if !textSize.isAccessibilitySize { Spacer(minLength: 0) }
-                control
+                control.cmsLettered(theme, .formValue)
             }
             .foregroundStyle(tint)
             .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
             if let detail = input.detail, !detail.isEmpty {
-                Text(detail).font(theme.font(.footnote)).foregroundStyle(theme.formHint(.secondary)).fixedSize(horizontal: false, vertical: true)
+                Text(detail).font(theme.lettered(.formHint, theme.font(.footnote))).foregroundStyle(theme.formHint(.secondary)).fixedSize(horizontal: false, vertical: true)
             }
             CmsFormLine(theme: theme)
         }

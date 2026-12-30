@@ -1,4 +1,5 @@
 import Foundation
+import RipulCmsCore
 import RipulCmsUI
 
 /// The theme editor's changes to a site. Each says what it does, not what the theme becomes, so it can
@@ -28,7 +29,8 @@ public extension SiteDocument {
         guard let found = [false, true].lazy.compactMap({ [themeJSON] in SiteThemeMap(theme: themeJSON, dark: $0).item(item) }).first(where: \.isSet) else { return false }
         switch found.kind {
         case .everySite: for list in ["palette", "darkPalette"] { set(["theme", .key(list), .key(found.key)], to: nil) }
-        case .part: set(["theme", "components", .key(found.key)], to: nil)
+        // Its colour: how large and heavy its words are is another thing.
+        case .part: set(["theme", "components", .key(found.key)], to: found.lettering?.said(by: nil))
         case .own, .fade: return false
         }
         return true
@@ -57,6 +59,25 @@ public extension SiteDocument {
             set(["theme", "gradient", stops, .index(index)], to: .string(link))
         }
         return true
+    }
+
+    /// Say how words in one of the site's names, or in one of the CMS's parts, are lettered. What is nil it has from the name it
+    /// follows, so everything that follows it changes, and it changes with what it follows.
+    @discardableResult
+    mutating func letter(_ item: String, _ lettering: CmsLettering) -> Bool {
+        guard let found = SiteThemeMap(theme: themeJSON).item(item), found.kind == .own || found.kind == .part, found.lettering ?? CmsLettering() != lettering else { return false }
+        let path: [SiteKey] = ["theme", found.kind == .own ? "semantic" : "components", .key(found.key)]
+        // A part the site has given no colour keeps the usual one.
+        set(path, to: lettering.said(by: self[path]))
+        return true
+    }
+
+    /// Take the colours of this theme, and leave words as large and as heavy as they are: going back to a colour, or giving it to
+    /// more than it was given to, says nothing of that.
+    mutating func recolour(from theme: CmsJSON?) {
+        let now = SiteThemeMap(theme: themeJSON), next = SiteThemeMap(theme: theme)
+        set(["theme"], to: theme)
+        for item in now.allItems { if let other = next.item(item.id), other.lettering != item.lettering { letter(item.id, item.lettering ?? CmsLettering()) } }
     }
 
     /// Make one item an exact colour, and keep the theme's names tidy while doing it:

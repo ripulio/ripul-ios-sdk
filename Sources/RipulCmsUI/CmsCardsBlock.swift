@@ -1311,7 +1311,7 @@ struct CmsPagedCarousel<Page: View>: View {
             ScrollView(.horizontal, showsIndicators: false) {
                 slides(shared: shared)
             }
-            .scrollTargetBehavior(.viewAligned)
+            .modifier(CmsCarouselScrollTargetModifier(stopPerCard: options.stopPerCard, pagingFits: shared && gap == 0))
             .scrollPosition(id: $current)
             .modifier(CmsCarouselScrollProgressTracker(
                 enabled: shouldAnimateHeight && ids.count > 1,
@@ -1456,6 +1456,24 @@ struct CmsPagedCarousel<Page: View>: View {
                 if next < ids.count { withAnimation(shouldAnimateHeight ? .easeInOut(duration: 0.28) : nil) { current = ids[next] } }
                 else if options.loop { withAnimation(shouldAnimateHeight ? .easeInOut(duration: 0.28) : nil) { current = ids[0] } }
             }
+        }
+    }
+}
+
+/// Switches carousel scroll physics between free view-aligned flicks (default) and strict one-card-per-flick stops.
+private struct CmsCarouselScrollTargetModifier: ViewModifier {
+    let stopPerCard: Bool
+    let pagingFits: Bool
+
+    func body(content: Content) -> some View {
+        if stopPerCard {
+            if pagingFits {
+                content.scrollTargetBehavior(.paging)
+            } else {
+                content.scrollTargetBehavior(.viewAligned(limitBehavior: .always))
+            }
+        } else {
+            content.scrollTargetBehavior(.viewAligned)
         }
     }
 }

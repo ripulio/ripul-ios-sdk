@@ -45,7 +45,7 @@ struct DevToolsFixture: View {
         guard let theme = try? SiteJSON.decode(Data(#"""
               {"primitives":{"plum":"#6F2D80","ink":"#2B2140","leaf":"#1E7A46","white":"#FFFFFF","mist":"#EFEAF4"},
                "palette":{"primary":"plum","text":"ink","mutedText":"text","background":"mist","paper":"white","accent":"leaf"},
-               "semantic":{"inviteNote":"mutedText"},"components":{"tabBar.selected":"accent"}}
+               "semantic":{"inviteNote":{"light":"mutedText","size":15,"weight":"medium"}},"components":{"tabBar.selected":"accent"}}
               """#.utf8)) else { return }
         site.set(["theme"], to: theme)
         // A text with a name of its own, as WAC Next's have.

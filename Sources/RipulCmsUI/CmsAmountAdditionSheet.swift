@@ -204,7 +204,7 @@ struct CmsAmountAdditionSheet: View {
                     if case .group(_, _, let question, let kinds) = draft.entry { questionCard(question, kinds) }
                     card(addition.name) {
                         TextField(draft.kind.flatMap(defaultName) ?? typeName, text: $draft.name)
-                            .font(valueFont).foregroundStyle(theme.formValue(theme.accent)).frame(minHeight: 44)
+                            .font(theme.lettered(.formValue, valueFont)).foregroundStyle(theme.formValue(theme.accent)).frame(minHeight: 44)
                             .cmsInspectorID("Cms.amountAddition.name")
                         line
                     }
@@ -236,7 +236,7 @@ struct CmsAmountAdditionSheet: View {
 
     private func card<Content: View>(_ label: String, @ViewBuilder content: () -> Content) -> some View {
         VStack(alignment: .leading, spacing: 12) {
-            Text(label).font(theme.font(size: 13, weight: .regular)).foregroundStyle(theme.formLabel(theme.textPrimary))
+            Text(label).font(theme.lettered(.formLabel, theme.font(size: 13, weight: .regular))).foregroundStyle(theme.formLabel(theme.textPrimary))
             content()
         }
         .padding(16)
@@ -251,7 +251,7 @@ struct CmsAmountAdditionSheet: View {
     private func chooser<Menu: View>(_ label: String, value: String?, @ViewBuilder menu: @escaping () -> Menu) -> some View {
         RipulMenu { menu() } label: {
             VStack(alignment: .leading, spacing: 12) {
-                Text(label).font(theme.font(size: 13, weight: .regular)).foregroundStyle(theme.formLabel(theme.textPrimary))
+                Text(label).font(theme.lettered(.formLabel, theme.font(size: 13, weight: .regular))).foregroundStyle(theme.formLabel(theme.textPrimary))
                 HStack(spacing: 8) {
                     Text(value ?? "Choose").font(valueFont)
                         .foregroundStyle(value == nil ? theme.formHint(theme.textSecondary) : theme.formValue(theme.accent))
@@ -281,7 +281,7 @@ struct CmsAmountAdditionSheet: View {
             }
             .cmsInspectorID("Cms.amountAddition.type")
             if let sentence {
-                Text(sentence).font(theme.font(size: 16, weight: .regular)).foregroundStyle(theme.formSmallPrint(theme.textSecondary))
+                Text(sentence).font(theme.lettered(.formSmallPrint, theme.font(size: 16, weight: .regular))).foregroundStyle(theme.formSmallPrint(theme.textSecondary))
                     .fixedSize(horizontal: false, vertical: true)
                     .cmsInspectorID("Cms.amountAddition.sentence")
             }
@@ -309,9 +309,9 @@ struct CmsAmountAdditionSheet: View {
     private var amountCard: some View {
         card(addition.amount) {
             HStack(spacing: 4) {
-                Text(spec.symbol).font(valueFont).foregroundStyle(theme.formValue(theme.accent))
+                Text(spec.symbol).font(theme.lettered(.formValue, valueFont)).foregroundStyle(theme.formValue(theme.accent))
                 TextField("0.00", text: $draft.amount)
-                    .font(valueFont).foregroundStyle(theme.formValue(theme.accent))
+                    .font(theme.lettered(.formValue, valueFont)).foregroundStyle(theme.formValue(theme.accent))
                     #if os(iOS)
                     .numberPad(.decimalPad)
                     #endif
@@ -320,7 +320,7 @@ struct CmsAmountAdditionSheet: View {
             .frame(minHeight: 44)
             line
             if wrong, let invalid = addition.invalid {
-                Text(invalid).font(theme.font(size: 14, weight: .regular)).foregroundStyle(theme.formError(theme.textSecondary))
+                Text(invalid).font(theme.lettered(.formError, theme.font(size: 14, weight: .regular))).foregroundStyle(theme.formError(theme.textSecondary))
                     .fixedSize(horizontal: false, vertical: true)
             }
         }
@@ -334,7 +334,7 @@ struct CmsAmountAdditionSheet: View {
                     .font(theme.font(size: 16, weight: .regular)).tint(theme.accent).frame(minHeight: 44)
             }
             if let note = addition.switchesNote {
-                Text(note).font(theme.font(size: 16, weight: .regular)).foregroundStyle(theme.formSmallPrint(theme.textSecondary))
+                Text(note).font(theme.lettered(.formSmallPrint, theme.font(size: 16, weight: .regular))).foregroundStyle(theme.formSmallPrint(theme.textSecondary))
                     .fixedSize(horizontal: false, vertical: true)
             }
         }

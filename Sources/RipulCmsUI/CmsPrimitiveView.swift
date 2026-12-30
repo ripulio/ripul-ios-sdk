@@ -506,7 +506,7 @@ private struct CmsPrimitiveDisabledTapButton: View {
 /// Core layout and drawing body of a primitive node, separated from interactive
 /// modifiers so plain nodes allocate zero `@State` storage and Swift never
 /// forms a same-struct opaque-type cycle across recursive children.
-private struct CmsPrimitiveDrawnBody: View {
+struct CmsPrimitiveDrawnBody: View {
     let node: CmsPrimitive
     let theme: CmsPortalTheme
     let hostActions: Set<String>
@@ -953,9 +953,12 @@ private struct CmsPrimitiveDrawnBody: View {
 
     @ViewBuilder
     private func text(_ rawText: String) -> some View {
-        let style = node.style ?? "body"
-        let explicitWeight = explicitWeight
-        let weight: Font.Weight = explicitWeight ?? (style == "headline" ? .semibold : .regular)
+        // The theme's name for these words says how they are lettered, and what is written here stands in for it: in apps from
+        // before a name could, and where the text asks for its own.
+        let named = theme.lettering(of: node)
+        let style = named?.size.map(CmsLettering.style(near:)) ?? node.style ?? "body"
+        let explicitWeight = CmsLettering.weight(named?.weight) ?? explicitWeight
+        let weight: Font.Weight = explicitWeight ?? ((node.style ?? "body") == "headline" ? .semibold : .regular)
         let hasWaiting = rawText.contains(CmsPrimitives.waitingMark)
         let pureWaiting = hasWaiting && rawText.replacingOccurrences(of: CmsPrimitives.waitingMark, with: "")
             .trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
@@ -987,7 +990,7 @@ private struct CmsPrimitiveDrawnBody: View {
             if theme.isHostTheme {
                 digitized.font(.ripul(Self.ripulTextRole(style), weight: explicitWeight, family: node.fontFamily == "code" ? .code : nil))
             } else {
-                digitized.modifier(CmsScaledFont(theme: theme, size: CGFloat(CmsPrimitives.textStyles[style] ?? 17), weight: weight,
+                digitized.modifier(CmsScaledFont(theme: theme, size: CGFloat(named?.size ?? CmsPrimitives.textStyles[style] ?? 17), weight: weight,
                                                  relativeTo: Self.textStyle(style), monospaced: node.fontFamily == "code"))
             }
         }

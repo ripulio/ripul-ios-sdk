@@ -166,6 +166,7 @@ public struct CmsDatePickerRow: View {
     }
 
     @Environment(\.cmsFormInk) private var ink
+    @Environment(\.font) private var font
 
     private func showing(_ target: CmsDatePickerStyle) -> Binding<Bool> {
         Binding(get: { presented == target }, set: { if !$0 && presented == target { close() } })
@@ -191,15 +192,16 @@ public struct CmsDatePickerRow: View {
             LabeledContent {
                 HStack(spacing: 4) {
                     if let placeholder {
-                        Text(placeholder).foregroundStyle(ink.hint ?? .secondary)
+                        Text(placeholder).font(ink.valueFont ?? font).foregroundStyle(ink.hint ?? .secondary)
                     } else {
                         Text(selection, format: timeOnly
                              ? .dateTime.hour().minute()
                              : dateOnly
                              ? .dateTime.day().month(.abbreviated).year()
                              : .dateTime.day().month(.abbreviated).hour().minute())
+                            .font(ink.valueFont ?? font)
                             .monospacedDigit()
-                            .foregroundStyle(presented != nil ? tint ?? Color.accentColor : Color.ripul(.text))
+                            .foregroundStyle(presented != nil ? tint ?? Color.accentColor : ink.value ?? Color.ripul(.text))
                     }
                     if style == .floating {
                         Image(systemName: "chevron.up.chevron.down")

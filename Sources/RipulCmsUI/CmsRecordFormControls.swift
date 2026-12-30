@@ -87,7 +87,7 @@ struct CmsFormLockNote: View {
                 Text(note).fixedSize(horizontal: false, vertical: true)
             }
             .accessibilityElement(children: .combine)
-            .font(theme.font(.subheadline)).foregroundStyle(theme.formSmallPrint(theme.textSecondary))
+            .font(theme.lettered(.formSmallPrint, theme.font(.subheadline))).foregroundStyle(theme.formSmallPrint(theme.textSecondary))
             .frame(maxWidth: .infinity, alignment: .leading)
             .cmsInspectorID("Cms.recordForm.lockNote")
         }
@@ -142,7 +142,7 @@ struct CmsRaisedLabel: View {
     let theme: CmsPortalTheme
 
     var body: some View {
-        Text(input.displayLabel).font(theme.font(size: 14, weight: .medium))
+        Text(input.displayLabel).font(theme.lettered(.formLabel, theme.font(size: 14, weight: .medium)))
             .foregroundStyle(input.labelColor.flatMap(CmsPaletteRole.init(rawValue:)).map(theme.color(role:)) ?? theme.formLabel(theme.textPrimary))
     }
 }
@@ -272,7 +272,7 @@ struct CmsInlineNumber: View {
                 ? AnyLayout(VStackLayout(alignment: .leading, spacing: 4)) : AnyLayout(HStackLayout(spacing: 8))
             layout {
                 if inline {
-                    Text(input.displayLabel).foregroundStyle(theme.formLabel(theme.textSecondary))
+                    Text(input.displayLabel).cmsLettered(theme, .formLabel).foregroundStyle(theme.formLabel(theme.textSecondary))
                         .fixedSize(horizontal: false, vertical: true)
                 }
                 HStack(spacing: 6) {
@@ -349,7 +349,7 @@ struct CmsSegmentedChoicePicker: View {
                 choice.description.map { choice.label + "\n" + $0 }
             }.joined(separator: "\n\n")
             HStack(spacing: 6) {
-                Text(label).foregroundStyle(theme.formLabel(theme.textSecondary))
+                Text(label).cmsLettered(theme, .formLabel).foregroundStyle(theme.formLabel(theme.textSecondary))
                 if !help.isEmpty {
                     Button { showHelp = true } label: {
                         Image(systemName: "info.circle").foregroundStyle(theme.accent)
@@ -512,7 +512,7 @@ struct CmsPropertyTileLabel: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 4) {
             Text(title)
-                .font(theme.font(size: 11, weight: .semibold))
+                .font(theme.lettered(.formLabel, theme.font(size: 11, weight: .semibold)))
                 .foregroundStyle(theme.formLabel(tertiaryInk))
                 .lineLimit(1)
 
@@ -744,7 +744,7 @@ struct CmsHeadlineTextField: View {
         VStack(alignment: .leading, spacing: 4) {
             HStack {
                 Text(label)
-                    .font(theme.font(size: 12, weight: .semibold))
+                    .font(theme.lettered(.formLabel, theme.font(size: 12, weight: .semibold)))
                     .foregroundStyle(theme.formLabel(theme.textSecondary))
                 Spacer()
                 if let maxLength, text.count >= Int(Double(maxLength) * 0.7) {
@@ -808,7 +808,7 @@ struct CmsLabeledTextField: View {
         if monospace {
             return .system(size: 15, weight: .regular, design: .monospaced)
         }
-        return theme.font(size: underlined ? 18 : 16, weight: underlined ? .medium : .regular)
+        return theme.lettered(.formValue, theme.font(size: underlined ? 18 : 16, weight: underlined ? .medium : .regular))
     }
 
     /// A field that is the whole of its card: its presets stand beside it, clear of its line.
@@ -848,7 +848,7 @@ struct CmsLabeledTextField: View {
         if !hideLabel {
             HStack(spacing: 6) {
                 Text(label)
-                    .font(theme.font(size: raised ? 13 : underlined ? 14 : 12, weight: underlined ? .regular : .semibold))
+                    .font(theme.lettered(.formLabel, theme.font(size: raised ? 13 : underlined ? 14 : 12, weight: underlined ? .regular : .semibold)))
                     .foregroundStyle(theme.formLabel(raised ? theme.textPrimary : underlined && suggestionStyle != nil ? theme.accent : theme.textSecondary))
                 if helpAction != nil {
                     helpButton
@@ -856,7 +856,7 @@ struct CmsLabeledTextField: View {
             }
         }
         if let hint, !hint.isEmpty {
-            Text(hint).font(theme.words(.footnote)).foregroundStyle(theme.formHint(theme.textSecondary))
+            Text(hint).font(theme.lettered(.formHint, theme.words(.footnote))).foregroundStyle(theme.formHint(theme.textSecondary))
                 .fixedSize(horizontal: false, vertical: true)
         }
     }
@@ -890,7 +890,7 @@ struct CmsLabeledTextField: View {
                     .foregroundStyle(underlined ? theme.formValue(theme.accent) : theme.textPrimary)
                     .frame(maxWidth: .infinity, alignment: .leading)
             } else {
-                if let prefix { Text(prefix).font(fieldFont).foregroundStyle(theme.formValue(theme.accent)) }
+                if let prefix { Text(prefix).font(theme.lettered(.formValue, fieldFont)).foregroundStyle(theme.formValue(theme.accent)) }
                 TextField(placeholder, text: $text, prompt: theme.formPrompt(placeholder))
                     .font(fieldFont)
                     .foregroundStyle(underlined ? theme.formValue(theme.accent) : theme.textPrimary)
@@ -902,7 +902,7 @@ struct CmsLabeledTextField: View {
                     #endif
                     .autocorrectionDisabled(monospace || isInteger || isFloat || format != nil)
                     .disabled(disabled)
-                if let suffix { Text(suffix).font(fieldFont).foregroundStyle(theme.formValue(theme.accent)) }
+                if let suffix { Text(suffix).font(theme.lettered(.formValue, fieldFont)).foregroundStyle(theme.formValue(theme.accent)) }
             }
             if presetMenu && !alone { presets }
 
@@ -941,18 +941,18 @@ struct CmsLabeledTextField: View {
     private var suggestionRows: some View {
         if reviewValue == nil, suggestionStyle == "list", !suggestions.isEmpty, !disabled {
             if let title = suggestionsTitle {
-                Text(title).font(theme.font(.footnote)).foregroundStyle(theme.formLabel(theme.textSecondary)).padding(.top, 12)
+                Text(title).font(theme.lettered(.formLabel, theme.font(.footnote))).foregroundStyle(theme.formLabel(theme.textSecondary)).padding(.top, 12)
             }
             ForEach(suggestions, id: \.self) { item in
                 Button { text = item } label: {
                     HStack {
-                        Text(item).font(theme.font(.body, weight: .semibold))
+                        Text(item).font(theme.lettered(.formAction, theme.font(.body, weight: .semibold)))
                         Spacer()
                         Image(systemName: "arrow.up.left").accessibilityHidden(true)
                     }
                     .frame(minHeight: 38).contentShape(Rectangle())
                 }
-                .buttonStyle(.plain).foregroundStyle(theme.accent)
+                .buttonStyle(.plain).foregroundStyle(theme.formAction(theme.accent))
             }
         } else if reviewValue == nil, suggestionStyle != "menu", !suggestions.isEmpty, !disabled {
             ScrollView(.horizontal, showsIndicators: false) {
@@ -1025,7 +1025,7 @@ struct CmsChipsChoicePicker: View {
         VStack(alignment: .leading, spacing: 8) {
             if !hideLabel && !label.isEmpty {
                 Text(label)
-                    .font(theme.font(size: 13, weight: .medium))
+                    .font(theme.lettered(.formLabel, theme.font(size: 13, weight: .medium)))
                     .foregroundStyle(theme.formLabel(theme.textSecondary))
             }
             LazyVGrid(columns: cols, spacing: 8) {

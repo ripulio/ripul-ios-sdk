@@ -463,6 +463,56 @@ final class DevToolsUITests: XCTestCase {
         shot("follows-4-theme")
     }
 
+    /// The same of how large and heavy words are, which came with their name: "certain aspects of the site have drifted from
+    /// being theme controlled" (Peter, 30 December 2026). In the theme it is changed for all that have the name.
+    func testASizeFollowsTheThemeUntilItIsToldNotTo() {
+        launch("--dev-tools", "--themed")
+        startEditing()
+        app.buttons["tabbar.home"].firstMatch.tap()
+        XCTAssertTrue(words("Good ").waitForExistence(timeout: 10))
+        words("Both of you").tap()
+        let settings = element("Sites.inspector"), look = app.buttons["Sites.look.Text"].firstMatch
+        XCTAssertTrue(settings.waitForExistence(timeout: 10))
+        for _ in 0..<4 where !look.isHittable { settings.swipeUp(velocity: .slow) }
+        look.tap()
+        let grip = element("Sites.grip").coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5))
+        grip.press(forDuration: 0.05, thenDragTo: grip.withOffset(CGVector(dx: 0, dy: -300)))
+        let size = element("Sites.field.style.menu"), weight = element("Sites.field.weight.menu")
+        XCTAssertTrue(size.waitForExistence(timeout: 5))
+        XCTAssertEqual(size.value as? String, "15, follows the theme")
+        XCTAssertEqual(weight.value as? String, "Medium, follows the theme")
+        shot("size-1-follows")
+        size.tap()
+        app.buttons["Its Own Size and Weight, Just Here…"].firstMatch.tap()
+        XCTAssertTrue(says("Size and weight no longer follow the theme"))
+        XCTAssertEqual(size.value as? String, "15, its own", "it looks as it did")
+        XCTAssertFalse(weight.exists, "and its weight is a setting like any other")
+        shot("size-2-own")
+        app.buttons["Follow “Invite note” Again"].firstMatch.tap()
+        XCTAssertTrue(weight.waitForExistence(timeout: 5))
+        XCTAssertEqual(size.value as? String, "15, follows the theme")
+        size.tap()
+        app.buttons["Change “Invite note” Everywhere…"].firstMatch.tap()
+        let panel = element("Sites.theme.panel"), number = element("Sites.theme.size"), more = app.buttons["Size, Increment"].firstMatch
+        XCTAssertTrue(panel.waitForExistence(timeout: 10), "the theme's own settings of it")
+        XCTAssertTrue(number.waitForExistence(timeout: 5))
+        for _ in 0..<4 where !number.isHittable { pull(panel, by: -70) }
+        let text = words("Both of you"), stood = text.frame.height
+        shot("size-3-theme")
+        for _ in 0..<5 { more.tap() }
+        XCTAssertEqual(number.label, "20")
+        XCTAssertGreaterThan(text.frame.height, stood, "drawn larger on the page behind it")
+        element("Sites.theme.weight").tap()
+        app.buttons["Bold"].firstMatch.tap()
+        let changes = element("Sites.theme.changes")
+        XCTAssertTrue(changes.waitForExistence(timeout: 10))
+        XCTAssertEqual(changes.label, "1 Change")
+        shot("size-4-changed")
+        changes.tap()
+        XCTAssertTrue(words("Invite note is 20, bold instead of 15, medium").waitForExistence(timeout: 10))
+        shot("size-5-review")
+    }
+
     /// Theme in hand, a word says what colours it, and the running app is drawn in the change.
     func testTheThemeIsChangedInTheAppThatRunsIt() {
         launch("--dev-tools", "--themed")

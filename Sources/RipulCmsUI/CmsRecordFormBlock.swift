@@ -168,8 +168,8 @@ struct CmsRecordFormBlockView: View {
             VStack(alignment: .leading, spacing: 10) {
                 if let title {
                     Text(title)
-                        .font(runtime.theme.font(size: 12, weight: .semibold))
-                        .foregroundStyle(runtime.theme.formLabel(runtime.theme.textSecondary))
+                        .font(runtime.theme.lettered(.formHeading, runtime.theme.font(size: 12, weight: .semibold)))
+                        .foregroundStyle(runtime.theme.formHeading(runtime.theme.textSecondary))
                 }
                 sheet
             }
@@ -180,8 +180,8 @@ struct CmsRecordFormBlockView: View {
             VStack(alignment: .leading, spacing: 10) {
                 if let title {
                     Text(title)
-                        .font(runtime.theme.font(size: 12, weight: .semibold))
-                        .foregroundStyle(runtime.theme.formLabel(runtime.theme.textSecondary))
+                        .font(runtime.theme.lettered(.formHeading, runtime.theme.font(size: 12, weight: .semibold)))
+                        .foregroundStyle(runtime.theme.formHeading(runtime.theme.textSecondary))
                 }
                 sheet
             }
@@ -253,8 +253,8 @@ struct CmsRecordFormBlockView: View {
         VStack(alignment: .leading, spacing: 10) {
             if let title {
                 Text(title)
-                    .font(runtime.theme.font(size: 12, weight: .semibold))
-                    .foregroundStyle(runtime.theme.formLabel(runtime.theme.textSecondary))
+                    .font(runtime.theme.lettered(.formHeading, runtime.theme.font(size: 12, weight: .semibold)))
+                    .foregroundStyle(runtime.theme.formHeading(runtime.theme.textSecondary))
             }
 
             ForEach(visibleInputs, id: \.name) { inp in
@@ -263,7 +263,7 @@ struct CmsRecordFormBlockView: View {
 
             if let saveError {
                 Text(saveError)
-                    .font(runtime.theme.font(size: 12, weight: .regular))
+                    .font(runtime.theme.lettered(.formError, runtime.theme.font(size: 12, weight: .regular)))
                     .foregroundStyle(runtime.theme.formError(runtime.theme.error))
             }
 
@@ -309,7 +309,7 @@ struct CmsRecordFormBlockView: View {
             VStack(alignment: .leading, spacing: 6) {
                 if !hideLabel {
                     Text(inp.displayLabel)
-                        .font(runtime.theme.font(size: 12, weight: .semibold))
+                        .font(runtime.theme.lettered(.formLabel, runtime.theme.font(size: 12, weight: .semibold)))
                         .foregroundStyle(runtime.theme.formLabel(runtime.theme.textSecondary))
                 }
                 #if os(iOS)

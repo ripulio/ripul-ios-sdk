@@ -129,6 +129,19 @@ final class CmsThemeTokensTests: XCTestCase {
         }
     }
 
+    func testWordsAreLetteredAsOnTheWeb() throws {
+        let cases = try XCTUnwrap(try table()["lettering"] as? [String: Any]), config = try config(try XCTUnwrap(cases["theme"]))
+        func expected(_ value: Any?) -> CmsLettering? { (value as? [String: Any]).map { CmsLettering(size: $0["size"] as? Double, weight: $0["weight"] as? String) } }
+        for (name, want) in try XCTUnwrap(cases["names"] as? [String: Any]) { XCTAssertEqual(config.tokens.lettering(of: name), expected(want), name) }
+        let parts = try XCTUnwrap(cases["parts"] as? [String: Any])
+        XCTAssertEqual(Set(parts.keys), Set(CmsThemePart.allCases.map(\.rawValue)))
+        for part in CmsThemePart.allCases { XCTAssertEqual(config.tokens.lettering(of: part), expected(parts[part.rawValue]), part.rawValue) }
+        let card = CmsCardStyles.resolve(config: config, name: "entry").json
+        for (part, want) in try XCTUnwrap(cases["card"] as? [String: [String: Any]]) {
+            for key in ["size", "weight"] { XCTAssertEqual(CmsCardStyles.get(card, [part, key])?.doubleValue, want[key] as? Double, "\(part).\(key)") }
+        }
+    }
+
     func testLayoutNodesThatNameOneResolveAsOnTheWeb() throws {
         for case let entry as [String: Any] in try XCTUnwrap(try table()["primitives"] as? [Any]) {
             func json(_ v: Any) throws -> CmsJSON {

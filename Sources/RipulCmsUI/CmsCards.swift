@@ -630,10 +630,12 @@ struct CmsCardsProps: Equatable {
         var animateHeight: Bool = true
         /// Optional column whose first truthy row picks the carousel's starting slide.
         var initialColumn: String? = nil
+        /// Stop strictly one card per flick regardless of swipe velocity (default false: fast flicks can travel across cards).
+        var stopPerCard: Bool = false
 
         init(indicator: String = "both", height: String = "card", peek: CGFloat = 0,
              autoplayMs: Int? = nil, loop: Bool = false, sharedSurface: Bool = false,
-             animateHeight: Bool = true, initialColumn: String? = nil) {
+             animateHeight: Bool = true, initialColumn: String? = nil, stopPerCard: Bool = false) {
             self.indicator = indicator
             self.height = height
             self.peek = peek
@@ -642,6 +644,7 @@ struct CmsCardsProps: Equatable {
             self.sharedSurface = sharedSurface
             self.animateHeight = animateHeight
             self.initialColumn = initialColumn
+            self.stopPerCard = stopPerCard
         }
 
         init(_ o: [String: CmsJSON], fallback: Carousel = Carousel()) {
@@ -655,6 +658,7 @@ struct CmsCardsProps: Equatable {
                 ?? fallback.sharedSurface
             animateHeight = o.bool("animateHeight") ?? fallback.animateHeight
             initialColumn = o.string("initialColumn").flatMap { $0.isEmpty ? nil : $0 } ?? fallback.initialColumn
+            stopPerCard = o.bool("stopPerCard") ?? fallback.stopPerCard
         }
 
         /// Returns the ID of the first card whose row has a truthy value for `column`, or nil.

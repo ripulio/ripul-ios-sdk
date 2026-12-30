@@ -105,7 +105,7 @@ struct CmsDayOfMonthGridPicker: View {
         VStack(alignment: .leading, spacing: 10) {
             if !label.isEmpty {
                 Text(label)
-                    .font(theme.font(size: 13, weight: .medium))
+                    .font(theme.lettered(.formLabel, theme.font(size: 13, weight: .medium)))
                     .foregroundStyle(theme.formLabel(theme.textSecondary))
             }
             VStack(spacing: 8) {
@@ -186,7 +186,7 @@ struct CmsDayOfMonthGridPicker: View {
             if let legend {
                 HStack(spacing: 6) {
                     Circle().fill(theme.formSelected(theme.accent)).frame(width: 12, height: 12)
-                    Text(legend).font(theme.font(.caption)).foregroundStyle(theme.formHint(theme.textSecondary))
+                    Text(legend).font(theme.lettered(.formHint, theme.font(.caption))).foregroundStyle(theme.formHint(theme.textSecondary))
                 }
                 .accessibilityHidden(true)
             }

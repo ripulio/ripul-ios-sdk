@@ -11,6 +11,7 @@ A site's colours are in three tiers ([cmsThemeTokens.md](../../chrome-extension/
 - **Point at the thing, not its name.** Click any word, day, button or card on a phone and the panel says what colours it, what it is linked through and what it lies on. On a Mac the pointer names each thing as it passes.
 - **See how far a change goes before making it.** Every choice is between *just this* and *everything* in the colour it had when it was picked, each saying what else that is. A colour already given goes along from one choice to the other (`SiteThemeReach`). Point at a row in the list and the phones go dark but for what it colours.
 - **Mix or choose.** *Only this* offers the theme's own colours, or a new one for it alone. The sliders are hue, strength and lightness as eyes see them, so an equal step looks equal.
+- **Size and weight, once for all that have the name** (Peter, 30 December 2026, of WAC's 258 cards, each with sizes of its own: they had "drifted from being theme controlled"). A name with words in it has a line for them: a number with − and +, and a weight. One that follows another says whose it has ("From “Row title”"), and gets its own when it is changed. They go to whatever is chosen above, as a colour does, but a colour or one of the 13 has none to give. A colour put back, or given to more, leaves them as they are (`SiteDocument.recolour(from:)`).
 - **Compare.** Four versions of the same screen at the same moment: as it is, deeper, softer, and like its nearest neighbour.
 - **It says when words can't be read,** and offers the nearest shade that can.
 - **Review in pictures.** Each change by itself, before and after, and undone by itself. They are this draft's own changes: it is compared with the site it was made from (`SiteEditor.beforeDraft()`), not with a live one that others may have changed since. *Hold to See Live* puts the theme people have now on every phone while it is held.
@@ -134,7 +135,7 @@ Changing a theme must not make a page again. A modifier that has one branch for 
 
 ## Not built
 
-- Type, corners, and list, card and header styles. The model says when a draft changed them; the web's theme form and the agents' tools edit them.
+- The site's font, corners, and list, card and header styles. The model says when a draft changed them; the web's theme form and the agents' tools edit them.
 - Adding a meaning, or changing what one says it is for.
 - Colours written on a block. Clicking one says so, and opens the block.
 - Colours written into a page that equal one of the theme's, and so don't follow it (`check_site` names them: `colour-fixed`).

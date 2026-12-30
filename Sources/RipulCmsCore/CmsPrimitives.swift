@@ -150,6 +150,8 @@ public struct CmsPrimitive: Equatable, Identifiable {
     public var style: String?
     public var color: ColorSpec?
     public var weight: String?
+    /// Its size and weight are written here, and not the theme's for the name of its colour.
+    public var ownLettering = false
     public var lines: Int?
     public var reserveLines = false
     public var minScale: Double?
@@ -1121,6 +1123,7 @@ public enum CmsPrimitives {
                 node.style = n.string("style").flatMap { CmsPrimitives.textStyles[$0] != nil ? $0 : nil } ?? "body"
                 node.color = CmsPrimitives.colorSpec(n["color"], valueOf: val) ?? .role(.text)
                 node.weight = CmsPrimitives.oneOf(n["weight"], CmsPrimitives.weights)
+                node.ownLettering = n.string("lettering") == "own"
                 node.lines = n.double("lines").flatMap { $0 >= 1 ? Int($0) : nil }
                 node.reserveLines = n.bool("reserveLines") == true
                 node.minScale = n.double("minScale").flatMap { $0 >= 0.5 && $0 < 1 ? $0 : nil }
