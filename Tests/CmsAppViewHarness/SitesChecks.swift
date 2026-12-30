@@ -273,7 +273,8 @@ final class SitesUITests: XCTestCase {
         justEdit()
         said("Home row 2").tap()
         XCTAssertTrue(element("Sites.inspector").waitForExistence(timeout: 10))
-        app.buttons["Duplicate"].firstMatch.tap()
+        element("Sites.actions").tap()
+        choose(app.buttons["Duplicate"].firstMatch)
         let publish = app.buttons["Sites.publishButton"].firstMatch
         XCTAssertTrue(publish.waitForExistence(timeout: 10), "now there is something to publish")
         element("SiteAppBar.closeSettings").tap()
@@ -834,6 +835,52 @@ final class SitesUITests: XCTestCase {
         XCTAssertTrue(app.buttons["Sites.back"].firstMatch.isHittable)
     }
 
+    /// A form that is a sheet is over the editor as well. From there it becomes a page, and its boxes are tapped like anything on a
+    /// page. While it is up the outline is of the form (Peter, 29 December 2026: "we need a component tree view for a form").
+    func testAFormIsChangedOnItsPhone() {
+        _ = openWhatOpens(on: "iPhone 17", turned: false)
+        openTheForm()
+        let change = app.buttons["Sites.form.change"].firstMatch
+        XCTAssertTrue(change.waitForExistence(timeout: 10), "the way to change it, over what iOS holds")
+        sleep(1)
+        shot("change-0-sheet")
+        change.tap()
+        XCTAssertTrue(change.waitForNonExistence(timeout: 10))
+        func label(_ words: String) -> XCUIElement { app.staticTexts.matching(NSPredicate(format: "label == %@", words)).firstMatch }
+        XCTAssertTrue(label("Place").waitForExistence(timeout: 10), "the same form, as a page")
+        shot("change-1-page")
+        label("Place").tap()
+        let name = app.descendants(matching: .any).matching(NSPredicate(format: "identifier == 'Sites.phrase.Name' AND elementType IN %@", [XCUIElement.ElementType.textView, .textField].map(\.rawValue))).firstMatch
+        XCTAssertTrue(name.waitForExistence(timeout: 10), "the settings of the box that was tapped")
+        XCTAssertEqual(name.value as? String, "Place")
+        shot("change-2-box")
+        name.coordinate(withNormalizedOffset: CGVector(dx: 0.97, dy: 0.8)).tap()
+        name.typeText(String(repeating: XCUIKeyboardKey.delete.rawValue, count: 5) + "Where")
+        XCTAssertTrue(label("Where").waitForExistence(timeout: 10), "the form says it")
+        element("SiteAppBar.closeSettings").tap()
+        XCTAssertTrue(name.waitForNonExistence(timeout: 5))
+
+        app.buttons["Outline"].firstMatch.tap()
+        let list = element("Sites.outline")
+        XCTAssertTrue(list.waitForExistence(timeout: 10))
+        XCTAssertTrue(app.navigationBars["On This Form"].firstMatch.waitForExistence(timeout: 5))
+        func line(_ name: String) -> XCUIElement { list.buttons.matching(NSPredicate(format: "label == %@", name)).firstMatch }
+        for part in ["Add a shift", "What", "Title", "Where", "Kind", "When", "Day", "Breaks"] { XCTAssertTrue(line(part).waitForExistence(timeout: 5), part) }
+        XCTAssertGreaterThan(line("Title").frame.minX, 0)
+        shot("change-3-outline")
+        let title = line("Title"), place = line("Where")
+        hold(title)
+        choose(app.buttons["Move Down"].firstMatch)
+        XCTAssertTrue(wait { title.frame.minY > place.frame.minY }, "it is under the other")
+        shot("change-4-moved")
+        line("Kind").tap()
+        XCTAssertTrue(list.waitForNonExistence(timeout: 10), "picked, its settings are what is up")
+        XCTAssertTrue(name.waitForExistence(timeout: 10))
+        XCTAssertEqual(name.value as? String, "Kind")
+        XCTAssertLessThan(label("Where").frame.minY, label("Title").frame.minY, "and so they are on the phone")
+        shot("change-5-picked")
+    }
+
     private var roundButton: XCUIElement { app.buttons.matching(NSPredicate(format: "label == 'Add'")).firstMatch }
 
     /// As in an app that has one: from its round button's menu.
@@ -1176,11 +1223,11 @@ final class SitesUITests: XCTestCase {
         app.buttons["Open Group"].firstMatch.tap()
         XCTAssertTrue(inside.waitForExistence(timeout: 5))
 
-        first.press(forDuration: 1)
+        hold(first)
         shot("outline-2-menu")
         choose(app.buttons["Hide"].firstMatch)
         XCTAssertTrue(wait { !app.buttons["Hide"].exists })
-        first.press(forDuration: 1)
+        hold(first)
         XCTAssertTrue(app.buttons["Show"].firstMatch.waitForExistence(timeout: 5), "it was hidden")
         choose(app.buttons["Show"].firstMatch)
 
@@ -1191,7 +1238,7 @@ final class SitesUITests: XCTestCase {
         shot("outline-3-moved")
         carry(first, to: inside, 0.85)
         XCTAssertTrue(wait { first.frame.minY > inside.frame.minY }, "and in the group, under what was there")
-        first.press(forDuration: 1)
+        hold(first)
         let out = app.buttons["Move Out of Group"].firstMatch
         XCTAssertTrue(out.waitForExistence(timeout: 5))
         shot("outline-4-in")
@@ -1341,7 +1388,7 @@ final class SitesUITests: XCTestCase {
 
     private func card(_ name: String) -> XCUIElement { app.buttons.matching(NSPredicate(format: "identifier BEGINSWITH 'Sites.card' AND label CONTAINS %@", name)).firstMatch }
 
-    /// Hold a tile down for its menu. It can be dragged too, and iOS keeps that lift half way while the menu is up.
+    /// Hold a tile, or a line of the outline, down for its menu. It can be dragged too, and iOS keeps that lift half way while the menu is up.
     private func hold(_ tile: XCUIElement) {
         letItRest()
         tile.press(forDuration: 1)

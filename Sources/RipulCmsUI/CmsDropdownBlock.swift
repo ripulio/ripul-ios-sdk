@@ -92,12 +92,12 @@ struct CmsDropdownBlockView: View {
         if fromQuery {
             guard let querySlug, let valueColumn = props.string("valueColumn"), !valueColumn.isEmpty,
                   case .ok(let result) = runtime.state(for: querySlug) else { return [] }
-            let labelColumn = props.string("labelColumn").flatMap { $0.isEmpty ? nil : $0 }
+            let words = props.words("label")
             var seen = Set<String>()
             return result.rows.compactMap { row in
                 let value = row[valueColumn]?.displayString ?? ""
                 guard !value.isEmpty, seen.insert(value).inserted else { return nil }
-                return Option(value: value, label: labelColumn.flatMap { row[$0]?.displayString } ?? value)
+                return Option(value: value, label: CmsRowWords.said(words, row) ?? value)
             }
         }
         return (props.string("manualOptions") ?? "")

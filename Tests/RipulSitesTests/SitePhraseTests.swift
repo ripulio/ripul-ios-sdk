@@ -57,7 +57,7 @@ final class SitePhraseTests: XCTestCase {
 
     func testWordsDeepInABlocksSettings() {
         let words = SitePhrase.all(in: json(#"{"querySlug":"q","columns":[{"key":"a","label":"Week","value":"no"},{"key":"b","label":"Hours"}],"empty":{"title":"Nothing yet"},"review":{"heading":"To approve"},"visibleWhen":{"value":"Not read"},"root":{"kind":"stack","children":[{"kind":"badge","text":"New"},{"kind":"text","text":"Hidden","hidden":true}]}}"#))
-        XCTAssertEqual(said(words), ["Badge: New", "Column 1: Week", "Column 2: Hours", "Empty: title: Nothing yet", "Review: heading: To approve"])
+        XCTAssertEqual(said(words), ["Badge: New", "Text: Hidden", "Column 1: Week", "Column 2: Hours", "Empty: title: Nothing yet", "Review: heading: To approve"], "a piece of a design that is hidden is kept from VoiceOver, and still seen")
     }
 
     // MARK: - Words seen on the page
@@ -129,22 +129,22 @@ final class SitePhraseTests: XCTestCase {
             item.settings(in: type, without: Set(item.phrases.filter(\.isWords).flatMap { [$0.path] + $0.copies })).map { ($0.title, places($0.settings.map(\.path))) }
         }
         let laidOut = settings(item(greeting))
-        XCTAssertEqual(laidOut.map(\.title), ["What it does", "How it looks", "What it shows, and when"], "under the headings its form has")
+        XCTAssertEqual(laidOut.map(\.title), ["Where it comes from", "What it does", "How it looks", "When it shows"], "under the headings its form has")
         for key: SiteKey in ["title", "value", "eyebrow", "id"] { XCTAssertFalse(laidOut.flatMap(\.paths).contains(["card", key]), "\(key) would change nothing on the page") }
-        XCTAssertEqual(laidOut[0].paths.first, ["card", "tap"], "in its order, not by name")
-        for key: SiteKey in ["tone", "layout", "variants"] { XCTAssertTrue(laidOut[1].paths.contains(["card", key]), "\(key)") }
-        XCTAssertTrue(laidOut[2].paths.contains(["card", "query"]))
+        XCTAssertEqual(laidOut[1].paths.first, ["card", "tap"], "in its order, not by name")
+        for key: SiteKey in ["tone", "layout", "variants"] { XCTAssertTrue(laidOut[2].paths.contains(["card", key]), "\(key)") }
+        XCTAssertTrue(laidOut[0].paths.contains(["card", "query"]))
 
         let drawn = settings(item(greeting, look: "no_name")).flatMap(\.paths)
         XCTAssertTrue(drawn.contains(["card", "variants", 0, "layout"]), "a look's own part is changed where the look keeps it")
         XCTAssertTrue(drawn.contains(["card", "tone"]))
 
         let rows = settings(item(#"{"rows":{"query":"pay","key":"id","card":{"title":"Payday"}}}"#))
-        XCTAssertEqual(rows.map(\.title), ["More words", "What it does", "How it looks", "What it shows, and when"])
+        XCTAssertEqual(rows.map(\.title), ["What it says", "What it does", "How it looks", "When it shows"])
         XCTAssertTrue(rows[0].paths.contains(["rows", "card", "body"]), "a part it hasn't got can be added")
         XCTAssertFalse(rows[0].paths.contains(["rows", "card", "title"]), "its words are listed already")
-        XCTAssertEqual(rows[3].paths.first, ["rows", "query"], "which list, and then which of it")
-        XCTAssertTrue(rows[3].paths.contains(["rows", "card", "when"]))
+        XCTAssertEqual(rows[3].paths.first, ["rows", "card", "when"])
+        XCTAssertFalse(rows[3].paths.contains(["rows", "query"]), "which list it is is no one design's to say")
         XCTAssertFalse(rows[3].paths.contains(["rows", "card", "query"]), "a list of the card's own fills in nothing here")
     }
 

@@ -41,28 +41,27 @@ enum CmsCalendarDayDetails {
         let image: [CmsCalendarDecorations.ImageEntry]
         let imageBackground: String?
         let iconColumn: String
+        /// These are a column's name, or `=` and words with the row's values among them (`CmsRowWords`).
         let titleColumn: String
         let subtitleColumn: String?
         let accessibilityLabelColumn: String?
 
         init?(_ object: [String: CmsJSON]?) {
-            guard let object, let title = object.string("titleColumn"), !title.isEmpty else { return nil }
+            guard let object, let title = object.words("title") else { return nil }
             image = CmsCalendarDecorations.imageChain(object["image"])
             imageBackground = object.string("imageBackground")
             iconColumn = object.string("iconColumn") ?? ""
             guard !iconColumn.isEmpty || !image.isEmpty else { return nil }
             titleColumn = title
-            subtitleColumn = object.string("subtitleColumn")
-            accessibilityLabelColumn = object.string("accessibilityLabelColumn")
+            subtitleColumn = object.words("subtitle")
+            accessibilityLabelColumn = object.words("accessibilityLabel")
         }
 
         /// A short visual caption can rely on an icon to distinguish rows.
         /// Only rows with a supplied spoken label override the usual description.
         func accessibilityLabel(for row: [String: CmsJSON], label: String, title: String, detail: String) -> String {
-            if let key = accessibilityLabelColumn, !key.isEmpty,
-               let text = row.string(key)?.trimmingCharacters(in: .whitespacesAndNewlines), !text.isEmpty {
-                return text
-            }
+            let own = CmsRowWords.says(accessibilityLabelColumn, row).trimmingCharacters(in: .whitespacesAndNewlines)
+            if !own.isEmpty { return own }
             return [label == title ? "" : label, title, detail].filter { !$0.isEmpty }.joined(separator: ", ")
         }
     }
@@ -283,8 +282,8 @@ struct CmsCalendarDayDetailsView: View {
 
     private func tile(_ row: [String: CmsJSON], _ tiles: CmsCalendarDayDetails.Tiles) -> some View {
         let label = CmsListRowLayout.fill(config.row.title.text, row: row, column: presentation) ?? ""
-        let title = row.string(tiles.titleColumn) ?? label
-        let detail = tiles.subtitleColumn.flatMap { row.string($0) } ?? ""
+        let title = CmsRowWords.said(tiles.titleColumn, row) ?? label
+        let detail = CmsRowWords.says(tiles.subtitleColumn, row)
         let color = config.colorColumn.flatMap { row.string($0) }.flatMap { runtime.color($0) ?? CmsCss.color($0) } ?? tint
         let name = row.string(tiles.iconColumn)
         let local = name.flatMap { badgeImages[$0] }

@@ -197,8 +197,10 @@ struct CmsGalleryViewing: Identifiable {
     var id: Int { index }
 }
 
-/// The carousel: one item at a time in a paging TabView, as the web's: round
-/// previous and next arrows over the picture and the page dots below it.
+/// The carousel: one item at a time in a fixed-height paging TabView, as the
+/// web's: round previous and next arrows over the picture and page dots below.
+/// Outer height is fixed from `gallery.carouselAspect` + container width so
+/// swiping between mixed-aspect photos never resizes the container or zooms.
 private struct CmsGalleryCarousel: View {
     let gallery: CmsGallery
     let radius: CGFloat
@@ -206,13 +208,11 @@ private struct CmsGalleryCarousel: View {
     @EnvironmentObject private var runtime: CmsRuntime
     @State private var current = 0
     @State private var width: CGFloat = 0
-    /// Each picture's height over width, once loaded: the box follows the one shown.
-    @State private var aspects: [Int: Double] = [:]
 
     var body: some View {
         let count = gallery.items.count
-        let shown = gallery.items[min(current, count - 1)]
-        let aspect = shown.isVideo ? 9.0 / 16.0 : aspects[current] ?? 0.75
+        let clamped = min(current, max(0, count - 1))
+        let height = CGFloat(gallery.carouselHeight(width: Double(width)))
         VStack(spacing: 8) {
             TabView(selection: $current) {
                 ForEach(gallery.items.indices, id: \.self) { i in
@@ -228,9 +228,11 @@ private struct CmsGalleryCarousel: View {
                 }
             }
             .tabViewStyle(.page(indexDisplayMode: .never))
-            .frame(height: CGFloat(gallery.carouselHeight(width: Double(width), aspect: aspect)))
-            .animation(.easeInOut(duration: 0.2), value: aspect)
-            .task(id: current) { await measure(current) }
+            .frame(height: height)
+            .task(id: current) {
+                await prewarm(clamped + 1)
+                await prewarm(clamped - 1)
+            }
             // scroll-ok: photo/video carousel pager
             .clipShape(RoundedRectangle(cornerRadius: radius, style: .continuous))
             .overlay {
@@ -267,11 +269,13 @@ private struct CmsGalleryCarousel: View {
         }
     }
 
-    /// The shown picture's shape, from the picture itself (URLSession's cache keeps it).
-    private func measure(_ index: Int) async {
-        guard aspects[index] == nil, gallery.items.indices.contains(index), !gallery.items[index].isVideo,
-              let image = await CmsGalleryImageLoader.load(gallery.items[index].src), image.size.width > 0 else { return }
-        aspects[index] = Double(image.size.height / image.size.width)
+    /// Pre-warms adjacent slides in `CmsImageCache` so swiping shows the next
+    /// photo immediately without waiting on a fresh network download.
+    private func prewarm(_ index: Int) async {
+        guard gallery.items.indices.contains(index), !gallery.items[index].isVideo else { return }
+        let src = gallery.items[index].src
+        guard CmsImageCache.shared.cached([.url(src)]) == nil else { return }
+        _ = await CmsMarkerImageCache.forPage(runtime).resolve([.url(src)], size: 1200)
     }
 
     private func arrow(_ symbol: String, label: String, enabled: Bool, go: @escaping () -> Void) -> some View {

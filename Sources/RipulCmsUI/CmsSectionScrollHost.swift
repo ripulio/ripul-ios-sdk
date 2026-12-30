@@ -571,6 +571,8 @@ final class CmsSectionScrollView: UIScrollView, RipulSectionedPage {
 private final class CmsSectionVisibility {
     var isVisible: Bool
     var sectionWidth: CGFloat? = nil
+    /// What the screen keeps clear beside it (`cmsScreenSides`).
+    var sides = EdgeInsets()
 
     init(_ isVisible: Bool) {
         self.isVisible = isVisible
@@ -641,6 +643,7 @@ private struct CmsSectionHostBridge: View {
                 .environment(\.ripulSessionListCanBeSeen, visibility.isVisible)
                 .environment(\.cmsInsideSectionScrollHost, true)
                 .environment(\.cmsSectionWidth, visibility.sectionWidth)
+                .environment(\.cmsScreenSides, visibility.sides)
                 .environmentObject(runtime)
         }
     }
@@ -1356,6 +1359,10 @@ private final class CmsSectionScrollController<EnvSig: Equatable>: UIViewControl
         let containerWidth = maxWidth.map { min($0, availableWidth) } ?? availableWidth
         let itemWidth = max(0, containerWidth - pageInsets.leading - pageInsets.trailing)
         let itemX = sideInsets.leading + (availableWidth - containerWidth) / 2 + pageInsets.leading
+        // A column in the middle of a wide screen reaches neither side of it.
+        let rtl = view.effectiveUserInterfaceLayoutDirection == .rightToLeft
+        let sides = containerWidth < availableWidth ? EdgeInsets()
+            : EdgeInsets(top: 0, leading: rtl ? sideInsets.trailing : sideInsets.leading, bottom: 0, trailing: rtl ? sideInsets.leading : sideInsets.trailing)
 
         var y: CGFloat = pageInsets.top
         var hasVisible = false
@@ -1369,6 +1376,7 @@ private final class CmsSectionScrollController<EnvSig: Equatable>: UIViewControl
             if entry.visibility.sectionWidth != itemWidth {
                 entry.visibility.sectionWidth = itemWidth
             }
+            if entry.visibility.sides != sides { entry.visibility.sides = sides }
             if widthChanged {
                 entry.heightReporter.reset()
             }

@@ -45,6 +45,7 @@ package struct RipulPhoneSheetOpener<Inside: View>: View {
                 if let glass = layer.glass {
                     RipulPhoneSheet(glass: glass, beneath: layer, stance: stance, isShown: isPresented, pulledDown: { isPresented = false }, inside: inside())
                         .ignoresSafeArea()
+                        .overlay(alignment: .bottom) { if !stance.staysPut { layer.foot?() } }
                         .presentationBackground(.clear)
                 } else {
                     inside()

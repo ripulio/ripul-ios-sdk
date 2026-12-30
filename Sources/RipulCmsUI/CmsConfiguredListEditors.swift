@@ -196,22 +196,22 @@ private struct ConfiguredCollection: View {
                 let access = access
                 ForEach(lines) { line in
                     lineRow(line, access)
-                    if !raised { Divider() }
+                    if !raised { CmsFormLine(theme: theme) }
                 }
                 if access.add || access.notice == nil {
                     addRow(locked: !access.add)
                 } else if let notice = access.notice {
                     Text(notice)
                         .font(theme.font(.subheadline, size: 14))
-                        .foregroundStyle(theme.textSecondary)
+                        .foregroundStyle(theme.formHint(theme.textSecondary))
                         .fixedSize(horizontal: false, vertical: true)
                         .modifier(CmsRaisedCard(theme: theme, inset: raised ? 20 : nil))
                 }
             } else {
                 Text("Couldn't read these items. Reopen the form to try again.")
-                    .font(theme.font(.subheadline)).foregroundStyle(theme.error)
+                    .font(theme.font(.subheadline)).foregroundStyle(theme.formError(theme.error))
             }
-            if let problem { Text(problem).font(theme.font(.footnote)).foregroundStyle(theme.error) }
+            if let problem { Text(problem).font(theme.font(.footnote)).foregroundStyle(theme.formError(theme.error)) }
         }
         .buttonStyle(.plain)
         .padding(.vertical, raised ? 0 : 5)
@@ -262,7 +262,7 @@ private struct ConfiguredCollection: View {
                     Text(line.title).font(theme.font(.headline, weight: .semibold, size: raised ? 18 : nil))
                         .foregroundStyle(theme.textPrimary)
                     if let detail = line.detail {
-                        Text(detail).font(theme.font(.subheadline, size: 14)).foregroundStyle(theme.textSecondary)
+                        Text(detail).font(theme.font(.subheadline, size: 14)).foregroundStyle(theme.formHint(theme.textSecondary))
                     }
                 }
                 .multilineTextAlignment(.leading)

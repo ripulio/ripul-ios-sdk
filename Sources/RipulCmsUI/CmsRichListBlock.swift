@@ -25,7 +25,7 @@ struct CmsRichListSpec: Equatable {
             colorColumn = o.nonEmptyString("colorColumn")
             badgeIconColumn = o.nonEmptyString("badgeIconColumn")
             badgeToneColumn = o.nonEmptyString("badgeToneColumn")
-            badgeLabelColumn = o.nonEmptyString("badgeLabelColumn")
+            badgeLabelColumn = o.words("badgeLabel")
             temporaryIconColumn = o.nonEmptyString("temporaryIconColumn")
             temporaryKeyColumn = o.nonEmptyString("temporaryKeyColumn")
             temporaryColorColumn = o.nonEmptyString("temporaryColorColumn")
@@ -46,15 +46,15 @@ struct CmsRichListSpec: Equatable {
 
         init(_ json: CmsJSON?) {
             let o = json?.objectValue ?? [:]
-            textColumn = o.nonEmptyString("textColumn") ?? "title"
+            textColumn = o.words("text") ?? "title"
             toneColumn = o.nonEmptyString("toneColumn")
             boldColumn = o.nonEmptyString("boldColumn")
-            countPillColumn = o.nonEmptyString("countPillColumn")
+            countPillColumn = o.words("countPill")
             countPillToneColumn = o.nonEmptyString("countPillToneColumn")
-            countPillLabelColumn = o.nonEmptyString("countPillLabelColumn")
-            trailingPillColumn = o.nonEmptyString("trailingPillColumn")
+            countPillLabelColumn = o.words("countPillLabel")
+            trailingPillColumn = o.words("trailingPill")
             trailingPillToneColumn = o.nonEmptyString("trailingPillToneColumn")
-            trailingPillLabelColumn = o.nonEmptyString("trailingPillLabelColumn")
+            trailingPillLabelColumn = o.words("trailingPillLabel")
         }
     }
 
@@ -74,16 +74,16 @@ struct CmsRichListSpec: Equatable {
         init?(_ json: CmsJSON?) {
             guard let o = json?.objectValue else { return nil }
             segmentsColumn = o.nonEmptyString("segmentsColumn")
-            textColumn = o.nonEmptyString("textColumn")
+            textColumn = o.words("text")
             tagsColumn = o.nonEmptyString("tagsColumn")
-            lozengeTextColumn = o.nonEmptyString("lozengeTextColumn")
+            lozengeTextColumn = o.words("lozengeText")
             lozengeIconColumn = o.nonEmptyString("lozengeIconColumn")
             lozengeColorColumn = o.nonEmptyString("lozengeColorColumn")
-            lozengeDetailColumn = o.nonEmptyString("lozengeDetailColumn")
+            lozengeDetailColumn = o.words("lozengeDetail")
             lozengeDebounceMs = max(0, Int(o.double("lozengeDebounceMs") ?? 0))
-            badgeColumn = o.nonEmptyString("badgeColumn")
+            badgeColumn = o.words("badge")
             badgeToneColumn = o.nonEmptyString("badgeToneColumn")
-            snippetColumn = o.nonEmptyString("snippetColumn")
+            snippetColumn = o.words("snippet")
         }
     }
 
@@ -102,15 +102,15 @@ struct CmsRichListSpec: Equatable {
 
         init?(_ json: CmsJSON?) {
             guard let o = json?.objectValue else { return nil }
-            textColumn = o.nonEmptyString("textColumn")
-            actionLabelColumn = o.nonEmptyString("actionLabelColumn")
+            textColumn = o.words("text")
+            actionLabelColumn = o.words("actionLabel")
             actionToneColumn = o.nonEmptyString("actionToneColumn")
             spinnerColumn = o.nonEmptyString("spinnerColumn")
-            busyLabelColumn = o.nonEmptyString("busyLabelColumn")
+            busyLabelColumn = o.words("busyLabel")
             busyToneColumn = o.nonEmptyString("busyToneColumn")
             pulseIconColumn = o.nonEmptyString("pulseIconColumn")
             pulseColorColumn = o.nonEmptyString("pulseColorColumn")
-            pulseLabelColumn = o.nonEmptyString("pulseLabelColumn")
+            pulseLabelColumn = o.words("pulseLabel")
             badgeCountColumn = o.nonEmptyString("badgeCountColumn")
             iconsColumn = o.nonEmptyString("iconsColumn")
         }
@@ -139,12 +139,12 @@ struct CmsRichListSpec: Equatable {
 
         init?(_ json: CmsJSON?) {
             guard let o = json?.objectValue else { return nil }
-            detailColumn = o.nonEmptyString("detailColumn")
+            detailColumn = o.words("detail")
             chevronPlacement = o.nonEmptyString("chevronPlacement") == "trailing" ? "trailing" : "leading"
             style = o.nonEmptyString("style") == "section" ? "section" : "compact"
             iconColumn = o.nonEmptyString("iconColumn")
-            labelColumn = o.nonEmptyString("labelColumn")
-            accessibilityLabelColumn = o.nonEmptyString("accessibilityLabelColumn")
+            labelColumn = o.words("label")
+            accessibilityLabelColumn = o.words("accessibilityLabel")
         }
     }
 
@@ -163,7 +163,7 @@ struct CmsRichListSpec: Equatable {
             column = col
             expandedColumn = exp
             action = act
-            accessibilityLabelColumn = o.nonEmptyString("accessibilityLabelColumn")
+            accessibilityLabelColumn = o.words("accessibilityLabel")
         }
     }
 
@@ -185,8 +185,8 @@ struct CmsRichListSpec: Equatable {
             rowKindColumn = o.nonEmptyString("rowKindColumn")
             revealTokenColumn = o.nonEmptyString("revealTokenColumn")
             sectionColumn = o.nonEmptyString("sectionColumn")
-            sectionTitleColumn = o.nonEmptyString("sectionTitleColumn")
-            sectionFooterColumn = o.nonEmptyString("sectionFooterColumn")
+            sectionTitleColumn = o.words("sectionTitle")
+            sectionFooterColumn = o.words("sectionFooter")
             sectionHeaderHidden = o.bool("sectionHeaderHidden") ?? false
             disclosure = Disclosure(o["disclosure"])
         }
@@ -527,7 +527,9 @@ enum CmsRichListRow {
         var label: String?
     }
 
+    /// What a row has in a column, or the words it says where a setting has some with its values among them (`CmsRowWords`).
     static func string(_ row: [String: CmsJSON], _ column: String?) -> String {
+        if let column, column.hasPrefix("=") { return CmsRowWords.says(column, row) }
         guard let column, !column.isEmpty, let v = row[column] else { return "" }
         switch v {
         case .string(let s): return s
@@ -1190,8 +1192,10 @@ private struct CmsRichListBody: View, Equatable {
             } else {
                 #if os(iOS)
                 // A site's list that folds stays on one rendering path across the small-list
-                // threshold, so a fold that crosses it still moves. An app's own list crosses as before.
-                if listScrollsWithPage && ((canToggle && !theme.isHostTheme) || allEntries.count > Self.virtualizationThreshold) {
+                // threshold, so a fold that crosses it still moves. So does one in an app's own panel: its rows come and go
+                // while somebody types in one, and crossing over would make every row anew, that box with them. An app's own
+                // list anywhere else crosses as before.
+                if listsAreHeldByHost || listScrollsWithPage && ((canToggle && !theme.isHostTheme) || allEntries.count > Self.virtualizationThreshold) {
                     virtualizedStackedList(entries: allEntries)
                 } else if let sectionCol = spec.grouping?.sectionColumn {
                     sectionedStackedList(entries: allEntries, sectionColumn: sectionCol)
@@ -3385,14 +3389,13 @@ private struct CmsOptionalRowSeparatorOverlay: ViewModifier {
     let leading: CGFloat
     let trailing: CGFloat
     func body(content: Content) -> some View {
-        if show {
-            content.overlay(alignment: .bottom) {
+        // The row is the same row once another comes under it, and it has a line it had not: a box in it keeps the keyboard.
+        content.overlay(alignment: .bottom) {
+            if show {
                 Divider()
                     .padding(.leading, leading)
                     .padding(.trailing, trailing)
             }
-        } else {
-            content
         }
     }
 }

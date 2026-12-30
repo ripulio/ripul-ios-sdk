@@ -62,9 +62,9 @@ public struct CmsSiteTextStyleConfig: Codable, Equatable {
 /// A CSS length evaluated in points: `px`, `rem`/`em` (of `base`), `vw`/`vh`,
 /// sums in `calc()`, and `clamp()`, `min()`, `max()`. Nil when it doesn't read.
 enum CmsCssLength {
-    static func points(_ css: String?, viewport: CGFloat, base: CGFloat = 16, percentOf: CGFloat? = nil) -> CGFloat? {
+    static func points(_ css: String?, viewport: CGFloat, viewportHeight: CGFloat? = nil, base: CGFloat = 16, percentOf: CGFloat? = nil) -> CGFloat? {
         guard let css else { return nil }
-        var p = Parser(chars: Array(css.lowercased()), viewport: viewport, base: base, percentOf: percentOf)
+        var p = Parser(chars: Array(css.lowercased()), viewport: viewport, viewportHeight: viewportHeight, base: base, percentOf: percentOf)
         guard let v = p.sum(), p.atEnd else { return nil }
         return v
     }
@@ -72,6 +72,7 @@ enum CmsCssLength {
     private struct Parser {
         let chars: [Character]
         let viewport: CGFloat
+        let viewportHeight: CGFloat?
         let base: CGFloat
         /// What `%` is of (a container's width); nil, `%` doesn't read.
         let percentOf: CGFloat?
@@ -125,7 +126,9 @@ enum CmsCssLength {
             if eat("px") { return value }
             if eat("rem") || eat("em") { return value * base }
             if eat("vw") { return value * viewport / 100 }
-            if eat("vh") { return value * viewport * 2 / 100 }
+            if eat("dvh") || eat("svh") || eat("lvh") || eat("vh") {
+                return value * (viewportHeight ?? viewport * 2) / 100
+            }
             if eat("pt") { return value * 4 / 3 }
             if eat("%") { return percentOf.map { value * $0 / 100 } }
             return value

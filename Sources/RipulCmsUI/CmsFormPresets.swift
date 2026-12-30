@@ -180,7 +180,7 @@ struct CmsPresetPicker: View {
                 .frame(height: CGFloat(min(6, options.count)) * 56)
                 if refused {
                     Text("This saved entry no longer fits the form. Enter the details yourself.")
-                        .font(theme.font(size: 13, weight: .regular)).foregroundStyle(theme.error)
+                        .font(theme.font(size: 13, weight: .regular)).foregroundStyle(theme.formError(theme.error))
                         .fixedSize(horizontal: false, vertical: true)
                         .padding(.horizontal, 14).padding(.bottom, 10)
                 }
@@ -205,7 +205,7 @@ struct CmsPresetPicker: View {
         }
         .accessibilityValue(pickingDate ? "Expanded" : "Collapsed")
         .cmsInspectorID("Cms.presets.date")
-        Divider().padding(.horizontal, 14)
+        CmsFormLine(theme: theme).padding(.horizontal, 14)
     }
 
     private func line(_ item: CmsFormPreset) -> some View {
@@ -213,7 +213,7 @@ struct CmsPresetPicker: View {
             VStack(alignment: .leading, spacing: 2) {
                 Text(item.name).font(theme.font(size: 17, weight: .semibold)).foregroundStyle(theme.textPrimary)
                 if !item.detail.isEmpty {
-                    Text(item.detail).font(theme.font(size: 15, weight: .regular)).foregroundStyle(theme.textSecondary)
+                    Text(item.detail).font(theme.font(size: 15, weight: .regular)).foregroundStyle(theme.formHint(theme.textSecondary))
                 }
             }
             Spacer(minLength: 0)

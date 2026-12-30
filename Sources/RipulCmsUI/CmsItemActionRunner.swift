@@ -73,7 +73,7 @@ final class CmsItemActionRunner: ObservableObject {
     /// A swipe action on a row: asks first when it says to.
     func perform(_ swipe: CmsSwipe.Action, row: [String: CmsJSON]?, query: String?, runtime: CmsRuntime, openURL: (URL) -> Void) {
         perform(swipe.action, label: swipe.label, confirm: swipe.confirm, confirmTitle: swipe.confirmTitle,
-                confirmLabel: swipe.confirmLabel, destructive: swipe.confirmsInRed,
+                confirmLabel: swipe.confirmLabel, destructive: swipe.confirmsInRed(runtime.themeConfig),
                 row: row, query: query, runtime: runtime, openURL: openURL)
     }
 
@@ -184,6 +184,18 @@ final class CmsItemActionRunner: ObservableObject {
             } else {
                 return Task { await execute(slug, params: params, runtime: runtime, shownBy: query) }
             }
+        case .onboarding(let onb):
+            switch onb {
+            case .reset:
+                runtime.resetOnboarding()
+            case .complete(let page, let tab):
+                let fill: (String?) -> String? = { raw in
+                    guard let raw else { return nil }
+                    guard let row else { return raw }
+                    return CmsListRowLayout.fill(raw, row: row) { CmsColumnPresentation(key: $0, json: [:]) } ?? raw
+                }
+                runtime.completeOnboarding(page: fill(page), tab: fill(tab))
+            }
         case .show, .close:
             break
         }
@@ -249,7 +261,7 @@ struct CmsItemActionRunnerPresenter: ViewModifier {
                         CmsActionInputSheet(
                             runtime: runtime,
                             title: def?.name.flatMap { $0.isEmpty ? nil : $0 } ?? ask.label,
-                            inputs: ask.inputs,
+                            inputs: ask.inputs, mutation: def,
                             question: def?.question(ask.label),
                             onSave: save
                         )

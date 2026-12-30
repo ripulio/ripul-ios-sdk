@@ -36,6 +36,7 @@ struct CmsBleed: Equatable {
 
 private struct CmsPageMarginKey: EnvironmentKey { static let defaultValue: CGFloat = 0 }
 private struct CmsBleedKey: EnvironmentKey { static let defaultValue: CmsBleed? = nil }
+private struct CmsScreenSidesKey: EnvironmentKey { static let defaultValue = EdgeInsets() }
 private struct CmsTopBleedKey: EnvironmentKey { static let defaultValue: CmsTopBleed? = nil }
 private struct CmsFloatingHostKey: EnvironmentKey { static let defaultValue = false }
 private struct CmsOverlapKey: EnvironmentKey { static let defaultValue: CGFloat = 0 }
@@ -59,6 +60,13 @@ extension EnvironmentValues {
     var cmsBleed: CmsBleed? {
         get { self[CmsBleedKey.self] }
         set { self[CmsBleedKey.self] = newValue }
+    }
+
+    /// What the screen keeps clear at its sides, where a page's list stands in from them and its blocks can't tell: on an iPhone Duo
+    /// the clock, the camera and the bars are there. A bleeding block's colour goes on under it (`cmsToScreenSides`).
+    var cmsScreenSides: EdgeInsets {
+        get { self[CmsScreenSidesKey.self] }
+        set { self[CmsScreenSidesKey.self] = newValue }
     }
 
     /// The page's first block when it bleeds on a title-hidden page.
@@ -91,6 +99,26 @@ extension EnvironmentValues {
         get { self[CmsPinnedFlowKey.self] }
         set { self[CmsPinnedFlowKey.self] = newValue }
     }
+}
+
+/// A bleeding surface's colour, on under what the screen keeps clear at its sides. It stopped short there: a strip of the page
+/// stood beside every header on an iPhone Duo, with a white clock on it that a light page swallowed (29 December 2026).
+private struct CmsToScreenSides: ViewModifier {
+    let bleeds: Bool
+    @Environment(\.cmsScreenSides) private var sides
+
+    func body(content: Content) -> some View {
+        content
+            .padding(.leading, bleeds ? -sides.leading : 0)
+            .padding(.trailing, bleeds ? -sides.trailing : 0)
+            // Where it does stand at the safe area's own edge: a form, a page's fixed header.
+            .ignoresSafeArea(edges: bleeds ? .horizontal : [])
+    }
+}
+
+extension View {
+    /// For a background only: what stands on it keeps clear of the sides, as the page does.
+    func cmsToScreenSides(_ bleeds: Bool = true) -> some View { modifier(CmsToScreenSides(bleeds: bleeds)) }
 }
 
 /// Applies a block frame's `bleed`: the page's side margins given back, and
@@ -519,6 +547,8 @@ struct CmsBelowLine: Shape {
     /// from the sides; below the corners the full width again, so shadows aren't cut.
     var radius: CGFloat = 0
     var inset: CGFloat = 0
+    /// What the screen keeps clear at its sides, when `rect` is the whole of it: the cards stand in from that.
+    var sides = EdgeInsets()
 
     func path(in rect: CGRect) -> Path {
         let top = cut ?? rect.minY - 10_000
@@ -527,7 +557,7 @@ struct CmsBelowLine: Shape {
                                height: max(0, rect.maxY + 20_000 - top)))
         }
         var path = UnevenRoundedRectangle(topLeadingRadius: radius, bottomLeadingRadius: 0, bottomTrailingRadius: 0, topTrailingRadius: radius, style: .continuous)
-            .path(in: CGRect(x: rect.minX + inset, y: top, width: max(0, rect.width - inset * 2), height: radius * 2))
+            .path(in: CGRect(x: rect.minX + sides.leading + inset, y: top, width: max(0, rect.width - sides.leading - sides.trailing - inset * 2), height: radius * 2))
         path.addRect(CGRect(x: rect.minX - 1_000, y: top + radius, width: rect.width + 2_000,
                             height: max(0, rect.maxY + 20_000 - top - radius)))
         return path

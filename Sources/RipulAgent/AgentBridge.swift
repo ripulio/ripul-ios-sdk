@@ -697,6 +697,8 @@ public final class AgentBridge: NSObject {
     public let composerActions = RipulComposerActionStore()
     /// Short "working toward" phrase per chat, shown in the composer shimmer while the agent works.
     public let composerGoals = RipulComposerGoalStore()
+    /// Live Trainyard progress panel per chat (`agent-framework:trainyard:panel`).
+    public let trainyardPanel = ChatTrainyardStore()
     /// Each room's composer status: the agents of the person's last message one still has
     /// (`agent-framework:room:composer`, RoomComposer.swift).
     public let roomComposer = RipulRoomComposerStore()
@@ -752,6 +754,18 @@ public final class AgentBridge: NSObject {
     public var showThinkingMode: String {
         get { navigationStore.showThinkingMode }
         set { navigationStore.showThinkingMode = newValue }
+    }
+    /// How working screenshots (tool-result images from `Read`, device checks,
+    /// etc.) are displayed: "none", "folded", or "open".
+    public var showWorkingImagesMode: String {
+        get { navigationStore.showWorkingImagesMode }
+        set { navigationStore.showWorkingImagesMode = newValue }
+    }
+    /// How mid-turn working status updates (non-direct progress narration) are
+    /// displayed: "none", "folded", or "open".
+    public var showStatusUpdatesMode: String {
+        get { navigationStore.showStatusUpdatesMode }
+        set { navigationStore.showStatusUpdatesMode = newValue }
     }
     /// Guard against stale agent:status pushes during web app initialization.
     /// Set to true after the first syncAgentStatus completes post-connection.
@@ -2390,6 +2404,8 @@ public final class AgentBridge: NSObject {
             if let chatId = dict["chatId"] as? String {
                 composerGoals.update(chatId: chatId, goal: dict["goal"] as? String)
             }
+        case "trainyard:panel":
+            trainyardPanel.receive(dict)
         case "room:composer":
             if let chatId = dict["chatId"] as? String {
                 roomComposer.update(chatId: chatId, status: (dict["status"] as? [String: Any]).flatMap(NativeRoomComposerStatus.init))
@@ -3065,6 +3081,36 @@ public final class AgentBridge: NSObject {
     }
 
     private static let showThinkingKey = "ripul.showThinkingMode"
+    private static let showWorkingImagesKey = "ripul.showWorkingImagesMode"
+    private static let showStatusUpdatesKey = "ripul.showStatusUpdatesMode"
+
+    /// Set how working screenshots (tool-result images, not deliberate
+    /// `presentImages`) are displayed across chats: "none", "folded", or "open".
+    @MainActor
+    public func setShowWorkingImages(_ mode: String) {
+        guard ThinkingDisplayMode(rawValue: mode) != nil else { return }
+        guard showWorkingImagesMode != mode else { return }
+        showWorkingImagesMode = mode
+        if let sessionCache {
+            sessionCache.set(mode, forKey: Self.showWorkingImagesKey)
+        } else {
+            UserDefaults.standard.set(mode, forKey: Self.showWorkingImagesKey)
+        }
+    }
+
+    /// Set how mid-turn working status updates (non-direct progress narration)
+    /// are displayed across chats: "none", "folded", or "open".
+    @MainActor
+    public func setShowStatusUpdates(_ mode: String) {
+        guard ThinkingDisplayMode(rawValue: mode) != nil else { return }
+        guard showStatusUpdatesMode != mode else { return }
+        showStatusUpdatesMode = mode
+        if let sessionCache {
+            sessionCache.set(mode, forKey: Self.showStatusUpdatesKey)
+        } else {
+            UserDefaults.standard.set(mode, forKey: Self.showStatusUpdatesKey)
+        }
+    }
 
     /// The page owns the setting. The bridge keeps its last answer so the next
     /// launch draws the native chat the right way before the page has answered.
@@ -3077,9 +3123,20 @@ public final class AgentBridge: NSObject {
     }
 
     private func restoreShowThinking() {
-        guard let mode = sessionCache?.object(forKey: Self.showThinkingKey) as? String,
-              ThinkingDisplayMode(rawValue: mode) != nil, showThinkingMode != mode else { return }
-        showThinkingMode = mode
+        if let mode = sessionCache?.object(forKey: Self.showThinkingKey) as? String,
+           ThinkingDisplayMode(rawValue: mode) != nil, showThinkingMode != mode {
+            showThinkingMode = mode
+        }
+        let imgMode = (sessionCache?.object(forKey: Self.showWorkingImagesKey) as? String)
+            ?? UserDefaults.standard.string(forKey: Self.showWorkingImagesKey)
+        if let imgMode, ThinkingDisplayMode(rawValue: imgMode) != nil, showWorkingImagesMode != imgMode {
+            showWorkingImagesMode = imgMode
+        }
+        let updMode = (sessionCache?.object(forKey: Self.showStatusUpdatesKey) as? String)
+            ?? UserDefaults.standard.string(forKey: Self.showStatusUpdatesKey)
+        if let updMode, ThinkingDisplayMode(rawValue: updMode) != nil, showStatusUpdatesMode != updMode {
+            showStatusUpdatesMode = updMode
+        }
     }
 
     /// Resume a paused agent, optionally with additional context.

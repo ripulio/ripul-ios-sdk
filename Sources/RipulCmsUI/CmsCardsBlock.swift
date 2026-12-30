@@ -76,7 +76,7 @@ struct CmsCardsBlockView: View {
             case "first":
                 // The first place that isn't an error; a query still loading
                 // holds it as a loading card.
-                if let first = places.first {
+                if let first = places.first(where: { $0.cards.contains(where: isHeld) }) ?? places.first {
                     if case .loading(_, let template) = first {
                         if let template {
                             cardView(template, style: style)
@@ -146,7 +146,7 @@ struct CmsCardsBlockView: View {
                 CmsActionInputSheet(
                     runtime: runtime,
                     title: def?.name.flatMap { $0.isEmpty ? nil : $0 } ?? ask.label,
-                    inputs: ask.inputs,
+                    inputs: ask.inputs, mutation: def,
                     question: def?.question(ask.label),
                     onSave: ask.onSave
                 )
@@ -223,7 +223,7 @@ struct CmsCardsBlockView: View {
     }
 
     private func arrangedPlaces(_ props: CmsCardsProps) -> [CmsCardsPlace] {
-        CmsCards.places(items: props.items, rows: { rows($0) ?? runtime.previewRows($0) },
+        CmsCards.places(items: props.items, held: heldPlace, rows: { rows($0) ?? runtime.previewRows($0) },
                         loading: isLoading, failure: queryFailure,
                         visible: isVisible) { spec, value, groupRows in
             guard let header = spec.group?.header else { return nil }
@@ -232,6 +232,26 @@ struct CmsCardsBlockView: View {
                 .map { runtime.resolveTemplate($0) }
         }
     }
+
+    /// The card that somebody is changing, in the editor and nowhere else.
+    private var held: (item: CmsBlockItem, row: [String: CmsJSON]?)? {
+        runtime.held.flatMap { held in held.blockId == block.id ? held.item.map { ($0, held.row) } : nil }
+    }
+
+    /// Its place among the items that could be read, and the kind its design is for.
+    private var heldPlace: (place: Int, kind: String?)? {
+        guard let item = held?.item, let raw = block.props["items"]?.arrayValue, raw.indices.contains(item.index), CmsCardsItem(raw[item.index]) != nil else { return nil }
+        return (raw[..<item.index].filter { CmsCardsItem($0) != nil }.count, item.kind)
+    }
+
+    /// It is what somebody is changing, or the card of its design that they change it by.
+    private func isHeld(_ instance: CmsCardInstance) -> Bool {
+        guard let held, let item = CmsCards.item(of: instance, look: nil, in: block.props["items"]?.arrayValue ?? []) else { return false }
+        return item.index == held.item.index && item.kind == held.item.kind && (held.row == nil || held.row == instance.row)
+    }
+
+    /// The look that is being changed.
+    private func heldLook(_ instance: CmsCardInstance) -> String? { isHeld(instance) ? held?.item.look ?? CmsCard.usualLook : nil }
 
     /// Its `when` holds (or waits on a source still coming), today is in its
     /// dates, and it hasn't been closed.
@@ -288,7 +308,7 @@ struct CmsCardsBlockView: View {
     // MARK: A card
 
     private func cardView(_ instance: CmsCardInstance, style: CmsResolvedCardStyle) -> some View {
-        let wanted = requested[instance.id].flatMap { $0.row == instance.row ? $0.variant : nil }
+        let wanted = heldLook(instance) ?? requested[instance.id].flatMap { $0.row == instance.row ? $0.variant : nil }
         let resolved = instance.card.resolvedParts(row: instance.row, requested: running[instance.id] ?? wanted,
                                                    rows: conditionRows)
         let view = viewDef(instance)
@@ -316,7 +336,7 @@ struct CmsCardsBlockView: View {
         return CmsCardFace(
             instance: instance,
             parts: resolved.parts,
-            style: style,
+            given: style,
             column: { presentation($0, instance: instance) },
             pendingAlias: { pendingAliasSet.contains($0) },
             pendingAliases: pendingAliasSet,
@@ -344,7 +364,7 @@ struct CmsCardsBlockView: View {
                 perform(action, card: acting, parts: resolved.parts, label: label, held: held)
             }
         )
-        .modifier(CmsBlockItemPlaceModifier(blockId: block.id, reads: { text in
+        .modifier(CmsBlockItemPlaceModifier(blockId: block.id, row: instance.row, reads: { text in
             CmsListRowLayout.fill(text, row: instance.row ?? [:], column: { presentation($0, instance: instance) })
                 .map { runtime.resolveTemplate($0, rowContext: instance.row) }
         }) { CmsCards.item(of: instance, look: resolved.variant, in: block.props["items"]?.arrayValue ?? []) })
@@ -381,10 +401,10 @@ struct CmsCardsBlockView: View {
            CmsActionForm.askedInputs(runtime.mutationDefs[slug], paramMap: inputs).isEmpty {
             confirm = Confirm(slug: slug, params: CmsCards.inputs(inputs, row: card.row), card: card, pending: nil,
                               title: swipe.confirmTitle, label: swipe.confirmLabel ?? swipe.label, message: message,
-                              destructive: swipe.confirmsInRed)
+                              destructive: swipe.confirmsInRed(runtime.themeConfig))
             return
         }
-        perform(swipe.action, card: card, parts: parts, label: swipe.label, destructive: swipe.confirmsInRed)
+        perform(swipe.action, card: card, parts: parts, label: swipe.label, destructive: swipe.confirmsInRed(runtime.themeConfig))
     }
 
     private func viewDef(_ instance: CmsCardInstance) -> CmsViewDef? {
@@ -552,6 +572,18 @@ struct CmsCardsBlockView: View {
             requested[card.id] = (variant, card.row)
         case .close:
             close(card, parts: parts)
+        case .onboarding(let onb):
+            switch onb {
+            case .reset:
+                runtime.resetOnboarding()
+            case .complete(let page, let tab):
+                let fill: (String?) -> String? = { raw in
+                    guard let raw else { return nil }
+                    guard let row = card.row else { return raw }
+                    return CmsListRowLayout.fill(raw, row: row) { presentation($0, instance: card) } ?? raw
+                }
+                runtime.completeOnboarding(page: fill(page), tab: fill(tab))
+            }
         case .run(let slug, let inputs, let pending):
             requested[card.id] = nil
             let params = CmsCards.inputs(inputs, row: card.row)
@@ -633,7 +665,9 @@ struct CmsCardsBlockView: View {
 struct CmsCardFace: View {
     let instance: CmsCardInstance
     let parts: CmsCardParts
-    let style: CmsResolvedCardStyle
+    /// As the block had it. A list that swipes hands its rows a new one a moment after the theme has changed.
+    let given: CmsResolvedCardStyle
+    private var style: CmsResolvedCardStyle { given.wearing(runtime.theme) }
     let column: (String) -> CmsColumnPresentation
     let pendingAlias: (String) -> Bool
     var pendingAliases: Set<String> = []
@@ -650,6 +684,7 @@ struct CmsCardFace: View {
     @EnvironmentObject private var runtime: CmsRuntime
     @Environment(\.cmsBleed) private var bleed
     @Environment(\.cmsOverlap) private var cardOverlap
+    @Environment(\.cmsCardBareSurface) private var bareSurface
 
     /// The host actions this app handles; a part naming another is left out.
     @Environment(\.cmsCardSheets) private var cardSheets
@@ -753,12 +788,16 @@ struct CmsCardFace: View {
                         }
                     }
                     .disabled(queryWaiting || failed != nil)
+                } else if parts.buttonLayout == .equal {
+                    buttonsRow(buttons, tone: tone, equalWidth: true)
                 } else {
                     buttonsRow(buttons, tone: tone)
                 }
             }
             }
-            .padding(style.number("surface", "padding"))
+            .padding(.top, style.number("surface", "padding"))
+            .padding(.horizontal, style.number("surface", "padding"))
+            .padding(.bottom, bareSurface ? max(6, style.number("surface", "padding") - 8) : style.number("surface", "padding"))
             // Bleeding under the status bar: the surface runs up, the content
             // stays below it (a picture across the top runs up with the surface).
             .padding(.top, top == nil ? bleed?.underTop ?? 0 : 0)
@@ -766,15 +805,16 @@ struct CmsCardFace: View {
             .padding(.bottom, cardOverlap)
         }
         .frame(maxWidth: .infinity, alignment: .leading)
-        .background(shape.fill(tone?.fill ?? style.color("surface", "fill")))
-        .clipShape(shape)
+        .background { if !bareSurface { shape.fill(tone?.fill ?? style.color("surface", "fill")) } }
+        .background { if !bareSurface, bleed != nil { Rectangle().fill(tone?.fill ?? style.color("surface", "fill")).cmsToScreenSides() } }
         .overlay {
-            if style.number("surface", "border", "width") > 0 {
+            if !bareSurface, style.number("surface", "border", "width") > 0 {
                 shape.stroke(style.color("surface", "border", "color"), lineWidth: style.number("surface", "border", "width"))
             }
         }
-        .shadow(color: style.rgba("surface", "shadow", "color").withAlpha(Double(style.number("surface", "shadow", "opacity"))).color,
-                radius: style.number("surface", "shadow", "radius"), y: style.number("surface", "shadow", "offsetY"))
+        .shadow(color: bareSurface ? .clear : style.rgba("surface", "shadow", "color").withAlpha(Double(style.number("surface", "shadow", "opacity"))).color,
+                radius: bareSurface ? 0 : style.number("surface", "shadow", "radius"),
+                y: bareSurface ? 0 : style.number("surface", "shadow", "offsetY"))
         .contentShape(shape)
         .redacted(reason: placeholder ? .placeholder : [])
 
@@ -1049,39 +1089,60 @@ struct CmsCardFace: View {
     // MARK: Buttons
 
     private func buttonsRow(_ buttons: [CmsCardButton], tone: CmsResolvedCardStyle.Tone?,
-                            fullWidth: Bool = false) -> some View {
+                            fullWidth: Bool = false, equalWidth: Bool = false) -> some View {
         let accent = tone?.accent ?? (fullWidth ? style.theme.color(role: .accent) : nil)
         let colour = accent ?? style.color("buttons", "color")
         let iconSize = style.number("buttons", "iconSize")
         let centred = style.string("buttons", "align") == "center"
-        return CmsSideBySide(spacing: style.number("buttons", "gap"), centred: centred, stacks: !buttons.contains { $0.look == "icon" }) {
-            ForEach(buttons.indices, id: \.self) { i in
-                let b = buttons[i]
-                if b.look == "icon" {
-                    // Only the icon or picture; the label is what VoiceOver says.
+        let buildButton: (CmsCardButton) -> AnyView = { b in
+            let customColour = b.color.flatMap { runtime.color($0) ?? CmsCss.color($0) }
+            let customText = b.textColor.flatMap { runtime.color($0) ?? CmsCss.color($0) }
+            let btnAccent = customColour ?? accent
+            let btnColour = btnAccent ?? colour
+            if b.look == "icon" {
+                return AnyView(
                     Button { perform(b.action) } label: {
-                        buttonIcon(b, colour: colour, size: iconSize)
+                        buttonIcon(b, colour: btnColour, size: iconSize)
                             .frame(width: max(44, iconSize), height: max(44, iconSize))
                             .contentShape(Rectangle())
                     }
                     .buttonStyle(.plain)
                     .accessibilityLabel(b.label)
                     .disabled(placeholder)
-                } else {
-                    Button { perform(b.action) } label: {
-                        HStack(spacing: 6) {
-                            if b.image != nil {
-                                buttonIcon(b, colour: b.look == "filled" ? style.color("buttons", "onColor") : colour,
-                                           size: style.number("buttons", "size") + 2)
-                            }
-                            else if let symbol = CmsNavIcon.symbol(for: b.icon) { Image(systemName: symbol) }
-                            Text(b.label)
+                )
+            }
+            return AnyView(
+                Button { perform(b.action) } label: {
+                    HStack(spacing: 6) {
+                        if b.image != nil {
+                            buttonIcon(b, colour: b.look == "filled" ? style.color("buttons", "onColor") : (customText ?? btnColour),
+                                       size: style.number("buttons", "size") + 2)
                         }
-                        .frame(maxWidth: fullWidth ? .infinity : nil,
-                               minHeight: fullWidth ? max(0, 44 - 2 * style.number("buttons", "paddingVertical")) : nil)
+                        else if let symbol = CmsNavIcon.symbol(for: b.icon) { Image(systemName: symbol) }
+                        Text(b.label)
+                            .lineLimit(equalWidth ? 1 : nil)
+                            .minimumScaleFactor(equalWidth ? 0.8 : 1)
                     }
-                    .buttonStyle(CmsCardButtonStyle(look: b.look, style: style, accent: accent))
-                    .disabled(placeholder)
+                    .frame(maxWidth: (fullWidth || equalWidth) ? .infinity : nil,
+                           minHeight: fullWidth ? max(0, 44 - 2 * style.number("buttons", "paddingVertical")) : nil)
+                }
+                .buttonStyle(CmsCardButtonStyle(look: b.look, style: style, accent: btnAccent,
+                                                textColor: customText, strokeWidth: customColour != nil ? 1.5 : 1))
+                .disabled(placeholder)
+            )
+        }
+        return Group {
+            if equalWidth {
+                HStack(spacing: style.number("buttons", "gap")) {
+                    ForEach(buttons.indices, id: \.self) { i in
+                        buildButton(buttons[i])
+                    }
+                }
+            } else {
+                CmsSideBySide(spacing: style.number("buttons", "gap"), centred: centred, stacks: !buttons.contains { $0.look == "icon" }) {
+                    ForEach(buttons.indices, id: \.self) { i in
+                        buildButton(buttons[i])
+                    }
                 }
             }
         }
@@ -1107,26 +1168,40 @@ struct CmsCardButtonStyle: ButtonStyle {
     let look: String
     let style: CmsResolvedCardStyle
     let accent: Color?
+    var textColor: Color? = nil
+    var strokeWidth: CGFloat = 1
 
     func makeBody(configuration: Configuration) -> some View {
         let colour = accent ?? style.color("buttons", "color")
+        let labelColor = textColor ?? (look == "filled" ? style.color("buttons", "onColor") : colour)
         let shape = RoundedRectangle(cornerRadius: min(style.number("buttons", "cornerRadius"), 999), style: .continuous)
         return configuration.label
             .modifier(CmsScaledFont(theme: style.theme, size: style.number("buttons", "size"),
                                     weight: CmsTypography.weight(css: Double(style.number("buttons", "weight"))), relativeTo: .body))
-            .foregroundStyle(look == "filled" ? style.color("buttons", "onColor") : colour)
+            .foregroundStyle(labelColor)
             .padding(.horizontal, look == "plain" ? 0 : style.number("buttons", "paddingHorizontal"))
             .padding(.vertical, style.number("buttons", "paddingVertical"))
             .background {
                 switch look {
                 case "filled": shape.fill(colour)
                 case "tinted": shape.fill(colour.opacity(0.12))
-                case "outlined": shape.strokeBorder(colour, lineWidth: 1)
+                case "outlined": shape.strokeBorder(colour, lineWidth: strokeWidth)
                 default: Color.clear
                 }
             }
             .contentShape(shape)
             .opacity(configuration.isPressed ? 0.6 : 1)
+    }
+}
+
+private struct CmsCardBareSurfaceKey: EnvironmentKey {
+    static let defaultValue = false
+}
+
+extension EnvironmentValues {
+    var cmsCardBareSurface: Bool {
+        get { self[CmsCardBareSurfaceKey.self] }
+        set { self[CmsCardBareSurfaceKey.self] = newValue }
     }
 }
 
@@ -1150,47 +1225,92 @@ struct CmsPagedCarousel<Page: View>: View {
 
     var body: some View {
         let height = options.height == "tallest" ? heights.values.max() : heights[current ?? ids.first ?? ""]
-        VStack(spacing: 8) {
-            ScrollView(.horizontal, showsIndicators: false) {
-                LazyHStack(alignment: .top, spacing: style.number("carousel", "gap")) {
-                    ForEach(ids, id: \.self) { id in
-                        page(id)
-                            // A card narrower than the block (a glimpse of the next one
-                            // showing) keeps its radius inside a bleeding block.
-                            .environment(\.cmsBleed, options.peek > 0 ? nil : bleed)
-                            .containerRelativeFrame(.horizontal) { width, _ in max(width - options.peek, 0) }
-                            .fixedSize(horizontal: false, vertical: true)
-                            .background(GeometryReader { proxy in
-                                Color.clear.preference(key: CmsCarouselHeights.self, value: [id: proxy.size.height])
-                            })
-                            .id(id)
-                    }
+        let shared = options.sharedSurface && options.peek == 0
+        let radius = style.number("surface", "cornerRadius")
+        let shape = RoundedRectangle(cornerRadius: radius, style: .continuous)
+        let scroll = ScrollView(.horizontal, showsIndicators: false) {
+            LazyHStack(alignment: .top, spacing: shared ? 0 : style.number("carousel", "gap")) {
+                ForEach(ids, id: \.self) { id in
+                    page(id)
+                        .environment(\.cmsCardBareSurface, shared)
+                        // A card narrower than the block (a glimpse of the next one
+                        // showing) keeps its radius inside a bleeding block.
+                        .environment(\.cmsBleed, options.peek > 0 ? nil : bleed)
+                        .containerRelativeFrame(.horizontal) { width, _ in max(width - options.peek, 0) }
+                        .fixedSize(horizontal: false, vertical: true)
+                        .background(GeometryReader { proxy in
+                            Color.clear.preference(key: CmsCarouselHeights.self, value: [id: proxy.size.height])
+                        })
+                        .id(id)
                 }
-                .scrollTargetLayout()
             }
-            .scrollTargetBehavior(.viewAligned)
-            .scrollPosition(id: $current)
-            .scrollClipDisabled()
-            .frame(height: height)
-            .animation(.snappy, value: height)
-            .onPreferenceChange(CmsCarouselHeights.self) { heights.merge($0) { _, new in new } }
-            if ids.count > 1 && options.indicator != "none" {
-                HStack(spacing: 8) {
-                    if options.indicator != "count" {
-                        CmsPageDots(count: ids.count, current: index, style: style) { i in
-                            withAnimation { current = ids[i] }
+            .scrollTargetLayout()
+        }
+        .scrollTargetBehavior(.viewAligned)
+        .scrollPosition(id: $current)
+        .frame(height: height)
+        .animation(.snappy, value: height)
+        .onPreferenceChange(CmsCarouselHeights.self) { heights.merge($0) { _, new in new } }
+
+        Group {
+            if shared {
+                VStack(spacing: 0) {
+                    scroll
+                    if ids.count > 1 && options.indicator != "none" {
+                        ZStack {
+                            if options.indicator != "count" {
+                                CmsPageDots(count: ids.count, current: index, style: style) { i in
+                                    withAnimation { current = ids[i] }
+                                }
+                                .fixedSize()
+                            }
+                            if options.indicator != "dots" {
+                                HStack {
+                                    Spacer(minLength: 0)
+                                    Text("\(index + 1) of \(ids.count)")
+                                        .font(style.theme.font(size: style.number("carousel", "countSize"), weight: .medium))
+                                        .foregroundStyle(style.color("carousel", "countColor"))
+                                        .monospacedDigit()
+                                }
+                                .padding(.trailing, style.number("surface", "padding"))
+                            }
                         }
-                        .fixedSize()
-                    }
-                    if options.indicator != "dots" {
-                        Text("\(index + 1) of \(ids.count)")
-                            .font(style.theme.font(size: style.number("carousel", "countSize"), weight: .regular))
-                            .foregroundStyle(style.color("carousel", "countColor"))
-                            .monospacedDigit()
+                        .frame(maxWidth: .infinity)
+                        .padding(.bottom, 10)
+                        .accessibilityElement(children: .combine)
+                        .accessibilityLabel("Card \(index + 1) of \(ids.count)")
                     }
                 }
-                .accessibilityElement(children: .combine)
-                .accessibilityLabel("Card \(index + 1) of \(ids.count)")
+                .background(shape.fill(style.color("surface", "fill")))
+                .overlay {
+                    if style.number("surface", "border", "width") > 0 {
+                        shape.stroke(style.color("surface", "border", "color"), lineWidth: style.number("surface", "border", "width"))
+                    }
+                }
+                .shadow(color: style.rgba("surface", "shadow", "color").withAlpha(Double(style.number("surface", "shadow", "opacity"))).color,
+                        radius: style.number("surface", "shadow", "radius"), y: style.number("surface", "shadow", "offsetY"))
+            } else {
+                VStack(spacing: 8) {
+                    scroll.scrollClipDisabled()
+                    if ids.count > 1 && options.indicator != "none" {
+                        HStack(spacing: 8) {
+                            if options.indicator != "count" {
+                                CmsPageDots(count: ids.count, current: index, style: style) { i in
+                                    withAnimation { current = ids[i] }
+                                }
+                                .fixedSize()
+                            }
+                            if options.indicator != "dots" {
+                                Text("\(index + 1) of \(ids.count)")
+                                    .font(style.theme.font(size: style.number("carousel", "countSize"), weight: .regular))
+                                    .foregroundStyle(style.color("carousel", "countColor"))
+                                    .monospacedDigit()
+                            }
+                        }
+                        .accessibilityElement(children: .combine)
+                        .accessibilityLabel("Card \(index + 1) of \(ids.count)")
+                    }
+                }
             }
         }
         .onAppear { if current == nil { current = ids.first } }

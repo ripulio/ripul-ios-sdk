@@ -43,13 +43,7 @@ struct CmsMastheadBlockView: View {
             .placingTitle(block.id == CmsMasthead.pageBlockId ? block.props.string("titlePlacement") : nil)
         let actions = Self.actions(block.props["actions"])
         let record = block.props.object("record")
-        let detail = record?.string("querySlug").flatMap {
-            runtime.recordRow(for: $0, fallback: record?.string("fallbackQuery"))
-        }
-        let selected = record?.string("fallbackQuery").flatMap { runtime.selectedRow($0) }
-        let row = CmsMasthead.headerRow(detail: detail, selection: selected)
-        let title = record?.string("titleColumn").flatMap { row[$0]?.displayString }
-        let subtitle = record?.string("subtitleColumn").flatMap { row[$0]?.displayString }
+        let row = record.map { CmsMasthead.headerRow(for: $0, runtime: runtime) } ?? [:]
         let bandText = runtime.theme.color(role: style.text)
         let offlineBadge: AnyView? = style.titleInBar ? nil : AnyView(
             CmsOfflineStatusButton(
@@ -63,14 +57,15 @@ struct CmsMastheadBlockView: View {
         )
         CmsMastheadBand(style: style,
                         theme: runtime.theme,
-                        title: title.flatMap { $0.isEmpty ? nil : $0 } ?? block.props.string("title"),
-                        subtitle: subtitle.flatMap { $0.isEmpty ? nil : $0 } ?? block.props.string("subtitle"),
+                        title: record.flatMap { CmsMasthead.says("title", in: $0, row: row) } ?? block.props.string("title"),
+                        subtitle: record.flatMap { CmsMasthead.says("subtitle", in: $0, row: row) } ?? block.props.string("subtitle"),
                         topInset: bleed?.underTop ?? 0,
                         extraBottom: overlap,
                         trailingInset: CGFloat(actions.count) * 48 + style.padding,
                         trailingSlot: slot("trailing", row: row),
                         trailingBadge: offlineBadge,
-                        bodySlot: slot("body", row: row))
+                        bodySlot: slot("body", row: row),
+                        bleeds: bleed != nil)
             .toolbar {
                 if !actions.isEmpty {
                     ToolbarItemGroup(placement: .primaryAction) {
@@ -91,6 +86,8 @@ struct CmsMastheadBlockView: View {
                     }
                 }
             }
+            // Nothing else on the page need read it. Without this a header showed only what is typed (until 29 December 2026).
+            .task(id: record?.string("querySlug")) { if let list = record?.string("querySlug"), !list.isEmpty { runtime.ensureLoaded(list) } }
     }
 
     struct Action {
@@ -187,6 +184,8 @@ struct CmsMastheadBand: View {
     var trailingSlot: AnyView? = nil
     var trailingBadge: AnyView? = nil
     var bodySlot: AnyView? = nil
+    /// From side to side of the screen, and not a box with the page's margins around it.
+    var bleeds = true
 
     /// The title in the system's own bar has that bar over the band, and the bar takes every press on it: a button drawn on the band
     /// there did nothing (25 December 2026). So what goes at the trailing edge is a button of the bar, and stays on the band where the
@@ -268,7 +267,7 @@ struct CmsMastheadBand: View {
                 }
                 .padding(.top, joined ? topInset + 8 : max(0, topInset - bar))
                 .padding(.bottom, style.padding + extraBottom + (bar - 44) + 8)
-                .background(CmsMastheadFill(style: style, theme: theme))
+                .background(CmsMastheadFill(style: style, theme: theme).cmsToScreenSides(bleeds))
                 .cmsInspectorID("Cms.masthead")
         } else if useBar {
             // Keep the native bar and its Back, Save and menu items. The band
@@ -283,7 +282,7 @@ struct CmsMastheadBand: View {
                 .padding(.top, topInset)
                 .padding(.bottom, min(12, style.padding) + extraBottom)
                 .frame(maxWidth: .infinity)
-                .background(CmsMastheadFill(style: style, theme: theme))
+                .background(CmsMastheadFill(style: style, theme: theme).cmsToScreenSides(bleeds))
                 .cmsInspectorID("Cms.masthead")
                 .toolbar {
                     ToolbarItem(placement: .principal) { barHeading }
@@ -299,7 +298,7 @@ struct CmsMastheadBand: View {
                 .padding(.horizontal, shared > 0 ? max(64, style.padding) : style.padding)
                 .padding(.top, topInset - shared + (style.centred ? 0 : style.padding))
                 .padding(.bottom, style.padding + extraBottom)
-                .background(CmsMastheadFill(style: style, theme: theme))
+                .background(CmsMastheadFill(style: style, theme: theme).cmsToScreenSides(bleeds))
                 .cmsInspectorID("Cms.masthead")
         }
     }
@@ -797,6 +796,7 @@ struct CmsMastheadChrome: ViewModifier {
     var trailingInset: CGFloat = 0
     @State private var bandHeight: CGFloat = 0
     @State private var safeTop: CGFloat = 0
+    @State private var safeSides = EdgeInsets()
     @State private var viewport: CGFloat = 0
     #if os(iOS)
     @Environment(\.cmsLeadingBack) private var leadingBack
@@ -817,6 +817,7 @@ struct CmsMastheadChrome: ViewModifier {
         let under = under && (viewport == 0 || CmsPinnedGeometry.canKeep(safeTop + bandHeight - style.overlap, viewport: viewport))
         content
             .onGeometryChange(for: CGFloat.self, of: { $0.safeAreaInsets.top }) { safeTop = $0 }
+            .onGeometryChange(for: EdgeInsets.self, of: { EdgeInsets(top: 0, leading: $0.safeAreaInsets.leading, bottom: 0, trailing: $0.safeAreaInsets.trailing) }) { safeSides = $0 }
             // The whole screen's, keyboard or not.
             .onGeometryChange(for: CGFloat.self, of: { $0.size.height + $0.safeAreaInsets.top + $0.safeAreaInsets.bottom }) { viewport = $0 }
             // A fixed line on the screen: the list scrolls beneath it, so nothing is
@@ -825,7 +826,7 @@ struct CmsMastheadChrome: ViewModifier {
             .mask {
                 if under {
                     CmsBelowLine(cut: safeTop + bandHeight - style.overlap,
-                                 radius: rounded ? cutRadius : 0, inset: cutInset)
+                                 radius: rounded ? cutRadius : 0, inset: cutInset, sides: safeSides)
                         .ignoresSafeArea()
                 } else if shared {
                     CmsBelowLine(cut: safeTop, radius: 0, inset: 0).ignoresSafeArea()
@@ -857,7 +858,7 @@ struct CmsMastheadChrome: ViewModifier {
             .overlay(alignment: .top) {
                 if !shared {
                     Color.clear.frame(height: 0)
-                        .background(CmsMastheadFill(style: style, theme: theme).ignoresSafeArea(edges: .top))
+                        .background(CmsMastheadFill(style: style, theme: theme).ignoresSafeArea(edges: [.top, .horizontal]))
                         .allowsHitTesting(false)
                 }
             }

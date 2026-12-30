@@ -2733,6 +2733,9 @@ struct CmsLeafDataImageView: UIViewRepresentable {
             self.align = align
             self.radius = cornerRadius
             self.isCircle = isCircle
+            CATransaction.begin()
+            CATransaction.setDisableActions(true)
+            defer { CATransaction.commit() }
             if imageChanged {
                 layer.contents = image.cgImage
                 layer.contentsScale = image.scale
@@ -2746,6 +2749,9 @@ struct CmsLeafDataImageView: UIViewRepresentable {
         }
 
         private func updateGeometry() {
+            CATransaction.begin()
+            CATransaction.setDisableActions(true)
+            defer { CATransaction.commit() }
             let bw = bounds.width
             let bh = bounds.height
             let effectiveRadius = isCircle

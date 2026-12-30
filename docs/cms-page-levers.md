@@ -74,6 +74,15 @@ Peter, 28 October 2026: "The button needs to drive a pop out glass menu, again c
 
 A block that bleeds is square at all four corners, wherever it is, including the first block under the status bar. There is one rule and no special case for a header, which also matches the straight edge under WAC's purple header. This is the plan's rule (commit `9c15ebbcc`, settled by the coordinator), and the web follows it too. In code it is `CmsBleed.shape(radius:)`.
 
+## At the sides of the screen (29 December 2026)
+
+An iPhone Duo keeps 84 points clear at one side, for the clock, the camera and the bars, and an iPhone on its side keeps some at both. What a page says stands in from there, and so did every colour that is meant to go from edge to edge: a strip of the page stood beside each header, with a white clock on it that a light page swallowed. Peter saw it on a form in Sites, and the app itself drew it so.
+
+- **A bleeding surface's colour goes on under the sides** (`cmsToScreenSides`): a masthead's band, a block's own fill, a card's, a calendar's. The words on it stay where the page's are.
+- **A block in a page's list can't tell where the screen ends.** The list lays its blocks between the sides and tells them how much there is (`cmsScreenSides`). A form, a page's fixed header and a web page's stand at the safe area itself, and ignore it for the colour alone.
+- **A column narrower than the screen** (a page with a greatest width, on an iPad) reaches no side of it, and is left as it was.
+- **The rounded cut** that cards scroll under is measured from the same sides (`CmsBelowLine.sides`), so both its corners are the cards'.
+
 ## Matching the web's settled details
 
 - **`{today|fmt}`** is formatted directly as a date, so a pattern with no y, M, d or H (`{today|EEEE}`) still works. Text in double quotes is literal.

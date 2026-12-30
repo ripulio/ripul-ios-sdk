@@ -598,10 +598,7 @@ struct CmsRecordCardsBlockView: View {
     }
 
     private func recordLabel(_ row: [String: CmsJSON], schema: [CmsQueryResultColumn]) -> String {
-        let labelColumn = block.props.string("labelColumn") ?? ""
-        if !labelColumn.isEmpty, let v = row[labelColumn], v != .null {
-            return v.displayString
-        }
+        if let said = CmsRowWords.said(block.props.words("label"), row) { return said }
         if let first = schema.first(where: { $0.name != imageColumn })?.name, let v = row[first] {
             return v.displayString
         }

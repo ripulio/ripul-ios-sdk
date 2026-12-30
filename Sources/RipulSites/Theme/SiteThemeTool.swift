@@ -16,7 +16,7 @@ final class SiteThemeTool: SiteTool {
     private var lenses: [SitePhone.ID: SiteThemeLens] = [:]
     private var watching: Set<AnyCancellable> = []
     private var settling: Task<Void, Never>?
-    private var flat: (key: SiteColourKey, config: CmsPortalThemeConfig)?
+    private var flat: [SitePhone.ID: (key: SiteColourKey, config: CmsPortalThemeConfig)] = [:]
     private weak var workspace: SiteWorkspace?
 
     func list(_ workspace: SiteWorkspace) -> AnyView { studio.map { AnyView(SiteThemeList(studio: $0) { workspace.showsPanel = true }) } ?? AnyView(Color.clear) }
@@ -39,10 +39,16 @@ final class SiteThemeTool: SiteTool {
         readying?.cancel()
         readied = []
         lenses.values.forEach { $0.remove() }
-        (lenses, watching, flat) = ([:], [], nil)
+        (lenses, watching, flat) = ([:], [], [:])
     }
 
-    func closedPanel(_ workspace: SiteWorkspace) { studio?.take(nil) }
+    func closedPanel(_ workspace: SiteWorkspace) {
+        studio?.take(nil)
+        studio?.isOpen = false
+    }
+    var opensUp: Bool { true }
+    var isPanelOpen: Bool { get { studio?.isOpen ?? false } set { studio?.isOpen = newValue } }
+    var isPanelQuiet: Bool { studio?.isAdjusting ?? false }
 
     func lens(of phone: SitePhone) -> SiteThemeLens? { lenses[phone.id] }
 
@@ -51,10 +57,11 @@ final class SiteThemeTool: SiteTool {
     private func fit(_ phones: [SitePhone]) {
         for (id, lens) in lenses where !phones.contains(where: { $0.id == id }) {
             lens.remove()
-            lenses[id] = nil
+            (lenses[id], flat[id]) = (nil, nil)
         }
         for phone in phones where lenses[phone.id] == nil {
             let lens = SiteThemeLens(phone: phone)
+            lens.shell = workspace?.editor.document.json.string("shellPageId")
             lens.onMove = { [weak self] in self?.settle() }
             lenses[phone.id] = lens
             // Turned, resized, or put in the dark.
@@ -74,25 +81,27 @@ final class SiteThemeTool: SiteTool {
             try? await Task.sleep(for: .milliseconds(300))
             guard let self, !Task.isCancelled, let studio, !studio.isAdjusting, !studio.showsLive else { return }
             studio.seeMode()
-            guard let flat = await flatTheme(), !Task.isCancelled else { return }
             let active = workspace?.active?.id
             for lens in lenses.values.sorted(by: { a, b in a.phone.id == active && b.phone.id != active }) {
-                guard !Task.isCancelled else { return }
+                guard let flat = await flatTheme(for: lens.phone), !Task.isCancelled else { return }
                 await lens.look(in: flat)
                 show()
                 try? await Task.sleep(for: .milliseconds(20))
             }
-            await readyToMix(flat.key)
+            await readyToMix()
         }
     }
 
-    /// The site in flat colours, made again only when it has other things to colour or other styles.
-    private func flatTheme() async -> (key: SiteColourKey, config: CmsPortalThemeConfig)? {
+    /// The site in flat colours for what is on a phone, made again only when it has other things to colour or other styles.
+    func flatTheme(for phone: SitePhone) async -> (key: SiteColourKey, config: CmsPortalThemeConfig)? {
         guard let workspace else { return nil }
-        let key = SiteColourKey(theme: workspace.editor.document.themeJSON)
-        if let flat, flat.key.ids == key.ids, flat.key.theme == key.theme { return flat }
-        flat = await SiteThemeStudio.config(key.theme).map { (key, $0) }
-        return flat
+        let site = workspace.editor.document
+        let around = [phone.places.page ?? phone.pageId, site.json.string("shellPageId")].compactMap { id in id.flatMap { site.page($0) }.map(CmsJSON.object) }
+        let key = SiteColourKey(theme: site.themeJSON, page: around)
+        if let had = flat[phone.id], had.key.ids == key.ids, had.key.theme == key.theme { return had }
+        let made = await SiteThemeStudio.config(key.theme).map { (key: key, config: $0) }
+        flat[phone.id] = made
+        return made
     }
 
     private func find(_ items: Set<String>, in mode: SiteThemeChange.Mode) -> (phone: SitePhone, pieces: [SiteColourPicture.Piece])? {
@@ -107,7 +116,9 @@ final class SiteThemeTool: SiteTool {
         let quiet = studio.isAdjusting || studio.showsLive
         if studio.mixes != readied { readySoon() }
         let picked = quiet ? [] : studio.ids(of: studio.pick), lit = quiet ? nil : studio.lit.map { studio.ids(of: $0) }
-        for lens in lenses.values { lens.show(picked: picked, lit: lit) }
+        // Everything is dim but what is lit, and a colour being mixed is looked at for itself.
+        let map = studio.showsNames && !quiet && lit == nil ? studio.map : nil
+        for lens in lenses.values { lens.show(picked: picked, lit: lit, names: map, uses: studio.uses, theme: studio.theme) }
     }
 
     // MARK: - Mixing
@@ -123,16 +134,16 @@ final class SiteThemeTool: SiteTool {
         readying?.cancel()
         readying = Task { [weak self] in
             try? await Task.sleep(for: .milliseconds(60))
-            guard let self, !Task.isCancelled, let flat = await flatTheme() else { return }
-            await readyToMix(flat.key)
+            guard let self, !Task.isCancelled else { return }
+            await readyToMix()
         }
     }
 
-    private func readyToMix(_ key: SiteColourKey) async {
+    private func readyToMix() async {
         guard let studio, !studio.mixes.isEmpty else { return }
         let items = studio.mixes, colours = studio.colours
         // Each off the main thread, and all at once.
-        await withTaskGroup(of: Void.self) { group in for lens in lenses.values where lens.isDark == studio.isDark { group.addTask { @MainActor in await lens.ready(items, colours: colours, key: key) } } }
+        await withTaskGroup(of: Void.self) { group in for lens in lenses.values where lens.isDark == studio.isDark { group.addTask { @MainActor in await lens.ready(items, colours: colours) } } }
     }
 
     /// Put a colour being mixed on the phones without drawing them again. False when one isn't ready for that.
@@ -147,15 +158,18 @@ final class SiteThemeTool: SiteTool {
 
     func tapped(_ point: CGPoint, on phone: SitePhone, in workspace: SiteWorkspace) {
         Task {
-            guard let studio, let lens = lenses[phone.id], let flat = await flatTheme() else { return }
+            guard let studio, let lens = lenses[phone.id], let flat = await flatTheme(for: phone) else { return }
             studio.seeMode()
+            // The name that was under the finger, before anything is looked at again.
+            let tag = lens.tag(at: point)
             await lens.look(in: flat)
             #if targetEnvironment(macCatalyst)
             let slop: CGFloat = 3
             #else
             let slop: CGFloat = 8  // a fingertip
             #endif
-            if let picture = lens.picture, let piece = picture.piece(at: point, within: slop) {
+            if let picture = lens.picture, let piece = tag?.piece ?? picture.piece(at: point, within: slop) {
+                let point = tag == nil ? point : CGPoint(x: piece.frame.midX, y: piece.frame.midY)
                 studio.take(.item(piece.item), behind: picture.behind(piece))
                 #if !targetEnvironment(macCatalyst)
                 if let block = phone.block(at: point) { (phone.overlay as? SitePhoneMarks)?.keepInSight(piece.frame, of: block) }
@@ -169,7 +183,7 @@ final class SiteThemeTool: SiteTool {
 
     func hovered(_ point: CGPoint?, on phone: SitePhone, in workspace: SiteWorkspace) {
         guard let studio, let lens = lenses[phone.id] else { return }
-        let piece = studio.isAdjusting || !lens.isCurrent ? nil : point.flatMap { lens.picture?.piece(at: $0) }
+        let piece = studio.isAdjusting || !lens.isCurrent ? nil : point.flatMap { lens.tag(at: $0)?.piece ?? lens.picture?.piece(at: $0) }
         lens.point(at: piece, named: piece.map { studio.title(of: .item($0.item)) })
         if studio.under != piece?.item { studio.under = piece?.item }
     }

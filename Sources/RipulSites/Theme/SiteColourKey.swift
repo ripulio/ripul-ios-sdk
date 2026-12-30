@@ -13,17 +13,32 @@ struct SiteColourKey: Sendable {
     let ids: [String]
     /// The ends of the fade, which runs through every colour between them.
     fileprivate let fade: [Int]
+    /// The site says what its ends are.
+    fileprivate let hasOwnFade: Bool
 
-    init(theme: CmsJSON?) {
-        let map = SiteThemeMap(theme: theme)
+    /// - Parameter page: What is on the screen: its page and the page around it. A theme can have more names than there are
+    ///   colours to tell apart, and a page uses few of them, so those come first.
+    init(theme: CmsJSON?, page: [CmsJSON] = []) {
+        let map = SiteThemeMap(theme: theme), own = map.allItems.filter { $0.kind == .own }.map(\.id)
+        let named = Names(in: page + ["cardStyles", "listStyles"].compactMap { theme?.objectValue?[$0] }, mastheads: theme?.objectValue?["mastheads"], of: Set(own))
+        // The ends of the fade: the site's own, or the CMS's, which runs from the accent to the main colour.
+        let stops = map.allItems.filter { $0.kind == .fade }.map(\.id)
+        let ends = stops.isEmpty ? [CmsPaletteRole.accent, .primary].map(\.rawValue) : stops
         // What lies behind most words comes first: those five colours make clean edges with all the others.
-        let behind = [CmsPaletteRole.paper, .background, .surfaceMuted, .tint, .primary]
-        let ids = (behind + CmsPaletteRole.allCases.filter { !behind.contains($0) }).map(\.rawValue)
-            + CmsThemePart.allCases.map(SiteThemeMap.id(of:))
-            + map.allItems.filter { $0.kind == .own || $0.kind == .fade }.map(\.id)
+        let behind = [CmsPaletteRole.paper, .background].map(\.rawValue) + own.filter(named.behind.contains).prefix(2) + [CmsPaletteRole.surfaceMuted, .tint, .primary].map(\.rawValue)
+        let roles13 = CmsPaletteRole.allCases.map(\.rawValue)
+        // A form's parts before the tab bar's, which is found by where it is.
+        let parts = CmsThemePart.allCases.filter { $0 != .tabBarSelected } + [.tabBarSelected]
+        var seen = Set(ends)
+        // Words on a header are partly see-through, over the fade: they have the first colours that are left.
+        var ids = (behind + own.filter(named.onHeaders.contains) + roles13 + own.filter(named.all.contains) + parts.map(SiteThemeMap.id(of:)) + own)
+            .filter { seen.insert($0).inserted }
+        // Then the ends go where a fade between them stays furthest from every other colour, all the way along.
+        for (end, place) in zip(ends, Self.fadeEnds) { ids.insert(end, at: min(place, ids.count)) }
+        ids.insert(contentsOf: ends.dropFirst(Self.fadeEnds.count), at: min(Self.fadeEnds[1] + 1, ids.count))
         self.ids = ids
-        // A theme with more items than there are colours to tell apart shares some.
-        let colours = ids.indices.map { CmsJSON.string(String(format: "#%06X", Self.flat[$0 % Self.flat.count])) }
+        // One there is no colour left for is a grey, which is nobody's: no answer is better than another's name.
+        let colours = ids.indices.map { CmsJSON.string(String(format: "#%06X", $0 < Self.flat.count ? Self.flat[$0] : 0x808080)) }
         let of = Dictionary(zip(ids, colours), uniquingKeysWith: { first, _ in first })
 
         var made = theme?.objectValue ?? [:]
@@ -33,27 +48,60 @@ struct SiteColourKey: Sendable {
         made["darkPalette"] = roles
         made["semantic"] = .object(Dictionary(uniqueKeysWithValues: map.allItems.filter { $0.kind == .own }.map { ($0.id, of[$0.id]!) }))
         made["components"] = .object(Dictionary(uniqueKeysWithValues: CmsThemePart.allCases.map { ($0.rawValue, of[SiteThemeMap.id(of: $0)]!) }))
-        let stops = SiteThemeMap.fade(theme, dark: false).indices.compactMap { ids.firstIndex(of: "gradient.\($0)") }
+        fade = ends.compactMap { ids.firstIndex(of: $0) }
+        hasOwnFade = !stops.isEmpty
         if !stops.isEmpty {
-            made["gradient"] = made["gradient"]?.setting(["stops"], to: .array(stops.map { colours[$0] }))?.setting(["darkStops"], to: nil)
+            made["gradient"] = made["gradient"]?.setting(["stops"], to: .array(fade.map { colours[$0] }))?.setting(["darkStops"], to: nil)
         }
-        // A site with no fade of its own has the CMS's, from the accent to the main colour.
-        fade = stops.isEmpty ? [CmsPaletteRole.accent, .primary].compactMap { ids.firstIndex(of: $0.rawValue) } : stops
         self.theme = .object(made)
+    }
+
+    /// The site's own names that something is written in.
+    private struct Names {
+        private(set) var all: Set<String> = []
+        /// Those that fill what words stand on.
+        private(set) var behind: Set<String> = []
+        /// Those a header's words are written in.
+        private(set) var onHeaders: Set<String> = []
+
+        init(in things: [CmsJSON], mastheads: CmsJSON?, of own: Set<String>) {
+            guard !own.isEmpty else { return }
+            func walk(_ value: CmsJSON, _ key: String) {
+                switch value {
+                case .object(let o): for (key, value) in o { walk(value, key) }
+                case .array(let list): for value in list { walk(value, key) }
+                case .string(let words):
+                    // `color.jobName`, alone or among other words; a wash of it counts as it.
+                    for piece in words.components(separatedBy: "color.").dropFirst() {
+                        let name = String(piece.prefix { $0.isASCII && ($0.isLetter || $0.isNumber) })
+                        guard own.contains(name) else { continue }
+                        all.insert(name)
+                        if key == "background" || key == "fill" { behind.insert(name) }
+                    }
+                default: break
+                }
+            }
+            for thing in things { walk(thing, "") }
+            let before = all
+            all = []
+            if let mastheads { walk(mastheads, "") }
+            (onHeaders, all) = (all, all.union(before))
+        }
     }
 
     /// Every pair is at least 30 apart in some channel and none is near a grey. On each of the first five, the
     /// soft edge of any other colour, or of white or black, stays 8 from a third and never runs beside
     /// another's. All as a screen mixes them, in Display P3. Then the furthest from the rest first, so a small
     /// theme has the clearest ones. Worked out by a search and kept: `SiteThemeTests` holds them to it.
+    static let fadeEnds = [1, 8]
     static let flat: [UInt32] = [
         0x10F8F8, 0xF810F8, 0xF81010, 0x10F810, 0xF8F810, 0x0410AC, 0x285804, 0x7C28A0,
         0xF42894, 0x946410, 0xD0A0F4, 0x704CF4, 0xDC887C, 0x70F488, 0x340458, 0x94101C,
         0x10647C, 0x1CB888, 0x1010E8, 0xB84CE8, 0x40A010, 0xAC3464, 0xF46440, 0xF4B8A0,
-        0x7C2870, 0xDC1064, 0x947CDC, 0x3410AC, 0xD0DC4C, 0x4C28F4, 0xDC70E8, 0x587C28,
+        0x7C2870, 0xDC1064, 0x947CDC, 0x3410AC, 0x04104C, 0x4C28F4, 0xDC70E8, 0x587C28,
         0x344088, 0x340488, 0xB87C04, 0x046434, 0xB8281C, 0x581064, 0x70581C, 0x88344C,
         0x70F4E8, 0xA01088, 0x7CDC64, 0xE86470, 0x102870, 0x581CA0, 0xB858C4, 0x046458,
-        0xA0F458, 0x9458F4, 0xF464A0, 0xE85810, 0x34E858, 0x3404D0, 0xB85834, 0xB87CE8,
+        0xA0F458, 0x9458F4, 0xF464A0, 0xE85810, 0x0434C4, 0x3404D0, 0xB85834, 0xB87CE8,
         0xDC884C, 0x945840, 0xC470A0, 0x58C464, 0xDC3440,
     ]
 }
@@ -85,14 +133,19 @@ extension SiteColourKey {
         /// Red, green and blue of each item's colour, then of white and black.
         private let inks: [Double]
         private let count: Int
-        private let along: [(from: Int, to: Int, part: Double, at: SIMD3<Double>)]
+        /// The site's own ends of it, which colour nothing else.
+        private let stops: [Int32]
+        /// The fade, end to end: where each stretch starts, what it goes to, and the way there.
+        private let fades: [(from: (item: Int32, ink: SIMD3<Double>), to: Int32, line: SIMD3<Double>, long: Double)]
 
         init(_ key: SiteColourKey, space: Space) {
             count = min(key.ids.count, SiteColourKey.flat.count)
             let colours = SiteColourKey.flat.prefix(count).map(space.of) + [SIMD3(repeating: 255), SIMD3(repeating: 0)]
             inks = colours.flatMap { [$0.x, $0.y, $0.z] }
-            along = zip(key.fade, key.fade.dropFirst()).filter { $0 < colours.count && $1 < colours.count }.flatMap { from, to in
-                (1..<24).map { step in (from, to, Double(step) / 24, colours[from] + (colours[to] - colours[from]) * (Double(step) / 24)) }
+            stops = key.hasOwnFade ? key.fade.map(Int32.init) : []
+            fades = zip(key.fade, key.fade.dropFirst()).filter { $0 < colours.count && $1 < colours.count }.map { from, to in
+                let line = colours[to] - colours[from]
+                return ((Int32(from), colours[from]), Int32(to), line, (line * line).sum())
             }
         }
 
@@ -103,6 +156,8 @@ extension SiteColourKey {
             /// How much of the pixel is the item's. The rest is what is behind it or, on a fade, `other`'s.
             var part: Float = 1
             var other: Int32 = Self.nobody
+            /// Right on the fade, so it can be what is behind the letters beside it.
+            var isGround = false
 
             /// Its own colour, the edge of it, a wash of it, somewhere along the fade, or no different from what is behind.
             enum How: Int32 { case nothing, solid, edge, wash, fade, behind }
@@ -144,7 +199,8 @@ extension SiteColourKey {
                     if far < gap { near = at; gap = far }
                     at = at &+ 1
                 }
-                if near >= 0 { return Found(item: Int32(near), how: .solid) }
+                if near >= 0 { return Found(item: Int32(near), how: .solid, isGround: stops.contains(Int32(near))) }
+                if let found = fade(r, g, b, within: Self.onFade) { return found }
                 if let behind {
                     let br = Double(behind & 255), bg = Double(behind >> 8 & 255), bb = Double(behind >> 16 & 255)
                     let pr = r - br, pg = g - bg, pb = b - bb
@@ -168,13 +224,22 @@ extension SiteColourKey {
                         if isWide, best <= 1.7, next - best >= 0.6 { return Found(item: ink, how: .wash, part: part) }
                     }
                 }
-                var nearest = 6.01, found = Found()
-                for step in along {
-                    let far = max(abs(step.at.x - r), abs(step.at.y - g), abs(step.at.z - b))
-                    if far < nearest { nearest = far; found = Found(item: Int32(step.from), how: .fade, part: Float(1 - step.part), other: Int32(step.to)) }
-                }
-                return found
+                return fade(r, g, b, within: 6.01) ?? Found()
             }
+        }
+
+        /// This near its line, a pixel is the fade and nothing else.
+        private static let onFade = 2.5
+
+        /// Where on the fade a colour is, if it is.
+        private func fade(_ r: Double, _ g: Double, _ b: Double, within: Double) -> Found? {
+            var nearest = within, found: Found?
+            for (from, to, line, long) in fades {
+                let pixel = SIMD3(r, g, b) - from.ink, part = min(max((pixel * line).sum() / long, 0), 1), off = pixel - line * part
+                let far = max(abs(off.x), abs(off.y), abs(off.z))
+                if far < nearest { nearest = far; found = Found(item: from.item, how: .fade, part: Float(1 - part), other: to, isGround: far < Self.onFade) }
+            }
+            return found
         }
     }
 }

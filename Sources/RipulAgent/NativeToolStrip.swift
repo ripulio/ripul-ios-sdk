@@ -274,6 +274,53 @@ struct NativeToolStripThinkingAccessory {
     let onToggle: () -> Void
 }
 
+struct NativeToolStripActivityAccessory: Identifiable {
+    let id: String
+    let symbol: String
+    let title: String
+    let count: Int
+    let isExpanded: Bool
+    let accessibilityBase: String
+    let accessibilityIdentifier: String
+    let onToggle: () -> Void
+}
+
+/// Shared inline toggle pill for folded working screenshots and folded status updates,
+/// using the exact same Liquid Glass capsule grammar as `NativeThinkingPillButton`.
+struct NativeActivityPillButton: View {
+    let accessory: NativeToolStripActivityAccessory
+    @ScaledMetric(relativeTo: .caption) private var pillLabelMinHeight: CGFloat = 18
+
+    private var accessibilityText: String {
+        let verb = accessory.isExpanded ? "Hide \(accessory.accessibilityBase)" : "Show \(accessory.accessibilityBase)"
+        return accessory.count > 1 ? "\(verb), \(accessory.count)" : verb
+    }
+
+    var body: some View {
+        Button(action: accessory.onToggle) {
+            HStack(spacing: 6) {
+                Image(systemName: accessory.symbol)
+                    .foregroundStyle(accessory.isExpanded ? .ripul(.info) : .ripul(.textSecondary))
+                Text(accessory.title)
+                    .ripulText()
+                    .lineLimit(1)
+                    .fixedSize(horizontal: true, vertical: false)
+                if accessory.count > 1 {
+                    NativeActivityCountBadge(count: accessory.count)
+                }
+                Image(systemName: "chevron.down")
+                    .font(.ripulIcon(size: 10, weight: .semibold))
+                    .foregroundStyle(.ripul(.textTertiary))
+                    .rotationEffect(.degrees(accessory.isExpanded ? 180 : 0))
+            }
+            .frame(minHeight: pillLabelMinHeight)
+        }
+        .modifier(ToolStripButtonStyle())
+        .accessibilityLabel(accessibilityText)
+        .accessibilityIdentifier(accessory.accessibilityIdentifier)
+    }
+}
+
 /// Shared inline thinking toggle pill: used both beside a coalesced tool strip and on
 /// standalone folded thinking rows so every activity pill in the stream obeys one grammar.
 struct NativeThinkingPillButton: View {
@@ -397,6 +444,7 @@ struct NativeToolStripContent: View {
     @ObservedObject var store: NativeToolStripStore
     var onButtonFrames: (([String: CGRect]) -> Void)? = nil
     var thinkingAccessory: NativeToolStripThinkingAccessory? = nil
+    var extraAccessories: [NativeToolStripActivityAccessory] = []
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var pressRegions = ToolPressRegions()
     @ScaledMetric(relativeTo: .caption) private var pillLabelMinHeight: CGFloat = 18
@@ -406,39 +454,75 @@ struct NativeToolStripContent: View {
     var body: some View {
         let _ = MainThreadSampler.count("ToolStrip.body")
         let needsButtonFrames = onButtonFrames != nil || (store.display?.tools.contains { $0.defaultAction != nil } ?? false)
-        let hasThinking = thinkingAccessory != nil
+        let accessoryCount = (thinkingAccessory != nil ? 1 : 0) + extraAccessories.count
+        let hasAccessories = accessoryCount > 0
         Group {
             if let snapshot = store.display {
                 if store.collapsed {
-                    HStack(spacing: 0) {
-                        if let thinking = thinkingAccessory {
+                    if accessoryCount > 1 {
+                        ScrollView(.horizontal) {
                             ToolStripGlassGroup {
                                 HStack(spacing: 8) {
                                     summaryButton(for: snapshot)
                                         .background {
                                             if onButtonFrames != nil { buttonFrame("summary") }
                                         }
-                                    thinkingButton(thinking)
+                                    if let thinking = thinkingAccessory {
+                                        thinkingButton(thinking)
+                                    }
+                                    ForEach(extraAccessories) { accessory in
+                                        NativeActivityPillButton(accessory: accessory)
+                                    }
                                 }
                             }
-                        } else {
-                            summaryButton(for: snapshot)
-                                .background {
-                                    if onButtonFrames != nil { buttonFrame("summary") }
-                                }
+                            .padding(.trailing, 2)
+                            .frame(height: 44)
                         }
-                        Spacer(minLength: 0)
+                        .scrollIndicators(.hidden)
+                        .frame(height: 44)
+                        .accessibilityElement(children: .contain)
+                        .accessibilityIdentifier("NativeToolStrip")
+                    } else {
+                        HStack(spacing: 0) {
+                            if hasAccessories {
+                                ToolStripGlassGroup {
+                                    HStack(spacing: 8) {
+                                        summaryButton(for: snapshot)
+                                            .background {
+                                                if onButtonFrames != nil { buttonFrame("summary") }
+                                            }
+                                        if let thinking = thinkingAccessory {
+                                            thinkingButton(thinking)
+                                        }
+                                        ForEach(extraAccessories) { accessory in
+                                            NativeActivityPillButton(accessory: accessory)
+                                        }
+                                    }
+                                }
+                            } else {
+                                summaryButton(for: snapshot)
+                                    .background {
+                                        if onButtonFrames != nil { buttonFrame("summary") }
+                                    }
+                            }
+                            Spacer(minLength: 0)
+                        }
+                        .frame(height: 44)
+                        .accessibilityElement(children: .contain)
+                        .accessibilityIdentifier("NativeToolStrip")
                     }
-                    .frame(height: 44)
-                    .accessibilityElement(children: .contain)
-                    .accessibilityIdentifier("NativeToolStrip")
-                } else if snapshot.tools.count == 1, onButtonFrames == nil, snapshot.tools[0].label.count <= (hasThinking ? 16 : 24) {
+                } else if snapshot.tools.count == 1, onButtonFrames == nil, accessoryCount <= 1, snapshot.tools[0].label.count <= (hasAccessories ? 16 : 24) {
                     HStack(spacing: 0) {
-                        if let thinking = thinkingAccessory {
+                        if hasAccessories {
                             ToolStripGlassGroup {
                                 HStack(spacing: 8) {
                                     toolButton(snapshot.tools[0], needsButtonFrames: needsButtonFrames)
-                                    thinkingButton(thinking)
+                                    if let thinking = thinkingAccessory {
+                                        thinkingButton(thinking)
+                                    }
+                                    ForEach(extraAccessories) { accessory in
+                                        NativeActivityPillButton(accessory: accessory)
+                                    }
                                 }
                             }
                         } else {
@@ -460,6 +544,9 @@ struct NativeToolStripContent: View {
                                 }
                                 if let thinking = thinkingAccessory {
                                     thinkingButton(thinking)
+                                }
+                                ForEach(extraAccessories) { accessory in
+                                    NativeActivityPillButton(accessory: accessory)
                                 }
                             } }
                             .padding(.trailing, 2)

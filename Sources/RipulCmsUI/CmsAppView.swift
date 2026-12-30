@@ -491,6 +491,8 @@ private struct CmsAppTabsView: View {
     @State private var didSetUp = false
     @State private var hostPaths: [String: NavigationPath] = [:]
     @State private var singlePath: [CmsAppRoute] = []
+    @State private var onboardingPath: [CmsAppRoute] = []
+    @State private var onboardingDoneVersion: Int
     @State private var scrollSignals: [String: Int] = [:]
     @State private var moduleCoordinator: CmsHostModuleCoordinator
     @State private var customTabOrder: [String]
@@ -567,6 +569,7 @@ private struct CmsAppTabsView: View {
         let orderStore = CmsAppTabOrderStore(cmsId: cmsId)
         self.orderStore = orderStore
         _sceneTab = SceneStorage(wrappedValue: "", memory.key)
+        _onboardingDoneVersion = State(initialValue: CmsOnboardingStore.completedVersion(cmsId: cmsId))
         _moduleCoordinator = State(initialValue: CmsHostModuleCoordinator(modules: hostModules))
         _customTabOrder = State(initialValue: orderStore.storedOrder)
     }
@@ -805,13 +808,27 @@ private struct CmsAppTabsView: View {
             ?? loader.availablePages.first
     }
 
+    private var showingOnboarding: Bool {
+        guard previewPhone == nil, let onb = runtime.siteOnboarding else { return false }
+        return CmsSiteOnboarding.needsOnboarding(onb, platform: .native, completedVersion: onboardingDoneVersion)
+            && openableSlugs.contains(onb.pageSlug)
+    }
+
     // MARK: Body
 
     var body: some View {
         let tabs = self.tabs
         let layout = tabLayout(from: tabs)
         Group {
-            if let customShellContainer, !resolvedShellTabs.isEmpty {
+            if showingOnboarding, let onboardingSlug = runtime.siteOnboarding?.pageSlug {
+                NavigationStack(path: $onboardingPath) {
+                    pageView(onboardingSlug, isRoot: true, scrollSignal: 0)
+                        .navigationDestination(for: CmsAppRoute.self) { route in
+                            destination(route, isVisible: true)
+                        }
+                }
+                .transition(.opacity)
+            } else if let customShellContainer, !resolvedShellTabs.isEmpty {
                 let byID = Dictionary(tabs.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
                 customShellContainer(CmsCustomShellContext(
                     tabs: layout.allItems,
@@ -1033,6 +1050,10 @@ private struct CmsAppTabsView: View {
 
     /// The page at the top of the selected tab, for an editor (`CmsBlockPlaces`) and as somebody comes back.
     private var pageOnScreen: CmsPage? {
+        if showingOnboarding {
+            let slug = onboardingPath.last(where: \.isPageRoute)?.pageSlug ?? runtime.siteOnboarding?.pageSlug
+            return slug.flatMap(page)
+        }
         let slug: String?
         if let nav {
             slug = nav.paths[nav.selected]?.last { $0.isPageRoute }?.pageSlug ?? nav.rootSlugs[nav.selected]
@@ -1053,6 +1074,12 @@ private struct CmsAppTabsView: View {
         runtime.hostActions = hostActions
         runtime.hostSlots = hostSlots
         if let signOut = hostActions["signOut"] { runtime.onSignOut = signOut }
+        runtime.onCompleteOnboarding = { page, tab in
+            completeOnboarding(page: page, tab: tab)
+        }
+        runtime.onResetOnboarding = {
+            resetOnboarding()
+        }
         let coordinator = moduleCoordinator
         let fallbackHandler = hostActionHandler
         runtime.onHostAction = { name, params in
@@ -1325,9 +1352,44 @@ private struct CmsAppTabsView: View {
         }
     }
 
-    private func open(_ slug: String, params: [String: String] = [:]) {
+    private func completeOnboarding(page targetPage: String?, tab targetTab: String?) {
+        let done = runtime.siteOnboarding?.normalizedVersion ?? 1
+        if !runtime.client.keepsNothing && previewPhone == nil {
+            CmsOnboardingStore.markCompleted(cmsId: cmsId, version: done)
+        }
+        withAnimation(.smooth) {
+            onboardingDoneVersion = done
+            onboardingPath = []
+        }
+        let nextSlug = targetPage ?? targetTab
+        if let nextSlug, !nextSlug.isEmpty, openableSlugs.contains(nextSlug) {
+            open(nextSlug, bypassOnboarding: true)
+        }
+    }
+
+    private func resetOnboarding() {
+        guard runtime.siteOnboarding != nil else { return }
+        if !runtime.client.keepsNothing && previewPhone == nil {
+            CmsOnboardingStore.reset(cmsId: cmsId)
+        }
+        withAnimation(.smooth) {
+            onboardingPath = []
+            onboardingDoneVersion = 0
+        }
+    }
+
+    private func open(_ slug: String, params: [String: String] = [:], bypassOnboarding: Bool = false) {
         // Over the page it was opened on, which a notification or a link has now taken somebody away from.
         if runtime.openDrawer != nil { runtime.closeDrawer() }
+        if !bypassOnboarding, showingOnboarding {
+            guard openableSlugs.contains(slug) else { return }
+            if slug == runtime.siteOnboarding?.pageSlug && params.isEmpty {
+                onboardingPath = []
+            } else if onboardingPath.last?.pageSlug != slug || onboardingPath.last?.params != params {
+                onboardingPath.append(CmsAppRoute(pageSlug: slug, params: params))
+            }
+            return
+        }
         if !openableSlugs.contains(slug), needsSignIn(slug) { return }
         if needsPlan(slug, params: params) { return }
         runtime.selling?.opening(slug, among: loader.allPages)
@@ -1359,6 +1421,11 @@ private struct CmsAppTabsView: View {
     }
 
     private func pushPage(_ slug: String, params: [String: String] = [:]) {
+        if showingOnboarding {
+            guard openableSlugs.contains(slug) else { return }
+            onboardingPath.append(CmsAppRoute(pageSlug: slug, params: params))
+            return
+        }
         if !openableSlugs.contains(slug), needsSignIn(slug) { return }
         if needsPlan(slug, params: params) { return }
         runtime.selling?.opening(slug, among: loader.allPages)

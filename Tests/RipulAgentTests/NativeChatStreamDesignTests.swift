@@ -381,4 +381,228 @@ final class NativeChatStreamDesignTests: XCTestCase {
         _ = (singleTool, badgedTool)
     }
     #endif
+
+    // MARK: - Foldable Working Screenshots & Mid-Turn Status Updates
+
+    private func makeUserMsg(_ id: String, content: String, timestamp: Double) -> [String: Any] {
+        [
+            "messageId": id,
+            "chatId": "chat-design",
+            "role": "user",
+            "method": "user-message",
+            "content": content,
+            "timestamp": timestamp,
+            "isOwnMessage": true,
+        ]
+    }
+
+    private func makeAssistantTextMsg(
+        _ id: String,
+        content: String,
+        timestamp: Double,
+        isMidTurnUpdate: Bool = false,
+        isFinalReply: Bool = false
+    ) -> [String: Any] {
+        [
+            "messageId": id,
+            "chatId": "chat-design",
+            "role": "assistant",
+            "method": "askUser",
+            "content": content,
+            "timestamp": timestamp,
+            "isMidTurnUpdate": isMidTurnUpdate,
+            "isFinalReply": isFinalReply,
+        ]
+    }
+
+    private func makeImageCardMsg(
+        _ id: String,
+        imageId: String,
+        timestamp: Double,
+        isWorkingImages: Bool? = nil
+    ) -> [String: Any] {
+        var msg: [String: Any] = [
+            "messageId": id,
+            "chatId": "chat-design",
+            "role": "assistant",
+            "method": "respondToUser",
+            "content": "",
+            "timestamp": timestamp,
+            "imageAttachments": [
+                [
+                    "id": imageId,
+                    "mediaType": "image/png",
+                    "url": "https://example.com/\(imageId).png",
+                    "name": "\(imageId).png",
+                ] as [String: Any],
+            ],
+        ]
+        if let isWorkingImages {
+            msg["isWorkingImages"] = isWorkingImages
+        }
+        return msg
+    }
+
+    @MainActor
+    func testSteeredMidTurnReplyStaysOpenWhileWorkingScreenshotsAndUpdatesFoldIntoOneBurst() {
+        let store = NativeChatMessageStore()
+        let t0: Double = 50_000
+        let messages: [[String: Any]] = [
+            // Peter steers a question mid-turn while the agent is testing
+            makeUserMsg("u-1131", content: "Where are we now, happy for you to keep going?", timestamp: t0 + 100),
+            makeThinkingMsg("th-1", content: "Peter wants a status summary.", timestamp: t0 + 200),
+            // Agent's first reply after Peter's steered message (must stay protected as a direct reply!)
+            makeAssistantTextMsg(
+                "cli_stream_message_reply",
+                content: "Testing 3.1.2 (414) is passing everywhere so far.",
+                timestamp: t0 + 300,
+                isMidTurnUpdate: true
+            ),
+            // 27 minutes of unbroken work: tools, Read working screenshots, routine updates, thinking
+            makeToolMsg("t-1", label: "Bash", timestamp: t0 + 400),
+            makeToolMsg("t-2", label: "Read", timestamp: t0 + 450),
+            makeImageCardMsg("cli_tool_images_t-2", imageId: "shot-1", timestamp: t0 + 500, isWorkingImages: true),
+            makeAssistantTextMsg(
+                "cli_stream_message_u1",
+                content: "Android 17 saved that repeated shift without asking.",
+                timestamp: t0 + 600,
+                isMidTurnUpdate: true
+            ),
+            makeToolMsg("t-3", label: "Read", timestamp: t0 + 700),
+            makeImageCardMsg("cli_tool_images_t-3", imageId: "shot-2", timestamp: t0 + 750, isWorkingImages: true),
+            makeThinkingMsg("th-2", content: "Checking the server rule next.", timestamp: t0 + 800),
+            makeAssistantTextMsg(
+                "cli_stream_message_u2",
+                content: "Moving the entry to a free day keeps its 8 hours.",
+                timestamp: t0 + 900,
+                isMidTurnUpdate: true
+            ),
+            makeToolMsg("t-4", label: "Read", timestamp: t0 + 1_000),
+            // Legacy card without explicit isWorkingImages still classifies via cli_tool_images_ prefix
+            makeImageCardMsg("cli_tool_images_t-4", imageId: "shot-3", timestamp: t0 + 1_050),
+            // Peter asks again later; agent writes a quick status line, runs a tool, then ends turn
+            makeUserMsg("u-1159", content: "Did you get my request for a summary?", timestamp: t0 + 2_000),
+            makeAssistantTextMsg(
+                "cli_stream_message_u3",
+                content: "Yes, I'll answer it properly now.",
+                timestamp: t0 + 2_100,
+                isMidTurnUpdate: true
+            ),
+            makeToolMsg("t-5", label: "Ripul schedule", timestamp: t0 + 2_200),
+            makeAssistantTextMsg(
+                "chat_completion_final",
+                content: "Here is the full summary brought up to date.",
+                timestamp: t0 + 2_300,
+                isFinalReply: true
+            ),
+        ]
+
+        store.applyBackfill(messages, chatId: "chat-design")
+
+        // When all three inline panel kinds are folded, the chat collapses to:
+        // u-1131 -> th-1 (standalone) -> steered reply -> ONE calm work burst -> u-1159 -> burst -> final reply
+        let folded = NativeChatPresentationFilter.filter(
+            store.rows,
+            presentation: .default,
+            thinkingMode: .folded,
+            workingImagesMode: .folded,
+            statusUpdatesMode: .folded
+        )
+
+        // Direct steered reply and final completion are NOT classified as working updates
+        XCTAssertFalse(folded.workingUpdateRowIds.contains("cli_stream_message_reply"))
+        XCTAssertFalse(folded.workingUpdateRowIds.contains("chat_completion_final"))
+        // Routine mid-turn updates (and the pre-completion line in turn 2) ARE working updates
+        XCTAssertEqual(folded.workingUpdateRowIds, ["cli_stream_message_u1", "cli_stream_message_u2", "cli_stream_message_u3"])
+        // All 3 working screenshots (including the legacy prefix-only card) ARE working images
+        XCTAssertEqual(folded.workingImageRowIds, ["cli_tool_images_t-2", "cli_tool_images_t-3", "cli_tool_images_t-4"])
+
+        // Verify the emitted row sequence
+        XCTAssertEqual(folded.rows.count, 7)
+        XCTAssertEqual(folded.rows[0].id, "u-1131")
+        XCTAssertEqual(folded.rows[1].id, "th-1")
+        XCTAssertEqual(folded.rows[2].id, "cli_stream_message_reply")
+        guard case .toolGroup(let mainBurst) = folded.rows[3] else {
+            return XCTFail("Expected single coalesced work burst after steered reply")
+        }
+        XCTAssertEqual(mainBurst.tools.reduce(0) { $0 + $1.count }, 4)
+        XCTAssertEqual(mainBurst.foldedThinking.count, 1)
+        XCTAssertEqual(mainBurst.totalFoldedScreenshotCount, 3)
+        XCTAssertEqual(mainBurst.foldedUpdates.count, 2)
+        XCTAssertEqual(folded.sourceToEmittedId["cli_tool_images_t-3"], folded.rows[3].id)
+        XCTAssertEqual(folded.sourceToEmittedId["cli_stream_message_u2"], folded.rows[3].id)
+
+        XCTAssertEqual(folded.rows[4].id, "u-1159")
+        guard case .toolGroup(let secondBurst) = folded.rows[5] else {
+            return XCTFail("Expected coalesced work burst before final completion")
+        }
+        XCTAssertEqual(secondBurst.foldedUpdates.count, 1)
+        XCTAssertEqual(secondBurst.foldedUpdates[0].id, "cli_stream_message_u3")
+        XCTAssertEqual(secondBurst.tools.reduce(0) { $0 + $1.count }, 1)
+        XCTAssertEqual(folded.rows[6].id, "chat_completion_final")
+    }
+
+    @MainActor
+    func testIndependentMixesAndDeliberatePresentImagesProtection() {
+        let store = NativeChatMessageStore()
+        let t0: Double = 80_000
+        let messages: [[String: Any]] = [
+            makeUserMsg("u-1", content: "Compare these screens", timestamp: t0 + 100),
+            makeThinkingMsg("th-1", content: "Opening the emulator capture.", timestamp: t0 + 200),
+            makeToolMsg("t-1", label: "Read", timestamp: t0 + 300),
+            makeImageCardMsg("cli_tool_images_t-1", imageId: "working-1", timestamp: t0 + 400, isWorkingImages: true),
+            makeAssistantTextMsg("upd-1", content: "Captured the screen, preparing comparison.", timestamp: t0 + 500, isMidTurnUpdate: true),
+            makeToolMsg("t-2", label: "Present images", timestamp: t0 + 600),
+            // Deliberate presentImages card: isWorkingImages == false must NEVER fold or hide!
+            makeImageCardMsg("cli_tool_images_t-2", imageId: "presented-1", timestamp: t0 + 700, isWorkingImages: false),
+            makeAssistantTextMsg("final-1", content: "Here is the comparison.", timestamp: t0 + 800, isFinalReply: true),
+        ]
+        store.applyBackfill(messages, chatId: "chat-design")
+
+        // Mix 1: ONLY working screenshots folded; thinking and status updates stay open
+        let onlyScreenshotsFolded = NativeChatPresentationFilter.filter(
+            store.rows,
+            presentation: .default,
+            thinkingMode: .open,
+            workingImagesMode: .folded,
+            statusUpdatesMode: .open
+        )
+        XCTAssertEqual(onlyScreenshotsFolded.workingImageRowIds, ["cli_tool_images_t-1"])
+        XCTAssertFalse(onlyScreenshotsFolded.workingImageRowIds.contains("cli_tool_images_t-2"))
+        // Expected rows: u-1, th-1 (open), toolGroup(t-1 + 1 folded screenshot), upd-1 (open), toolGroup(t-2), presented image (open!), final-1
+        XCTAssertEqual(onlyScreenshotsFolded.rows.count, 7)
+        XCTAssertEqual(onlyScreenshotsFolded.rows[1].id, "th-1")
+        if case .toolGroup(let g1) = onlyScreenshotsFolded.rows[2] {
+            XCTAssertEqual(g1.totalFoldedScreenshotCount, 1)
+            XCTAssertTrue(g1.foldedThinking.isEmpty)
+            XCTAssertTrue(g1.foldedUpdates.isEmpty)
+        } else {
+            XCTFail("Expected tool group with folded working screenshot")
+        }
+        XCTAssertEqual(onlyScreenshotsFolded.rows[3].id, "upd-1")
+        XCTAssertEqual(onlyScreenshotsFolded.rows[5].id, "cli_tool_images_t-2", "Deliberate presentImages card must stay open")
+
+        // Mix 2: Working screenshots hidden (.none), updates folded, thinking open
+        let hiddenImagesFoldedUpdates = NativeChatPresentationFilter.filter(
+            store.rows,
+            presentation: .default,
+            thinkingMode: .open,
+            workingImagesMode: .none,
+            statusUpdatesMode: .folded
+        )
+        // t-1 + hidden working-1 + folded upd-1 + t-2 coalesce into ONE toolGroup right between th-1 and presented-1!
+        XCTAssertEqual(hiddenImagesFoldedUpdates.rows.count, 5)
+        XCTAssertEqual(hiddenImagesFoldedUpdates.rows[0].id, "u-1")
+        XCTAssertEqual(hiddenImagesFoldedUpdates.rows[1].id, "th-1")
+        if case .toolGroup(let merged) = hiddenImagesFoldedUpdates.rows[2] {
+            XCTAssertEqual(merged.tools.reduce(0) { $0 + $1.count }, 2)
+            XCTAssertTrue(merged.foldedScreenshots.isEmpty)
+            XCTAssertEqual(merged.foldedUpdates.count, 1)
+            XCTAssertEqual(merged.foldedUpdates[0].nextActivityLabel, "Present images")
+        } else {
+            XCTFail("Expected merged tool group with hidden screenshot and folded update")
+        }
+        XCTAssertEqual(hiddenImagesFoldedUpdates.rows[3].id, "cli_tool_images_t-2", "Deliberate presentImages must never be hidden")
+        XCTAssertEqual(hiddenImagesFoldedUpdates.rows[4].id, "final-1")
+    }
 }

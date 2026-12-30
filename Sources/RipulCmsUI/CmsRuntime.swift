@@ -525,6 +525,12 @@ public final class CmsRuntime: ObservableObject {
     @Published public internal(set) var words = CmsSiteWords()
     /// The app this runs in, when it is one of the site's own (`portalConfig.apps`).
     public internal(set) var siteApp: CmsSiteApp?
+    /// First-run CMS onboarding flow (`portalConfig.onboarding`).
+    @Published public internal(set) var siteOnboarding: CmsSiteOnboarding?
+    /// Called by `CmsAppView` when a button or card completes onboarding.
+    var onCompleteOnboarding: ((String?, String?) -> Void)?
+    /// Called by `CmsAppView` when a button or card replays onboarding.
+    var onResetOnboarding: (() -> Void)?
     /// What an address opens in it (`portalConfig.links`).
     var siteLinks = CmsSiteLinks()
     /// The form an address has asked for, over the page it opened, or the one somebody pressed and has now bought
@@ -571,7 +577,6 @@ public final class CmsRuntime: ObservableObject {
     /// Recompute the portal theme from the current config, OS color-scheme, and theme source.
     @MainActor
     public func rebuildTheme() {
-        themeVersion += 1
         theme = CmsPortalTheme(config: drawnTheme, effectiveDark: effectiveDark, source: themeSource, isRaised: isRaised)
     }
 
@@ -782,8 +787,10 @@ public final class CmsRuntime: ObservableObject {
             ensureLoaded(name)
         }
     }
-    /// Monotonic theme revision bumped whenever `theme` is rebuilt.
-    public private(set) var themeVersion: Int = 0
+    /// Another one whenever `theme` is, and never without it. Counted by itself, it was already the next while the colours were
+    /// still the last: iOS 27.2 draws rows in that moment, when the phone turns light or dark, and they passed for up to date
+    /// from then on (dark words on dark cards in the site editor on Peter's Duo, 28 December 2026).
+    public var themeVersion: Int { theme.version }
     /// A choice list's rows for one set of its params (`optionsQuery.params`),
     /// keyed by `optionListKey`: run once and shared, so a form row that SwiftUI
     /// rebuilds while the request is out joins it rather than sending another.
@@ -861,6 +868,13 @@ public final class CmsRuntime: ObservableObject {
     @Published public var isDesignMode = false
     /// The block selected for inspection — drives the inspector sheet.
     @Published public var selectedBlockId: String?
+    /// What somebody is changing in the editor, there for them whether or not it would be (`CmsBlockPlaces.hold`). Nil
+    /// everywhere else.
+    @Published var held: CmsBlockPlaces.Held?
+    /// Every form is a page of the app's while the site is changed in it (`CmsBlockPlaces.formsArePages`).
+    @Published var formsArePages = false
+    /// It is this block, or something in it.
+    func isHeld(_ block: CmsBlock) -> Bool { held.map { $0.blockId == block.id || $0.within.contains(block.id) } ?? false }
 
     /// Page-level slide-in drawer request — a sidebar layout's burger opens
     /// its column here; CmsPageView owns the overlay so the drawer covers
@@ -1062,19 +1076,23 @@ public final class CmsRuntime: ObservableObject {
         /// It is moved no further than it takes to see all of it, and not at all when it is in sight. Otherwise it goes to
         /// the top.
         public let isBroughtIntoSight: Bool
-        public init(rowId: String, token: String, isBroughtIntoSight: Bool = false) {
+        /// As seen from the top of the page: its rows are others now, and where the ones before had been left says nothing.
+        public let isFromTop: Bool
+        public init(rowId: String, token: String, isBroughtIntoSight: Bool = false, isFromTop: Bool = false) {
             self.rowId = rowId
             self.token = token
             self.isBroughtIntoSight = isBroughtIntoSight
+            self.isFromTop = isFromTop
         }
 
         /// Where a page that is at `now` goes for a row at `row` of it, or nil when it stays where it is. `top` and `foot`
         /// are what lies over the page at its ends.
         func offset(for row: ClosedRange<CGFloat>, now: CGFloat, height: CGFloat, of whole: CGFloat, top: CGFloat = 0, foot: CGFloat = 0) -> CGFloat? {
-            let room: CGFloat = 12, seen = (now + top)...max(now + top, now + height - foot)
+            let start = isFromTop ? -top : now
+            let room: CGFloat = 12, seen = (start + top)...max(start + top, start + height - foot)
             var to = row.lowerBound - top - room
             if isBroughtIntoSight {
-                if seen.contains(row.lowerBound), seen.contains(row.upperBound) { return nil }
+                if seen.contains(row.lowerBound), seen.contains(row.upperBound) { return start == now ? nil : start }
                 // One taller than the screen is seen from its top.
                 if row.upperBound > seen.upperBound, row.upperBound - row.lowerBound + 2 * room < seen.upperBound - seen.lowerBound { to = row.upperBound + foot + room - height }
             }
@@ -1228,6 +1246,21 @@ public final class CmsRuntime: ObservableObject {
         closeDrawer()
         if let selling, slug == selling.site.paywall { selling.opening() }
         pendingNavigation = PageNavigation(pageSlug: slug, params: params)
+    }
+
+    /// Mark the site's onboarding flow complete on this device and enter the site,
+    /// optionally opening a page (with `@query.column` templates resolved) or tab.
+    public func completeOnboarding(page: String? = nil, tab: String? = nil) {
+        let resolvedPage = page.flatMap { CmsSiteOnboarding.resolveTargetSlug(resolveTemplate($0)) }
+        let resolvedTab = tab.flatMap { CmsSiteOnboarding.resolveTargetSlug(resolveTemplate($0)) }
+        closeDrawer()
+        onCompleteOnboarding?(resolvedPage, resolvedTab)
+    }
+
+    /// Clear onboarding completion on this device and replay from `siteOnboarding.pageSlug`.
+    public func resetOnboarding() {
+        closeDrawer()
+        onResetOnboarding?()
     }
 
     /// Navigate to a registered native host screen (`CmsHostScreen`).

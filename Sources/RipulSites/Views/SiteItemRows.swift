@@ -22,13 +22,24 @@ struct SiteItemList {
 
     /// A tap on the page picks one of these, and so does one here.
     var arePicked: Bool { path == ["props", "items"] && CmsBlockPlaces.itemised.contains(context.block.string("type") ?? "") }
-    var canAdd: Bool { items.count < field.maxItems ?? .max }
-    var canRemove: Bool { items.count > field.minItems ?? 0 }
+    /// What is in it is there for what it is saved as: its words and its order are all there is to change.
+    var isFixed: Bool { field.asking.isFixed }
+    var canAdd: Bool { !isFixed && items.count < field.maxItems ?? .max }
+    var canRemove: Bool { !isFixed && items.count > field.minItems ?? 0 }
 
-    private func part(_ index: Int) -> SiteItem? { arePicked ? SiteItem(SitePart(path: place(index)), in: context.block) : nil }
+    func part(_ index: Int) -> SiteItem? { arePicked ? SiteItem(context.workspace.part(at: place(index), in: context.block), in: context.block) : nil }
 
     func title(_ index: Int) -> String {
-        part(index).map { context.workspace.title(of: $0, in: context.ref) } ?? SiteBlockCatalogue.Field.itemTitle(items[index], at: index, name: field.itemName)
+        guard let part = part(index) else {
+            // One that only does something goes by what that is.
+            let own = items[index].objectValue ?? [:], isDoing = !Set(own.keys).isDisjoint(with: ["run", "open", "mutationSlug"]) && ["label", "title", "name", "text"].allSatisfy { own[$0] == nil }
+            return (isDoing ? context.summary.of(items[index]) : nil) ?? SiteBlockCatalogue.Field.itemTitle(items[index], at: index, name: field.itemName)
+        }
+        // A list goes by the cards it draws, as they are called on the phone, and by its own name while there are none.
+        return part.query.map { query in
+            let name = context.workspace.title(ofQuery: query)
+            return context.onPage.names(of: part) ?? name.prefix(1).uppercased() + name.dropFirst()
+        } ?? context.workspace.title(of: part, in: context.ref)
     }
 
     func isOpen(_ index: Int) -> Bool { !arePicked && context.isOpen(place(index)) }
@@ -88,7 +99,7 @@ struct SiteWordList {
     func remove(_ index: Int) { var next = words; next.remove(at: index); set(next) }
 }
 
-/// Names and values, both the person's own.
+/// Names and values, both the person's own; or what an action is given, by the names its form has for them.
 @MainActor
 struct SitePairList {
     let label: String
@@ -98,6 +109,10 @@ struct SitePairList {
     let context: SiteFieldContext
 
     private func set(_ next: [String: CmsJSON]) { context.set(path, to: .object(next), name: "Change \(label)") }
+
+    /// What the action beside it asks for. Empty where there is none, or none that says.
+    var asks: [(name: String, label: String)] { context.asks(beside: path) }
+    func name(of key: String) -> String { asks.first { $0.name == key }?.label ?? SiteValue.label(key, among: []) }
 
     func type(_ typed: String, at key: String) {
         guard context.differ(typed, at: path + [.key(key)], usual: value?[[.key(key)]]) else { return }

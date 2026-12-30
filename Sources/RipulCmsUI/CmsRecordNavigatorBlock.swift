@@ -26,7 +26,7 @@ struct CmsRecordNavigatorBlockView: View {
     private var labelProp: String { block.props.string("label") ?? "" }
     private var presentation: String { block.props.string("presentation") ?? "both" }
     private var keyColumn: String { block.props.string("keyColumn") ?? "" }
-    private var labelColumn: String { block.props.string("labelColumn") ?? "" }
+    private var labelColumn: String { block.props.words("label") ?? "" }
     private var autoSelectFirst: Bool { block.props.bool("autoSelectFirst") ?? true }
     private var startColumn: String { block.props.string("startColumn") ?? "" }
     private var wrap: Bool { block.props.bool("wrap") ?? false }
@@ -227,8 +227,7 @@ struct CmsRecordNavigatorBlockView: View {
     private func menu(rows: [[String: CmsJSON]], column: String, index: Int) -> some View {
         let label = labelProp.isEmpty ? "Choose record" : labelProp
         func title(_ i: Int) -> String {
-            let value = column.isEmpty ? "" : (rows[i][column]?.displayString ?? "")
-            return value.isEmpty ? "Record \(i + 1)" : value
+            CmsRowWords.said(column, rows[i]) ?? "Record \(i + 1)"
         }
         return RipulMenu {
             RipulMenuPicker(label, selection: Binding(

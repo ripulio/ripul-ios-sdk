@@ -589,6 +589,12 @@ struct CmsPageBody: View {
         let rootInsets = CmsCss.insets(rootFrame?.padding, width: viewportWidth)
         let rootMaxWidth = CmsCss.points(rootFrame?.maxWidth)
         let margin: CGFloat = rootInsets == nil ? 16 : 0
+        let darkTopFill = !embeddedInScrollView && CmsCssBackground.isDarkTop(
+            pageFill: rootFrame?.background,
+            topBleedBackground: topBleedId != nil ? first?.frame?.background : nil,
+            theme: runtime.theme
+        )
+        let lightStatusBar = lightBars || darkTopFill
         VStack(spacing: 0) {
             if let pinnedTabs {
                 CmsPageTabsBlockView(block: pinnedTabs)
@@ -677,7 +683,7 @@ struct CmsPageBody: View {
         .modifier(CmsPageBackground(runtime: runtime, pageFill: rootFrame?.background))
         .modifier(CmsDynamicNavTitleModifier(page: page, titleHidden: titleHidden, skip: !managesNavigationTitle || embeddedInScrollView || (titleHidden && runtime.themeSource == .host), runtime: runtime))
         .modifier(CmsPageTitleDisplay(hidden: managesNavigationTitle && titleHidden && !embeddedInScrollView, pushedPage: pushedPage))
-        .modifier(CmsMastheadBars(lightContent: lightBars))
+        .modifier(CmsMastheadBars(lightContent: lightStatusBar))
         #if os(iOS)
         // An app that gives its site an arrow of its own; any other's bar is the system's.
         .modifier(CmsNavigationBack(runtime: runtime, pushed: isStackDestination && (backArrow != nil || lightBars && CmsNavigationBack.isBare),
@@ -866,6 +872,14 @@ struct CmsPageBody: View {
         #else
         let report: CmsPinnedReport? = nil
         #endif
+        let singleFillHero: Bool = {
+            guard pinned == nil, fixed == nil, topBleedId != nil, let blocks,
+                  let items = Self.topLevelVerticalItems(blocks, frame: page.blocks?.containerFrame),
+                  items.count == 1,
+                  items[0].type == "section",
+                  items[0].props.bool("fillHeight") == true else { return false }
+            return true
+        }()
         let ordinaryScroll = CmsTopScrollingView(signal: scrollToTopSignal, scrollPerfPath: scrollPerfPath, scrollToRow: runtime.scrollToRow) {
             if let blocks {
                 if let fixed {
@@ -894,6 +908,11 @@ struct CmsPageBody: View {
                     #if os(iOS)
                     .background(CmsScrollTrackerProbe(tracker: scrollTracker))
                     #endif
+                } else if singleFillHero {
+                    CmsBlockContainerView(container: blocks)
+                        .padding(.top, margin)
+                        .padding(.horizontal, margin)
+                        .frame(maxWidth: .infinity, alignment: rootMaxWidth != nil ? .top : .topLeading)
                 } else {
                     CmsBlockContainerView(container: blocks)
                         .padding(margin)
@@ -911,6 +930,8 @@ struct CmsPageBody: View {
             if let report, let pinned {
                 CmsReportViewport(report: report, calendar: pinned, margin: margin,
                                   viewport: viewport, signal: scrollToTopSignal)
+            } else if singleFillHero {
+                ordinaryScroll.ignoresSafeArea(edges: .bottom)
             } else {
                 ordinaryScroll
             }
@@ -926,7 +947,7 @@ struct CmsPageBody: View {
         .environment(\.cmsFloatingActionFrame, avoidRows ? floatingFrame : .zero)
         .environment(\.cmsTopBleed, topBleedId.map { CmsTopBleed(blockId: $0, inset: topInset) })
         #if os(iOS)
-        .modifier(CmsHostScrollEdgeEffectModifier(hide: report != nil || fixed != nil || runtime.themeSource == .host))
+        .modifier(CmsHostScrollEdgeEffectModifier(hide: report != nil || fixed != nil || singleFillHero || runtime.themeSource == .host))
         #endif
         // The floating button never covers the last row, and scrolls clear of a host bottom tab bar.
         .refreshable {
@@ -936,9 +957,9 @@ struct CmsPageBody: View {
             runtime.refreshLoadedQueries()
         }
         #if os(iOS)
-        .ripulBottomBarScrollClearance(gap: floating == nil ? 16 : 84)
+        .modifier(CmsOptionalBottomBarScrollClearance(enabled: !singleFillHero, gap: floating == nil ? 16 : 84))
         #else
-        .contentMargins(.bottom, floating == nil ? 0 : 72, for: .scrollContent)
+        .contentMargins(.bottom, singleFillHero ? 0 : (floating == nil ? 0 : 72), for: .scrollContent)
         #endif
         .overlay(alignment: .bottomTrailing) {
             if let floating {
@@ -963,6 +984,22 @@ struct CmsPageBody: View {
         .coordinateSpace(name: CmsFloatingActionArea.space)
     }
 }
+
+#if os(iOS)
+private struct CmsOptionalBottomBarScrollClearance: ViewModifier {
+    let enabled: Bool
+    let gap: CGFloat
+
+    @ViewBuilder
+    func body(content: Content) -> some View {
+        if enabled {
+            content.ripulBottomBarScrollClearance(gap: gap)
+        } else {
+            content
+        }
+    }
+}
+#endif
 
 /// Observes `CmsRuntime` specifically for top-level vertical block filtering
 /// (`visibleWhen`, `sectionOrder`, `hiddenSections`, `tabsHidden`, `isDesignMode`,
@@ -1093,6 +1130,7 @@ private struct CmsFixedPageBand: ViewModifier {
     @State private var place = CmsPinnedPlaceHeight()
     @State private var bandHeight: CGFloat = 0
     @State private var viewport: CGFloat = 0
+    @State private var sides = EdgeInsets()
 
     func body(content: Content) -> some View {
         if let block {
@@ -1101,9 +1139,10 @@ private struct CmsFixedPageBand: ViewModifier {
             let kept = block.frame?.pinUnder != nil
                 && (viewport == 0 || CmsPinnedGeometry.canKeep(bandHeight - overlap, viewport: viewport))
             let cut = kept ? max(top, bandHeight - overlap) : top
-            let boundary = CmsBelowLine(cut: cut, radius: kept && block.frame?.pinUnder == "rounded" ? radius : 0, inset: 16)
+            let boundary = CmsBelowLine(cut: cut, radius: kept && block.frame?.pinUnder == "rounded" ? radius : 0, inset: 16, sides: sides)
             content
                 .onGeometryChange(for: CGFloat.self, of: { $0.size.height + $0.safeAreaInsets.top + $0.safeAreaInsets.bottom }) { viewport = $0 }
+                .onGeometryChange(for: EdgeInsets.self, of: { EdgeInsets(top: 0, leading: $0.safeAreaInsets.leading, bottom: 0, trailing: $0.safeAreaInsets.trailing) }) { sides = $0 }
                 .environment(\.cmsPinnedHeight, place)
                 .mask { boundary.ignoresSafeArea() }
                 .contentShape(CmsBelowLine(cut: max(0, cut - top)))
@@ -1868,6 +1907,8 @@ final class CmsPageLoader: ObservableObject {
         if runtime.autoRuns.value != autoRuns { runtime.autoRuns.value = autoRuns }
         let analytics = portal?.analytics ?? .null
         if runtime.analytics.value != analytics { runtime.analytics.value = analytics }
+        let onboarding = CmsSiteOnboarding(portal?.onboarding)
+        if runtime.siteOnboarding != onboarding { runtime.siteOnboarding = onboarding }
     }
 
     /// The site's operations for a host that runs them on the device. False when the site's can't be run at all:

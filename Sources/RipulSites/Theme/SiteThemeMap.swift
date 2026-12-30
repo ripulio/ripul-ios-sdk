@@ -212,7 +212,9 @@ extension CmsThemePart {
         switch self {
         case .tabBarSelected, .link, .formSelected, .formSave, .formCancel: return .primary
         case .formValue: return .text
-        case .formDelete: return .error
+        case .formDelete, .formError: return .error
+        case .formLabel, .formHint, .formSmallPrint: return .mutedText
+        case .formLine: return .divider
         }
     }
 }
@@ -239,7 +241,12 @@ enum SiteThemeWords {
         case .tabBarSelected: return ("Selected tab", "The tab you are on")
         case .link: return ("Links in text", "Words that open something")
         case .formSelected: return ("Ticks and switches", "What is ticked, chosen or switched on")
-        case .formValue: return ("Entered values", "What has been typed or chosen in a field")
+        case .formValue: return ("Filled-in answers", "What people type or choose on a form")
+        case .formLabel: return ("Field names", "What each field on a form is called, and the headings over them")
+        case .formHint: return ("Hints", "What an empty field says, and the line that explains one")
+        case .formSmallPrint: return ("Small print", "What a form says about itself, or about a part of it")
+        case .formLine: return ("Form lines", "Under a field, and between the parts of a form")
+        case .formError: return ("Form errors", "What is wrong with an answer, or with saving")
         case .formSave: return ("Save button", "The fill of a form's Save")
         case .formCancel: return ("Cancel", "A form's Cancel")
         case .formDelete: return ("Delete", "A form's Delete")

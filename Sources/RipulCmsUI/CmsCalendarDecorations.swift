@@ -194,7 +194,7 @@ enum CmsCalendarDecorations {
         default: several = .first
         }
         return DayRing(column: column, values: values, colorColumn: text(obj["colorColumn"]),
-                       keyColumn: text(obj["keyColumn"]), labelColumn: text(obj["labelColumn"]),
+                       keyColumn: text(obj["keyColumn"]), labelColumn: obj.words("label"),
                        whenSeveral: several, width: points(obj["width"]) ?? 2,
                        gap: obj["gap"]?.doubleValue.flatMap { $0.isFinite && $0 >= 0 ? $0 : nil } ?? 1,
                        inside: obj.string("placement") == "inside")
@@ -266,7 +266,7 @@ enum CmsCalendarDecorations {
                        onlyWithFill: obj["onlyWithFill"]?.boolValue ?? false,
                        imageBackground: color(obj["imageBackground"]),
                        imageFallback: obj["imageFallback"]?.stringValue.flatMap(ImageFallback.init(rawValue:)) ?? .placeholder,
-                       labelColumn: text(obj["labelColumn"]),
+                       labelColumn: obj.words("label"),
                        iconColumn: text(obj["iconColumn"]),
                        accessoryIconColumn: text(obj["accessoryIconColumn"]))
     }
@@ -430,18 +430,24 @@ enum CmsCalendarDecorations {
         var color: String?
     }
 
-    static func dayNames(column: CmsJSON?, colorColumn: CmsJSON?, perDay: CmsJSON?) -> DayNames? {
-        guard let column = text(column) else { return nil }
+    static func dayNames(_ props: [String: CmsJSON]) -> DayNames? {
+        guard let words = props.words("name")?.trimmingCharacters(in: .whitespacesAndNewlines), !words.isEmpty else { return nil }
         var lines = 3
-        if case .number(let n)? = perDay, n.isFinite { lines = Int(n.rounded(.toNearestOrAwayFromZero)) }
-        return DayNames(column: column, colorColumn: text(colorColumn), lines: min(6, max(2, lines)))
+        if case .number(let n)? = props["namesPerDay"], n.isFinite { lines = Int(n.rounded(.toNearestOrAwayFromZero)) }
+        return DayNames(column: words, colorColumn: text(props["nameColorColumn"]), lines: min(6, max(2, lines)))
+    }
+
+    /// What a row says for a column, or for words with its values among them (`CmsRowWords`). Nil when that is nothing.
+    private static func said(_ words: String?, _ row: [String: CmsJSON]) -> String? {
+        let said = CmsRowWords.says(words, row) { cellText($0) ?? "" }.trimmingCharacters(in: .whitespacesAndNewlines)
+        return said.isEmpty ? nil : said
     }
 
     /// The names on one day: all of them when they fit, else all but the last line's, which says how many more.
     private static func names(on rows: [[String: CmsJSON]], _ config: DayNames) -> (names: [DayName], more: Int) {
         let all = rows.compactMap { row -> DayName? in
-            guard let said = cellText(row[config.column])?.trimmingCharacters(in: .whitespacesAndNewlines), !said.isEmpty else { return nil }
-            return DayName(text: said, color: config.colorColumn.flatMap { color(row[$0]) })
+            guard let words = said(config.column, row) else { return nil }
+            return DayName(text: words, color: config.colorColumn.flatMap { color(row[$0]) })
         }
         return all.count <= config.lines ? (all, 0) : (Array(all.prefix(config.lines - 1)), all.count - config.lines + 1)
     }
@@ -494,7 +500,7 @@ enum CmsCalendarDecorations {
 
     static func headerSelection(_ config: [String: CmsJSON], rows: [[String: CmsJSON]],
                                 selection: String?) -> HeaderSelection? {
-        guard !rows.isEmpty, let label = text(config["labelColumn"]) else { return nil }
+        guard !rows.isEmpty, let label = config.words("label") else { return nil }
         let key = text(config["valueColumn"]) ?? "id"
         let ids = Set((selection ?? "").split(separator: ",")
             .map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }.filter { !$0.isEmpty })
@@ -503,7 +509,7 @@ enum CmsCalendarDecorations {
         let active = matches.isEmpty ? rows : matches
         let title: String
         if active.count == 1 {
-            title = cellText(active[0][label]) ?? ""
+            title = said(label, active[0]) ?? ""
         } else {
             let pattern = active.count == rows.count
                 ? config.string("allLabel") ?? "All {count}"
@@ -530,7 +536,7 @@ enum CmsCalendarDecorations {
                   !s.isEmpty else { return nil }
             return s
         }
-        return DayMarker(key: key, label: value(config.labelColumn) ?? key,
+        return DayMarker(key: key, label: said(config.labelColumn, row) ?? key,
                          color: valid ? own!.trimmingCharacters(in: .whitespaces) : paletteColor(key),
                          fromPalette: !valid, images: config.look == .dots ? [] : imageCandidates(row, config.image),
                          icon: config.look == .dots ? nil : value(config.iconColumn))
@@ -594,7 +600,7 @@ enum CmsCalendarDecorations {
                 if let key = key ?? own?.lowercased() {
                     ringOwn[day, default: []].insert(key)
                 }
-                if let label = ring.labelColumn.flatMap({ text(row[$0]) }),
+                if let label = said(ring.labelColumn, row),
                    ringLabels[day]?.contains(label) != true {
                     ringLabels[day, default: []].append(label)
                 }

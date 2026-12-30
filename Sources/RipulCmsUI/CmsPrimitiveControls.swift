@@ -8,12 +8,14 @@ typealias CmsControlSay = (_ action: CmsJSON?, _ said: [String: String]) -> Void
 
 /// Tells what was set elsewhere from what was said here coming back: the echo of a letter ago must not take back the
 /// one typed since.
-struct CmsEcho {
-    private(set) var said: [String] = []
+package struct CmsEcho {
+    package private(set) var said: [String] = []
 
-    mutating func say(_ words: String) { said = said.suffix(20) + [words] }
+    package init() {}
 
-    mutating func isNews(_ now: String) -> Bool {
+    package mutating func say(_ words: String) { said = said.suffix(20) + [words] }
+
+    package mutating func isNews(_ now: String) -> Bool {
         guard let echo = said.lastIndex(of: now) else { said = []; return true }
         said.removeSubrange(...echo)
         return false

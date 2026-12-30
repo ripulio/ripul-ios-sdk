@@ -86,5 +86,20 @@ public final class NavigationStore: ObservableObject {
     /// `showThinkingMode`, read the way the web reads it.
     public var thinkingDisplayMode: ThinkingDisplayMode { ThinkingDisplayMode(setting: showThinkingMode) }
 
+    /// How working screenshots (tool-result images the agent inspected for its
+    /// own checks, not deliberate `presentImages`) are displayed: "none",
+    /// "folded", or "open". Independent of Thinking and Status updates.
+    @Published public var showWorkingImagesMode: String = ThinkingDisplayMode.open.rawValue
+
+    /// `showWorkingImagesMode`, parsed as a display mode.
+    public var workingImagesDisplayMode: ThinkingDisplayMode { ThinkingDisplayMode(setting: showWorkingImagesMode) }
+
+    /// How mid-turn working status updates (progress narration that is not a
+    /// direct reply to the user) are displayed: "none", "folded", or "open".
+    @Published public var showStatusUpdatesMode: String = ThinkingDisplayMode.open.rawValue
+
+    /// `showStatusUpdatesMode`, parsed as a display mode.
+    public var statusUpdatesDisplayMode: ThinkingDisplayMode { ThinkingDisplayMode(setting: showStatusUpdatesMode) }
+
     public init() {}
 }

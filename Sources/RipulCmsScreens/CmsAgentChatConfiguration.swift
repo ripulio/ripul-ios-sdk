@@ -17,6 +17,8 @@ extension CmsAgentChatBlockView {
             .flatMap(AgentTheme.init(rawValue:)) ?? .system
         let prompt = ask ?? block.props.string("initialPrompt")
             .flatMap { $0.isEmpty ? nil : $0 }
+        let blockSelector = block.slug.flatMap { $0.isEmpty ? nil : $0 }
+            ?? (block.id.isEmpty ? "shell" : block.id)
         var config = AgentConfiguration(
             baseURL: URL(string: RipulDomain.demoURL)!,
             siteKey: explicitSiteKey,
@@ -31,8 +33,16 @@ extension CmsAgentChatBlockView {
             newChat: true,
             prompt: prompt,
             hideHeader: true,
-            hideTabSwitcher: true
+            hideTabSwitcher: true,
+            // CMS block chats run inside `EmbeddedCmsChat` (portal theme,
+            // `RuntimeActionMcpTools`, conversational app cards, and the
+            // block's own mobile composer + suggested prompts) rather than the
+            // native coding-agent transcript & composer.
+            useNativeRenderer: false
         )
+        config.cmsChatBlock = blockSelector
+        config.suppressNativeChatInput = true
+        config.validationOrigin = runtime.client.origin
         config.respectsContainerSafeArea = true
         return config
     }

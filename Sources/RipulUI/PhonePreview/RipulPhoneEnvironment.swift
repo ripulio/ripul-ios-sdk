@@ -55,4 +55,10 @@ extension EnvironmentValues {
         // SwiftUI reads this on the main thread. If it ever didn't, a plain width beats stopping the app.
         return Thread.isMainThread ? MainActor.assumeIsolated { RipulScreenMeasures.viewportWidth } : 390
     }
+
+    /// The height a site's sizes measure (`vh`/`dvh`): the preview's phone, else the window.
+    package var cmsViewportHeight: CGFloat {
+        if let phone = ripulPhone { return phone.size.height }
+        return Thread.isMainThread ? MainActor.assumeIsolated { RipulScreenMeasures.viewportHeight } : 844
+    }
 }

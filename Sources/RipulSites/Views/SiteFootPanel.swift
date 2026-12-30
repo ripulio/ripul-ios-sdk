@@ -20,9 +20,13 @@ struct SiteFootPanel: View {
     @State private var foot: CGFloat = 0
     @GestureState private var pull: CGFloat = 0
 
-    /// Low enough to see the page, and while something is typed only a box or two over the keyboard.
-    private var height: CGFloat { min(room * 0.94, isTall ? .infinity : isTyping ? 210 : 350 + foot) }
+    /// Low enough to see the page, and while something is typed only a box or two over the keyboard. With a list to choose
+    /// from it has room for a few of it.
+    private var height: CGFloat { min(room * (tool.opensUp ? 0.86 : 0.94), isUp ? .infinity : isTyping ? (workspace.isChoosing ? 330 : 210) : (workspace.isChoosing ? 430 : 350) + foot) }
     private static let grip: CGFloat = 20
+    /// A tool with a larger size of its own knows whether it is at it: something on its panel may ask for that too.
+    private var isUp: Bool { tool.opensUp ? tool.isPanelOpen : isTall }
+    private func raise(_ isUp: Bool) { if tool.opensUp { tool.isPanelOpen = isUp } else { isTall = isUp } }
 
     var body: some View {
         VStack(spacing: 0) {
@@ -36,12 +40,17 @@ struct SiteFootPanel: View {
         // Where the page is as dark as the panel, a shadow alone is not seen.
         .overlay { shape.strokeBorder(Color.ripul(.separator), lineWidth: 0.5).ignoresSafeArea(edges: .bottom).allowsHitTesting(false) }
         .background { SiteAppSolid().ignoresSafeArea(edges: .bottom) }
+        // Large, it covers most of what is being coloured.
+        .opacity(isUp && tool.isPanelQuiet ? 0.22 : 1)
+        .animation(.easeOut(duration: 0.18), value: tool.isPanelQuiet)
+        .animation(.snappy, value: isUp)
         .onGeometryChange(for: CGFloat.self) { $0.frame(in: .global).minY } action: { workspace.panelTop = $0 }
         .frame(maxHeight: .infinity, alignment: .bottom)
         .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { room = $0 }
         .ignoresSafeArea(.container, edges: .bottom)
         .background { Color.clear.ignoresSafeArea(.keyboard).onGeometryChange(for: CGFloat.self) { $0.safeAreaInsets.bottom } action: { foot = $0 } }
         .animation(.snappy, value: isTyping)
+        .animation(.snappy, value: workspace.isChoosing)
         .onDisappear { workspace.panelTop = nil }
     }
 
@@ -59,14 +68,14 @@ struct SiteFootPanel: View {
                     .onEnded { drag in
                         let way = drag.predictedEndTranslation.height
                         withAnimation(.snappy) {
-                            if way < -50 { isTall = true } else if way > 50 { if isTall { isTall = false } else { close() } }
+                            if way < -50 { raise(true) } else if way > 50 { if isUp { raise(false) } else { close() } }
                         }
                     }
             )
             .accessibilityElement()
-            .accessibilityLabel(isTall ? "Show less of the settings" : "Show more of the settings")
+            .accessibilityLabel(isUp ? "Show less of the settings" : "Show more of the settings")
             .accessibilityAddTraits(.isButton)
-            .accessibilityAction { isTall.toggle() }
+            .accessibilityAction { raise(!isUp) }
             .accessibilityIdentifier("Sites.grip")
     }
 }

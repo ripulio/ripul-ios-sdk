@@ -35,7 +35,7 @@ struct CmsTimesChoice: View {
             case .waiting(let on):
                 title(nil)
                 Text("Choose \(on.map { CmsFormText.named(labelFor($0)) }.joined(separator: " and ")) first.")
-                    .font(theme.words(.subheadline)).foregroundStyle(theme.textSecondary)
+                    .font(theme.words(.subheadline)).foregroundStyle(theme.formHint(theme.textSecondary))
             case .ready(let params):
                 VStack(alignment: .leading, spacing: 12) { chooser(params) }
                     .task(id: CmsRuntime.optionListKey(query, params: params) + String(runtime.optionListGeneration)) {
@@ -76,14 +76,14 @@ struct CmsTimesChoice: View {
         title(days, loading: loading) { by in turn(to: by < 0 ? max(today, CmsTimes.adding(by, to: begins)) : CmsTimes.adding(by, to: begins), rows: rows) } canGoBack: { begins > today }
         if gone, selection.isEmpty {
             Text("That time has gone. Choose another.")
-                .font(theme.words(.subheadline, weight: .semibold)).foregroundStyle(theme.error)
+                .font(theme.words(.subheadline, weight: .semibold)).foregroundStyle(theme.formError(theme.error))
                 .fixedSize(horizontal: false, vertical: true)
                 .cmsInspectorID("Cms.times.gone")
         }
         strip(days, on: shown, begins: begins)
         if let failure {
             VStack(alignment: .leading, spacing: 4) {
-                Text(failure).font(theme.words(.footnote)).foregroundStyle(theme.error).fixedSize(horizontal: false, vertical: true)
+                Text(failure).font(theme.words(.footnote)).foregroundStyle(theme.formError(theme.error)).fixedSize(horizontal: false, vertical: true)
                 Button { for list in lists(params) { runtime.ensureOptionList(query, params: list, reload: true) } } label: {
                     Label("Try again", systemImage: "arrow.clockwise").frame(minHeight: 44)
                 }
@@ -91,7 +91,7 @@ struct CmsTimesChoice: View {
             }
         } else if settled, !days.contains(where: \.free) {
             Text(rows.isEmpty ? "There is nothing free to book." : "Nothing free on these days.")
-                .font(theme.words(.subheadline)).foregroundStyle(theme.textSecondary)
+                .font(theme.words(.subheadline)).foregroundStyle(theme.formHint(theme.textSecondary))
             if let next = rows.first(where: { $0.day > days[days.count - 1].day }) {
                 Button("Next free: \(CmsTimes.short(next.day))") {
                     turn(to: CmsTimes.weekStart([next], chosen: "", today: today), rows: rows)
@@ -114,7 +114,7 @@ struct CmsTimesChoice: View {
             if let chosen {
                 Text("\(chosen.words), until \(chosen.until)").foregroundStyle(theme.textPrimary)
             } else if let about = input.description, !about.isEmpty {
-                Text(about).foregroundStyle(theme.textSecondary)
+                Text(about).foregroundStyle(theme.formHint(theme.textSecondary))
             }
         }
         .font(theme.words(.subheadline)).fixedSize(horizontal: false, vertical: true)
@@ -144,7 +144,7 @@ struct CmsTimesChoice: View {
     @ViewBuilder
     private func title(_ days: [CmsTimes.Day]?, loading: Bool = false, turn: ((Int) -> Void)? = nil, canGoBack: () -> Bool = { false }) -> some View {
         HStack(spacing: 4) {
-            Text(label).font(theme.words(.headline)).foregroundStyle(theme.textPrimary)
+            Text(label).font(theme.words(.headline)).foregroundStyle(theme.formLabel(theme.textPrimary))
             Spacer(minLength: 8)
             if loading { ProgressView().controlSize(.small).accessibilityLabel("Finding free times") }
             if let days, let first = days.first, let last = days.last, let turn {

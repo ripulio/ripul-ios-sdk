@@ -32,6 +32,11 @@ protocol SiteTool: AnyObject {
     func moved(_ phone: SitePhone, in workspace: SiteWorkspace)
     /// The iPhone's panel was closed by the person.
     func closedPanel(_ workspace: SiteWorkspace)
+    /// Its panel has a larger size of its own, where things explain themselves. Pulled up, it goes to that one.
+    var opensUp: Bool { get }
+    var isPanelOpen: Bool { get set }
+    /// Something is being dragged on the panel that the page shows: at its larger size it lets the page be seen.
+    var isPanelQuiet: Bool { get }
 
     /// A tap, and a pointer moving (nil when it leaves), in the phone's own points whatever size it
     /// is drawn at. `phone.block(at:)` says which block is there; `phone.overlay` is over the page to
@@ -48,6 +53,9 @@ extension SiteTool {
     func appeared(_ phone: SitePhone, in workspace: SiteWorkspace) {}
     func moved(_ phone: SitePhone, in workspace: SiteWorkspace) {}
     func closedPanel(_ workspace: SiteWorkspace) {}
+    var opensUp: Bool { false }
+    var isPanelOpen: Bool { get { false } set {} }
+    var isPanelQuiet: Bool { false }
     func hovered(_ point: CGPoint?, on phone: SitePhone, in workspace: SiteWorkspace) {}
 }
 

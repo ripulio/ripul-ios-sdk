@@ -16,7 +16,9 @@ import RipulCmsCore
 enum WordsCheck {
     static func run(_ workspace: SiteWorkspace, on phone: SitePhone, settling: Duration = .seconds(1.2), say: (String) -> Void) async {
         var kinds: [String: (led: Int, all: Int)] = [:], missed = 0, all = 0, led = 0, foreign: [String: Int] = [:], times: [Duration] = []
-        for page in workspace.pages where !page.isShell {
+        // `-part 0/4`: a quarter of them, for four to go through a large site at once.
+        let part = setting("part", "0/1").split(separator: "/").compactMap { Int($0) }
+        for (index, page) in workspace.pages.enumerated() where !page.isShell && index % part[1] == part[0] {
             workspace.show(page)
             for _ in 0..<40 where phone.places.page != page.id { try? await Task.sleep(for: .milliseconds(100)) }
             guard phone.places.page == page.id else { say("NOT OPENED \(page.slug)"); continue }
@@ -64,14 +66,14 @@ enum WordsCheck {
         say("WORDS \(all) tapped, \(led) led to a setting, \(all - led - missed) not the site's, \(missed) missed. A tap took \(ms(times.isEmpty ? nil : times[times.count / 2])), the slowest \(ms(times.last))")
     }
 
-    /// The page's own: the widest and tallest there is.
     /// What is written around there now, nearest first, and how far off each is.
     private static func under(_ place: CGPoint, on phone: SitePhone) -> String {
         phone.words().map { (text: SiteSight.plain($0.text), away: Int($0.frame.distance(to: place)), $0.isInSight) }.filter { $0.away < 24 }
             .sorted { $0.away < $1.away }.prefix(3).map { "\($0.away) \($0.2 ? "" : "out of sight ")\"\($0.text.prefix(40))\"" }.joined(separator: ", ")
     }
 
-    private static func scroll(of phone: SitePhone) -> UIScrollView? {
+    /// The page's own: the widest and tallest there is.
+    static func scroll(of phone: SitePhone) -> UIScrollView? {
         var found: UIScrollView?
         func visit(_ view: UIView) {
             guard !view.isHidden, view.alpha > 0.01 else { return }
@@ -111,7 +113,7 @@ enum WordsCheck {
                          clientConfig: CmsClientConfig(getToken: { nil }, origin: setting("origin"), visitorSendsSiteKey: true), visitorKey: setting("key"))
 }
 
-/// `-mode words -cms … -key … -origin …`: that check on a public site, on the Mac's phone or an iPhone.
+/// `-mode words -cms … -key … -origin …`: that check on a public site, or with `-site` and `-rows` on one kept in a file, on the Mac's phone or an iPhone.
 struct WordsCheckView: View {
     @State private var workspace: SiteWorkspace?
 
@@ -121,7 +123,7 @@ struct WordsCheckView: View {
         }
         .modifier(HarnessSize())
         .task {
-            guard let made = await publicWorkspace() else { return say("the site could not be read\nEND") }
+            guard let made = await askedWorkspace() else { return say("the site could not be read\nEND") }
             workspace = made
             for _ in 0..<100 where made.active?.places.anyView == nil { try? await Task.sleep(for: .milliseconds(100)) }
             guard let phone = made.active else { return say("no phone\nEND") }

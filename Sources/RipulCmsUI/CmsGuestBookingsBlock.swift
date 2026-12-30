@@ -202,7 +202,7 @@ private struct CmsGuestBookingsContent: View {
         if !list.isEmpty {
             VStack(alignment: .leading, spacing: 12) {
                 Text(title).font(.ripul(.headline))
-                ForEach(list) { CmsGuestBookingCard(booking: $0) }
+                ForEach(list) { CmsGuestBookingCard(booking: $0, onReload: { Task { await load() } }) }
             }
         }
     }
@@ -226,6 +226,7 @@ private struct CmsGuestBookingsContent: View {
 
 private struct CmsGuestBookingCard: View {
     let booking: CmsGuestBooking
+    var onReload: () -> Void = {}
     @State private var adding = false
     @EnvironmentObject private var runtime: CmsRuntime
 
@@ -273,7 +274,10 @@ private struct CmsGuestBookingCard: View {
                 .foregroundStyle(.ripul(.textSecondary))
             if booking.addOnsOpen {
                 if adding {
-                    CmsGuestAddOnsList(booking: booking)
+                    CmsGuestAddOnsList(booking: booking, onComplete: {
+                        adding = false
+                        onReload()
+                    })
                 } else {
                     // A stay begun or over can still order what is posted.
                     Button(booking.arrival > CmsBookingWording.today() ? "Add to your stay" : "Order something to be posted to you") {
@@ -288,13 +292,19 @@ private struct CmsGuestBookingCard: View {
     }
 }
 
-/// What can still be added to a stay. The web's picker ends in Stripe's
-/// checkout; paying in the app is not decided, so this lists them only.
+/// What can still be added to a stay: lets the guest pick quantities, answer
+/// any add-on question, and pay via Stripe Checkout in `SFSafariViewController`.
 private struct CmsGuestAddOnsList: View {
     let booking: CmsGuestBooking
+    var onComplete: () -> Void = {}
     @EnvironmentObject private var runtime: CmsRuntime
+    @StateObject private var safari = CmsSafariCheckoutPresenter()
     @State private var addOns: [CmsGuestAddOn]?
     @State private var error: String?
+    @State private var quantities: [String: Int] = [:]
+    @State private var answers: [String: String] = [:]
+    @State private var busy = false
+    @State private var payError: String?
 
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
@@ -307,10 +317,33 @@ private struct CmsGuestAddOnsList: View {
                         .font(.ripul(.subheadline))
                         .foregroundStyle(.ripul(.textSecondary))
                 } else {
+                    let basket = CmsAddOnBasket(addOns: addOns, quantities: quantities, answers: answers)
                     ForEach(addOns) { row($0) }
-                    Text("Adding these is not in the app yet.")
-                        .font(.ripul(.footnote))
-                        .foregroundStyle(.ripul(.textSecondary))
+                    if basket.posting {
+                        Text("\(basket.postageMinor > 0 ? "Postage \(CmsBookingWording.money(basket.postageMinor, booking.currency)), once for the order. " : "")Stripe asks for the address to post to.")
+                            .font(.ripul(.subheadline))
+                            .foregroundStyle(.ripul(.textSecondary))
+                    }
+                    if let payError {
+                        CmsBookingNotice(kind: .error, title: payError)
+                    }
+                    let canPay = !busy && basket.totalMinor > 0 && basket.unanswered == nil
+                    Button {
+                        Task { await pay(addOns: addOns) }
+                    } label: {
+                        HStack(spacing: 8) {
+                            if busy { ProgressView().controlSize(.small).tint(runtime.theme.primaryContrast) }
+                            Text(payButtonLabel(basket))
+                        }
+                        .foregroundStyle(canPay || busy ? runtime.theme.primaryContrast : Color.ripul(.textSecondary))
+                        .frame(maxWidth: .infinity)
+                    }
+                    .buttonStyle(.borderedProminent)
+                    .buttonBorderShape(runtime.theme.buttonShape)
+                    .controlSize(.large)
+                    .tint(runtime.theme.primary)
+                    .disabled(!canPay)
+                    .accessibilityIdentifier("Cms.guestBookings.addOnsPay")
                 }
             } else {
                 ProgressView().frame(maxWidth: .infinity)
@@ -326,30 +359,107 @@ private struct CmsGuestAddOnsList: View {
         }
     }
 
-    private func row(_ addOn: CmsGuestAddOn) -> some View {
-        HStack(alignment: .top, spacing: 12) {
-            if let image = addOn.image, let url = URL(string: image) {
-                AsyncImage(url: url) { $0.resizable().scaledToFill() } placeholder: { Color.ripul(.surfaceSunken) }
-                    .frame(width: 64, height: 64)
-                    // scroll-ok: single add-on thumbnail
-                    .clipShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
+    private func payButtonLabel(_ basket: CmsAddOnBasket) -> String {
+        if basket.totalMinor == 0 { return "Choose what to add" }
+        if let unanswered = basket.unanswered { return "Please answer: \(unanswered.question ?? "")" }
+        return "Pay \(CmsBookingWording.money(basket.totalMinor, booking.currency))"
+    }
+
+    private func pay(addOns: [CmsGuestAddOn]) async {
+        guard let client = runtime.bookings else { return }
+        let items: [CmsGuestAddOnItem] = addOns.compactMap { addOn in
+            let qty = quantities[addOn.id] ?? 0
+            guard qty > 0 else { return nil }
+            let answer = answers[addOn.id]?.trimmingCharacters(in: .whitespacesAndNewlines)
+            return CmsGuestAddOnItem(id: addOn.id, quantity: qty, answer: answer?.isEmpty == true ? nil : answer)
+        }
+        guard !items.isEmpty else { return }
+        busy = true
+        payError = nil
+        do {
+            let result = try await client.startGuestAddOns(orderId: booking.id, items: items)
+            guard let checkoutURL = CmsBookingQuote.safeExternalURL(result.url) else {
+                payError = "Payment link was not valid. Nothing has been charged."
+                busy = false
+                return
             }
-            VStack(alignment: .leading, spacing: 4) {
-                HStack(alignment: .firstTextBaseline) {
-                    Text(addOn.name).font(.ripul(.subheadline, weight: .semibold))
-                    Spacer()
-                    Text(CmsBookingWording.money(addOn.priceMinor, booking.currency)).font(.ripul(.subheadline))
+            let opened = safari.open(checkoutURL) {
+                busy = false
+                onComplete()
+            }
+            if !opened {
+                payError = "Payment link could not be opened. Nothing has been charged."
+                busy = false
+            }
+        } catch {
+            payError = (error as? CmsBookingsError)?.errorDescription ?? "Payment could not be started. Nothing has been charged."
+            busy = false
+        }
+    }
+
+    private func row(_ addOn: CmsGuestAddOn) -> some View {
+        let quantity = quantities[addOn.id] ?? 0
+        return VStack(alignment: .leading, spacing: 8) {
+            HStack(alignment: .top, spacing: 12) {
+                if let image = addOn.image, let url = URL(string: image) {
+                    AsyncImage(url: url) { $0.resizable().scaledToFill() } placeholder: { Color.ripul(.surfaceSunken) }
+                        .frame(width: 64, height: 64)
+                        // scroll-ok: single add-on thumbnail
+                        .clipShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
                 }
-                if let description = addOn.description, !description.isEmpty {
-                    Text(description).font(.ripul(.subheadline)).foregroundStyle(.ripul(.textSecondary))
+                VStack(alignment: .leading, spacing: 4) {
+                    HStack(alignment: .firstTextBaseline) {
+                        Text(addOn.name).font(.ripul(.subheadline, weight: .semibold))
+                        Spacer()
+                        Text(CmsBookingWording.money(addOn.priceMinor, booking.currency)).font(.ripul(.subheadline))
+                    }
+                    if let description = addOn.description, !description.isEmpty {
+                        Text(description).font(.ripul(.subheadline)).foregroundStyle(.ripul(.textSecondary))
+                    }
+                    HStack(alignment: .center, spacing: 8) {
+                        let when = addOn.posted
+                            ? "Posted to you\(addOn.postageMinor.map { $0 > 0 ? " · postage \(CmsBookingWording.money($0, booking.currency))" : "" } ?? "")"
+                            : addOn.orderBy.map { "Order by \(CmsBookingWording.orderBy($0))" } ?? ""
+                        let left = addOn.left.map { $0 <= 5 ? " · Only \($0) left" : "" } ?? ""
+                        if !(when + left).isEmpty {
+                            Text(when + left).font(.ripul(.caption)).foregroundStyle(.ripul(.textSecondary))
+                        }
+                        Spacer(minLength: 0)
+                        HStack(spacing: 6) {
+                            Button {
+                                quantities[addOn.id] = CmsAddOnBasket.step(quantity, by: -1, max: addOn.maxQuantity)
+                            } label: {
+                                Text("−").frame(width: 30, height: 30)
+                            }
+                            .buttonStyle(.bordered)
+                            .disabled(busy || quantity == 0)
+                            .accessibilityLabel("One fewer \(addOn.name)")
+
+                            Text("\(quantity)")
+                                .font(.ripul(.subheadline))
+                                .monospacedDigit()
+                                .frame(minWidth: 22)
+
+                            Button {
+                                quantities[addOn.id] = CmsAddOnBasket.step(quantity, by: 1, max: addOn.maxQuantity)
+                            } label: {
+                                Text("+").frame(width: 30, height: 30)
+                            }
+                            .buttonStyle(.bordered)
+                            .disabled(busy || quantity >= addOn.maxQuantity)
+                            .accessibilityLabel("One more \(addOn.name)")
+                        }
+                    }
                 }
-                let when = addOn.posted
-                    ? "Posted to you\(addOn.postageMinor.map { $0 > 0 ? " · postage \(CmsBookingWording.money($0, booking.currency))" : "" } ?? "")"
-                    : addOn.orderBy.map { "Order by \(CmsBookingWording.orderBy($0))" } ?? ""
-                let left = addOn.left.map { $0 <= 5 ? " · Only \($0) left" : "" } ?? ""
-                if !(when + left).isEmpty {
-                    Text(when + left).font(.ripul(.caption)).foregroundStyle(.ripul(.textSecondary))
-                }
+            }
+            if quantity > 0, let question = addOn.question {
+                TextField(question, text: Binding(
+                    get: { answers[addOn.id] ?? "" },
+                    set: { answers[addOn.id] = String($0.prefix(300)) }
+                ))
+                .modifier(CmsSiteFieldStyle(theme: runtime.theme))
+                .disabled(busy)
+                .accessibilityIdentifier("Cms.guestBookings.addOnAnswer.\(addOn.id)")
             }
         }
     }

@@ -10,6 +10,8 @@ struct SiteColourPicture: Equatable, Sendable {
         let frame: CGRect
         /// A disc, as a calendar's days can be.
         var isRound = false
+        /// Some of it is exactly the item's colour. Without, it may be a photo that comes near one.
+        var isSure = true
     }
 
     /// The smallest first, so the first one at a point is what a person means by it.
@@ -19,6 +21,9 @@ struct SiteColourPicture: Equatable, Sendable {
     /// a little, still counts when all that is right under it is a card or the page.
     func piece(at point: CGPoint, within slop: CGFloat = 3) -> Piece? {
         let under = pieces.first { $0.frame.contains(point) }
+        // Between two lines of a paragraph, or past the end of its last.
+        if under.map({ $0.frame.height > 40 }) ?? true,
+           let words = Self.joined(pieces.filter { $0.frame.height <= Self.line && abs($0.frame.midY - point.y) < 60 }).first(where: { $0.frame.contains(point) }) { return words }
         func away(_ frame: CGRect) -> CGFloat { hypot(max(frame.minX - point.x, 0, point.x - frame.maxX), max(frame.minY - point.y, 0, point.y - frame.maxY)) }
         let near = pieces.filter { !$0.frame.contains(point) && away($0.frame) <= slop }.min { away($0.frame) < away($1.frame) }
         guard let near else { return under }
@@ -44,15 +49,22 @@ struct SiteColourPicture: Equatable, Sendable {
         let all = pieces(of: items)
         var out: [Piece] = []
         for (index, piece) in all.enumerated() where !all[(index + 1)...].contains(where: { $0.frame.height < 120 && $0.frame.insetBy(dx: -1, dy: -1).contains(piece.frame) }) { out.append(piece) }
-        out.sort { ($0.frame.minY, $0.frame.minX) < ($1.frame.minY, $1.frame.minX) }
-        var joined: [Piece] = []
-        for piece in out {
-            let last = joined.lastIndex { above in
-                let gap = piece.frame.minY - above.frame.maxY
-                return above.item == piece.item && !above.isRound && !piece.isRound && piece.frame.height <= 34 && gap > -4 && gap < 9
+        return Self.joined(out)
+    }
+
+    /// The tallest a line of words is.
+    private static let line: CGFloat = 34
+
+    /// The lines of a paragraph as one piece. Those of a large title stand further apart.
+    private static func joined(_ pieces: [Piece]) -> [Piece] {
+        var joined: [Piece] = [], last: [CGFloat] = []
+        for piece in pieces.sorted(by: { ($0.frame.minY, $0.frame.minX) < ($1.frame.minY, $1.frame.minX) }) {
+            let at = joined.indices.last { index in
+                let above = joined[index], gap = piece.frame.minY - above.frame.maxY
+                return above.item == piece.item && !above.isRound && !piece.isRound && piece.frame.height <= line && gap > -4 && gap < max(9, 0.7 * min(last[index], piece.frame.height))
                     && (abs(above.frame.minX - piece.frame.minX) < 4 || abs(above.frame.midX - piece.frame.midX) < 4)
             }
-            if let last { joined[last] = Piece(item: piece.item, frame: joined[last].frame.union(piece.frame)) } else { joined.append(piece) }
+            if let at { joined[at] = Piece(item: piece.item, frame: joined[at].frame.union(piece.frame), isSure: joined[at].isSure || piece.isSure); last[at] = piece.frame.height } else { joined.append(piece); last.append(piece.frame.height) }
         }
         return joined
     }
@@ -103,7 +115,8 @@ extension SiteColourPicture {
                         let run = Box(left: x, right: end &- 1, top: y, bottom: y, count: end &- x, solid: found.how == .solid || found.how == .fade ? end &- x : 0, isWash: found.how == .wash)
                         Self.add(run, to: &open[item], item: item, across: across, down: down, done: &done)
                     }
-                    if isWide { behind = pixel }
+                    // A fade is another colour every pixel or two, and words stand on it as on anything flat.
+                    if isWide || found.isGround { behind = pixel }
                     x = end
                 }
             }
@@ -130,7 +143,7 @@ extension SiteColourPicture {
                     word.item != speck.item && word.box.height < tall && word.box.count >= speck.box.count * 5 && word.box.holds(speck.box)
                 }
             }
-            .map { _, found in Piece(item: key.ids[found.item], frame: points(found.box), isRound: found.box.isRound) }
+            .map { _, found in Piece(item: key.ids[found.item], frame: points(found.box), isRound: found.box.isRound, isSure: found.box.isWash || found.box.solid * 25 >= found.box.count) }
     }
 
     private struct Box {

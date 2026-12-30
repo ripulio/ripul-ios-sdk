@@ -1418,6 +1418,8 @@ public enum CmsPrimitives {
                 if let fb = n["fallback"] {
                     let resolvedFb = resolve(fb, key: "\(key)~fb", row: row, depth: depth + 1)
                     if !resolvedFb.isEmpty { node.fallbackNodes = resolvedFb }
+                    // Where a box to type in stands in for what the app puts here, that can be typed in too.
+                    node.holdsTyping = resolvedFb.contains(where: \.holdsTyping)
                 }
             case "markdown":
                 var text: String?

@@ -538,6 +538,14 @@ public struct NativeChatMessage: Identifiable, Equatable {
     public var contextTags: [NativeContextTag] = []
     public var contextAttachments: [NativeContextAttachment] = []
     public var imageAttachments: [NativeChatImageAttachment] = []
+    /// Explicit wire classification for tool-result screenshot cards (`true` = working
+    /// screenshot from `Read`/device checks; `false` = deliberate `presentImages`/`image_gen`;
+    /// `nil` = legacy wire payload, falls back to `cli_tool_images_` prefix).
+    public var isWorkingImages: Bool? = nil
+    /// Explicit wire marker for mid-turn CLI narration bubbles (`cli_stream_message_*`).
+    public var isMidTurnUpdate: Bool = false
+    /// Explicit wire marker for turn-ending completion replies (`*_completion_*`).
+    public var isFinalReply: Bool = false
     public var videoAttachments: [NativeChatVideoAttachment] = []
     public var fileAttachments: [NativeChatFileAttachment] = []
     public var isVoice: Bool = false
@@ -551,6 +559,7 @@ public struct NativeChatMessage: Identifiable, Equatable {
     public var senderNotice: NativeChatNoticeSender? = nil
     public var trainyardJob: NativeTrainyardJobNotice? = nil
     public var trainyardNotice: NativeTrainyardNotice? = nil
+    public var questionAnswer: NativeQuestionAnswerNotice? = nil
     public var deliveryStatus: String? = nil
     /// In a room: a line per agent the message asked, with its buttons (drawn instead of `deliveryStatus`).
     public var roomAgents: [NativeRoomAgentLine] = []
@@ -688,6 +697,36 @@ public struct NativeChatThinkingStep: Equatable, Identifiable {
     }
 }
 
+public struct NativeChatFoldedScreenshot: Equatable, Identifiable {
+    public let id: String
+    public let images: [NativeChatImageAttachment]
+    public let timestamp: Double
+    /// Short label for the tool activity that produced these working screenshots, if known.
+    public let activityLabel: String?
+
+    public init(id: String, images: [NativeChatImageAttachment], timestamp: Double, activityLabel: String? = nil) {
+        self.id = id
+        self.images = images
+        self.timestamp = timestamp
+        self.activityLabel = activityLabel
+    }
+}
+
+public struct NativeChatFoldedUpdate: Equatable, Identifiable {
+    public let id: String
+    public let content: String
+    public let timestamp: Double
+    /// Short label for the activity that immediately followed this status update, if any.
+    public let nextActivityLabel: String?
+
+    public init(id: String, content: String, timestamp: Double, nextActivityLabel: String? = nil) {
+        self.id = id
+        self.content = content
+        self.timestamp = timestamp
+        self.nextActivityLabel = nextActivityLabel
+    }
+}
+
 public struct NativeChatToolGroup: Equatable, Identifiable {
     public let id: String
     public let chatId: String
@@ -701,6 +740,12 @@ public struct NativeChatToolGroup: Equatable, Identifiable {
     /// Folded thinking steps coalesced into this work burst (populated in `.folded` mode so
     /// alternating Thinking/Tool rows stay on one unified activity strip).
     public let foldedThinking: [NativeChatThinkingStep]
+    /// Folded working screenshot cards coalesced into this work burst (populated when
+    /// `workingImagesMode == .folded`).
+    public let foldedScreenshots: [NativeChatFoldedScreenshot]
+    /// Folded mid-turn status updates coalesced into this work burst (populated when
+    /// `statusUpdatesMode == .folded`).
+    public let foldedUpdates: [NativeChatFoldedUpdate]
 
     init(
         id: String,
@@ -712,7 +757,9 @@ public struct NativeChatToolGroup: Equatable, Identifiable {
         agentComms: [NativeChatAgentCommsItem],
         calls: [ToolCallDetail],
         allCallIds: [String],
-        foldedThinking: [NativeChatThinkingStep] = []
+        foldedThinking: [NativeChatThinkingStep] = [],
+        foldedScreenshots: [NativeChatFoldedScreenshot] = [],
+        foldedUpdates: [NativeChatFoldedUpdate] = []
     ) {
         self.id = id
         self.chatId = chatId
@@ -724,10 +771,16 @@ public struct NativeChatToolGroup: Equatable, Identifiable {
         self.calls = calls
         self.allCallIds = allCallIds
         self.foldedThinking = foldedThinking
+        self.foldedScreenshots = foldedScreenshots
+        self.foldedUpdates = foldedUpdates
     }
 
     public var totalToolCount: Int {
         tools.reduce(0) { $0 + $1.count } + taskRuns.count + agentComms.count
+    }
+
+    public var totalFoldedScreenshotCount: Int {
+        foldedScreenshots.reduce(0) { $0 + $1.images.count }
     }
 
     var hasEmbeddedCards: Bool {
@@ -2754,14 +2807,17 @@ public final class NativeChatMessageStore: ObservableObject {
         return incomingRank >= existingRank ? (incoming ?? existing) : existing
     }
 
-    /// Merges consecutive `NativeChatToolGroup`s (and any interleaved folded thinking steps) into
-    /// a single chronologically faithful work burst, summing repeated tools and keeping a stable ID.
+    /// Merges consecutive `NativeChatToolGroup`s (and any interleaved folded thinking steps,
+    /// working screenshots, or status updates) into a single chronologically faithful work burst,
+    /// summing repeated tools and keeping a stable ID.
     nonisolated static func mergeToolGroups(
         _ groups: [NativeChatToolGroup],
-        foldedThinking: [NativeChatThinkingStep] = []
+        foldedThinking: [NativeChatThinkingStep] = [],
+        foldedScreenshots: [NativeChatFoldedScreenshot] = [],
+        foldedUpdates: [NativeChatFoldedUpdate] = []
     ) -> NativeChatToolGroup {
         precondition(!groups.isEmpty)
-        if groups.count == 1 && foldedThinking.isEmpty {
+        if groups.count == 1 && foldedThinking.isEmpty && foldedScreenshots.isEmpty && foldedUpdates.isEmpty {
             return groups[0]
         }
         let first = groups[0]
@@ -2776,7 +2832,9 @@ public final class NativeChatMessageStore: ObservableObject {
                 agentComms: first.agentComms,
                 calls: first.calls,
                 allCallIds: first.allCallIds,
-                foldedThinking: foldedThinking
+                foldedThinking: foldedThinking,
+                foldedScreenshots: foldedScreenshots,
+                foldedUpdates: foldedUpdates
             )
         }
 
@@ -2872,7 +2930,9 @@ public final class NativeChatMessageStore: ObservableObject {
             agentComms: agentComms,
             calls: calls,
             allCallIds: allCallIds,
-            foldedThinking: foldedThinking
+            foldedThinking: foldedThinking,
+            foldedScreenshots: foldedScreenshots,
+            foldedUpdates: foldedUpdates
         )
     }
 
@@ -2961,6 +3021,9 @@ public final class NativeChatMessageStore: ObservableObject {
         incoming.contextTags = Self.parseContextTags(msg["contextTags"])
         incoming.contextAttachments = Self.parseContextAttachments(msg["contextAttachments"])
         incoming.imageAttachments = Self.parseImageAttachments(msg["imageAttachments"])
+        incoming.isWorkingImages = msg["isWorkingImages"] as? Bool
+        incoming.isMidTurnUpdate = msg["isMidTurnUpdate"] as? Bool ?? false
+        incoming.isFinalReply = msg["isFinalReply"] as? Bool ?? false
         incoming.videoAttachments = (msg["videoAttachments"] as? [[String: Any]] ?? []).compactMap { item in
             guard let id = item["id"] as? String, let url = item["url"] as? String, !id.isEmpty, !url.isEmpty else { return nil }
             return NativeChatVideoAttachment(id: id, url: url, posterUrl: item["posterUrl"] as? String,
@@ -2979,6 +3042,7 @@ public final class NativeChatMessageStore: ObservableObject {
         incoming.senderNotice = (msg["senderNotice"] as? String).flatMap(NativeChatNoticeSender.init(rawValue:))
         incoming.trainyardJob = (msg["trainyardJob"] as? [String: Any]).flatMap(NativeTrainyardJobNotice.init(dict:))
         incoming.trainyardNotice = (msg["trainyardNotice"] as? [String: Any]).flatMap(NativeTrainyardNotice.init(dict:))
+        incoming.questionAnswer = (msg["questionAnswer"] as? [String: Any]).flatMap(NativeQuestionAnswerNotice.init(dict:))
         incoming.deliveryStatus = msg["deliveryStatus"] as? String
         incoming.roomAgents = NativeRoomAgentLine.parse(msg["roomAgents"])
         if let filed = msg["filedTopic"] as? [String: Any],

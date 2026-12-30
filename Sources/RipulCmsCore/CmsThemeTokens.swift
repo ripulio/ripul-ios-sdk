@@ -96,6 +96,16 @@ public enum CmsThemePart: String, CaseIterable, Sendable {
     case formSelected = "form.selected"
     /// What has been entered or chosen in a field.
     case formValue = "form.value"
+    /// A field's name, and a heading over several.
+    case formLabel = "form.label"
+    /// What an empty field says, and the line that explains one.
+    case formHint = "form.hint"
+    /// Words about the whole form, or a part of it.
+    case formSmallPrint = "form.smallPrint"
+    /// The line under a field, and between a form's parts.
+    case formLine = "form.line"
+    /// What is wrong with an answer, or with saving.
+    case formError = "form.error"
     /// The fill of a form's Save button.
     case formSave = "form.save"
     /// A form's Cancel.
@@ -234,6 +244,13 @@ public struct CmsThemeTokens: Equatable, Sendable {
             if case .colour(let colour) = meaning(role.rawValue, dark: dark).end { out[role] = colour }
         }
         return out
+    }
+
+    /// Whether a colour of the site's own leads to `role`, however many names are between them, in light.
+    public func follows(_ colour: CmsPaletteRole, _ role: CmsPaletteRole) -> Bool {
+        if colour == role { return true }
+        guard let name = CmsColourName(colour.rawValue), name.variant == nil else { return false }
+        return meaning(name.name, dark: false).path.contains(role.rawValue)
     }
 
     /// Whether this theme has the colour: any the CMS has, and one of the site's own that leads

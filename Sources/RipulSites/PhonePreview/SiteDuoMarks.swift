@@ -22,6 +22,11 @@ final class SiteDuoMarks: UIView {
 
     @available(*, unavailable) required init?(coder: NSCoder) { fatalError("made in code") }
 
+    /// As the page in front asks for it: light over a header in the brand's colour, which runs on under it.
+    var isLight = false {
+        didSet { if isLight != oldValue { time.textColor = isLight ? .white : .label } } // theme-exempt: iOS's own clock
+    }
+
     /// The corner of each, as its simulator gives it. Open on its side the camera is not on the screen that shows.
     func show(_ setup: RipulPhoneSetup) {
         let size = setup.size, isOpen = setup.phone.id == "iphone-duo-open"

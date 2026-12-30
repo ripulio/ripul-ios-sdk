@@ -8,6 +8,35 @@ import RipulThemeKit
 /// colorTokens.ts, radiusTokens.ts) and the featurePanel / stepProgress
 /// prop readers.
 final class CmsPortalThemeTests: XCTestCase {
+    /// A row that was drawn is drawn again when the version isn't the one it was drawn in, and only then. So at no moment may the
+    /// version be the next one's while the colours are still the last one's: iOS 27.2 draws in that very moment when the phone
+    /// turns dark, and the row kept dark words on a dark card (Peter's Duo, 28 December 2026).
+    @MainActor func testTheColoursAndTheirVersionAreNeverApart() {
+        func runtime() -> CmsRuntime {
+            let one = CmsRuntime(cmsId: "test", client: CmsClient(config: CmsClientConfig(getToken: { nil }, baseUrl: "https://example.invalid", origin: "https://example.invalid")))
+            one.themeSource = .host
+            return one
+        }
+        let page = runtime(), other = runtime()
+        var seen: [Int: Bool] = [:]
+        func look(_ runtime: CmsRuntime, _ moment: String) {
+            XCTAssertEqual(seen[runtime.themeVersion] ?? runtime.theme.isDark, runtime.theme.isDark, "\(moment): this version was other colours before")
+            seen[runtime.themeVersion] = runtime.theme.isDark
+        }
+        // What is told of a change is told before it is there, and may draw at once.
+        let telling = page.objectWillChange.sink { look(page, "as it is told") }
+        defer { telling.cancel() }
+        for dark in [true, false, true] {
+            page.updateEffectiveDark(dark)
+            look(page, "after")
+            XCTAssertEqual(page.theme.isDark, dark)
+        }
+        // Another page has versions of its own, and is never taken for this one.
+        other.updateEffectiveDark(false)
+        look(other, "another page")
+        XCTAssertNotEqual(page.themeVersion, other.themeVersion)
+    }
+
     private func decode(_ json: String) throws -> CmsPortalThemeConfig {
         try JSONDecoder().decode(CmsPortalThemeConfig.self, from: Data(json.utf8))
     }

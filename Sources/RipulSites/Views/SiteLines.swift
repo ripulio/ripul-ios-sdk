@@ -21,11 +21,15 @@ struct SiteLine: Identifiable {
         case pair(SitePairList, String), newPair(SitePairList)
         /// One of several, ticked or not.
         case option(SiteTickList, SiteBlockCatalogue.Field.Option)
-        /// What could be set and isn't, each a press away.
-        case adds([SiteAsked])
+        /// What could be set and isn't, each a press away, and how many more there are for whoever builds the site.
+        case adds([SiteAsked], more: Int)
+        /// One of the things a design is made of, what can be done with it, and what can be put in it.
+        case piece(SitePiece), tools(SitePiece), newPiece(SitePiece)
         /// Takes away one that was added.
         case remove(SiteBlockCatalogue.Field)
         case nothing(String)
+        /// Something to know of the settings over it.
+        case note(String)
     }
 
     let path: [SiteKey]
@@ -43,7 +47,11 @@ struct SiteLine: Identifiable {
         case .option(_, let option): "\(place)=\(option.value)"
         case .newItem, .newWord, .newPair: place + "+"
         case .nothing: place + "-"
+        case .note: place + "-note"
         case .adds: place + "++"
+        case .piece: place + "/#"
+        case .tools: place + "/#tools"
+        case .newPiece: place + "/#+"
         case .remove: place + "--"
         }
     }
@@ -61,17 +69,25 @@ struct SiteLines {
     init(_ context: SiteFieldContext) { self.context = context }
 
     mutating func add(_ fields: [SiteBlockCatalogue.Field], at path: [SiteKey], depth: Int = 0, fallbacks: [String: CmsJSON] = [:]) {
-        let asked = context.asked(fields.map { SiteAsked(field: $0, path: path + [.key($0.key)]) })
+        let asked = context.asked(fields.map { SiteAsked(field: $0, path: path + [.key($0.key)]) }.filter { !context.listed.contains($0.path) })
         for one in asked.listed { add(one.field, at: one.path, fallback: fallbacks[one.field.key], depth: depth) }
         add(asked.waiting, at: path, depth: depth)
     }
 
-    /// What waits to be asked for, all on one line.
-    mutating func add(_ waiting: [SiteAsked], at path: [SiteKey], depth: Int = 0) { if !waiting.isEmpty { put(.adds(waiting), path, depth) } }
+    /// What waits to be asked for, all on one line. What only the site's builder wants waits behind the rest of it.
+    mutating func add(_ waiting: [SiteAsked], at path: [SiteKey], depth: Int = 0) {
+        let usual = waiting.filter { !$0.field.asking.isAdvanced }, advanced = waiting.filter(\.field.asking.isAdvanced), isWhole = context.isOpen(path + ["#more"])
+        if !waiting.isEmpty { put(.adds(isWhole ? usual + advanced : usual, more: isWhole ? 0 : advanced.count), path, depth) }
+    }
 
     /// A setting, and what is in it when it is open. `fallback` is what stands when it isn't set.
     mutating func add(_ field: SiteBlockCatalogue.Field, at path: [SiteKey], fallback: CmsJSON? = nil, depth: Int = 0) {
         let value = context.value(path) ?? fallback, settled = field.settled(for: value)
+        if SitePiece.isDesign(value, context.workspace.catalogue) {
+            put(.opener(field, value: value, help: field.help), path, depth)
+            if context.isOpen(path) { addPieces(of: value, at: path, depth + 1) }
+            return
+        }
         guard settled.holdsMore else { return put(.setting(field, fallback: fallback), path, depth) }
         put(.opener(settled, value: value, help: field.help), path, depth)
         guard context.isOpen(path) else { return }
@@ -115,6 +131,47 @@ struct SiteLines {
         case .columns(let queryKey): tick(context.columns(of: context.props.string(queryKey)).map { .init(value: $0, label: $0) }, field, path, value, depth)
         default: break
         }
+    }
+
+    // MARK: A design
+
+    /// Everything a design is made of, further in the more it stands in.
+    private mutating func addPieces(of design: CmsJSON?, at path: [SiteKey], _ depth: Int) {
+        let pieces = SitePiece.all(in: design, at: path)
+        /// The ones that are open and hold others, innermost last: what can be put in each comes after what it holds.
+        var holding: [SitePiece] = []
+        for piece in pieces {
+            while let last = holding.last, !piece.path.starts(with: last.path) { put(.newPiece(last), last.path, depth + last.depth + 1); holding.removeLast() }
+            put(.piece(piece), piece.path, depth + piece.depth)
+            // Those with words are changed where the words are.
+            guard context.isOpen(piece.opens), words(of: piece) == nil else { continue }
+            addSettings(of: piece, depth: depth + piece.depth + 1)
+            if piece.depth > 0, context.workspace.catalogue.piece(piece.kind)?.holds == true { holding.append(piece) }
+        }
+        for last in holding.reversed() { put(.newPiece(last), last.path, depth + last.depth + 1) }
+        if let whole = pieces.first { put(.newPiece(whole), path, depth) }
+    }
+
+    /// Where a piece keeps the words that are listed over all the settings.
+    func words(of piece: SitePiece) -> [SiteKey]? {
+        ["text", "title", "placeholder", "labelText"].lazy.map { piece.path + [.key($0)] }.first(where: context.listed.contains)
+    }
+
+    /// What can be set on a piece: what most people want and what is set, and the rest a press away.
+    mutating func addSettings(of piece: SitePiece, without named: Set<String> = [], depth: Int) {
+        let fields = context.workspace.catalogue.piece(piece.kind)?.fields.filter { !named.contains($0.key) } ?? []
+        // A key that nobody has a name for is still there to be seen.
+        let known = Set(fields.map(\.key)).union(named).union(SitePiece.nodes)
+        let own = fields + piece.json.keys.filter { !known.contains($0) }.sorted().map { .init(key: $0, label: SiteFieldShape.words($0), kind: .value(shape: nil)) }
+        let asked = context.asked(own.map { SiteAsked(field: $0, path: piece.path + [.key($0.key)]) })
+        let isWhole = context.isOpen(piece.path + ["#more"]), quiet = isWhole ? [] : asked.listed.filter(\.field.asking.isQuiet), listed = asked.listed.filter { isWhole || !$0.field.asking.isQuiet }
+        for one in listed.filter({ !$0.field.asking.isAdvanced }) + listed.filter(\.field.asking.isAdvanced) { add(one.field, at: one.path, depth: depth) }
+        // Peter, 30 December 2026: "how can we tell a blocks property is controlled by the theme ?"
+        if listed.contains(where: { if case .colour = $0.field.kind { SiteColourLink(context.value($0.path)?.stringValue).title != nil } else { false } }) {
+            put(.note("The theme decides what has this tag. The rest is set here."), piece.path, depth)
+        }
+        add(asked.waiting + quiet, at: piece.path, depth: depth)
+        put(.tools(piece), piece.path, depth)
     }
 
     private mutating func tick(_ options: [SiteBlockCatalogue.Field.Option], _ field: SiteBlockCatalogue.Field, _ path: [SiteKey], _ value: CmsJSON?, _ depth: Int) {

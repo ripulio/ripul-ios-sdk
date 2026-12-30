@@ -5,22 +5,26 @@ import SwiftUI
 /// (rules in CmsAvailability). A month at a time, as the web shows on a phone,
 /// each day with one mark per unit (a dot when free, a cross when taken, a faint
 /// ring when not known) and a shade when every unit is free; arrows and a
-/// sideways swipe between months up to a year ahead, and the month's name opens
-/// a menu of months. Tap the arrival, then the departure; a choice the feeds rule
-/// out is refused with the web's words. With `checkout`, the free units can be
-/// ticked with their guests and the price comes from the site's quote. Payment
-/// is not here yet: it waits on how the app should take it.
+/// 1:1 finger-tracking horizontal pager (`CmsCalendarPager`) between months up
+/// to a year ahead, and the month's name opens a menu of months. Tap the arrival,
+/// then the departure; a choice the feeds rule out is refused with the web's
+/// words. With `checkout`, the free units can be ticked with their guests,
+/// quoted from the server, completed with guest details, and paid via Stripe
+/// Checkout in `SFSafariViewController`.
 struct CmsAvailabilityCalendarBlockView: View {
     let block: CmsBlock
     @EnvironmentObject private var runtime: CmsRuntime
     @Environment(\.scenePhase) private var scenePhase
+    @Environment(\.colorScheme) private var colorScheme
     @StateObject private var feeds = CmsAvailabilityFeeds()
+    @StateObject private var growth = CmsCalendarGrowth()
     @State private var first = CmsAvailabilityCalendarBlockView.startOfMonth(Date())
+    @State private var pageRequest: CmsCalendarPager.Request?
     @State private var choice = CmsAvailability.Choice()
     @State private var helpOpen = false
     @State private var notice: String?
-    @State private var slide: Edge = .trailing
     @State private var signingIn = false
+    @State private var activeOrder: CmsBookingOrderStatus?
 
     private var props: CmsAvailability.Props { CmsAvailability.Props(runtime.resolvedProps(for: block)) }
     private var today: String { CmsAvailability.key(Date()) }
@@ -30,16 +34,13 @@ struct CmsAvailabilityCalendarBlockView: View {
         let props = self.props
         let colours = props.units.indices.map { unitColour(props, $0) }
         VStack(alignment: .leading, spacing: 12) {
+            if let activeOrder {
+                CmsBookingOrderBanner(order: activeOrder) {
+                    withAnimation { self.activeOrder = nil }
+                }
+            }
             header
-            month(props, colours: colours)
-                .id(CmsAvailability.key(first))
-                .transition(.asymmetric(insertion: .move(edge: slide).combined(with: .opacity), removal: .opacity))
-                .contentShape(Rectangle())
-                .simultaneousGesture(DragGesture(minimumDistance: 24).onEnded { value in
-                    let dx = value.translation.width, dy = value.translation.height
-                    guard abs(dx) >= 40, abs(dx) >= abs(dy) * 1.5 else { return }
-                    go(dx < 0 ? 1 : -1)
-                })
+            monthSection(props, colours: colours)
             key(props, colours: colours)
             if helpOpen { help(props, colours: colours) }
             stayPanel(props, colours: colours)
@@ -92,10 +93,14 @@ struct CmsAvailabilityCalendarBlockView: View {
 
     private func go(_ step: Int) {
         guard step > 0 ? canForward : canBack else { return }
-        slide = step > 0 ? .trailing : .leading
-        withAnimation(.easeOut(duration: 0.22)) {
-            first = CmsCalendar.current.date(byAdding: .month, value: step, to: first) ?? first
-        }
+        pageRequest = CmsCalendarPager.Request(id: (pageRequest?.id ?? 0) + 1, step: step)
+    }
+
+    private func settleMonth(_ step: Int) {
+        let clamped = CmsCalendarPaging.boundedStep(step, canBack: canBack, canForward: canForward)
+        guard clamped != 0,
+              let next = CmsCalendar.current.date(byAdding: .month, value: clamped, to: first) else { return }
+        first = min(max(next, thisMonth), lastMonth)
     }
 
     private var header: some View {
@@ -115,15 +120,32 @@ struct CmsAvailabilityCalendarBlockView: View {
         .tint(runtime.theme.textPrimary)
     }
 
-    private func month(_ props: CmsAvailability.Props, colours: [Color]) -> some View {
-        let days = monthDays(first)
+    /// Stationary month menu + weekday strip above a 3-page UIKit horizontal
+    /// pager (`CmsCalendarPager`) so swipes glide 1:1 with the finger and arrows
+    /// slide smoothly across.
+    private func monthSection(_ props: CmsAvailability.Props, colours: [Color]) -> some View {
+        let pages = (-1...1).map { offset -> CmsCalendarPager.Page in
+            let monthDate = CmsCalendar.current.date(byAdding: .month, value: offset, to: first) ?? first
+            let weeks = monthWeeks(monthDate)
+            let key = CmsAvailability.key(monthDate)
+            return CmsCalendarPager.Page(
+                key: key,
+                signature: pageSignature(monthKey: key, weeks: weeks, props: props),
+                rows: max(1, weeks.count),
+                view: AnyView(monthGrid(weeks: weeks, props: props, colours: colours).environmentObject(runtime))
+            )
+        }
         return VStack(spacing: 8) {
             RipulMenu {
                 ForEach(0..<12, id: \.self) { i in
                     let m = CmsCalendar.current.date(byAdding: .month, value: i, to: thisMonth) ?? thisMonth
                     Button {
-                        slide = m > first ? .trailing : .leading
-                        withAnimation(.easeOut(duration: 0.22)) { first = m }
+                        if let diff = CmsCalendar.current.dateComponents([.month], from: first, to: m).month,
+                           abs(diff) == 1 {
+                            go(diff)
+                        } else {
+                            first = m
+                        }
                     } label: {
                         if m == first { Label(monthName(m), systemImage: "checkmark") } else { Text(monthName(m)) }
                     }
@@ -136,23 +158,104 @@ struct CmsAvailabilityCalendarBlockView: View {
                 .foregroundStyle(runtime.theme.textPrimary)
             }
             .accessibilityLabel("\(monthName(first)). Choose a month")
-            LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 2), count: 7), spacing: 3) {
+
+            HStack(spacing: 2) {
                 // By place: "T" and "S" come twice.
                 ForEach(Array(weekdaySymbols.enumerated()), id: \.offset) { _, symbol in
                     Text(symbol)
                         .cmsSiteFont("caption", 12, relativeTo: .caption)
                         .foregroundStyle(.ripul(.textSecondary))
+                        .frame(maxWidth: .infinity)
                         .accessibilityHidden(true)
                 }
-                ForEach(days.indices, id: \.self) { i in
-                    if let day = days[i] {
-                        dayCell(day, props: props, colours: colours)
-                    } else {
-                        Color.clear.frame(height: 1)
+            }
+
+            CmsCalendarGrowing(growth: growth) {
+                pageSizer(rows: pages[1].rows, props: props, colours: colours)
+            }
+            .overlay(alignment: .top) {
+                CmsCalendarPager(
+                    pages: pages,
+                    request: pageRequest,
+                    maxRows: 6,
+                    padding: 2,
+                    growth: growth,
+                    canBack: canBack,
+                    canForward: canForward,
+                    onPage: settleMonth
+                )
+            }
+        }
+    }
+
+    private func monthGrid(weeks: [[String?]], props: CmsAvailability.Props, colours: [Color]) -> some View {
+        VStack(spacing: 3) {
+            ForEach(weeks.indices, id: \.self) { rowIndex in
+                let week = weeks[rowIndex]
+                HStack(spacing: 2) {
+                    ForEach(0..<7, id: \.self) { colIndex in
+                        if let day = week[safe: colIndex] ?? nil {
+                            dayCell(day, props: props, colours: colours)
+                        } else {
+                            // Fixed 1pt height: `Color.clear` without a maxHeight expands
+                            // vertically inside the 6-row UIHostingController, stretching
+                            // row 1 and pushing the final week below the pager's clip.
+                            Color.clear.frame(maxWidth: .infinity).frame(height: 1)
+                        }
                     }
                 }
             }
         }
+        .fixedSize(horizontal: false, vertical: true)
+        .padding(.vertical, 2)
+    }
+
+    /// Hidden single-week sizer measured once per width so `CmsCalendarGrowth`
+    /// smoothly interpolates 4/5/6-week months during horizontal swipes.
+    private func pageSizer(rows: Int, props: CmsAvailability.Props, colours: [Color]) -> some View {
+        CmsRepeatedRowsLayout(rows: rows, spacing: 3, padding: 2, growth: growth) {
+            HStack(spacing: 2) {
+                ForEach(0..<7, id: \.self) { _ in
+                    dayCell("2026-01-15", props: props, colours: colours)
+                }
+            }
+        }
+        .hidden()
+        .accessibilityHidden(true)
+    }
+
+    private func pageSignature(monthKey: String, weeks: [[String?]], props: CmsAvailability.Props) -> Int {
+        var h = Hasher()
+        h.combine(monthKey)
+        h.combine(today)
+        h.combine(choice.arrival)
+        h.combine(choice.departure)
+        h.combine(feeds.loaded)
+        h.combine(colorScheme == .dark)
+        h.combine(String(describing: block.props))
+        h.combine(String(describing: runtime.themeConfig))
+        for unit in feeds.units {
+            h.combine(unit?.refreshedAt)
+        }
+        for week in weeks {
+            for day in week {
+                if let day {
+                    for i in props.units.indices {
+                        h.combine(CmsAvailability.state(feeds.units[safe: i] ?? nil, day))
+                    }
+                }
+            }
+        }
+        return h.finalize()
+    }
+
+    private func monthWeeks(_ month: Date) -> [[String?]] {
+        var days = monthDays(month)
+        let rem = days.count % 7
+        if rem != 0 {
+            days.append(contentsOf: Array(repeating: nil, count: 7 - rem))
+        }
+        return stride(from: 0, to: days.count, by: 7).map { Array(days[$0..<min($0 + 7, days.count)]) }
     }
 
     private var weekdaySymbols: [String] {
@@ -201,6 +304,8 @@ struct CmsAvailabilityCalendarBlockView: View {
                         CmsAvailabilityMark(state: states[i], colour: colours[i])
                     }
                 }
+                // Match `.taken` cross height (9pt) so every row matches `pageSizer`.
+                .frame(height: 9)
             }
             .frame(maxWidth: .infinity)
             .padding(.vertical, 6)
@@ -365,7 +470,14 @@ struct CmsAvailabilityCalendarBlockView: View {
                             return .init(key: key, label: props.units[i].label, maxGuests: props.units[i].maxGuests,
                                          colour: colours[i], free: feeds.units[safe: i]??.isFreeFor(nights) == true)
                         },
-                        signIn: { signingIn = true })
+                        signIn: { signingIn = true },
+                        onOrderUpdate: { order in
+                            withAnimation { activeOrder = order }
+                            if order.isConfirmed {
+                                withAnimation { choice = .init() }
+                                Task { await feeds.load(site: runtime.cmsId, feeds: props.units.map(\.feed)) }
+                            }
+                        })
                 } else {
                     ForEach(props.units.indices, id: \.self) { i in
                         let stay = feeds.units[safe: i]?.map { CmsAvailability.stay($0, nights) } ?? nil

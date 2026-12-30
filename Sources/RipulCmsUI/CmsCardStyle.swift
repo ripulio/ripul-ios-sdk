@@ -10,7 +10,7 @@ import SwiftUI
 // A style is kept as JSON, as the web keeps it, and read through
 // `CmsResolvedCardStyle`.
 
-enum CmsCardStyles {
+package enum CmsCardStyles {
     static let builtInNames = ["plain", "elevated", "outlined"]
 
     /// What the three built-ins share: everything but their surface.
@@ -227,7 +227,7 @@ enum CmsCardStyles {
 
     /// The block's style, else the theme's default, else `elevated`. A name
     /// that names no style is passed over.
-    static func name(config: CmsPortalThemeConfig?, block: String?) -> String {
+    package static func name(config: CmsPortalThemeConfig?, block: String?) -> String {
         for candidate in [block, config?.defaultCardStyle] {
             if let name = candidate, !name.isEmpty, exists(name, config: config) { return name }
         }
@@ -240,7 +240,7 @@ enum CmsCardStyles {
     /// unknown media shape or chip variant keeps the base's; tones merge by
     /// name over the base's, a new one starting from paper, text, mutedText
     /// and primary.
-    static func resolve(config: CmsPortalThemeConfig?, name: String) -> (name: String, json: [String: CmsJSON]) {
+    package static func resolve(config: CmsPortalThemeConfig?, name: String) -> (name: String, json: [String: CmsJSON]) {
         if let builtIn = builtIns[name] { return (name, builtIn) }
         guard let own = config?.cardStyles?[name]?.objectValue else { return ("elevated", builtIns["elevated"]!) }
         let baseName = own.string("base").flatMap { builtIns[$0] != nil ? $0 : nil } ?? "elevated"
@@ -327,7 +327,14 @@ enum CmsCardStyles {
 struct CmsResolvedCardStyle {
     let name: String
     let json: [String: CmsJSON]
-    let theme: CmsPortalTheme
+    private(set) var theme: CmsPortalTheme
+
+    /// The same style in the colours of a theme as it is now.
+    func wearing(_ theme: CmsPortalTheme) -> CmsResolvedCardStyle {
+        var style = self
+        style.theme = theme
+        return style
+    }
 
     init(config: CmsPortalThemeConfig?, block: String?, theme: CmsPortalTheme) {
         let resolved = CmsCardStyles.resolve(config: config, name: CmsCardStyles.name(config: config, block: block))

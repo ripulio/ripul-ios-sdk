@@ -15,8 +15,8 @@ struct CmsDayChoice {
         self.name = name
         preferred = config.string("preferredColumn").map { CmsCards.text(summary?[$0]) }
         matchColumn = config.string("matchColumn")
-        subtitleColumn = config.string("subtitleColumn")
-        trailingColumn = config.string("trailingColumn")
+        subtitleColumn = config.words("subtitle")
+        trailingColumn = config.words("trailing")
         trailingFormat = config.string("trailingFormat")
     }
 
@@ -38,11 +38,13 @@ struct CmsDayChoice {
     }
 
     func subtitle(_ option: CmsFormChoice) -> String? {
-        subtitleColumn.flatMap { option.row.string($0) } ?? option.description
+        CmsRowWords.said(subtitleColumn, option.row) ?? option.description
     }
 
     func trailing(_ option: CmsFormChoice) -> String? {
-        guard let key = trailingColumn, let value = option.row[key], value != .null else { return nil }
+        guard let key = trailingColumn else { return nil }
+        if key.hasPrefix("=") { return CmsRowWords.said(key, option.row) }
+        guard let value = option.row[key], value != .null else { return nil }
         return trailingFormat.map { CmsActionOptionsQuery.formatted(value, $0) } ?? CmsCards.text(value)
     }
 }

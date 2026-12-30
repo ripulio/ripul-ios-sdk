@@ -30,7 +30,7 @@ enum SiteOpenRows {
             // Another site's pages are looked at, and not changed here.
             "canChange": yes(workspace.borrowsFrom == nil), "hasTool": yes(workspace.tool != nil), "canAdd": yes(workspace.tool is SiteBlocksTool),
             "canUndo": yes(editor.canUndo), "canRedo": yes(editor.canRedo), "canPublish": yes(editor.draft != nil || editor.canUndo),
-        ]
+        ].merging(SiteThemeRows.names((workspace.tool as? SiteThemeTool)?.studio)) { $1 }
     }
 
     #if targetEnvironment(macCatalyst)
@@ -177,6 +177,7 @@ enum SiteOpenRows {
         case "open.undo", "bar.undo": workspace.editor.undo()
         case "open.redo": workspace.editor.redo()
         case "open.add", "bar.add": workspace.adds = SiteAddition(place: nil, index: nil)
+        case "open.names", "bar.names": (workspace.tool as? SiteThemeTool)?.studio?.showsNames.toggle()
         case "open.list": workspace.lists = .tool
         case "open.pages": workspace.lists = .pages
         case "open.together": withAnimation(.snappy) { workspace.isTogether.toggle() }

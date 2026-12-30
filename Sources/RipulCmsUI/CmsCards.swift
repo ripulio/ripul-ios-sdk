@@ -136,6 +136,8 @@ package enum CmsCardAction: Equatable {
     case run(String, inputs: [String: CmsJSON], pending: String?)
     case show(String)
     case close
+    /// `{ onboarding: { action: 'complete' | 'reset', page?, tab? } }`: finish or replay the site's first-run onboarding.
+    case onboarding(CmsOnboardingAction)
     /// `{ store: 'purchase', plan }` and the like: the app's store, for a site that sells (`portalConfig.subscriptions`).
     case store(CmsStoreAction)
     /// `needs` on any of the others: only for somebody entitled. The paywall opens for anybody else.
@@ -191,6 +193,8 @@ package enum CmsCardAction: Equatable {
             self = .show(show)
         } else if o.bool("close") == true {
             self = .close
+        } else if let onboarding = CmsOnboardingAction(o["onboarding"]) {
+            self = .onboarding(onboarding)
         } else {
             return nil
         }
@@ -207,6 +211,8 @@ package enum CmsCardAction: Equatable {
             switch o.string("actionType") ?? "mutation" {
             case "navigatePage": if let page = o.string("targetPageSlug") { self = .openPage(page, params: [:]) } else { return nil }
             case "openUrl": if let url = o.string("url") { self = .openURL(url) } else { return nil }
+            case "completeOnboarding": self = .onboarding(.complete(page: o.string("targetPageSlug"), tab: nil))
+            case "resetOnboarding": self = .onboarding(.reset)
             case "mutation": if let slug = o.string("mutationSlug") { self = .run(slug, inputs: [:], pending: nil) } else { return nil }
             default: return nil
             }
@@ -241,6 +247,10 @@ struct CmsCardButton: Equatable {
     var image: String?
     /// `filled` | `outlined` | `tinted` | `plain`.
     var look: String
+    /// Optional token or CSS colour override for the button's fill or outline border.
+    var color: String?
+    /// Optional token or CSS colour override for the button's label text.
+    var textColor: String?
 
     init?(_ json: CmsJSON) {
         guard let o = json.objectValue, let action = CmsCardAction(json), let label = o.string("label") else { return nil }
@@ -249,6 +259,8 @@ struct CmsCardButton: Equatable {
         icon = o.string("icon")
         image = o.string("image")
         look = o.string("look").flatMap { ["filled", "outlined", "tinted", "plain", "icon"].contains($0) ? $0 : nil } ?? "filled"
+        color = o.string("color")
+        textColor = o.string("textColor")
     }
 }
 
@@ -348,7 +360,7 @@ struct CmsCardParts: Equatable {
     var chip: String?
     var buttons: [CmsCardButton]?
     /// Opt into full-width rows below a card. Unspecified variants inherit the base layout.
-    enum ButtonLayout: String { case inline, rows }
+    enum ButtonLayout: String { case inline, rows, equal }
     var buttonLayout: ButtonLayout?
     var tap: CmsCardAction?
     var close: CmsCardClose?
@@ -490,12 +502,17 @@ struct CmsCard: Equatable {
         if let requested, let v = variants.first(where: { $0.name == requested }) {
             return (parts.applying(v.parts), v.name)
         }
+        // Its usual look is wanted (`usualLook`), whatever else would hold.
+        if requested == Self.usualLook { return (parts, nil) }
         for v in variants {
             guard let when = v.when else { continue }
             if when.holds(row: row, rows: rows) { return (parts.applying(v.parts), v.name) }
         }
         return (parts, nil)
     }
+
+    /// Asks for a card as it is without any of its looks. No look has this for a name.
+    static let usualLook = ""
 
     /// Today within `from` and `until` (yyyy-MM-dd, inclusive, the viewer's calendar).
     func inWindow(today: Date = Date(), calendar: Calendar = CmsCalendar.current) -> Bool {
@@ -600,6 +617,8 @@ struct CmsCardsProps: Equatable {
         var peek: CGFloat = 0
         var autoplayMs: Int?
         var loop: Bool = false
+        /// Render pages inside one shared card surface with the indicator tucked inside the bottom.
+        var sharedSurface: Bool = false
     }
 
     init(_ props: [String: CmsJSON]) {
@@ -611,7 +630,8 @@ struct CmsCardsProps: Equatable {
             height: c.string("height") == "tallest" ? "tallest" : "card",
             peek: CGFloat(c.double("peek") ?? 0),
             autoplayMs: c.double("autoplayMs").map { Int($0) },
-            loop: c.bool("loop") ?? false)
+            loop: c.bool("loop") ?? false,
+            sharedSurface: c.bool("sharedSurface") ?? (c.string("indicatorPlacement") == "inside"))
         cardStyle = props.string("cardStyle")
     }
 }
@@ -736,7 +756,9 @@ enum CmsCards {
     /// item holds its place as `.loading` (drawn by `first` as a loading
     /// card); a written card holds it as itself, `queryWaiting`, and with
     /// `failure(query)` as itself, `queryFailed`.
-    static func places(items: [CmsCardsItem], rows: (String) -> [[String: CmsJSON]]?,
+    /// `held` is the item that is being changed, by its place, and the kind of row its design is for: it has a card whatever
+    /// its conditions and its rows say.
+    static func places(items: [CmsCardsItem], held: (place: Int, kind: String?)? = nil, rows: (String) -> [[String: CmsJSON]]?,
                        loading: (String) -> Bool = { _ in false },
                        failure: (String) -> String? = { _ in nil },
                        visible: (CmsCardInstance) -> Bool,
@@ -752,7 +774,7 @@ enum CmsCards {
                     // no rows, no card.
                     instance.source = query
                     if let all = rows(query) {
-                        guard let first = all.first else { continue }
+                        guard let first = all.first ?? (held?.place == index ? [:] : nil) else { continue }
                         instance.row = first
                     } else if loading(query) {
                         instance.queryWaiting = true
@@ -762,7 +784,7 @@ enum CmsCards {
                         continue
                     }
                 }
-                if visible(instance) { out.append(.card(instance)) }
+                if held?.place == index || visible(instance) { out.append(.card(instance)) }
             case .rows(let spec):
                 guard let all = rows(spec.query) else {
                     if loading(spec.query) {
@@ -780,6 +802,7 @@ enum CmsCards {
                     }
                     continue
                 }
+                if held?.place == index, let one = standIn(for: spec, held?.kind, at: index, among: all, visible) { out.append(.card(one)) }
                 let instances: [(row: [String: CmsJSON], card: CmsCardInstance)] = all.compactMap { row in
                     guard let template = spec.template(for: row) else { return nil }
                     let key = text(CmsColumnPresentation.field(row, spec.key))
@@ -815,6 +838,17 @@ enum CmsCards {
             }
         }
         return out
+    }
+
+    /// A card for a design that is being changed and that no row has on now: the first row there is, as if it were of that kind.
+    private static func standIn(for spec: CmsCardsRows, _ kind: String?, at index: Int, among all: [[String: CmsJSON]], _ visible: (CmsCardInstance) -> Bool) -> CmsCardInstance? {
+        func card(_ row: [String: CmsJSON], id: String) -> CmsCardInstance? {
+            spec.template(for: row).map { CmsCardInstance(id: "row:\(index):\(id)", closeKey: id, card: $0, row: row, source: spec.query, rowKey: id, columns: spec.columns) }
+        }
+        let own = all.filter { row in kind == nil || spec.cardsBy.map { text(CmsColumnPresentation.field(row, $0.column)) } == kind }
+        guard !own.contains(where: { row in card(row, id: "held").map(visible) ?? false }), var row = own.first ?? all.first else { return nil }
+        if let kind, let by = spec.cardsBy { row[by.column] = .string(kind) }
+        return card(row, id: "held")
     }
 
     /// A group header's slots: the group column gives the group's value,

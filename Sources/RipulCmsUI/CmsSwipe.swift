@@ -26,8 +26,9 @@ enum CmsSwipe {
         var confirmLabel: String? = nil
         var action: CmsCardAction
 
-        /// The question's button is red for a destructive action, and for one drawn in the error colour.
-        var confirmsInRed: Bool { destructive || color == .error }
+        /// The question's button is red for a destructive action, and for one drawn in the error colour, or in one of the
+        /// site's own that follows it (`color.deleteAction`).
+        func confirmsInRed(_ theme: CmsPortalThemeConfig?) -> Bool { destructive || (theme?.tokens ?? CmsThemeTokens()).follows(color, .error) }
     }
 
     struct Resolved: Equatable {

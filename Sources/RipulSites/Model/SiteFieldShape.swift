@@ -11,13 +11,24 @@ enum SiteFieldShape {
     static func names(_ key: String) -> String? {
         if key.hasSuffix("ageSlug") { return "pageSlug" }
         if key.hasSuffix("uerySlug") { return "query" }
-        if key.hasSuffix("utationSlug") { return "mutation" }
+        if key.hasSuffix("utationSlug") || key == "run" { return "mutation" }
         return nil
     }
 
     /// The same of one whose value is known to be words: "query" and "fallbackQuery" name a list then, and may be something
     /// else where it isn't.
     static func namesOfWords(_ key: String) -> String? { names(key) ?? (key == "query" || key.hasSuffix("Query") ? "query" : nil) }
+
+    /// What it says it holds, where nobody has said: "titleColumn" names a value of a list, and "imageBackground" is a colour.
+    static func isColumn(_ key: String) -> Bool { key == "column" || key.hasSuffix("Column") }
+    static func isColour(_ key: String) -> Bool { ["color", "colour", "background", "tint"].contains { key.lowercased().hasSuffix($0) } }
+
+    /// What a setting is called that nobody gave a name: by its key, in words people use. "contextColumn" is Context.
+    static func called(_ key: String) -> String {
+        if let known = ["mutationSlug": "Form", "deleteMutationSlug": "Its delete button does", "querySlug": "List", "query": "List", "column": "Value"][key] { return known }
+        let words = words(key)
+        return words.hasSuffix(" column") ? String(words.dropLast(7)) : words
+    }
 
     /// "fallbackQuery" as "Fallback query", and "targetPageSlug" as "Target page".
     static func words(_ key: String) -> String {
@@ -32,15 +43,21 @@ enum SiteFieldShape {
         guard let first = out.first else { return key }
         // An initialism keeps its capitals; any other word gives them up.
         let rest = out.dropFirst().split(separator: " ", omittingEmptySubsequences: false).map { word in
-            word.count > 1 && word.allSatisfy(\.isUppercase) ? String(word) : word.lowercased()
+            word.count > 1 && word.allSatisfy(\.isUppercase) ? String(word) : british[String(word), default: word.lowercased()]
         }.joined(separator: " ")
-        return first.uppercased() + rest
+        let whole = first.uppercased() + rest
+        return whole.hasPrefix("Color") && [nil, " ", "s"].contains(whole.dropFirst(5).first) ? "Colour" + whole.dropFirst(5) : whole
     }
+
+    /// Settings are named in American, and the panel speaks British.
+    private static let british = ["color": "colour", "Color": "colour", "colors": "colours", "Colors": "colours"]
 
     static func field(_ key: String, shape: CmsJSON?, value: CmsJSON?, label: String? = nil, help: String? = nil, asking: Field.Asking? = nil) -> Field {
         let own = shape?.objectValue ?? [:]
-        let label = label ?? own.string("title") ?? words(key), help = help ?? own.string("description"), asking = asking ?? Self.asking(own)
+        let label = label ?? own.string("title") ?? called(key), help = help ?? own.string("description"), asking = asking ?? Self.asking(own)
         func field(_ kind: Field.Kind) -> Field { Field(key: key, label: label, help: help, kind: kind, asking: asking) }
+        if own.bool("x-ripul-answer") == true { return field(.answer) }
+        if SiteCondition.isOne(key, shape: shape?.objectValue, value: value) { return field(.condition(anyList: SiteCondition.readsAnyList(own))) }
         guard let shape = branch(own, for: value) else { return field(inferred(key, value)) }
 
         if let choices = shape["enum"]?.arrayValue?.compactMap(\.stringValue), !choices.isEmpty {
@@ -50,11 +67,13 @@ enum SiteFieldShape {
         if asking.isMark { return field(.toggle) }
         if shape.string("pattern") == day { return field(.day) }
         if shape.string("x-ripul-field") == "color" || isColour(shape) { return field(.colour) }
+        if shape.string("x-ripul-field") == "format-pattern" { return field(.format) }
         switch type(shape) {
         case "boolean": return field(.toggle)
         case "number", "integer": return field(.number(min: shape.double("minimum"), max: shape.double("maximum"), step: nil))
         case "object":
-            if let properties = shape.object("properties"), !properties.isEmpty {
+            if let every = shape.object("properties"), !every.isEmpty {
+                let isClosed = shape.bool("x-ripul-closed") == true, properties = isClosed ? suited(every, to: value?.objectValue ?? [:], of: shape) : every
                 // As its form asks for them; what the form forgot, and all of them where there is none, by name with what must be
                 // there first. A schema's own order is lost in JSON.
                 let needed = shape["required"]?.arrayValue?.compactMap(\.stringValue) ?? []
@@ -64,20 +83,35 @@ enum SiteFieldShape {
                 let asked = Set(form.map(\.key)), byName = properties.keys.filter { !asked.contains($0) }.sorted { $0.localizedStandardCompare($1) == .orderedAscending }
                 let keys = form + (needed.filter { byName.contains($0) } + byName.filter { !needed.contains($0) }).map { (key: $0, section: nil) }
                 let held = value?.objectValue ?? [:]
-                let undescribed = held.keys.filter { properties[$0] == nil }.sorted()
-                return field(.group(keys.map { nested($0.key, properties[$0.key], held[$0.key], in: $0.section, isNeeded: needed.contains($0.key)) }
+                let undescribed = isClosed ? [] : held.keys.filter { properties[$0] == nil }.sorted()
+                return field(.group(keys.map { nested($0.key, properties[$0.key], held[$0.key], in: $0.section, isNeeded: needed.contains($0.key)) }.withRowTextsAsOne
                     + undescribed.map { nested($0, nil, held[$0], isNeeded: true) }))
             }
-            if let each = shape["additionalProperties"], ["string", nil].contains(type(each.objectValue ?? [:])) { return field(.pairs) }
+            if let each = shape["additionalProperties"] {
+                guard let own = each.objectValue, type(own) == "object" else { return ["string", nil].contains(type(each.objectValue ?? [:])) ? field(.pairs) : field(inferred(key, value ?? .object([:]))) }
+                // Names of the site's own, each for a thing with settings: a card for each kind of row.
+                let held = value?.objectValue ?? [:]
+                return field(.group(held.keys.sorted().map { nested($0, each, held[$0]) }))
+            }
             return field(inferred(key, value ?? .object([:])))
         case "array":
             let item = shape["items"]
-            guard let object = branch(item?.objectValue ?? [:], for: value?.arrayValue?.first), type(object) == "object" else { return field(.words) }
-            let whole = Self.field("item", shape: .object(object), value: nil)
+            guard let object = branch(item?.objectValue ?? [:], for: value?.arrayValue?.first), type(object) == "object" else {
+                // Things nobody described are read from the ones there are: typed over as words they would be gone.
+                return field(value?.arrayValue?.contains { $0.objectValue != nil } == true ? inferred(key, value) : .words)
+            }
+            // What a box of a form is asked for goes by what sort of box it is.
+            let whole = Self.field("item", shape: .object(object), value: object.bool("x-ripul-closed") == true && value?.arrayValue?.count == 1 ? value?.arrayValue?.first : nil)
             guard case .group(let fields) = whole.kind else { return field(inferred(key, value ?? .array([]))) }
             return field(.list(fields, new: starting(object)))
         default:
+            // A value of the list that is named beside it.
+            if let ref = shape.object("x-ripul-ref"), ref.string("kind") == "column" { return field(.column(queryKey: ref.string("queryProp") ?? "querySlug")) }
             let names = shape.object("x-ripul-ref")?.string("kind") ?? own.string("x-ripul-pick") ?? namesOfWords(key)
+            if names == nil, asking.values == nil {
+                if isColumn(key) { return field(.column(queryKey: "querySlug")) }
+                if isColour(key) { return field(.colour) }
+            }
             return field(.text(multiline: false, code: false, names: names))
         }
     }
@@ -87,14 +121,47 @@ enum SiteFieldShape {
         let own = shape?.objectValue ?? [:]
         var asking = asking(own)
         (asking.section, asking.isExtra) = (section, !isNeeded && asking.unset == nil)
+        // A list of who knows what can't be started here.
+        if value == nil, type(own) == "array", own["items"] == nil { asking.isOffered = false }
         let isSimple = shape != nil && own["anyOf"] == nil && own["oneOf"] == nil && !["object", "array"].contains(type(own))
         if isSimple { return field(key, shape: shape, value: value, asking: asking) }
-        return Field(key: key, label: own.string("title") ?? words(key), help: own.string("description"), kind: .value(shape: shape), asking: asking)
+        return Field(key: key, label: own.string("title") ?? called(key), help: own.string("description"), kind: .value(shape: shape), asking: asking)
     }
 
     private static func asking(_ own: [String: CmsJSON]) -> Field.Asking {
         Field.Asking(unset: own.string("x-ripul-unset"), isOffered: own.bool("x-ripul-offered") ?? true, beside: own.string("x-ripul-with"),
-                     either: own.string("x-ripul-either"), itemName: own.string("x-ripul-item"), isMark: own["const"] == .bool(true))
+                     either: own.string("x-ripul-either"), itemName: own.string("x-ripul-item"), isMark: own["const"] == .bool(true), values: Field.Values(own["x-ripul-values"]),
+                     isAdvanced: own.bool("x-ripul-advanced") ?? false, isApart: own.bool("x-ripul-apart") ?? false, isFixed: own.bool("x-ripul-fixed") ?? false)
+    }
+
+    /// The settings that a thing like this one has, of all that any has. One that it has set is there whatever it is.
+    ///
+    ///     x-ripul-for     the sorts of box it is asked of (`SiteForm.kind`)
+    ///     x-ripul-each    of its choices, the sorts of box each is for
+    ///     x-ripul-like    `box`: it takes what the box itself does
+    ///     x-ripul-itself  a list of things like the one it is in
+    private static func suited(_ properties: [String: CmsJSON], to held: [String: CmsJSON], of whole: [String: CmsJSON]) -> [String: CmsJSON] {
+        // What is in one of a box's settings goes by the box.
+        let sort = whole.string("x-ripul-sort") ?? SiteForm.kind(of: held)
+        func isFor(_ kinds: CmsJSON?) -> Bool { kinds?.arrayValue?.contains(.string(sort)) ?? true }
+        return properties.reduce(into: [:]) { out, one in
+            guard var own = one.value.objectValue else { out[one.key] = one.value; return }
+            guard held.isEmpty && whole["x-ripul-sort"] == nil || isFor(own["x-ripul-for"]) || held[one.key].map({ $0 != .null }) == true, own.bool("x-ripul-itself") != true || SiteForm.hasOwnForm(held) else { return }
+            if let each = own.object("x-ripul-each"), let choices = own["enum"]?.arrayValue {
+                own["enum"] = .array(choices.filter { $0 == held[one.key] || isFor($0.stringValue.flatMap { each[$0] }) })
+            }
+            if own["x-ripul-like"] != nil {
+                switch sort {
+                case "toggle": own["type"] = .string("boolean")
+                case "number", "length": own["type"] = .string("number")
+                case "choice": (own["type"], own["x-ripul-pick"]) = (.string("string"), .string("choice"))
+                default: own["type"] = .string("string")
+                }
+            }
+            if own.bool("x-ripul-itself") == true { own["items"] = .object(whole) }
+            if own.bool("x-ripul-closed") == true { own["x-ripul-sort"] = .string(sort) }
+            out[one.key] = .object(own)
+        }
     }
 
     /// How a day is written.
@@ -173,7 +240,8 @@ enum SiteFieldShape {
             let keys = Set(objects.flatMap(\.keys)).subtracting(["id"]).sorted()
             return .list(keys.map { key in nested(key, nil, objects.lazy.compactMap { $0[key] }.first) }, new: [:])
         case .string(let text):
-            if key.lowercased().hasSuffix("color") || key.lowercased().hasSuffix("colour") { return .colour }
+            if isColour(key) { return .colour }
+            if isColumn(key) { return .column(queryKey: "querySlug") }
             return .text(multiline: text.count > 60 || text.contains("\n"), code: false, names: names(key))
         default: return .text(multiline: false, code: false, names: names(key))
         }
@@ -184,15 +252,22 @@ extension SiteBlockCatalogue.Field {
     /// The setting as it is to be edited while it has this value.
     func settled(for value: CmsJSON?) -> SiteBlockCatalogue.Field {
         guard case .value(let shape) = kind else { return self }
+        var asking = asking
+        // A block's own setting has a name for one of its things where it is described.
+        asking.itemName = asking.itemName ?? shape?.objectValue?.string("x-ripul-item")
         return SiteFieldShape.field(key, shape: shape, value: value, label: label, help: help, asking: asking)
     }
 
     /// What to call one item of a list: the words it shows, else its place.
     static func itemTitle(_ item: CmsJSON?, words phrases: [SitePhrase]? = nil, at index: Int, name: String?) -> String {
         let object = item?.objectValue ?? [:]
-        for key in ["label", "title", "heading", "name", "text", "header", "field", "key", "slug", "value", "column"] {
+        for key in ["label", "title", "heading", "name", "text", "header", "field", "key", "slug", "value", "column", "style"] {
             let words = object.string(key) ?? object.object(key)?.string("text")
-            if let words = words?.trimmingCharacters(in: .whitespacesAndNewlines), !words.isEmpty { return words }
+            // One that is known by a value goes by what that is called: "Local icon" for `local_icon`.
+            if let words = words?.trimmingCharacters(in: .whitespacesAndNewlines), !words.isEmpty {
+                if words.contains("{") { return SiteTemplate(words).plain { SiteValue.label($0, among: []) } }
+                return ["key", "column", "value"].contains(key) && SitePhrase.isCode(words) ? SiteValue.label(words, among: []) : words
+            }
         }
         // A card's are further in. What only a row fills in (`{total}`) is no name.
         if let words = (phrases ?? SitePhrase.all(in: item)).lazy.map(\.text).first(where: SitePhrase.hasWords) { return words }

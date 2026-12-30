@@ -147,4 +147,24 @@ final class CmsCalendarPagingTests: XCTestCase {
             XCTAssertEqual(P.rotated(hosts, step: step)[1], hosts[1 + step])
         }
     }
+
+    func testBoundedPagingStepsAndRubberBandInsets() {
+        XCTAssertEqual(P.boundedStep(-1, canBack: false, canForward: true), 0)
+        XCTAssertEqual(P.boundedStep(1, canBack: false, canForward: true), 1)
+        XCTAssertEqual(P.boundedStep(1, canBack: true, canForward: false), 0)
+        XCTAssertEqual(P.boundedStep(-1, canBack: true, canForward: false), -1)
+        XCTAssertEqual(P.boundedStep(3, canBack: true, canForward: true), 1)
+
+        let leftBlocked = P.boundaryHorizontalInsets(width: 360, canBack: false, canForward: true)
+        XCTAssertEqual(leftBlocked.left, -360)
+        XCTAssertEqual(leftBlocked.right, 0)
+
+        let rightBlocked = P.boundaryHorizontalInsets(width: 360, canBack: true, canForward: false)
+        XCTAssertEqual(rightBlocked.left, 0)
+        XCTAssertEqual(rightBlocked.right, -360)
+
+        let open = P.boundaryHorizontalInsets(width: 360, canBack: true, canForward: true)
+        XCTAssertEqual(open.left, 0)
+        XCTAssertEqual(open.right, 0)
+    }
 }

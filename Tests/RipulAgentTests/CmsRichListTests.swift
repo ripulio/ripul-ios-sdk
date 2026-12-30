@@ -88,6 +88,21 @@ final class CmsRichListTests: XCTestCase {
         XCTAssertTrue(spec.interactions!.contextMenu[1].isVisible(for: readRow))
     }
 
+    /// Every text of a row may be words with the row's values among them, over the one column that older apps read.
+    func testWordsWithARowsValuesAmongThem() throws {
+        let props = try JSONDecoder().decode([String: CmsJSON].self, from: Data(#"""
+        {"querySlug":"jobs","row":{"title":{"textColumn":"job","textTemplate":"{job} – {role}"},"subtitle":{"textTemplate":"Paid {pay|£#,##0.00}","badgeColumn":"role"},"fold":{"labelTemplate":"{count} more"}},"grouping":{"sectionColumn":"group","sectionTitleTemplate":"Jobs in {city}"}}
+        """#.utf8))
+        let spec = CmsRichListSpec(props: props), row: [String: CmsJSON] = ["job": .string("Tesco"), "role": .string("Accountant"), "pay": .number(20), "count": .number(4), "city": .string("Leeds")]
+        XCTAssertEqual(CmsRichListRow.string(row, spec.title.textColumn), "Tesco – Accountant")
+        XCTAssertEqual(CmsRichListRow.string(row.merging(["role": .string("")]) { $1 }, spec.title.textColumn), "Tesco", "with nothing to join, nothing joins")
+        XCTAssertEqual(CmsRichListRow.string(row, spec.subtitle?.textColumn), "Paid £20.00")
+        XCTAssertEqual(CmsRichListRow.string(row, spec.subtitle?.badgeColumn), "Accountant", "one column by itself, as before")
+        XCTAssertEqual(CmsRichListRow.string(row, spec.fold?.labelColumn), "4 more")
+        XCTAssertEqual(CmsRichListRow.string(row, spec.grouping?.sectionTitleColumn), "Jobs in Leeds")
+        XCTAssertEqual(CmsRichListSpec(props: ["querySlug": .string("jobs")]).title.textColumn, "title", "and what it reads by itself")
+    }
+
     func testRowFieldExtractionAndTemplateInterpolation() {
         let row: [String: CmsJSON] = [
             "slice": .string("top"),
@@ -783,8 +798,8 @@ final class CmsRichListTests: XCTestCase {
     /// A row asked for goes to the top, or no further than it takes to see it.
     @MainActor
     func testARowIsBroughtIntoSight() {
-        func to(_ row: ClosedRange<CGFloat>, from now: CGFloat, isBroughtIntoSight: Bool = true) -> CGFloat? {
-            CmsRuntime.ScrollToRowRequest(rowId: "a", token: "a", isBroughtIntoSight: isBroughtIntoSight).offset(for: row, now: now, height: 500, of: 2000, top: 10, foot: 40)
+        func to(_ row: ClosedRange<CGFloat>, from now: CGFloat, isBroughtIntoSight: Bool = true, isFromTop: Bool = false) -> CGFloat? {
+            CmsRuntime.ScrollToRowRequest(rowId: "a", token: "a", isBroughtIntoSight: isBroughtIntoSight, isFromTop: isFromTop).offset(for: row, now: now, height: 500, of: 2000, top: 10, foot: 40)
         }
         XCTAssertNil(to(100...150, from: 0), "it is in sight")
         XCTAssertNil(to(410...460, from: 0), "just")
@@ -794,5 +809,9 @@ final class CmsRichListTests: XCTestCase {
         XCTAssertEqual(to(1950...2000, from: 0), 1540)
         XCTAssertEqual(to(600...1400, from: 0), 578, "one taller than the screen, from its top")
         XCTAssertEqual(to(100...150, from: 0, isBroughtIntoSight: false), 78, "at the top, wherever it was")
+        // Of a page whose rows are other ones now.
+        XCTAssertEqual(to(0...40, from: 700, isFromTop: true), -10, "its top, wherever the last ones had been left")
+        XCTAssertNil(to(0...40, from: -10, isFromTop: true), "where it is already")
+        XCTAssertEqual(to(900...950, from: 1200, isFromTop: true), to(900...950, from: -10), "and no further down than from there")
     }
 }

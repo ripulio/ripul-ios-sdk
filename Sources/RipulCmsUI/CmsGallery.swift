@@ -34,6 +34,8 @@ struct CmsGallery: Equatable {
     var radius: CmsJSON?
     /// 0 = the layout's own height.
     var maxHeight: Double
+    /// Explicit fixed carousel aspect ratio (`height / width`) parsed from `aspectRatio` (e.g. `"16/9"` → `9/16`).
+    var aspectRatio: Double?
     var columns: Int
 
     /// The web's defaults (GalleryBlock.tsx `defaults`). Items without a
@@ -74,6 +76,7 @@ struct CmsGallery: Equatable {
         gap = max(0, props.double("gap") ?? 8)
         radius = props["itemRadius"] ?? .number(4)
         maxHeight = max(0, props.double("maxHeight") ?? 0)
+        aspectRatio = Self.parseAspectRatio(props.string("aspectRatio"))
         columns = min(6, max(1, Int(props.double("columns") ?? 3)))
     }
 
@@ -117,12 +120,31 @@ struct CmsGallery: Equatable {
         }.filter { !$0.isEmpty }
     }
 
-    /// The carousel's height: the web's box takes the shown picture's own shape
-    /// at the block's width (`aspect` is its height over width; 4:3 until it has
-    /// loaded), at least 200 and at most `maxHeight`, else 500. As Android's.
-    func carouselHeight(width: Double, aspect: Double = 0.75) -> Double {
+    /// Parses a CSS-style aspect ratio (`"16/9"`, `"3:2"`, `"4 / 3"`) into
+    /// height-over-width (`9/16`, `2/3`, `3/4`). Returns `nil` when empty or invalid.
+    static func parseAspectRatio(_ raw: String?) -> Double? {
+        guard let raw = raw?.trimmingCharacters(in: .whitespacesAndNewlines), !raw.isEmpty else { return nil }
+        let parts = raw.split(whereSeparator: { $0 == "/" || $0 == ":" }).map { $0.trimmingCharacters(in: .whitespaces) }
+        guard parts.count == 2,
+              let w = Double(parts[0]), let h = Double(parts[1]),
+              w.isFinite, h.isFinite, w > 0, h > 0 else { return nil }
+        return h / w
+    }
+
+    /// Single fixed height-over-width ratio for the entire carousel so the outer
+    /// container never resizes when swiping between photos of different shapes.
+    var carouselAspect: Double {
+        if let aspectRatio, aspectRatio.isFinite, aspectRatio > 0 { return aspectRatio }
+        if !items.isEmpty, items.allSatisfy(\.isVideo) { return 9.0 / 16.0 }
+        return 0.75
+    }
+
+    /// The carousel's fixed height at `width` (clamped between 200 and `maxHeight`,
+    /// else 500). Independent of the active slide so swiping never resizes the container.
+    func carouselHeight(width: Double, aspect: Double? = nil) -> Double {
+        let ratio = aspect ?? carouselAspect
         let most = maxHeight > 0 ? maxHeight : 500
-        return min(most, max(200, width * aspect))
+        return min(most, max(200, width * ratio))
     }
 
     /// The row's height: at most `maxHeight`, else 300 (the web's).

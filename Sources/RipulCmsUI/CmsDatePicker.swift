@@ -165,6 +165,8 @@ public struct CmsDatePickerRow: View {
         self.placeholder = selection.wrappedValue == nil ? input.placeholder ?? "Select date" : nil
     }
 
+    @Environment(\.cmsFormInk) private var ink
+
     private func showing(_ target: CmsDatePickerStyle) -> Binding<Bool> {
         Binding(get: { presented == target }, set: { if !$0 && presented == target { close() } })
     }
@@ -186,10 +188,10 @@ public struct CmsDatePickerRow: View {
 
     public var body: some View {
         Button { withAnimation(.snappy) { toggle() } } label: {
-            LabeledContent(label) {
+            LabeledContent {
                 HStack(spacing: 4) {
                     if let placeholder {
-                        Text(placeholder).foregroundStyle(.secondary)
+                        Text(placeholder).foregroundStyle(ink.hint ?? .secondary)
                     } else {
                         Text(selection, format: timeOnly
                              ? .dateTime.hour().minute()
@@ -205,7 +207,7 @@ public struct CmsDatePickerRow: View {
                             .accessibilityHidden(true)
                     }
                 }
-            }
+            } label: { CmsFieldName(label) }
             .frame(minHeight: confirms ? 44 : nil)
             .contentShape(Rectangle())
         }

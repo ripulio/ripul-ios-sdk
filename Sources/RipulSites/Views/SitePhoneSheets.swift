@@ -43,8 +43,15 @@ struct SitePhoneSheets: ViewModifier {
             }
             .animation(.snappy, value: showsSettings)
             .onChange(of: workspace.editor.selection) { _, selection in
-                workspace.showsPanel = selection != nil
+                // Another tool may have been taken up, with a panel of its own (`changeInTheme`).
+                if selection != nil || workspace.tool is SiteBlocksTool || workspace.tool == nil { workspace.showsPanel = selection != nil }
                 if selection != nil { lists = nil }
+            }
+            // Another part of the same thing: a box of the form that is picked already.
+            .onChange(of: workspace.editor.selectedPart) { _, part in
+                guard part != nil, workspace.editor.selection != nil else { return }
+                workspace.showsPanel = true
+                lists = nil
             }
             .onReceive(Self.told(UIResponder.keyboardWillShowNotification)) { note in
                 keyboard = (note.userInfo?[UIResponder.keyboardFrameEndUserInfoKey] as? CGRect)?.height ?? 0
@@ -93,7 +100,7 @@ struct SitePhoneSheets: ViewModifier {
                 case .tool: workspace.tool?.list(workspace)
                 }
             }
-            .navigationTitle(list == .pages ? "Pages" : workspace.tool?.listTitle ?? "")
+            .navigationTitle(list == .pages ? "Pages" : workspace.openForm != nil && workspace.tool is SiteBlocksTool ? "On This Form" : workspace.tool?.listTitle ?? "")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 if list == .pages { ToolbarItem(placement: .primaryAction) { Button("New Page", systemImage: "plus") { lists = nil; Task { try? await Task.sleep(for: .milliseconds(450)); workspace.isNamingPage = true } } } }

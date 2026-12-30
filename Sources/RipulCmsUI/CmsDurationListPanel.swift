@@ -201,7 +201,7 @@ struct CmsDurationListPanel: View {
     private func panel(finish: @escaping () -> Void) -> some View {
         VStack(spacing: 7) {
             HStack {
-                Text(input.displayLabel).font(theme.font(.headline, weight: .semibold))
+                Text(input.displayLabel).font(theme.font(.headline, weight: .semibold)).cmsFormLabel(theme)
                 Spacer()
                 CmsSystemSegments(theme: theme, label: input.displayLabel,
                                   options: [.init(value: "off", label: spec.offLabel, row: [:]),
@@ -209,10 +209,10 @@ struct CmsDurationListPanel: View {
                                   selection: Binding(get: { enabled ? "on" : "off" }, set: { enabled = $0 == "on" }))
                     .frame(maxWidth: 155)
             }
-            Divider()
+            CmsFormLine(theme: theme)
             ForEach(Array(rows.enumerated()), id: \.offset) { index, row in
                 itemRow(index, row)
-                Divider()
+                CmsFormLine(theme: theme)
             }
             HStack {
                 ForEach(spec.presets, id: \.self) { minutes in
@@ -236,9 +236,9 @@ struct CmsDurationListPanel: View {
                 if timed { timeControls(window) }
             }
             if let reason = error ?? problem {
-                Text(reason).font(theme.font(.footnote)).foregroundStyle(.ripul(.danger))
+                Text(reason).font(theme.font(.footnote)).foregroundStyle(theme.formError(Color.ripul(.danger)))
             }
-            Divider()
+            CmsFormLine(theme: theme)
             HStack {
                 Text("Total \(CmsFormText.duration(Double(spec.minutes(rows))))").font(theme.font(.subheadline)).foregroundStyle(.secondary)
                 Spacer()

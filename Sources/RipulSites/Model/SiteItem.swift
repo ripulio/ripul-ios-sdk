@@ -12,7 +12,10 @@ struct SitePart: Hashable, Sendable {
 
     init(path: [SiteKey], kind: String? = nil, look: String? = nil) { (self.path, self.kind, self.look) = (path, kind, look) }
 
-    init(_ item: CmsBlockItem) { self.init(path: ["props", "items", .index(item.index)], kind: item.kind, look: item.look) }
+    init(_ item: CmsBlockItem) {
+        let list: [SiteKey] = (item.list ?? "items").split(separator: ".").map { Int($0).map(SiteKey.index) ?? .key(String($0)) }
+        self.init(path: ["props"] + list + [.index(item.index)], kind: item.kind, look: item.look)
+    }
 
     /// The innermost thing of a list that holds a setting. A layout is one thing, whatever is in it.
     init?(holding path: [SiteKey], in block: [String: CmsJSON]) {
@@ -29,6 +32,22 @@ struct SitePart: Hashable, Sendable {
     var item: Int? {
         guard path.count == 3, path[1] == "items", case .index(let index) = path[2] else { return nil }
         return index
+    }
+
+    /// The same of a part of a form, which has a marker for each: a box, a section, a step, a sum. Nil for what is in one of those,
+    /// such as a choice.
+    var mark: CmsBlockItem? {
+        guard path.count > 2, case .index(let index)? = path.last, case .key(let list)? = path.dropLast().last, ["inputs", "fields", "sections", "steps", "items"].contains(list) else { return nil }
+        return CmsBlockItem(index: index, list: SiteForm.written(Array(path[1..<(path.count - 1)])).replacing("/", with: "."))
+    }
+    /// It, or the nearest thing around it that has one.
+    var marked: SitePart? {
+        var path = path
+        while path.count > 2 {
+            if SitePart(path: path).mark != nil { return SitePart(path: path) }
+            path.removeLast()
+        }
+        return nil
     }
 
     /// What it is inside of, outermost first.
@@ -70,6 +89,44 @@ struct SiteItem {
 
     /// The query it is drawn once for each row of.
     var query: String? { json[["rows", "query"]]?.stringValue }
+
+    // MARK: - Which of several designs it is
+
+    /// A list may have a design for each kind of row it holds, and a value that says which kind a row is.
+    struct Kinds: Equatable {
+        let column: String
+        let all: [String]
+        /// The others that look just as this one does now.
+        let alike: [String]
+    }
+
+    /// Which of its designs a row gets. Nil where there is one for all.
+    func kinds(of row: [String: CmsJSON]) -> String? { json[["rows", "cardsBy", "column"]]?.stringValue.flatMap { row[$0]?.displayString } }
+
+    var kinds: Kinds? {
+        guard let kind = part.kind, let by = json[["rows", "cardsBy"]]?.objectValue, let cards = by.object("cards") else { return nil }
+        let own = cards.object(kind)?["layout"]
+        return Kinds(column: by.string("column") ?? "", all: cards.keys.sorted(), alike: own == nil ? [] : cards.keys.filter { $0 != kind && cards.object($0)?["layout"] == own }.sorted())
+    }
+
+    /// Which kind of row a place in a block is for: `cardsBy.cards.active`.
+    static func kind(in path: [SiteKey]) -> String? {
+        guard let at = path.firstIndex(of: "cardsBy"), path.count > at + 2, path[at + 1] == "cards", case .key(let kind) = path[at + 2] else { return nil }
+        return kind
+    }
+
+    /// The same place in each design that looks just as this one does. They were made alike, and a word changed on one of them
+    /// only is seen by some people and not by others. What a card does (its tap, its swipe) is its own.
+    func alike(_ path: [SiteKey]) -> [[SiteKey]] {
+        guard let kinds, !kinds.alike.isEmpty, let cardPath else { return [] }
+        let home = self.path + cardPath, block = CmsJSON.object(block)
+        guard path.count > home.count, path.starts(with: home), case .key(let part) = path[home.count], part == "layout" || SitePhrase.replaced.contains(part) else { return [] }
+        return kinds.alike.map { Array(home.dropLast()) + [.key($0)] + path[home.count...] }.filter { block[$0] == block[path] }
+    }
+
+    /// The names of the other looks it can have on, and where the one it has on now is kept.
+    var lookNames: [String] { looks.map(\.name) }
+    var lookPath: [SiteKey]? { look?.path }
 
     private struct Look { let name: String, parts: [String: CmsJSON], path: [SiteKey] }
 
@@ -140,8 +197,11 @@ struct SiteItem {
         return said.contains { SitePhrase.hasWords($0.text) } ? name : said.first?.text ?? name
     }
 
-    /// What it says of the row it was picked on: "KFC".
-    var firstWords: SitePhrase? { ownWords.first }
+    /// What it says of the row it was picked on: "KFC". Words that are the same on every one of them tell none from another.
+    var firstWords: SitePhrase? {
+        let said = ownWords
+        return query == nil ? said.first : said.first { !SiteTemplate($0.text).values.isEmpty } ?? said.first
+    }
 
     // MARK: - Its other settings
 
@@ -166,16 +226,13 @@ struct SiteItem {
             .filter { $0.key != "id" && !(isLaidOut && SitePhrase.replaced.contains($0.key)) }
             .map { Setting(field: $0, path: parts[$0.key]?.path ?? path + cardPath + [.key($0.key)]) }
             .filter { !listed.contains($0.path) }
-        guard query != nil else { return Self.headed(card, else: "Card") }
         // Its words come from the row it is drawn for: a list of the card's own would fill in nothing.
-        let own = card.filter { $0.field.key != "query" || json[cardPath + ["query"]] != nil }
-        let rows = type.fields(at: path + ["rows"], in: block).filter { !["card", "cardsBy"].contains($0.key) }.map { Setting(field: $0, path: path + ["rows", .key($0.key)]) }
-        // What belongs together is asked for together, the rows' first: which list, and then which of it.
-        var out = Self.headed(own, else: "Card")
-        for part in Self.headed(rows, else: "Rows") {
-            if let same = out.firstIndex(where: { $0.title == part.title }) { out[same].settings.insert(contentsOf: part.settings, at: 0) } else { out.append(part) }
-        }
-        return out
+        return Self.headed(query == nil ? card : card.filter { $0.field.key != "query" || json[cardPath + ["query"]] != nil }, else: "Card")
+    }
+
+    /// What is asked of the list it is drawn for each row of, and so of every card there, whatever its design.
+    func listSettings(in type: SiteBlockCatalogue.BlockType) -> [Setting] {
+        type.fields(at: path + ["rows"], in: block).filter { !["card", "cardsBy"].contains($0.key) }.map { Setting(field: $0, path: path + ["rows", .key($0.key)]) }
     }
 
     /// In the order they came, those of one heading together.
@@ -210,6 +267,52 @@ extension SiteBlockCatalogue.BlockType {
             }
         }
         return inside
+    }
+}
+
+extension SiteBlockCatalogue.BlockType {
+    /// What a text further in a block's settings is called, by the names the block has for them: "Kind of day" for what one of
+    /// those is called, "Worked: explained" for what else a line has to say, "As tiles: a tile says". Nil at the top, where a
+    /// setting's own name is enough, and where the block says nothing of it.
+    func name(ofText path: [SiteKey], in block: [String: CmsJSON]) -> String? {
+        let column = SiteRowText.column(of: path)?.last, json = CmsJSON.object(block)
+        /// What it is in: the innermost of them, and the thing of a list that has it, by what that is called.
+        var inside = fields, list: SiteBlockCatalogue.Field?, holder: (name: String, isItem: Bool)?, item: (name: String, json: CmsJSON)?, own: SiteBlockCatalogue.Field?, isApart = false
+        for end in path.indices.dropFirst() {
+            let held = json[Array(path[...end])]
+            switch path[end] {
+            case .key(let key):
+                guard let field = inside.first(where: { $0.key == key || end == path.indices.last && .key($0.key) == column }) else { return nil }
+                if let last = own { holder = (last.label, false) }
+                isApart = own?.asking.isApart ?? false
+                own = field
+                if case .group(let fields) = field.settled(for: held).kind { (inside, list) = (fields, nil) } else { (inside, list) = ([], field) }
+            case .index:
+                guard let every = list, let held else { return nil }
+                // Lines of plain words are the setting itself, one after another.
+                guard held.objectValue != nil else { return nil }
+                let name = every.settled(for: json[Array(path[..<end])]).itemName ?? SitePhrase.one(of: every.label)
+                let called = String(name.prefix(1).uppercased() + name.dropFirst())
+                (holder, item, own) = ((called, true), (called, held), nil)
+                (inside, list) = (every.fields(for: held), nil)
+            }
+        }
+        guard let own, let holder, case .key(let key)? = path.last else { return nil }
+        // On a form such parts have names that say all there is to say.
+        if isApart, type == SiteDocument.formType { return own.label }
+        func midway(_ words: String) -> String {
+            let next = words.dropFirst().first
+            return next?.isLowercase == true || next == " " ? words.prefix(1).lowercased() + words.dropFirst() : words
+        }
+        // What a thing is called, or what a button says, needs no more than which it is.
+        let isItsName = ["Says", "Called"].contains(own.label) || holder.isItem && ["label", "title", "text", "name"].contains(key)
+        guard let item else { return isItsName ? holder.name : "\(holder.name): \(midway(own.label))" }
+        if holder.isItem, isItsName { return holder.name }
+        // "Event", and what is further in: "Event, while it can’t be used".
+        let title = SiteBlockCatalogue.Field.itemTitle(item.json, words: [], at: 0, name: nil), words = json[path]?.stringValue
+        let which = title == "Item 1" || title == words || title.contains("{") ? item.name : title
+        if holder.isItem { return "\(which): \(midway(own.label))" }
+        return "\(which), \(midway(holder.name))" + (isItsName ? "" : ": \(midway(own.label))")
     }
 }
 

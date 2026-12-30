@@ -108,7 +108,7 @@ final class SiteFieldTests: XCTestCase {
         XCTAssertEqual(says(#"{"rows":"my_shifts","empty":true}"#), "my shifts has nothing in it")
         XCTAssertEqual(says(#"{"size":"18px","weight":600}"#), "18px, semibold")
         XCTAssertEqual(says(#"{"kind":"row","children":[]}"#), "Custom")
-        XCTAssertEqual(summary.of(json(#"{"shift":"{id}","day":"{day}"}"#), as: .pairs), "day, shift")
+        XCTAssertEqual(summary.of(json(#"{"shift":"{id}","day":"{day}"}"#), as: .pairs), "Day, Shift", "by what they are called")
         XCTAssertNil(summary.of(nil, as: .pairs))
     }
 

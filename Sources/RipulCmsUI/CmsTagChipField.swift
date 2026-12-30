@@ -87,6 +87,9 @@ struct CmsTagChipField: View {
     var surfaceMuted: Color? = nil
     var textPrimary: Color? = nil
     var textSecondary: Color? = nil
+    /// The site's own colour for a field's name, and for an empty field's words.
+    var labelInk: Color? = nil
+    var hintInk: Color? = nil
     var fontFamily: String? = nil
     var disabled: Bool = false
 
@@ -125,7 +128,7 @@ struct CmsTagChipField: View {
             HStack {
                 Text(label)
                     .font(uiFont(size: 12, weight: .semibold))
-                    .foregroundStyle(secondaryInk)
+                    .foregroundStyle(labelInk ?? secondaryInk)
                 Spacer()
                 if !tags.isEmpty {
                     let countText = maxItems.map { "\(tags.count)/\($0)" } ?? "\(tags.count)"
@@ -167,7 +170,7 @@ struct CmsTagChipField: View {
                     Image(systemName: icon)
                         .font(.system(size: 12))
                         .foregroundStyle(tertiaryInk)
-                    TextField(placeholder, text: $draft)
+                    TextField(placeholder, text: $draft, prompt: hintInk.map { Text(verbatim: placeholder).foregroundStyle($0) })
                         .font(valueFont(size: monospace ? 15 : 16, weight: .regular))
                         .foregroundStyle(primaryInk)
                         #if os(iOS)

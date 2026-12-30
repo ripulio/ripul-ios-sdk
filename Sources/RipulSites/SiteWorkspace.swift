@@ -23,6 +23,8 @@ public final class SitePhone: ObservableObject, Identifiable {
     @Published public var origin = CGPoint.zero
     /// The page on screen now. It starts as the one asked for and follows taps in the phone.
     @Published public fileprivate(set) var pageId: String
+    /// The form that is over it, and what is on that now. One with no name is a list's own, which the app made up.
+    @Published fileprivate(set) var form: CmsBlockPlaces.Form?
     let firstPageSlug: String
     let places: CmsBlockPlaces
     /// Where what the site opens over everything is drawn, on an iPhone. On a Mac the phone is a window, which keeps that to itself.
@@ -87,10 +89,14 @@ public final class SiteWorkspace: ObservableObject {
     @Published var seen: SiteSeen?
     /// Where the last tap was, in its phone's own points.
     @Published var touched: CGPoint?
+    /// How many times another of a design's cards was turned to, to stand for them all.
+    @Published var turned = 0
     /// Words to put the keyboard in: a tap on those already picked.
     @Published var types: [SiteKey]?
     /// The keyboard is up, so words tapped next are to be typed over too.
     var isTyping = false
+    /// A value is being chosen for a text, from a list that wants more room than a box or two do.
+    @Published var isChoosing = false
     /// A block is being chosen, to go here.
     @Published var adds: SiteAddition?
     /// The sheet that is up: the bar over the page asks for one as the page itself does.
@@ -120,6 +126,11 @@ public final class SiteWorkspace: ObservableObject {
     @Published var undoes: SiteVersion?
     /// Something that was asked for and didn't happen.
     @Published var problem: String?
+    /// The names colours went by before they were written out here, by where they are (`SiteColourRows.swift`).
+    var unlinked: [SiteBlockRef: [[SiteKey]: SiteUnlinked]] = [:]
+    /// The site as it was when the draft was made, once somebody wants to know, and which draft that was.
+    @Published var before: (draft: String, site: SiteDocument)?
+    var readsBefore: String?
     /// Whose pages these are has been read (`borrowsFrom`).
     @Published var saidWhose = false
 
@@ -139,6 +150,14 @@ public final class SiteWorkspace: ObservableObject {
         if next == nil { showing.ask() } else { showing.skip() }
         next?.began(self)
         phones.filter { $0.overlay != nil }.forEach { next?.appeared($0, in: self) }
+        phones.forEach(openForms)
+    }
+
+    /// On an iPhone a form that is a sheet is over the tools too. With one of them in hand it is a page.
+    private func openForms(on phone: SitePhone) {
+        #if !targetEnvironment(macCatalyst)
+        phone.places.formsArePages = tool != nil
+        #endif
     }
 
     /// The site these pages belong to, when this one only shows them (a wrapper). They are looked
@@ -150,6 +169,10 @@ public final class SiteWorkspace: ObservableObject {
     private let snapshots = SiteSnapshots()
     /// The site as it was last drawn.
     private(set) var drawnSite: CmsSiteSnapshot?
+    /// What the texts inside other settings of the picked block are called (`words(of:)`).
+    var textNames: (ref: SiteBlockRef?, names: [[SiteKey]: String?]) = (nil, [:])
+    /// The pages that a form opens from, looked for once while they are as they are.
+    var openings: (slug: String, pages: CmsJSON?, from: [String]) = ("", nil, [])
     private var watching: [AnyCancellable] = []
     private var drawing: Task<Void, Never>?
     private var isWaiting = false
@@ -279,9 +302,15 @@ public final class SiteWorkspace: ObservableObject {
             guard let phone, let id = self?.editor.document.page(slug: slug)?.string("id"), phone.pageId != id else { return }
             phone.pageId = id
         }
+        // It says so while the page is being drawn, when nothing else may be.
+        phone.places.onForm = { [weak self, weak phone] _ in DispatchQueue.main.async { if let phone { self?.turnedForm(on: phone) } } }
         phones.append(phone)
         activeID = phone.id
         together()
+        openForms(on: phone)
+        #if !targetEnvironment(macCatalyst)
+        phone.layer.foot = { [weak self, weak phone] in self.flatMap { workspace in phone.map { AnyView(SiteFormFoot(workspace: workspace, phone: $0)) } } ?? AnyView(EmptyView()) }
+        #endif
         #if !targetEnvironment(macCatalyst)
         // Side by side they are drawn to one scale. A Mac's desk sizes each by itself, at every point of a drag.
         phone.$setup.dropFirst().receive(on: DispatchQueue.main).sink { [weak self] _ in self?.objectWillChange.send() }.store(in: &watching)
@@ -297,6 +326,18 @@ public final class SiteWorkspace: ObservableObject {
         guard phone.id == active?.id, let selection = editor.selection, selection.pageId != phone.pageId,
               page(selection.pageId)?.isShell != true else { return }
         editor.selection = nil
+    }
+
+    /// A form came up over the page, or went: what was picked is under it now, or gone with it.
+    private func turnedForm(on phone: SitePhone) {
+        let now = phone.places.form
+        guard phone.form != now else { return }
+        let isAnother = phone.form?.slug != now?.slug
+        phone.form = now
+        // The lists say which boxes are on it.
+        if phone.id == active?.id { objectWillChange.send() }
+        guard isAnother, phone.id == active?.id, let selection = editor.selection else { return }
+        if selection.form != nil ? selection.form != now?.slug : now != nil && page(selection.pageId)?.isShell != true { editor.selection = nil }
     }
 
     /// Show a page in the phone in hand, or on a new one when there is none.
@@ -391,16 +432,21 @@ public final class SiteWorkspace: ObservableObject {
     /// The theme's colours by the names a page uses, as the phone in hand resolves them.
     var colours: [Colour] {
         guard let runtime = active?.places.runtime else { return [] }
-        let roles = [("color.primary", "Primary"), ("color.secondary", "Secondary"), ("color.text.primary", "Text"), ("color.text.secondary", "Muted text"),
-                     ("color.background", "Background"), ("color.paper", "Paper"), ("color.divider", "Divider")]
-        let own = runtime.theme.ownColourNames.map { ($0, SiteFieldShape.words(String($0.dropFirst($0.hasPrefix("color.") ? 6 : 0)))) }
-        return (roles + own).compactMap { name, label in runtime.color(name).map { Colour(name: name, label: label, colour: $0) } }
+        let roles = CmsPaletteRole.allCases.map { $0 == .text ? "color.text.primary" : $0 == .mutedText ? "color.text.secondary" : "color.\($0.rawValue)" }
+        return (roles + runtime.theme.ownColourNames).compactMap { name in runtime.color(name).map { Colour(name: name, label: SiteColourLink(name).title ?? name, colour: $0) } }
+    }
+
+    /// The same by the part each plays, as a piece of a design is coloured.
+    var roles: [Colour] {
+        guard let runtime = active?.places.runtime else { return [] }
+        let own = runtime.theme.ownColourNames.compactMap { name in runtime.color(name).map { Colour(name: name, label: SiteColourLink(name).title ?? name, colour: $0) } }
+        return CmsPaletteRole.allCases.compactMap { colour(ofRole: $0.rawValue) } + [Colour(name: "onFill", label: "On a colour", colour: .white)] + own // theme-exempt: what stands on a filled colour is white or near it
     }
 
     /// One of the theme's, by its role alone.
     func colour(ofRole role: String) -> Colour? {
         guard CmsPaletteRole(rawValue: role) != nil, let runtime = active?.places.runtime else { return nil }
-        return (runtime.color("color.\(role)") ?? runtime.color("color.\(role).primary")).map { Colour(name: role, label: SiteFieldShape.words(role), colour: $0) }
+        return (runtime.color("color.\(role)") ?? runtime.color("color.\(role).primary")).map { Colour(name: role, label: SiteThemeWords.title(role), colour: $0) }
     }
 
     /// The columns of a query, from the rows any phone has loaded.
@@ -426,13 +472,16 @@ extension SitePhone {
 
     /// The innermost block at a point of the phone's screen.
     func block(at point: CGPoint) -> SiteBlockRef? {
-        glass.flatMap { places.block(at: point, in: $0) }.map { SiteBlockRef(pageId: $0.pageId, blockId: $0.blockId) }
+        glass.flatMap { places.block(at: point, in: $0) }.map(ref)
     }
 
     /// The block there, and which of its items.
     func item(at point: CGPoint) -> (block: SiteBlockRef, item: CmsBlockItem?)? {
-        glass.flatMap { places.item(at: point, in: $0) }.map { (SiteBlockRef(pageId: $0.key.pageId, blockId: $0.key.blockId), $0.item) }
+        glass.flatMap { places.item(at: point, in: $0) }.map { (ref($0.key), $0.item) }
     }
+
+    /// A form goes by the page it is over.
+    private func ref(_ key: CmsBlockPlaces.Key) -> SiteBlockRef { SiteBlockRef(pageId: CmsBlockPlaces.form(ofBlock: key.blockId) == nil ? key.pageId : pageId, blockId: key.blockId) }
 
     /// The same, for a tap: of several cards one template draws, the one touched is the one outlined.
     func pick(at point: CGPoint) -> (block: SiteBlockRef, item: CmsBlockItem?)? {
@@ -442,7 +491,12 @@ extension SitePhone {
 
     /// Where a block, or one of its items, is on the phone's screen, or would be if it weren't scrolled off it.
     func frame(of ref: SiteBlockRef, item: Int? = nil) -> CGRect? {
-        glass.flatMap { places.frame(of: .init(pageId: ref.pageId, blockId: ref.blockId, item: item), in: $0) }
+        glass.flatMap { places.frame(of: ref.form.map { CmsBlockPlaces.key(ofForm: $0) } ?? .init(pageId: ref.pageId, blockId: ref.blockId, item: item), in: $0) }
+    }
+
+    /// Where each card is that a list draws with one design, the one that stands for them first.
+    func frames(of ref: SiteBlockRef, item: Int?, kind: String?) -> [CGRect] {
+        glass.map { places.frames(of: .init(pageId: ref.pageId, blockId: ref.blockId, item: item), kind: kind, in: $0) } ?? []
     }
 
     /// Everything written on the screen, but for what a tool wrote over it.

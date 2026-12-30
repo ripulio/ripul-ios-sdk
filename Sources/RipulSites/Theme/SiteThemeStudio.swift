@@ -15,7 +15,7 @@ final class SiteThemeStudio {
     }
 
     /// What a change is made to: the thing picked alone, or the colour it has, wherever that is used.
-    enum Reach: Hashable, Sendable { case item, colour }
+    typealias Reach = SiteThemeReach.Choice
 
     /// The draft's theme, from each colour to all that follows it, in the mode the phone in hand is in.
     private(set) var map = SiteThemeMap(theme: nil)
@@ -46,11 +46,29 @@ final class SiteThemeStudio {
     /// A tap found nothing of the theme's: the block that was there, if any.
     private(set) var missed: Missed?
     struct Missed: Equatable { let block: SiteBlockRef? }
-    var reach = Reach.item { didSet { if reach != oldValue { aim = nil; onShow() } } }
+    private(set) var reach = Reach.item { didSet { if reach != oldValue { aim = nil; onShow() } } }
+    /// The thing picked as it was then, which both choices are about whatever has been done to it since. Nil for a colour.
+    private(set) var scope: SiteThemeReach?
+    /// The colour picked in the list, as it was then.
+    private(set) var start: (id: String, css: String)?
+    /// The panel at its larger size, where everything on it says what it does. It stays so from one thing to the next.
+    var isOpen = false
+    /// The open page with a change to the thing alone, and to its colour everywhere, while the panel is large.
+    private(set) var seen: Seen?
 
     /// What is up over the panel.
     enum Sheet: String, Identifiable { case versions, changes; var id: String { rawValue } }
     var sheet: Sheet?
+
+    /// A tag beside each thing on the phones says what its colour is called. It stays as it was left.
+    var showsNames = UserDefaults.standard.object(forKey: SiteThemeStudio.names) as? Bool ?? true {
+        didSet {
+            guard showsNames != oldValue else { return }
+            UserDefaults.standard.set(showsNames, forKey: Self.names)
+            onShow()
+        }
+    }
+    private static let names = "ripul.sites.theme.names"
 
     /// Pointed at in the list: lit up on every phone.
     private(set) var lit: Pick?
@@ -91,6 +109,9 @@ final class SiteThemeStudio {
         editor = workspace.editor
     }
 
+    /// The draft's theme as it is kept.
+    var theme: CmsJSON? { editor.document.themeJSON }
+
     // MARK: - Awake while the tool is in hand
 
     func wake() {
@@ -116,6 +137,8 @@ final class SiteThemeStudio {
         isDark = dark
         aim = nil
         map = SiteThemeMap(theme: editor.document.themeJSON, dark: dark)
+        scope = scope.map { SiteThemeReach(item: $0.item, theme: editor.document.themeJSON, isDark: dark) }
+        reach = .item
         list()
         compareSoon()
     }
@@ -126,6 +149,7 @@ final class SiteThemeStudio {
             if !isEditing { (aim, mixed) = (nil, nil); _ = onMix(nil) }  // an undo, or someone else's change
             map = SiteThemeMap(theme: theme, dark: isDark)
             keepPick()
+            if !isEditing { keepScope(theme) }
             list()
             compareSoon()
             onShow()
@@ -146,6 +170,25 @@ final class SiteThemeStudio {
         if case .colour(let id) = pick { holders = map.colour(id)?.followers.map(\.item.id) ?? [] }
     }
 
+    /// The same choices after an undo, as long as nothing but what is picked has changed. Which of them was taken back to
+    /// can be seen by the thing's own link.
+    private func keepScope(_ theme: CmsJSON?) {
+        guard case .item(let id) = pick, let scope else { scope = nil; return }
+        let mine = Set((scope.changes(with: .item) + (scope.colour?.everything ?? [])).map(\.id))
+        guard scope.item == id, SiteThemeChange.between(scope.theme, theme).allSatisfy({ change in
+            switch change.what {
+            case .other: false
+            case .added(_, nil), .removed(_, nil): true
+            default: Set(change.changes).isSubset(of: mine)
+            }
+        }) else {
+            self.scope = SiteThemeReach(item: id, theme: theme, isDark: isDark)
+            reach = .item
+            return
+        }
+        if let choice = scope.choice(of: map) { reach = choice }
+    }
+
     private func list() {
         guard !isAdjusting else { return }
         if listed != map { listed = map }
@@ -158,7 +201,7 @@ final class SiteThemeStudio {
             if !isFirst { try? await Task.sleep(for: .seconds(1)) }  // someone may be typing
             guard !Task.isCancelled else { return }
             let uses = await Task.detached(priority: .utility) { SiteThemeUses(site) }.value
-            if !Task.isCancelled { self?.uses = uses }
+            if !Task.isCancelled { self?.uses = uses; self?.onShow() }  // the names on the phones go by them
         }
     }
 
@@ -216,10 +259,12 @@ final class SiteThemeStudio {
         settle()
         self.pick = pick
         self.behind = behind
-        (missed, aim, lit, holders) = (nil, nil, nil, [])
+        (missed, aim, lit, holders, seen) = (nil, nil, nil, [], nil)
         reach = .item
         turn += 1
         keepPick()
+        if case .item(let id) = self.pick { scope = SiteThemeReach(item: id, theme: editor.document.themeJSON, isDark: isDark) } else { scope = nil }
+        if case .colour(let id) = self.pick { start = map.colour(id).map { ($0.id, $0.css) } } else { start = nil }
         list()
         onShow()
     }
@@ -284,8 +329,8 @@ final class SiteThemeStudio {
 
     /// Everything a colour mixed now would be given to.
     var mixes: Set<String> {
-        guard case .item(let id) = pick, reach == .colour, let colour = map.colour(of: id) else { return ids(of: pick) }
-        return ids(of: .colour(colour.id))
+        guard case .item = pick, let scope else { return ids(of: pick) }
+        return Set(scope.changes(with: reach).map(\.id))
     }
 
     /// The colour everything has now, as `0x6F2D80`.
@@ -299,7 +344,7 @@ final class SiteThemeStudio {
 
     /// What a new value is given to. Settled when the change begins: a slider passes other colours on its
     /// way, and must not take hold of them.
-    private enum Aim { case named(String), items([String]), own(item: String, name: String) }
+    private enum Aim { case named(String), items([String]), own([String], name: String) }
 
     private func settledAim() -> Aim? {
         if let aim { return aim }
@@ -311,16 +356,12 @@ final class SiteThemeStudio {
         case .colour(let id): return whole(map.colour(id))
         case .item(let id):
             guard let item = map.item(id) else { return nil }
-            let now = map.colour(of: id)
-            if reach == .colour { return whole(now) }
-            guard map.colours.contains(where: { $0.name != nil }) else { return .items([id]) }
-            // Its own already, in light and in dark: that one changes.
-            let theme = editor.document.themeJSON
-            if item.isSet, let name = now?.name, item.link == name, [false, true].allSatisfy({ dark in
-                (SiteThemeMap(theme: theme, dark: dark).colour(name)?.everything ?? []).allSatisfy { $0.id == id }
-            }) { return .named(name) }
+            let now = map.colour(of: id), scope = scope ?? SiteThemeReach(item: id, theme: editor.document.themeJSON, isDark: isDark), targets = scope.targets(of: reach)
+            guard map.colours.contains(where: { $0.name != nil }) else { return .items(targets) }
+            // Theirs alone, in light and in dark: that one changes. Else they get one of their own.
+            if let own = scope.own(reach, in: editor.document.themeJSON) { return .named(own) }
             let taken = Set(map.colours.compactMap(\.name) + map.allItems.map(\.id))
-            return .own(item: id, name: SiteDocument.newName(like: now?.name ?? item.key, "", taken: taken))
+            return .own(targets, name: SiteDocument.newName(like: now?.name ?? item.key, "", taken: taken))
         }
     }
 
@@ -340,7 +381,8 @@ final class SiteThemeStudio {
         case .items(let items):
             if case .colour = pick { holders = items }
             return Painting(name: "Change \(pick.map { title(of: $0) } ?? "Colour")", field: items.joined()) { $0.paint(items, colour, dark: dark) }
-        case .own(let item, let name): return Painting(name: "Change \(title(of: .item(item)))", field: item) { $0.giveOwn(item, name, colour, dark: dark) }
+        case .own(let items, let name):
+            return Painting(name: "Change \(pick.map { title(of: $0) } ?? "Colour")", field: items.joined()) { site in items.reduce(false) { site.giveOwn($1, name, colour, dark: dark) || $0 } }
         }
     }
 
@@ -427,21 +469,61 @@ final class SiteThemeStudio {
         }
     }
 
-    /// Have the picked item use one of the theme's colours.
+    /// Make a change to the thing alone, or to its colour everywhere. A colour it has been given meanwhile goes along, and
+    /// what the other choice had changed is as it was.
+    func go(_ reach: Reach) {
+        settle()
+        let from = self.reach
+        guard reach != from else { return }
+        self.reach = reach
+        guard case .item(let id) = pick, let scope, let css = map.css(of: id), css != scope.css else { return }
+        let named = scope.named(from, in: map)
+        edit("Change \(title(of: .item(id)))", tidies: true) { $0.set(["theme"], to: scope.theme(giving: css, named: named, to: reach)); return true }
+        list()
+    }
+
+    /// As it was when it was picked.
+    func putBack() {
+        settle()
+        guard let scope, let theme = scope.theme else { return }
+        aim = nil
+        edit("Put \(title(of: .item(scope.item))) Back", tidies: true) { $0.set(["theme"], to: theme); return true }
+        list()
+    }
+
+    /// Point what is to change at one of the theme's colours. The one it had stays as it was, and choosing that one again puts it all back.
     func link(to colour: SiteThemeMap.Colour) {
         settle()
-        guard case .item(let id) = pick else { return }
-        let dark = isDark
+        guard case .item(let id) = pick, let scope else { return }
         aim = nil
-        edit("Change \(title(of: .item(id)))", tidies: true) { $0.relink(id, to: colour.name ?? colour.css, dark: dark) }
+        if colour.id == scope.colour?.id, map.css(of: id) != scope.css { return putBack() }
+        let dark = isDark, targets = scope.targets(of: reach), name = colour.name ?? colour.css
+        edit("Change \(title(of: .item(id)))", tidies: true) { site in targets.reduce(false) { site.relink($1, to: name, dark: dark) || $0 } }
+    }
+
+    /// A colour that has another shade, and what it was called and was like when it was picked, once its name no longer fits.
+    var drifted: (name: String, was: String, css: String)? {
+        let old: (id: String, css: String)? = scope?.colour.map { ($0.id, $0.css) } ?? start
+        guard let old, let now = listed.colour(old.id), now.name != nil, SiteThemeReach.hasDrifted(from: old.css, to: now.css) else { return nil }
+        return (SiteThemeReach.name(of: now), old.css, now.css)
+    }
+
+    /// The drifted one becomes a colour with a name of its own, and the old one is what it was.
+    func saveAsNew() {
+        settle()
+        guard let scope, let css = drifted?.css else { return }
+        aim = nil
+        let reach = reach
+        edit("Name a Colour", tidies: true) { $0.set(["theme"], to: scope.splitting(css, for: reach)); return true }
+        list()
     }
 
     /// Take one of the versions compared, or a shade that reads better.
     func use(_ css: String, called word: String) {
         settle()
-        if case .item(let id) = pick, reach == .item {
-            let dark = isDark
-            edit("Change \(title(of: .item(id)))", tidies: true) { $0.give(id, colour: css, called: word, dark: dark) }
+        if case .item(let id) = pick, let scope, scope.own(reach, in: editor.document.themeJSON) == nil {
+            let dark = isDark, targets = scope.targets(of: reach)
+            edit("Change \(title(of: .item(id)))", tidies: true) { site in targets.reduce(false) { site.give($1, colour: css, called: word, dark: dark) || $0 } }
         } else {
             paint(css)
         }
@@ -493,13 +575,13 @@ final class SiteThemeStudio {
     /// The theme with another colour given to what is picked, as `use` would.
     private func theme(giving css: String, called word: String) -> CmsJSON? {
         var site = editor.document
-        if case .item(let id) = pick, reach == .item {
-            site.give(id, colour: css, called: word, dark: isDark)
+        if case .item = pick, let scope, scope.own(reach, in: editor.document.themeJSON) == nil {
+            for id in scope.targets(of: reach) { site.give(id, colour: css, called: word, dark: isDark) }
         } else {
             switch settledAim() {
             case .named(let name): site.recolour(name, to: css)
             case .items(let items): site.paint(items, css, dark: isDark)
-            case .own(let item, let name): site.giveOwn(item, name, css, dark: isDark)
+            case .own(let items, let name): for id in items { site.giveOwn(id, name, css, dark: isDark) }
             case nil: return nil
             }
         }
@@ -548,6 +630,44 @@ final class SiteThemeStudio {
         let pictures = SiteThemeCamera.pictures(of: seen.phone, wearing: themes.map(\.config))
         guard pictures.count == themes.count else { return nil }
         return Versions(all: zip(themes, pictures).map { Version(colour: $0.version, picture: $1, reads: $0.reads) }, pieces: seen.pieces, size: seen.phone.size)
+    }
+
+    /// The part of the open page where the two choices differ, wearing each.
+    struct Seen {
+        /// As much of a page as can be read at the size it is shown.
+        static let shape = CGSize(width: 172, height: 120)
+        struct Side { let picture: UIImage, pieces: [SiteColourPicture.Piece] }
+        let sides: [Reach: Side]
+        let size: CGSize
+        /// They have another colour by now. Until then the two look alike, and lines say what each would change.
+        let isChanged: Bool
+    }
+
+    /// Take the pictures again, one for each choice. Each is the page itself, with its own rows, at one moment.
+    func lookAtEach() async {
+        guard let scope, let css = map.css(of: scope.item) else { seen = nil; return }
+        let mode: SiteThemeChange.Mode = isDark ? .dark : .light, isChanged = css != scope.css
+        guard let here = find(Set(scope.changes(with: .item).map(\.id)), mode) else { seen = nil; return }
+        let pieces = scope.choices.map { choice in find(Set(scope.changes(with: choice).map(\.id)), mode).flatMap { $0.phone === here.phone ? $0.pieces : nil } ?? here.pieces }
+        // One alone has the width of the panel.
+        let shape = scope.choices.count == 1 ? CGSize(width: Seen.shape.width * 2, height: Seen.shape.height) : Seen.shape
+        guard let part = SiteThemeReach.part(of: here.phone.size, showing: here.pieces.map(\.frame), among: (pieces.last ?? []).map(\.frame), width: shape.width, height: shape.height) else { seen = nil; return }
+        let named = scope.named(reach, in: map)
+        let themes = isChanged ? scope.choices.map { scope.theme(giving: css, named: named, to: $0) } : [scope.theme]
+        var configs: [CmsPortalThemeConfig] = []
+        for theme in themes { if let config = await Self.config(theme) { configs.append(config) } }
+        guard configs.count == themes.count, !Task.isCancelled, self.scope?.item == scope.item else { return }
+        let cut = SiteThemeCamera.pictures(of: here.phone, wearing: configs).compactMap { picture -> UIImage? in
+            let pixels = part.applying(CGAffineTransform(scaleX: picture.scale, y: picture.scale)).integral
+            return picture.cgImage?.cropping(to: pixels).map { UIImage(cgImage: $0, scale: picture.scale, orientation: .up) }
+        }
+        guard cut.count == themes.count else { return }
+        var sides: [Reach: Seen.Side] = [:]
+        for (index, choice) in scope.choices.enumerated() {
+            let inside = pieces[index].filter { part.intersects($0.frame) && $0.frame.height < 120 }
+            sides[choice] = .init(picture: cut[isChanged ? index : 0], pieces: inside.map { .init(item: $0.item, frame: $0.frame.offsetBy(dx: -part.minX, dy: -part.minY), isRound: $0.isRound) })
+        }
+        seen = Seen(sides: sides, size: part.size, isChanged: isChanged)
     }
 
     /// The colour a change takes something from, and the one it gives it. Nil for either when there is none to show.

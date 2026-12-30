@@ -486,7 +486,7 @@ public struct CmsAmountListEditor<Actions: View>: View {
                 lines(receipt.lines, rows: receipt.rows)
                 if !shut { addMenu(calculation) }
             case .failure(let problem):
-                Text(problem.localizedDescription).font(theme.font(.subheadline)).foregroundStyle(theme.error)
+                Text(problem.localizedDescription).font(theme.font(.subheadline)).foregroundStyle(theme.formError(theme.error))
                 if let calculation { recovery(original, option: calculation.option) }
             }
         }
@@ -679,7 +679,7 @@ public struct CmsAmountListEditor<Actions: View>: View {
 
     private func sheetCard<Content: View>(_ label: String, @ViewBuilder field: () -> Content) -> some View {
         VStack(alignment: .leading, spacing: 6) {
-            Text(label).font(theme.font(size: 14, weight: .medium)).foregroundStyle(theme.textSecondary)
+            Text(label).font(theme.font(size: 14, weight: .medium)).foregroundStyle(theme.formLabel(theme.textSecondary))
             field().font(theme.font(size: 17, weight: .regular)).accessibilityLabel(label)
         }
         .padding(16)
@@ -749,7 +749,7 @@ struct CmsAmountLine: View {
                 Text(name).lineLimit(detail == nil ? 2 : 1).minimumScaleFactor(0.7).fixedSize(horizontal: false, vertical: true)
                 if let detail {
                     Text(Self.accented(detail, end: accent, theme.accent))
-                        .font(theme.font(size: 12, weight: .regular)).foregroundStyle(theme.textSecondary)
+                        .font(theme.font(size: 12, weight: .regular)).foregroundStyle(theme.formHint(theme.textSecondary))
                 }
             }
             Spacer(minLength: 0)

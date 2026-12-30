@@ -74,6 +74,28 @@ final class CmsGalleryTests: XCTestCase {
         XCTAssertEqual(g.trioHeight, 400)
     }
 
+    func testCarouselUsesFixedAspectAcrossAllSlides() {
+        // Default photo carousel stays fixed at 4:3 regardless of mixed image shapes.
+        let photos = CmsGallery(props(["items": items(3), "layoutMode": "carousel"]))
+        XCTAssertEqual(photos.carouselAspect, 0.75, accuracy: 0.0001)
+        XCTAssertEqual(photos.carouselHeight(width: 400), 300, accuracy: 0.01)
+
+        // Explicit aspectRatio locks the carousel to that exact shape.
+        let wide = CmsGallery(props(["items": items(3), "layoutMode": "carousel", "aspectRatio": "16/9"]))
+        XCTAssertEqual(wide.carouselAspect, 9.0 / 16.0, accuracy: 0.0001)
+        XCTAssertEqual(wide.carouselHeight(width: 400), 225, accuracy: 0.01)
+
+        let classic = CmsGallery(props(["items": items(3), "layoutMode": "carousel", "aspectRatio": "3:2"]))
+        XCTAssertEqual(classic.carouselAspect, 2.0 / 3.0, accuracy: 0.0001)
+        XCTAssertEqual(classic.carouselHeight(width: 600), 400, accuracy: 0.01)
+
+        // Video-only carousels default to 16:9.
+        let videos = CmsGallery(props(["items": [["src": "https://a/1.mp4"], ["src": "https://a/2.mp4"]], "layoutMode": "carousel"]))
+        XCTAssertEqual(videos.carouselAspect, 9.0 / 16.0, accuracy: 0.0001)
+        XCTAssertNil(CmsGallery.parseAspectRatio("invalid"))
+        XCTAssertNil(CmsGallery.parseAspectRatio(""))
+    }
+
     func testColumnsAndFit() {
         XCTAssertEqual(CmsGallery(props(["items": items(1), "columns": 9])).columns, 6)
         XCTAssertEqual(CmsGallery(props(["items": items(1), "columns": 0])).columns, 1)

@@ -27,7 +27,7 @@ struct CmsRatingField: View {
                 }
                 Text(words ?? (isEnabled ? input.placeholder ?? "Tap to rate" : "Not rated"))
                     .font(theme.words(.footnote, weight: words == nil ? .regular : .semibold)).monospacedDigit()
-                    .foregroundStyle(words == nil ? theme.textSecondary : theme.textPrimary)
+                    .foregroundStyle(words == nil ? theme.formHint(theme.textSecondary) : theme.textPrimary)
             }
             .accessibilityElement(children: .ignore)
             .accessibilityLabel(input.displayLabel)

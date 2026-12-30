@@ -86,6 +86,8 @@ public enum CmsBlockRegistry {
         "action.payment@1",
         // Rows as pins, one place, a numbered round or a trail.
         "block.map@1",
+        // First-run CMS onboarding pages (`portalConfig.onboarding`) and completion/reset actions.
+        "site.onboarding@1",
         "block.ripulBug@1",
         "block.ripulBugList@1",
         "block.ripulQuestion@1",
@@ -262,7 +264,7 @@ struct CmsBlockView: View {
     }
 
     var body: some View {
-        if (isSuppressed && !runtime.isDesignMode) || tabHidden {
+        if (isSuppressed && !runtime.isDesignMode && !runtime.isHeld(block)) || tabHidden {
             if Self.offstagePublisherTypes.contains(block.type) {
                 CmsBlockRegistry.render(block, axis: axis)
                     .environment(\.cmsBlockHidden, true)
@@ -446,7 +448,7 @@ struct CmsBlockContainerView: View {
     /// space or gap — the web renders such blocks off-screen.
     static func isOffstage(_ block: CmsBlock, runtime: CmsRuntime) -> Bool {
         if runtime.isTabHidden(block) { return true }
-        guard !runtime.isDesignMode else { return false }
+        guard !runtime.isDesignMode, !runtime.isHeld(block) else { return false }
         if block.hidden == true { return true }
         if runtime.isSectionHidden(block) { return true }
         if let on = block.visibleOn, !on.isEmpty, !on.contains("mobile") { return true }

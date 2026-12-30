@@ -58,6 +58,17 @@ public struct AgentConfiguration {
     /// web view when `AgentView` owns its bridge. Defaults to `true`; set to
     /// `false` to fall back to the web-rendered transcript.
     public var useNativeRenderer: Bool = true
+    /// When set, the embedded web app boots directly into the CMS site's
+    /// `EmbeddedCmsChat` host for this `agentChat` block slug/id (or `"shell"`),
+    /// mounting the site's portal theme, sign-in provider, `RuntimeActionMcpTools`,
+    /// conversational cards, and `InlineAgentChat`.
+    public var cmsChatBlock: String? = nil
+    /// When true, `AgentView` never renders the native `ChatComposer` overlay and
+    /// lets the web surface manage its own composer and keyboard safe area.
+    public var suppressNativeChatInput: Bool = false
+    /// Optional Origin header presented when validating `siteKey` natively
+    /// (for sites whose `allowedOrigins` list their own custom domain).
+    public var validationOrigin: String? = nil
 
     /// Use when the embedding container already reserves system safe areas and
     /// follows the keyboard. Keeps the web surface inside that content region.
@@ -200,6 +211,10 @@ public struct AgentConfiguration {
         if let siteKey {
             hashParams.append("siteKey=\(siteKey)")
             hashParams.append("skipOnboarding=true")
+        }
+
+        if let cmsChatBlock, let encoded = Self.hashParamValue(cmsChatBlock) {
+            hashParams.append("cmsChatBlock=\(encoded)")
         }
 
         // Which solution context this surface wants. Only meaningful alongside

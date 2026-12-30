@@ -101,7 +101,13 @@ struct SiteThemeRows {
         case .colour(let id): if let colour = map.colour(id) { (title, about) = (colour.title, colour.everything.isEmpty ? "Nothing uses it." : "Used by \(reach(of: colour.id)).") }
         case nil: if studio.missed != nil { (title, about, symbol) = ("The theme doesn’t colour that", "It may be a picture, iOS’s own, or a colour set on the block itself.", ("questionmark", "question_mark")) }
         }
-        return ["title": .string(title), "about": .string(about), "hasColour": Self.yes(pick != nil), "sf": .string(symbol.0), "material": .string(symbol.1)]
+        return ["title": .string(title), "about": .string(about), "hasColour": Self.yes(pick != nil), "sf": .string(symbol.0), "material": .string(symbol.1)].merging(Self.names(studio)) { $1 }
+    }
+
+    /// The button for the names on the page, wherever one stands.
+    static func names(_ studio: SiteThemeStudio?) -> Row {
+        let isOn = studio?.showsNames ?? false
+        return ["hasNames": yes(studio != nil), "namesInk": .string(isOn ? "accent" : "text"), "namesSf": .string(isOn ? "tag.fill" : "tag"), "namesSays": .string(isOn ? "On" : "Off")]
     }
 
     /// "9 things, 143 places": how much changes with an item or a colour, and how much of that the site names.
@@ -112,20 +118,27 @@ struct SiteThemeRows {
     }
 
     /// Everything on the panel, and which of its cards there are.
-    func panel(showsWhere: Bool, isRefused: Bool) -> Row {
-        var row: Row = [:]
-        for card in ["hasLinks", "isColour", "isItem", "hasPalette", "hasMix", "hasFollows", "hasPlaces", "canUsual", "hasMissed", "isStart", "isDark", "isTitled", "compares", "isRefused"] { row[card] = Self.yes(false) }
+    func panel(showsWhere: Bool, showsWires: Bool, isRefused: Bool) -> Row {
+        var row: Row = ["why": .string(""), "mixTitle": .string("Mix it"), "mixWhy": .string(""), "back": .string("")]
+        for card in ["hasDrift", "canSplit", "hasMixTitle", "hasWires", "showsWires", "hasBack", "hasWhy", "hasLinks", "isColour", "isItem", "hasPalette", "hasMix", "hasFollows", "hasPlaces", "canUsual", "hasMissed", "isStart", "isDark", "isTitled", "compares", "isRefused"] { row[card] = Self.yes(false) }
         switch pick {
-        case .item(let id): if let item = map.item(id) { add(item, to: &row) }
+        case .item(let id): if let item = map.item(id) { add(item, showsWires, to: &row) }
         case .colour(let id):
             if let colour = map.colour(id) {
                 row.merge(["isColour": Self.yes(true), "isRefused": Self.yes(isRefused), "name": .string(colour.name ?? ""), "nameHint": .string(colour.name == nil ? "Give it one: plum" : ""), "compares": Self.yes(!colour.everything.isEmpty)]) { $1 }
-                addFollows(of: colour, to: &row)
+                addFollows(colour.everything, title: "What follows it", to: &row)
             }
         case nil:
             let missed = studio.missed?.block.map { studio.title(of: $0) } ?? ""
             row.merge(["isStart": Self.yes(true), "most": .array(most.map { chip(.item($0.id)) }), "hasMissed": Self.yes(studio.missed?.block != nil), "missed": .string(missed)]) { $1 }
         }
+        if let drifted = studio.drifted {
+            let known = studio.scope?.known(drifted.css)
+            row.merge(["hasDrift": Self.yes(true), "drift": .string("This isn’t \(drifted.name) any more"), "canSplit": Self.yes(studio.scope != nil),
+                       "driftWhy": .string(studio.scope == nil ? "Give it a name that fits, or bring it back." : "It would still be called \(drifted.name), wherever it is used."),
+                       "split": .string("Keep \(drifted.name), and " + (known.map { "use \(SiteThemeWords.title($0).lowercased())" } ?? "save this as \(SiteThemeWords.title(SiteThemeReach.newName(for: drifted.css, in: map)).lowercased())")), "splitCss": Self.hex(drifted.css)]) { $1 }
+        }
+        row["hasMixTitle"] = Self.yes(true)
         if let pick {
             row["hasMix"] = Self.yes(css(of: pick) != nil)
             let id: String = switch pick { case .item(let id), .colour(let id): id }
@@ -134,31 +147,43 @@ struct SiteThemeRows {
         return row
     }
 
-    private func add(_ item: SiteThemeMap.Item, to row: inout Row) {
-        let from = map.path(from: item.id).map { map.item($0) == nil ? SiteThemeStudio.Pick.colour($0) : .item($0) }, on = studio.behind.prefix(3).map { SiteThemeStudio.Pick.item($0) }
-        // Its first name stays with the words before it, whichever line they are on.
-        let links = from.enumerated().map { chip($1, $0 == 0 ? "From" : "") } + on.enumerated().map { chip($1, $0 == 0 ? "On" : "") }
-        let colour = map.colour(of: item.id), isAlone = studio.reach == .item, words = reach(of: item.id)
+    private func add(_ item: SiteThemeMap.Item, _ showsWires: Bool, to row: inout Row) {
+        // What leads where is for whoever builds a theme: on the larger panel, and folded (Peter, 29 December 2026: "In what
+        // world does “from ACCENT TEAL on CARD PAGE” make sense"). Each stands after an arrow, and what is behind it by itself.
+        let path = [SiteThemeStudio.Pick.item(item.id)] + map.path(from: item.id).map { map.item($0) == nil ? .colour($0) : .item($0) }
+        let wires = path.enumerated().map { chip($1, $0 == 0 ? "" : "→") } + studio.behind.prefix(1).map { chip(.item($0), "drawn on") }
+        let colour = map.colour(of: item.id)
         func choice(_ id: String, _ title: String, _ words: String, _ isOn: Bool, _ testId: String) -> CmsJSON {
-            .object(["id": .string(id), "title": .string(title), "words": .string(words), "isOn": Self.yes(isOn), "says": .string(isOn ? "Chosen" : ""), "testId": .string("Sites.theme." + testId)])
+            .object(["id": .string(id), "title": .string(title), "words": .string(words), "isOn": Self.yes(isOn), "says": .string(isOn ? "Chosen" : ""), "ring": .string(isOn ? "accent" : ""), "testId": .string("Sites.theme." + testId)])
         }
-        var choices = [choice("item", "Change only \(item.title)", map.changes(with: item.id).count > 1 ? "With what follows it: \(words)." : "\(words).", isAlone, "only")]
-        if let colour { choices.append(choice("colour", "Change \(colour.title) everywhere", colour.everything.count < 2 ? "Nothing else uses it." : "\(reach(of: colour.id)).", !isAlone, "everywhere")) }
+        // As many as there are steps to its colour, and each with what else it changes: all of it by name where there is room.
+        let scope = studio.scope ?? SiteThemeReach(item: item.id, theme: nil, isDark: studio.isDark), theme = studio.theme
+        let choices = scope.choices.enumerated().compactMap { index, step in
+            scope.words(step, uses: studio.uses, isWhole: studio.isOpen).map { choice(step.id, $0.title, $0.about, studio.reach == step, index == 0 ? "only" : index == scope.choices.count - 1 ? "everywhere" : step.id) }
+        }
+        let why = scope.why(studio.reach, now: map, theme: theme), isChanged = map.css(of: item.id) != scope.css
+        // A shade of the colour itself, where nothing but these has it. Else a colour of their own.
+        let shade = scope.own(studio.reach, in: theme).map { SiteThemeWords.title($0).lowercased() }
         let all = SiteColourFamily.sorted(map.colours).flatMap(\.colours), most = 45
         row.merge([
-            "isItem": Self.yes(true), "hasLinks": Self.yes(!links.isEmpty), "links": .array(links), "choices": .array(choices), "isDark": Self.yes(studio.isDark),
-            "hasPalette": Self.yes(isAlone && !all.isEmpty), "isTitled": Self.yes(isAlone), "compares": Self.yes(true),
+            "isItem": Self.yes(true), "hasWires": Self.yes(true), "showsWires": Self.yes(showsWires), "wiresTurn": .number(showsWires ? 90 : 0), "links": .array(wires),
+            "choices": .array(choices), "isDark": Self.yes(studio.isDark), "why": .string(why), "hasWhy": Self.yes(!why.isEmpty),
+            "mixTitle": .string(shade.map { "Adjust \($0)" } ?? (all.isEmpty ? "Mix one" : "Or mix one")),
+            "mixWhy": .string(shade.map { "This changes \($0) itself, and all that uses it is among what you chose." } ?? "A mixed colour is new, and only for what you chose. The old one stays."),
+            "hasBack": Self.yes(isChanged && scope.css != nil), "back": .string("Put \(scope.colour.map(SiteThemeReach.name) ?? "its colour") back"), "backCss": Self.hex(scope.css),
+            "hasPalette": Self.yes(!all.isEmpty), "isTitled": Self.yes(true), "compares": Self.yes(true),
             "palette": .array(all.prefix(most).map { .object(["id": .string($0.id), "title": .string($0.title), "css": Self.hex($0.css), "ring": .string($0.id == colour?.id ? "accent" : ""), "says": .string($0.id == colour?.id ? "Chosen" : "")]) }),
             "paletteMore": .string(all.count > most ? "and \(all.count - most) more, in the list of colours" : ""),
             "canUsual": Self.yes(item.isSet && (item.kind == .everySite || item.kind == .part)),
         ]) { $1 }
-        if !isAlone, let colour { addFollows(of: colour, without: item.id, to: &row) }
+        // On the larger panel they are in the choice's own words.
+        if studio.reach != .item, !studio.isOpen { addFollows(scope.changes(with: studio.reach).filter { $0.id != item.id }, title: "These change too", to: &row) }
     }
 
-    private func addFollows(of colour: SiteThemeMap.Colour, without item: String? = nil, to row: inout Row) {
-        let all = colour.everything.filter { $0.id != item }, most = 45
+    private func addFollows(_ all: [SiteThemeMap.Item], title: String, to row: inout Row) {
+        let most = 45
         row.merge([
-            "hasFollows": Self.yes(!all.isEmpty), "followsTitle": .string(item == nil ? "What follows it" : "These change too"),
+            "hasFollows": Self.yes(!all.isEmpty), "followsTitle": .string(title),
             "follows": .array(all.prefix(most).map { chip(.item($0.id)) }), "followsMore": .string(all.count > most ? "and \(all.count - most) more" : ""),
         ]) { $1 }
     }

@@ -111,12 +111,12 @@ struct CmsTimeRangeList: View {
             }
             if conflict {
                 Text(input.excludedDaysMessage ?? "A selected day is unavailable.")
-                    .font(theme.font(.footnote)).foregroundStyle(theme.error)
+                    .font(theme.font(.footnote)).foregroundStyle(theme.formError(theme.error))
             }
         }
         .buttonStyle(.plain)
         .padding(.horizontal, 8).padding(.vertical, 10)
-        .overlay(RoundedRectangle(cornerRadius: 12).strokeBorder(outlined ? theme.error : Color.secondary.opacity(0.25),
+        .overlay(RoundedRectangle(cornerRadius: 12).strokeBorder(outlined ? theme.formError(theme.error) : Color.secondary.opacity(0.25),
                                                                    lineWidth: 1.5))
     }
 

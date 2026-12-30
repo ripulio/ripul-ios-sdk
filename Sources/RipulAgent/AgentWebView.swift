@@ -2,6 +2,9 @@ import SwiftUI
 import WebKit
 #if os(iOS)
 import ObjectiveC
+#if !targetEnvironment(macCatalyst)
+import SafariServices
+#endif
 #endif
 
 /// Map NSError codes to user-facing messages that explain what actually went wrong.
@@ -666,37 +669,37 @@ struct AgentWebViewRepresentable: UIViewControllerRepresentable {
         configuration.configureWebView?(config)
 
         // Tell the browser engine the virtual keyboard overlays content instead of
-        // resizing the viewport.  This prevents WKWebView from shrinking the visual
-        // viewport (and by extension any CSS vh / dvh units) when the keyboard opens,
-        // which would cause Virtuoso to detect a container resize and re-scroll.
-        // Also snapshot the initial viewport height into a CSS custom property so
-        // the #tabs container can use a stable value instead of 100vh.
-        let viewportFixScript = WKUserScript(
-            source: """
-            (function() {
-                var done = false;
-                function patch(meta) {
-                    if (done) return;
-                    if (meta && meta.content.indexOf('interactive-widget') === -1) {
-                        meta.content += ', interactive-widget=overlays-content';
+        // resizing the viewport — only when the native ChatComposer sits over the
+        // web view. When the web surface owns its own composer (`suppressNativeChatInput`),
+        // SwiftUI shrinks the web view frame above the keyboard cleanly.
+        if !configuration.suppressNativeChatInput {
+            let viewportFixScript = WKUserScript(
+                source: """
+                (function() {
+                    var done = false;
+                    function patch(meta) {
+                        if (done) return;
+                        if (meta && meta.content.indexOf('interactive-widget') === -1) {
+                            meta.content += ', interactive-widget=overlays-content';
+                        }
+                        done = true;
                     }
-                    done = true;
-                }
-                // Try immediately (meta may already be in the parser stream)
-                var meta = document.querySelector('meta[name="viewport"]');
-                if (meta) { patch(meta); return; }
-                // Otherwise watch for it
-                var obs = new MutationObserver(function() {
-                    var m = document.querySelector('meta[name="viewport"]');
-                    if (m) { patch(m); obs.disconnect(); }
-                });
-                obs.observe(document.documentElement, { childList: true, subtree: true });
-            })();
-            """,
-            injectionTime: .atDocumentStart,
-            forMainFrameOnly: true
-        )
-        config.userContentController.addUserScript(viewportFixScript)
+                    // Try immediately (meta may already be in the parser stream)
+                    var meta = document.querySelector('meta[name="viewport"]');
+                    if (meta) { patch(meta); return; }
+                    // Otherwise watch for it
+                    var obs = new MutationObserver(function() {
+                        var m = document.querySelector('meta[name="viewport"]');
+                        if (m) { patch(m); obs.disconnect(); }
+                    });
+                    obs.observe(document.documentElement, { childList: true, subtree: true });
+                })();
+                """,
+                injectionTime: .atDocumentStart,
+                forMainFrameOnly: true
+            )
+            config.userContentController.addUserScript(viewportFixScript)
+        }
 
         let webView = FullBleedWebView(frame: .zero, configuration: config)
         let controller = AgentWebViewController(webView: webView)
@@ -978,7 +981,9 @@ extension AgentWebView {
             return .allow
         }
 
-        /// Handle window.open / target="_blank" — open external URLs in Safari.
+        /// Handle window.open / target="_blank" — present external HTTPS popups
+        /// (such as Stripe Checkout from conversational pay cards) in-app via
+        /// SFSafariViewController on iOS so Apple Pay and return-to-chat stay seamless.
         public func webView(
             _ webView: WKWebView,
             createWebViewWith configuration: WKWebViewConfiguration,
@@ -989,6 +994,17 @@ extension AgentWebView {
             if let url = navigationAction.request.url {
                 NSLog("[AgentWebView] Popup request: %@", url.absoluteString)
                 if AgentLinkRouting.leavesApp(url, from: webView.url, baseHost: baseHost) {
+                    #if !targetEnvironment(macCatalyst)
+                    let scheme = url.scheme?.lowercased()
+                    if (scheme == "https" || scheme == "http"),
+                       let presenter = Self.topViewController(from: webView.window) {
+                        NSLog("[AgentWebView] Presenting external popup URL in SFSafariViewController: %@", url.absoluteString)
+                        let browser = SFSafariViewController(url: url)
+                        browser.dismissButtonStyle = .close
+                        presenter.present(browser, animated: true)
+                        return nil
+                    }
+                    #endif
                     NSLog("[AgentWebView] Opening external popup URL in Safari: %@", url.absoluteString)
                     UIApplication.shared.open(url)
                     return nil
@@ -999,6 +1015,17 @@ extension AgentWebView {
             }
             return nil
         }
+
+        #if !targetEnvironment(macCatalyst)
+        @MainActor
+        private static func topViewController(from window: UIWindow?) -> UIViewController? {
+            var top = window?.rootViewController
+            while let next = top?.presentedViewController, !next.isBeingDismissed {
+                top = next
+            }
+            return top
+        }
+        #endif
 
         /// Fires when the web view commits a navigation (content starts rendering).
         /// Detects external navigations (OAuth redirects to Google, etc.) and switches

@@ -328,6 +328,8 @@ public struct RipulAgentScreen: View {
     @State private var groupChatKeys: Set<String> = []
     /// The thinking setting the menu's palette shows, for the menu key.
     @State private var menuThinkingMode = ""
+    @State private var menuWorkingImagesMode = ""
+    @State private var menuStatusUpdatesMode = ""
     /// Session the open working-directory picker will write to. Captured when
     /// the picker opens rather than read from `bridge.activeSessionId` at pick
     /// time, so a background session switch can't redirect the write.
@@ -1900,10 +1902,17 @@ public struct RipulAgentScreen: View {
             .onReceive(NotificationCenter.default.publisher(for: .ripulChatMembershipChanged)) { _ in
                 Task { await refreshGroupChats() }
             }
-            // The menu's Thinking palette reads the navigation store, which this
-            // screen does not observe; mirror it so the menu key moves with it.
+            // The menu's Thinking / Screenshots / Status updates palettes read
+            // the navigation store, which this screen does not observe; mirror
+            // them so the menu key moves with them.
             .onReceive(bridge.navigationStore.$showThinkingMode) { mode in
                 if menuThinkingMode != mode { menuThinkingMode = mode }
+            }
+            .onReceive(bridge.navigationStore.$showWorkingImagesMode) { mode in
+                if menuWorkingImagesMode != mode { menuWorkingImagesMode = mode }
+            }
+            .onReceive(bridge.navigationStore.$showStatusUpdatesMode) { mode in
+                if menuStatusUpdatesMode != mode { menuStatusUpdatesMode = mode }
             }
             .onReceive(bridge.roomTopics.$barSnapshot) { snapshot in
                 if roomTopicBar.activeTopicId != snapshot.activeTopicId { chatPanel = nil }
@@ -2261,6 +2270,8 @@ public struct RipulAgentScreen: View {
             (commitViewInfo != nil && session?.id == commitViewInfo?.tabId) ? "commit" : "-",
             showNativeChatScroller ? "native" : "web",
             menuThinkingMode,
+            menuWorkingImagesMode,
+            menuStatusUpdatesMode,
             session.map { rawModeSessions.contains($0.id) ? "raw" : "std" } ?? "-",
             favoriteDirectories.joined(separator: ","),
             sessionWorkingDirectory ?? "-",
@@ -2439,6 +2450,28 @@ public struct RipulAgentScreen: View {
         }
         .pickerStyle(.palette)
         .uiKitIdentifier("AgentScreen.contextMenu.thinkingPicker")
+
+        Picker(selection: Binding(
+            get: { bridge.navigationStore.workingImagesDisplayMode.rawValue },
+            set: { mode in bridge.setShowWorkingImages(mode) }
+        ), label: Label("Working screenshots", systemImage: "photo.stack")) {
+            Text("None").tag(ThinkingDisplayMode.none.rawValue)
+            Text("Folded").tag(ThinkingDisplayMode.folded.rawValue)
+            Text("Open").tag(ThinkingDisplayMode.open.rawValue)
+        }
+        .pickerStyle(.palette)
+        .uiKitIdentifier("AgentScreen.contextMenu.workingImagesPicker")
+
+        Picker(selection: Binding(
+            get: { bridge.navigationStore.statusUpdatesDisplayMode.rawValue },
+            set: { mode in bridge.setShowStatusUpdates(mode) }
+        ), label: Label("Status updates", systemImage: "text.bubble")) {
+            Text("None").tag(ThinkingDisplayMode.none.rawValue)
+            Text("Folded").tag(ThinkingDisplayMode.folded.rawValue)
+            Text("Open").tag(ThinkingDisplayMode.open.rawValue)
+        }
+        .pickerStyle(.palette)
+        .uiKitIdentifier("AgentScreen.contextMenu.statusUpdatesPicker")
 
         if let session {
             #if os(iOS)

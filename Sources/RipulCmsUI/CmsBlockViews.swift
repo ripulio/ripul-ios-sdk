@@ -31,6 +31,7 @@ struct CmsTextBlockView: View {
                 .modifier(CmsSiteTextModifier(style: style, fallbackSize: heading?.size ?? (element == "caption" ? 12 : 17),
                                               relativeTo: heading?.style ?? (element == "caption" ? .caption : .body),
                                               colour: runtime.textColor(style.color), siteFamily: runtime.theme.fontFamily))
+                .fixedSize(horizontal: false, vertical: true)
                 .frame(maxWidth: fillsWidth ? .infinity : nil, alignment: align)
                 .accessibilityAddTraits(heading != nil ? .isHeader : [])
         } else if let heading = Self.headingMetrics[element] {
@@ -48,12 +49,14 @@ struct CmsTextBlockView: View {
                 .tracking(CGFloat(theme.headingLetterSpacing ?? 0) * heading.size)
                 .foregroundColor(typographyColor)
                 .multilineTextAlignment(textAlign)
+                .fixedSize(horizontal: false, vertical: true)
                 .frame(maxWidth: fillsWidth ? .infinity : nil, alignment: align)
         } else {
             Text(content)
                 .font(runtime.theme.font(element == "caption" ? .caption : .body))
                 .foregroundColor(typographyColor)
                 .multilineTextAlignment(textAlign)
+                .fixedSize(horizontal: false, vertical: true)
                 .frame(maxWidth: fillsWidth ? .infinity : nil, alignment: align)
         }
     }

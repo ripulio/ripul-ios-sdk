@@ -10,7 +10,7 @@ struct CmsAnswerLabel: View {
     var body: some View {
         Text(input.displayLabel)
             .font(theme.words(.caption, weight: .semibold))
-            .foregroundStyle(theme.textSecondary)
+            .foregroundStyle(theme.formLabel(theme.textSecondary))
             .fixedSize(horizontal: false, vertical: true)
             .accessibilityHidden(true)
     }
@@ -154,7 +154,7 @@ private struct CmsFileField: View {
                 Text(shown?.name ?? " ").font(theme.words(.subheadline, weight: .semibold)).foregroundStyle(theme.textPrimary)
                     .lineLimit(2).truncationMode(.middle)
                 if let detail = shown?.detail, !detail.isEmpty {
-                    Text(detail).font(theme.words(.footnote)).monospacedDigit().foregroundStyle(theme.textSecondary)
+                    Text(detail).font(theme.words(.footnote)).monospacedDigit().foregroundStyle(theme.formHint(theme.textSecondary))
                 }
             }
             .accessibilityElement(children: .combine)

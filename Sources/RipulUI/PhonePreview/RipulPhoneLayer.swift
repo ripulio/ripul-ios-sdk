@@ -38,6 +38,8 @@ package final class RipulPhoneLayer: ObservableObject {
     package weak var glass: RipulPhoneGlass?
     /// A sheet over the phone has a layer as well, and what opens next opens over that.
     weak var over: RipulPhoneLayer?
+    /// What whoever shows the phone has to say at the foot of the screen while a sheet of its is open: all else there waits for that.
+    package var foot: (() -> AnyView)?
 
     package init() {}
 

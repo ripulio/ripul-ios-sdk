@@ -217,4 +217,87 @@ final class CmsBookingsTests: XCTestCase {
         _ = try await client(server).guestAddOns(order: "bko_x")
         XCTAssertEqual(server.sent.first?.url?.absoluteString, "https://api.example.com/v1/cms-bookings/cms_site/guest/add-ons?order=bko_x")
     }
+
+    func testGuestProfileAndAddOnCheckoutEndpoints() async throws {
+        let server = Server([
+            (200, #"{"email":"guest@example.com","firstName":"Sam","lastName":"Patel","phone":"07700900123"}"#),
+            (200, #"{"addOnOrderId":"bka_123","url":"https://checkout.stripe.com/c/pay/cs_add_1"}"#),
+        ])
+        let profile = try await client(server).guestProfile()
+        XCTAssertEqual(profile.email, "guest@example.com")
+        XCTAssertEqual(profile.firstName, "Sam")
+        XCTAssertEqual(profile.phone, "07700900123")
+
+        let checkout = try await client(server).startGuestAddOns(
+            orderId: "bko_1",
+            items: [CmsGuestAddOnItem(id: "hamper", quantity: 2, answer: "No nuts")]
+        )
+        XCTAssertEqual(checkout.addOnOrderId, "bka_123")
+        XCTAssertEqual(checkout.url, "https://checkout.stripe.com/c/pay/cs_add_1")
+        XCTAssertEqual(server.sent.map { $0.url?.path }, [
+            "/v1/cms-bookings/cms_site/guest/profile",
+            "/v1/cms-bookings/cms_site/guest/add-ons",
+        ])
+        let body = try JSONSerialization.jsonObject(with: server.sent[1].httpBody!) as? [String: Any]
+        XCTAssertEqual(body?["orderId"] as? String, "bko_1")
+        let items = body?["items"] as? [[String: Any]]
+        XCTAssertEqual(items?.first?["id"] as? String, "hamper")
+        XCTAssertEqual(items?.first?["quantity"] as? Int, 2)
+        XCTAssertEqual(items?.first?["answer"] as? String, "No nuts")
+    }
+
+    func testBookingGuestValidationCheckoutAndOrderStatus() async throws {
+        var guest = CmsBookingGuestDetails(firstName: "Alex", lastName: "Taylor", email: "alex@example.com", phone: "07700900111", notes: "Late arrival")
+        XCTAssertFalse(guest.isComplete(acceptedTerms: false))
+        XCTAssertTrue(guest.isComplete(acceptedTerms: true))
+        guest.email = "not-an-email"
+        XCTAssertFalse(guest.isComplete(acceptedTerms: true))
+        guest.email = "alex@example.com"
+        XCTAssertNil(CmsBookingQuote.safeExternalURL("javascript:alert(1)"))
+        XCTAssertEqual(CmsBookingQuote.safeExternalURL("https://checkout.stripe.com/pay/1")?.host, "checkout.stripe.com")
+
+        let server = Server([
+            (200, #"{"currency":"gbp","stays":[{"key":"montauk","label":"Montauk","available":true,"totalMinor":55000,"reason":null}],"available":true,"totalMinor":55000,"dueNowMinor":16500,"balanceMinor":38500,"balanceDueOn":"2026-12-01","termsUrl":"https://example.com/terms"}"#),
+            (200, #"{"orderId":"bko_99","token":"tok_abc","url":"https://checkout.stripe.com/c/pay/cs_99"}"#),
+            (200, #"{"orderId":"bko_99","status":"confirmed","arrival":"2026-12-10","departure":"2026-12-13","stays":[{"key":"montauk","label":"Montauk","totalMinor":55000}],"currency":"gbp","totalMinor":55000,"paidNowMinor":16500,"balanceMinor":38500,"balanceDueOn":"2026-12-01","guestFirstName":"Alex","guestEmail":"alex@example.com"}"#),
+        ])
+
+        let quote = try await CmsBookingQuote.fetch(
+            site: "cms_site",
+            arrival: "2026-12-10",
+            departure: "2026-12-13",
+            units: [.init(key: "montauk", adults: 2, children: 0)],
+            baseUrl: "https://api.example.com",
+            send: server.send
+        )
+        XCTAssertTrue(quote.available)
+        XCTAssertEqual(quote.termsUrl, "https://example.com/terms")
+
+        let started = try await CmsBookingQuote.startCheckout(
+            site: "cms_site",
+            arrival: "2026-12-10",
+            departure: "2026-12-13",
+            units: [.init(key: "montauk", adults: 2, children: 0)],
+            guest: guest,
+            baseUrl: "https://api.example.com",
+            send: server.send
+        )
+        XCTAssertEqual(started.orderId, "bko_99")
+        XCTAssertEqual(started.token, "tok_abc")
+        let payload = try JSONSerialization.jsonObject(with: server.sent[1].httpBody!) as? [String: Any]
+        XCTAssertEqual(payload?["acceptTerms"] as? Bool, true)
+        XCTAssertEqual((payload?["guest"] as? [String: String])?["notes"], "Late arrival")
+
+        let status = try await CmsBookingQuote.orderStatus(
+            site: "cms_site",
+            orderId: "bko_99",
+            token: "tok_abc",
+            baseUrl: "https://api.example.com",
+            send: server.send
+        )
+        XCTAssertTrue(status.isConfirmed)
+        XCTAssertTrue(status.isSettled)
+        XCTAssertEqual(status.guestFirstName, "Alex")
+        XCTAssertEqual(server.sent[2].url?.absoluteString, "https://api.example.com/v1/cms-bookings/cms_site/orders/bko_99?t=tok_abc")
+    }
 }

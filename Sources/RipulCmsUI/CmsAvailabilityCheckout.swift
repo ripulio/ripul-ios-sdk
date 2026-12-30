@@ -1,12 +1,83 @@
 #if os(iOS)
 import SwiftUI
+import UIKit
+#if !targetEnvironment(macCatalyst)
+import SafariServices
+#endif
 
-/// The calendar's `checkout` choosing, natively: the web's CheckoutPanel up to
-/// the price. Each unit free for the stay can be ticked, with its adults and
-/// children; the price for all of them comes from the site's quote
-/// (`POST /v1/cms-bookings/<site>/quote`, which only reads), with what is due
-/// now and when the balance is taken. Going on to the guest's details and
-/// paying is not here: how the app takes payment is still to be decided.
+/// Presents a Stripe Checkout (or booking terms) URL inside `SFSafariViewController`
+/// on iOS so Apple Pay stays in-app and dismissing returns straight to the caller.
+/// Falls back to `UIApplication.shared.open` on macCatalyst.
+@MainActor
+final class CmsSafariCheckoutPresenter: NSObject, ObservableObject {
+    private weak var presented: UIViewController?
+    private var onDismiss: (() -> Void)?
+
+    @discardableResult
+    func open(_ url: URL, onDismiss: (() -> Void)? = nil) -> Bool {
+        guard let scheme = url.scheme?.lowercased(), scheme == "https" || scheme == "http" else { return false }
+        #if targetEnvironment(macCatalyst)
+        self.onDismiss = nil
+        UIApplication.shared.open(url)
+        onDismiss?()
+        return true
+        #else
+        guard let top = Self.topViewController() else {
+            UIApplication.shared.open(url)
+            onDismiss?()
+            return true
+        }
+        let browser = SFSafariViewController(url: url)
+        browser.dismissButtonStyle = .close
+        browser.delegate = self
+        self.presented = browser
+        self.onDismiss = onDismiss
+        top.present(browser, animated: true)
+        return true
+        #endif
+    }
+
+    func dismiss(animated: Bool = true) {
+        guard let presented else { return }
+        self.presented = nil
+        let callback = onDismiss
+        onDismiss = nil
+        presented.dismiss(animated: animated) {
+            callback?()
+        }
+    }
+
+    private static func topViewController() -> UIViewController? {
+        let scenes = UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }
+        let activeScene = scenes.first { $0.activationState == .foregroundActive } ?? scenes.first
+        let window = activeScene?.windows.first(where: \.isKeyWindow) ?? activeScene?.windows.first
+        var top = window?.rootViewController
+        while let next = top?.presentedViewController, !next.isBeingDismissed {
+            top = next
+        }
+        return top
+    }
+}
+
+#if !targetEnvironment(macCatalyst)
+extension CmsSafariCheckoutPresenter: SFSafariViewControllerDelegate {
+    nonisolated func safariViewControllerDidFinish(_ controller: SFSafariViewController) {
+        Task { @MainActor [weak self] in
+            guard let self else { return }
+            self.presented = nil
+            let callback = self.onDismiss
+            self.onDismiss = nil
+            callback?()
+        }
+    }
+}
+#endif
+
+/// The calendar's `checkout` flow natively: the full twin of the web's
+/// `CheckoutPanel` (AvailabilityCheckout.tsx). Each unit free for the stay can
+/// be ticked with its adults and children; the server quotes the stay, holds
+/// the units, opens the site's Stripe Checkout in `SFSafariViewController`,
+/// and polls the order until confirmed.
 struct CmsAvailabilityCheckout: View {
     struct Unit: Equatable {
         var key: String
@@ -23,6 +94,8 @@ struct CmsAvailabilityCheckout: View {
         var children = 0
     }
 
+    private enum Stage { case choose, details }
+
     let site: String
     let arrival: String
     let departure: String
@@ -30,11 +103,24 @@ struct CmsAvailabilityCheckout: View {
     let units: [Unit]
     /// "Sign in and we will fill in your details": the calendar opens the app's sign-in sheet.
     var signIn: () -> Void = {}
+    /// Reports order status updates (paying, confirmed, refunded, released) back to the calendar's banner.
+    var onOrderUpdate: (CmsBookingOrderStatus) -> Void = { _ in }
+
     @EnvironmentObject private var runtime: CmsRuntime
+    @StateObject private var safari = CmsSafariCheckoutPresenter()
     @State private var choices: [String: Choice] = [:]
     @State private var quote: CmsBookingQuote?
     @State private var quoting = false
     @State private var error: String?
+    @State private var stage: Stage = .choose
+    @State private var guest = CmsBookingGuestDetails()
+    @State private var profileFilled = false
+    @State private var acceptedTerms = false
+    @State private var paying = false
+    @State private var pollTask: Task<Void, Never>?
+
+    private var signedInEmail: String? { runtime.siteSignIn?.email }
+    private var signedIn: Bool { signedInEmail != nil }
 
     private var chosen: [CmsBookingQuote.Stay] {
         units.filter { $0.free && choices[$0.key]?.selected == true }
@@ -44,7 +130,7 @@ struct CmsAvailabilityCheckout: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
             if let signIn = runtime.siteSignIn {
-                CmsReturningGuest(signIn: signIn, open: self.signIn)
+                CmsReturningGuest(signIn: signIn, filled: profileFilled, open: self.signIn)
                     .padding(.bottom, 8)
             }
             ForEach(units, id: \.key) { unit in
@@ -56,13 +142,49 @@ struct CmsAvailabilityCheckout: View {
                 Label(error, systemImage: "exclamationmark.triangle")
                     .cmsSiteFont("body2", 14, relativeTo: .subheadline)
                     .foregroundStyle(.ripul(.warning))
-                    .padding(.top, 8)
+                    .padding(.top, 10)
+            }
+            if stage == .choose, quote?.available == true {
+                Button {
+                    error = nil
+                    withAnimation(.snappy) { stage = .details }
+                } label: {
+                    Text("Continue to your details")
+                        .cmsSiteFont("body1", 16, weight: 600)
+                        .foregroundStyle(runtime.theme.primaryContrast)
+                        .frame(maxWidth: .infinity)
+                }
+                .buttonStyle(.borderedProminent)
+                .buttonBorderShape(runtime.theme.buttonShape)
+                .controlSize(.large)
+                .tint(runtime.theme.primary)
+                .padding(.top, 14)
+                .accessibilityIdentifier("Cms.availabilityCheckout.continue")
+            }
+            if stage == .details, let quote, quote.available {
+                detailsForm(quote)
+                    .padding(.top, 14)
             }
         }
         // A new stay starts the choice again.
-        .onChange(of: "\(arrival)|\(departure)") { _, _ in choices = [:]; quote = nil; error = nil }
+        .onChange(of: "\(arrival)|\(departure)") { _, _ in
+            pollTask?.cancel()
+            pollTask = nil
+            choices = [:]
+            quote = nil
+            stage = .choose
+            error = nil
+            paying = false
+        }
         .task(id: "\(arrival)|\(departure)|\(chosen.map { "\($0.key):\($0.adults):\($0.children)" }.joined(separator: ","))") {
             await requote()
+        }
+        .task(id: signedInEmail) {
+            await prefillReturningGuest()
+        }
+        .onDisappear {
+            pollTask?.cancel()
+            pollTask = nil
         }
     }
 
@@ -90,10 +212,10 @@ struct CmsAvailabilityCheckout: View {
                 .contentShape(Rectangle())
             }
             .buttonStyle(.plain)
-            .disabled(!unit.free)
+            .disabled(!unit.free || stage == .details)
             .accessibilityLabel("Book \(unit.label)")
             .accessibilityAddTraits(ticked ? .isSelected : [])
-            if ticked {
+            if ticked && stage == .choose {
                 // Labelled, as the web's Adults and Children fields are.
                 HStack(alignment: .top, spacing: 16) {
                     VStack(alignment: .leading, spacing: 0) {
@@ -125,27 +247,185 @@ struct CmsAvailabilityCheckout: View {
     private var total: some View {
         VStack(alignment: .leading, spacing: 4) {
             if quoting && quote == nil {
-                HStack(spacing: 8) { ProgressView().controlSize(.small); Text("Getting the price…").cmsSiteFont("body2", 14, relativeTo: .subheadline) }
+                HStack(spacing: 8) {
+                    ProgressView().controlSize(.small)
+                    Text("Getting the price…").cmsSiteFont("body2", 14, relativeTo: .subheadline)
+                }
             }
             if let quote {
-                Text("Total \(CmsBookingQuote.money(quote.totalMinor, quote.currency))").cmsSiteFont("body1", 16, weight: 700)
+                Text("Total \(CmsBookingQuote.money(quote.totalMinor, quote.currency))")
+                    .cmsSiteFont("body1", 16, weight: 700)
                 Text(quote.balanceMinor > 0 && quote.balanceDueOn != nil
                      ? "\(CmsBookingQuote.money(quote.dueNowMinor, quote.currency)) now, and the balance of \(CmsBookingQuote.money(quote.balanceMinor, quote.currency)) taken from the same card on \(CmsBookingQuote.day(quote.balanceDueOn!))."
                      : "Paid in full now.")
                     .cmsSiteFont("body2", 14, relativeTo: .subheadline)
                     .foregroundStyle(.ripul(.textSecondary))
-                Text("Booking in the app is not available yet.")
-                    .cmsSiteFont("caption", 12, relativeTo: .footnote)
-                    .foregroundStyle(.ripul(.textSecondary))
-                    .padding(.top, 4)
             }
         }
         .padding(.top, 12)
     }
 
+    private func detailsForm(_ quote: CmsBookingQuote) -> some View {
+        let ready = guest.isComplete(acceptedTerms: acceptedTerms) && !paying
+        let termsURL = CmsBookingQuote.safeExternalURL(quote.termsUrl)
+        return VStack(alignment: .leading, spacing: 12) {
+            TextField("First name", text: $guest.firstName)
+                .modifier(CmsSiteFieldStyle(theme: runtime.theme))
+                .textContentType(.givenName)
+                .textInputAutocapitalization(.words)
+                .disabled(paying)
+                .accessibilityIdentifier("Cms.availabilityCheckout.firstName")
+
+            TextField("Last name", text: $guest.lastName)
+                .modifier(CmsSiteFieldStyle(theme: runtime.theme))
+                .textContentType(.familyName)
+                .textInputAutocapitalization(.words)
+                .disabled(paying)
+                .accessibilityIdentifier("Cms.availabilityCheckout.lastName")
+
+            VStack(alignment: .leading, spacing: 4) {
+                TextField("Email", text: $guest.email)
+                    .modifier(CmsSiteFieldStyle(theme: runtime.theme))
+                    .keyboardType(.emailAddress)
+                    .textContentType(.emailAddress)
+                    .textInputAutocapitalization(.never)
+                    .autocorrectionDisabled()
+                    .disabled(paying || signedIn)
+                    .accessibilityIdentifier("Cms.availabilityCheckout.email")
+                if signedIn {
+                    Text("The email you signed in with: the booking is kept under it.")
+                        .cmsSiteFont("caption", 12, relativeTo: .footnote)
+                        .foregroundStyle(.ripul(.textSecondary))
+                }
+            }
+
+            TextField("Phone", text: $guest.phone)
+                .modifier(CmsSiteFieldStyle(theme: runtime.theme))
+                .keyboardType(.phonePad)
+                .textContentType(.telephoneNumber)
+                .disabled(paying)
+                .accessibilityIdentifier("Cms.availabilityCheckout.phone")
+
+            TextField("Anything we should know (optional)", text: $guest.notes, axis: .vertical)
+                .lineLimit(2...5)
+                .modifier(CmsSiteFieldStyle(theme: runtime.theme))
+                .disabled(paying)
+                .accessibilityIdentifier("Cms.availabilityCheckout.notes")
+
+            HStack(alignment: .center, spacing: 10) {
+                Button {
+                    acceptedTerms.toggle()
+                } label: {
+                    Image(systemName: acceptedTerms ? "checkmark.square.fill" : "square")
+                        .font(.ripul(.title3))
+                        .foregroundStyle(acceptedTerms ? runtime.theme.primary : Color.ripul(.textSecondary))
+                }
+                .buttonStyle(.plain)
+                .disabled(paying)
+                .accessibilityLabel("I accept the booking terms")
+                .accessibilityAddTraits(acceptedTerms ? .isSelected : [])
+                .accessibilityIdentifier("Cms.availabilityCheckout.terms")
+
+                if let termsURL {
+                    HStack(spacing: 0) {
+                        Text("I accept the ")
+                            .cmsSiteFont("body2", 14, relativeTo: .subheadline)
+                            .onTapGesture { if !paying { acceptedTerms.toggle() } }
+                        Button {
+                            safari.open(termsURL)
+                        } label: {
+                            Text("booking terms")
+                                .cmsSiteFont("body2", 14, relativeTo: .subheadline)
+                                .underline()
+                                .foregroundStyle(runtime.theme.primary)
+                        }
+                        .buttonStyle(.plain)
+                        .accessibilityIdentifier("Cms.availabilityCheckout.termsLink")
+                        Text(".")
+                            .cmsSiteFont("body2", 14, relativeTo: .subheadline)
+                    }
+                } else {
+                    Text("I accept the booking terms.")
+                        .cmsSiteFont("body2", 14, relativeTo: .subheadline)
+                        .onTapGesture { if !paying { acceptedTerms.toggle() } }
+                }
+                Spacer(minLength: 0)
+            }
+            .padding(.top, 2)
+
+            VStack(spacing: 8) {
+                Button {
+                    Task { await pay() }
+                } label: {
+                    HStack(spacing: 8) {
+                        if paying { ProgressView().controlSize(.small).tint(runtime.theme.primaryContrast) }
+                        Text(paying ? "Holding your cottages…" : "Pay \(CmsBookingQuote.money(quote.dueNowMinor, quote.currency)) securely")
+                            .cmsSiteFont("body1", 16, weight: 600)
+                            .lineLimit(1)
+                            .minimumScaleFactor(0.85)
+                    }
+                    .foregroundStyle(ready || paying ? runtime.theme.primaryContrast : Color.ripul(.textSecondary))
+                    .frame(maxWidth: .infinity)
+                }
+                .buttonStyle(.borderedProminent)
+                .buttonBorderShape(runtime.theme.buttonShape)
+                .controlSize(.large)
+                .tint(runtime.theme.primary)
+                .disabled(!ready)
+                .accessibilityIdentifier("Cms.availabilityCheckout.pay")
+
+                Button {
+                    error = nil
+                    withAnimation(.snappy) { stage = .choose }
+                } label: {
+                    Text("Back")
+                        .cmsSiteFont("body2", 15, weight: 500)
+                        .foregroundStyle(runtime.theme.primary)
+                        .frame(maxWidth: .infinity)
+                }
+                .buttonStyle(.bordered)
+                .buttonBorderShape(runtime.theme.buttonShape)
+                .controlSize(.regular)
+                .tint(runtime.theme.primary)
+                .disabled(paying)
+                .accessibilityIdentifier("Cms.availabilityCheckout.back")
+            }
+            .padding(.top, 2)
+
+            Text("Your cottages are held for 30 minutes while you pay with Stripe. If any is taken in the meantime, nothing is charged.")
+                .cmsSiteFont("caption", 12, relativeTo: .footnote)
+                .foregroundStyle(.ripul(.textSecondary))
+        }
+    }
+
+    private func prefillReturningGuest() async {
+        guard let email = signedInEmail else {
+            profileFilled = false
+            return
+        }
+        guest.email = email
+        guard let client = runtime.bookings else { return }
+        guard let profile = try? await client.guestProfile(), !Task.isCancelled else { return }
+        if guest.firstName.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty, let first = profile.firstName {
+            guest.firstName = first
+        }
+        if guest.lastName.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty, let last = profile.lastName {
+            guest.lastName = last
+        }
+        if guest.phone.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty, let phone = profile.phone {
+            guest.phone = phone
+        }
+        guest.email = email
+        profileFilled = !(profile.firstName ?? "").isEmpty
+    }
+
     private func requote() async {
         let request = chosen
-        guard !request.isEmpty else { quote = nil; return }
+        guard !request.isEmpty else {
+            quote = nil
+            if stage == .details { stage = .choose }
+            return
+        }
         quoting = true
         error = nil
         // The web waits 350 ms after the last change before asking.
@@ -162,71 +442,145 @@ struct CmsAvailabilityCheckout: View {
         }
         quoting = false
     }
-}
 
-/// The site's price for a stay (packages/shared-types cmsBookings.ts `BookingQuote`).
-struct CmsBookingQuote: Decodable, Equatable {
-    struct Stay: Codable, Equatable { var key: String; var adults: Int; var children: Int }
-    struct Priced: Decodable, Equatable { var key: String; var available: Bool; var totalMinor: Int?; var reason: String? }
-
-    var currency: String
-    var stays: [Priced]
-    var available: Bool
-    var totalMinor: Int
-    var dueNowMinor: Int
-    var balanceMinor: Int
-    var balanceDueOn: String?
-
-    struct Refusal: LocalizedError { let errorDescription: String? }
-
-    static func fetch(site: String, arrival: String, departure: String, units: [Stay]) async throws -> CmsBookingQuote {
-        let enc = site.addingPercentEncoding(withAllowedCharacters: .urlPathAllowed.subtracting(CharacterSet(charactersIn: "/"))) ?? site
-        guard let url = URL(string: "\(RipulDomain.llmProxyURL)/v1/cms-bookings/\(enc)/quote") else { throw Refusal(errorDescription: "Something went wrong.") }
-        var request = URLRequest(url: url)
-        request.httpMethod = "POST"
-        request.setValue("application/json", forHTTPHeaderField: "Content-Type")
-        struct Body: Encodable { var arrival: String; var departure: String; var units: [Stay] }
-        request.httpBody = try JSONEncoder().encode(Body(arrival: arrival, departure: departure, units: units))
-        let (data, response) = try await URLSession.shared.data(for: request)
-        guard (response as? HTTPURLResponse)?.statusCode == 200 else {
-            struct Failure: Decodable { var error: String? }
-            let words = (try? JSONDecoder().decode(Failure.self, from: data))?.error
-            throw Refusal(errorDescription: words ?? "Something went wrong. Nothing has been charged.")
+    private func pay() async {
+        let request = chosen
+        guard !request.isEmpty, guest.isComplete(acceptedTerms: acceptedTerms) else { return }
+        paying = true
+        error = nil
+        do {
+            let result = try await CmsBookingQuote.startCheckout(
+                site: site,
+                arrival: arrival,
+                departure: departure,
+                units: request,
+                guest: guest
+            )
+            guard let checkoutURL = CmsBookingQuote.safeExternalURL(result.url) else {
+                error = "Payment link was not valid. Nothing has been charged."
+                paying = false
+                return
+            }
+            startOrderPolling(orderId: result.orderId, token: result.token, maxAttempts: 90)
+            let opened = safari.open(checkoutURL) { [site] in
+                // User dismissed Safari: do a focused final check in case Stripe just confirmed.
+                Task { @MainActor in
+                    await finishPollingAfterDismiss(site: site, orderId: result.orderId, token: result.token)
+                }
+            }
+            if !opened {
+                pollTask?.cancel()
+                error = "Payment link could not be opened. Nothing has been charged."
+                paying = false
+            }
+        } catch {
+            self.error = error.localizedDescription
+            paying = false
         }
-        return try JSONDecoder().decode(CmsBookingQuote.self, from: data)
     }
 
-    /// Minor units as money, as the web's `Intl.NumberFormat('en-GB', currency)`.
-    static func money(_ minor: Int, _ currency: String) -> String {
-        let f = NumberFormatter()
-        f.numberStyle = .currency
-        f.locale = Locale(identifier: "en_GB")
-        f.currencyCode = currency.uppercased()
-        return f.string(from: NSNumber(value: Double(minor) / 100)) ?? "\(minor)"
+    private func startOrderPolling(orderId: String, token: String, maxAttempts: Int) {
+        pollTask?.cancel()
+        pollTask = Task { @MainActor in
+            for _ in 0..<maxAttempts {
+                try? await Task.sleep(nanoseconds: 2_000_000_000)
+                guard !Task.isCancelled else { return }
+                if let order = try? await CmsBookingQuote.orderStatus(site: site, orderId: orderId, token: token) {
+                    guard !Task.isCancelled else { return }
+                    if order.isSettled {
+                        onOrderUpdate(order)
+                        paying = false
+                        safari.dismiss()
+                        return
+                    }
+                    if order.status == "paid" {
+                        onOrderUpdate(order)
+                    }
+                }
+            }
+        }
     }
 
-    /// "Thu 5 Nov 2026".
-    static func day(_ iso: String) -> String {
-        guard let date = CmsAvailability.date(String(iso.prefix(10))) else { return iso }
-        let f = DateFormatter(); f.calendar = CmsCalendar.current; f.timeZone = TimeZone(secondsFromGMT: 0); f.dateFormat = "EEE d MMM yyyy"
-        return f.string(from: date)
+    private func finishPollingAfterDismiss(site: String, orderId: String, token: String) async {
+        pollTask?.cancel()
+        pollTask = nil
+        for attempt in 0..<8 {
+            if attempt > 0 { try? await Task.sleep(nanoseconds: 1_500_000_000) }
+            guard !Task.isCancelled else { return }
+            guard let order = try? await CmsBookingQuote.orderStatus(site: site, orderId: orderId, token: token) else {
+                break
+            }
+            onOrderUpdate(order)
+            if order.isSettled || (order.status != "paid" && attempt >= 1) {
+                break
+            }
+        }
+        paying = false
     }
 }
+
+/// Native twin of `OrderBanner` (AvailabilityCheckout.tsx): shown above the
+/// availability calendar when returning from Stripe Checkout.
+struct CmsBookingOrderBanner: View {
+    let order: CmsBookingOrderStatus
+    var onClose: () -> Void
+
+    var body: some View {
+        let names = order.stays.map(\.label).joined(separator: " and ")
+        let dates = "\(CmsBookingQuote.day(order.arrival)) to \(CmsBookingQuote.day(order.departure))"
+        if order.isConfirmed {
+            let verb = order.stays.count > 1 ? "are" : "is"
+            let balance = order.balanceMinor > 0 && order.balanceDueOn != nil
+                ? ", and the balance of \(CmsBookingQuote.money(order.balanceMinor, order.currency)) will be taken on \(CmsBookingQuote.day(order.balanceDueOn!))"
+                : ""
+            CmsBookingNotice(
+                kind: .success,
+                title: "Thank you, \(order.guestFirstName).",
+                lines: ["\(names) \(verb) booked for \(dates). You paid \(CmsBookingQuote.money(order.paidNowMinor, order.currency))\(balance). A receipt is on its way to \(order.guestEmail)."],
+                onClose: onClose
+            )
+            .cmsInspectorID("Cms.availabilityCalendar.orderBanner")
+        } else if order.status == "paid" || order.status == "awaiting_payment" {
+            CmsBookingNotice(
+                kind: .info,
+                title: "Payment received, confirming \(names) for \(dates)…",
+                onClose: onClose
+            )
+            .cmsInspectorID("Cms.availabilityCalendar.orderBanner")
+        } else if order.status == "refunded" {
+            CmsBookingNotice(
+                kind: .warning,
+                title: "Your payment arrived after the hold ran out, so it has been refunded in full. Please choose your dates again.",
+                onClose: onClose
+            )
+            .cmsInspectorID("Cms.availabilityCalendar.orderBanner")
+        } else {
+            let suffix = order.status == "released" ? " and the dates are available again" : ""
+            CmsBookingNotice(
+                kind: .info,
+                title: "Payment was not completed, so nothing has been charged\(suffix).",
+                onClose: onClose
+            )
+            .cmsInspectorID("Cms.availabilityCalendar.orderBanner")
+        }
+    }
+}
+
 /// The web's ReturningGuest (AvailabilityCheckout.tsx), on a site that signs in
 /// by an emailed code: signed out, "Booked with us before? Sign in and we will
 /// fill in your details", opening the app's sign-in sheet (the chosen stay is
-/// kept); signed in, who they are and "Not you?". The web's "Your details are
-/// filled in from your last booking" waits for the details step, which the app
-/// doesn't have yet.
+/// kept); signed in, who they are and "Not you?".
 private struct CmsReturningGuest: View {
     @ObservedObject var signIn: CmsSiteSignIn
+    var filled: Bool = false
     let open: () -> Void
     @EnvironmentObject private var runtime: CmsRuntime
 
     var body: some View {
         Group {
             if let email = signIn.email {
-                Text(Self.line("Signed in as \(email). ", lead: runtime.theme.textSecondary, link: "Not you?", linkColour: runtime.theme.primary))
+                let note = filled ? " Your details are filled in from your last booking. " : " "
+                Text(Self.line("Signed in as \(email).\(note)", lead: runtime.theme.textSecondary, link: "Not you?", linkColour: runtime.theme.primary))
                     .cmsSiteFont("body2", 14, relativeTo: .subheadline)
                     .onTapGesture { Task { await signIn.signOut() } }
                     .accessibilityElement(children: .ignore)

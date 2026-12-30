@@ -80,6 +80,19 @@ private struct NativeChatFileReferenceGroup: Identifiable {
 /// - User bubbles with swipe-to-reply, reply quotes, attachments, context tags, and group avatars
 /// - Assistant cards with respondent model/token/cost metadata disclosure and action lozenges
 /// - Conversation time/day gaps, user notes/artefact references, system status, errors, and CLI seams
+/// Non-observed reference box holding the latest working-panel classifications for
+/// iOS's owned list so streaming classification updates never re-evaluate `NativeChatView.body`.
+@MainActor
+private final class NativeChatWorkingIdsBox {
+    var workingImageRowIds: Set<String>
+    var workingUpdateRowIds: Set<String>
+
+    init(workingImageRowIds: Set<String> = [], workingUpdateRowIds: Set<String> = []) {
+        self.workingImageRowIds = workingImageRowIds
+        self.workingUpdateRowIds = workingUpdateRowIds
+    }
+}
+
 @available(iOS 16.0, macOS 14.0, *)
 public struct NativeChatView: View {
     @ObservedObject private var store: NativeChatMessageStore
@@ -127,6 +140,8 @@ public struct NativeChatView: View {
     /// Bumped as the banner changes while the macOS SwiftUI scroller draws it in this body.
     @State private var bannerRevision = 0
     @State private var displayedRows: [NativeChatRow]
+    @State private var displayedWorkingImageIds: Set<String>
+    @State private var displayedWorkingUpdateIds: Set<String>
     /// Made once for the view's life, with its coordinator: `StateObject` runs
     /// its closure only the first time. A coordinator made in `init` was made,
     /// and given every row, each time the screen above was drawn again (any
@@ -147,6 +162,10 @@ public struct NativeChatView: View {
     /// How thinking is shown, the page's setting. Handed to each row rather
     /// than read from the environment, so the rows' `.equatable()` gate sees it.
     @State private var thinkingMode: ThinkingDisplayMode
+    /// How working screenshots (tool-result images, not deliberate `presentImages`) are shown.
+    @State private var workingImagesMode: ThinkingDisplayMode
+    /// How mid-turn working status updates (non-direct progress narration) are shown.
+    @State private var statusUpdatesMode: ThinkingDisplayMode
     /// Correlation IDs of pinned messages in the active chat. Kept in view state
     /// so `NativeChatList` invalidates only rows whose pin state flips.
     @State private var pinnedMessageIds: Set<String>
@@ -174,6 +193,8 @@ public struct NativeChatView: View {
     @State private var ownedRowsEmpty: Bool
     /// Maps raw row IDs absorbed into a coalesced row -> their emitted row ID.
     @State private var ownedRowIdMap: [String: String]
+    /// Latest working-screenshot / working-update row IDs for `ownedListContent.makeRow`.
+    @State private var ownedWorkingIds: NativeChatWorkingIdsBox
     #endif
 
     public init(store: NativeChatMessageStore, bridge: AgentBridge? = nil, topInset: CGFloat = 0, bottomInset: CGFloat = 0) {
@@ -197,13 +218,19 @@ public struct NativeChatView: View {
         self.onInsertPrompt = onInsertPrompt
         self.onLoadMore = onLoadMore
         let initialThinkingMode = bridge?.navigationStore.thinkingDisplayMode ?? .open
+        let initialWorkingImagesMode = bridge?.navigationStore.workingImagesDisplayMode ?? .open
+        let initialStatusUpdatesMode = bridge?.navigationStore.statusUpdatesDisplayMode ?? .open
         let initialFilter = NativeChatPresentationFilter.filter(
             store.rows,
             presentation: store.presentation,
-            thinkingMode: initialThinkingMode
+            thinkingMode: initialThinkingMode,
+            workingImagesMode: initialWorkingImagesMode,
+            statusUpdatesMode: initialStatusUpdatesMode
         )
         let initialRows = initialFilter.rows
         self._thinkingMode = State(initialValue: initialThinkingMode)
+        self._workingImagesMode = State(initialValue: initialWorkingImagesMode)
+        self._statusUpdatesMode = State(initialValue: initialStatusUpdatesMode)
         self._pinnedMessageIds = State(initialValue: bridge?.chatPins.pinnedMessageIds(for: store.currentChatId) ?? [])
         self._loadMore = State(initialValue: NativeChatLoadMoreState(truncatedCount: store.truncatedCount))
         self._bannerShown = State(initialValue: store.truncatedCount > 0)
@@ -212,11 +239,17 @@ public struct NativeChatView: View {
         self._ownedRows = State(initialValue: NativeChatOwnedRows(rows: initialRows))
         self._ownedRowsEmpty = State(initialValue: initialRows.isEmpty)
         self._ownedRowIdMap = State(initialValue: initialFilter.sourceToEmittedId)
+        self._ownedWorkingIds = State(initialValue: NativeChatWorkingIdsBox(
+            workingImageRowIds: initialFilter.workingImageRowIds,
+            workingUpdateRowIds: initialFilter.workingUpdateRowIds
+        ))
         #if !targetEnvironment(macCatalyst)
         self._ownedRailEdges = State(initialValue: syncsMainChat ? SystemTabRail.initialChatRailEdges(in: bridge?.hostingWindow) : [])
         #endif
         #else
         self._displayedRows = State(initialValue: initialRows)
+        self._displayedWorkingImageIds = State(initialValue: initialFilter.workingImageRowIds)
+        self._displayedWorkingUpdateIds = State(initialValue: initialFilter.workingUpdateRowIds)
         self._windowBand = StateObject(wrappedValue: NativeChatWindowBand(rows: initialRows))
         #endif
     }
@@ -340,22 +373,19 @@ public struct NativeChatView: View {
                 let mode = ThinkingDisplayMode(setting: setting)
                 guard mode != thinkingMode else { return }
                 thinkingMode = mode
-                #if os(iOS)
-                publishOwnedRows(store.rows, forceRefresh: true)
-                #else
-                // Re-key the row heights before the rows redraw, as a text size
-                // change does, so the row being read stays where it is.
-                scrollCoordinator.windowTextMetrics = Self.windowMetrics(windowTextSize, mode)
-                let filtered = NativeChatPresentationFilter.visibleRows(
-                    store.rows,
-                    presentation: store.presentation,
-                    thinkingMode: mode
-                )
-                if displayedRows != filtered {
-                    displayedRows = filtered
-                    scrollCoordinator.updateWindowRows(filtered)
-                }
-                #endif
+                applyPanelModeChange()
+            }
+            .onReceive(workingImagesSettings) { setting in
+                let mode = ThinkingDisplayMode(setting: setting)
+                guard mode != workingImagesMode else { return }
+                workingImagesMode = mode
+                applyPanelModeChange()
+            }
+            .onReceive(statusUpdatesSettings) { setting in
+                let mode = ThinkingDisplayMode(setting: setting)
+                guard mode != statusUpdatesMode else { return }
+                statusUpdatesMode = mode
+                applyPanelModeChange()
             }
     }
 
@@ -381,7 +411,7 @@ public struct NativeChatView: View {
             scrollCoordinator.topInset = inset
         }
         .onChange(of: windowTextSize) { _, size in
-            scrollCoordinator.windowTextMetrics = Self.windowMetrics(size, thinkingMode)
+            scrollCoordinator.windowTextMetrics = Self.windowMetrics(size, thinkingMode, workingImagesMode, statusUpdatesMode)
         }
         .accessibilityIdentifier("NativeChatView.scroller")
         #endif
@@ -401,6 +431,43 @@ public struct NativeChatView: View {
         bridge?.navigationStore.$showThinkingMode.eraseToAnyPublisher() ?? Empty().eraseToAnyPublisher()
     }
 
+    private var workingImagesSettings: AnyPublisher<String, Never> {
+        bridge?.navigationStore.$showWorkingImagesMode.eraseToAnyPublisher() ?? Empty().eraseToAnyPublisher()
+    }
+
+    private var statusUpdatesSettings: AnyPublisher<String, Never> {
+        bridge?.navigationStore.$showStatusUpdatesMode.eraseToAnyPublisher() ?? Empty().eraseToAnyPublisher()
+    }
+
+    private func applyPanelModeChange() {
+        #if os(iOS)
+        listHandle.scroller?.update(ownedListContent)
+        publishOwnedRows(store.rows, forceRefresh: true)
+        #else
+        // Re-key the row heights before the rows redraw, as a text size
+        // change does, so the row being read stays where it is.
+        scrollCoordinator.windowTextMetrics = Self.windowMetrics(
+            windowTextSize,
+            thinkingMode,
+            workingImagesMode,
+            statusUpdatesMode
+        )
+        let filtered = NativeChatPresentationFilter.filter(
+            store.rows,
+            presentation: store.presentation,
+            thinkingMode: thinkingMode,
+            workingImagesMode: workingImagesMode,
+            statusUpdatesMode: statusUpdatesMode
+        )
+        displayedWorkingImageIds = filtered.workingImageRowIds
+        displayedWorkingUpdateIds = filtered.workingUpdateRowIds
+        if displayedRows != filtered.rows {
+            displayedRows = filtered.rows
+            scrollCoordinator.updateWindowRows(filtered.rows)
+        }
+        #endif
+    }
+
     /// Pinned message IDs for the active chat as `bridge.chatPins` updates.
     private var pinnedIdsUpdates: AnyPublisher<Set<String>, Never> {
         bridge?.chatPins.$pinnedMessageIds.eraseToAnyPublisher() ?? Empty().eraseToAnyPublisher()
@@ -416,10 +483,15 @@ public struct NativeChatView: View {
     }
 
     /// Everything besides width and scale that sets how tall rows draw: the
-    /// text size and how thinking is shown. The window's height ledger is keyed
-    /// by it, so a change to either measures rows again.
-    private static func windowMetrics(_ textSize: DynamicTypeSize, _ thinking: ThinkingDisplayMode) -> String {
-        "\(textSize)|thinking:\(thinking.rawValue)"
+    /// text size and how inline panels are shown. The window's height ledger is
+    /// keyed by it, so a change to any of them measures rows again.
+    private static func windowMetrics(
+        _ textSize: DynamicTypeSize,
+        _ thinking: ThinkingDisplayMode,
+        _ workingImages: ThinkingDisplayMode = .open,
+        _ statusUpdates: ThinkingDisplayMode = .open
+    ) -> String {
+        "\(textSize)|thinking:\(thinking.rawValue)|img:\(workingImages.rawValue)|upd:\(statusUpdates.rawValue)"
     }
 
     private var resolvedInsertPrompt: (@MainActor (String) -> Void)? {
@@ -604,8 +676,10 @@ public struct NativeChatView: View {
         content.bottomInset = bottomInset
         content.leadingGutter = ownedRailEdges.contains(.leading) ? 0 : RailGutters.standard
         content.trailingGutter = ownedRailEdges.contains(.trailing) ? 0 : RailGutters.standard
-        content.textMetrics = Self.windowMetrics(windowTextSize, thinkingMode)
-        let store = store, bridge = bridge, actions = rowActions, thinking = thinkingMode
+        content.textMetrics = Self.windowMetrics(windowTextSize, thinkingMode, workingImagesMode, statusUpdatesMode)
+        let store = store, bridge = bridge, actions = rowActions
+        let thinking = thinkingMode, workingImages = workingImagesMode, statusUpdates = statusUpdatesMode
+        let workingIds = ownedWorkingIds
         let presentation = store.presentation
         let toolbar = activeToolbarMessageId, highlighted = highlightedMessageId
         let pinned = pinnedMessageIds
@@ -617,6 +691,10 @@ public struct NativeChatView: View {
                 isHighlighted: highlighted == row.id,
                 isPinned: isPinned,
                 thinkingMode: thinking,
+                workingImagesMode: workingImages,
+                statusUpdatesMode: statusUpdates,
+                isWorkingImages: workingIds.workingImageRowIds.contains(row.id),
+                isWorkingUpdate: workingIds.workingUpdateRowIds.contains(row.id),
                 presentation: presentation,
                 store: store,
                 bridge: bridge,
@@ -736,7 +814,9 @@ public struct NativeChatView: View {
         let filtered = NativeChatPresentationFilter.filter(
             rawRows,
             presentation: store.presentation,
-            thinkingMode: thinkingMode
+            thinkingMode: thinkingMode,
+            workingImagesMode: workingImagesMode,
+            statusUpdatesMode: statusUpdatesMode
         )
         let rows = filtered.rows
         let chatId = store.currentChatId
@@ -750,17 +830,26 @@ public struct NativeChatView: View {
         // The rows that changed since the list last took rows, from the store (nil: any
         // may have, compare them all). Map absorbed IDs to their coalesced row ID so
         // incremental updates still reach merged tool/thinking bursts.
+        let prevWorkingImages = ownedWorkingIds.workingImageRowIds
+        let prevWorkingUpdates = ownedWorkingIds.workingUpdateRowIds
+        let flippedWorkingIds = prevWorkingImages.symmetricDifference(filtered.workingImageRowIds)
+            .union(prevWorkingUpdates.symmetricDifference(filtered.workingUpdateRowIds))
+        ownedWorkingIds.workingImageRowIds = filtered.workingImageRowIds
+        ownedWorkingIds.workingUpdateRowIds = filtered.workingUpdateRowIds
         let rawChanged = forceRefresh ? nil : store.consumeDirtyRowIds()
         let previousIdMap = ownedRowIdMap
         let newIdMap = filtered.sourceToEmittedId
         let changed: Set<String>? = rawChanged.map { ids in
             var mapped = Set<String>()
-            mapped.reserveCapacity(ids.count)
+            mapped.reserveCapacity(ids.count + flippedWorkingIds.count)
             for id in ids {
                 mapped.insert(newIdMap[id] ?? id)
                 if let prev = previousIdMap[id], prev != (newIdMap[id] ?? id) {
                     mapped.insert(prev)
                 }
+            }
+            for id in flippedWorkingIds {
+                mapped.insert(newIdMap[id] ?? id)
             }
             return mapped
         }
@@ -915,11 +1004,16 @@ public struct NativeChatView: View {
         if !isHydration { rowActions.rowStateRegistry.clear() }
         scrollCoordinator.resetForChatSwitch()
         displayedTruncatedCount = store.truncatedCount
-        displayedRows = NativeChatPresentationFilter.visibleRows(
+        let filtered = NativeChatPresentationFilter.filter(
             store.rows,
             presentation: store.presentation,
-            thinkingMode: thinkingMode
+            thinkingMode: thinkingMode,
+            workingImagesMode: workingImagesMode,
+            statusUpdatesMode: statusUpdatesMode
         )
+        displayedWorkingImageIds = filtered.workingImageRowIds
+        displayedWorkingUpdateIds = filtered.workingUpdateRowIds
+        displayedRows = filtered.rows
         // The window takes the new chat's rows before it plans its end, so the
         // last chat's tail is never the band the new chat opens on.
         scrollCoordinator.updateWindowRows(displayedRows)
@@ -932,14 +1026,18 @@ public struct NativeChatView: View {
         listHandle.scroller?.update(ownedListContent)
         publishOwnedRows(store.rows, forceRefresh: true)
         #else
-        let filtered = NativeChatPresentationFilter.visibleRows(
+        let filtered = NativeChatPresentationFilter.filter(
             store.rows,
             presentation: store.presentation,
-            thinkingMode: thinkingMode
+            thinkingMode: thinkingMode,
+            workingImagesMode: workingImagesMode,
+            statusUpdatesMode: statusUpdatesMode
         )
-        if displayedRows != filtered {
-            displayedRows = filtered
-            scrollCoordinator.updateWindowRows(filtered)
+        displayedWorkingImageIds = filtered.workingImageRowIds
+        displayedWorkingUpdateIds = filtered.workingUpdateRowIds
+        if displayedRows != filtered.rows {
+            displayedRows = filtered.rows
+            scrollCoordinator.updateWindowRows(filtered.rows)
         }
         #endif
     }
@@ -1014,11 +1112,14 @@ public struct NativeChatView: View {
         if displayedTruncatedCount != store.truncatedCount { displayedTruncatedCount = store.truncatedCount }
         publishOwnedRows(rawRows)
         #else
-        let newRows = NativeChatPresentationFilter.visibleRows(
+        let filtered = NativeChatPresentationFilter.filter(
             rawRows,
             presentation: store.presentation,
-            thinkingMode: thinkingMode
+            thinkingMode: thinkingMode,
+            workingImagesMode: workingImagesMode,
+            statusUpdatesMode: statusUpdatesMode
         )
+        let newRows = filtered.rows
         if scrollCoordinator.shouldHoldRowPublication {
             store.invalidateDirtyRowTracking()
             scrollCoordinator.scheduleFlushHeldRowsAtRest()
@@ -1030,6 +1131,12 @@ public struct NativeChatView: View {
         }
         if displayedTruncatedCount != store.truncatedCount {
             displayedTruncatedCount = store.truncatedCount
+        }
+        if displayedWorkingImageIds != filtered.workingImageRowIds {
+            displayedWorkingImageIds = filtered.workingImageRowIds
+        }
+        if displayedWorkingUpdateIds != filtered.workingUpdateRowIds {
+            displayedWorkingUpdateIds = filtered.workingUpdateRowIds
         }
         if displayedRows != newRows {
             displayedRows = newRows
@@ -1124,7 +1231,7 @@ public struct NativeChatView: View {
         store.announcesRowChanges = true
         scrollCoordinator.bindRowStateRegistry(rowActions.rowStateRegistry)
         scrollCoordinator.configureWindow(rows: displayedRows, publication: windowBand)
-        scrollCoordinator.windowTextMetrics = Self.windowMetrics(windowTextSize, thinkingMode)
+        scrollCoordinator.windowTextMetrics = Self.windowMetrics(windowTextSize, thinkingMode, workingImagesMode, statusUpdatesMode)
         scrollCoordinator.shownAt = Date()
         // The web chat can change the setting (its panels' close button folds
         // them all) while this view is away; catch up whenever it is shown.
@@ -1199,6 +1306,10 @@ public struct NativeChatView: View {
                 isHighlighted: highlightedMessageId == row.id,
                 isPinned: Self.rowWholeMessageId(row).map { pinnedMessageIds.contains($0) } ?? false,
                 thinkingMode: thinkingMode,
+                workingImagesMode: workingImagesMode,
+                statusUpdatesMode: statusUpdatesMode,
+                isWorkingImages: displayedWorkingImageIds.contains(row.id),
+                isWorkingUpdate: displayedWorkingUpdateIds.contains(row.id),
                 presentation: presentation,
                 store: store,
                 bridge: bridge,
@@ -1400,7 +1511,9 @@ public struct NativeChatView: View {
         NativeChatPresentationFilter.visibleRows(
             store.rows,
             presentation: store.presentation,
-            thinkingMode: thinkingMode
+            thinkingMode: thinkingMode,
+            workingImagesMode: workingImagesMode,
+            statusUpdatesMode: statusUpdatesMode
         )
     }
 
@@ -1668,6 +1781,10 @@ struct NativeChatRowContainerView: View, Equatable {
     let isHighlighted: Bool
     var isPinned: Bool = false
     var thinkingMode: ThinkingDisplayMode = .open
+    var workingImagesMode: ThinkingDisplayMode = .open
+    var statusUpdatesMode: ThinkingDisplayMode = .open
+    var isWorkingImages: Bool = false
+    var isWorkingUpdate: Bool = false
     var presentation: NativeChatPresentationConfig = .default
     let store: NativeChatMessageStore
     let bridge: AgentBridge?
@@ -1683,6 +1800,10 @@ struct NativeChatRowContainerView: View, Equatable {
             && lhs.isHighlighted == rhs.isHighlighted
             && lhs.isPinned == rhs.isPinned
             && lhs.thinkingMode == rhs.thinkingMode
+            && lhs.workingImagesMode == rhs.workingImagesMode
+            && lhs.statusUpdatesMode == rhs.statusUpdatesMode
+            && lhs.isWorkingImages == rhs.isWorkingImages
+            && lhs.isWorkingUpdate == rhs.isWorkingUpdate
             && lhs.presentation == rhs.presentation
     }
 
@@ -1692,6 +1813,14 @@ struct NativeChatRowContainerView: View, Equatable {
     private func setThinkingMode(_ mode: ThinkingDisplayMode) {
         guard let bridge else { return }
         Task { await bridge.setShowThinking(mode.rawValue) }
+    }
+
+    private func setWorkingImagesMode(_ mode: ThinkingDisplayMode) {
+        bridge?.setShowWorkingImages(mode.rawValue)
+    }
+
+    private func setStatusUpdatesMode(_ mode: ThinkingDisplayMode) {
+        bridge?.setShowStatusUpdates(mode.rawValue)
     }
 
     var body: some View {
@@ -1717,7 +1846,13 @@ struct NativeChatRowContainerView: View, Equatable {
                 bridge: bridge,
                 presentation: presentation,
                 thinkingMode: thinkingMode,
-                onSetThinkingMode: setThinkingMode
+                workingImagesMode: workingImagesMode,
+                statusUpdatesMode: statusUpdatesMode,
+                onSetThinkingMode: setThinkingMode,
+                onSetWorkingImagesMode: setWorkingImagesMode,
+                onSetStatusUpdatesMode: setStatusUpdatesMode,
+                onZoomImage: { images, index in actions.onZoomImage?(images, index) },
+                onOpenCompare: { images, index in actions.onOpenCompare?(images, index) }
             )
         case .thinking(let msg):
             // Draws nothing when thinking is hidden; the window then treats
@@ -1764,7 +1899,11 @@ struct NativeChatRowContainerView: View, Equatable {
                 isHighlighted: isHighlighted,
                 isPinned: isPinned,
                 thinkingMode: thinkingMode,
+                isWorkingImages: isWorkingImages,
+                isWorkingUpdate: isWorkingUpdate,
                 onSetThinkingMode: setThinkingMode,
+                onSetWorkingImagesMode: setWorkingImagesMode,
+                onSetStatusUpdatesMode: setStatusUpdatesMode,
                 onToggleToolbar: { actions.onToggleToolbar?(msg.id) },
                 onReply: actions.onReply.map { cb in { cb(msg.wholeMessage) } },
                 onZoomImage: { images, index in actions.onZoomImage?(images, index) },
@@ -1833,12 +1972,20 @@ struct NativeToolGroupRowView: View {
     let bridge: AgentBridge?
     var presentation: NativeChatPresentationConfig = .default
     var thinkingMode: ThinkingDisplayMode = .open
+    var workingImagesMode: ThinkingDisplayMode = .open
+    var statusUpdatesMode: ThinkingDisplayMode = .open
     var onSetThinkingMode: (ThinkingDisplayMode) -> Void = { _ in }
+    var onSetWorkingImagesMode: (ThinkingDisplayMode) -> Void = { _ in }
+    var onSetStatusUpdatesMode: (ThinkingDisplayMode) -> Void = { _ in }
+    var onZoomImage: ([NativeChatImageAttachment], Int) -> Void = { _, _ in }
+    var onOpenCompare: (([NativeChatImageAttachment], Int) -> Void)? = nil
 
     @Environment(\.nativeChatRowStateContext) private var rowStateContext
     @Environment(\.nativeChatRowPresence) private var rowPresence
     @State private var fallbackStoreHolder = LazyToolStripStoreHolder()
     @NativeRowState("thinking.isExpanded") private var isFoldedThinkingExpanded = false
+    @NativeRowState("screenshots.isExpanded") private var isFoldedScreenshotsExpanded = false
+    @NativeRowState("updates.isExpanded") private var isFoldedUpdatesExpanded = false
 
     private var activeStripStore: NativeToolStripStore {
         rowStateContext.registry?.toolStripStore(forRow: rowStateContext.rowId, group: group)
@@ -1847,6 +1994,14 @@ struct NativeToolGroupRowView: View {
 
     private var showsFoldedThinking: Bool {
         !group.foldedThinking.isEmpty && !presentation.hidesThinking && thinkingMode == .folded
+    }
+
+    private var showsFoldedScreenshots: Bool {
+        !group.foldedScreenshots.isEmpty && workingImagesMode == .folded
+    }
+
+    private var showsFoldedUpdates: Bool {
+        !group.foldedUpdates.isEmpty && statusUpdatesMode == .folded
     }
 
     private var hasStreamingFoldedThinking: Bool {
@@ -1865,6 +2020,45 @@ struct NativeToolGroupRowView: View {
                 }
             }
         )
+    }
+
+    private var extraAccessories: [NativeToolStripActivityAccessory] {
+        var items: [NativeToolStripActivityAccessory] = []
+        if showsFoldedScreenshots {
+            let count = group.totalFoldedScreenshotCount
+            items.append(NativeToolStripActivityAccessory(
+                id: "screenshots",
+                symbol: "photo.stack",
+                title: count == 1 ? "Screenshot" : "Screenshots",
+                count: count,
+                isExpanded: isFoldedScreenshotsExpanded,
+                accessibilityBase: count == 1 ? "working screenshot" : "working screenshots",
+                accessibilityIdentifier: "NativeChat.workingImages.toggle",
+                onToggle: {
+                    withAnimation(.easeInOut(duration: 0.18)) {
+                        isFoldedScreenshotsExpanded.toggle()
+                    }
+                }
+            ))
+        }
+        if showsFoldedUpdates {
+            let count = group.foldedUpdates.count
+            items.append(NativeToolStripActivityAccessory(
+                id: "updates",
+                symbol: "text.bubble",
+                title: count == 1 ? "Update" : "Updates",
+                count: count,
+                isExpanded: isFoldedUpdatesExpanded,
+                accessibilityBase: count == 1 ? "status update" : "status updates",
+                accessibilityIdentifier: "NativeChat.statusUpdates.toggle",
+                onToggle: {
+                    withAnimation(.easeInOut(duration: 0.18)) {
+                        isFoldedUpdatesExpanded.toggle()
+                    }
+                }
+            ))
+        }
+        return items
     }
 
     private var hiddenWorkingLabel: String {
@@ -1888,19 +2082,24 @@ struct NativeToolGroupRowView: View {
 
     private var expandedToolsBody: some View {
         let stripStore = activeStripStore
+        let extra = extraAccessories
         return VStack(alignment: .leading, spacing: 8) {
             if !group.tools.isEmpty {
                 if presentation.toolCallSummaryLayout == "list" {
                     verticalToolListView
-                    if let accessory = thinkingAccessory {
-                        standaloneThinkingPillRow(accessory)
+                    if thinkingAccessory != nil || !extra.isEmpty {
+                        standalonePillsRow(thinking: thinkingAccessory, extra: extra)
                     }
                 } else {
-                    NativeToolStripContent(store: stripStore, thinkingAccessory: thinkingAccessory)
-                        .frame(minHeight: 44)
+                    NativeToolStripContent(
+                        store: stripStore,
+                        thinkingAccessory: thinkingAccessory,
+                        extraAccessories: extra
+                    )
+                    .frame(minHeight: 44)
                 }
-            } else if let accessory = thinkingAccessory {
-                standaloneThinkingPillRow(accessory)
+            } else if thinkingAccessory != nil || !extra.isEmpty {
+                standalonePillsRow(thinking: thinkingAccessory, extra: extra)
             }
 
             if showsFoldedThinking && isFoldedThinkingExpanded {
@@ -1910,6 +2109,32 @@ struct NativeToolGroupRowView: View {
                     onCollapse: {
                         withAnimation(.easeInOut(duration: 0.18)) {
                             isFoldedThinkingExpanded = false
+                        }
+                    }
+                )
+            }
+
+            if showsFoldedScreenshots && isFoldedScreenshotsExpanded {
+                NativeFoldedScreenshotsPanel(
+                    screenshots: group.foldedScreenshots,
+                    onPinOpen: { onSetWorkingImagesMode(.open) },
+                    onCollapse: {
+                        withAnimation(.easeInOut(duration: 0.18)) {
+                            isFoldedScreenshotsExpanded = false
+                        }
+                    },
+                    onZoomImage: onZoomImage,
+                    onOpenCompare: onOpenCompare
+                )
+            }
+
+            if showsFoldedUpdates && isFoldedUpdatesExpanded {
+                NativeFoldedUpdatesPanel(
+                    updates: group.foldedUpdates,
+                    onPinOpen: { onSetStatusUpdatesMode(.open) },
+                    onCollapse: {
+                        withAnimation(.easeInOut(duration: 0.18)) {
+                            isFoldedUpdatesExpanded = false
                         }
                     }
                 )
@@ -1984,18 +2209,53 @@ struct NativeToolGroupRowView: View {
         .accessibilityIdentifier("NativeChat.toolGroup.\(group.id)")
     }
 
-    private func standaloneThinkingPillRow(_ accessory: NativeToolStripThinkingAccessory) -> some View {
-        HStack(spacing: 8) {
-            NativeThinkingPillButton(
-                stepCount: accessory.stepCount,
-                isStreaming: accessory.isStreaming,
-                isExpanded: accessory.isExpanded,
-                surface: .canvas,
-                action: accessory.onToggle
-            )
-            Spacer(minLength: 0)
+    @ViewBuilder
+    private func standalonePillsRow(
+        thinking: NativeToolStripThinkingAccessory?,
+        extra: [NativeToolStripActivityAccessory]
+    ) -> some View {
+        let totalPills = (thinking != nil ? 1 : 0) + extra.count
+        if totalPills > 1 {
+            ScrollView(.horizontal) {
+                ToolStripGlassGroup {
+                    HStack(spacing: 8) {
+                        if let thinking {
+                            NativeThinkingPillButton(
+                                stepCount: thinking.stepCount,
+                                isStreaming: thinking.isStreaming,
+                                isExpanded: thinking.isExpanded,
+                                surface: .canvas,
+                                action: thinking.onToggle
+                            )
+                        }
+                        ForEach(extra) { accessory in
+                            NativeActivityPillButton(accessory: accessory)
+                        }
+                    }
+                }
+                .padding(.trailing, 2)
+                .frame(height: 44)
+            }
+            .scrollIndicators(.hidden)
+            .frame(height: 44)
+        } else {
+            HStack(spacing: 8) {
+                if let thinking {
+                    NativeThinkingPillButton(
+                        stepCount: thinking.stepCount,
+                        isStreaming: thinking.isStreaming,
+                        isExpanded: thinking.isExpanded,
+                        surface: .canvas,
+                        action: thinking.onToggle
+                    )
+                }
+                ForEach(extra) { accessory in
+                    NativeActivityPillButton(accessory: accessory)
+                }
+                Spacer(minLength: 0)
+            }
+            .frame(minHeight: 44)
         }
-        .frame(minHeight: 44)
     }
 
     private var visibleToolsForList: [NativeToolStripItem] {
@@ -2642,6 +2902,206 @@ private struct NativeFoldedThinkingStepsPanel: View {
     }
 }
 
+/// Multi-screenshot folded panel rendered directly beneath a coalesced work burst's
+/// activity strip when the user taps its `Screenshots [N]` pill. Mirrors
+/// `NativeFoldedThinkingStepsPanel` with inline `pin` (keep working screenshots open)
+/// and `chevron.up` (collapse).
+@available(iOS 16.0, macOS 14.0, *)
+private struct NativeFoldedScreenshotsPanel: View {
+    let screenshots: [NativeChatFoldedScreenshot]
+    let onPinOpen: () -> Void
+    let onCollapse: () -> Void
+    let onZoomImage: ([NativeChatImageAttachment], Int) -> Void
+    var onOpenCompare: (([NativeChatImageAttachment], Int) -> Void)? = nil
+
+    @NativeRowState("screenshots.showAll") private var showAll = false
+
+    private static let initialLimit = 12
+
+    private var allImages: [NativeChatImageAttachment] {
+        screenshots.flatMap(\.images)
+    }
+
+    var body: some View {
+        let images = allImages
+        let visibleImages = showAll || images.count <= Self.initialLimit
+            ? images
+            : Array(images.prefix(Self.initialLimit))
+        let hiddenCount = max(0, images.count - visibleImages.count)
+
+        VStack(alignment: .leading, spacing: 10) {
+            HStack(spacing: 6) {
+                Button(action: onCollapse) {
+                    HStack(spacing: 6) {
+                        Image(systemName: "photo.stack")
+                            .font(.ripulIcon(size: 11, weight: .semibold))
+                            .foregroundStyle(.ripul(.textSecondary))
+                        Text(images.count > 1 ? "Working screenshots · \(images.count)" : "Working screenshot")
+                            .font(.ripul(.caption, weight: .semibold))
+                            .foregroundStyle(.ripul(.textSecondary))
+                    }
+                    .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel("Collapse Working Screenshots")
+                Spacer(minLength: 8)
+                Button(action: onPinOpen) {
+                    Image(systemName: "pin")
+                        .font(.ripulIcon(size: 11, weight: .semibold))
+                        .foregroundStyle(.ripul(.textTertiary))
+                        .frame(width: 24, height: 22)
+                        .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel("Keep Working Screenshots Open")
+                .accessibilityIdentifier("NativeChat.workingImages.pin")
+                Button(action: onCollapse) {
+                    Image(systemName: "chevron.up")
+                        .font(.ripulIcon(size: 10, weight: .semibold))
+                        .foregroundStyle(.ripul(.textTertiary))
+                        .frame(width: 24, height: 22)
+                        .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel("Hide Working Screenshots")
+                .accessibilityIdentifier("NativeChat.workingImages.collapse")
+            }
+
+            NativeAssistantImagesView(
+                attachments: visibleImages,
+                onZoomImage: { _, index in onZoomImage(images, index) },
+                onOpenCompare: onOpenCompare.map { cb in { _, index in cb(images, index) } }
+            )
+
+            if hiddenCount > 0 {
+                Button {
+                    withAnimation(.easeInOut(duration: 0.18)) {
+                        showAll = true
+                    }
+                } label: {
+                    Text("Show \(hiddenCount) more \(hiddenCount == 1 ? "screenshot" : "screenshots")")
+                        .font(.ripul(.caption, weight: .medium))
+                        .foregroundStyle(.ripul(.info))
+                        .padding(.vertical, 4)
+                }
+                .buttonStyle(.plain)
+                .accessibilityIdentifier("NativeChat.workingImages.showAll")
+            }
+        }
+        .padding(.leading, 14)
+        .padding([.trailing, .vertical], 11)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(Color.ripul(.text).opacity(0.045), in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+        .overlay(alignment: .leading) {
+            RoundedRectangle(cornerRadius: 1.5)
+                .fill(Color.ripul(.textTertiary).opacity(0.55))
+                .frame(width: 2.5)
+                .padding(.vertical, 6)
+                .padding(.leading, 3)
+        }
+        .accessibilityElement(children: .contain)
+        .accessibilityIdentifier("NativeChat.workingImages.content")
+    }
+}
+
+/// Multi-update folded panel rendered directly beneath a coalesced work burst's
+/// activity strip when the user taps its `Updates [N]` pill. Mirrors
+/// `NativeFoldedThinkingStepsPanel` with inline `pin` (keep status updates open)
+/// and `chevron.up` (collapse).
+@available(iOS 16.0, macOS 14.0, *)
+private struct NativeFoldedUpdatesPanel: View {
+    let updates: [NativeChatFoldedUpdate]
+    let onPinOpen: () -> Void
+    let onCollapse: () -> Void
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            HStack(spacing: 6) {
+                Button(action: onCollapse) {
+                    HStack(spacing: 6) {
+                        Image(systemName: "text.bubble")
+                            .font(.ripulIcon(size: 11, weight: .semibold))
+                            .foregroundStyle(.ripul(.textSecondary))
+                        Text(updates.count > 1 ? "Status updates · \(updates.count)" : "Status update")
+                            .font(.ripul(.caption, weight: .semibold))
+                            .foregroundStyle(.ripul(.textSecondary))
+                    }
+                    .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel("Collapse Status Updates")
+                Spacer(minLength: 8)
+                Button(action: onPinOpen) {
+                    Image(systemName: "pin")
+                        .font(.ripulIcon(size: 11, weight: .semibold))
+                        .foregroundStyle(.ripul(.textTertiary))
+                        .frame(width: 24, height: 22)
+                        .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel("Keep Status Updates Open")
+                .accessibilityIdentifier("NativeChat.statusUpdates.pin")
+                Button(action: onCollapse) {
+                    Image(systemName: "chevron.up")
+                        .font(.ripulIcon(size: 10, weight: .semibold))
+                        .foregroundStyle(.ripul(.textTertiary))
+                        .frame(width: 24, height: 22)
+                        .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel("Hide Status Updates")
+                .accessibilityIdentifier("NativeChat.statusUpdates.collapse")
+            }
+
+            ForEach(Array(updates.enumerated()), id: \.element.id) { index, update in
+                if index > 0 {
+                    Rectangle()
+                        .fill(Color.ripul(.separator).opacity(0.55))
+                        .frame(height: 0.5)
+                }
+                VStack(alignment: .leading, spacing: 4) {
+                    if updates.count > 1 {
+                        HStack(spacing: 5) {
+                            Text("Update \(index + 1)")
+                                .font(.ripul(.caption2, weight: .semibold))
+                                .foregroundStyle(.ripul(.textTertiary))
+                                .monospacedDigit()
+                            if let nextLabel = update.nextActivityLabel, !nextLabel.isEmpty {
+                                Text("·")
+                                    .font(.ripul(.caption2))
+                                    .foregroundStyle(.ripul(.textTertiary))
+                                Text(nextLabel)
+                                    .font(.ripul(.caption2, weight: .medium))
+                                    .foregroundStyle(.ripul(.textSecondary))
+                                    .lineLimit(1)
+                            }
+                        }
+                    }
+                    if !update.content.isEmpty {
+                        NativeChatMarkdownBody(content: update.content)
+                            .nativeChatRowStateScope("update:\(update.id)")
+                            .font(.ripul(.callout))
+                            .foregroundStyle(.ripul(.textSecondary))
+                    }
+                }
+            }
+        }
+        .padding(.leading, 14)
+        .padding([.trailing, .vertical], 11)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(Color.ripul(.text).opacity(0.045), in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+        .overlay(alignment: .leading) {
+            RoundedRectangle(cornerRadius: 1.5)
+                .fill(Color.ripul(.textTertiary).opacity(0.55))
+                .frame(width: 2.5)
+                .padding(.vertical, 6)
+                .padding(.leading, 3)
+        }
+        .accessibilityElement(children: .contain)
+        .accessibilityIdentifier("NativeChat.statusUpdates.content")
+    }
+}
+
 /// A turn's thinking, drawn as the web's `ThinkingPeer` draws it for the same
 /// setting: nothing, a lozenge that opens it, or the whole text under a header.
 @available(iOS 16.0, macOS 14.0, *)
@@ -2855,7 +3315,7 @@ private struct NativeUserMessageRowView: View {
     }
 
     private var showsBubbleAccentTint: Bool {
-        !isAgentOrNotice && message.trainyardJob == nil && message.trainyardNotice == nil
+        !isAgentOrNotice && message.trainyardJob == nil && message.trainyardNotice == nil && message.questionAnswer == nil
     }
 
     /// A tap on the bubble opens or closes its pills; one that opens them is the
@@ -2872,6 +3332,8 @@ private struct NativeUserMessageRowView: View {
                 trainyardJobRow(job)
             } else if let notice = message.trainyardNotice {
                 trainyardNoticeRow(notice)
+            } else if let qa = message.questionAnswer {
+                questionAnswerRow(qa)
             } else if usesSenderTabLayout, let part = message.part, !part.isFirst {
                 partTabBubble(
                     part,
@@ -2981,6 +3443,45 @@ private struct NativeUserMessageRowView: View {
                         .font(.ripul(size: 11, weight: .medium))
                         .tracking(0.11)
                         .foregroundStyle(sender.tintColor)
+                        .lineLimit(1)
+                }
+            }
+            .opacity(pills.shown ? 0 : 1)
+            .animation(pills.shown ? NativeEdgeMetrics.revealSpring : NativeEdgeMetrics.dismissSpring, value: pills.shown)
+            .allowsHitTesting(false)
+            .padding(.leading, 10)
+            .offset(y: -NativeEdgeMetrics.cutInHeight / 2)
+            .accessibilityElement(children: .combine)
+            .accessibilityIdentifier("NativeChat.senderTab.\(message.id)")
+        }
+        .overlay(alignment: .topLeading) { edgeActions(from: .leading) }
+        .overlay(alignment: .bottomTrailing) { edgeTime }
+        .padding(.top, NativeEdgeMetrics.pillHeight / 2)
+        .frame(maxWidth: .infinity, alignment: .leading)
+    }
+
+    @ViewBuilder
+    private func questionAnswerRow(_ qa: NativeQuestionAnswerNotice) -> some View {
+        let cardOutline: Color = isHighlighted ? Color.ripul(.info) : Color.ripul(.separator)
+        NativeQuestionAnswerNoticeCard(
+            notice: qa,
+            deliveryStatus: message.deliveryStatus,
+            isHighlighted: isHighlighted,
+            cornerRadius: bubbleRadius,
+            hasTopSenderTab: true,
+            onJumpToQuestion: { targetId in onScrollToMessage(targetId) },
+            onToggleToolbar: { toggleToolbar(at: $0) }
+        )
+        .overlay(alignment: .topLeading) {
+            NativeEdgeCutIn(edge: .top, ground: Color.ripul(.surface), tint: .clear, outline: cardOutline) {
+                HStack(spacing: 4) {
+                    Image(systemName: qa.tabSymbol)
+                        .font(.ripulIcon(size: 10, weight: .semibold))
+                        .foregroundStyle(qa.accentColor)
+                    Text(qa.tabLabel)
+                        .font(.ripul(size: 11, weight: .medium))
+                        .tracking(0.11)
+                        .foregroundStyle(qa.accentColor)
                         .lineLimit(1)
                 }
             }
@@ -3616,7 +4117,11 @@ private struct NativeAssistantMessageRowView: View {
     let isHighlighted: Bool
     var isPinned: Bool = false
     let thinkingMode: ThinkingDisplayMode
+    var isWorkingImages: Bool = false
+    var isWorkingUpdate: Bool = false
     let onSetThinkingMode: (ThinkingDisplayMode) -> Void
+    var onSetWorkingImagesMode: (ThinkingDisplayMode) -> Void = { _ in }
+    var onSetStatusUpdatesMode: (ThinkingDisplayMode) -> Void = { _ in }
     let onToggleToolbar: () -> Void
     let onReply: (() -> Void)?
     let onZoomImage: ([NativeChatImageAttachment], Int) -> Void
@@ -3687,7 +4192,31 @@ private struct NativeAssistantMessageRowView: View {
 
     var body: some View {
         if isMediaOnly {
-            VStack(alignment: .leading, spacing: 8) {
+            VStack(alignment: .leading, spacing: 6) {
+                if isWorkingImages {
+                    HStack(spacing: 6) {
+                        Image(systemName: "photo.stack")
+                            .font(.ripulIcon(size: 11, weight: .semibold))
+                            .foregroundStyle(.ripul(.textTertiary))
+                        Text(message.imageAttachments.count > 1 ? "Working screenshots" : "Working screenshot")
+                            .font(.ripul(.caption, weight: .semibold))
+                            .foregroundStyle(.ripul(.textTertiary))
+                        Spacer(minLength: 8)
+                        Button {
+                            onSetWorkingImagesMode(.folded)
+                        } label: {
+                            Image(systemName: "xmark")
+                                .font(.ripulIcon(size: 10, weight: .semibold))
+                                .foregroundStyle(.ripul(.textTertiary))
+                                .frame(width: 22, height: 22)
+                                .contentShape(Rectangle())
+                        }
+                        .buttonStyle(.plain)
+                        .accessibilityLabel("Fold Working Screenshots")
+                        .accessibilityIdentifier("NativeChat.workingImages.fold")
+                    }
+                    .padding(.horizontal, 2)
+                }
                 ForEach(message.videoAttachments) { NativeChatVideoView(attachment: $0) }
                 NativeAssistantImagesView(
                     attachments: message.imageAttachments,
@@ -3709,6 +4238,30 @@ private struct NativeAssistantMessageRowView: View {
         let gap: CGFloat = 10
         return VStack(alignment: .leading, spacing: 4) {
             VStack(alignment: .leading, spacing: 10) {
+                if isFirstPart && isWorkingUpdate {
+                    HStack(spacing: 6) {
+                        Image(systemName: "text.bubble")
+                            .font(.ripulIcon(size: 11, weight: .semibold))
+                            .foregroundStyle(.ripul(.textTertiary))
+                        Text("Status update")
+                            .font(.ripul(.caption, weight: .semibold))
+                            .foregroundStyle(.ripul(.textTertiary))
+                        Spacer(minLength: 8)
+                        Button {
+                            onSetStatusUpdatesMode(.folded)
+                        } label: {
+                            Image(systemName: "xmark")
+                                .font(.ripulIcon(size: 10, weight: .semibold))
+                                .foregroundStyle(.ripul(.textTertiary))
+                                .frame(width: 22, height: 22)
+                                .contentShape(Rectangle())
+                        }
+                        .buttonStyle(.plain)
+                        .accessibilityLabel("Fold Status Updates")
+                        .accessibilityIdentifier("NativeChat.statusUpdates.fold")
+                    }
+                }
+
                 // Expandable turn metadata panel (opened via respondent lozenge in toolbar or top notch; 'model' mode only)
                 if isFirstPart, showRespondentMeta, canRevealRespondentMeta, let resp = message.respondent {
                     respondentMetadataPanel(resp)

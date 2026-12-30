@@ -9,16 +9,25 @@ import RipulCmsCore
 /// file's test, so both designers offer the same blocks and settings. Nothing is listed here.
 public struct SiteBlockCatalogue: Sendable {
     public let types: [BlockType]
+    /// Each kind of node a layout is made of, in the order they are offered.
+    let pieces: [Piece]
     private let byType: [String: BlockType]
+    private let byKind: [String: Piece]
 
-    init(types: [BlockType]) {
-        self.types = types
-        byType = Dictionary(types.map { ($0.type, $0) }, uniquingKeysWith: { first, _ in first })
+    /// `form`: what a form is shown as (`SiteForm`). It is no block, and is in no list of them.
+    init(types: [BlockType], pieces: [Piece] = [], form: BlockType? = nil) {
+        (self.types, self.pieces) = (types, pieces)
+        byType = Dictionary((types + [form].compactMap(\.self)).map { ($0.type, $0) }, uniquingKeysWith: { first, _ in first })
+        byKind = Dictionary(pieces.map { ($0.type, $0) }, uniquingKeysWith: { first, _ in first })
     }
 
     init(json: CmsJSON) {
-        self.init(types: (json.objectValue?["blocks"]?.arrayValue ?? []).compactMap { BlockType(json: $0) })
+        let pieces = json.objectValue?.object("pieces"), every = (pieces?["every"]?.arrayValue ?? []).compactMap(Field.init(piece:))
+        self.init(types: (json.objectValue?["blocks"]?.arrayValue ?? []).compactMap { BlockType(json: $0) },
+                  pieces: (pieces?["kinds"]?.arrayValue ?? []).compactMap { Piece(json: $0, every: every) }, form: json.objectValue?["form"].flatMap(BlockType.init(json:)))
     }
+
+    func piece(_ kind: String) -> Piece? { byKind[kind] }
 
     public subscript(type: String) -> BlockType? { byType[type] }
 
@@ -60,7 +69,7 @@ public struct SiteBlockCatalogue: Sendable {
             defaults = object.object("defaultProps") ?? [:]
             defaultChildren = object["defaultChildren"]
             groups = (object["groups"]?.arrayValue ?? []).compactMap(Group.init)
-            fields = (object["fields"]?.arrayValue ?? []).compactMap(Field.init)
+            fields = (object["fields"]?.arrayValue ?? []).compactMap(Field.init(json:)).withRowTextsAsOne
         }
 
         /// The settings that apply to a block set this way, group by group: ones outside any
@@ -94,6 +103,26 @@ public struct SiteBlockCatalogue: Sendable {
         }
     }
 
+    /// A kind of node of a layout: what people call it, and what can be set on it.
+    struct Piece: Sendable {
+        let type: String
+        let label: String
+        let symbol: String
+        /// Others can be put in it.
+        let holds: Bool
+        /// What one that is added starts as. Nil: it isn't offered.
+        let starts: [String: CmsJSON]?
+        let fields: [Field]
+
+        init?(json: CmsJSON, every: [Field]) {
+            guard let object = json.objectValue, let type = object.string("type") else { return nil }
+            (self.type, label, symbol, holds, starts) = (type, object.string("label") ?? type, object.string("symbol") ?? "square", object.bool("holds") ?? false, object.object("starts"))
+            // What every one of them has goes after its own, and a name of its own for the same thing instead.
+            let own = (object["fields"]?.arrayValue ?? []).compactMap(Field.init(piece:)), named = Set(own.map(\.key))
+            fields = own + every.filter { !named.contains($0.key) }
+        }
+    }
+
     public struct Group: Identifiable, Sendable, Equatable {
         public let id: String
         public let label: String
@@ -118,6 +147,12 @@ public struct SiteBlockCatalogue: Sendable {
             case choice([Option], sideBySide: Bool)
             case choices([Option])
             case size, colour, image, format, link, day
+            /// A length in points, or one of these words.
+            case points([Option])
+            /// When something is so. `anyList`: of whichever list it names, and kept as text.
+            case condition(anyList: Bool)
+            /// When another box of the form says so (`SiteAnswer`).
+            case answer
             case typography(without: Set<String>)
             case styledText(multiline: Bool, without: Set<String>)
             case query, mutation, table, grid, columnDefs, columnView, cardView, slot
@@ -160,6 +195,44 @@ public struct SiteBlockCatalogue: Sendable {
             var itemName: String?
             /// On is all it can say. Off, it isn't there.
             var isMark = false
+            /// Its words may have values among them. Nil: they are shown as they are written, whatever is in them.
+            var values: Values?
+            /// For whoever builds the site, and kept apart from what people change.
+            var isAdvanced = false
+            /// Not listed even when it is set, until somebody asks for all there is.
+            var isQuiet = false
+            /// Its parts are settings of their own, each under the heading its form has for it.
+            var isApart = false
+            /// Without it the thing it is a part of is nothing, and goes with it.
+            var isVital = false
+            /// A list with nothing to add to it or take from it: what is in it is there for what it is saved as.
+            var isFixed = false
+        }
+
+        /// What a text's words may have among them, filled in from the row it is drawn for.
+        enum Values: Hashable, Sendable {
+            /// A list's own, as they come: `{pay}`.
+            case plain
+            /// Those written any way (`{pay|£#,##0.00}`), and what is always there (`{today}`).
+            case all
+            /// Only the few its block gives it: `{count}`, how many are chosen.
+            case given([Given])
+
+            /// `"count": ["How many", 3]`: what a person calls it, and what one is like, to show how the text reads.
+            struct Given: Hashable, Sendable {
+                let name: String, label: String, like: CmsJSON
+                func hash(into hasher: inout Hasher) { hasher.combine(name) }
+            }
+
+            init?(_ json: CmsJSON?) {
+                switch json {
+                case .string("plain"): self = .plain
+                case .string("all"): self = .all
+                case .object(let given):
+                    self = .given(given.compactMap { name, about in about.arrayValue.flatMap { about in about.first?.stringValue.map { Given(name: name, label: $0, like: about.last ?? .null) } } }.sorted { $0.label < $1.label })
+                default: return nil
+                }
+            }
         }
 
         public let key: String
@@ -178,7 +251,7 @@ public struct SiteBlockCatalogue: Sendable {
         public let minItems: Int?
         public let maxItems: Int?
         private let condition: Condition?
-        let asking: Asking
+        private(set) var asking: Asking
         public var id: String { key }
 
         init(key: String, label: String, help: String? = nil, kind: Kind, asking: Asking = Asking()) {
@@ -202,8 +275,17 @@ public struct SiteBlockCatalogue: Sendable {
             minItems = object.double("minItems").map(Int.init)
             maxItems = object.double("maxItems").map(Int.init)
             condition = object["visibleWhen"].flatMap(Condition.init)
-            asking = Asking()
+            asking = Asking(unset: object.string("unset"), section: object.string("heading").flatMap(SiteHeading.init(rawValue:))?.title, isOffered: object.bool("offered") ?? true, beside: object.string("with"), values: Values(object["takesValues"]),
+                            isAdvanced: object.bool("advanced") ?? false, isApart: object.bool("apart") ?? false)
             self.kind = Self.kind(kind, key: key, object)
+        }
+
+        /// A setting of a node: what isn't among its first few waits until somebody wants it.
+        init?(piece json: CmsJSON) {
+            guard let field = Field(json: json) else { return nil }
+            self = field
+            asking.isExtra = !(json.objectValue?.bool("main") ?? false)
+            (asking.beside, asking.isQuiet) = (json.objectValue?.string("with"), json.objectValue?.bool("quiet") ?? false)
         }
 
         private static func kind(_ name: String, key: String, _ object: [String: CmsJSON]) -> Kind {
@@ -216,7 +298,14 @@ public struct SiteBlockCatalogue: Sendable {
             // Many blocks draw a picker of their own for a page's slug: the name says what it is.
             let names = object.string("refersTo") ?? SiteFieldShape.names(key)
             switch name {
-            case "string": return .text(multiline: multiline, code: object.bool("monospace") ?? false, names: object.string("refersTo") ?? SiteFieldShape.namesOfWords(key))
+            case "string":
+                let names = object.string("refersTo") ?? SiteFieldShape.namesOfWords(key)
+                if names == "column" { return .column(queryKey: "querySlug") }
+                if names == nil, object["takesValues"] == nil, !multiline {
+                    if SiteFieldShape.isColumn(key) { return .column(queryKey: "querySlug") }
+                    if SiteFieldShape.isColour(key) { return .colour }
+                }
+                return .text(multiline: multiline, code: object.bool("monospace") ?? false, names: names)
             case "number": return .number(min: object.double("min"), max: object.double("max"), step: object.double("step"))
             case "boolean": return .toggle
             case "select": return .choice(options, sideBySide: object.bool("segmented") ?? false)
@@ -236,11 +325,36 @@ public struct SiteBlockCatalogue: Sendable {
             case "column-view-ref": return .columnView
             case "card-view-ref": return .cardView
             case "slot-ref": return .slot
+            case "points": return .points(options)
+            case "condition": return .condition(anyList: false)
             case "column-ref": return .column(queryKey: object.string("queryKey") ?? "querySlug")
             case "multi-column-ref": return .columns(queryKey: object.string("queryKey") ?? "querySlug")
-            case "repeater": return .list((object["fields"]?.arrayValue ?? []).compactMap(Field.init), new: object.object("itemDefaults") ?? [:])
+            case "repeater": return .list((object["fields"]?.arrayValue ?? []).compactMap(Field.init(json:)).withRowTextsAsOne, new: object.object("itemDefaults") ?? [:])
             default: return names.map { .text(multiline: false, code: false, names: $0) } ?? .value(shape: object["valueSchema"])
             }
+        }
+
+        /// The same, waiting until somebody wants it.
+        func waiting() -> Field { var field = self; field.asking.isExtra = true; return field }
+        /// The parts of a value it has, each with what it is asked for by itself.
+        func parts(of value: CmsJSON) -> [Field] {
+            guard case .group(let parts) = settled(for: value).kind else { return [] }
+            return parts.map { part in
+                var part = part
+                part.asking.isVital = !part.asking.isExtra
+                return part
+            }
+        }
+        /// The same, among what is for whoever builds the site.
+        func plain() -> Field { var field = self; field.asking.isAdvanced = false; return field }
+
+        /// Whether a block asks for it while it isn't set: what a new one of its kind starts with, and what it is drawn from.
+        /// A block may take forty settings and have three, and forty empty boxes say nothing about it.
+        func isUsual(in type: BlockType) -> Bool {
+            if asking.unset != nil { return true }
+            // One that starts as nothing says nothing.
+            if let start = type.defaults[key], start != .string("") { return true }
+            switch kind { case .query, .mutation, .table, .grid, .column, .columns, .list: return !isOptional && !asking.isAdvanced; default: return false }
         }
 
         /// Whether the setting means anything beside these ones (a pie's settings, on a pie).

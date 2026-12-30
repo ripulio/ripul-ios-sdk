@@ -242,8 +242,7 @@ struct CmsFieldGridBlockView: View {
     }
 
     private func recordLabel(_ row: [String: CmsJSON]) -> String {
-        let column = block.props.string("titleLabelColumn") ?? ""
-        if !column.isEmpty, let v = row[column], v != .null { return v.displayString }
+        if let said = CmsRowWords.said(block.props.words("titleLabel"), row) { return said }
         if case .ok(let result) = runtime.state(for: querySlug),
            let first = result.schema.first?.name, let v = row[first] {
             return v.displayString

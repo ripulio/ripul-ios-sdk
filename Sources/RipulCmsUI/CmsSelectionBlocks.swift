@@ -14,7 +14,6 @@ struct CmsSelectionMenuBlockView: View {
     @EnvironmentObject var runtime: CmsRuntime
 
     private var querySlug: String { block.props.string("querySlug") ?? "" }
-    private var labelColumn: String { block.props.string("labelColumn") ?? "" }
     private var isSingle: Bool { block.props.string("selectionMode") == "single" }
     private var emptyLabel: String { block.props.string("emptyLabel") ?? "No options." }
 
@@ -84,12 +83,9 @@ struct CmsSelectionMenuBlockView: View {
         .buttonStyle(.plain)
     }
 
-    /// Label column value, falling back to the row's first value — twin of
-    /// the web's `row[labelCol] ?? Object.values(row)[0]`.
+    /// What it says of itself, or else the row's first value, as on the web.
     private func label(for row: [String: CmsJSON]) -> String {
-        if !labelColumn.isEmpty, let v = row[labelColumn], v != .null {
-            return v.displayString
-        }
+        if let said = CmsRowWords.said(block.props.words("label"), row) { return said }
         // Schema order isn't preserved in a Swift dictionary; use the result
         // schema's first column for a stable fallback.
         if case .ok(let result) = runtime.state(for: querySlug),

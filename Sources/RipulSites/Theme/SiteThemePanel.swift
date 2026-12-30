@@ -22,21 +22,30 @@ struct SiteThemePanel: View {
     #else
     private static let page = "site_theme"
     #endif
+    /// The same, larger: each thing on it says what it does, and what to change is chosen by a picture of the page.
+    private static let whole = "site_theme_open"
     private static let top = "Sites.theme.top"
+    @State private var showsWires = false
 
     var body: some View {
         let rows = SiteThemeRows(studio)
         VStack(spacing: 0) {
             // Its name stays while the rest scrolls, as a block's does over its settings.
-            SitesPage(slug: "site_theme_head", rows: ["host:site_theme_head": [rows.head]], slots: ["theme.now": { [studio] _ in AnyView(SiteThemeNow(studio: studio)) }],
+            SitesPage(slug: "site_theme_head", rows: ["host:site_theme_head": [rows.head]], slots: ["theme.now": { [studio] _ in AnyView(SiteThemeOpener(studio: studio)) }],
                       within: EdgeInsets(top: 0, leading: 16, bottom: 0, trailing: 12 + SitePanelRoom.close), act: act)
             ScrollViewReader { reader in
                 ScrollView {
-                    Color.clear.frame(height: 0).id(Self.top)
-                    SitesPage(slug: Self.page, rows: ["host:site_theme": [rows.panel(showsWhere: showsWhere, isRefused: isRefused)]],
-                              slots: ["theme.mix": { [studio] _ in AnyView(SiteThemeMixing(studio: studio)) }, "theme.reads": { [studio] _ in AnyView(SiteThemeReads(studio: studio)) }],
-                              within: EdgeInsets(top: 10, leading: SitePanelRoom.side, bottom: 24 + homeBar, trailing: SitePanelRoom.side), act: act)
+                    // In a stack said to be one: side by side in the scroller itself, the mark for its top stood half way down.
+                    VStack(spacing: 0) {
+                        Color.clear.frame(height: 0).id(Self.top)
+                        SitesPage(slug: studio.isOpen ? Self.whole : Self.page, rows: ["host:site_theme": [rows.panel(showsWhere: showsWhere, showsWires: showsWires, isRefused: isRefused)]],
+                                  slots: ["theme.side": { [studio] said in AnyView(SiteThemeSide(studio: studio, reach: .init(id: said.string("id") ?? ""))) },
+                                          "theme.mix": { [studio] _ in AnyView(SiteThemeMixing(studio: studio)) }, "theme.reads": { [studio] _ in AnyView(SiteThemeReads(studio: studio)) }],
+                                  within: EdgeInsets(top: 10, leading: SitePanelRoom.side, bottom: 24 + homeBar, trailing: SitePanelRoom.side), act: act)
+                    }
                 }
+                // A page view reads its page once, and the other size of it begins at its own top.
+                .id(studio.isOpen)
                 .scrollDismissesKeyboard(.interactively)
                 .onChange(of: studio.turn) {
                     isRefused = false
@@ -59,7 +68,19 @@ struct SiteThemePanel: View {
         // What is in it keeps names of its own.
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier("Sites.theme.panel")
+        // Once the page is still in its new colour, or in its new place over a larger panel.
+        .task(id: Looks(isOpen: studio.isOpen, turn: studio.turn, colour: studio.isAdjusting ? nil : studio.pickedRow.flatMap(studio.css), reach: studio.reach)) {
+            guard studio.isOpen, !studio.isAdjusting else { return }
+            for wait in [350, 900] {
+                try? await Task.sleep(for: .milliseconds(wait))
+                if Task.isCancelled { return }
+                await studio.lookAtEach()
+                if studio.seen != nil { return }
+            }
+        }
     }
+
+    private struct Looks: Equatable { let isOpen: Bool, turn: Int, colour: String?, reach: SiteThemeStudio.Reach }
 
     private func foot(_ rows: SiteThemeRows) -> some View {
         SitesPage(slug: "site_theme_foot", rows: ["host:site_theme_foot": [rows.foot]],
@@ -74,13 +95,17 @@ struct SiteThemePanel: View {
         switch name {
         case "theme.take": studio.take(SiteThemeRows.pick(id))
         case "theme.light": studio.point(at: id, said.string("on") == "true")
-        case "theme.reach": studio.reach = said.string("to") == "colour" ? .colour : .item
+        case "theme.reach": studio.go(.init(id: said.string("to") ?? ""))
+        case "theme.split": studio.saveAsNew()
+        case "theme.back": studio.putBack()
+        case "theme.wires": withAnimation(.snappy) { showsWires.toggle() }
         case "theme.link": if let colour = studio.listed.colour(id) { studio.link(to: colour) }
         case "theme.name": rename(to: said.string("to") ?? "")
         case "theme.where": withAnimation(.snappy) { showsWhere.toggle() }
         case "theme.open": if let place = SiteThemeRows(studio).place(id) { studio.open(place) }
         case "theme.usual": studio.leaveToCMS()
         case "theme.edit": if let block = studio.missed?.block { studio.edit(block) }
+        case "theme.names": studio.showsNames.toggle()
         case "theme.compare": studio.sheet = .versions
         case "theme.changes": studio.sheet = .changes
         default: break
@@ -99,6 +124,56 @@ struct SiteThemePanel: View {
 private struct SiteThemeNow: View {
     let studio: SiteThemeStudio
     var body: some View { SiteThemeSwatch(css: studio.pick.flatMap(studio.css), size: 40) }
+}
+
+/// The same, and the way to the panel's larger size: where a colour is, people look for more colours.
+private struct SiteThemeOpener: View {
+    let studio: SiteThemeStudio
+
+    var body: some View {
+        Button { withAnimation(.snappy) { studio.isOpen.toggle() } } label: {
+            SiteThemeNow(studio: studio)
+                .overlay(alignment: .bottomTrailing) {
+                    Image(systemName: studio.isOpen ? "arrow.down.right.and.arrow.up.left" : "arrow.up.left.and.arrow.down.right")
+                        .font(.ripul(.caption2, weight: .bold)).scaleEffect(0.8)
+                        .foregroundStyle(.ripul(.text))
+                        .frame(width: 19, height: 19)
+                        .background(SiteShade.card, in: .circle)
+                        .overlay { Circle().strokeBorder(Color.ripul(.separator)) }
+                        // The page it stands on is cut off just under it.
+                        .offset(x: 6, y: 1)
+                }
+                .contentShape(Rectangle().inset(by: -6))
+        }
+        .buttonStyle(SitePressed())
+        .accessibilityLabel(studio.isOpen ? "Show less" : "Show more, with what each thing does")
+        .accessibilityIdentifier("Sites.theme.more")
+    }
+}
+
+/// The page with one of the two choices made. Until there is another colour the two are the same page, with lines round what
+/// each would change.
+private struct SiteThemeSide: View {
+    let studio: SiteThemeStudio
+    let reach: SiteThemeStudio.Reach
+    @State private var width: CGFloat = 0
+
+    var body: some View {
+        let seen = studio.seen, side = seen?.sides[reach]
+        ZStack {
+            Color.ripul(.surfaceSunken)
+            if let seen, let side {
+                Image(uiImage: side.picture).resizable()
+                    .overlay(alignment: .topLeading) { if !seen.isChanged { SiteThemeRings(pieces: side.pieces, scale: width / seen.size.width) } }
+            } else {
+                Image(systemName: "photo").font(.ripul(.title3)).foregroundStyle(.ripul(.textQuaternary))
+            }
+        }
+        .aspectRatio(seen?.size ?? SiteThemeStudio.Seen.shape, contentMode: .fit)
+        .clipShape(.rect(cornerRadius: 9, style: .continuous))
+        .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { width = $0 }
+        .accessibilityHidden(true)
+    }
 }
 
 /// The sliders, on lines of the page's card.

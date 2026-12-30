@@ -26,16 +26,16 @@ struct CmsFormValueRow: View {
             : AnyLayout(HStackLayout(spacing: 12))
         VStack(alignment: .leading, spacing: 2) {
             layout {
-                Text(input.displayLabel).font(theme.font(.footnote)).fixedSize(horizontal: false, vertical: true)
+                Text(input.displayLabel).font(theme.font(.footnote)).cmsFormLabel(theme).fixedSize(horizontal: false, vertical: true)
                 if !textSize.isAccessibilitySize { Spacer(minLength: 0) }
                 control
             }
             .foregroundStyle(tint)
             .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
             if let detail = input.detail, !detail.isEmpty {
-                Text(detail).font(theme.font(.footnote)).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+                Text(detail).font(theme.font(.footnote)).foregroundStyle(theme.formHint(.secondary)).fixedSize(horizontal: false, vertical: true)
             }
-            Divider()
+            CmsFormLine(theme: theme)
         }
         .cmsInspectorID("Cms.recordForm.value." + input.name)
     }
@@ -43,7 +43,7 @@ struct CmsFormValueRow: View {
     @ViewBuilder private var control: some View {
         switch CmsActionForm.control(for: input) {
         case .text:
-            TextField(input.displayLabel, text: $selection, prompt: Text(placeholder))
+            TextField(input.displayLabel, text: $selection, prompt: theme.formPrompt(placeholder) ?? Text(placeholder))
                 .multilineTextAlignment(textSize.isAccessibilitySize ? .leading : .trailing)
                 .frame(minHeight: 44)
         case .toggle:
@@ -125,7 +125,7 @@ struct CmsFormValueRow: View {
                 VStack(alignment: .leading, spacing: 0) {
                     if !input.isRequired { option(placeholder, value: "") }
                     ForEach(options, id: \.value) { item in
-                        Divider()
+                        CmsFormLine(theme: theme)
                         option(item.label ?? item.value, value: item.value, detail: item.description, icon: item.icon)
                     }
                 }

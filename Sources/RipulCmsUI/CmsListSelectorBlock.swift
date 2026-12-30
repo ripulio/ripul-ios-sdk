@@ -94,15 +94,16 @@ struct CmsChoiceList: Equatable {
             .map { CmsChoiceOption(value: $0, label: $0, placeholder: false, row: ["value": .string($0), "label": .string($0)]) }
     }
 
-    /// A query's rows as options: `valueColumn`, `labelColumn`,
+    /// A query's rows as options: `valueColumn`, `labelColumn` (or `labelTemplate`),
     /// `imageColumn`, `iconColumn` and `colorColumn`. A repeated value is left out.
     static func queryOptions(_ rows: [[String: CmsJSON]], props: [String: CmsJSON]) -> [CmsChoiceOption] {
         guard let valueColumn = props.string("valueColumn"), !valueColumn.isEmpty else { return [] }
+        let words = props.words("label")
         var seen = Set<String>()
         return rows.compactMap { row in
             let value = row[valueColumn].map { CmsCards.text($0) } ?? ""
             guard !value.isEmpty, seen.insert(value).inserted else { return nil }
-            let label = props.string("labelColumn").flatMap { row[$0] }.map { CmsCards.text($0) } ?? value
+            let label = CmsRowWords.says(words, row) { CmsCards.text($0) }
             let symbol = props.string("iconColumn").flatMap { row.string($0) }?
                 .trimmingCharacters(in: .whitespacesAndNewlines)
             return CmsChoiceOption(value: value, label: label.isEmpty ? value : label,

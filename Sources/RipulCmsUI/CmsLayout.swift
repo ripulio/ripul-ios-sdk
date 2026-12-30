@@ -139,6 +139,7 @@ struct CmsBlockFrameModifier: ViewModifier {
     /// surface runs under the status bar with the content kept below it.
     @Environment(\.cmsBleed) private var bleed
     @Environment(\.cmsViewportWidth) private var viewportWidth
+    @Environment(\.cmsViewportHeight) private var viewportHeight
     /// `overlap`: the frame's own fill grows at the bottom when it has one.
     @Environment(\.cmsOverlap) private var overlap
 
@@ -187,7 +188,7 @@ struct CmsBlockFrameModifier: ViewModifier {
                 maxHeight: (fill && axis == .vertical) ? .infinity : nil
             )
             .frame(minHeight: CmsCss.points(frame?.minHeight)
-                   ?? CmsCssLength.points(frame?.minHeight, viewport: viewportWidth))
+                   ?? CmsCssLength.points(frame?.minHeight, viewport: viewportWidth, viewportHeight: viewportHeight))
             .background {
                 // Non-clipping rounded surface when painting a solid/gradient fill so tall
                 // blocks never force Core Animation offscreen `roundedClip` passes.
@@ -195,8 +196,9 @@ struct CmsBlockFrameModifier: ViewModifier {
                     if let layered = layeredBackground {
                         CmsCssBackgroundView(background: layered, resolve: resolve)
                             .clipShape(shape)
+                            .cmsToScreenSides(bleed != nil)
                     } else if radius > 0 || bleed != nil {
-                        shape.fill(background)
+                        shape.fill(background).cmsToScreenSides(bleed != nil)
                     } else {
                         Rectangle().fill(background)
                     }
@@ -519,6 +521,48 @@ struct CmsCssBackground: Equatable {
             return url.isEmpty ? nil : .image(url: url, contain: raw.contains("contain"))
         }
         return raw.isEmpty ? nil : .colour(raw)
+    }
+    /// True when the painted surface at the top of a page (status bar region)
+    /// is dark enough to require light status-bar content (clock, signal, battery).
+    /// Handles solid CSS colors, palette tokens, and top-to-bottom gradient scrims.
+    static func isDarkTop(pageFill: String?, topBleedBackground: String?, theme: CmsPortalTheme) -> Bool {
+        if let topBleedBackground, !topBleedBackground.trimmingCharacters(in: .whitespaces).isEmpty {
+            return isDarkCssTop(topBleedBackground, theme: theme)
+        }
+        if let pageFill, !pageFill.trimmingCharacters(in: .whitespaces).isEmpty {
+            return isDarkCssTop(pageFill, theme: theme)
+        }
+        if theme.setsPageBackground {
+            let c = theme.rgba(role: .background)
+            return c.a >= 0.5 && CmsCalendarDecorations.luminance(r: c.r, g: c.g, b: c.b) <= 0.179
+        }
+        return false
+    }
+
+    static func isDarkCssTop(_ css: String, theme: CmsPortalTheme) -> Bool {
+        if let bg = CmsCssBackground(css) {
+            for layer in bg.layers {
+                switch layer {
+                case .gradient(let stops, let angle):
+                    // For a top-to-bottom (or near-vertical) gradient, inspect the top stop;
+                    // for an inverted bottom-to-top gradient (0deg), inspect the last stop.
+                    let normalized = ((angle.truncatingRemainder(dividingBy: 360)) + 360).truncatingRemainder(dividingBy: 360)
+                    let topStop = (normalized <= 45 || normalized >= 315) ? stops.last : stops.first
+                    if let topStop, let c = theme.lookup(topStop) ?? CmsCss.rgba(topStop) {
+                        return c.a >= 0.35 && CmsCalendarDecorations.luminance(r: c.r, g: c.g, b: c.b) <= 0.179
+                    }
+                case .colour(let raw):
+                    if let c = theme.lookup(raw) ?? CmsCss.rgba(raw) {
+                        return c.a >= 0.5 && CmsCalendarDecorations.luminance(r: c.r, g: c.g, b: c.b) <= 0.179
+                    }
+                case .image:
+                    continue
+                }
+            }
+            return false
+        }
+        guard let c = theme.lookup(css) ?? CmsCss.rgba(css) else { return false }
+        return c.a >= 0.5 && CmsCalendarDecorations.luminance(r: c.r, g: c.g, b: c.b) <= 0.179
     }
 }
 

@@ -102,14 +102,14 @@ struct CmsAddressSuggestions: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
             ForEach(Array(finder.found.prefix(4).enumerated()), id: \.offset) { index, place in
-                if index > 0 { Divider() }
+                if index > 0 { CmsFormLine(theme: theme) }
                 Button { pick(place, at: index) } label: {
                     HStack(spacing: 10) {
                         Image(systemName: "mappin.and.ellipse").foregroundStyle(theme.accent).frame(width: 22)
                         VStack(alignment: .leading, spacing: 1) {
                             Text(place.title).font(theme.words(.subheadline, weight: .medium)).foregroundStyle(theme.textPrimary)
                             if !place.subtitle.isEmpty {
-                                Text(place.subtitle).font(theme.words(.footnote)).foregroundStyle(theme.textSecondary)
+                                Text(place.subtitle).font(theme.words(.footnote)).foregroundStyle(theme.formHint(theme.textSecondary))
                             }
                         }
                         .lineLimit(2)

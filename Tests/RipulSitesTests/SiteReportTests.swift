@@ -46,6 +46,15 @@ final class SiteReportTests: XCTestCase {
         XCTAssertEqual(differences { $0.setPage("p", ["title"], to: .string("Start")); $0.setPage("p", ["requiresAuth"], to: .bool(false)) }, ["Was called “Home”", "Page settings: Requires auth"])
     }
 
+    /// Peter, 30 December 2026: "This is dangerous as it allows decoupling from the theme without realising it".
+    func testAColourThatLeftTheThemeIsSaidToHave() throws {
+        before.set(ref("a"), ["props", "color"], to: .string("color.jobName"))
+        XCTAssertEqual(differences { $0.set(self.ref("a"), ["props", "color"], to: .string("#6F2D80")) }, ["“Hello”: Colour", "“Hello” no longer follows “Job name” in the theme"])
+        XCTAssertEqual(differences { $0.set(self.ref("a"), ["props", "color"], to: .string("color.rowTitle")) }, ["“Hello”: Colour"], "another name is the theme's too")
+        before.setPage("p", ["masthead"], to: .object(["title": .string("Jobs"), "color": .string("color.onBrand")]))
+        XCTAssertEqual(differences { $0.setPage("p", ["masthead"], to: .object(["title": .string("Jobs"), "color": .string("#FFFFFF")])) }, ["Page settings: Masthead", "“Jobs” no longer follows “On brand” in the theme"])
+    }
+
     func testBlocksThatCameAndWent() throws {
         let section = try block(#"{"id":"n","slug":"n","type":"section","props":{"heading":"Prices"},"children":{"layout":"list","items":[{"id":"o","slug":"o","type":"text","props":{"content":"Free"}}]}}"#)
         XCTAssertEqual(differences { $0.insert(section, in: SitePlace(pageId: "p"), at: 1) }, ["Added “Prices”"], "what is in it came with it")

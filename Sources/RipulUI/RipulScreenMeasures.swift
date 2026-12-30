@@ -25,4 +25,16 @@ package enum RipulScreenMeasures {
         return 390
         #endif
     }
+
+    /// The window's height, the `vh`/`dvh` a phone's browser measures sizes against. A view reads
+    /// `\.cmsViewportHeight`, which knows about a phone in a preview.
+    @MainActor
+    package static var viewportHeight: CGFloat {
+        #if os(iOS)
+        let scene = UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first
+        return scene?.windows.first?.bounds.height ?? scene?.screen.bounds.height ?? 844
+        #else
+        return 844
+        #endif
+    }
 }

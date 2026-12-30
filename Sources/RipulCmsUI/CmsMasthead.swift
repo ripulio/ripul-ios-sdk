@@ -115,6 +115,20 @@ public enum CmsMasthead {
         return selection.merging(detail) { _, current in current }
     }
 
+    /// The row a header is filled in from (`record`): the one that was opened, or else the first of its list.
+    @MainActor
+    static func headerRow(for record: [String: CmsJSON], runtime: CmsRuntime) -> [String: CmsJSON] {
+        let fallback = record.string("fallbackQuery")
+        return headerRow(detail: record.string("querySlug").flatMap { runtime.recordRow(for: $0, fallback: fallback) }, selection: fallback.flatMap { runtime.selectedRow($0) })
+    }
+
+    /// What the row of its list has a header's `title` or `subtitle` say (`CmsRowWords`). Nil while it has nothing, and then what is
+    /// typed shows. The web's `mastheadSays`.
+    static func says(_ key: String, in record: [String: CmsJSON], row: [String: CmsJSON]) -> String? {
+        let said = row.isEmpty ? "" : CmsRowWords.says(record.words(key), row)
+        return said.isEmpty ? nil : said
+    }
+
     /// A page's masthead setting as the block's props, or nil for none.
     public static func pageProps(_ masthead: CmsJSON?, title: String?) -> [String: CmsJSON]? {
         switch masthead {
@@ -131,7 +145,7 @@ public enum CmsMasthead {
             }
             for key in ["trailing", "body"] where o.object(key) != nil { props[key] = o[key] }
             if let record = o.object("record"), !(record.string("querySlug") ?? "").isEmpty,
-               !(record.string("titleColumn") ?? "").isEmpty { props["record"] = .object(record) }
+               ["titleTemplate", "titleColumn", "subtitleTemplate", "subtitleColumn"].contains(where: { !(record.string($0) ?? "").isEmpty }) { props["record"] = .object(record) }
             if case .array(let a)? = o["actions"], !a.isEmpty { props["actions"] = .array(a) }
             if let v = o.string("scroll"), v == "over" || v == "under" { props["scroll"] = .string(v) }
             if let v = o.string("cut"), v == "rounded" || v == "straight" { props["cut"] = .string(v) }

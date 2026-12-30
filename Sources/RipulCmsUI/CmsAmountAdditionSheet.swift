@@ -232,11 +232,11 @@ struct CmsAmountAdditionSheet: View {
     }
 
     private var valueFont: Font { theme.font(size: 18, weight: .regular) }
-    private var line: some View { Rectangle().fill(theme.divider).frame(height: 1.5).accessibilityHidden(true) }
+    private var line: some View { Rectangle().fill(theme.formLine(theme.divider)).frame(height: 1.5).accessibilityHidden(true) }
 
     private func card<Content: View>(_ label: String, @ViewBuilder content: () -> Content) -> some View {
         VStack(alignment: .leading, spacing: 12) {
-            Text(label).font(theme.font(size: 13, weight: .regular)).foregroundStyle(theme.textPrimary)
+            Text(label).font(theme.font(size: 13, weight: .regular)).foregroundStyle(theme.formLabel(theme.textPrimary))
             content()
         }
         .padding(16)
@@ -251,10 +251,10 @@ struct CmsAmountAdditionSheet: View {
     private func chooser<Menu: View>(_ label: String, value: String?, @ViewBuilder menu: @escaping () -> Menu) -> some View {
         RipulMenu { menu() } label: {
             VStack(alignment: .leading, spacing: 12) {
-                Text(label).font(theme.font(size: 13, weight: .regular)).foregroundStyle(theme.textPrimary)
+                Text(label).font(theme.font(size: 13, weight: .regular)).foregroundStyle(theme.formLabel(theme.textPrimary))
                 HStack(spacing: 8) {
                     Text(value ?? "Choose").font(valueFont)
-                        .foregroundStyle(value == nil ? theme.textSecondary : theme.formValue(theme.accent))
+                        .foregroundStyle(value == nil ? theme.formHint(theme.textSecondary) : theme.formValue(theme.accent))
                         .frame(maxWidth: .infinity, alignment: .leading)
                     Image(systemName: "chevron.right").font(.system(size: 13, weight: .semibold)) // theme-exempt: an SF Symbol's size, not text
                         .foregroundStyle(theme.textSecondary).accessibilityHidden(true)
@@ -281,7 +281,7 @@ struct CmsAmountAdditionSheet: View {
             }
             .cmsInspectorID("Cms.amountAddition.type")
             if let sentence {
-                Text(sentence).font(theme.font(size: 16, weight: .regular)).foregroundStyle(theme.textSecondary)
+                Text(sentence).font(theme.font(size: 16, weight: .regular)).foregroundStyle(theme.formSmallPrint(theme.textSecondary))
                     .fixedSize(horizontal: false, vertical: true)
                     .cmsInspectorID("Cms.amountAddition.sentence")
             }
@@ -320,7 +320,7 @@ struct CmsAmountAdditionSheet: View {
             .frame(minHeight: 44)
             line
             if wrong, let invalid = addition.invalid {
-                Text(invalid).font(theme.font(size: 14, weight: .regular)).foregroundStyle(theme.textSecondary)
+                Text(invalid).font(theme.font(size: 14, weight: .regular)).foregroundStyle(theme.formError(theme.textSecondary))
                     .fixedSize(horizontal: false, vertical: true)
             }
         }
@@ -334,7 +334,7 @@ struct CmsAmountAdditionSheet: View {
                     .font(theme.font(size: 16, weight: .regular)).tint(theme.accent).frame(minHeight: 44)
             }
             if let note = addition.switchesNote {
-                Text(note).font(theme.font(size: 16, weight: .regular)).foregroundStyle(theme.textSecondary)
+                Text(note).font(theme.font(size: 16, weight: .regular)).foregroundStyle(theme.formSmallPrint(theme.textSecondary))
                     .fixedSize(horizontal: false, vertical: true)
             }
         }

@@ -77,13 +77,20 @@ actor MemoryServer: SiteServer {
     }
     func review(_ draft: SiteDraft) async throws -> SiteReview {
         let same = store[draft.id]?["pages"] == store[draft.siteId]?["pages"]
-        return SiteReview(changes: same ? [] : [SiteChange(json: .object(["path": .string("pages"), "label": .string("Pages"), "kind": .string("modified")]))!], conflicts: [], problems: [])
+        // Each saved action by itself, as the real server has them: a form is kept with the one that saves it.
+        let mine = actions(of: draft.id), live = actions(of: draft.siteId)
+        let forms = Set(mine.keys).union(live.keys).filter { mine[$0] != live[$0] }.sorted()
+        return SiteReview(changes: (same ? [] : [change("pages", "Pages")]) + forms.map { change("mutations.\($0)", "Mutation \"\($0)\"") }, conflicts: [], problems: [])
+    }
+    private func change(_ path: String, _ label: String) -> SiteChange { SiteChange(json: .object(["path": .string(path), "label": .string(label), "kind": .string("modified")]))! }
+    private func actions(of site: String) -> [String: CmsJSON] {
+        (store[site]?["mutations"]?.arrayValue ?? []).reduce(into: [:]) { all, one in if let slug = one[["slug"]]?.stringValue { all[slug] = one } }
     }
     func site(_ siteId: String, asOf version: String) async throws -> SiteDocument { try kept[version] ?? { throw SiteServerError.refused("No such version") }() }
     func publish(_ draft: SiteDraft, keeping: [String: SitePreference]) async throws -> SiteVersion? {
         kept["v1"] = store[draft.siteId]
         var live = store[draft.siteId]!
-        for key in ["pages", "theme"] as [SiteKey] { live.set([key], to: store[draft.id]![[key]]) }
+        for key in ["pages", "theme", "mutations"] as [SiteKey] { live.set([key], to: store[draft.id]![[key]]) }
         live.set(["updatedAt"], to: .string(now()))
         store[draft.siteId] = live
         try await discard(draft)

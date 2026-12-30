@@ -45,6 +45,21 @@ enum CmsCalendarPaging {
         return max(-1, min(1, Int((offsetX / width).rounded()) - 1))
     }
 
+    /// Clamps a paging step against optional boundary guards (for bounded
+    /// calendars such as a 12-month availability window).
+    static func boundedStep(_ step: Int, canBack: Bool, canForward: Bool) -> Int {
+        if step < 0 && !canBack { return 0 }
+        if step > 0 && !canForward { return 0 }
+        return max(-1, min(1, step))
+    }
+
+    /// Horizontal content insets on the 3-page scroll view (`width` per page,
+    /// current page at `x = width`) so UIKit rubber-bands smoothly at blocked edges.
+    static func boundaryHorizontalInsets(width: CGFloat, canBack: Bool, canForward: Bool) -> (left: CGFloat, right: CGFloat) {
+        guard width > 0, width.isFinite else { return (0, 0) }
+        return (canBack ? 0 : -width, canForward ? 0 : -width)
+    }
+
     /// The hosts in scroll order after the scroll settled `step` pages on:
     /// the one now shown moves to the middle and keeps what it draws, and the
     /// one that fell off the far side comes round to be the new neighbour.
@@ -231,6 +246,10 @@ struct CmsCalendarPager: UIViewRepresentable {
     var live: CmsPinnedLiveResize?
     /// The visible grid in window coordinates, shared by all three hosted pages.
     var frameReader: CmsWindowFrameReader?
+    /// Whether the user may swipe or page to the previous / next page.
+    /// Blocked edges get native UIKit rubber-band bounce without paging past bounds.
+    var canBack = true
+    var canForward = true
     let onPage: (Int) -> Void
 
     func makeUIView(context: Context) -> CmsCalendarPagerView {
@@ -261,6 +280,10 @@ struct CmsCalendarPager: UIViewRepresentable {
         view.padding = padding
         view.growth = growth
         view.live = live
+        let boundsChanged = view.canBack != canBack || view.canForward != canForward
+        view.canBack = canBack
+        view.canForward = canForward
+        if boundsChanged { view.applyBoundaryInsets() }
         // The pages read the calendar's environment (its theme, colour
         // scheme and the rest), taken here rather than in the calendar's
         // body, so a change the pages don't draw doesn't run that body.
@@ -278,6 +301,8 @@ final class CmsCalendarPagerView: UIView, UIScrollViewDelegate {
     private var rows: [Int] = [1, 1, 1]
     var maxRows = 1
     var padding: CGFloat = 0
+    var canBack = true
+    var canForward = true
     weak var growth: CmsCalendarGrowth?
     weak var live: CmsPinnedLiveResize?
     var onPage: ((Int) -> Void)?
@@ -346,6 +371,7 @@ final class CmsCalendarPagerView: UIView, UIScrollViewDelegate {
         // its month slides in and keeping it off the line and card below.
         scrollView.frame = bounds
         scrollView.contentSize = CGSize(width: width * CGFloat(hosts.count), height: height)
+        applyBoundaryInsets()
         let moving = scrollView.isTracking || scrollView.isDragging || scrollView.isDecelerating || scrolling
         UIView.performWithoutAnimation {
             // As tall as the tallest page whatever the height now, so a frame
@@ -376,6 +402,16 @@ final class CmsCalendarPagerView: UIView, UIScrollViewDelegate {
         }
     }
 
+    func applyBoundaryInsets() {
+        let width = bounds.width
+        guard width > 0 else { return }
+        let insets = CmsCalendarPaging.boundaryHorizontalInsets(width: width, canBack: canBack, canForward: canForward)
+        let target = UIEdgeInsets(top: 0, left: insets.left, bottom: 0, right: insets.right)
+        if scrollView.contentInset != target {
+            scrollView.contentInset = target
+        }
+    }
+
     // MARK: Paging
 
     private var scrolling = false
@@ -383,10 +419,11 @@ final class CmsCalendarPagerView: UIView, UIScrollViewDelegate {
     /// The arrows: slide a page on, as a swipe would, then settle.
     func scroll(by step: Int) {
         let width = scrollView.bounds.width
-        guard width > 0, step != 0, !scrollView.isDragging, !scrollView.isDecelerating, !scrolling else { return }
+        let clamped = CmsCalendarPaging.boundedStep(step, canBack: canBack, canForward: canForward)
+        guard width > 0, clamped != 0, !scrollView.isDragging, !scrollView.isDecelerating, !scrolling else { return }
         scrolling = true
         live?.active = true
-        let target = CGFloat(1 + max(-1, min(1, step))) * width
+        let target = CGFloat(1 + clamped) * width
         scrollView.setContentOffset(CGPoint(x: target, y: 0), animated: true)
     }
 
@@ -399,7 +436,9 @@ final class CmsCalendarPagerView: UIView, UIScrollViewDelegate {
     func scrollViewDidScroll(_ scrollView: UIScrollView) {
         guard let growth else { return }
         let width = scrollView.bounds.width
-        let progress = width > 0 ? (scrollView.contentOffset.x - width) / width : 0
+        var progress = width > 0 ? (scrollView.contentOffset.x - width) / width : 0
+        if progress < 0 && !canBack { progress = 0 }
+        if progress > 0 && !canForward { progress = 0 }
         growth.follow(CmsCalendarPaging.growth(progress: progress, rows: rows, rowStep: growth.rowStep),
                       scale: window?.screen.scale ?? traitCollection.displayScale)
     }
@@ -424,7 +463,11 @@ final class CmsCalendarPagerView: UIView, UIScrollViewDelegate {
     private func settle() {
         defer { live?.active = false }
         let width = scrollView.bounds.width
-        let step = CmsCalendarPaging.settledStep(offsetX: scrollView.contentOffset.x, width: width)
+        let step = CmsCalendarPaging.boundedStep(
+            CmsCalendarPaging.settledStep(offsetX: scrollView.contentOffset.x, width: width),
+            canBack: canBack,
+            canForward: canForward
+        )
         guard step != 0 else { return }
         hosts = CmsCalendarPaging.rotated(hosts, step: step)
         signatures = CmsCalendarPaging.rotated(signatures, step: step)

@@ -295,8 +295,9 @@ extension SiteDocument {
         return out
     }
 
-    /// What the editor may change. The rest (queries, tables, connections) belongs to other tools.
-    static let editedParts = ["pages", "theme", "landingPageId", "loginPageId", "shellPageId", "name", "description"]
+    /// What the editor may change. The rest (queries, tables, connections) belongs to other tools. Of the site's saved actions it
+    /// changes the forms (`SiteForm`).
+    static let editedParts = ["pages", "theme", "landingPageId", "loginPageId", "shellPageId", "name", "description", "mutations"]
 
     mutating func markSaved(at time: String) { set(["updatedAt"], to: .string(time)) }
 }

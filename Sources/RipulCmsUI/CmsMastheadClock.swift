@@ -79,6 +79,8 @@ struct CmsMastheadClock: UIViewControllerRepresentable {
             asked?.setNeedsStatusBarAppearanceUpdate()
         }
 
+        static func isLight(on screen: UIViewController) -> Bool { all.allObjects.contains { $0.isInFront(of: screen) } }
+
         static func keepsPageBelow(_ cover: UIViewController) {
             covers.add(cover)
             asksPageInFront(cover)
@@ -127,6 +129,11 @@ struct CmsMastheadClock: UIViewControllerRepresentable {
             return made
         }
     }
+}
+
+package extension UIViewController {
+    /// Whether the page in front of this app's screen has a light clock: for a phone that is drawn, clock and all.
+    var cmsHasLightClock: Bool { CmsMastheadClock.Light.isLight(on: self) }
 }
 
 private extension UIViewController {

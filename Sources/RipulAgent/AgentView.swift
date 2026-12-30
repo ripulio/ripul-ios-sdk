@@ -362,7 +362,7 @@ public struct AgentView<TopBar: View>: View {
                 // Native layout owns horizontal avoidance, including split chat.
                 // The stationary container extends beneath vertical chrome.
                 .ignoresSafeArea(.container, edges: configuration.respectsContainerSafeArea ? [] : .vertical)
-                .ignoresSafeArea(.keyboard)
+                .ignoresSafeArea(.keyboard, edges: configuration.suppressNativeChatInput ? [] : .all)
                 // Under a native chat the page is covered, and no finger reaches it; every
                 // touch on the chat searched it and its views all the same.
                 .allowsHitTesting(!pageCoveredByNativeChat || !NativeChatPerformance.isEnabled(.quietPageUnderChat))
@@ -498,7 +498,7 @@ public struct AgentView<TopBar: View>: View {
         }
         .onAppear(perform: handleAppear)
         .overlay(alignment: .bottom) {
-            if !bridge.fileViewerExpanded && !bridge.artefactPageExpanded && bridge.currentPageContext.showNativeChatInput && !bridge.suppressNativeChatInput {
+            if !bridge.fileViewerExpanded && !bridge.artefactPageExpanded && bridge.currentPageContext.showNativeChatInput && !hidesNativeChatInput {
                 // Leaf-isolated composer: owns the chat text state so typing
                 // re-renders ONLY this child, never AgentView.body (which hosts the
                 // WKWebView, the top bar, and reads many bridge.* properties).
@@ -506,6 +506,7 @@ public struct AgentView<TopBar: View>: View {
                     bridge: bridge,
                     composerActionStore: bridge.composerActions,
                     composerGoalStore: bridge.composerGoals,
+                    trainyardPanelStore: bridge.trainyardPanel,
                     turnState: NativeChatPerformance.isEnabled(.composerTurnLeaf) ? .inert : bridge.turnState.flags,
                     liveTurnState: bridge.turnState.flags,
                     contextOptions: configuration.composerContexts,
@@ -550,19 +551,19 @@ public struct AgentView<TopBar: View>: View {
             VoiceModeLayer(controller: voiceMode, bridge: bridge, tokenProvider: tokenProvider)
         }
         #if os(iOS)
-        .ignoresSafeArea(.keyboard)
+        .ignoresSafeArea(.keyboard, edges: configuration.suppressNativeChatInput ? [] : .all)
         #endif
 
         return step1
         .onChange(of: bridge.currentPageContext) { context in
-            if !context.showNativeChatInput || bridge.suppressNativeChatInput {
+            if !context.showNativeChatInput || hidesNativeChatInput {
                 bridge.setNativeChatInputHeight(0)
             } else {
                 updateWebBottomPadding()
             }
         }
         .onChange(of: bridge.suppressNativeChatInput) { suppressed in
-            if suppressed {
+            if suppressed || configuration.suppressNativeChatInput {
                 bridge.setNativeChatInputHeight(0)
             } else if bridge.currentPageContext.showNativeChatInput {
                 updateWebBottomPadding()
@@ -672,13 +673,14 @@ public struct AgentView<TopBar: View>: View {
                           cached.ageSeconds, cached.tokenFresh ? "true" : "false")
                     // Refresh the cache for the next launch. readyConfig is NOT
                     // touched afterwards — a reload here would undo the win.
+                    let validationOrigin = config.validationOrigin
                     Task.detached(priority: .utility) {
-                        _ = await SiteKeyValidator.validate(siteKey: siteKey, baseURL: baseURL)
+                        _ = await SiteKeyValidator.validate(siteKey: siteKey, baseURL: baseURL, origin: validationOrigin)
                     }
                 } else {
                     // FIRST LAUNCH (no cache yet): validate first, as before.
                     let result = await SiteKeyValidator.validate(
-                        siteKey: siteKey, baseURL: baseURL
+                        siteKey: siteKey, baseURL: baseURL, origin: config.validationOrigin
                     )
                     if let token = result.sessionToken {
                         config.sessionToken = token
@@ -692,13 +694,17 @@ public struct AgentView<TopBar: View>: View {
 
     // MARK: - Chat Input
 
+    private var hidesNativeChatInput: Bool {
+        configuration.suppressNativeChatInput || bridge.suppressNativeChatInput
+    }
+
     #if os(iOS)
     /// Embedded containers already own their keyboard avoidance. UIKit checks
     /// native composer focus when the keyboard notification arrives. The inset with
     /// the composer open: `FoldAwareAgentWebView` takes it to 0 while folded.
     private var webKeyboardNavigationInset: CGFloat? {
         guard !configuration.respectsContainerSafeArea,
-              bridge.currentPageContext.showNativeChatInput, !bridge.suppressNativeChatInput else { return nil }
+              bridge.currentPageContext.showNativeChatInput, !hidesNativeChatInput else { return nil }
         return chatNavigationInset
     }
     #endif
@@ -744,7 +750,7 @@ public struct AgentView<TopBar: View>: View {
         guard chatNavigationInset != inset else { return }
         HostLayoutTimer.step("chat navInset \(Int(chatNavigationInset))->\(Int(inset))")
         chatNavigationInset = inset
-        if bridge.currentPageContext.showNativeChatInput && !bridge.suppressNativeChatInput {
+        if bridge.currentPageContext.showNativeChatInput && !hidesNativeChatInput {
             updateWebBottomPadding(navigationInset: inset)
         }
     }
@@ -762,7 +768,7 @@ public struct AgentView<TopBar: View>: View {
         } else {
             composerFold.collapsed = collapsed
         }
-        if bridge.currentPageContext.showNativeChatInput && !bridge.suppressNativeChatInput {
+        if bridge.currentPageContext.showNativeChatInput && !hidesNativeChatInput {
             updateWebBottomPadding()
         }
     }
@@ -787,7 +793,7 @@ public struct AgentView<TopBar: View>: View {
         guard composerRestingDrop != drop else { return }
         HostLayoutTimer.step("composer drop \(Int(composerRestingDrop))->\(Int(drop))")
         composerRestingDrop = drop
-        if bridge.currentPageContext.showNativeChatInput && !bridge.suppressNativeChatInput {
+        if bridge.currentPageContext.showNativeChatInput && !hidesNativeChatInput {
             updateWebBottomPadding()
         }
     }
@@ -797,7 +803,7 @@ public struct AgentView<TopBar: View>: View {
         guard composerRestingLift != lift else { return }
         HostLayoutTimer.step("composer lift \(Int(composerRestingLift))->\(Int(lift))")
         composerRestingLift = lift
-        if bridge.currentPageContext.showNativeChatInput && !bridge.suppressNativeChatInput {
+        if bridge.currentPageContext.showNativeChatInput && !hidesNativeChatInput {
             updateWebBottomPadding()
         }
     }
@@ -1183,6 +1189,7 @@ extension ChatComposer: Equatable {
             return lhs.bridge === rhs.bridge
                 && lhs.composerActionStore === rhs.composerActionStore
                 && lhs.composerGoalStore === rhs.composerGoalStore
+                && lhs.trainyardPanelStore === rhs.trainyardPanelStore
                 && lhs.turnState === rhs.turnState
                 && lhs.messageHistory === rhs.messageHistory
                 && lhs.bottomInset == rhs.bottomInset
@@ -1231,6 +1238,7 @@ private struct ChatComposer: View {
     /// Observed per chat: the body reads this chat's entries only (`RipulComposerChatEntry`).
     var composerActionStore: RipulComposerActionStore
     var composerGoalStore: RipulComposerGoalStore
+    var trainyardPanelStore: ChatTrainyardStore
     @ObservedObject var turnState: RipulAgentTurnFlags
     /// The flags themselves, unobserved here: with `composerTurnLeaf`, `turnState` is an inert
     /// object and only the input's reader (`TurnFlagsReader`) follows these, so a turn starting,
@@ -1345,6 +1353,10 @@ private struct ChatComposer: View {
                     ConversationTypingIndicatorLeaf(bridge: bridge).modifier(ComposerFold())
                 }
                 VStack(spacing: 0) {
+                    if #available(iOS 17.0, macOS 14.0, *) {
+                        ChatTrainyardPanel(bridge: bridge, store: trainyardPanelStore)
+                            .modifier(ComposerFold())
+                    }
                     #if os(iOS)
                     ActiveThreadBar(bridge: bridge, tokenProvider: tokenProvider)
                         .modifier(ComposerFold())

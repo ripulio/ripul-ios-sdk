@@ -1,20 +1,270 @@
 import Foundation
 
 // A booking site's own routes (packages/api/src/cmsBookings/handlers.ts), for
-// the native twins of `guestBookings`, `websiteBookings` and `extraNights`.
-// Every call carries the site's emailed-code session (`CmsSiteSignIn`): the
-// guest routes answer for the email it proves, the staff routes only for an
-// owner, admin or manager.
+// the native twins of `availabilityCalendar` checkout, `guestBookings`,
+// `websiteBookings` and `extraNights`.
+// Guest and staff routes carry the site's emailed-code session (`CmsSiteSignIn`);
+// quote, checkout and order status are public booking routes.
 //
-//   GET  guest/bookings · guest/points · guest/add-ons?order=<id>
+//   POST quote · POST checkout · GET orders/<bko_…>?t=<token>
+//   GET  guest/profile · guest/bookings · guest/points · guest/add-ons?order=<id>
+//   POST guest/add-ons {orderId, items}
 //   GET  staff/bookings (every channel) · staff/nights (offer candidates)
 //   POST staff/orders/<bko_…>/cancel {refund} · staff/orders/<bko_…>/keep
 //   POST staff/bookings/<Lodgify id>/cancel · staff/nights {orderIds, levers, preview}
-//
-// Paying (Stripe Checkout for add-ons, extra nights) is not here: it waits on
-// how a native app should pay (docs/plans/cms-app.md in alderbay-retreats).
+
+// MARK: - Booking Checkout (Public)
+
+/// Guest details entered for a direct booking checkout (AvailabilityCheckout.tsx).
+public struct CmsBookingGuestDetails: Codable, Equatable, Sendable {
+    public var firstName: String
+    public var lastName: String
+    public var email: String
+    public var phone: String
+    public var notes: String
+
+    public init(firstName: String = "", lastName: String = "", email: String = "", phone: String = "", notes: String = "") {
+        self.firstName = firstName
+        self.lastName = lastName
+        self.email = email
+        self.phone = phone
+        self.notes = notes
+    }
+
+    /// True when required fields are filled, email is well-formed, and booking terms are accepted.
+    public func isComplete(acceptedTerms: Bool) -> Bool {
+        acceptedTerms
+            && !firstName.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+            && !lastName.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+            && CmsSiteSignInRules.isEmail(email)
+            && !phone.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+    }
+
+    /// Trimmed copy for the checkout request payload (`notes` omitted when empty).
+    func requestPayload() -> [String: String] {
+        var out: [String: String] = [
+            "firstName": firstName.trimmingCharacters(in: .whitespacesAndNewlines),
+            "lastName": lastName.trimmingCharacters(in: .whitespacesAndNewlines),
+            "email": email.trimmingCharacters(in: .whitespacesAndNewlines),
+            "phone": phone.trimmingCharacters(in: .whitespacesAndNewlines),
+        ]
+        let trimmedNotes = notes.trimmingCharacters(in: .whitespacesAndNewlines)
+        if !trimmedNotes.isEmpty { out["notes"] = trimmedNotes }
+        return out
+    }
+}
+
+/// Result of `POST /v1/cms-bookings/<site>/checkout`.
+public struct CmsBookingCheckoutResult: Codable, Equatable, Sendable {
+    public var orderId: String
+    public var token: String
+    public var url: String
+}
+
+/// Result of `GET /v1/cms-bookings/<site>/orders/<orderId>?t=<token>`.
+public struct CmsBookingOrderStatus: Codable, Equatable, Sendable {
+    public struct Stay: Codable, Equatable, Sendable {
+        public var key: String?
+        public var label: String
+        public var totalMinor: Int?
+    }
+
+    public var orderId: String
+    public var status: String
+    public var arrival: String
+    public var departure: String
+    public var stays: [Stay]
+    public var currency: String
+    public var totalMinor: Int
+    public var paidNowMinor: Int
+    public var balanceMinor: Int
+    public var balanceDueOn: String?
+    public var guestFirstName: String
+    public var guestEmail: String
+
+    /// True once Stripe and the booking system have reached a terminal state.
+    public var isSettled: Bool {
+        status == "confirmed" || status == "balance_paid" || status == "refunded" || status == "released" || status == "failed"
+    }
+
+    /// True when the stay is confirmed and booked.
+    public var isConfirmed: Bool {
+        status == "confirmed" || status == "balance_paid"
+    }
+}
+
+/// The site's price and checkout endpoints for a stay (`packages/shared-types/src/cmsBookings.ts`).
+public struct CmsBookingQuote: Decodable, Equatable, Sendable {
+    public struct Stay: Codable, Equatable, Sendable {
+        public var key: String
+        public var adults: Int
+        public var children: Int
+
+        public init(key: String, adults: Int, children: Int) {
+            self.key = key
+            self.adults = adults
+            self.children = children
+        }
+    }
+
+    public struct Priced: Decodable, Equatable, Sendable {
+        public var key: String
+        public var label: String?
+        public var available: Bool
+        public var totalMinor: Int?
+        public var reason: String?
+    }
+
+    public var currency: String
+    public var stays: [Priced]
+    public var available: Bool
+    public var totalMinor: Int
+    public var dueNowMinor: Int
+    public var balanceMinor: Int
+    public var balanceDueOn: String?
+    public var termsUrl: String?
+
+    public struct Refusal: LocalizedError, Equatable {
+        public let errorDescription: String?
+        public init(errorDescription: String?) { self.errorDescription = errorDescription }
+    }
+
+    private static func encodeSite(_ site: String) -> String {
+        site.addingPercentEncoding(withAllowedCharacters: .urlPathAllowed.subtracting(CharacterSet(charactersIn: "/"))) ?? site
+    }
+
+    public nonisolated static func fetch(
+        site: String,
+        arrival: String,
+        departure: String,
+        units: [Stay],
+        baseUrl: String = RipulDomain.llmProxyURL,
+        send: @Sendable (URLRequest) async throws -> (Data, URLResponse) = { try await URLSession.shared.data(for: $0) }
+    ) async throws -> CmsBookingQuote {
+        guard let url = URL(string: "\(baseUrl)/v1/cms-bookings/\(encodeSite(site))/quote") else {
+            throw Refusal(errorDescription: "Something went wrong.")
+        }
+        var request = URLRequest(url: url)
+        request.httpMethod = "POST"
+        request.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        struct Body: Encodable { var arrival: String; var departure: String; var units: [Stay] }
+        // main-thread-ok: nonisolated async booking API call (tiny quote payload)
+        request.httpBody = try JSONEncoder().encode(Body(arrival: arrival, departure: departure, units: units))
+        let (data, response) = try await send(request)
+        guard (response as? HTTPURLResponse)?.statusCode == 200 else {
+            struct Failure: Decodable { var error: String? }
+            // main-thread-ok: nonisolated async booking API error decode
+            let words = (try? JSONDecoder().decode(Failure.self, from: data))?.error
+            throw Refusal(errorDescription: words ?? "Something went wrong. Nothing has been charged.")
+        }
+        // main-thread-ok: nonisolated async booking quote decode
+        return try JSONDecoder().decode(CmsBookingQuote.self, from: data)
+    }
+
+    public nonisolated static func startCheckout(
+        site: String,
+        arrival: String,
+        departure: String,
+        units: [Stay],
+        guest: CmsBookingGuestDetails,
+        baseUrl: String = RipulDomain.llmProxyURL,
+        send: @Sendable (URLRequest) async throws -> (Data, URLResponse) = { try await URLSession.shared.data(for: $0) }
+    ) async throws -> CmsBookingCheckoutResult {
+        guard let url = URL(string: "\(baseUrl)/v1/cms-bookings/\(encodeSite(site))/checkout") else {
+            throw Refusal(errorDescription: "Payment could not be started. Nothing has been charged.")
+        }
+        var request = URLRequest(url: url)
+        request.httpMethod = "POST"
+        request.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        let body: [String: Any] = [
+            "arrival": arrival,
+            "departure": departure,
+            "units": units.map { ["key": $0.key, "adults": $0.adults, "children": $0.children] },
+            "guest": guest.requestPayload(),
+            "acceptTerms": true,
+        ]
+        // main-thread-ok: nonisolated async booking checkout encode (tiny payload)
+        request.httpBody = try JSONSerialization.data(withJSONObject: body)
+        let (data, response) = try await send(request)
+        let status = (response as? HTTPURLResponse)?.statusCode ?? 0
+        guard (200..<300).contains(status) else {
+            struct Failure: Decodable { var error: String? }
+            // main-thread-ok: nonisolated async booking checkout error decode
+            let words = (try? JSONDecoder().decode(Failure.self, from: data))?.error
+            throw Refusal(errorDescription: words ?? "Payment could not be started. Nothing has been charged.")
+        }
+        // main-thread-ok: nonisolated async booking checkout decode
+        return try JSONDecoder().decode(CmsBookingCheckoutResult.self, from: data)
+    }
+
+    public nonisolated static func orderStatus(
+        site: String,
+        orderId: String,
+        token: String,
+        baseUrl: String = RipulDomain.llmProxyURL,
+        send: @Sendable (URLRequest) async throws -> (Data, URLResponse) = { try await URLSession.shared.data(for: $0) }
+    ) async throws -> CmsBookingOrderStatus {
+        let allowed = CharacterSet.alphanumerics.union(CharacterSet(charactersIn: "-_.!~*'()"))
+        let encOrder = orderId.addingPercentEncoding(withAllowedCharacters: allowed) ?? orderId
+        let encToken = token.addingPercentEncoding(withAllowedCharacters: allowed) ?? token
+        guard let url = URL(string: "\(baseUrl)/v1/cms-bookings/\(encodeSite(site))/orders/\(encOrder)?t=\(encToken)") else {
+            throw Refusal(errorDescription: "Could not check your booking status.")
+        }
+        let (data, response) = try await send(URLRequest(url: url))
+        guard (response as? HTTPURLResponse)?.statusCode == 200 else {
+            throw Refusal(errorDescription: "Could not check your booking status.")
+        }
+        // main-thread-ok: nonisolated async booking order status decode
+        return try JSONDecoder().decode(CmsBookingOrderStatus.self, from: data)
+    }
+
+    /// Minor units as money, as the web's `Intl.NumberFormat('en-GB', currency)`.
+    public static func money(_ minor: Int, _ currency: String) -> String {
+        CmsBookingWording.money(minor, currency)
+    }
+
+    /// "Thu 5 Nov 2026".
+    public static func day(_ iso: String) -> String {
+        guard let date = CmsAvailability.date(String(iso.prefix(10))) else { return iso }
+        let f = DateFormatter(); f.calendar = CmsCalendar.current; f.timeZone = TimeZone(secondsFromGMT: 0); f.dateFormat = "EEE d MMM yyyy"
+        return f.string(from: date)
+    }
+
+    /// Validates an external payment or booking-terms link (http/https only).
+    public static func safeExternalURL(_ raw: String?) -> URL? {
+        guard let raw = raw?.trimmingCharacters(in: .whitespacesAndNewlines), !raw.isEmpty,
+              let url = URL(string: raw),
+              let scheme = url.scheme?.lowercased(),
+              scheme == "https" || scheme == "http" else { return nil }
+        return url
+    }
+}
 
 // MARK: - Guest
+
+public struct CmsGuestProfile: Codable, Equatable, Sendable {
+    public var email: String
+    public var firstName: String?
+    public var lastName: String?
+    public var phone: String?
+}
+
+public struct CmsGuestAddOnItem: Codable, Equatable, Sendable {
+    public var id: String
+    public var quantity: Int
+    public var answer: String?
+
+    public init(id: String, quantity: Int, answer: String? = nil) {
+        self.id = id
+        self.quantity = quantity
+        self.answer = answer
+    }
+}
+
+public struct CmsGuestAddOnCheckoutResult: Codable, Equatable, Sendable {
+    public var addOnOrderId: String
+    public var url: String
+}
 
 public struct CmsGuestBooking: Codable, Equatable, Identifiable, Sendable {
     public struct Stay: Codable, Equatable, Sendable {
@@ -620,12 +870,16 @@ public struct CmsBookingsClient: Sendable {
 
     // Guest. A 401 here is a session the server no longer knows: signed out.
 
-    private func guest(_ path: String) async throws -> Data {
+    private func guest(_ path: String, body: [String: Any]? = nil) async throws -> Data {
         do {
-            return try await request("guest/\(path)", signedOutMessage: CmsBookingsError.signedOut.errorDescription!)
+            return try await request("guest/\(path)", body: body, signedOutMessage: CmsBookingsError.signedOut.errorDescription!)
         } catch CmsBookingsError.refused(let status, _) where status == 401 {
             throw CmsBookingsError.signedOut
         }
+    }
+
+    public func guestProfile() async throws -> CmsGuestProfile {
+        try decode(CmsGuestProfile.self, try await guest("profile"))
     }
 
     public func guestBookings() async throws -> [CmsGuestBooking] {
@@ -639,6 +893,18 @@ public struct CmsBookingsClient: Sendable {
         let allowed = CharacterSet.alphanumerics.union(CharacterSet(charactersIn: "-_.!~*'()"))
         let encoded = order.addingPercentEncoding(withAllowedCharacters: allowed) ?? order
         return try decode(Answer.self, try await guest("add-ons?order=\(encoded)")).addOns
+    }
+
+    public func startGuestAddOns(orderId: String, items: [CmsGuestAddOnItem]) async throws -> CmsGuestAddOnCheckoutResult {
+        let encodedItems: [[String: Any]] = items.map { item in
+            var obj: [String: Any] = ["id": item.id, "quantity": item.quantity]
+            if let answer = item.answer?.trimmingCharacters(in: .whitespacesAndNewlines), !answer.isEmpty {
+                obj["answer"] = answer
+            }
+            return obj
+        }
+        return try decode(CmsGuestAddOnCheckoutResult.self,
+                          try await guest("add-ons", body: ["orderId": orderId, "items": encodedItems]))
     }
 
     /// Nil when they cannot be read: points are a bonus on the page.

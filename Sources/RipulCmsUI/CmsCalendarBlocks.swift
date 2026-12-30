@@ -193,6 +193,7 @@ struct CmsSimpleCalendarBlockView: View {
             // frame colour). Mirror exactly: CSS literals only, else clear.
             (bleed.map { AnyShape($0.shape(radius: 14)) } ?? AnyShape(RoundedRectangle(cornerRadius: 14, style: .continuous)))
                 .fill(surfaceFill ?? CmsCss.color(block.props.string("backgroundColor")) ?? Color.clear)
+                .cmsToScreenSides(bleed != nil)
         )
         .onAppear {
             runtime.ensureLoaded(querySlug)
@@ -250,8 +251,8 @@ struct CmsSimpleCalendarBlockView: View {
             headerActionButtons("leading")
             if headerQuery != nil {
                 selectionTitle
-            } else if let query = config.string("titleQuery"), let key = config.string("titleColumn"),
-               case .ok(let result) = runtime.state(for: query), let row = result.rows.first, let label = row.string(key) {
+            } else if let query = config.string("titleQuery"), let words = config.words("title"),
+               case .ok(let result) = runtime.state(for: query), let row = result.rows.first, let label = CmsRowWords.said(words, row) {
                 reportTitle(label, row: row, config: config)
             }
             Spacer()
@@ -487,7 +488,7 @@ struct CmsSimpleCalendarBlockView: View {
     private var headerQuery: String? {
         guard let config = block.props.object("headerSelection"),
               let query = config.string("querySlug"), !query.isEmpty,
-              let label = config.string("labelColumn"), !label.isEmpty else { return nil }
+              config.words("label") != nil else { return nil }
         return query
     }
 
@@ -888,8 +889,7 @@ struct CmsSimpleCalendarBlockView: View {
             request: CmsCalendarDecorations.imageRequestSize(Double(size)),
             markerMetrics: metrics?.scaled(Double(scale)),
             markerFitWidth: fitWidth,
-            names: CmsCalendarDecorations.dayNames(column: block.props["nameColumn"], colorColumn: block.props["nameColorColumn"],
-                                                   perDay: block.props["namesPerDay"]),
+            names: CmsCalendarDecorations.dayNames(block.props),
             narrowNames: column < 64)
         if monthView, reportPeriod?.mode != .between {
             look.fixedGrid = CmsCalendarPaging.FixedGrid(height: block.props.double("monthGridHeight"),

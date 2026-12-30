@@ -97,7 +97,9 @@ final class DevToolsUITests: XCTestCase {
         change("Settings", in: "Title", to: "Choices")
         app.buttons["tabbar.home"].firstMatch.tap()
         XCTAssertTrue(words("Good ").waitForExistence(timeout: 10), "the draft's Home")
-        change("Good ", in: "Greeting", from: "Good {timeOfDay}", to: "Hello, {timeOfDay}", reads: "Hello, ", shot: "greeting", staysOpen: true)
+        // What it fills in goes by its name, and typed out in braces is one like it.
+        change("Good ", in: "Large title", from: "Good Time of day", to: "Hello, {timeOfDay}", reads: "Hello, ", shot: "greeting", staysOpen: true)
+        XCTAssertEqual(box("Large title").value as? String, "Hello, Time of day")
         // While one is typed the page is there to see and to tap, and the keyboard goes on to the next.
         words("First card").tap()
         XCTAssertTrue(box("Title").waitForExistence(timeout: 5))
@@ -108,7 +110,7 @@ final class DevToolsUITests: XCTestCase {
         shot("words-next")
         close(box("Title"))
         change("Earned", in: "Label", to: "Paid", shot: "tile")
-        change("Invite a friend", in: "Headline", to: "Bring a friend", shot: "layout")
+        change("Invite a friend", in: "Heading", to: "Bring a friend", shot: "layout")
         change("Support articles", in: "Label", to: "Help", shot: "row")
     }
 
@@ -123,12 +125,13 @@ final class DevToolsUITests: XCTestCase {
         let grip = element("Sites.grip").coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5))
         grip.press(forDuration: 0.05, thenDragTo: grip.withOffset(CGVector(dx: 0, dy: -300)))
         app.buttons["Sites.holder"].firstMatch.tap()
-        let group = element("Sites.group.Size and spacing")
-        for _ in 0..<6 where !group.isHittable { settings.swipeUp(velocity: .slow) }
-        group.tap()
-        let width = app.textFields["Sites.field.width"].firstMatch
-        for _ in 0..<4 where !width.isHittable { settings.swipeUp(velocity: .slow) }
-        width.tap()
+        open("How it looks")
+        // What isn't set waits to be asked for, and is typed in where it comes up.
+        let add = app.buttons["Add Width"].firstMatch, width = app.textFields["Sites.field.width"].firstMatch
+        XCTAssertFalse(width.exists, "an empty box says nothing of the block")
+        for _ in 0..<4 where !add.isHittable { settings.swipeUp(velocity: .slow) }
+        add.tap()
+        XCTAssertTrue(width.waitForExistence(timeout: 5))
         XCTAssertTrue(app.keyboards.firstMatch.waitForExistence(timeout: 5), "it takes the keyboard")
         sleep(1)
         XCTAssertFalse(element("SiteAppBar.undo").isEnabled, "with nothing changed")
@@ -159,12 +162,13 @@ final class DevToolsUITests: XCTestCase {
         shot("add-1-asked")
         XCTAssertTrue(app.keyboards.firstMatch.waitForExistence(timeout: 5), "it is typed in at once")
         app.typeText("Hours")
-        XCTAssertEqual(app.textFields["Sites.field.eyebrow"].firstMatch.value as? String, "Hours", "every letter, in the box it began in")
+        XCTAssertEqual(box("Small heading").value as? String, "Hours", "every letter, in the box it began in")
         XCTAssertTrue(words("HOURS").waitForExistence(timeout: 5) || words("Hours").exists, "and the page says it")
         XCTAssertFalse(app.buttons["Add Small heading"].exists, "it has it now")
         XCTAssertTrue(app.staticTexts["Shift timing"].exists, "it is still called by its title")
         shot("add-2-typed")
         app.typeText("\n")
+        open("When it shows")
         press("From this day")
         let day = app.buttons.matching(NSPredicate(format: "label == 'Any day'")).firstMatch
         XCTAssertTrue(day.waitForExistence(timeout: 5))
@@ -176,6 +180,149 @@ final class DevToolsUITests: XCTestCase {
         choose.tap()
         XCTAssertTrue(day.waitForNonExistence(timeout: 5), "the day is there instead")
         shot("add-4-day")
+    }
+
+    /// Peter, 28 December 2026: "why can I edit the instance of a specific card, a specific role?" Whichever card is tapped it is
+    /// one design, with the same to change, that says how many it is for and when each of its texts is there.
+    func testADesignIsOneForAllItsCards() {
+        launch("--dev-tools", "--designs")
+        startEditing()
+        words("KFC").tap()
+        let settings = element("Sites.inspector")
+        XCTAssertTrue(settings.waitForExistence(timeout: 10))
+        let grip = element("Sites.grip").coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5))
+        grip.press(forDuration: 0.05, thenDragTo: grip.withOffset(CGVector(dx: 0, dy: -260)))
+        XCTAssertTrue(app.staticTexts["One design for 2 cards"].waitForExistence(timeout: 5))
+        XCTAssertTrue(says("when it has rules") && says("when it has no rules"), "when each is there")
+        XCTAssertTrue(says("Not on KFC"))
+        XCTAssertFalse(app.buttons["Delete Active card design"].exists, "nothing that would take the list away with it")
+        shot("design-1-kfc")
+        app.buttons["The next card"].firstMatch.tap()
+        XCTAssertTrue(says("Not on Harbour Café"), "another of them stands for it, with the same texts")
+        shot("design-2-next")
+
+        // Its words, and how they look.
+        words("No overtime rules").tap()
+        let small = box("Small text")
+        XCTAssertTrue(small.waitForExistence(timeout: 5))
+        let look = app.buttons["Sites.look.Small text"].firstMatch
+        for _ in 0..<4 where !look.isHittable { settings.swipeUp(velocity: .slow) }
+        look.tap()
+        XCTAssertTrue(says("What decides"))
+        shot("design-3-look")
+        let copy = app.buttons["Sites.tool.duplicate"].firstMatch
+        for _ in 0..<6 where !copy.isHittable { settings.swipeUp(velocity: .slow) }
+        shot("design-4-tools")
+        copy.tap()
+        let twice = XCTNSPredicateExpectation(predicate: NSPredicate { [app] _, _ in (app?.staticTexts.matching(NSPredicate(format: "label == 'No overtime rules'")).count ?? 0) >= 2 }, object: nil)
+        XCTAssertEqual(XCTWaiter().wait(for: [twice], timeout: 5), .completed, "the page has it twice")
+    }
+
+    /// Peter, 28 December 2026, shown it drawn: "love it, let's do it". A block's settings list every card it can have. One that
+    /// isn't on the phone says why, and is there while it is changed.
+    func testACardThatIsNotThereIsShownWhileItIsChanged() {
+        launch("--dev-tools", "--designs")
+        startEditing()
+        words("KFC").tap()
+        XCTAssertTrue(element("Sites.inspector").waitForExistence(timeout: 10))
+        let grip = element("Sites.grip").coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5))
+        grip.press(forDuration: 0.05, thenDragTo: grip.withOffset(CGVector(dx: 0, dy: -260)))
+        XCTAssertFalse(element("Sites.actions").exists, "a design is no one card's to move or delete")
+        app.buttons["Sites.holder"].firstMatch.tap()
+        XCTAssertTrue(says("2 cards on the page now"))
+        /// A card's line in the list is one thing to press, and says all of itself.
+        func line(_ start: String) -> XCUIElement { app.buttons.matching(NSPredicate(format: "identifier == 'Sites.line.item' AND label BEGINSWITH %@", start)).firstMatch }
+        let jobs = line("KFC, Harbour Café"), tax = line("Tax year ended")
+        XCTAssertTrue(jobs.waitForExistence(timeout: 5) && jobs.label.contains("2 cards, one for each in “my job totals”"), "by what they are on the phone: \(jobs.label)")
+        XCTAssertTrue(tax.label.contains("Not showing: only") && tax.label.contains("when “Tax ended” is yes"), "and why the other isn't there: \(tax.label)")
+        XCTAssertLessThan(jobs.frame.minY, tax.frame.minY)
+        XCTAssertFalse(words("See what changed").exists)
+        shot("away-1-list")
+
+        tax.tap()
+        XCTAssertTrue(says("Not on the page now"))
+        XCTAssertTrue(app.staticTexts["Not on the page now"].firstMatch.isHittable, "its settings start at their top")
+        XCTAssertTrue(words("See what changed").waitForExistence(timeout: 5), "it is on the phone, to be changed where it is seen")
+        shot("away-2-changed")
+
+        // One button for all that can be done with it.
+        element("Sites.actions").tap()
+        let up = app.buttons["Move Up"].firstMatch
+        XCTAssertTrue(up.waitForExistence(timeout: 5))
+        XCTAssertTrue(app.buttons["Duplicate"].firstMatch.exists && app.buttons["Delete"].firstMatch.exists)
+        shot("away-3-menu")
+        up.tap()
+        XCTAssertTrue(says("Not on the page now"), "it is still what is picked")
+        app.buttons["Sites.holder"].firstMatch.tap()
+        XCTAssertTrue(words("See what changed").waitForNonExistence(timeout: 5), "and gone again, for everybody")
+        XCTAssertTrue(jobs.waitForExistence(timeout: 5))
+        XCTAssertLessThan(tax.frame.minY, jobs.frame.minY, "it was moved")
+        shot("away-4-moved")
+    }
+
+    /// What a text fills in is a tag among its words: chosen from a list by what it says, and written as one of its examples.
+    func testAValueIsChosenAndNotTypedOut() {
+        launch("--dev-tools", "--jobs")
+        startEditing()
+        words("Team Member").tap()
+        let body = box("Body"), keyboard = app.keyboards.firstMatch
+        XCTAssertTrue(body.waitForExistence(timeout: 10))
+        XCTAssertEqual(body.value as? String, "Role", "by its name, and not as the site keeps it")
+        shot("value-1-tag")
+        body.coordinate(withNormalizedOffset: CGVector(dx: 0.95, dy: 0.5)).tap()
+        XCTAssertTrue(keyboard.waitForExistence(timeout: 5))
+        app.typeText(" · ")
+        atRest(element("Sites.insert.Body")).tap()
+        let pay = app.buttons["Pay"].firstMatch
+        XCTAssertTrue(pay.waitForExistence(timeout: 5), "what there is, under the text")
+        XCTAssertTrue(keyboard.waitForNonExistence(timeout: 5), "in the keyboard's room")
+        XCTAssertEqual(pay.value as? String, "£1,103.20", "with what it says for this job")
+        XCTAssertTrue(body.isHittable && pay.isHittable, "and the text is in sight over it")
+        shot("value-2-list")
+        pay.tap()
+        XCTAssertTrue(words("Team Member · £1,103.20").waitForExistence(timeout: 5), "the page says it")
+        XCTAssertTrue(keyboard.waitForExistence(timeout: 5), "and typing goes on after it")
+        app.typeText(" so far")
+        XCTAssertTrue(words("Team Member · £1,103.20 so far").waitForExistence(timeout: 5))
+        XCTAssertEqual(body.value as? String, "Role · Pay so far")
+        shot("value-3-typed")
+
+        // A tap on it says how it is written, and does not type.
+        atRest(body).coordinate(withNormalizedOffset: .zero).withOffset(CGVector(dx: 84, dy: body.frame.height / 2)).tap()
+        let whole = app.buttons["£1,103, whole pounds"].firstMatch
+        XCTAssertTrue(whole.waitForExistence(timeout: 5), "from what it says each way")
+        XCTAssertTrue(body.isHittable && app.buttons["£1,103.20, pounds and pence"].firstMatch.isHittable, "with the text, and the way it is written now, in sight")
+        shot("value-4-ways")
+        whole.tap()
+        XCTAssertTrue(words("Team Member · £1,103 so far").waitForExistence(timeout: 5))
+        XCTAssertTrue(app.staticTexts["Barista · £412 so far"].firstMatch.exists, "and the other jobs are there to see")
+        shot("value-5-whole")
+        XCTAssertFalse(keyboard.exists)
+        // Straight on to the list, and typing goes on once something is chosen, though the keyboard was away.
+        app.buttons["Sites.insert.Body"].firstMatch.tap()
+        let shifts = app.buttons["Shifts"].firstMatch
+        XCTAssertTrue(shifts.waitForExistence(timeout: 5))
+        for _ in 0..<4 where !shifts.isHittable { element("Sites.inspector").swipeUp(velocity: .slow) }
+        shifts.tap()
+        XCTAssertTrue(words("Team Member · £1,103 so far 12").waitForExistence(timeout: 5), "after the last word typed")
+        XCTAssertTrue(keyboard.waitForExistence(timeout: 5))
+        XCTAssertEqual(body.value as? String, "Role · Pay so far Shifts")
+        app.typeText(XCUIKeyboardKey.delete.rawValue)
+        XCTAssertEqual(body.value as? String, "Role · Pay so far ", "one press takes all of it out")
+        atRest(body).coordinate(withNormalizedOffset: .zero).withOffset(CGVector(dx: 84, dy: body.frame.height / 2)).tap()
+        let out = app.buttons["Take Pay out"].firstMatch
+        for _ in 0..<4 where !out.isHittable { element("Sites.inspector").swipeUp(velocity: .slow) }
+        out.tap()
+        XCTAssertTrue(words("Team Member so far").waitForExistence(timeout: 5))
+        XCTAssertTrue(whole.waitForNonExistence(timeout: 5))
+
+        // One that isn't there is said to be missing, before anybody is shown nothing.
+        for _ in 0..<4 where !body.isHittable { element("Sites.inspector").swipeDown(velocity: .slow) }
+        body.coordinate(withNormalizedOffset: CGVector(dx: 0.95, dy: 0.5)).tap()
+        XCTAssertTrue(keyboard.waitForExistence(timeout: 5))
+        app.typeText(" {payy}")
+        XCTAssertTrue(app.staticTexts["Nothing in my job totals is called “payy”, so it shows nothing."].waitForExistence(timeout: 5))
+        shot("value-6-missing")
     }
 
     /// One that was scrolled to, and not on screen as its group opened (B171).
@@ -230,6 +377,92 @@ final class DevToolsUITests: XCTestCase {
         XCTAssertEqual(lost, [], "\(lost.count) of 9 taps did nothing")
     }
 
+    /// The square of colour opens the panel up: the two choices are pictures of the page, a colour given goes from one to the
+    /// other, and one press puts the old one back.
+    func testTheThemeOpensUpAndExplainsItself() {
+        launch("--dev-tools", "--themed")
+        startEditing()
+        app.buttons["tabbar.home"].firstMatch.tap()
+        XCTAssertTrue(words("Good ").waitForExistence(timeout: 10))
+        element("SiteAppBar.more").tap()
+        app.buttons["Theme"].firstMatch.tap()
+        let names = element("SiteAppBar.names")
+        XCTAssertTrue(names.waitForExistence(timeout: 10), "the button for the names on the page")
+        XCTAssertEqual(names.value as? String, "On")
+        sleep(2)
+        shot("opens-0-names")
+        names.tap()
+        XCTAssertEqual(names.value as? String, "Off")
+        shot("opens-0-no-names")
+        names.tap()
+        pick("Under the header", expecting: "Quiet text")
+        shot("opens-1-small")
+        XCTAssertTrue(says("Quiet text, and what follows it") && says("Everything that follows Text"), "a choice for each step, in plain words")
+        // By what it says: the page gives all that is on it its own name. The grip's begins the same way.
+        func square(_ says: String) -> XCUIElement { app.buttons.matching(NSPredicate(format: "label BEGINSWITH %@", says)).firstMatch }
+        square("Show more, with").tap()
+        XCTAssertTrue(words("What should change?").waitForExistence(timeout: 10))
+        sleep(2)
+        shot("opens-2-large")
+        XCTAssertFalse(element("Sites.theme.back").exists, "nothing to put back yet")
+        let colour = app.buttons.matching(NSPredicate(format: "identifier == 'Sites.theme.palette' AND label == 'plum'")).firstMatch
+        for _ in 0..<3 where !colour.isHittable { element("Sites.theme.panel").swipeUp(velocity: .slow) }
+        colour.tap()
+        let back = element("Sites.theme.back")
+        XCTAssertTrue(back.waitForExistence(timeout: 10))
+        sleep(2)
+        shot("opens-3-alone")
+        for _ in 0..<4 where !element("Sites.theme.everywhere").isHittable { element("Sites.theme.panel").swipeDown(velocity: .slow) }
+        element("Sites.theme.everywhere").tap()
+        XCTAssertTrue(words("Text points at plum now. Ink is as it was.").waitForExistence(timeout: 10), "it is pointed at, and ink isn't painted over")
+        sleep(2)
+        shot("opens-4-everywhere")
+        for _ in 0..<5 where !back.isHittable { element("Sites.theme.panel").swipeUp(velocity: .slow) }
+        back.tap()
+        XCTAssertTrue(back.waitForNonExistence(timeout: 10), "as it was")
+        app.buttons.matching(NSPredicate(format: "label == 'Show less'")).firstMatch.tap()
+        XCTAssertTrue(words("What should change?").waitForNonExistence(timeout: 5), "small again")
+        shot("opens-5-small")
+    }
+
+    /// Peter, 30 December 2026, of the colour square beside a name: "This is dangerous as it allows decoupling from the theme
+    /// without realising it". A colour that follows the theme has no picker, says so, and leaves it only when that is asked for.
+    func testAColourFollowsTheThemeUntilItIsToldNotTo() {
+        launch("--dev-tools", "--themed")
+        startEditing()
+        app.buttons["tabbar.home"].firstMatch.tap()
+        XCTAssertTrue(words("Good ").waitForExistence(timeout: 10))
+        words("Both of you").tap()
+        let settings = element("Sites.inspector"), look = app.buttons["Sites.look.Text"].firstMatch
+        XCTAssertTrue(settings.waitForExistence(timeout: 10))
+        XCTAssertTrue(says("Invite note"), "the text goes by the theme's name for it")
+        for _ in 0..<4 where !look.isHittable { settings.swipeUp(velocity: .slow) }
+        look.tap()
+        let grip = element("Sites.grip").coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5))
+        grip.press(forDuration: 0.05, thenDragTo: grip.withOffset(CGVector(dx: 0, dy: -300)))
+        let colour = element("Sites.field.color.menu"), well = app.descendants(matching: .any).matching(NSPredicate(format: "label == 'Another colour'")).firstMatch
+        XCTAssertTrue(colour.waitForExistence(timeout: 5))
+        XCTAssertEqual(colour.value as? String, "Invite note, follows the theme")
+        XCTAssertFalse(well.exists, "nothing beside it that would take its place")
+        XCTAssertTrue(says("The theme decides what has this tag. The rest is set here."))
+        shot("follows-1")
+        colour.tap()
+        XCTAssertTrue(app.buttons["Use Another Name"].firstMatch.waitForExistence(timeout: 5))
+        shot("follows-2-menu")
+        app.buttons["Fixed Colour, Just Here…"].firstMatch.tap()
+        XCTAssertTrue(says("No longer follows the theme"))
+        XCTAssertTrue(well.waitForExistence(timeout: 5))
+        shot("follows-3-fixed")
+        app.buttons["Follow “Invite note” Again"].firstMatch.tap()
+        XCTAssertTrue(well.waitForNonExistence(timeout: 5))
+        XCTAssertEqual(colour.value as? String, "Invite note, follows the theme")
+        colour.tap()
+        app.buttons["Change “Invite note” Everywhere…"].firstMatch.tap()
+        XCTAssertTrue(element("Sites.theme.panel").waitForExistence(timeout: 10), "the theme's own settings of it")
+        XCTAssertTrue(app.staticTexts["Invite note"].firstMatch.waitForExistence(timeout: 5))
+        shot("follows-4-theme")
+    }
+
     /// Theme in hand, a word says what colours it, and the running app is drawn in the change.
     func testTheThemeIsChangedInTheAppThatRunsIt() {
         launch("--dev-tools", "--themed")
@@ -241,17 +474,23 @@ final class DevToolsUITests: XCTestCase {
         XCTAssertTrue(theme.waitForExistence(timeout: 5), "one of the ways to work, in the bar's menu")
         shot("theme-1-menu")
         theme.tap()
-        XCTAssertFalse(element("SiteAppBar.add").isEnabled, "there is no block to add with it")
+        XCTAssertTrue(element("SiteAppBar.names").waitForExistence(timeout: 10), "names on the page, where Blocks has Add")
+        XCTAssertFalse(element("SiteAppBar.add").exists, "there is no block to add with it")
 
-        // This card's words are the whole of it to a test, so the tap lands beside them.
-        pick("Second card", expecting: "Card")
+        // Beside its words, on the card itself.
+        pick("Second card", expecting: "Card", beside: 200)
         shot("theme-2-card")
         pick("First card", expecting: "Text")
         shot("theme-2-picked")
-        // Everywhere. A finger going up a slider scrolls what it is in, and one going along it mixes.
-        element("Sites.theme.everywhere").tap()
+        let first = element("Sites.theme.only")
+        XCTAssertGreaterThan(first.frame.minY, element("Sites.theme.panel").frame.minY + 40, "the panel begins at its top for the second thing picked too")
+        XCTAssertFalse(element("Sites.theme.everywhere").exists, "nothing but Text and what follows it has ink: no choice to make")
+        // A finger going up a slider scrolls what it is in, and one going along it mixes.
         let exact = app.textFields["Sites.theme.exact"].firstMatch, hue = element("Sites.theme.slider.Hue")
-        for _ in 0..<4 where !hue.isHittable { element("Sites.theme.panel").swipeUp(velocity: .slow) }
+        // A little at a time: a swipe takes a short panel past it. In sight is above the screen's foot, with room to go up.
+        let panel = element("Sites.theme.panel"), foot = panel.frame.maxY - 60
+        for _ in 0..<8 where hue.frame.maxY > foot { pull(panel, by: -70) }
+        XCTAssertTrue(hue.frame.minY > panel.frame.minY + 110 && hue.frame.maxY <= foot, "in sight: \(hue.frame) of \(panel.frame)")
         let was = exact.value as? String, stood = hue.frame.minY
         pull(hue, by: -60)
         shot("theme-3-scrolled")
@@ -339,12 +578,66 @@ final class DevToolsUITests: XCTestCase {
     }
 
     /// Tap these words with Theme in hand, and see its panel name what colours them.
-    private func pick(_ start: String, expecting title: String) {
+    private func pick(_ start: String, expecting title: String, beside: CGFloat = 0) {
         let there = words(start)
         XCTAssertTrue(there.waitForExistence(timeout: 10), start)
-        there.tap()
+        there.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)).withOffset(CGVector(dx: beside, dy: 0)).tap()
         XCTAssertTrue(element("Sites.theme.panel").waitForExistence(timeout: 10), "the panel comes up")
         XCTAssertTrue(app.staticTexts[title].waitForExistence(timeout: 10), "\(start) is coloured by \(title)")
+    }
+
+    /// A form is no part of the page it opens over, and a tap on one found nothing (Peter, 29 December 2026: "I cannot tap on the
+    /// form to bring up a property inspector"). Each of its boxes comes up as anything on a page does.
+    func testAFormIsChangedInTheAppThatRunsIt() {
+        launch("--dev-tools", "--forms")
+        startEditing()
+        element("SiteAppBar.use").tap()
+        XCTAssertTrue(element("SiteAppBar.edit").waitForExistence(timeout: 5))
+        app.buttons["Change my job"].firstMatch.tap()
+        XCTAssertTrue(words("Workplace").waitForExistence(timeout: 10), "the form, as people have it")
+        XCTAssertFalse(words("Hours a week").exists, "asked only of somebody full-time")
+        element("SiteAppBar.edit").tap()
+        XCTAssertTrue(element("SiteAppBar.use").waitForExistence(timeout: 5))
+        shot("form-1-open")
+
+        change("Workplace", in: "Name", to: "Where you work", shot: "form")
+        // One of its choices is tapped, and has the words of it.
+        change("Full-time", in: "Choice 1", to: "All week")
+        // The line under a box is that box's.
+        words("Before tax").tap()
+        XCTAssertTrue(box("Line under it").waitForExistence(timeout: 10))
+        XCTAssertEqual(box("Name").value as? String, "Hourly rate")
+        XCTAssertTrue(says("Your pay"), "and it says what it is in")
+        shot("form-2-under")
+        close(box("Name"))
+        // Its title, on the header or in iOS's own bar, is the whole form's.
+        app.staticTexts["Tesco"].firstMatch.tap()
+        XCTAssertTrue(box("Save button").waitForExistence(timeout: 10), "the whole of it")
+        say("Keep it", in: box("Save button"))
+        XCTAssertTrue(app.buttons["Keep it"].firstMatch.waitForExistence(timeout: 10), "the form says it")
+        shot("form-3-whole")
+        close(box("Save button"))
+
+        // It is saved with the site and published as anything else is.
+        element("SiteAppBar.publish").tap()
+        XCTAssertTrue(app.buttons["Sites.publish.go"].firstMatch.waitForExistence(timeout: 10))
+        XCTAssertTrue(says("Form “Change a job”") || words("Form “Change a job”").exists, "Publish names the form")
+        shot("form-4-publish")
+    }
+
+    /// One that opens as a sheet becomes a page to be changed: iOS brings a sheet up over the whole of the screen.
+    func testAFormThatIsASheetIsChangedAsAPage() {
+        launch("--dev-tools", "--forms")
+        startEditing()
+        element("SiteAppBar.use").tap()
+        XCTAssertTrue(element("SiteAppBar.edit").waitForExistence(timeout: 5))
+        app.buttons["Write a note"].firstMatch.tap()
+        XCTAssertTrue(words("Your note").waitForExistence(timeout: 10))
+        shot("sheet-1-open")
+        element("SiteAppBar.edit").tap()
+        XCTAssertTrue(element("SiteAppBar.use").waitForExistence(timeout: 5))
+        sleep(1)
+        change("Your note", in: "Name", to: "What to remember", shot: "sheet")
     }
 
     func testAnAppWithoutTheToolsHasNoCard() {
@@ -399,16 +692,28 @@ final class DevToolsUITests: XCTestCase {
                                                              XCUIElement.ElementType.staticText.rawValue, start, XCUIElement.ElementType.navigationBar.rawValue, start)).firstMatch
     }
 
+    /// Said on the page or in the settings, whether or not it can be pressed.
+    private func says(_ words: String) -> Bool { app.staticTexts.matching(NSPredicate(format: "label == %@", words)).firstMatch.waitForExistence(timeout: 5) || app.buttons.matching(NSPredicate(format: "label == %@", words)).firstMatch.exists }
+
+    /// One of the settings' headings, brought into sight and opened.
+    private func open(_ heading: String) {
+        let group = element("Sites.group.\(heading)")
+        for _ in 0..<8 where !group.isHittable { element("Sites.inspector").swipeUp(velocity: .slow) }
+        if (group.value as? String)?.hasPrefix("Closed") == true { group.tap() }
+    }
+
     /// The bar is under them, where they come up over the page's foot.
     private func closeSettings() { close(contentBox) }
 
+    /// Pressed as the keyboard was on its way back up, ✕ was no longer where it had been found (28 December 2026, twice in a day).
     private func close(_ box: XCUIElement) {
-        element("SiteAppBar.closeSettings").tap()
+        let cross = element("SiteAppBar.closeSettings")
+        if app.keyboards.firstMatch.waitForExistence(timeout: 2) { atRest(cross).tap() } else { cross.tap() }
         XCTAssertTrue(box.waitForNonExistence(timeout: 5), "the settings are put away")
     }
 
     /// The box the text block's words are typed in.
-    private var contentBox: XCUIElement { box("Content") }
+    private var contentBox: XCUIElement { box("Words") }
 
     /// The box for the words of this name.
     private func box(_ name: String) -> XCUIElement {
@@ -442,6 +747,20 @@ final class DevToolsUITests: XCTestCase {
         if !staysOpen { close(box) }
     }
 
+    /// A simulator puts its keyboard away while a test types, and the settings go down with it and come up again: a tap
+    /// meant for something there lands beside it.
+    private func atRest(_ there: XCUIElement) -> XCUIElement {
+        XCTAssertTrue(app.keyboards.firstMatch.waitForExistence(timeout: 5), "the keyboard is back")
+        var stood = CGRect.null
+        for _ in 0..<12 {
+            let stands = there.frame
+            if stands == stood { break }
+            stood = stands
+            usleep(400_000)
+        }
+        return there
+    }
+
     private func shot(_ name: String) {
         let picture = XCTAttachment(screenshot: XCUIScreen.main.screenshot())
         picture.name = name
@@ -454,14 +773,15 @@ extension XCUIApplication {
     /// Opens a block's own size, scrolls to its last box, low in its list, and types in it.
     func typeInTheLastBox(_ shot: (String) -> Void, whileUp: () -> Void = {}) {
         let settings = descendants(matching: .any)["Sites.inspector"].firstMatch
-        let group = descendants(matching: .any)["Sites.group.Size and spacing"].firstMatch
-        let box = textFields["Sites.field.borderWidth"].firstMatch
-        for _ in 0..<20 where !group.isHittable && !box.isHittable { settings.swipeUp() }
+        let group = descendants(matching: .any)["Sites.group.How it looks"].firstMatch
+        let add = buttons["Add Corners"].firstMatch, box = textFields["Sites.field.borderRadius"].firstMatch
+        for _ in 0..<20 where !group.isHittable && !add.isHittable { settings.swipeUp() }
         // As a person left it the last time.
-        if !box.isHittable, group.value as? String == "Closed" { group.tap() }
-        for _ in 0..<8 where !box.isHittable { settings.swipeUp(velocity: .slow) }
+        if !add.isHittable, (group.value as? String)?.hasPrefix("Closed") == true { group.tap() }
+        for _ in 0..<8 where !add.isHittable { settings.swipeUp(velocity: .slow) }
         shot("low-box-1")
-        box.tap()
+        add.tap()
+        XCTAssertTrue(box.waitForExistence(timeout: 5))
         XCTAssertTrue(keyboards.firstMatch.waitForExistence(timeout: 5), "it takes the keyboard")
         sleep(1)
         shot("low-box-2")

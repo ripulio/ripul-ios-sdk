@@ -37,6 +37,10 @@ public struct SiteReport: Equatable, Sendable {
             case "pages" where parts.count == 2:
                 let details = change.kind == .modified ? before.map { now.differences(on: parts[1], since: $0, catalogue: catalogue) } ?? [] : []
                 changes.append(Change(id: change.id, title: Self.page(parts[1], now, before) ?? change.label, kind: change.kind, details: details))
+            // A site's saved actions are changed here by their forms alone.
+            case "mutations" where parts.count == 2:
+                let details = change.kind == .modified ? before.map { now.differences(onForm: parts[1], since: $0, catalogue: catalogue) } ?? [] : []
+                changes.append(Change(id: change.id, title: Self.form(parts[1], now, before) ?? change.label, kind: change.kind, details: details))
             case "theme": theme.append(parts.count == 2 ? SiteFieldShape.words(parts[1]) : "")
             case "landingPageId", "loginPageId", "shellPageId":
                 changes.append(Change(id: change.id, title: Self.parts[parts[0]]!, kind: change.kind, details: [Self.page(now.json.string(parts[0]) ?? "", now, before)].compactMap { $0 }))
@@ -60,6 +64,8 @@ public struct SiteReport: Equatable, Sendable {
         (now.page(id) ?? before?.page(id)).map { $0.string("title").flatMap { $0.isEmpty ? nil : $0 } ?? $0.string("slug") ?? id }
     }
 
+    private static func form(_ slug: String, _ now: SiteDocument, _ before: SiteDocument?) -> String? { (now.form(slug) ?? before?.form(slug))?.string("name").map { "Form “\($0)”" } }
+
     /// "pages.<page>.blocks.items.<block>.props.content" is the content of a block, on a page.
     private static func clash(_ conflict: SiteConflict, _ now: SiteDocument, _ before: SiteDocument?, _ catalogue: SiteBlockCatalogue) -> Clash {
         let steps = conflict.id.split(separator: ".").map(String.init)
@@ -77,6 +83,10 @@ public struct SiteReport: Equatable, Sendable {
             let words = setting.first.map { type?.name(of: $0) ?? SiteFieldShape.words($0) }
             title = [block.map { SiteDocument.title($0, type: type) }, words].compactMap { $0 }.joined(separator: ": ")
             if title.isEmpty { title = page } else { place = page }
+        } else if steps.count > 1, steps[0] == "mutations", let form = form(steps[1], now, before) {
+            // The boxes are kept as one list, whichever of them was changed.
+            let setting = steps.count > 4 && steps[3] == "form" ? catalogue[SiteDocument.formType]?.name(of: steps[4]) ?? SiteFieldShape.words(steps[4]) : steps.contains("inputs") ? "Its boxes" : nil
+            title = [form, setting].compactMap { $0 }.joined(separator: ": ")
         } else if steps.first == "theme" {
             let place = Array(steps.dropFirst())
             title = (["Theme"] + (SiteThemeWords.title(path: place).map { [$0] } ?? place.map(SiteFieldShape.words))).joined(separator: ": ")
@@ -116,6 +126,7 @@ extension SiteDocument {
         var settings = Set(new.keys).union(old.keys).subtracting(["title", "blocks"]).filter { new[$0] != old[$0] }.map(SiteFieldShape.words).sorted()
         if Self.bare(new["blocks"]) != Self.bare(old["blocks"]) { settings.append("Layout") }
         if !settings.isEmpty { out.append("Page settings: \(settings.joined(separator: ", "))") }
+        out += SiteThemeCut.all(from: old["masthead"], to: new["masthead"]).map(\.line)
 
         let here = standing(on: pageId), there = before.standing(on: pageId)
         let isHere = Dictionary(here.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
@@ -130,10 +141,48 @@ extension SiteDocument {
             }
             if moved.contains(block.id) { out.append("Moved “\(name)”") }
             if let line = Self.change(from: earlier.json, to: block.json, called: name, type: type) { out.append(line) }
+            out += SiteThemeCut.all(from: .object(Self.own(earlier.json)), to: .object(Self.own(block.json))).map(\.line)
         }
         for block in there where isHere[block.id] == nil && block.holder.map({ isHere[$0] != nil }) ?? true {
             out.append("Deleted “\(Self.title(block.json, type: catalogue[block.json.string("type") ?? ""]))”")
         }
+        return out
+    }
+
+    /// The same of a form: its own settings, its boxes by what each is saved as, and how they are laid out.
+    func differences(onForm slug: String, since before: SiteDocument, catalogue: SiteBlockCatalogue) -> [String] {
+        guard let new = form(slug), let old = before.form(slug), new != old else { return [] }
+        let type = catalogue[SiteDocument.formType], lists = ["inputs", "sections", "steps"]
+        var out: [String] = []
+        func changed(_ a: [String: CmsJSON], _ b: [String: CmsJSON], but left: [String]) -> [String] { Set(a.keys).union(b.keys).subtracting(left).filter { a[$0] != b[$0] }.sorted() }
+        func said(_ keys: [String], at path: [SiteKey], in block: [String: CmsJSON]) -> String {
+            let fields = path.count == 1 ? type?.fields ?? [] : type?.fields(at: path, in: block) ?? [], order = Dictionary(fields.enumerated().map { ($1.key, $0) }) { first, _ in first }
+            let names = keys.sorted { (order[$0] ?? .max, $0) < (order[$1] ?? .max, $1) }.map { key in fields.first { $0.key == key }?.label ?? SiteFieldShape.words(key) }
+            return names.prefix(3).joined(separator: ", ") + (names.count > 3 ? " and \(names.count - 3) more" : "")
+        }
+        if new.string("name") != old.string("name") { out.append("Was called “\(old.string("name") ?? "")”") }
+        let own = changed(old.object("props") ?? [:], new.object("props") ?? [:], but: lists)
+        if !own.isEmpty { out.append(said(own, at: ["props"], in: new)) }
+
+        let there = Dictionary(SiteForm.boxes(in: old).compactMap { box in box.string("name").map { ($0, box) } }) { first, _ in first }
+        for (index, box) in SiteForm.boxes(in: new).enumerated() {
+            guard let was = box.string("name").flatMap({ there[$0] }) else { continue }
+            let keys = changed(was, box, but: []), name = SiteForm.name(of: box)
+            if keys.isEmpty { continue }
+            out.append(keys == ["label"] ? "“\(SiteForm.name(of: was))” is now “\(name)”" : "“\(name)”: \(said(keys, at: SiteForm.inputs + [.index(index)], in: new))")
+        }
+        // A section that has what it had is the same one.
+        func parts(_ block: [String: CmsJSON]) -> [SiteFormPart] { SiteForm.parts(of: block).filter { $0.kind == .section || $0.kind == .step } }
+        func content(_ block: [String: CmsJSON]) -> [String] { SiteForm.parts(of: block).filter { $0.kind != .form }.map { "\($0.depth) \($0.kind) \($0.boxes.compactMap { SiteForm.boxes(in: block)[$0].string("name") }.sorted())" } }
+        if content(new) == content(old) {
+            for (now, was) in zip(parts(new), parts(old)) {
+                let a = CmsJSON.object(old)[was.path]?.objectValue ?? [:], b = CmsJSON.object(new)[now.path]?.objectValue ?? [:], keys = changed(a, b, but: ["items", "sections"])
+                if !keys.isEmpty { out.append("“\(now.title)”: \(said(keys, at: now.path, in: new))") }
+            }
+        } else {
+            out.append("Its boxes in another order")
+        }
+        out += SiteThemeCut.all(from: old["props"], to: new["props"]).map(\.line)
         return out
     }
 

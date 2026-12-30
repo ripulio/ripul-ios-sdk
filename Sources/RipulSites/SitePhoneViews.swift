@@ -453,6 +453,7 @@ struct SitePhoneFrame: UIViewControllerRepresentable {
                     controller.children.forEach(look)
                 }
                 look(screen)
+                duo.isLight = screen.cmsHasLightClock
             }
         }
 

@@ -133,6 +133,7 @@ enum NativeChatMessageParts {
               m.contextTags.isEmpty, m.contextAttachments.isEmpty, m.roomAgents.isEmpty,
               m.filedTopicId == nil,
               m.artefactRef == nil, !m.isNote, m.trainyardJob == nil, m.trainyardNotice == nil,
+              m.questionAnswer == nil,
               m.speech == nil, m.toolCall == nil, m.taskNotification == nil,
               m.systemStatus == nil, m.cliEvent == nil, m.errorInfo == nil else {
             return false

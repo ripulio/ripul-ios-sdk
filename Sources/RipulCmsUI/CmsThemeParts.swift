@@ -32,14 +32,67 @@ extension CmsPortalTheme {
     func formSelected(_ usual: Color) -> Color { part(.formSelected) ?? usual }
     /// What has been entered or chosen in a field: the site's own (`form.value`), else `usual`.
     func formValue(_ usual: Color) -> Color { part(.formValue) ?? usual }
+    /// A field's name, and a heading over several: the site's own (`form.label`), else `usual`.
+    func formLabel(_ usual: Color) -> Color { part(.formLabel) ?? usual }
+    /// What an empty field says, and the line that explains one: the site's own (`form.hint`), else `usual`.
+    func formHint(_ usual: Color) -> Color { part(.formHint) ?? usual }
+    /// Words about the whole form, or a part of it: the site's own (`form.smallPrint`), else `usual`.
+    func formSmallPrint(_ usual: Color) -> Color { part(.formSmallPrint) ?? usual }
+    /// The line under a field, and between a form's parts: the site's own (`form.line`), else `usual`.
+    func formLine(_ usual: Color) -> Color { part(.formLine) ?? usual }
+    /// What is wrong with an answer, or with saving: the site's own (`form.error`), else `usual`.
+    func formError(_ usual: Color) -> Color { part(.formError) ?? usual }
+    /// An empty field's words in the site's colour for them. Nil where it names none, and the field shows its title as the system does.
+    func formPrompt(_ words: String) -> Text? { part(.formHint).map { Text(verbatim: words).foregroundStyle($0) } }
     /// The words on a form's Save, readable on the site's own fill for it (`form.save`), else white.
     var formSaveInk: Color { partRGBA[.formSave]?.contrastText.color ?? .white } // theme-exempt: ink on the brand colour, as it always was
 }
 
+/// The site's own colours for a field's name and for an empty field's words, for the rows in a form that have no theme to ask.
+struct CmsFormInk: Equatable {
+    var label: Color?
+    var hint: Color?
+}
+
+extension EnvironmentValues {
+    @Entry var cmsFormInk = CmsFormInk()
+}
+
+/// A field's name on a row of the system's own, such as a switch: in the site's colour for it (`form.label`), else the row's.
+struct CmsFieldName: View {
+    let words: String
+    @Environment(\.cmsFormInk) private var ink
+
+    init(_ words: String) { self.words = words }
+
+    var body: some View {
+        if let label = ink.label { Text(words).foregroundStyle(label) } else { Text(words) }
+    }
+}
+
+/// A form's line, in the site's colour for it (`form.line`), else the system's own.
+struct CmsFormLine: View {
+    let theme: CmsPortalTheme
+    @Environment(\.displayScale) private var scale
+
+    var body: some View {
+        // Drawn, not laid over the system's: that is thinner than a point, and the two can fall on different pixels.
+        if let line = theme.part(.formLine) { Rectangle().fill(line).frame(height: 1 / max(scale, 1)).accessibilityHidden(true) } else { Divider() }
+    }
+}
+
 extension View {
+    /// A field's name where nothing else colours it, in the site's colour for it (`form.label`).
+    @ViewBuilder
+    func cmsFormLabel(_ theme: CmsPortalTheme) -> some View {
+        if let ink = theme.part(.formLabel) { foregroundStyle(ink) } else { self }
+    }
+
     /// A form's fields: what is ticked, chosen or switched on in the site's colour for it, else its
     /// primary. Put it on the fields, not on the whole form: a form's buttons have parts of their own.
-    func cmsFormFields(_ theme: CmsPortalTheme) -> some View { tint(theme.formSelected(theme.primary)) }
+    func cmsFormFields(_ theme: CmsPortalTheme) -> some View {
+        tint(theme.formSelected(theme.primary)).environment(\.cmsFormInk, .init(label: theme.part(.formLabel), hint: theme.part(.formHint)))
+    }
 
     /// A form's Save, filled with the site's colour for it (`form.save`).
     @ViewBuilder

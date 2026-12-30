@@ -9,11 +9,13 @@ A site's colours are in three tiers ([cmsThemeTokens.md](../../chrome-extension/
 ## Using it
 
 - **Point at the thing, not its name.** Click any word, day, button or card on a phone and the panel says what colours it, what it is linked through and what it lies on. On a Mac the pointer names each thing as it passes.
-- **See how far a change goes before making it.** Every choice is between changing *only this* and changing *the colour it has, everywhere*, each with the number of things and places. Point at a row in the list and the phones go dark but for what it colours.
+- **See how far a change goes before making it.** Every choice is between *just this* and *everything* in the colour it had when it was picked, each saying what else that is. A colour already given goes along from one choice to the other (`SiteThemeReach`). Point at a row in the list and the phones go dark but for what it colours.
 - **Mix or choose.** *Only this* offers the theme's own colours, or a new one for it alone. The sliders are hue, strength and lightness as eyes see them, so an equal step looks equal.
 - **Compare.** Four versions of the same screen at the same moment: as it is, deeper, softer, and like its nearest neighbour.
 - **It says when words can't be read,** and offers the nearest shade that can.
 - **Review in pictures.** Each change by itself, before and after, and undone by itself. They are this draft's own changes: it is compared with the site it was made from (`SiteEditor.beforeDraft()`), not with a live one that others may have changed since. *Hold to See Live* puts the theme people have now on every phone while it is held.
+
+- **Show names** (the tag button: in the strip under an iPhone's phones, on the bar over an app, and by the panel's name) puts a tag beside each thing: `Job name → Row title` next to "Tesco". Peter took a drawing of it for the real thing, 29 December 2026: "What happened to this idea ?" It is on until somebody turns it off, a tap on a tag picks that thing, and a slider or *Hold to See Live* takes them away for as long as it lasts. `SiteThemeTags` says where they go: one for each name, never over each other, and over other words only without room beside them. A photo can come near a name's test colour, so a name the site has on other pages and not on this one gets no tag, nor does one that only colours shadows.
 
 It shares the site's one draft, its undo and its Publish with Blocks. Nothing is live until Publish, which lists the colours in the same words (`SiteThemeChange.line`), and names a clash by the colour or what it is for (`SiteThemeWords.title(path:)`).
 
@@ -29,6 +31,7 @@ It takes turns with a block's settings in the same place, so it is made to look 
 | Page | What it is |
 |---|---|
 | `site_theme_list` | Every colour, and under each what follows it |
+| `site_theme_open` | What is picked, at the panel's larger size |
 | `site_theme_head`, `site_theme`, `site_theme_foot` | What is picked: its name, everything that can be done with it, and what stands under that once there are changes. `site_theme_mac` is the same with a pointer's measures |
 | `site_theme_versions`, `site_theme_changes` | Comparing four versions, and the review in pictures |
 
@@ -44,6 +47,19 @@ What a page can't do is a block of the app's own in its place there: the sliders
 - **What to change and the site's colours come first.** On an iPhone, where the panel is low, both are there without scrolling.
 - **A slider and the scroll.** On an iPhone the sliders can fill the panel. A finger going along one mixes, from wherever on it the finger is, and one going up or down scrolls (`SiteSlidePad`). A slider that took hold at the first touch, as a pointer's does on a Mac, changed the colour for whoever meant to scroll.
 - **Typing.** Beside the page, on a phone opened out, the panel is told how much of it the keyboard covers (`SiteOverKeyboard`), and brings the box being typed in into the rest. *Hold to See Live* makes way for it.
+
+### Its larger size
+
+Peter, 29 December 2026, of a tap on a filled-in answer: "In what world does “from ACCENT TEAL on CARD PAGE” make sense", and then: "couldn't popover do dual duty, a more expansive editor that also explains what it does?"
+
+The square of colour by the name opens the panel up, and so does pulling it up on an iPhone. It is **one panel at two sizes** (`SiteThemeStudio.isOpen`, the page `site_theme_open`): the names, the order and the controls are the same, and the larger one adds pictures and a line on what each thing means.
+
+- **What should change is chosen by a picture**: the part of the open page where the choices differ, wearing each (`SiteThemeStudio.lookAtEach`, by the camera). With no other colour yet they would look alike, so lines are drawn round what each would change.
+- **There are as many choices as the way to the colour has steps** (`SiteThemeReach.choices`), and one that changes no more than the one before it isn't there. A theme may be flat or deep: Peter's example is a stop message that is the brand's warning that is orange. They are about the colour a thing had when it was picked, and a colour given goes along from one to another. An undo keeps them as they were (`keepScope`).
+- **A colour is pointed at, and never painted over.** Teal made red would still be called teal (Peter, 29 December 2026). The sliders change a colour itself, and say so ("Adjust teal"), only where everything that uses it, in light and in dark, is among what was chosen (`own`). Else they make a new one.
+- **A shade that is another colour by now says so** ("This isn't teal any more", `hasDrifted`: 42 degrees of hue, or into grey or out of it), and can be saved under a name that fits.
+- **What links to what is folded** under *How it's wired*, and nowhere on the small panel.
+- **On an iPhone it covers most of the page**, so it fades while a slider is in hand (`SiteTool.isPanelQuiet`).
 
 ## In the app itself
 
@@ -61,9 +77,9 @@ No block says what colours it. The editor finds out by looking:
 
 A block added tomorrow is answered for too.
 
-**Reading it.** A thin letter has hardly a pixel of its own colour: each is partly what is behind it. So a pixel is read against the last flat colour on its row, and the item is the one whose colour lies on the line from there through the pixel. A wash is the same thing over an area. White and black are on such lines too, for words on a fill and for shadows, and are nobody's. A site may cast its shadows in a colour of its own (WAC Next's cards do), so a faint mix is solved against those as well. The sums are done in the colour space the screen mixes in, which `SiteThemeCamera` measures once with a known colour: the gamut a screen claims doesn't say (a simulator claims P3 and mixes in sRGB).
+**Reading it.** A thin letter has hardly a pixel of its own colour: each is partly what is behind it. So a pixel is read against the last flat colour on its row, and the item is the one whose colour lies on the line from there through the pixel. A wash is the same thing over an area. White and black are on such lines too, for words on a fill and for shadows, and are nobody's. On a fade, which is another colour every pixel or two, letters are read against the fade right beside them. The space between a paragraph's lines, and past the end of its last, is the paragraph's. A site may cast its shadows in a colour of its own (WAC Next's cards do), so a faint mix is solved against those as well. The sums are done in the colour space the screen mixes in, which `SiteThemeCamera` measures once with a known colour: the gamut a screen claims doesn't say (a simulator claims P3 and mixes in sRGB).
 
-**The flat colours** are a kept set of 61, found by a search and held to it by a test: far apart, none near a grey, and no soft edge between a likely background and any of them passes near a third or runs beside another's. A theme with more items than that shares some.
+**The flat colours** are a kept set of 61, found by a search and held to it by a test: far apart, none near a grey, and no soft edge between a likely background and any of them passes near a third or runs beside another's. A theme can have more names than that (WAC Next's has 73), and a page uses few of them. So each phone gets a set of its own: what fills areas on its page first, then the 13 and the names its page and the styles use, then the CMS's parts. A name that is left without a colour is grey, which reads as nobody's: no answer, never another's name. `run.sh`'s bench says what each word on a page is found to be (`-mode pages -names 1`).
 
 **The tab bar** is glass, so no pixel on it can be trusted. The selected tab is found through UIKit instead, and only what stands on the bar (a round button) is read.
 
@@ -90,12 +106,14 @@ Changing a theme must not make a page again. A modifier that has one branch for 
 | File | What |
 |---|---|
 | `SiteThemeMap` | The theme from each colour to all that follows it, and what the site leaves to the CMS |
+| `SiteThemeReach` | How far a change goes: the two choices, in words and on the theme |
 | `SiteThemeUses` | Where the site names each: pages, forms, styles, functions |
 | `SiteThemeEdits` | Every change, on `SiteDocument`. Each says what it does, so it can be made again on a newer copy of the draft |
 | `SiteThemeChange` | What a draft changed, one at a time, each to be seen or undone alone |
 | `SiteThemeReading`, `SiteColour` | Whether words can be read; colours as eyes see them (OKLCH) |
 | `SiteThemeShelf` | The list, and finding in it |
 | `SiteColourKey`, `SiteColourPicture`, `SiteThemeCamera`, `SiteThemeLens` | Finding what coloured what, above |
+| `SiteThemeTags` | Where the name of each thing goes, for *Show names* |
 | `SiteColourTint` | A screen with some items taken out, for a slider |
 | `SiteThemeStudio` | What is picked, and every change to it. No drawing |
 | `SiteThemeTool`, `SiteThemeList`, `SiteThemePanel`, `SiteThemeCompare` | The tool in Sites' slot, and its pages |

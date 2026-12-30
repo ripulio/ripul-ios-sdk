@@ -19,6 +19,7 @@ import RipulCmsCore
 ///     light item|colour <id>             the pointer on a row of the list; `light` takes it away
 ///     reach item|colour                  paint <#hex>      mix <#hex>      use <#hex>      link <colour>
 ///     drag <steps>                       a slider in hand, and how often the phones follow it
+///     open yes|no                        the panel at its larger size;  back_to  puts what is picked back as it was
 ///     hold on|off                        undo      redo      scroll <phone> <points>      sheet versions|changes|none
 ///     again                              every phone starts again, as when somebody signs in
 ///     fresh <phone>                      whether what the editor saw of it is what is on it now
@@ -30,6 +31,7 @@ import RipulCmsCore
 ///     report                             what Publish says it would do
 ///     expect <count>                     how many changes it lists
 ///     keep <name>                        the live site's own words, into the folder given by `-out`
+///     names on|off                       a tag beside each thing on the phones
 ///     dark <phone>                       say      shot <name>      (into the folder given by `-out`)
 struct ThemeHarness: View {
     @State private var workspace: SiteWorkspace?
@@ -109,12 +111,15 @@ struct ThemeHarness: View {
                 guard let app else { say("no window"); break }
                 do { try await TouchSynthesizer.tap(at: CGPoint(x: numbers[0], y: numbers[1]), in: app) } catch { say("could not press: \(error)") }
             case "hover": if let phone { workspace.tool?.hovered(numbers.count > 2 ? CGPoint(x: numbers[1], y: numbers[2]) : nil, on: phone, in: workspace) }
-            case "reach": studio?.reach = last == "colour" ? .colour : .item
+            case "reach": studio?.go(.init(id: last))
+            case "open": studio?.isOpen = last != "no"
+            case "back_to": studio?.putBack()
             case "paint": studio?.paint(last)
             case "mix": studio?.mix(last)
             case "use": studio?.use(last, called: "Deep")
             case "link": if let colour = studio?.map.colour(last) { studio?.link(to: colour) }
             case "hold": studio?.hold(last == "on")
+            case "names": studio?.showsNames = last != "off"
             case "sheet": studio?.sheet = last == "versions" ? .versions : last == "changes" ? .changes : nil
             case "undo": workspace.editor.undo()
             case "redo": workspace.editor.redo()
@@ -225,8 +230,7 @@ struct ThemeHarness: View {
 
     /// The editor looks again by itself when a page changes. Looked at once more now, there should be nothing new.
     private func fresh(_ phone: SitePhone) async {
-        let key = SiteColourKey(theme: editor.document.themeJSON)
-        guard let lens = tool?.lens(of: phone), let config = await SiteThemeStudio.config(key.theme) else { return say("FAILED  no lens") }
+        guard let tool, let lens = tool.lens(of: phone), let (key, config) = await tool.flatTheme(for: phone) else { return say("FAILED  no lens") }
         func seen() -> [String] { lens.picture?.pieces.map { "\($0.item) \($0.frame)" } ?? [] }
         let had = seen()
         guard await lens.look(in: (key, config)) else { return say("FAILED  it isn't on screen") }

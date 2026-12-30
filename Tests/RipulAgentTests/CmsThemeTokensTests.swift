@@ -233,4 +233,15 @@ final class CmsThemeTokensTests: XCTestCase {
             client?.urlProtocolDidFinishLoading(self)
         }
     }
+
+    /// A swiped action's question is red for a colour of the site's own that leads to the error colour, as for that one.
+    func testASwipeInANameThatFollowsErrorAsksInRed() throws {
+        let theme = CmsThemeTokens(primitives: ["red": "#FF0000"], palette: [.error: "red", .accent: "red"],
+                                   semantic: ["problem": .init(light: "error"), "deleteAction": .init(light: "problem"), "other": .init(light: "accent")])
+        func follows(_ name: String) throws -> Bool { theme.follows(try XCTUnwrap(CmsPaletteRole(rawValue: name)), .error) }
+        XCTAssertTrue(try follows("color.deleteAction"))
+        XCTAssertTrue(try follows("error"))
+        XCTAssertFalse(try follows("color.other"), "the same colour by another way is not an error")
+        XCTAssertFalse(try follows("accent"))
+    }
 }

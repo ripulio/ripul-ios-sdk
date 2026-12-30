@@ -992,6 +992,18 @@ final class CmsTabBarFeatureRunner: ObservableObject {
             } else {
                 Task { await execute(slug, params: params, runtime: runtime) }
             }
+        case .onboarding(let onb):
+            switch onb {
+            case .reset:
+                runtime.resetOnboarding()
+            case .complete(let page, let tab):
+                let fill: (String?) -> String? = { raw in
+                    guard let raw else { return nil }
+                    guard let row else { return raw }
+                    return CmsListRowLayout.fill(raw, row: row) { CmsColumnPresentation(key: $0, json: [:]) } ?? raw
+                }
+                runtime.completeOnboarding(page: fill(page), tab: fill(tab))
+            }
         case .show, .close:
             break
         }
@@ -1051,7 +1063,7 @@ private struct CmsTabBarFeatureRunnerPresenter: ViewModifier {
                         CmsActionInputSheet(
                             runtime: runtime,
                             title: def?.name.flatMap { $0.isEmpty ? nil : $0 } ?? label,
-                            inputs: ask.inputs,
+                            inputs: ask.inputs, mutation: def,
                             question: def?.question(label),
                             onSave: save
                         )

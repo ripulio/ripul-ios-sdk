@@ -5,6 +5,7 @@ import UIKit
 #if os(macOS)
 import AppKit
 #endif
+import os
 
 /// Where a native CMS view draws its palette and typography from.
 /// - `site`: the CMS site's own `PortalThemeConfig` (default — standalone portals like WAC).
@@ -375,6 +376,9 @@ package struct CmsRGBA: Equatable, Sendable {
 // MARK: - Resolved theme
 
 public struct CmsPortalTheme {
+    /// No other one made has this number, on this page or another: what was drawn in other colours is known by it, and drawn again.
+    package let version: Int
+    private static let made = OSAllocatedUnfairLock(initialState: 0)
     package let isDark: Bool
     package let primary: Color
     package let primaryContrast: Color
@@ -464,6 +468,7 @@ public struct CmsPortalTheme {
             default: dark = effectiveDark
             }
         }
+        version = Self.made.withLock { $0 += 1; return $0 }
         isDark = dark
         isHostTheme = (source == .host)
         // Every link followed to its colour, in this mode. A role the site leaves unset, or links to

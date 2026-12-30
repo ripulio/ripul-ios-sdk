@@ -26,6 +26,8 @@ struct CmsActionInputSheet: View {
     @ObservedObject var runtime: CmsRuntime
     let title: String
     let inputs: [CmsActionInputDef]
+    /// The saved action it is the form of. Nil for one thing of a form's list.
+    var mutation: CmsMutationDef?
     /// Asked once what is typed is right, before it is sent.
     let question: CmsQuestion?
     let onSave: ([String: CmsJSON]) async -> String?
@@ -39,11 +41,12 @@ struct CmsActionInputSheet: View {
     @State private var pending: [String: CmsJSON]?
     @State private var pendingConflict: (conflict: CmsMutationConflict, params: [String: CmsJSON])?
 
-    init(runtime: CmsRuntime, title: String, inputs: [CmsActionInputDef], question: CmsQuestion?,
+    init(runtime: CmsRuntime, title: String, inputs: [CmsActionInputDef], mutation: CmsMutationDef?, question: CmsQuestion?,
          onSave: @escaping ([String: CmsJSON]) async -> String?) {
         self.runtime = runtime
         self.title = title
         self.inputs = inputs
+        self.mutation = mutation
         self.question = question
         self.onSave = onSave
         item = nil
@@ -74,16 +77,17 @@ struct CmsActionInputSheet: View {
             Form {
                 Section {
                     ForEach(shown) { input in
-                        field(input)
+                        field(input).cmsFormBox(input.name)
                         if let message = validation.errors.first(where: { $0.field == input.name })?.message {
                             Text(message)
                                 .font(.ripul(.footnote))
-                                .foregroundStyle(.ripul(.danger))
+                                .foregroundStyle(runtime.theme.formError(Color.ripul(.danger)))
                                 .cmsInspectorID("Cms.actionInputSheet.fieldError")
                         } else if let note = input.description, !note.isEmpty {
                             Text(note)
                                 .font(.ripul(.footnote))
-                                .foregroundStyle(.ripul(.textSecondary))
+                                .foregroundStyle(runtime.theme.formHint(Color.ripul(.textSecondary)))
+                                .cmsFormBox(input.name)
                         }
                     }
                     .cmsSiteLettering(runtime.theme)
@@ -91,7 +95,7 @@ struct CmsActionInputSheet: View {
                 if let failure {
                     Section {
                         Label(failure, systemImage: "exclamationmark.triangle.fill")
-                            .foregroundStyle(.ripul(.danger))
+                            .foregroundStyle(runtime.theme.formError(Color.ripul(.danger)))
                             .cmsInspectorID("Cms.actionInputSheet.failure")
                     }
                 }
@@ -157,6 +161,20 @@ struct CmsActionInputSheet: View {
         }
         .cmsInteractiveDismissDisabled(running)
         .tint(runtime.theme.primary)
+        .modifier(CmsFormOfAction(mutation: mutation) { Set(shown.map(\.name)) })
+        .onChange(of: runtime.formsArePages, initial: true) { _, isAsked in if isAsked { becomePage() } }
+    }
+
+    /// The same as a page of the app's, for whoever is changing it there (`CmsRecordFormSheet.becomePage`).
+    private func becomePage() {
+        guard let mutation, item == nil, let push = runtime.pushFormPage else { return }
+        let id = UUID(), runtime = runtime, names = Set(inputs.map(\.name)), was = inputs, save = onSave
+        let snapshot = CmsRecordFormRequest.Snapshot(draft: draft, baseline: draft, record: [:])
+        let isPushed = push(id) {
+            let now = runtime.mutationDefs[mutation.slug] ?? mutation, inputs = now.action?.inputs?.filter { names.contains($0.name) } ?? was
+            return AnyView(CmsRecordFormSheet(runtime: runtime, mutation: now, inputs: inputs, values: [:], onSave: save, presentation: .page, snapshot: snapshot, onClose: { runtime.closeFormPage?(id, $0) }).environmentObject(runtime))
+        }
+        if isPushed { dismiss() }
     }
 
     private func save() {
@@ -212,7 +230,7 @@ struct CmsActionInputSheet: View {
         let label = input.displayLabel
         switch CmsActionForm.control(for: input) {
         case .toggle:
-            Toggle(label, isOn: boolBinding(input.name))
+            Toggle(isOn: boolBinding(input.name)) { CmsFieldName(label) }
                 .cmsInspectorID("Cms.actionInputSheet.toggle")
         case .date, .dateTime, .time:
             dateField(input, label: label)
@@ -226,7 +244,7 @@ struct CmsActionInputSheet: View {
             }
         case .multiline:
             VStack(alignment: .leading, spacing: 4) {
-                Text(label).font(.ripul(.footnote)).foregroundStyle(.ripul(.textSecondary))
+                Text(label).font(.ripul(.footnote)).foregroundStyle(runtime.theme.formLabel(Color.ripul(.textSecondary)))
                 TextField(input.isRequired ? "Required" : "Optional", text: textBinding(input.name), axis: .vertical)
                     .lineLimit(3...8)
                     .cmsFormValue(runtime.theme)
@@ -235,7 +253,7 @@ struct CmsActionInputSheet: View {
             }
         case .markdown:
             VStack(alignment: .leading, spacing: 6) {
-                Text(label).font(.ripul(.footnote)).foregroundStyle(.ripul(.textSecondary))
+                Text(label).font(.ripul(.footnote)).foregroundStyle(runtime.theme.formLabel(Color.ripul(.textSecondary)))
                 #if os(iOS)
                 if #available(iOS 26.0, *) {
                     RipulMarkdownEditor(
@@ -360,9 +378,9 @@ struct CmsActionInputSheet: View {
     private func datePicker(_ label: String, selection: Binding<Date>, from lower: Date?,
                             components: DatePickerComponents) -> some View {
         if let lower {
-            DatePicker(label, selection: selection, in: lower..., displayedComponents: components)
+            DatePicker(selection: selection, in: lower..., displayedComponents: components) { CmsFieldName(label) }
         } else {
-            DatePicker(label, selection: selection, displayedComponents: components)
+            DatePicker(selection: selection, displayedComponents: components) { CmsFieldName(label) }
         }
     }
 
@@ -493,7 +511,7 @@ private struct CmsActionQueryPicker: View {
             case .ok(let result):
                 let choices = CmsActionForm.options(from: result.rows, query: query)
                 if choices.isEmpty {
-                    LabeledContent(label) { Text("No choices") }
+                    LabeledContent { Text("No choices") } label: { CmsFieldName(label) }
                 } else if CmsActionForm.choiceStyle(input, themeInputs: runtime.themeConfig?.inputs) == "dropdown" {
                     // As in a record form: each option's picture, its descriptionColumn as a subtitle.
                     CmsDropdownChoice(runtime: runtime, label: label,
@@ -504,13 +522,13 @@ private struct CmsActionQueryPicker: View {
                     choicePicker(input, label: label, choices: choices, selection: selection)
                 }
             case .error(let message):
-                LabeledContent(label) {
-                    Text(message).font(.ripul(.footnote)).foregroundStyle(.ripul(.danger)).lineLimit(3)
-                }
+                LabeledContent {
+                    Text(message).font(.ripul(.footnote)).foregroundStyle(runtime.theme.formError(Color.ripul(.danger))).lineLimit(3)
+                } label: { CmsFieldName(label) }
             case .waiting(let reason):
-                LabeledContent(label) { Text(reason).font(.ripul(.footnote)).foregroundStyle(.ripul(.textSecondary)) }
+                LabeledContent { Text(reason).font(.ripul(.footnote)).foregroundStyle(.ripul(.textSecondary)) } label: { CmsFieldName(label) }
             case .idle, .loading:
-                LabeledContent(label) { ProgressView() }
+                LabeledContent { ProgressView() } label: { CmsFieldName(label) }
             }
         }
         .onAppear { runtime.ensureLoaded(query.querySlug) }

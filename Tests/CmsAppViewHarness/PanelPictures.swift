@@ -59,7 +59,7 @@ final class PanelPictures: XCTestCase {
         shot("\(look)-theme-1-picked")
         up()
         shot("\(look)-theme-2-tall")
-        element("Sites.theme.everywhere").tap()
+        if element("Sites.theme.everywhere").exists { element("Sites.theme.everywhere").tap() }
         sleep(1)
         shot("\(look)-theme-3-everywhere")
         element("Sites.theme.panel").swipeUp(velocity: .slow)
@@ -87,15 +87,16 @@ final class PanelPictures: XCTestCase {
         sleep(1)
         card.tap()
         up()
+        element("Sites.group.What it does").tap()
         open("Buttons")
         shot("\(look)-3-card-tall")
         // The block it is one of, and the box round it.
         app.buttons["Sites.holder"].firstMatch.tap()
         sleep(1)
         shot("\(look)-4-block")
-        for _ in 0..<4 where !element("Sites.group.Where it shows").isHittable { element("Sites.inspector").swipeUp(velocity: .slow) }
-        element("Sites.group.Where it shows").tap()
-        element("Sites.group.Size and spacing").tap()
+        for _ in 0..<4 where !element("Sites.group.When it shows").isHittable { element("Sites.inspector").swipeUp(velocity: .slow) }
+        element("Sites.group.When it shows").tap()
+        element("Sites.group.How it looks").tap()
         element("Sites.inspector").swipeUp(velocity: .slow)
         shot("\(look)-5-box")
         close()

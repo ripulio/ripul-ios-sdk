@@ -199,7 +199,7 @@ extension AgentBridge {
            let message = nativeChat.messages.last(where: { row in
                row.role == .assistant && !row.hiddenInChat && !row.isToolRow && !row.isNote
                    && row.askUser == nil && row.taskNotification == nil && row.systemStatus == nil
-                   && row.errorInfo == nil && row.senderNotice == nil && row.trainyardJob == nil && row.trainyardNotice == nil
+                   && row.errorInfo == nil && row.senderNotice == nil && row.trainyardJob == nil && row.trainyardNotice == nil && row.questionAnswer == nil
                    && row.speech == nil && row.cliEvent == nil
                    && row.mergedIntoQuestionId == nil && row.sidebarThreadId == nil
                    && !row.isThinkingStreaming && !row.id.hasPrefix("cli_thinking_")

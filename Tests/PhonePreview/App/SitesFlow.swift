@@ -7,13 +7,14 @@ import RipulCmsCore
 @testable import RipulSites
 
 /// `-mode sitesflow -server <address> -admin <token> -member <token> -runout <token> -out <folder>`:
+/// `-forms 1`: only a form's, on a site that has one.
 /// a site's whole working life through the real client, against the server's own code
 /// (`chrome-extension/packages/api/src/cmsDefinitions/__tests__/sitesServer.test.ts`), with no hands
 /// on it. Each step reads the server for what happened, not the editor.
 struct SitesFlow: View {
     var body: some View {
         ProgressView().task {
-            do { try await run() } catch { say("FAILED stopped: \(error)") }
+            do { if setting("forms").isEmpty { try await run() } else { try await forms() } } catch { say("FAILED stopped: \(error)") }
             say("END")
         }
     }
@@ -142,6 +143,65 @@ struct SitesFlow: View {
         check("thrown away", try await server.drafts(of: id).filter { !$0.isPublished }.isEmpty && editor.draft == nil && last != nil)
         let missing = await refusal { _ = try await server.site(last?.id ?? "") }
         check("and gone from the server", missing != nil, "it is still there")
+    }
+
+    /// A form is kept with what it saves, and that has to come back from the server as it went but for what was changed.
+    @MainActor
+    private func forms() async throws {
+        let server = client("admin"), catalogue = await SiteBlockCatalogue.bundled()
+        guard let id = try await server.sites().first?.id else { return say("FAILED no site") }
+        try await keep(id, as: "forms-0-before")
+        let live = try await server.site(id), editor = SiteEditor(site: live, server: server)
+        let all = (live.json["mutations"]?.arrayValue ?? []).compactMap { $0.objectValue?.string("slug") }
+        var tried = 0
+        for slug in all {
+            let ref = SiteBlockRef(form: slug, over: live.pageIds.first ?? "")
+            guard let block = live.block(ref), let part = SiteForm.parts(of: block).first(where: { $0.kind == .box }) else { continue }
+            tried += 1
+            // Its first box by another name, and moved to another place where it has one.
+            editor.set(ref, part.path + ["label"], to: .string("Renamed \(tried)"), name: "Rename")
+            if let to = SiteForm.step(part, by: 1, in: block), let next = SiteForm.moving(part, to: to, in: editor.document.block(ref) ?? [:]) { editor.change("Move") { $0.changeForm(slug) { $0 = next.block } } }
+        }
+        check("there are forms to change", tried > 0)
+        let saved = await editor.save()
+        check("\(tried) forms are saved", saved, editor.saveState)
+        guard let draft = editor.draft else { return say("FAILED no draft") }
+        let kept = try await server.site(draft.id)
+        check("each as it was changed", kept.json["mutations"] == editor.document.json["mutations"])
+        check("and not on the live site", try await server.site(id).json["mutations"] == live.json["mutations"])
+        // Everything that is no form of theirs is as it was.
+        func rest(_ site: SiteDocument) -> [CmsJSON] { (site.json["mutations"]?.arrayValue ?? []).map { $0.setting(["action", "inputs"], to: nil)?.setting(["action", "form"], to: nil) ?? $0 } }
+        check("with what they save as it was", rest(kept) == rest(live))
+        let report = try await editor.report(catalogue)
+        check("Publish names each of them", report.changes.count == tried && report.changes.allSatisfy { $0.title.hasPrefix("Form “") && !$0.details.isEmpty }, report.changes.map(\.title))
+        check("and the server has nothing against them", report.problems.isEmpty && report.clashes.isEmpty, report.problems)
+        for change in report.changes.prefix(6) { say("        \(change.title): \(change.details.joined(separator: " | "))") }
+        let before = try await editor.publish()
+        check("published", try await server.site(id).json["mutations"] == kept.json["mutations"])
+        guard let before else { return say("FAILED no version") }
+        try await editor.restore(before)
+        try await keep(id, as: "forms-1-back")
+        check("gone back", try await server.site(id).json["mutations"] == live.json["mutations"])
+
+        // Two at once, on two forms.
+        let two = all.filter { slug in live.form(slug).map { SiteForm.parts(of: $0).contains { $0.kind == .box } } ?? false }.prefix(2)
+        guard two.count == 2, let first = two.first, let last = two.last else { return }
+        func name(_ slug: String, _ words: String, on editor: SiteEditor) {
+            let ref = SiteBlockRef(form: slug, over: "p")
+            guard let part = editor.document.block(ref).flatMap({ SiteForm.parts(of: $0).first { $0.kind == .box } }) else { return }
+            editor.set(ref, part.path + ["label"], to: .string(words), name: "Rename")
+        }
+        name(first, "Mine", on: editor)
+        _ = await editor.save()
+        guard let mine = editor.draft else { return say("FAILED no second draft") }
+        let other = SiteEditor(site: try await server.site(mine.id), draft: mine, server: client("admin"))
+        name(last, "Theirs", on: other)
+        _ = await other.save()
+        name(first, "Mine again", on: editor)
+        _ = await editor.save()
+        let both = String(data: try SiteJSON.encode(try await server.site(mine.id).json["mutations"] ?? .null), encoding: .utf8) ?? ""
+        check("two people on two forms both keep their change", both.contains("\"Mine again\"") && both.contains("\"Theirs\""), editor.saveState)
+        try await editor.discard()
     }
 
     private func firstText(_ site: SiteDocument) -> (String, SiteBlockRef)? {

@@ -47,8 +47,10 @@ public struct CmsPortalConfig: Codable, Equatable {
     public var subscriptions: CmsJSON?
     /// Client-side analytics, crash reporting, in-app messaging and attribution (`CmsSiteAnalytics`).
     public var analytics: CmsJSON?
+    /// First-run CMS onboarding pages shown once per device before the app shell (`CmsSiteOnboarding`).
+    public var onboarding: CmsJSON?
 
-    private enum CodingKeys: String, CodingKey, CaseIterable { case designs, words, apps, links, placeReminders, reminders, calendarCopies, earlierApp, notifications, autoRuns, subscriptions, analytics }
+    private enum CodingKeys: String, CodingKey, CaseIterable { case designs, words, apps, links, placeReminders, reminders, calendarCopies, earlierApp, notifications, autoRuns, subscriptions, analytics, onboarding }
 
     /// The settings above by name: what the copy of a site a phone keeps has of them.
     static let read = Set(CodingKeys.allCases.map(\.rawValue))
@@ -67,6 +69,7 @@ public struct CmsPortalConfig: Codable, Equatable {
         autoRuns = try? c.decodeIfPresent(CmsJSON.self, forKey: .autoRuns)
         subscriptions = try? c.decodeIfPresent(CmsJSON.self, forKey: .subscriptions)
         analytics = try? c.decodeIfPresent(CmsJSON.self, forKey: .analytics)
+        onboarding = try? c.decodeIfPresent(CmsJSON.self, forKey: .onboarding)
     }
 
     /// The portal's settings alone, out of a site's configuration that can't be read as a whole.

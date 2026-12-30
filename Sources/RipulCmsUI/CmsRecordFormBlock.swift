@@ -120,7 +120,7 @@ struct CmsRecordFormBlockView: View {
     }
 
     var body: some View {
-        let hiddenByCond = props.object("visibleWhen").map { !runtime.conditionHolds($0) } ?? false
+        let hiddenByCond = !runtime.isHeld(block) && props.object("visibleWhen").map { !runtime.conditionHolds($0) } ?? false
         Group {
             if blockHidden || hiddenByCond {
                 EmptyView()
@@ -169,7 +169,7 @@ struct CmsRecordFormBlockView: View {
                 if let title {
                     Text(title)
                         .font(runtime.theme.font(size: 12, weight: .semibold))
-                        .foregroundStyle(runtime.theme.textSecondary)
+                        .foregroundStyle(runtime.theme.formLabel(runtime.theme.textSecondary))
                 }
                 sheet
             }
@@ -181,7 +181,7 @@ struct CmsRecordFormBlockView: View {
                 if let title {
                     Text(title)
                         .font(runtime.theme.font(size: 12, weight: .semibold))
-                        .foregroundStyle(runtime.theme.textSecondary)
+                        .foregroundStyle(runtime.theme.formLabel(runtime.theme.textSecondary))
                 }
                 sheet
             }
@@ -254,7 +254,7 @@ struct CmsRecordFormBlockView: View {
             if let title {
                 Text(title)
                     .font(runtime.theme.font(size: 12, weight: .semibold))
-                    .foregroundStyle(runtime.theme.textSecondary)
+                    .foregroundStyle(runtime.theme.formLabel(runtime.theme.textSecondary))
             }
 
             ForEach(visibleInputs, id: \.name) { inp in
@@ -264,7 +264,7 @@ struct CmsRecordFormBlockView: View {
             if let saveError {
                 Text(saveError)
                     .font(runtime.theme.font(size: 12, weight: .regular))
-                    .foregroundStyle(runtime.theme.error)
+                    .foregroundStyle(runtime.theme.formError(runtime.theme.error))
             }
 
             HStack(spacing: 10) {
@@ -310,7 +310,7 @@ struct CmsRecordFormBlockView: View {
                 if !hideLabel {
                     Text(inp.displayLabel)
                         .font(runtime.theme.font(size: 12, weight: .semibold))
-                        .foregroundStyle(runtime.theme.textSecondary)
+                        .foregroundStyle(runtime.theme.formLabel(runtime.theme.textSecondary))
                 }
                 #if os(iOS)
                 if #available(iOS 26.0, *) {

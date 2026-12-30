@@ -70,23 +70,23 @@ private struct CmsChoiceDetailView: View {
                 VStack(alignment: .leading, spacing: 6) {
                     Text(option.label ?? option.value).foregroundStyle(theme.accent)
                     if let description = option.description {
-                        Text(description).foregroundStyle(theme.textSecondary)
+                        Text(description).foregroundStyle(theme.formSmallPrint(theme.textSecondary))
                     }
                 }
                 .padding(.vertical, 10)
                 ForEach(Array(page.visible(draft).dropFirst())) { field in
                     editor(field)
                     if attempted, check.missing.contains(field.name) {
-                        Text("\(field.displayLabel) is required.").foregroundStyle(theme.error)
+                        Text("\(field.displayLabel) is required.").foregroundStyle(theme.formError(theme.error))
                     }
                 }
                 if let line = page.text(draft, explanation: true) {
-                    Text(line).foregroundStyle(theme.textSecondary)
+                    Text(line).foregroundStyle(theme.formSmallPrint(theme.textSecondary))
                 }
                 if let error {
-                    Text(error).foregroundStyle(theme.error)
+                    Text(error).foregroundStyle(theme.formError(theme.error))
                 } else if attempted, let issue = check.errors.first {
-                    Text(issue.message).foregroundStyle(theme.error)
+                    Text(issue.message).foregroundStyle(theme.formError(theme.error))
                 }
                 HStack {
                     Spacer()

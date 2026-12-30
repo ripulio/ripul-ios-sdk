@@ -359,11 +359,17 @@ extension SiteEditor {
         change(name, field: field) { $0.set(ref, path, to: value) }
     }
 
-    /// The same words in each place they are kept, as one change.
-    func set(_ ref: SiteBlockRef, _ paths: [[SiteKey]], to text: String, name: String) {
+    /// The same in each place it is kept, as one change.
+    func set(_ ref: SiteBlockRef, _ paths: [[SiteKey]], to value: CmsJSON?, name: String) {
         guard let first = paths.first else { return }
-        change(name, field: "\(ref.pageId)/\(ref.blockId)/\(first)") { site in
-            paths.reduce(false) { site.set(ref, $1, to: .string(text)) || $0 }
+        change(name, field: "\(ref.pageId)/\(ref.blockId)/\(first)") { site in paths.reduce(false) { site.set(ref, $1, to: value) || $0 } }
+    }
+
+    /// The same words in each place they are kept, as one change. `isTyped`: a letter of several, which are undone together.
+    func set(_ ref: SiteBlockRef, _ paths: [[SiteKey]], to text: String, name: String, isOfRow: Bool = false, isTyped: Bool = true) {
+        guard let first = paths.first else { return }
+        change(name, field: isTyped ? "\(ref.pageId)/\(ref.blockId)/\(first)" : nil) { site in
+            paths.reduce(false) { site.say(ref, $1, text, isOfRow: isOfRow) || $0 }
         }
     }
 
@@ -433,7 +439,7 @@ extension SiteEditor {
     @discardableResult
     public func duplicate(_ ref: SiteBlockRef, called title: String) -> SiteBlockRef? {
         // Made once, here: made again on a newer copy it must be the same block.
-        guard let block = document.block(ref) else { return nil }
+        guard let block = document.kept(ref) else { return nil }
         let copy = SiteDocument.fresh(block, taken: document.blockSlugs())
         guard let id = copy.string("id") else { return nil }
         guard change("Duplicate \(title)", { site in

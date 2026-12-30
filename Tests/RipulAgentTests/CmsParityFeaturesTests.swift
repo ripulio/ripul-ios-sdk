@@ -261,4 +261,38 @@ final class CmsParityFeaturesTests: XCTestCase {
         let miss = await resolver?("Unknown", 100)
         XCTAssertNil(miss)
     }
+
+    func testCardsSharedSurfaceCarouselAndEqualStyledButtons() {
+        let props = CmsCardsProps([
+            "carousel": .object([
+                "indicator": .string("both"),
+                "height": .string("card"),
+                "sharedSurface": .bool(true),
+            ]),
+            "items": .array([]),
+        ])
+        XCTAssertTrue(props.carousel.sharedSurface)
+
+        let insideProps = CmsCardsProps([
+            "carousel": .object(["indicatorPlacement": .string("inside")]),
+            "items": .array([]),
+        ])
+        XCTAssertTrue(insideProps.carousel.sharedSurface)
+
+        let button = CmsCardButton(.object([
+            "label": .string("Yes, it matched"),
+            "look": .string("outlined"),
+            "color": .string("accent"),
+            "textColor": .string("text"),
+            "run": .string("answer_payday"),
+        ]))
+        XCTAssertEqual(button?.color, "accent")
+        XCTAssertEqual(button?.textColor, "text")
+
+        let parts = CmsCardParts([
+            "title": .string("How did payday go for…"),
+            "buttonLayout": .string("equal"),
+        ])
+        XCTAssertEqual(parts.buttonLayout, .equal)
+    }
 }

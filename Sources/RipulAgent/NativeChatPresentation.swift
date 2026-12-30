@@ -482,24 +482,40 @@ enum NativeChatPresentationFilter {
         /// Maps raw row IDs absorbed into a coalesced row -> the emitted row ID so
         /// incremental dirty-row updates and scroll-position restorations stay exact.
         let sourceToEmittedId: [String: String]
+        /// IDs of assistant rows classified as working screenshots (eligible for inline
+        /// fold control when open, coalesced when folded).
+        let workingImageRowIds: Set<String>
+        /// IDs of assistant rows classified as mid-turn working status updates (eligible
+        /// for inline fold control when open, coalesced when folded).
+        let workingUpdateRowIds: Set<String>
     }
 
     /// Mirrors web `withoutToolRows` (`useChatItems.ts`) and `showThinkingPanels`, and
-    /// coalesces consecutive work bursts (`toolGroup` + interleaved `thinking`) when
-    /// thinking is `.folded` or `.none` so a single investigation never fragments into
-    /// a vertical ladder of alternating pills.
+    /// coalesces consecutive work bursts (`toolGroup` + interleaved `thinking`, working
+    /// screenshots, and mid-turn status updates) whenever any of those panel kinds are
+    /// `.folded` or `.none` so a long investigation never fragments into a ladder of pills.
     static func visibleRows(
         _ rows: [NativeChatRow],
         presentation: NativeChatPresentationConfig,
-        thinkingMode: ThinkingDisplayMode = .open
+        thinkingMode: ThinkingDisplayMode = .open,
+        workingImagesMode: ThinkingDisplayMode = .open,
+        statusUpdatesMode: ThinkingDisplayMode = .open
     ) -> [NativeChatRow] {
-        filter(rows, presentation: presentation, thinkingMode: thinkingMode).rows
+        filter(
+            rows,
+            presentation: presentation,
+            thinkingMode: thinkingMode,
+            workingImagesMode: workingImagesMode,
+            statusUpdatesMode: statusUpdatesMode
+        ).rows
     }
 
     static func filter(
         _ rows: [NativeChatRow],
         presentation: NativeChatPresentationConfig,
-        thinkingMode: ThinkingDisplayMode = .open
+        thinkingMode: ThinkingDisplayMode = .open,
+        workingImagesMode: ThinkingDisplayMode = .open,
+        statusUpdatesMode: ThinkingDisplayMode = .open
     ) -> FilterResult {
         // 1. End-user hidden-tools mode: hide thinking and completed tool groups;
         //    keep only a trailing active group as a working indicator.
@@ -519,79 +535,128 @@ enum NativeChatPresentationFilter {
                     filtered.append(row)
                 }
             }
-            return FilterResult(rows: filtered, sourceToEmittedId: [:])
+            return FilterResult(
+                rows: filtered,
+                sourceToEmittedId: [:],
+                workingImageRowIds: [],
+                workingUpdateRowIds: []
+            )
         }
 
+        let (workingImages, workingUpdates) = classifyAssistantRows(rows)
         let effectiveThinking: ThinkingDisplayMode = presentation.hidesThinking ? .none : thinkingMode
 
-        // 2. Open thinking mode: preserve every thinking panel inline in chronological order.
-        if effectiveThinking == .open {
-            return FilterResult(rows: rows, sourceToEmittedId: [:])
+        // 2. All three panel kinds open: preserve every row inline in chronological order,
+        //    while passing the classifications so open working panels show their inline fold control.
+        if effectiveThinking == .open && workingImagesMode == .open && statusUpdatesMode == .open {
+            return FilterResult(
+                rows: rows,
+                sourceToEmittedId: [:],
+                workingImageRowIds: workingImages,
+                workingUpdateRowIds: workingUpdates
+            )
         }
 
-        // 3. Folded or hidden thinking mode: coalesce consecutive internal activity
-        //    (`toolGroup` + `thinking`) into one chronologically faithful burst while
-        //    never reordering tools across substantive embedded cards (`taskRuns`, `agentComms`).
+        // 3. Any panel kind folded or hidden: coalesce consecutive internal activity
+        //    (`toolGroup` + folded/hidden `thinking`, working screenshots, and mid-turn
+        //    status updates) into one chronologically faithful burst while never reordering
+        //    across substantive embedded cards (`taskRuns`, `agentComms`) or open rows.
         let keepFoldedThinking = effectiveThinking == .folded
+        let keepFoldedScreenshots = workingImagesMode == .folded
+        let keepFoldedUpdates = statusUpdatesMode == .folded
         var result: [NativeChatRow] = []
         result.reserveCapacity(rows.count)
         var idMap: [String: String] = [:]
 
         var pendingGroups: [NativeChatToolGroup] = []
         var pendingThoughts: [(row: NativeChatRow, chatId: String, timestamp: Double, step: NativeChatThinkingStep)] = []
+        var pendingScreenshots: [(row: NativeChatRow, chatId: String, timestamp: Double, item: NativeChatFoldedScreenshot)] = []
+        var pendingUpdates: [(row: NativeChatRow, chatId: String, timestamp: Double, item: NativeChatFoldedUpdate)] = []
         var unlabeledThoughtStart = 0
+        var unlabeledUpdateStart = 0
 
         func flushBurst() {
-            guard !pendingGroups.isEmpty || !pendingThoughts.isEmpty else { return }
+            guard !pendingGroups.isEmpty || !pendingThoughts.isEmpty || !pendingScreenshots.isEmpty || !pendingUpdates.isEmpty else { return }
             defer {
                 pendingGroups.removeAll(keepingCapacity: true)
                 pendingThoughts.removeAll(keepingCapacity: true)
+                pendingScreenshots.removeAll(keepingCapacity: true)
+                pendingUpdates.removeAll(keepingCapacity: true)
                 unlabeledThoughtStart = 0
+                unlabeledUpdateStart = 0
             }
 
+            let thoughts = keepFoldedThinking ? pendingThoughts.map(\.step) : []
+            let screenshots = keepFoldedScreenshots ? pendingScreenshots.map(\.item) : []
+            let updates = keepFoldedUpdates ? pendingUpdates.map(\.item) : []
+
             if pendingGroups.isEmpty {
-                guard keepFoldedThinking else { return }
-                if pendingThoughts.count == 1 {
+                guard !thoughts.isEmpty || !screenshots.isEmpty || !updates.isEmpty else { return }
+                // Preserve standalone single thinking row when nothing else joined the burst.
+                if thoughts.count == 1 && screenshots.isEmpty && updates.isEmpty {
                     result.append(pendingThoughts[0].row)
                     return
                 }
-                let first = pendingThoughts[0]
-                let burstId = "thinking-burst:\(first.row.id)"
+                let firstChatId = pendingThoughts.first?.chatId
+                    ?? pendingScreenshots.first?.chatId
+                    ?? pendingUpdates.first?.chatId
+                    ?? "chat"
+                let burstId: String
+                if let first = pendingThoughts.first {
+                    burstId = "thinking-burst:\(first.row.id)"
+                } else if let first = pendingScreenshots.first {
+                    burstId = "screenshot-burst:\(first.row.id)"
+                } else if let first = pendingUpdates.first {
+                    burstId = "update-burst:\(first.row.id)"
+                } else {
+                    burstId = "work-burst"
+                }
+                let maxTs = [
+                    pendingThoughts.map(\.timestamp).max(),
+                    pendingScreenshots.map(\.timestamp).max(),
+                    pendingUpdates.map(\.timestamp).max(),
+                ].compactMap { $0 }.max() ?? 0
                 let merged = NativeChatToolGroup(
                     id: burstId,
-                    chatId: first.chatId,
-                    updatedAt: pendingThoughts.map(\.timestamp).max() ?? first.timestamp,
+                    chatId: firstChatId,
+                    updatedAt: maxTs,
                     tools: [],
                     callIdsByToolId: [:],
                     taskRuns: [],
                     agentComms: [],
                     calls: [],
                     allCallIds: [],
-                    foldedThinking: pendingThoughts.map(\.step)
+                    foldedThinking: thoughts,
+                    foldedScreenshots: screenshots,
+                    foldedUpdates: updates
                 )
                 let emitted = NativeChatRow.toolGroup(merged)
                 let emittedId = emitted.id
-                for thought in pendingThoughts {
-                    idMap[thought.row.id] = emittedId
-                }
+                for thought in pendingThoughts { idMap[thought.row.id] = emittedId }
+                for shot in pendingScreenshots { idMap[shot.row.id] = emittedId }
+                for upd in pendingUpdates { idMap[upd.row.id] = emittedId }
                 result.append(emitted)
                 return
             }
 
-            let thoughts = keepFoldedThinking ? pendingThoughts.map(\.step) : []
-            let merged = NativeChatMessageStore.mergeToolGroups(pendingGroups, foldedThinking: thoughts)
+            let merged = NativeChatMessageStore.mergeToolGroups(
+                pendingGroups,
+                foldedThinking: thoughts,
+                foldedScreenshots: screenshots,
+                foldedUpdates: updates
+            )
             let emitted = NativeChatRow.toolGroup(merged)
             let emittedId = emitted.id
-            if pendingGroups.count > 1 || !pendingThoughts.isEmpty {
+            if pendingGroups.count > 1 || !thoughts.isEmpty || !screenshots.isEmpty || !updates.isEmpty {
                 for group in pendingGroups {
                     let rawId = "toolGroup:\(group.id)"
                     if rawId != emittedId {
                         idMap[rawId] = emittedId
                     }
                 }
-                for thought in pendingThoughts {
-                    idMap[thought.row.id] = emittedId
-                }
+                for thought in pendingThoughts { idMap[thought.row.id] = emittedId }
+                for shot in pendingScreenshots { idMap[shot.row.id] = emittedId }
+                for upd in pendingUpdates { idMap[upd.row.id] = emittedId }
             }
             result.append(emitted)
         }
@@ -599,6 +664,11 @@ enum NativeChatPresentationFilter {
         for row in rows {
             switch row {
             case .thinking(let msg):
+                if effectiveThinking == .open {
+                    flushBurst()
+                    result.append(row)
+                    continue
+                }
                 if !keepFoldedThinking {
                     // Dropping thinking must NOT split consecutive tool groups; just skip it.
                     continue
@@ -616,13 +686,55 @@ enum NativeChatPresentationFilter {
                 )
                 pendingThoughts.append((row: row, chatId: msg.chatId ?? "chat", timestamp: msg.timestamp, step: step))
 
+            case .assistant(let msg) where workingImages.contains(row.id):
+                if workingImagesMode == .open {
+                    flushBurst()
+                    result.append(row)
+                    continue
+                }
+                if !keepFoldedScreenshots {
+                    // Hiding working screenshots must NOT split consecutive tool groups.
+                    continue
+                }
+                if pendingGroups.last?.hasEmbeddedCards == true {
+                    flushBurst()
+                }
+                let label = pendingGroups.last.flatMap(activityContextLabel(for:))
+                let item = NativeChatFoldedScreenshot(
+                    id: row.id,
+                    images: msg.imageAttachments,
+                    timestamp: msg.timestamp,
+                    activityLabel: label
+                )
+                pendingScreenshots.append((row: row, chatId: msg.chatId ?? "chat", timestamp: msg.timestamp, item: item))
+
+            case .assistant(let msg) where workingUpdates.contains(row.id):
+                if statusUpdatesMode == .open {
+                    flushBurst()
+                    result.append(row)
+                    continue
+                }
+                if !keepFoldedUpdates {
+                    // Hiding working status updates must NOT split consecutive tool groups.
+                    continue
+                }
+                if pendingGroups.last?.hasEmbeddedCards == true {
+                    flushBurst()
+                }
+                let item = NativeChatFoldedUpdate(
+                    id: row.id,
+                    content: msg.content,
+                    timestamp: msg.timestamp,
+                    nextActivityLabel: nil
+                )
+                pendingUpdates.append((row: row, chatId: msg.chatId ?? "chat", timestamp: msg.timestamp, item: item))
+
             case .toolGroup(let group):
                 if pendingGroups.last?.hasEmbeddedCards == true {
                     flushBurst()
                 }
-                if keepFoldedThinking && unlabeledThoughtStart < pendingThoughts.count {
-                    let label = activityContextLabel(for: group)
-                    if let label {
+                if let label = activityContextLabel(for: group) {
+                    if keepFoldedThinking && unlabeledThoughtStart < pendingThoughts.count {
                         for idx in unlabeledThoughtStart..<pendingThoughts.count {
                             let existing = pendingThoughts[idx].step
                             pendingThoughts[idx].step = NativeChatThinkingStep(
@@ -632,8 +744,20 @@ enum NativeChatPresentationFilter {
                                 nextActivityLabel: label
                             )
                         }
+                        unlabeledThoughtStart = pendingThoughts.count
                     }
-                    unlabeledThoughtStart = pendingThoughts.count
+                    if keepFoldedUpdates && unlabeledUpdateStart < pendingUpdates.count {
+                        for idx in unlabeledUpdateStart..<pendingUpdates.count {
+                            let existing = pendingUpdates[idx].item
+                            pendingUpdates[idx].item = NativeChatFoldedUpdate(
+                                id: existing.id,
+                                content: existing.content,
+                                timestamp: existing.timestamp,
+                                nextActivityLabel: label
+                            )
+                        }
+                        unlabeledUpdateStart = pendingUpdates.count
+                    }
                 }
                 pendingGroups.append(group)
                 // Flush after substantive cards (`taskRuns` / `agentComms`) so subsequent
@@ -649,7 +773,145 @@ enum NativeChatPresentationFilter {
         }
 
         flushBurst()
-        return FilterResult(rows: result, sourceToEmittedId: idMap)
+        return FilterResult(
+            rows: result,
+            sourceToEmittedId: idMap,
+            workingImageRowIds: workingImages,
+            workingUpdateRowIds: workingUpdates
+        )
+    }
+
+    // MARK: - Working Screenshot & Status Update Classification
+
+    private static func isWorkingImagesCandidate(_ msg: NativeChatMessage) -> Bool {
+        guard !msg.imageAttachments.isEmpty,
+              msg.videoAttachments.isEmpty,
+              msg.content.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
+              msg.table == nil,
+              msg.tabs.isEmpty,
+              msg.artefactRef == nil,
+              msg.speech == nil else {
+            return false
+        }
+        if let ask = msg.askUser {
+            if !ask.question.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || !ask.options.isEmpty {
+                return false
+            }
+        }
+        if let explicit = msg.isWorkingImages {
+            return explicit
+        }
+        return msg.id.hasPrefix("cli_tool_images_")
+    }
+
+    private static func isInteractiveQuestion(_ ask: NativeAskUser?) -> Bool {
+        guard let ask else { return false }
+        return ask.expectsResponse || !ask.options.isEmpty || ask.hasRecordedAnswer
+            || ask.dateInput != nil || ask.passwordInput || ask.isPermission
+    }
+
+    private static func isStatusUpdateCandidate(_ msg: NativeChatMessage) -> Bool {
+        guard msg.part == nil,
+              !isWorkingImagesCandidate(msg),
+              !isInteractiveQuestion(msg.askUser),
+              msg.imageAttachments.isEmpty,
+              msg.videoAttachments.isEmpty,
+              msg.artefactRef == nil,
+              msg.table == nil,
+              msg.tabs.isEmpty,
+              msg.speech == nil,
+              !msg.isFinalReply,
+              !msg.id.contains("_completion_"),
+              (msg.deliveryStatus ?? "").isEmpty,
+              !msg.content.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
+            return false
+        }
+        return true
+    }
+
+    private static func isHumanPromptRow(_ row: NativeChatRow) -> Bool {
+        guard case .user(let msg) = row else { return false }
+        if msg.senderNotice != nil || msg.trainyardJob != nil || msg.trainyardNotice != nil || msg.senderAgent != nil {
+            return false
+        }
+        if let label = msg.senderLabel, label.hasSuffix("· Schedule") {
+            return false
+        }
+        return true
+    }
+
+    /// Classifies assistant rows into working screenshots vs. mid-turn working status updates
+    /// while protecting direct replies (end-of-turn replies, interactive questions, deliberate
+    /// presentations, and the first reply immediately following a steered human message when
+    /// no final reply closes that segment).
+    private static func classifyAssistantRows(_ rows: [NativeChatRow]) -> (workingImages: Set<String>, workingUpdates: Set<String>) {
+        var workingImages = Set<String>()
+        var workingUpdates = Set<String>()
+
+        // Split into turn segments delimited by `.user` rows.
+        var segmentStart = 0
+        var segmentStartedByHuman = false
+
+        func classifySegment(_ range: Range<Int>, startedByHuman: Bool) {
+            guard !range.isEmpty else { return }
+            var lastWorkIdx: Int? = nil
+            var lastNonImageAssistantIdx: Int? = nil
+
+            for idx in range {
+                switch rows[idx] {
+                case .toolGroup, .thinking:
+                    lastWorkIdx = idx
+                case .assistant(let msg):
+                    if isWorkingImagesCandidate(msg) {
+                        workingImages.insert(rows[idx].id)
+                        lastWorkIdx = idx
+                    } else {
+                        lastNonImageAssistantIdx = idx
+                    }
+                default:
+                    break
+                }
+            }
+
+            var midTurnCandidates: [Int] = []
+            var hasDirectReply = false
+
+            for idx in range {
+                guard case .assistant(let msg) = rows[idx] else { continue }
+                if workingImages.contains(rows[idx].id) { continue }
+
+                let followedByWork = (lastWorkIdx.map { idx < $0 } ?? false)
+                    || (lastNonImageAssistantIdx.map { idx < $0 } ?? false)
+
+                if followedByWork && isStatusUpdateCandidate(msg) {
+                    midTurnCandidates.append(idx)
+                } else {
+                    hasDirectReply = true
+                }
+            }
+
+            // Steered mid-turn reply protection: if a human sent a message and the agent
+            // answered mid-turn and kept working without ending the turn in this segment,
+            // keep the first assistant reply open as a direct reply aimed at the user.
+            if startedByHuman && !hasDirectReply && !midTurnCandidates.isEmpty {
+                midTurnCandidates.removeFirst()
+            }
+
+            for idx in midTurnCandidates {
+                workingUpdates.insert(rows[idx].id)
+            }
+        }
+
+        for idx in rows.indices {
+            if case .user = rows[idx] {
+                classifySegment(segmentStart..<idx, startedByHuman: segmentStartedByHuman)
+                segmentStart = idx + 1
+                segmentStartedByHuman = isHumanPromptRow(rows[idx])
+            }
+        }
+        classifySegment(segmentStart..<rows.count, startedByHuman: segmentStartedByHuman)
+
+        return (workingImages, workingUpdates)
     }
 
     private static func activityContextLabel(for group: NativeChatToolGroup) -> String? {

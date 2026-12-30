@@ -31,7 +31,7 @@ struct SiteColourTint: Sendable {
         typealias Split = (rest: SIMD3<Double>, share: Double)
         /// Whether the last pixel split was a wash of a changing colour on something that stays. That is an area,
         /// so a single row of one is a shadow that looks like it.
-        var wasWash = false
+        var wasWash = false, wasGround = false
         func colour(_ flat: UInt32) -> SIMD3<Double> { SIMD3(Double(flat & 255), Double(flat >> 8 & 255), Double(flat >> 16 & 255)) }
         func ink(_ item: Int32) -> Split {
             switch item {
@@ -50,6 +50,7 @@ struct SiteColourTint: Sendable {
             /// Something the theme doesn't draw is as it is.
             let ground: Split = behind.map { grounds[$0] ?? (colour($0), 1) } ?? (colour(pixel), 1)
             wasWash = found.how == .wash && ground.share > 0.997
+            wasGround = found.isGround
             switch found.how {
             case .nothing:
                 // A shadow or a faint edge, on something that changes.
@@ -67,8 +68,8 @@ struct SiteColourTint: Sendable {
         }
 
         let slots = 1 << 15, wide = 4
-        let known = UnsafeMutablePointer<(name: UInt64, split: UInt32, isPart: Bool, isWash: Bool)>.allocate(capacity: slots)
-        known.initialize(repeating: (.max, 0, false, false), count: slots)
+        let known = UnsafeMutablePointer<(name: UInt64, split: UInt32, isPart: Bool, isWash: Bool, isGround: Bool)>.allocate(capacity: slots)
+        known.initialize(repeating: (.max, 0, false, false, false), count: slots)
         defer { known.deallocate() }
         let bars = glass.map { (top: Int($0.minY), bottom: Int($0.maxY), left: Int($0.minX), right: Int($0.maxX)) }
         pixels.withUnsafeBytes { raw in
@@ -91,8 +92,8 @@ struct SiteColourTint: Sendable {
                             let slot = known + Int((name &* 0x9E37_79B9_7F4A_7C15) >> 49)
                             if slot.pointee.name != name {
                                 let made = split(pixel, over: behind == .max ? nil : behind, isWide: isWide)
-                                slot.pointee = (name, bytes(made).littleEndian, made.share < 0.997, wasWash)
-                                if isWide, grounds[pixel] == nil { grounds[pixel] = made }
+                                slot.pointee = (name, bytes(made).littleEndian, made.share < 0.997, wasWash, wasGround)
+                                if isWide || wasGround, grounds[pixel] == nil { grounds[pixel] = made }
                             }
                             let isAlone = slot.pointee.isWash && !(y > 0 && row[x &- width] == word) && !(y &+ 1 < height && row[x &+ width] == word)
                             if slot.pointee.isPart, !isAlone {
@@ -100,7 +101,7 @@ struct SiteColourTint: Sendable {
                                 var at = x
                                 while at < end { out[start &+ at] = value; on[start &+ at] = 255; at = at &+ 1 }
                             }
-                            if isWide { behind = pixel }
+                            if isWide || slot.pointee.isGround { behind = pixel }
                             x = end
                         }
                         for bar in bars where y >= bar.top && y < bar.bottom {

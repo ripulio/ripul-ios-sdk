@@ -275,7 +275,8 @@ final class SitePhoneSync {
 
     /// The whole of a block, whichever of its cards is there.
     private static func block(at point: CGPoint, on phone: SitePhone, _ glass: UIView) -> CmsBlockPlaces.Key? {
-        phone.places.block(at: point, in: glass).map { .init(pageId: $0.pageId, blockId: $0.blockId) }
+        // The whole of a form stays where it is as what is on it scrolls: one of its boxes tells how far.
+        phone.places.block(at: point, in: glass).flatMap { CmsBlockPlaces.form(ofBlock: $0.blockId) == nil ? .init(pageId: $0.pageId, blockId: $0.blockId) : $0.item == nil ? nil : $0 }
     }
 
     private static func ends(of scroll: UIScrollView, _ isDown: Bool) -> (CGFloat, CGFloat) {

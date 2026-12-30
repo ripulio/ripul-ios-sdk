@@ -192,6 +192,7 @@ extension AgentBridge {
         initialStatusSyncComplete = false
         composerActions.clear()
         composerGoals.clear()
+        trainyardPanel.clear()
         roomComposer.clear()
         resetLifecycleState()
         jsErrorMessages = []

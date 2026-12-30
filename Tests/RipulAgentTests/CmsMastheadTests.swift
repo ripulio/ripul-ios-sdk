@@ -78,6 +78,14 @@ final class CmsMastheadTests: XCTestCase {
         }
     }
 
+    /// The title and what is under it, by the row of the header's list: the same words on the web and here.
+    func testWhatARowHasAHeaderSay() throws {
+        for c in try cases("record") {
+            let record = decode([String: CmsJSON].self, c["record"]) ?? [:], row = decode([String: CmsJSON].self, c["row"]) ?? [:]
+            XCTAssertEqual(CmsMasthead.says(c["text"] as! String, in: record, row: row) ?? "", c["says"] as? String, c["name"] as! String)
+        }
+    }
+
     func testPresentation() throws {
         for c in try cases("presentation") {
             let name = c["name"] as! String

@@ -22,6 +22,10 @@ struct SitesPage: View {
     var shows: String?
     /// Goes on to another when that row is to be brought into sight again: it stands somewhere else now.
     var turn = ""
+    /// That row goes to the top, for what is under it to be seen, and not only as far as it takes to see it.
+    var isAtTop = false
+    /// It is seen from the top of the page, wherever that had been scrolled to: the rows are other ones now.
+    var isFromTop = false
     let act: @MainActor (String, [String: CmsJSON]) -> Void
     @ObservedObject private var ripul = RipulFirstPartyCms.shared
 
@@ -29,7 +33,7 @@ struct SitesPage: View {
         CmsPageView(cmsId: RipulFirstPartyCms.ripulAppCmsId, pageSlug: slug, clientConfig: ripul.clientConfig(), visitorSiteKey: ripul.isConfigured ? ripul.siteKey : nil,
                     edgeSwipeEnabled: false, themeSource: .host, embeddedInScrollView: within != nil, embeddedPadding: within, hostData: rows, hostActionHandler: act, hostSlots: slots, onHostRefresh: refresh,
                     scrollPerfPath: slug, managesNavigationTitle: false, hidesTopEdgeEffect: !isSheet, bundledSnapshot: ripul.bundledSnapshotData, fallbackPage: Self.copies[slug],
-                    scrollToRow: shows.map { .init(rowId: $0, token: "\($0)|\(turn)", isBroughtIntoSight: true) })
+                    scrollToRow: shows.map { .init(rowId: $0, token: "\($0)|\(turn)", isBroughtIntoSight: !isAtTop, isFromTop: isFromTop) })
             // In somebody else's scroller, and with other rows for whatever is picked next.
             .cmsListsAreHeldByHost(within != nil)
             // What is over an open site in a sheet of its own is a screen like any other.

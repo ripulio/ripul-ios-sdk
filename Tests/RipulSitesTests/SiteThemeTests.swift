@@ -22,6 +22,86 @@ final class SiteThemeTests: XCTestCase {
     private var site: SiteDocument { SiteDocument(json: ["id": .string("cms_1"), "theme": json(theme)]) }
     private func map(_ site: SiteDocument, dark: Bool = false) -> SiteThemeMap { SiteThemeMap(theme: site.themeJSON, dark: dark) }
 
+    // MARK: - How far a change goes
+
+    private func reach(_ item: String, _ theme: String? = nil) -> SiteThemeReach { SiteThemeReach(item: item, theme: json(theme ?? self.theme), isDark: false) }
+
+    /// As many choices as there are steps that make a difference, from a flat theme and from a deep one.
+    func testTheChoicesAreTheStepsOfTheWay() {
+        XCTAssertEqual(reach("accent").choices, [.item], "nothing else has teal: no choice to make")
+        XCTAssertEqual(reach("components.tabBar.selected").choices, [.item, .follows("accent")])
+        XCTAssertEqual(reach("onBand").choices, [.item, .colour], "white is the cards' too, by a way of its own")
+        let deep = ##"{"primitives":{"orange":"#E67B19","ink":"#222222"},"palette":{"warning":"orange","text":"ink"},"semantic":{"brandWarning":"orange","stopMessage":"brandWarning","lateMessage":"brandWarning","stopIcon":"stopMessage"}}"##
+        XCTAssertEqual(reach("stopIcon", deep).choices, [.item, .follows("stopMessage"), .follows("brandWarning"), .colour])
+        XCTAssertEqual(reach("stopMessage", deep).choices, [.item, .follows("brandWarning"), .colour])
+        for choice in reach("stopIcon", deep).choices { XCTAssertEqual(SiteThemeReach.Choice(id: choice.id), choice) }
+    }
+
+    /// Peter, 29 December 2026: "1 thing" was every filled-in answer on every form, and "9 things" were nameless.
+    func testTheChoicesSayWhatTheyChange() {
+        let tab = reach("components.tabBar.selected")
+        XCTAssertEqual(tab.words(.item, uses: nil), .init(title: "Just the selected tab", about: "Wherever the tabs are"))
+        XCTAssertEqual(tab.words(.follows("accent"), uses: nil), .init(title: "Everything that follows Accent", about: "Links in text, link and success"))
+        XCTAssertEqual(reach("accent").words(.item, uses: nil)?.title, "Accent, and what follows it")
+        XCTAssertEqual(reach("onBand").words(.item, uses: nil), .init(title: "Just On band", about: "Nothing else changes"))
+        XCTAssertEqual(reach("onBand").words(.colour, uses: nil)?.title, "Everything white")
+        XCTAssertEqual(tab.why(.item, now: tab.map, theme: tab.theme), "Teal, because it follows Accent. Choose a colour here and it follows that one.")
+        XCTAssertEqual(tab.why(.follows("accent"), now: tab.map, theme: tab.theme), "Choose a colour and Accent points at it. Teal stays as it is.")
+    }
+
+    /// Teal painted red would still be called teal, so a colour is pointed at and none is painted over.
+    func testAColourIsPointedAtFromEveryChoice() {
+        let tab = reach("components.tabBar.selected")
+        let alone = SiteThemeMap(theme: tab.theme(giving: "#6F2D80", named: "plum", to: .item)), all = SiteThemeMap(theme: tab.theme(giving: "#6F2D80", named: "plum", to: .follows("accent")))
+        XCTAssertEqual(alone.item("components.tabBar.selected")?.link, "plum")
+        XCTAssertEqual(alone.css(of: "accent"), "#12CEA8")
+        XCTAssertEqual(all.item("components.tabBar.selected")?.link, "accent", "it has its own link back")
+        XCTAssertEqual(all.item("accent")?.link, "plum")
+        XCTAssertEqual([alone, all].map { $0.colour("teal")?.css }, ["#12CEA8", "#12CEA8"])
+        let white = SiteThemeMap(theme: reach("onBand").theme(giving: "#6F2D80", named: "plum", to: .colour))
+        XCTAssertEqual([white.item("onBand")?.link, white.item("paper")?.link], ["plum", "plum"], "all that pointed at it")
+        XCTAssertEqual(white.colour("white")?.css, "#FFFFFF")
+        XCTAssertEqual(tab.choice(of: alone), .item)
+        XCTAssertEqual(tab.choice(of: all), .follows("accent"))
+        XCTAssertEqual(tab.named(.follows("accent"), in: all), "plum")
+    }
+
+    /// A shade is of the colour itself where all that uses it is among what was chosen, and a new colour where it isn't.
+    func testAShadeIsTheColoursOwnOnlyWhereNothingElseHasIt() {
+        let tab = reach("components.tabBar.selected")
+        XCTAssertNil(tab.own(.item, in: tab.theme))
+        XCTAssertEqual(tab.own(.follows("accent"), in: tab.theme), "teal")
+        let darker = SiteThemeMap(theme: tab.theme(giving: "#0FAE8E", to: .follows("accent")))
+        XCTAssertEqual(darker.colour("teal")?.css, "#0FAE8E")
+        let alone = SiteThemeMap(theme: tab.theme(giving: "#0FAE8E", to: .item))
+        XCTAssertEqual(alone.colour("teal")?.css, "#12CEA8")
+        XCTAssertEqual(alone.css(of: "components.tabBar.selected"), "#0FAE8E")
+        // Orange is something else's in the dark, so it isn't this one's to change.
+        XCTAssertNil(reach("warning").own(.item, in: reach("warning").theme))
+    }
+
+    func testAShadeThatIsAnotherColourSaysSo() {
+        XCTAssertFalse(SiteThemeReach.hasDrifted(from: "#12CEA8", to: "#067768"), "a deep teal is teal")
+        XCTAssertFalse(SiteThemeReach.hasDrifted(from: "#12CEA8", to: "#7FE3CF"), "and so is a pale one")
+        for other in ["#FF453A", "#6F2D80", "#E67B19", "#3D63DD"] { XCTAssertTrue(SiteThemeReach.hasDrifted(from: "#12CEA8", to: other), other) }
+        XCTAssertTrue(SiteThemeReach.hasDrifted(from: "#12CEA8", to: "#808080"))
+        XCTAssertFalse(SiteThemeReach.hasDrifted(from: "#373635", to: "#878686"))
+        let tab = reach("components.tabBar.selected"), split = SiteThemeMap(theme: tab.splitting("#FF453A", for: .follows("accent")))
+        XCTAssertEqual(split.colour("teal")?.css, "#12CEA8")
+        XCTAssertEqual(split.item("accent")?.link, "red")
+        XCTAssertEqual(split.colour("red")?.css, "#FF453A")
+        let known = SiteThemeMap(theme: tab.splitting("#6F2D80", for: .follows("accent")))
+        XCTAssertEqual(known.item("accent")?.link, "plum", "the theme has that one already")
+        XCTAssertEqual(known.colours.count, tab.map.colours.count)
+    }
+
+    func testThePictureShowsWhatSetsTheTwoApart() throws {
+        let answers = [CGRect(x: 32, y: 60, width: 50, height: 20), CGRect(x: 32, y: 400, width: 90, height: 20)], label = CGRect(x: 32, y: 375, width: 60, height: 14)
+        let part = try XCTUnwrap(SiteThemeReach.part(of: CGSize(width: 400, height: 800), showing: answers, among: answers + [label], width: 230, height: 164))
+        XCTAssertTrue(part.contains(answers[1]) && part.contains(label), "the answer with something beside it that only the other choice changes")
+        XCTAssertNil(SiteThemeReach.part(of: CGSize(width: 400, height: 800), showing: [], among: [label], width: 230, height: 164))
+    }
+
     // MARK: - What follows what
 
     func testAColourKnowsWhatFollowsIt() {
@@ -402,7 +482,133 @@ final class SiteThemeTests: XCTestCase {
         }
         XCTAssertEqual(key.theme.objectValue?["typography"], site.themeJSON?.objectValue?["typography"], "only colours change")
         let many = SiteColourKey(theme: json("{\"semantic\":{" + (0..<300).map { "\"m\($0)\":\"primary\"" }.joined(separator: ",") + "}}"))
-        XCTAssertEqual(many.ids.count, 320, "more than there are colours for")
+        XCTAssertEqual(many.ids.count, 325, "more than there are colours for")
+    }
+
+    /// WAC Next's headers: a title and a see-through line under it, on a fade that is another colour every pixel or two.
+    func testWordsOnAFadeAreReadByWhatIsBehindThem() throws {
+        let theme = json("{\"mastheads\":{\"top\":{\"text\":\"color.onBand\"}},\"gradient\":{\"stops\":[\"plum\",\"lilac\"]},\"primitives\":{\"plum\":\"#82318F\",\"lilac\":\"#683392\"},\"semantic\":{\"onBand\":\"plum\"," + (0..<70).map { "\"m\($0)\":\"plum\"" }.joined(separator: ",") + "}}")
+        let page = json("[" + (0..<36).map { "\"color.m\($0)\"" }.joined(separator: ",") + "]"), key = SiteColourKey(theme: theme, page: [page])
+        let stops = ["gradient.0", "gradient.1"].map { key.ids.firstIndex(of: $0)! }
+        XCTAssertEqual(stops, SiteColourKey.fadeEnds)
+        for space in [SiteColourKey.Space.sRGB, .p3] {
+            let from = space.of(SiteColourKey.flat[stops[0]]), to = space.of(SiteColourKey.flat[stops[1]]), ink = space.of(SiteColourKey.flat[key.ids.firstIndex(of: "onBand")!])
+            // Letters three pixels wide and three apart, all of them there, three quarters or half.
+            for part in [1, 0.75, 0.5] {
+                let width = 200, height = 24
+                var bytes: [UInt8] = []
+                for y in 0..<height {
+                    for x in 0..<width {
+                        var c = from + (to - from) * (Double(x) / Double(width))
+                        if (8..<18).contains(y), (40..<160).contains(x), x % 6 < 3 { c += (ink - c) * part }
+                        bytes += [UInt8(c.x.rounded()), UInt8(c.y.rounded()), UInt8(c.z.rounded()), 255]
+                    }
+                }
+                let picture = SiteColourPicture(pixels: bytes, width: width, height: height, scale: 1, key: key, space: space)
+                XCTAssertEqual(picture.piece(at: CGPoint(x: 101, y: 13))?.item, "onBand", "\(part) in \(space)")
+                XCTAssertEqual(picture.items.subtracting(["onBand", "gradient.0", "gradient.1"]), [], "\(part) in \(space)")
+            }
+        }
+    }
+
+    /// A paragraph's lines stand a few points apart, and a fingertip often comes down between two of them.
+    func testATapBetweenTwoLinesIsTheParagraphs() throws {
+        let key = SiteColourKey(theme: site.themeJSON)
+        let picture = try picture(CGSize(width: 200, height: 160), key: key, [
+            ("paper", CGRect(x: 0, y: 0, width: 200, height: 160), 1),
+            ("mutedText", CGRect(x: 20, y: 40, width: 120, height: 10), 1), ("mutedText", CGRect(x: 20, y: 57, width: 90, height: 10), 1), ("text", CGRect(x: 20, y: 90, width: 90, height: 10), 1),
+        ])
+        XCTAssertEqual(picture.piece(at: CGPoint(x: 60, y: 53.5), within: 0)?.item, "mutedText")
+        XCTAssertEqual(picture.piece(at: CGPoint(x: 130, y: 63), within: 0)?.item, "mutedText", "past the end of the last line")
+        XCTAssertEqual(picture.piece(at: CGPoint(x: 160, y: 53.5), within: 0)?.item, "paper", "beside it")
+        XCTAssertEqual(picture.piece(at: CGPoint(x: 60, y: 79), within: 0)?.item, "paper", "two different things")
+    }
+
+    /// WAC Next's theme has 73 names of its own (29 December 2026), and there are 61 colours to tell things apart by.
+    func testAPageOfAThemeWithManyNamesKeepsThemApart() throws {
+        let theme = json("{\"palette\":{\"primary\":\"#6F2D80\"},\"cardStyles\":{\"row\":{\"title\":{\"color\":\"color.m199\"}}},\"semantic\":{" + (0..<200).map { "\"m\($0)\":\"primary\"" }.joined(separator: ",") + "}}")
+        let used = (0..<36).map { "m\(199 - $0 * 5)" }
+        let page = json("{\"blocks\":[" + used.dropFirst(2).map { "{\"kind\":\"text\",\"color\":\"color.\($0)\"}" }.joined(separator: ",") + ",{\"kind\":\"row\",\"background\":\"color.\(used[1]).soft\"}]}")
+        let key = SiteColourKey(theme: theme, page: [page]), reader = SiteColourKey.Reader(key, space: .p3), drawn = try drawn(key)
+        XCTAssertEqual(key.ids.count, Set(key.ids).count)
+        XCTAssertTrue(key.ids.prefix(5).contains(used[1]), "what words stand on has one of the five clean colours")
+        for name in CmsPaletteRole.allCases.map(\.rawValue) + used {
+            let role = CmsPaletteRole.allCases.first { $0.rawValue == name } ?? CmsPaletteRole(rawValue: "color.\(name)")!
+            let found = reader.read(pixel(SiteColourKey.Space.p3.of(hex(drawn.rgba(role: role)))), over: nil, isWide: false)
+            XCTAssertEqual(found.item >= 0 ? key.ids[Int(found.item)] : "nobody", name)
+        }
+        // One that isn't on the page, and that no colour is left for, is nobody's rather than another's.
+        let other = try XCTUnwrap(key.ids.last), found = reader.read(pixel(SiteColourKey.Space.p3.of(hex(drawn.rgba(role: CmsPaletteRole(rawValue: "color.\(other)")!)))), over: nil, isWide: false)
+        XCTAssertLessThan(found.item, 0)
+    }
+
+    // MARK: - The names of what is on a phone
+
+    private let jobs = """
+    {"palette":{"primary":"plum","text":"charcoal","mutedText":"#808080"},"primitives":{"plum":"#6F2D80","charcoal":"#333333"},
+     "semantic":{"rowTitle":"text","rowSubtitle":"mutedText","jobName":"rowTitle","jobTitle":"rowSubtitle","rowArrow":"mutedText","brandBand":"primary","cardLine":"divider"}}
+    """
+
+    /// As a tag 6 points to a letter would be laid out over some pieces of a screen.
+    private func tags(_ pieces: [(String, CGRect)], in size: CGSize = CGSize(width: 400, height: 800)) -> [SiteThemeTags.Tag] {
+        let made = pieces.map { SiteColourPicture.Piece(item: $0.0, frame: $0.1) }.sorted { $0.frame.width * $0.frame.height < $1.frame.width * $1.frame.height }
+        let tags = SiteThemeTags(SiteColourPicture(pieces: made), of: SiteThemeMap(theme: json(jobs)), in: CGRect(origin: .zero, size: size).insetBy(dx: 6, dy: 6)) { words in
+            CGSize(width: CGFloat((words.name + (words.follows.map { " > " + $0 } ?? "")).count) * 6 + 14, height: 20)
+        }.tags
+        for (index, tag) in tags.enumerated() {
+            XCTAssertTrue(CGRect(origin: .zero, size: size).contains(tag.frame), "\(tag)")
+            for other in tags[(index + 1)...] { XCTAssertFalse(tag.frame.intersects(other.frame), "\(tag) is over \(other)") }
+        }
+        return tags
+    }
+
+    /// wac's Job Settings: two jobs on two cards, under a header.
+    func testEachNameIsOnceBesideWhatHasIt() throws {
+        let page: [(String, CGRect)] = [("background", CGRect(x: 0, y: 0, width: 400, height: 800)), ("gradient.0", CGRect(x: 0, y: 0, width: 400, height: 150))]
+            + [110, 210].flatMap { y -> [(String, CGRect)] in
+                [("paper", CGRect(x: 12, y: y, width: 376, height: 90)), ("jobName", CGRect(x: 70, y: y + 14, width: 50, height: 14)), ("jobTitle", CGRect(x: 70, y: y + 42, width: 90, height: 12)),
+                 ("rowArrow", CGRect(x: 366, y: y + 38, width: 8, height: 14)), ("divider", CGRect(x: 12, y: y + 88, width: 376, height: 1))]
+            }
+        let tags = tags(page)
+        XCTAssertEqual(Set(tags.map(\.item)), ["jobName", "jobTitle", "rowArrow"], "not the card, the page, the fade or a line")
+        XCTAssertEqual(tags.count, 3)
+        let name = try XCTUnwrap(tags.first { $0.item == "jobName" })
+        XCTAssertEqual(name.words, .init(name: "Job name", follows: "Row title"))
+        XCTAssertEqual([name.side, tags.first { $0.item == "rowArrow" }?.side], [.right, .left])
+        XCTAssertEqual(name.frame.midY, name.piece.frame.midY)
+        for tag in tags { for (item, frame) in page where frame.height < 64 && item != "divider" { XCTAssertFalse(tag.frame.intersects(frame), "\(tag.item) hides \(item)") } }
+    }
+
+    func testATagGoesWhereNothingIsHidden() {
+        // A figure right beside its label, and another under it.
+        let page: [(String, CGRect)] = [("paper", CGRect(x: 0, y: 0, width: 400, height: 800)), ("rowSubtitle", CGRect(x: 20, y: 100, width: 60, height: 12)), ("rowTitle", CGRect(x: 90, y: 98, width: 280, height: 16)), ("rowTitle", CGRect(x: 20, y: 120, width: 350, height: 16))]
+        let tags = tags(page), label = tags.first { $0.item == "rowSubtitle" }
+        XCTAssertEqual(label?.side, .above)
+        XCTAssertEqual(tags.count, 2)
+    }
+
+    func testAShadowAndAPhotoHaveNoName() {
+        let styles = json("{\"cardStyles\":{\"a\":{\"surface\":{\"shadow\":{\"color\":\"color.cardShadow\"}},\"title\":{\"color\":\"color.rowTitle\"}}}}")
+        XCTAssertEqual(SiteThemeTags.shadows(in: styles), ["cardShadow"])
+        let art = tags([("components.form.cancel", CGRect(x: 37, y: 300, width: 31, height: 11)), ("jobName", CGRect(x: 90, y: 300, width: 60, height: 14))])
+        XCTAssertEqual(art.map(\.item), ["jobName"], "a form's Cancel, with no form there")
+        let form = tags([("components.form.cancel", CGRect(x: 37, y: 300, width: 41, height: 11)), ("components.form.label", CGRect(x: 90, y: 340, width: 60, height: 12))])
+        XCTAssertEqual(form.count, 2)
+    }
+
+    func testATagSaysLessWhereThereIsLessRoom() {
+        let tags = tags([("rowSubtitle", CGRect(x: 10, y: 60, width: 30, height: 12))], in: CGSize(width: 120, height: 200))
+        XCTAssertEqual(tags.map(\.words), [.init(name: "Row subtitle")])
+        XCTAssertEqual(tags.first?.item, "rowSubtitle")
+    }
+
+    /// A header the site has a name for has it, on it: there is nothing beside a header.
+    func testAnAreaWithANameHasItOnIt() {
+        let tags = tags([("brandBand", CGRect(x: 0, y: 0, width: 400, height: 270)), ("cardLine", CGRect(x: 20, y: 400, width: 300, height: 14))])
+        XCTAssertEqual(tags.first?.side, .inside)
+        XCTAssertEqual(tags.map(\.words.follows), ["Main", "Line"])
+        XCTAssertEqual(SiteThemeTags.words(for: SiteThemeMap(theme: json(jobs)).item("text")!, in: SiteThemeMap(theme: json(jobs))), .init(name: "Text", follows: "charcoal"))
+        XCTAssertNil(SiteThemeTags.words(for: SiteThemeMap(theme: json(jobs)).item("mutedText")!, in: SiteThemeMap(theme: json(jobs))).follows, "a colour nobody named")
     }
 
     func testFlatColoursCantBeTakenForEachOther() {
@@ -429,7 +635,8 @@ final class SiteThemeTests: XCTestCase {
             }
             var slips: [String] = [], all = 0
             for behind in 0..<5 {
-                for item in flat.indices where item != behind {
+                // One end of the fade over the other is the fade.
+                for item in flat.indices where item != behind && Set([behind, item]) != Set(SiteColourKey.fadeEnds) {
                     for part in [0.4, 0.55, 0.7, 0.9] {
                         all += 1
                         if read(flat[item], part, over: flat[behind]).item != item { slips.append("\(key.ids[item]) at \(part) over \(key.ids[behind])") }

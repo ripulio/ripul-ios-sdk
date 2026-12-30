@@ -165,37 +165,43 @@ public struct SiteDocument: Equatable, Sendable {
     // MARK: - Blocks
 
     public func block(_ ref: SiteBlockRef) -> [String: CmsJSON]? {
+        if let form = ref.form { return self.form(form) }
+        guard var block = kept(ref) else { return ref.blockId == CmsMasthead.pageBlockId ? header(of: ref.pageId) : nil }
+        // A header is changed in the same way wherever it is kept.
+        if block.string("type") == "masthead", let own = block.object("props") { block["props"] = .object(SiteHeader(own: own).props) }
+        return block
+    }
+
+    /// A block as its page keeps it, to be put somewhere else.
+    func kept(_ ref: SiteBlockRef) -> [String: CmsJSON]? {
         var found: [String: CmsJSON]?
         walk(ref.pageId) { _, blocks in
             found = blocks.lazy.compactMap(\.objectValue).first { $0.string("id") == ref.blockId }
             return found == nil
         }
-        return found ?? (ref.blockId == CmsMasthead.pageBlockId ? header(of: ref.pageId) : nil)
+        return found
     }
 
     /// A page's title, and the band it may stand on. They are set on the page, and drawn, picked and
     /// changed as if they were its first block.
     private func header(of pageId: String) -> [String: CmsJSON]? {
+        pageHeader(pageId).map { ["id": .string(CmsMasthead.pageBlockId), "type": .string("masthead"), "name": .string("Page header"), "props": .object($0.props)] }
+    }
+
+    private func pageHeader(_ pageId: String) -> SiteHeader? {
         guard let page = page(pageId) else { return nil }
-        let title = page.string("title") ?? "", own = page["masthead"] ?? .null
-        let isSet = own != .null && own != .string("")
-        let props = CmsMasthead.pageProps(isSet ? own : self[["theme", "defaultPageMasthead"]], title: title) ?? ["title": .string(title)]
-        return ["id": .string(CmsMasthead.pageBlockId), "type": .string("masthead"), "name": .string("Page header"), "props": .object(props)]
+        let own = page["masthead"] ?? .null, isPlain = own.objectValue == nil && own != .null && own != .string("")
+        return SiteHeader(own: own.objectValue ?? page.string("masthead").map { $0.isEmpty ? [:] : ["style": .string($0)] } ?? [:], name: page.string("title") ?? "",
+                          usual: isPlain ? own : own.objectValue == nil ? self[["theme", "defaultPageMasthead"]] ?? .null : nil)
     }
 
     private mutating func changeHeader(of pageId: String, _ change: (inout [String: CmsJSON]) -> Void) -> Bool {
-        guard var block = header(of: pageId) else { return false }
-        let before = block.object("props") ?? [:]
+        guard var block = header(of: pageId), let before = pageHeader(pageId) else { return false }
         change(&block)
-        let after = block.object("props") ?? [:]
+        let after = before.setting(block.object("props") ?? [:])
         return changePage(pageId) { page in
-            var own = page.object("masthead") ?? page.string("masthead").map { $0.isEmpty ? [:] : ["style": .string($0)] } ?? [:]
-            let was = own
-            for key in Set(before.keys).union(after.keys) where before[key] != after[key] {
-                // Its title is the page's, unless it was given one of its own.
-                if key == "title", own["title"] == nil { page["title"] = after[key] ?? .string("") } else { own[key] = after[key] }
-            }
-            if own != was { page["masthead"] = .object(own) }
+            if after.name != before.name { page["title"] = .string(after.name ?? "") }
+            if after.own != before.own { page["masthead"] = .object(after.own) }
         }
     }
 
@@ -239,6 +245,16 @@ public struct SiteDocument: Equatable, Sendable {
         }
     }
 
+    /// Say this in a text. One that a row says is kept in two settings (`SiteRowText`).
+    @discardableResult
+    mutating func say(_ ref: SiteBlockRef, _ path: [SiteKey], _ text: String, isOfRow: Bool) -> Bool {
+        guard isOfRow, let column = SiteRowText.column(of: path) else { return set(ref, path, to: .string(text)) }
+        return changeBlock(ref) { block in
+            let json = CmsJSON.object(block), kept = SiteRowText.kept(text, column: json[column])
+            block = json.setting(path[...], to: kept.words)?.setting(column[...], to: kept.column)?.objectValue ?? block
+        }
+    }
+
     /// Put a block at a position in a place. A container that has no list yet is given one.
     @discardableResult
     public mutating func insert(_ block: [String: CmsJSON], in place: SitePlace, at index: Int) -> Bool {
@@ -247,7 +263,7 @@ public struct SiteDocument: Equatable, Sendable {
 
     @discardableResult
     public mutating func remove(_ ref: SiteBlockRef) -> [String: CmsJSON]? {
-        guard let at = place(of: ref), let block = block(ref) else { return nil }
+        guard let at = place(of: ref), let block = kept(ref) else { return nil }
         return changeList(at.place) { $0.remove(at: at.index) } ? block : nil
     }
 
@@ -255,7 +271,7 @@ public struct SiteDocument: Equatable, Sendable {
     /// is before the move, as a drag reports it. Refuses to put a block inside itself.
     @discardableResult
     public mutating func move(_ ref: SiteBlockRef, to place: SitePlace, at index: Int) -> Bool {
-        guard place.pageId == ref.pageId, let from = self.place(of: ref), let block = block(ref) else { return false }
+        guard place.pageId == ref.pageId, let from = self.place(of: ref), let block = kept(ref) else { return false }
         if let holder = place.blockId {
             let inside = SiteBlockRef(pageId: ref.pageId, blockId: holder)
             if holder == ref.blockId || ancestors(of: inside).contains(ref) { return false }
@@ -273,7 +289,7 @@ public struct SiteDocument: Equatable, Sendable {
 
     /// Copy a block to just after itself: new ids, and new names where one is taken.
     public mutating func copy(_ ref: SiteBlockRef) -> SiteBlockRef? {
-        guard let at = place(of: ref), let block = block(ref) else { return nil }
+        guard let at = place(of: ref), let block = kept(ref) else { return nil }
         let copy = Self.fresh(block, taken: blockSlugs())
         guard insert(copy, in: at.place, at: at.index + 1), let id = copy.string("id") else { return nil }
         return SiteBlockRef(pageId: ref.pageId, blockId: id)
@@ -293,9 +309,15 @@ public struct SiteDocument: Equatable, Sendable {
 
     @discardableResult
     private mutating func changeBlock(_ ref: SiteBlockRef, _ change: (inout [String: CmsJSON]) -> Void) -> Bool {
+        if let form = ref.form { return changeForm(form, change) }
         if ref.blockId == CmsMasthead.pageBlockId { return changeHeader(of: ref.pageId, change) }
-        guard let blocks = page(ref.pageId)?["blocks"],
-              let changed = Self.changing(blocks, block: ref.blockId, change) else { return false }
+        guard let blocks = page(ref.pageId)?["blocks"], let changed = Self.changing(blocks, block: ref.blockId, { block in
+            guard block.string("type") == "masthead", let own = block.object("props") else { return change(&block) }
+            let header = SiteHeader(own: own)
+            block["props"] = .object(header.props)
+            change(&block)
+            block["props"] = .object(header.setting(block.object("props") ?? [:]).own)
+        }) else { return false }
         return changePage(ref.pageId) { $0["blocks"] = changed }
     }
 

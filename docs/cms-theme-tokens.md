@@ -108,3 +108,9 @@ parts, gradients, and styles and layout nodes that name a colour.
   file library and comments, still draw some words in the system font.
 - `form.value` reaches typed text, chosen values shown in a row and date tiles.
   A menu picker's value is the system's to colour, and follows `form.selected`.
+- `form.label`, `form.hint`, `form.smallPrint`, `form.line` and `form.error` each
+  leave a form exactly as it was until the theme names them. A field's own
+  `labelColor` stands over `form.label`. A plain system row (`Picker`, `Toggle`
+  and `DatePicker` with a title) keeps the system's colour for its name.
+- An action button's `color` takes one of the site's own names. An app from before
+  29 December 2026 draws such a button in the main colour.

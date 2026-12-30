@@ -19,7 +19,14 @@ final class SiteThemeLens {
     var isDark: Bool { phone.places.runtime?.theme.isDark ?? false }
 
     private let marks = SiteThemeMarks()
+    /// The names of what is on it, as last laid out, and for what.
+    private var named: (tags: SiteThemeTags, shape: Int?, map: SiteThemeMap, zoom: CGFloat, isRead: Bool)?
+    private var showsNames = false
+    /// The page around every other, whose names are on each.
+    var shell: String?
     private var shape: Int?
+    /// What it was last looked at in. Each phone has its own, by what is on its page.
+    private var key: SiteColourKey?
     private var reading: SiteThemeCamera.Reading?
     /// The screen without some items, ready for a slider: which ones, and what the others looked like.
     private var tint: (items: Set<String>, others: [String: UInt32], shape: Int?)?
@@ -71,6 +78,7 @@ final class SiteThemeLens {
         isCurrent = true
         watchScrolling(in: glass, except: overlay)
         let key = theme.key
+        self.key = key
         let found = await Task.detached(priority: .userInitiated) {
             let small = reading.small
             return SiteColourPicture(pixels: small.pixels, width: small.width, height: small.height, scale: 1, key: key, space: reading.space, glass: reading.glass)
@@ -119,9 +127,9 @@ final class SiteThemeLens {
 
     /// Take some items out of the screen, so that a slider can put any colour in their place at once.
     /// - Parameter colours: The colour every item has now.
-    func ready(_ items: Set<String>, colours: [String: UInt32], key: SiteColourKey) async {
+    func ready(_ items: Set<String>, colours: [String: UInt32]) async {
         let others = colours.filter { !items.contains($0.key) }
-        guard isCurrent, let reading, let picture else { return }
+        guard isCurrent, let reading, let picture, let key else { return }
         if let tint, tint.items == items, tint.shape == shape, tint.others == others { return }
         tint = nil
         marks.tint(nil, nil)
@@ -155,15 +163,46 @@ final class SiteThemeLens {
     // MARK: - Drawing
 
     /// Lines around what is picked. With something lit, everything else goes dim.
-    func show(picked: Set<String>, lit: Set<String>?) {
+    /// - Parameter map: The theme, when each thing is to have its name beside it.
+    func show(picked: Set<String>, lit: Set<String>?, names map: SiteThemeMap? = nil, uses: SiteThemeUses? = nil, theme: CmsJSON? = nil) {
         marks.isHidden = !isCurrent
+        showsNames = isCurrent && map != nil
         guard isCurrent, let picture else { return }
         marks.zoom = phone.glass?.transform.a ?? 1
         marks.show(picture.outlines(of: picked), lit: lit.map(picture.outlines))
+        marks.show(map.map { tags(of: picture, $0, uses, theme).tags } ?? [], picked: picked)
     }
 
-    /// The one thing under the pointer, by name.
-    func point(at piece: SiteColourPicture.Piece?, named name: String?) { marks.point(at: piece, named: name) }
+    /// The one thing under the pointer, by name, unless that stands beside it already.
+    func point(at piece: SiteColourPicture.Piece?, named name: String?) {
+        let isNamed = showsNames && piece.map { piece in named?.tags.tags.contains { $0.item == piece.item } ?? false } ?? false
+        marks.point(at: piece, named: isNamed ? nil : name)
+    }
+
+    /// The name at a point, when they are shown.
+    func tag(at point: CGPoint) -> SiteThemeTags.Tag? { showsNames && isCurrent ? named?.tags.tag(at: point) : nil }
+
+    /// All that are shown.
+    var tags: [SiteThemeTags.Tag] { showsNames && isCurrent ? named?.tags.tags ?? [] : [] }
+
+    private func tags(of picture: SiteColourPicture, _ map: SiteThemeMap, _ uses: SiteThemeUses?, _ theme: CmsJSON?) -> SiteThemeTags {
+        if let named, named.shape == shape, named.zoom == marks.zoom, named.map == map, named.isRead == (uses != nil) { return named.tags }
+        let safe = phone.setup.insets, size = marks.bounds.size
+        // Clear of the clock and the camera, though a title right under them has its tag beside it.
+        let room = CGRect(x: 6, y: max(CGFloat(safe.top) - 10, 6), width: size.width - 12, height: size.height - max(CGFloat(safe.top) - 10, 6) - max(CGFloat(safe.bottom) * 0.6, 8))
+        let shadows = SiteThemeTags.shadows(in: theme), pages = [phone.places.page ?? phone.pageId]
+        let tab = reading?.tab
+        func isThere(_ id: String) -> Bool {
+            if id == SiteThemeMap.id(of: .tabBarSelected) { return tab != nil }
+            if shadows.contains(id) { return false }
+            // Named on other pages and not on this one. A shared style's, or one a function gives, may be anywhere.
+            guard map.item(id)?.kind == .own, let places = uses?.places[id], !places.isEmpty else { return true }
+            return places.keys.contains { place in if case .page(let page, _) = place { return pages.contains(page) || page == shell }; return true }
+        }
+        let made = SiteThemeTags(picture, of: map, in: room, bars: reading?.glass ?? [], gap: 8 / marks.zoom, isThere: isThere, size: marks.size)
+        named = (made, shape, map, marks.zoom, uses != nil)
+        return made
+    }
 }
 
 /// What the theme editor draws over a phone. Two lines, a light one and a dark one, so they show on any colour.
@@ -174,6 +213,7 @@ private final class SiteThemeMarks: UIView {
     /// value for the graphics chip, where drawing the page again is a page's worth of work.
     private let paint = CALayer(), paintShape = CALayer()
     private let pill = UIView(), words = UILabel()
+    private var names: [SiteThemeNameTag] = []
     /// The size the phone is drawn at. Lines and names stay the size they are whatever that is.
     var zoom: CGFloat = 1 {
         didSet {
@@ -244,6 +284,22 @@ private final class SiteThemeMarks: UIView {
         dim.path = lit == nil ? nil : CGPath(rect: bounds, transform: nil).subtracting(lines)
     }
 
+    /// How large a tag with these words is, in the phone's own points.
+    func size(_ words: SiteThemeTags.Words) -> CGSize { SiteThemeNameTag.size(words).applying(CGAffineTransform(scaleX: 1 / max(zoom, 0.05), y: 1 / max(zoom, 0.05))) }
+
+    /// The name of each thing beside it. Those of what is picked stand out.
+    func show(_ tags: [SiteThemeTags.Tag], picked: Set<String>) {
+        while names.count < tags.count {
+            let tag = SiteThemeNameTag()
+            names.append(tag)
+            insertSubview(tag, belowSubview: pill)
+        }
+        for (index, view) in names.enumerated() {
+            view.isHidden = index >= tags.count
+            if index < tags.count { view.show(tags[index], isPicked: picked.contains(tags[index].item), zoom: max(zoom, 0.05)) }
+        }
+    }
+
     func point(at piece: SiteColourPicture.Piece?, named name: String?) {
         CATransaction.begin()
         CATransaction.setDisableActions(true)
@@ -262,6 +318,72 @@ private final class SiteThemeMarks: UIView {
         words.frame = CGRect(x: 6, y: 3, width: size.width, height: size.height)
         pill.transform = CGAffineTransform(scaleX: scale, y: scale)
         pill.center = CGPoint(x: min(max(piece.frame.minX, 8), bounds.width - width - 8) + width / 2, y: y + height / 2)
+    }
+}
+
+/// A name beside what has it, with a point towards that.
+private final class SiteThemeNameTag: UIView {
+    private let words = UILabel(), shape = CAShapeLayer()
+    private static let side: CGFloat = 7, rise: CGFloat = 3.5, beak: CGFloat = 4
+    private static let ink = UIColor(red: 0.11, green: 0.106, blue: 0.176, alpha: 0.96) // theme-exempt: a tag that shows on any site's colours
+
+    init() {
+        super.init(frame: .zero)
+        isUserInteractionEnabled = false
+        shape.lineWidth = 0.5
+        shape.strokeColor = UIColor.white.withAlphaComponent(0.35).cgColor // theme-exempt: an edge for it on something as dark
+        layer.addSublayer(shape)
+        addSubview(words)
+    }
+
+    @available(*, unavailable) required init?(coder: NSCoder) { fatalError("made in code") }
+
+    private static func text(_ words: SiteThemeTags.Words) -> NSAttributedString {
+        let size = UIFont.ripul(.caption2).pointSize
+        let out = NSMutableAttributedString(string: words.name, attributes: [.font: UIFont.systemFont(ofSize: size, weight: .semibold), .foregroundColor: UIColor.white]) // theme-exempt: words on the tag's own ink
+        if let follows = words.follows {
+            out.append(NSAttributedString(string: " \u{2192} " + follows, attributes: [.font: UIFont.systemFont(ofSize: size), .foregroundColor: UIColor.white.withAlphaComponent(0.72)])) // theme-exempt: as above
+        }
+        return out
+    }
+
+    static func size(_ words: SiteThemeTags.Words) -> CGSize {
+        let text = text(words).boundingRect(with: CGSize(width: 400, height: 40), options: .usesLineFragmentOrigin, context: nil)
+        return CGSize(width: ceil(text.width) + side * 2, height: ceil(text.height) + rise * 2)
+    }
+
+    func show(_ tag: SiteThemeTags.Tag, isPicked: Bool, zoom: CGFloat) {
+        let size = Self.size(tag.words)
+        transform = .identity
+        bounds = CGRect(origin: .zero, size: size)
+        transform = CGAffineTransform(scaleX: 1 / zoom, y: 1 / zoom)
+        center = CGPoint(x: tag.frame.midX, y: tag.frame.midY)
+        words.attributedText = Self.text(tag.words)
+        words.frame = bounds.insetBy(dx: Self.side, dy: Self.rise)
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        shape.path = outline(tag, size, zoom).cgPath
+        shape.fillColor = (isPicked ? UIColor.ripul(.accent) : Self.ink).cgColor
+        CATransaction.commit()
+    }
+
+    private func outline(_ tag: SiteThemeTags.Tag, _ size: CGSize, _ zoom: CGFloat) -> UIBezierPath {
+        let path = UIBezierPath(roundedRect: CGRect(origin: .zero, size: size), cornerRadius: 6), half = Self.beak
+        /// Along the tag's edge, across from the middle of the thing.
+        let along = min(max((tag.piece.frame.midX - tag.frame.minX) * zoom, 12), size.width - 12), middle = size.height / 2
+        func point(_ tip: CGPoint, _ a: CGPoint, _ b: CGPoint) {
+            let beak = UIBezierPath()
+            beak.move(to: a); beak.addLine(to: tip); beak.addLine(to: b); beak.close()
+            path.append(beak)
+        }
+        switch tag.side {
+        case .right: point(CGPoint(x: -half, y: middle), CGPoint(x: 0.3, y: middle - half), CGPoint(x: 0.3, y: middle + half))
+        case .left: point(CGPoint(x: size.width + half, y: middle), CGPoint(x: size.width - 0.3, y: middle - half), CGPoint(x: size.width - 0.3, y: middle + half))
+        case .below: point(CGPoint(x: along, y: -half), CGPoint(x: along - half, y: 0.3), CGPoint(x: along + half, y: 0.3))
+        case .above: point(CGPoint(x: along, y: size.height + half), CGPoint(x: along - half, y: size.height - 0.3), CGPoint(x: along + half, y: size.height - 0.3))
+        case .inside: break
+        }
+        return path
     }
 }
 #endif

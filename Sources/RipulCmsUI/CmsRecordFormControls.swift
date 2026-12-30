@@ -34,6 +34,7 @@ struct CmsCircleChoices: View {
                 .buttonStyle(.plain)
                 .accessibilityLabel(item.label)
                 .accessibilityAddTraits(item.selected ? .isSelected : [])
+                .cmsFormBox(item.id)
             }
         }
     }
@@ -86,7 +87,7 @@ struct CmsFormLockNote: View {
                 Text(note).fixedSize(horizontal: false, vertical: true)
             }
             .accessibilityElement(children: .combine)
-            .font(theme.font(.subheadline)).foregroundStyle(theme.textSecondary)
+            .font(theme.font(.subheadline)).foregroundStyle(theme.formSmallPrint(theme.textSecondary))
             .frame(maxWidth: .infinity, alignment: .leading)
             .cmsInspectorID("Cms.recordForm.lockNote")
         }
@@ -101,7 +102,7 @@ struct CmsGrowingField: View {
     @FocusState private var focused: Bool
 
     var body: some View {
-        TextField(input.placeholder ?? input.displayLabel, text: $text, axis: .vertical)
+        TextField(input.placeholder ?? input.displayLabel, text: $text, prompt: theme.formPrompt(input.placeholder ?? input.displayLabel), axis: .vertical)
             .foregroundStyle(theme.textPrimary)
             .lineLimit(1...8)
             .focused($focused)
@@ -142,7 +143,7 @@ struct CmsRaisedLabel: View {
 
     var body: some View {
         Text(input.displayLabel).font(theme.font(size: 14, weight: .medium))
-            .foregroundStyle(input.labelColor.flatMap(CmsPaletteRole.init(rawValue:)).map(theme.color(role:)) ?? theme.textPrimary)
+            .foregroundStyle(input.labelColor.flatMap(CmsPaletteRole.init(rawValue:)).map(theme.color(role:)) ?? theme.formLabel(theme.textPrimary))
     }
 }
 
@@ -271,12 +272,12 @@ struct CmsInlineNumber: View {
                 ? AnyLayout(VStackLayout(alignment: .leading, spacing: 4)) : AnyLayout(HStackLayout(spacing: 8))
             layout {
                 if inline {
-                    Text(input.displayLabel).foregroundStyle(theme.textSecondary)
+                    Text(input.displayLabel).foregroundStyle(theme.formLabel(theme.textSecondary))
                         .fixedSize(horizontal: false, vertical: true)
                 }
                 HStack(spacing: 6) {
                     if let prefix { Text(prefix).font(theme.font(size: 17, weight: .regular)).foregroundStyle(theme.textSecondary) }
-                    TextField(placeholder, text: $text)
+                    TextField(placeholder, text: $text, prompt: theme.formPrompt(placeholder))
                         .font(theme.font(size: 17, weight: inline ? .regular : .medium))
                         .multilineTextAlignment(inline ? .trailing : .leading)
                         .foregroundStyle(theme.textPrimary)
@@ -348,7 +349,7 @@ struct CmsSegmentedChoicePicker: View {
                 choice.description.map { choice.label + "\n" + $0 }
             }.joined(separator: "\n\n")
             HStack(spacing: 6) {
-                Text(label).foregroundStyle(theme.textSecondary)
+                Text(label).foregroundStyle(theme.formLabel(theme.textSecondary))
                 if !help.isEmpty {
                     Button { showHelp = true } label: {
                         Image(systemName: "info.circle").foregroundStyle(theme.accent)
@@ -512,7 +513,7 @@ struct CmsPropertyTileLabel: View {
         VStack(alignment: .leading, spacing: 4) {
             Text(title)
                 .font(theme.font(size: 11, weight: .semibold))
-                .foregroundStyle(tertiaryInk)
+                .foregroundStyle(theme.formLabel(tertiaryInk))
                 .lineLimit(1)
 
             HStack(spacing: 6) {
@@ -527,7 +528,7 @@ struct CmsPropertyTileLabel: View {
                 }
                 Text(value)
                     .font(theme.font(size: 15, weight: isPlaceholder ? .regular : .semibold))
-                    .foregroundStyle(isPlaceholder ? theme.textSecondary : resolvedTint)
+                    .foregroundStyle(isPlaceholder ? theme.formHint(theme.textSecondary) : resolvedTint)
                     .lineLimit(1)
                 Spacer(minLength: 4)
                 if isLoading {
@@ -637,7 +638,7 @@ struct CmsPropertyTileChoice: View {
                     title: label,
                     value: selection.isEmpty ? "Retry" : selection,
                     icon: CmsNavIcon.symbol(for: input.icon),
-                    tint: runtime.theme.error,
+                    tint: runtime.theme.formError(runtime.theme.error),
                     isPlaceholder: selection.isEmpty
                 )
             }
@@ -665,7 +666,7 @@ struct CmsPropertyTileChoice: View {
         let resolvedSymbol = CmsNavIcon.symbol(for: selected?.icon) ?? CmsNavIcon.symbol(for: input.icon)
         let showDot = !isPlaceholder && resolvedColor != nil && (selected?.dot == true || resolvedSymbol == nil)
         let tint: Color = {
-            if isPlaceholder { return runtime.theme.textSecondary }
+            if isPlaceholder { return runtime.theme.formHint(runtime.theme.textSecondary) }
             if let resolvedColor { return resolvedColor }
             if input.optionsQuery != nil && resolvedSymbol != nil { return runtime.theme.info }
             return runtime.theme.textPrimary
@@ -744,16 +745,16 @@ struct CmsHeadlineTextField: View {
             HStack {
                 Text(label)
                     .font(theme.font(size: 12, weight: .semibold))
-                    .foregroundStyle(theme.textSecondary)
+                    .foregroundStyle(theme.formLabel(theme.textSecondary))
                 Spacer()
                 if let maxLength, text.count >= Int(Double(maxLength) * 0.7) {
                     let over = text.count > maxLength
                     Text("\(text.count) / \(maxLength)")
                         .font(.system(size: 11, weight: over ? .semibold : .regular, design: .monospaced))
-                        .foregroundStyle(over ? theme.error : tertiaryInk)
+                        .foregroundStyle(over ? theme.formError(theme.error) : tertiaryInk)
                 }
             }
-            TextField(placeholder, text: $text, axis: .vertical)
+            TextField(placeholder, text: $text, prompt: theme.formPrompt(placeholder), axis: .vertical)
                 .font(theme.font(size: 20, weight: .bold))
                 .foregroundStyle(theme.textPrimary)
                 .lineLimit(1...3)
@@ -820,7 +821,7 @@ struct CmsLabeledTextField: View {
                     caption
                     VStack(spacing: 4) {
                         entry
-                        Divider()
+                        CmsFormLine(theme: theme)
                     }
                     suggestionRows
                 }
@@ -835,7 +836,7 @@ struct CmsLabeledTextField: View {
             VStack(alignment: .leading, spacing: 6) {
                 caption
                 entry
-                if underlined { Divider() }
+                if underlined { CmsFormLine(theme: theme) }
                 suggestionRows
             }
             .cmsInspectorID("Cms.recordForm.labeledText")
@@ -848,14 +849,14 @@ struct CmsLabeledTextField: View {
             HStack(spacing: 6) {
                 Text(label)
                     .font(theme.font(size: raised ? 13 : underlined ? 14 : 12, weight: underlined ? .regular : .semibold))
-                    .foregroundStyle(raised ? theme.textPrimary : underlined && suggestionStyle != nil ? theme.accent : theme.textSecondary)
+                    .foregroundStyle(theme.formLabel(raised ? theme.textPrimary : underlined && suggestionStyle != nil ? theme.accent : theme.textSecondary))
                 if helpAction != nil {
                     helpButton
                 }
             }
         }
         if let hint, !hint.isEmpty {
-            Text(hint).font(theme.words(.footnote)).foregroundStyle(theme.textSecondary)
+            Text(hint).font(theme.words(.footnote)).foregroundStyle(theme.formHint(theme.textSecondary))
                 .fixedSize(horizontal: false, vertical: true)
         }
     }
@@ -890,7 +891,7 @@ struct CmsLabeledTextField: View {
                     .frame(maxWidth: .infinity, alignment: .leading)
             } else {
                 if let prefix { Text(prefix).font(fieldFont).foregroundStyle(theme.formValue(theme.accent)) }
-                TextField(placeholder, text: $text)
+                TextField(placeholder, text: $text, prompt: theme.formPrompt(placeholder))
                     .font(fieldFont)
                     .foregroundStyle(underlined ? theme.formValue(theme.accent) : theme.textPrimary)
                     .accessibilityLabel(label)
@@ -940,7 +941,7 @@ struct CmsLabeledTextField: View {
     private var suggestionRows: some View {
         if reviewValue == nil, suggestionStyle == "list", !suggestions.isEmpty, !disabled {
             if let title = suggestionsTitle {
-                Text(title).font(theme.font(.footnote)).foregroundStyle(theme.textSecondary).padding(.top, 12)
+                Text(title).font(theme.font(.footnote)).foregroundStyle(theme.formLabel(theme.textSecondary)).padding(.top, 12)
             }
             ForEach(suggestions, id: \.self) { item in
                 Button { text = item } label: {
@@ -1025,7 +1026,7 @@ struct CmsChipsChoicePicker: View {
             if !hideLabel && !label.isEmpty {
                 Text(label)
                     .font(theme.font(size: 13, weight: .medium))
-                    .foregroundStyle(theme.textSecondary)
+                    .foregroundStyle(theme.formLabel(theme.textSecondary))
             }
             LazyVGrid(columns: cols, spacing: 8) {
                 ForEach(gridOptions) { option in
@@ -1053,7 +1054,7 @@ struct CmsChipsChoicePicker: View {
                 .padding(.vertical, 10)
                 .frame(maxWidth: .infinity)
                 .background(Capsule().fill(selected ? theme.formSelected(theme.accent) : Color.clear))
-                .overlay(Capsule().stroke(selected ? Color.clear : theme.divider, lineWidth: 1))
+                .overlay(Capsule().stroke(selected ? Color.clear : theme.formLine(theme.divider), lineWidth: 1))
                 .contentShape(Capsule())
         }
         .buttonStyle(.plain)

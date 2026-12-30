@@ -36,13 +36,16 @@ public final class CmsSiteFeed {
 package struct CmsBlockItem: Hashable, Sendable {
     /// Its place among the items as the site wrote them.
     package var index: Int
+    /// The list it is in, where that is another: `inputs` of a form, or further in, `sections.2.items`.
+    package var list: String?
     /// Of a card for each kind of row (`cardsBy`), the kind it is drawn for.
     package var kind: String?
     /// The one of a card's looks (`variants`) it has on. Nil is its usual one.
     package var look: String?
 
-    package init(index: Int, kind: String? = nil, look: String? = nil) {
+    package init(index: Int, list: String? = nil, kind: String? = nil, look: String? = nil) {
         self.index = index
+        self.list = list
         self.kind = kind
         self.look = look
     }
@@ -60,16 +63,68 @@ public final class CmsBlockPlaces {
         public let blockId: String
         /// The place of one of the block's own `items`: a card among its cards. Nil is the whole block.
         public let item: Int?
+        /// The list that place is in, where it is another (`CmsBlockItem.list`).
+        package let list: String?
 
-        package init(pageId: String, blockId: String, item: Int? = nil) {
+        package init(pageId: String, blockId: String, item: Int? = nil, list: String? = nil) {
             self.pageId = pageId
             self.blockId = blockId
             self.item = item
+            self.list = list
         }
     }
 
     /// Blocks that say where each of their `items` is, so that a tap picks the one touched.
     package static let itemised: Set<String> = ["cards", "linkList"]
+
+    /// What somebody is changing: a block, or a card of one. It is drawn whether or not it would be: hidden, with a condition
+    /// that doesn't hold, a design that no row has, a look it doesn't have on. Nobody can change what they can't see.
+    package struct Held: Equatable {
+        package let blockId: String
+        /// The blocks it is in. They are there with it.
+        package let within: Set<String>
+        package let item: CmsBlockItem?
+        /// Of a card for each row, the row of the one that stands for the rest.
+        package var row: [String: CmsJSON]?
+
+        package init(blockId: String, within: Set<String> = [], item: CmsBlockItem? = nil, row: [String: CmsJSON]? = nil) {
+            (self.blockId, self.within, self.item, self.row) = (blockId, within, item, row)
+        }
+    }
+
+    // MARK: Forms
+
+    /// A form is on no page: it is kept with what it saves, and opens over whichever page asks for it. So it goes by that here,
+    /// as if it were a block, and its boxes as if they were the block's items.
+    private nonisolated static let formPrefix = "form:"
+    package nonisolated static func blockId(ofForm slug: String) -> String { formPrefix + slug }
+    package nonisolated static func form(ofBlock id: String) -> String? { id.hasPrefix(formPrefix) ? String(id.dropFirst(formPrefix.count)) : nil }
+    package nonisolated static func key(ofForm slug: String, item: Int? = nil, list: String? = nil) -> Key { Key(pageId: "", blockId: blockId(ofForm: slug), item: item, list: list) }
+
+    /// A form as it is on the phone now.
+    package struct Form: Equatable, Sendable {
+        /// The saved action that keeps it.
+        package let slug: String
+        /// Its boxes, by their place in `inputs`: the ones it asks for as it was opened, and those of them that are on it now.
+        package var asks: Set<Int> = []
+        package var shows: Set<Int> = []
+        /// It is over the page, and not a part of it.
+        package var isOver = true
+
+        package init(slug: String, asks: Set<Int> = [], shows: Set<Int> = [], isOver: Bool = true) { (self.slug, self.asks, self.shows, self.isOver) = (slug, asks, shows, isOver) }
+    }
+
+    /// The one that is over the page now, the last to have come up. Nil with none.
+    package private(set) var form: Form? { didSet { if form != oldValue { onForm?(form) } } }
+    /// Told when a form comes up over the page or goes, and when what is on it changes.
+    package var onForm: ((Form?) -> Void)?
+
+    package private(set) var held: Held?
+    package func hold(_ next: Held?) {
+        guard held != next else { return }
+        held = next
+        runtime?.held = next
+    }
 
     /// Told when a block appears, is laid out again or goes.
     public var onChange: ((Key) -> Void)?
@@ -79,7 +134,16 @@ public final class CmsBlockPlaces {
     /// The page on screen.
     public private(set) var page: String?
     /// The site as it is running here: its rows and its colours.
-    package internal(set) weak var runtime: CmsRuntime?
+    package internal(set) weak var runtime: CmsRuntime? {
+        didSet {
+            guard runtime !== oldValue else { return }
+            if held != nil { runtime?.held = held }
+            if formsArePages { runtime?.formsArePages = true }
+        }
+    }
+    /// On an iPhone a sheet is over the whole of the screen, and so over whatever the site is changed with. While it is being
+    /// changed a form opens as a page, and one that is open as a sheet becomes one, with what was typed in it.
+    package var formsArePages = false { didSet { if formsArePages != oldValue { runtime?.formsArePages = formsArePages } } }
     #if os(iOS)
     /// Where what the site opens over everything is drawn, on a phone that is a view in an app.
     package var layer: RipulPhoneLayer?
@@ -106,10 +170,25 @@ public final class CmsBlockPlaces {
         markers[key]?.allObjects.filter { $0.bounds.width > 0 && $0.bounds.height > 0 && $0.isInSight } ?? []
     }
 
+    /// What has come up over the page, in the order it came: a form, and a form of that form's over it.
+    private var over: [Weak] = []
+    private struct Weak { weak var marker: CmsBlockMarker? }
+    /// The last of them that is there. The page and what is on it stay where they were, under a sheet.
+    private var front: CmsBlockMarker? { over.last { $0.marker?.isInSight == true }?.marker }
+
+    private func lookOver() {
+        over.removeAll { $0.marker?.places == nil }
+        // A list's own form over it is a part of the same one.
+        form = over.last { $0.marker?.form != nil && $0.marker?.isInSight == true }?.marker?.form
+    }
+
     private func marker(of key: Key) -> CmsBlockMarker? {
         let all = standing(for: key)
         return all.first { $0 === touched } ?? all.first
     }
+
+    /// It is on this phone now, in sight or a scroll away.
+    package func isDrawn(_ key: Key) -> Bool { !standing(for: key).isEmpty }
 
     /// The block's marker, for what is around it (the scroll view it moves with).
     public func view(of key: Key) -> UIView? { marker(of: key) }
@@ -120,7 +199,12 @@ public final class CmsBlockPlaces {
     /// In the points of `space`, which holds the whole phone. Nil when the block isn't on this phone;
     /// one scrolled off it has a place outside it.
     public func frame(of key: Key, in space: UIView) -> CGRect? {
-        marker(of: key).map { $0.convert($0.bounds, to: space) }
+        // A part of a form may be several rows of a list, each with a marker.
+        if Self.form(ofBlock: key.blockId) != nil {
+            let all = standing(for: key)
+            return all.isEmpty ? nil : all.map { $0.convert($0.bounds, to: space) }.reduce(CGRect.null) { $0.union($1) }
+        }
+        return marker(of: key).map { $0.convert($0.bounds, to: space) }
     }
 
     /// The innermost block of the page on screen at a point, or the item of it that is there: of those
@@ -135,32 +219,96 @@ public final class CmsBlockPlaces {
     /// Of several cards drawn from one of a block's items, the one here is the one meant from now on.
     package func touch(_ point: CGPoint, in space: UIView) { touched = find(at: point, in: space)?.marker }
 
-    /// What words with slots in them (`Good {timeOfDay}`) say now: in each place the item is drawn, the
-    /// one touched first. For a block that doesn't tell, for each row of the queries it names.
-    package func readings(of text: String, at key: Key, queries: [String], columns: [CmsJSON]?) -> [String] {
-        let drawn = standing(for: key).filter { $0.reads != nil }
-        if !drawn.isEmpty { return (drawn.filter { $0 === touched } + drawn.filter { $0 !== touched }).compactMap { $0.reads?(text) } }
-        guard let runtime else { return [] }
-        let rows = queries.flatMap { query -> [[String: CmsJSON]] in
-            if case .ok(let result)? = runtime.queries[query] { Array(result.rows.prefix(60)) } else { [] }
-        }
-        return (rows.isEmpty ? [[:]] : rows).compactMap { row in
-            CmsListRowLayout.fill(text, row: row) { CmsCards.presentation($0, columns: columns) }.map { runtime.resolveTemplate($0, rowContext: row) }
+    /// A row that something is drawn from now, and what a text says there with its slots (`Good {timeOfDay}`) filled in. Nil is
+    /// a text that says nothing there.
+    package struct Drawn {
+        /// Which card it is, and as what. Nil for a row that no card is drawn from.
+        package var item: CmsBlockItem?
+        package let row: [String: CmsJSON]
+        package let reads: (String) -> String?
+        /// Whether a condition holds there, as a piece of a layout asks it.
+        package let holds: (CmsJSON) -> Bool
+    }
+
+    /// Each place the item is drawn: the one touched first, and the others as they stand on the page. Of a card for each kind
+    /// of row, those of one `kind`. None for a block that doesn't tell.
+    package func drawn(at key: Key, kind: String? = nil) -> [Drawn] {
+        inOrder(key, kind).filter { $0.reads != nil }.map { marker in Drawn(item: marker.item, row: marker.row ?? [:], reads: marker.reads ?? { _ in nil }, holds: holds(on: marker.row ?? [:])) }
+    }
+
+
+    /// The one touched, and then the others down the page.
+    private func inOrder(_ key: Key, _ kind: String?) -> [CmsBlockMarker] {
+        let all = down(standing(for: key).filter { kind == nil || $0.item?.kind == kind })
+        guard let first = all.first(where: { $0 === touched }) else { return all }
+        return [first] + all.filter { $0 !== first }
+    }
+
+    private func down(_ all: [CmsBlockMarker]) -> [CmsBlockMarker] {
+        all.map { (marker: $0, at: $0.convert($0.bounds, to: nil).origin) }.sorted { ($0.at.y.rounded(), $0.at.x) < ($1.at.y.rounded(), $1.at.x) }.map(\.marker)
+    }
+
+    /// Where each of them is, the one touched first.
+    package func frames(of key: Key, kind: String?, in space: UIView) -> [CGRect] { inOrder(key, kind).map { $0.convert($0.bounds, to: space) } }
+
+    /// The next of them down the page, or the one before, is the one meant from now on.
+    package func turn(_ key: Key, kind: String?, by step: Int) {
+        let all = down(standing(for: key).filter { kind == nil || $0.item?.kind == kind })
+        guard !all.isEmpty else { return }
+        let now = all.firstIndex { $0 === touched } ?? 0
+        touched = all[(now + step + all.count) % all.count]
+    }
+
+    /// Another query's rows are asked for as a layout asks for them.
+    private func holds(on row: [String: CmsJSON]) -> (CmsJSON) -> Bool {
+        { [weak runtime] condition in
+            CmsPrimitives.holds(condition, row: row) { slug in if case .ok(let result)? = runtime?.state(for: slug) { .ready(result.rows) } else { .loading } }
         }
     }
 
+    /// The same for each row a query or a view has given, as a text is filled in from it. Nil while it has given nothing.
+    package func drawn(from query: String, columns: [CmsJSON]? = nil) -> [Drawn]? {
+        guard let runtime, case .ok(let result) = runtime.state(for: query) else { return nil }
+        return result.rows.prefix(60).map { drawn(from: $0, columns: columns) }
+    }
+
+    package func drawn(from row: [String: CmsJSON], columns: [CmsJSON]? = nil) -> Drawn {
+        Drawn(row: row, reads: { [weak runtime] text in
+            CmsListRowLayout.fill(text, row: row) { CmsCards.presentation($0, columns: columns) }.map { runtime?.resolveTemplate($0, rowContext: row) ?? $0 }
+        }, holds: holds(on: row))
+    }
+
+    /// What a text says now: in each place the item is drawn, the one touched first. For a block that doesn't tell, for each
+    /// row of the queries it names.
+    package func readings(of text: String, at key: Key, kind: String? = nil, queries: [String], columns: [CmsJSON]?) -> [String] {
+        let drawn = drawn(at: key, kind: kind)
+        if !drawn.isEmpty { return drawn.compactMap { $0.reads(text) } }
+        guard runtime != nil else { return [] }
+        let rows = queries.flatMap { self.drawn(from: $0, columns: columns) ?? [] }
+        return (rows.isEmpty ? [self.drawn(from: [:], columns: columns)] : rows).compactMap { $0.reads(text) }
+    }
+
     private func find(at point: CGPoint, in space: UIView) -> (key: Key, marker: CmsBlockMarker)? {
-        var best: (key: Key, marker: CmsBlockMarker, area: CGFloat)?
-        for key in markers.keys where key.pageId == page {
-            for marker in standing(for: key) {
+        var best: (key: Key, marker: CmsBlockMarker, depth: Int, area: CGFloat)?
+        // With a form up, what is on the page under it isn't there to be touched.
+        let layer = front?.over
+        for key in markers.keys where key.pageId == page || Self.form(ofBlock: key.blockId) != nil {
+            for marker in standing(for: key) where marker.over == layer {
                 let frame = marker.convert(marker.bounds, to: space)
                 guard frame.contains(point) else { continue }
                 // An only item fills its block: the item is what was touched.
-                let area = frame.width * frame.height - (key.item == nil ? 0 : 1)
-                if best.map({ area < $0.area }) ?? true { best = (key, marker, area) }
+                let area = frame.width * frame.height - (key.item == nil ? 0 : 1), depth = Self.depth(of: key)
+                if best.map({ depth > $0.depth || depth == $0.depth && area < $0.area }) ?? true { best = (key, marker, depth, area) }
             }
         }
         return best.map { ($0.key, $0.marker) }
+    }
+
+    /// How far into a form a part of it is. A box taller than the screen is larger than the page of the form it scrolls on, and is what
+    /// was touched all the same.
+    private static func depth(of key: Key) -> Int {
+        guard key.item != nil, let list = key.list?.split(separator: ".").last else { return 0 }
+        return switch list { case "steps": 1; case "sections": 2; case "items": 3; default: 4 }
     }
 
     fileprivate func put(_ marker: CmsBlockMarker, for key: Key) {
@@ -171,14 +319,29 @@ public final class CmsBlockPlaces {
         onChange?(key)
     }
 
+    /// Something came up over the page, or says something else of itself.
+    fileprivate func came(_ marker: CmsBlockMarker) {
+        if !over.contains(where: { $0.marker === marker }) { over.append(Weak(marker: marker)) }
+        lookOver()
+    }
+
     fileprivate func moved(_ key: Key) { onChange?(key) }
+    /// Put in a window, or taken out of it: a page came over the one it is on.
+    fileprivate func turned() { lookOver() }
 
     fileprivate func take(_ marker: CmsBlockMarker, for key: Key) {
+        if over.contains(where: { $0.marker === marker }) {
+            over.removeAll { $0.marker === marker }
+            lookOver()
+        }
         guard let all = markers[key] else { return }
         all.remove(marker)
         if all.allObjects.isEmpty { markers[key] = nil }
         onChange?(key)
     }
+    #else
+    /// Nothing is edited where there is no UIKit.
+    package func isDrawn(_ key: Key) -> Bool { false }
     #endif
 }
 
@@ -187,7 +350,13 @@ public final class CmsBlockPlaces {
 private struct CmsBlockMarkerView: UIViewRepresentable {
     let key: CmsBlockPlaces.Key
     var item: CmsBlockItem?
+    var row: [String: CmsJSON]?
     var reads: ((String) -> String?)?
+    /// What it is on, over the page, and the form that is when this stands for the whole of it.
+    var over: UUID?
+    var form: CmsBlockPlaces.Form?
+    /// It is all there is on that, and not one of the things there.
+    var isOver = false
     let places: CmsBlockPlaces
 
     func makeUIView(context: Context) -> CmsBlockMarker {
@@ -201,9 +370,11 @@ private struct CmsBlockMarkerView: UIViewRepresentable {
         if let old = marker.key, old != key { places.take(marker, for: old) }
         marker.key = key
         marker.item = item
-        marker.reads = reads
+        (marker.row, marker.reads, marker.over, marker.form) = (row, reads, over, form)
         marker.places = places
         places.put(marker, for: key)
+        marker.isOver = isOver
+        if isOver { places.came(marker) }
     }
 
     static func dismantleUIView(_ marker: CmsBlockMarker, coordinator: ()) {
@@ -214,12 +385,23 @@ private struct CmsBlockMarkerView: UIViewRepresentable {
 private final class CmsBlockMarker: UIView {
     var key: CmsBlockPlaces.Key?
     var item: CmsBlockItem?
+    /// What it is on, over the page. Nil on the page.
+    var over: UUID?
+    var isOver = false
+    var form: CmsBlockPlaces.Form?
+    /// What it is drawn from.
+    var row: [String: CmsJSON]?
     var reads: ((String) -> String?)?
     weak var places: CmsBlockPlaces?
 
     override func layoutSubviews() {
         super.layoutSubviews()
         if let key { places?.moved(key) }
+    }
+
+    override func didMoveToWindow() {
+        super.didMoveToWindow()
+        if isOver { places?.turned() }
     }
 
     /// A carousel lays its cards out unseen as well, one over another, to find the tallest.
@@ -230,6 +412,7 @@ private final class CmsBlockMarker: UIView {
 }
 #endif
 
+private struct CmsFormPlaceKey: EnvironmentKey { static let defaultValue: CmsFormPlace? = nil }
 private struct CmsBlockPlacesKey: EnvironmentKey { static let defaultValue: CmsBlockPlaces? = nil }
 private struct CmsPageIDKey: EnvironmentKey { static let defaultValue: String? = nil }
 
@@ -238,6 +421,12 @@ extension EnvironmentValues {
     var cmsBlockPlaces: CmsBlockPlaces? {
         get { self[CmsBlockPlacesKey.self] }
         set { self[CmsBlockPlacesKey.self] = newValue }
+    }
+
+    /// The form being drawn, set with `cmsBlockPlaces`.
+    var cmsFormPlace: CmsFormPlace? {
+        get { self[CmsFormPlaceKey.self] }
+        set { self[CmsFormPlaceKey.self] = newValue }
     }
 
     /// The page being drawn, set with `cmsBlockPlaces`.
@@ -271,7 +460,8 @@ struct CmsBlockPlaceModifier: ViewModifier {
 /// Says where one of a block's items is while the site is being edited, inside the block's own place.
 struct CmsBlockItemPlaceModifier: ViewModifier {
     let blockId: String
-    /// What a text of its says once its slots are filled.
+    /// The row it is drawn from, and what a text of its says once its slots are filled.
+    var row: [String: CmsJSON]?
     var reads: ((String) -> String?)?
     /// Which it is. Asked for only while editing.
     let item: () -> CmsBlockItem?
@@ -281,7 +471,7 @@ struct CmsBlockItemPlaceModifier: ViewModifier {
     func body(content: Content) -> some View {
         #if canImport(UIKit)
         if let places, let pageId, let item = item() {
-            content.background { CmsBlockMarkerView(key: .init(pageId: pageId, blockId: blockId, item: item.index), item: item, reads: reads, places: places) }
+            content.background { CmsBlockMarkerView(key: .init(pageId: pageId, blockId: blockId, item: item.index), item: item, row: row, reads: reads, places: places) }
         } else {
             content
         }
@@ -299,4 +489,139 @@ struct CmsPagePlaceModifier: ViewModifier {
     func body(content: Content) -> some View {
         if places == nil { content } else { content.environment(\.cmsPageID, pageId) }
     }
+}
+
+// MARK: - Forms
+
+/// The form that boxes are drawn on, while the site is being edited.
+struct CmsFormPlace: Equatable {
+    let slug: String
+    /// Where its boxes are kept: `inputs`, or `inputs.5.fields` for those of one thing of a list.
+    var list = "inputs"
+    /// The place of each in that list, by its name.
+    var names: [String: Int]
+    /// What it is on, over the page. Nil for one that is a part of its page.
+    let over: UUID?
+
+    static func names(_ inputs: [CmsActionInputDef]) -> [String: Int] { Dictionary(inputs.enumerated().map { ($1.name, $0) }) { first, _ in first } }
+}
+
+/// Around a form: which it is, and what is on it now. Nothing at all unless the site is being edited.
+struct CmsFormMark: ViewModifier {
+    /// The saved action that keeps it. Nil for one that the app makes up, which nobody can change here.
+    let mutation: CmsMutationDef?
+    var isOver = true
+    /// The boxes it asks for as it was opened, and those of them that are on it now. Asked for only while editing.
+    var asks: () -> Set<String> = { [] }
+    var shows: () -> Set<String> = { [] }
+    /// What its boxes hold now, and what a text of its says once its slots are filled in from them.
+    var row: () -> [String: CmsJSON] = { [:] }
+    var reads: ((String) -> String?)?
+    /// Told what somebody picked on it, to bring that up.
+    var bringsUp: CmsFormBringsUp?
+    @Environment(\.cmsBlockPlaces) private var places
+    @State private var id = UUID()
+
+    func body(content: Content) -> some View {
+        #if canImport(UIKit)
+        if let places {
+            let names = CmsFormPlace.names(mutation?.action?.inputs ?? []), slug = mutation?.slug ?? ""
+            let form = CmsBlockPlaces.Form(slug: slug, asks: Set(asks().compactMap { names[$0] }), shows: Set(shows().compactMap { names[$0] }), isOver: isOver)
+            content
+                .background { CmsBlockMarkerView(key: CmsBlockPlaces.key(ofForm: slug), row: row(), reads: reads, over: isOver ? id : nil, form: form, isOver: isOver, places: places) }
+                .background { bringsUp.map { CmsFormBringsUpView(does: $0, blockId: CmsBlockPlaces.blockId(ofForm: slug)) } }
+                .environment(\.cmsFormPlace, mutation == nil ? nil : CmsFormPlace(slug: slug, names: names, over: isOver ? id : nil))
+        } else {
+            content
+        }
+        #else
+        content
+        #endif
+    }
+}
+
+struct CmsFormBringsUp {
+    let runtime: CmsRuntime
+    let bring: (CmsBlockItem?) -> Void
+}
+
+/// Listens on each page of a form by itself. A step that is under another is not told of anything until it is on the screen again.
+private struct CmsFormBringsUpView: View {
+    let does: CmsFormBringsUp
+    let blockId: String
+    @ObservedObject private var runtime: CmsRuntime
+
+    init(does: CmsFormBringsUp, blockId: String) {
+        (self.does, self.blockId) = (does, blockId)
+        runtime = does.runtime
+    }
+
+    var body: some View {
+        Color.clear.onChange(of: runtime.held.flatMap { $0.blockId == blockId ? $0.item : nil }, initial: true) { _, part in does.bring(part) }.accessibilityHidden(true)
+    }
+}
+
+/// The same around a plain list of an action's boxes. One thing of a list is on the form its list is on, and says so there.
+struct CmsFormOfAction: ViewModifier {
+    let mutation: CmsMutationDef?
+    let shows: () -> Set<String>
+
+    func body(content: Content) -> some View {
+        if let mutation { content.modifier(CmsFormMark(mutation: mutation, asks: shows, shows: shows)) } else { content }
+    }
+}
+
+/// Around the form of one thing of a list on a form, which stands over that: its boxes are the list's own (`fields`).
+struct CmsFormItemMark: ViewModifier {
+    /// The list, a box of the form it is on.
+    let list: String
+    let fields: [CmsActionInputDef]
+    @Environment(\.cmsBlockPlaces) private var places
+    @Environment(\.cmsFormPlace) private var form
+    @State private var id = UUID()
+
+    func body(content: Content) -> some View {
+        #if canImport(UIKit)
+        if let places, let form, let index = form.names[list] {
+            content
+                .background { CmsBlockMarkerView(key: CmsBlockPlaces.key(ofForm: form.slug, item: index, list: form.list), item: CmsBlockItem(index: index, list: form.list), over: id, isOver: true, places: places) }
+                .environment(\.cmsFormPlace, CmsFormPlace(slug: form.slug, list: "\(form.list).\(index).fields", names: CmsFormPlace.names(fields), over: id))
+        } else {
+            content
+        }
+        #else
+        content
+        #endif
+    }
+}
+
+/// Says where a box of a form is, or another part of it, while the site is being edited. Nothing at all otherwise.
+struct CmsFormPartPlace: ViewModifier {
+    /// A box, by its name.
+    var name: String?
+    /// Any other part: the list it is in, from the form down (`sections`, `sections.2.items`), and its place there.
+    var list: String?
+    var index: Int?
+    @Environment(\.cmsBlockPlaces) private var places
+    @Environment(\.cmsFormPlace) private var form
+
+    func body(content: Content) -> some View {
+        #if canImport(UIKit)
+        if let places, let form, let index = name.map({ form.names[$0] }) ?? index {
+            let list = list ?? form.list
+            content.background { CmsBlockMarkerView(key: CmsBlockPlaces.key(ofForm: form.slug, item: index, list: list), item: CmsBlockItem(index: index, list: list), over: form.over, places: places) }
+        } else {
+            content
+        }
+        #else
+        content
+        #endif
+    }
+}
+
+extension View {
+    /// Says where a box is on its form while the site is being edited.
+    func cmsFormBox(_ name: String) -> some View { modifier(CmsFormPartPlace(name: name)) }
+    /// The same of another part of the form.
+    func cmsFormPart(_ list: String, _ index: Int?) -> some View { modifier(CmsFormPartPlace(list: list, index: index)) }
 }

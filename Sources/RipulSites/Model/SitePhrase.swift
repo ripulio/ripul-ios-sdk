@@ -9,7 +9,7 @@ struct SitePhrase: Equatable, Identifiable {
     let path: [SiteKey]
     /// "Title".
     fileprivate(set) var label: String
-    let text: String
+    private(set) var text: String
     /// It is kept where words are kept. Anything else may be a name or a code, and counts as words only
     /// when it is found on the page (`SiteSight`).
     let isWords: Bool
@@ -18,11 +18,52 @@ struct SitePhrase: Equatable, Identifiable {
     /// Where the same words are kept again. A card with a layout of its own keeps its plain parts too,
     /// for apps too old to draw one.
     fileprivate(set) var copies: [[SiteKey]] = []
+    /// When it is there: what its own piece of a design asks for, and each one that it stands in. All of them have to hold.
+    fileprivate(set) var rules: [Rule] = []
+    /// Each row of a list says it for itself, and one value alone is kept as the name of its column (`SiteRowText`).
+    private(set) var isOfRow = false
+    /// The values it takes, where that is known of its place and not from what its block says of it.
+    private(set) var takes: SiteBlockCatalogue.Field.Values?
     var id: [SiteKey] { path }
 
+    struct Rule: Equatable { let path: [SiteKey], json: CmsJSON }
+
+    init(path: [SiteKey], label: String, text: String, isWords: Bool, rules: [Rule] = []) { (self.path, self.label, self.text, self.isWords, self.rules) = (path, label, text, isWords, rules) }
+    /// One that each row says.
+    init(row path: [SiteKey], label: String, text: String) { self.init(path: path, label: label, text: text, isWords: true); isOfRow = true }
+    /// One that is handed on, with the values of the row it is on.
+    init(path: [SiteKey], label: String, text: String, takes: SiteBlockCatalogue.Field.Values) { self.init(path: path, label: label, text: text, isWords: true); self.takes = takes }
+
+    /// Every place it is kept in, to be told from the settings that have a line of their own.
+    var places: [[SiteKey]] { [path] + copies + (isOfRow ? [SiteRowText.column(of: path)].compactMap(\.self) : []) }
+
     /// The same place, with other words in it, or by another name.
-    func saying(_ words: String) -> SitePhrase { SitePhrase(path: path, label: label, text: words, isWords: isWords, copies: copies) }
-    func called(_ name: String) -> SitePhrase { SitePhrase(path: path, label: name, text: text, isWords: isWords, copies: copies) }
+    func saying(_ words: String) -> SitePhrase { var next = self; next.text = words; return next }
+    func called(_ name: String) -> SitePhrase { var next = self; next.label = name; return next }
+
+    /// What the same kind of piece says in each of several looks of a design, as one text that is changed in all of them. A design
+    /// that looks different for some rows says most of its words again in each: a person has the words once.
+    ///
+    /// They are looks of one thing when each is there for a reason of its own. Two that are there together, such as one and the copy
+    /// just made of it, are two texts.
+    static func joined(_ showing: [SitePhrase], and rest: [SitePhrase]) -> (showing: [SitePhrase], rest: [SitePhrase]) {
+        struct Said: Hashable { let label: String, text: String }
+        var all: [(phrase: SitePhrase, isShown: Bool, reasons: [[CmsJSON]])] = [], first: [Said: Int] = [:]
+        for (phrase, isShown) in showing.map({ ($0, true) }) + rest.map({ ($0, false) }) {
+            let said = Said(label: phrase.label, text: phrase.text), reason = phrase.rules.map(\.json)
+            guard !phrase.rules.isEmpty, !phrase.text.isEmpty else { all.append((phrase, isShown, [])); continue }
+            if let at = first[said], !all[at].reasons.contains(reason) {
+                all[at].reasons.append(reason)
+                all[at].phrase.copies += ([phrase.path] + phrase.copies).filter { !all[at].phrase.places.contains($0) }
+                // There in one place when it isn't in another, so nothing can be said of when.
+                all[at].phrase.rules = []
+                continue
+            }
+            if first[said] == nil { first[said] = all.count }
+            all.append((phrase, isShown, [reason]))
+        }
+        return (all.filter(\.isShown).map(\.phrase), all.filter { !$0.isShown }.map(\.phrase))
+    }
 
     /// All the text in a value, in the order it is shown as far as its settings tell.
     static func all(in value: CmsJSON?, at path: [SiteKey] = []) -> [SitePhrase] {
@@ -50,6 +91,17 @@ struct SitePhrase: Equatable, Identifiable {
         }
     }
 
+    /// "sick_pay": for the site, and not to be read.
+    static func isCode(_ text: String?) -> Bool {
+        guard let text, let first = text.utf8.first, (97...122).contains(first) else { return false }
+        return text.utf8.allSatisfy { (97...122).contains($0) || (48...57).contains($0) || $0 == 95 || $0 == 45 }
+    }
+    /// "color.onBrand", or "#1C1C2E".
+    static func isColour(_ text: String?) -> Bool {
+        guard let text, text.hasPrefix("color.") || text.hasPrefix("palette.") || text.hasPrefix("#") else { return false }
+        return text.hasPrefix("#") ? [4, 5, 7, 9].contains(text.utf8.count) && text.dropFirst().allSatisfy(\.isHexDigit) : text.allSatisfy { $0.isLetter || $0.isNumber || $0 == "." }
+    }
+
     /// What a card's own layout is drawn in place of.
     static let replaced: Set<String> = ["media", "mediaPlacement", "eyebrow", "title", "body", "value", "figures", "lines", "chip"]
     /// The keys of a layout's tree.
@@ -67,6 +119,9 @@ struct SitePhrase: Equatable, Identifiable {
     /// What decides or carries things, and is never read.
     private static let unread: Set<String> = ["when", "visibleWhen", "inputs", "params", "fallback", "requires", "id", "kind", "type", "slug", "key"]
 
+    /// The buttons on either side of something that is swiped, by which way that is.
+    private static let swiped = ["trailing": "swipeLeft", "leading": "swipeRight"]
+
     /// "Column" of `columns`, "Batch action" of `batchActions`.
     static func one(of list: String) -> String {
         let words = SiteFieldShape.words(list)
@@ -78,6 +133,8 @@ struct SitePhrase: Equatable, Identifiable {
         private var found: [SitePhrase] = []
         /// Within a layout, whose nodes' labels are spoken and not shown.
         private var isInTree = false
+        /// What has to hold for the node being read to be there.
+        private var rules: [Rule] = []
 
         /// "Button 1" and "Button 2", where there are two.
         var numbered: [SitePhrase] {
@@ -100,7 +157,7 @@ struct SitePhrase: Equatable, Identifiable {
                     if let text = item.stringValue {
                         found.append(SitePhrase(path: path + [.index(index)], label: SitePhrase.one(of: parent), text: text, isWords: parent == "lines" || text.contains(" ")))
                     } else {
-                        visit(item, at: path + [.index(index)], under: parent)
+                        visit(item, at: path + [.index(index)], under: SitePhrase.swiped[parent] ?? parent)
                     }
                 }
             default: break
@@ -108,7 +165,11 @@ struct SitePhrase: Equatable, Identifiable {
         }
 
         mutating func visit(_ parts: [String: Part], under parent: String) {
-            guard parts["hidden"]?.value != .bool(true) else { return }
+            // A node of a design that is hidden is kept from VoiceOver, and still seen.
+            guard isInTree || parts["hidden"]?.value != .bool(true) else { return }
+            let outer = rules
+            if isInTree, let own = parts["when"], own.value.objectValue != nil { rules.append(Rule(path: own.path, json: own.value)) }
+            defer { rules = outer }
             var tree = Finder()
             tree.isInTree = true
             if let layout = parts["layout"] { tree.visit(layout.value, at: layout.path, under: "layout") }
@@ -126,12 +187,13 @@ struct SitePhrase: Equatable, Identifiable {
             }
             for key in SitePhrase.words {
                 guard let part = plain[key], case .string(let text) = part.value else { continue }
-                found.append(SitePhrase(path: part.path, label: name(key, of: plain, under: parent), text: text, isWords: isShown(key, of: plain, under: parent)))
+                found.append(SitePhrase(path: part.path, label: name(key, of: plain, under: parent), text: text, isWords: isShown(key, of: plain, under: parent), rules: rules))
             }
             let others = plain.keys.filter { !SitePhrase.nests.contains($0) && !SitePhrase.unread.contains($0) && $0 != "variants" }.sorted()
             let isInTree = isInTree
             for key in SitePhrase.nests + others {
-                guard let part = plain[key] else { continue }
+                // What a form starts with is handed to it, and read there.
+                guard let part = plain[key], !(key == "values" && ["form", "readOnly"].contains(parent)) else { continue }
                 if case .string(let text) = part.value {
                     if !SitePhrase.words.contains(key) { found.append(SitePhrase(path: part.path, label: SiteFieldShape.words(key), text: text, isWords: !isInTree && SitePhrase.namesWords(key))) }
                     continue
@@ -148,9 +210,12 @@ struct SitePhrase: Equatable, Identifiable {
             case "label" where parent == "accessory": parts["look"] != nil
             case "label" where parent == "buttons": parts["look"]?.value != .string("icon")
             case "label": !isInTree || parent == "options"
-            // Of an option or a setting it is what is chosen, not what is read.
-            case "value": !["options", "values", "fields", "columns"].contains(parent) && !isInTree
-            default: true
+            // Of a picture it says what stands there until it has come.
+            case "placeholder" where isInTree: ["textField", "searchField"].contains(parts["kind"]?.value.stringValue)
+            // Of an option or a setting it is what is chosen, not what is read; and so is a code with the words for it beside it.
+            case "value": !["options", "values", "fields", "columns"].contains(parent) && !isInTree && !(parts["label"] != nil && SitePhrase.isCode(parts[key]?.value.stringValue))
+            // `text` may be the colour of it.
+            default: !SitePhrase.isColour(parts[key]?.value.stringValue)
             }
         }
 

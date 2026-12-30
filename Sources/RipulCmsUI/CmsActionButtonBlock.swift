@@ -98,7 +98,7 @@ struct CmsActionButtonBlockView: View {
            runtime.dragChannel.isDragging(group: dragGroup) {
             return true
         }
-        guard let cond = props.object("visibleWhen") else { return false }
+        guard let cond = props.object("visibleWhen"), !runtime.isHeld(block) else { return false }
         return !runtime.conditionHolds(cond)
     }
 
@@ -271,8 +271,15 @@ struct CmsActionButtonBlockView: View {
         switch actionType {
         // "link" is the navigation's word for the same thing, and the web takes it in a menu too.
         case "navigatePage", "link":
-            if let slug = act.string("targetPageSlug"), !slug.isEmpty { runtime.navigate(toPage: slug) }
+            if let raw = act.string("targetPageSlug"), !raw.isEmpty {
+                let slug = CmsSiteOnboarding.resolveTargetSlug(runtime.resolveTemplate(raw)) ?? raw
+                runtime.navigate(toPage: slug)
+            }
             else if actionType == "link", let url = act.string("url").flatMap(URL.init(string:)) { openURL(url) }
+        case "completeOnboarding":
+            runtime.completeOnboarding(page: act.string("targetPageSlug"))
+        case "resetOnboarding":
+            runtime.resetOnboarding()
         case "openUrl":
             if let url = act.string("url").flatMap(URL.init(string:)) { openURL(url) }
         case "switchGridView":
@@ -380,6 +387,8 @@ struct CmsActionButtonBlockView: View {
         case "info": return theme.info
         case "success": return theme.success
         case "muted", "neutral": return theme.textSecondary
+        // One of the site's own (`color.primaryButton`), or a role by its `color.` name.
+        case let name where name.hasPrefix("color."): return runtime.color(name) ?? theme.primary
         default: return theme.primary
         }
     }
@@ -808,7 +817,7 @@ struct CmsActionButtonBlockView: View {
             CmsActionInputSheet(
                 runtime: runtime,
                 title: def?.name.flatMap { $0.isEmpty ? nil : $0 } ?? props.string("label") ?? "Details",
-                inputs: askedInputs,
+                inputs: askedInputs, mutation: def,
                 question: def?.question(props.string("label") ?? "Run"),
                 onSave: executeWithInputs
             )
