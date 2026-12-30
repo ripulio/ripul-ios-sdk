@@ -5105,16 +5105,58 @@
       "sha": "c99c11ef6ba92822faa142e58a13d0dcbf9c54f1",
       "subject": "Release v0.10.22 — sync from monorepo RipulAgent SDK",
       "timestamp": "2026-12-28T15:40:35.000Z"
+    },
+    {
+      "repo": "1",
+      "sha": "8cfbc07d7196bbcbde42ed4f73c8e6026834232a",
+      "subject": "Serve all WAC Next CMS definitions, PNGs, and company logos from wac infrastructure",
+      "timestamp": "2026-12-28T15:58:08.000Z"
+    },
+    {
+      "repo": "1",
+      "sha": "ec6ab8805214023daea713bec817c910bb327bf6",
+      "subject": "Serve all WAC Next CMS definitions, PNGs, and company logos from wac infrastructure",
+      "timestamp": "2026-12-28T15:58:18.000Z"
+    },
+    {
+      "repo": "1",
+      "sha": "0e5ee17cde793998c52f5eefb15e541c74af5394",
+      "subject": "Add shared-surface carousel, equal button layout, and button color tokens to CmsCards",
+      "timestamp": "2026-12-30T10:04:09.000Z"
+    },
+    {
+      "repo": "1",
+      "sha": "40e783ae9c66aa2e26ba4ca7cdbba7b0fde11140",
+      "subject": "Add shared-surface carousel, equal button layout, and button color tokens to CmsCards",
+      "timestamp": "2026-12-30T10:04:11.000Z"
+    },
+    {
+      "repo": "1",
+      "sha": "c4fe22037e186e20270c5dbcfd8a5f79b2c0cbc5",
+      "subject": "Match Home Payslip Estimate and Scheduled cards to wac 3.1.3 (SDK 0.10.23)",
+      "timestamp": "2026-12-30T10:36:19.000Z"
+    },
+    {
+      "repo": "1",
+      "sha": "a1ea3db1b28057e5f7b593fb42c7a152a9c696ec",
+      "subject": "Animate carousel height smoothly by default, add initialColumn & fromColumn",
+      "timestamp": "2026-12-30T11:02:25.000Z"
+    },
+    {
+      "repo": "ripul-ios-sdk",
+      "sha": "e599f9c8820b5b5e019828e99b7d860117dce59f",
+      "subject": "Release v0.10.24 — sync from monorepo RipulAgent SDK",
+      "timestamp": "2026-12-30T11:02:32.000Z"
     }
   ],
-  "composerGoal": "Moving WAC Next assets to wac GCS",
+  "composerGoal": "Smooth carousel height + 3-month Records",
   "contributors": [
     {
       "clientId": "web-user_3AONWcmlO5RS8dj3lRzQZtYXFxA",
       "clientType": "web",
       "displayName": "Peter Maude",
       "firstSeenAt": "2026-12-21T23:46:12.285Z",
-      "lastSeenAt": "2026-12-28T15:03:39.415Z"
+      "lastSeenAt": "2026-12-30T10:47:42.201Z"
     }
   ],
   "createdAt": "2026-12-21T23:46:12.299Z",
@@ -5308,8 +5350,8 @@
       "toolName": "Edit"
     }
   ],
-  "goal": "Move all WAC Next CMS definitions, static PNGs, and company logos off ripul.io onto wac's own GCS bucket and logo.dev",
-  "goalSetAt": "2026-12-28T15:28:40.388Z",
+  "goal": "Animate carousel card height smoothly by default and match Home Records 3-month carousel to wac 3.1.3.",
+  "goalSetAt": "2026-12-30T10:50:12.438Z",
   "id": "cli_282e1c80-a301-4188-b124-672c5560b2a5",
   "milestones": [
     {
@@ -6308,6 +6350,34 @@
       "kind": "delivered",
       "title": "Completed deep parity sweep & shipped WAC Next 0.10.21 OTA",
       "updatedAt": "2026-12-28T14:02:33.420Z"
+    },
+    {
+      "anchor": {
+        "correlationId": "user_msg_1798471692127_7pudo7tnx",
+        "ts": 1798471692127
+      },
+      "at": "2026-12-28T16:03:33.346Z",
+      "author": "agent",
+      "createdAt": "2026-12-28T16:03:33.366Z",
+      "detail": "Created gs://wac-app-assets (wac-cloud-instance), shipped SDK v0.10.22 static definition/asset/resolver support, wired wac_next_ios ec6ab880 + logo.dev, verified 138/138 tests + store audit + zero ripul.io traffic, and published signed OTA 202612281558.",
+      "id": "ms_my7gvfqa_3d6d",
+      "kind": "delivered",
+      "title": "WAC Next assets & definitions live on wac GCS + logo.dev (zero ripul.io)",
+      "updatedAt": "2026-12-28T16:03:33.366Z"
+    },
+    {
+      "anchor": {
+        "correlationId": "user_msg_1798627235684_8d7zgf4m4",
+        "ts": 1798627235684
+      },
+      "at": "2026-12-30T10:42:32.745Z",
+      "author": "agent",
+      "createdAt": "2026-12-30T10:42:32.776Z",
+      "detail": "Shipped ripul-ios-sdk v0.10.23, updated wac GCS definitions (v447/v343), verified all 5 Payslip Estimate slides + Scheduled + Records side by side vs wac 3.1.3 on iPhone 13 mini, and published signed OTA 202612301036.",
+      "id": "ms_mya0abhl_560t",
+      "kind": "delivered",
+      "title": "Home Payslip Estimate & Scheduled parity live (SDK 0.10.23, OTA 202612301036)",
+      "updatedAt": "2026-12-30T10:42:32.776Z"
     }
   ],
   "modelHistory": [],
@@ -6319,7 +6389,7 @@
       "group": "web",
       "id": "human-user_3AONWcmlO5RS8dj3lRzQZtYXFxA",
       "kind": "human",
-      "lastSeenAt": "2026-12-28T15:03:39.631Z"
+      "lastSeenAt": "2026-12-30T10:47:42.331Z"
     },
     {
       "displayName": "Claude",
@@ -6335,7 +6405,7 @@
       "group": "Local · Antigravity CLI",
       "id": "antigravity-cli-raw-default",
       "kind": "agent",
-      "lastSeenAt": "2026-12-28T15:03:38.970Z"
+      "lastSeenAt": "2026-12-30T10:40:37.723Z"
     }
   ],
   "shortcuts": [
@@ -6391,5 +6461,5 @@
     }
   ],
   "tags": [],
-  "updatedAt": "2026-12-28T15:41:54.302Z"
+  "updatedAt": "2026-12-30T11:02:35.683Z"
 }
