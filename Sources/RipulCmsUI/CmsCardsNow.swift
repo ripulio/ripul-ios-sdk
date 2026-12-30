@@ -23,7 +23,7 @@ package struct CmsCardsNow {
             return card.card.when.map { $0.holds(row: card.row, rows: rows) } ?? true ? nil : .condition
         }
         var shown = CmsCards.places(items: props.items, rows: rows, visible: { absence($0) == nil }, header: { _, _, _ in nil }).flatMap { place in
-            if case .group(_, _, "first", let cards) = place { Array(cards.prefix(1)) } else { place.cards }
+            if case .group(_, _, "first", let cards, _) = place { Array(cards.prefix(1)) } else { place.cards }
         }
         if props.display == "first" { shown = Array(shown.prefix(1)) }
 

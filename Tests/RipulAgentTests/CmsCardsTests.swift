@@ -285,7 +285,7 @@ final class CmsCardsTests: XCTestCase {
         XCTAssertTrue(hidden.contains { $0.id == "row:2:2" }, "a group of one row draws as a card, with no header")
         let oneShown = CmsCards.places(items: props.items, rows: { data[$0] }, visible: { $0.rowKey != "3" },
                                        header: { _, _, _ in "Header" })
-        if case .group(_, let header, _, let cards)? = oneShown.first(where: { $0.id == "row:2#pay" }) {
+        if case .group(_, let header, _, let cards, _)? = oneShown.first(where: { $0.id == "row:2#pay" }) {
             XCTAssertEqual(header, "Header", "several rows with one card shown stay a group, with the header")
             XCTAssertEqual(cards.count, 1)
         } else {

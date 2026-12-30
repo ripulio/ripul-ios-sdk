@@ -535,6 +535,8 @@ struct CmsCard: Equatable {
 
 struct CmsCardsRows: Equatable {
     var query: String
+    /// Optional array-of-objects column on each row of `query` to expand into cards.
+    var fromColumn: String?
     var key: String
     var card: CmsCard?
     var cardsBy: (column: String, cards: [String: CmsCard])?
@@ -547,11 +549,14 @@ struct CmsCardsRows: Equatable {
         /// `carousel` | `stack` | `first`.
         var display: String
         var header: CmsCardLine?
+        /// Optional per-group carousel overrides (merged over the block's `carousel`).
+        var carousel: [String: CmsJSON]?
     }
 
     static func == (a: CmsCardsRows, b: CmsCardsRows) -> Bool {
-        a.query == b.query && a.key == b.key && a.card == b.card && a.cardsBy?.column == b.cardsBy?.column
-            && a.cardsBy?.cards == b.cardsBy?.cards && a.columns == b.columns && a.group == b.group && a.max == b.max
+        a.query == b.query && a.fromColumn == b.fromColumn && a.key == b.key && a.card == b.card
+            && a.cardsBy?.column == b.cardsBy?.column && a.cardsBy?.cards == b.cardsBy?.cards
+            && a.columns == b.columns && a.group == b.group && a.max == b.max
     }
 
     /// A rows item has `card` or `cardsBy`, never both.
@@ -559,6 +564,7 @@ struct CmsCardsRows: Equatable {
         guard let o = json?.objectValue, let query = o.string("query"), !query.isEmpty,
               let key = o.string("key"), !key.isEmpty else { return nil }
         self.query = query
+        self.fromColumn = o.string("fromColumn").flatMap { $0.isEmpty ? nil : $0 }
         self.key = key
         card = CmsCard(o["card"])
         if let by = o.object("cardsBy"), let column = by.string("column") {
@@ -571,7 +577,8 @@ struct CmsCardsRows: Equatable {
         if let g = o.object("group") {
             group = Group(by: g.string("by").flatMap { $0.isEmpty ? nil : $0 },
                           display: g.string("display").flatMap { ["carousel", "stack", "first"].contains($0) ? $0 : nil } ?? "carousel",
-                          header: CmsListRowLayout.line(g["header"]))
+                          header: CmsListRowLayout.line(g["header"]),
+                          carousel: g.object("carousel"))
         }
         max = o.double("max").map { Int($0) }
     }
@@ -619,19 +626,59 @@ struct CmsCardsProps: Equatable {
         var loop: Bool = false
         /// Render pages inside one shared card surface with the indicator tucked inside the bottom.
         var sharedSurface: Bool = false
+        /// Smoothly animate height expansion and contraction when swiping between cards of different heights (on by default).
+        var animateHeight: Bool = true
+        /// Optional column whose first truthy row picks the carousel's starting slide.
+        var initialColumn: String? = nil
+
+        init(indicator: String = "both", height: String = "card", peek: CGFloat = 0,
+             autoplayMs: Int? = nil, loop: Bool = false, sharedSurface: Bool = false,
+             animateHeight: Bool = true, initialColumn: String? = nil) {
+            self.indicator = indicator
+            self.height = height
+            self.peek = peek
+            self.autoplayMs = autoplayMs
+            self.loop = loop
+            self.sharedSurface = sharedSurface
+            self.animateHeight = animateHeight
+            self.initialColumn = initialColumn
+        }
+
+        init(_ o: [String: CmsJSON], fallback: Carousel = Carousel()) {
+            indicator = o.string("indicator").flatMap { ["dots", "count", "both", "none"].contains($0) ? $0 : nil } ?? fallback.indicator
+            height = o.string("height").flatMap { ["card", "tallest"].contains($0) ? $0 : nil } ?? fallback.height
+            peek = o.double("peek").map { CGFloat($0) } ?? fallback.peek
+            autoplayMs = o.double("autoplayMs").map { Int($0) } ?? fallback.autoplayMs
+            loop = o.bool("loop") ?? fallback.loop
+            sharedSurface = o.bool("sharedSurface")
+                ?? o.string("indicatorPlacement").map { $0 == "inside" }
+                ?? fallback.sharedSurface
+            animateHeight = o.bool("animateHeight") ?? fallback.animateHeight
+            initialColumn = o.string("initialColumn").flatMap { $0.isEmpty ? nil : $0 } ?? fallback.initialColumn
+        }
+
+        /// Returns the ID of the first card whose row has a truthy value for `column`, or nil.
+        static func initialCardID(in cards: [CmsCardInstance], column: String?) -> String? {
+            guard let column, !column.isEmpty else { return nil }
+            for card in cards {
+                guard let row = card.row, let raw = CmsColumnPresentation.field(row, column) else { continue }
+                switch raw {
+                case .bool(true): return card.id
+                case .number(let n) where n != 0: return card.id
+                case .string(let s):
+                    let t = s.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+                    if !t.isEmpty && t != "false" && t != "0" { return card.id }
+                default: continue
+                }
+            }
+            return nil
+        }
     }
 
     init(_ props: [String: CmsJSON]) {
         items = (props["items"]?.arrayValue ?? []).compactMap(CmsCardsItem.init)
         display = props.string("display").flatMap { ["stack", "carousel", "first"].contains($0) ? $0 : nil } ?? "stack"
-        let c = props.object("carousel") ?? [:]
-        carousel = Carousel(
-            indicator: c.string("indicator").flatMap { ["dots", "count", "both", "none"].contains($0) ? $0 : nil } ?? "both",
-            height: c.string("height") == "tallest" ? "tallest" : "card",
-            peek: CGFloat(c.double("peek") ?? 0),
-            autoplayMs: c.double("autoplayMs").map { Int($0) },
-            loop: c.bool("loop") ?? false,
-            sharedSurface: c.bool("sharedSurface") ?? (c.string("indicatorPlacement") == "inside"))
+        carousel = Carousel(props.object("carousel") ?? [:])
         cardStyle = props.string("cardStyle")
     }
 }
@@ -663,13 +710,13 @@ struct CmsCardInstance: Identifiable, Equatable {
 /// header, or a query still loading (held as a loading card by `first`).
 enum CmsCardsPlace: Identifiable, Equatable {
     case card(CmsCardInstance)
-    case group(id: String, header: String?, display: String, cards: [CmsCardInstance])
+    case group(id: String, header: String?, display: String, cards: [CmsCardInstance], carousel: [String: CmsJSON]? = nil)
     case loading(id: String, template: CmsCardInstance? = nil)
 
     var id: String {
         switch self {
         case .card(let c): return c.id
-        case .group(let id, _, _, _): return id
+        case .group(let id, _, _, _, _): return id
         case .loading(let id, _): return id
         }
     }
@@ -677,7 +724,7 @@ enum CmsCardsPlace: Identifiable, Equatable {
     var cards: [CmsCardInstance] {
         switch self {
         case .card(let c): return [c]
-        case .group(_, _, _, let cards): return cards
+        case .group(_, _, _, let cards, _): return cards
         case .loading: return []
         }
     }
@@ -802,8 +849,14 @@ enum CmsCards {
                     }
                     continue
                 }
-                if held?.place == index, let one = standIn(for: spec, held?.kind, at: index, among: all, visible) { out.append(.card(one)) }
-                let instances: [(row: [String: CmsJSON], card: CmsCardInstance)] = all.compactMap { row in
+                let sourceRows: [[String: CmsJSON]] = {
+                    guard let col = spec.fromColumn else { return all }
+                    return all.flatMap { row in
+                        (CmsColumnPresentation.field(row, col)?.arrayValue ?? []).compactMap(\.objectValue)
+                    }
+                }()
+                if held?.place == index, let one = standIn(for: spec, held?.kind, at: index, among: sourceRows, visible) { out.append(.card(one)) }
+                let instances: [(row: [String: CmsJSON], card: CmsCardInstance)] = sourceRows.compactMap { row in
                     guard let template = spec.template(for: row) else { return nil }
                     let key = text(CmsColumnPresentation.field(row, spec.key))
                     return (row, CmsCardInstance(id: "row:\(index):\(key)", closeKey: key, card: template, row: row,
@@ -832,7 +885,7 @@ enum CmsCards {
                         out.append(.card(shown[0]))
                     } else {
                         out.append(.group(id: "row:\(index)#\(value)", header: header(spec, value, entries.map(\.row)),
-                                          display: group.display, cards: shown))
+                                          display: group.display, cards: shown, carousel: group.carousel))
                     }
                 }
             }

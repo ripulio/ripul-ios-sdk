@@ -295,4 +295,73 @@ final class CmsParityFeaturesTests: XCTestCase {
         ])
         XCTAssertEqual(parts.buttonLayout, .equal)
     }
+
+    func testCardsAnimatedCarouselInitialColumnAndFromColumn() {
+        // animateHeight defaults to true, and supports explicit false opt-out.
+        let defaultProps = CmsCardsProps(["items": .array([])])
+        XCTAssertTrue(defaultProps.carousel.animateHeight)
+
+        let optOutProps = CmsCardsProps([
+            "carousel": .object(["animateHeight": .bool(false), "initialColumn": .string("is_current")]),
+            "items": .array([]),
+        ])
+        XCTAssertFalse(optOutProps.carousel.animateHeight)
+        XCTAssertEqual(optOutProps.carousel.initialColumn, "is_current")
+
+        // Per-group carousel inherits unspecified options from block carousel.
+        let parent = CmsCardsProps.Carousel(indicator: "both", sharedSurface: true, animateHeight: true)
+        let merged = CmsCardsProps.Carousel(["indicator": .string("dots"), "initialColumn": .string("is_current")], fallback: parent)
+        XCTAssertEqual(merged.indicator, "dots")
+        XCTAssertTrue(merged.sharedSurface)
+        XCTAssertTrue(merged.animateHeight)
+        XCTAssertEqual(merged.initialColumn, "is_current")
+
+        // fromColumn expands a nested array-of-objects column from a summary row into cards, and initialCardID picks the truthy middle row.
+        let rowsSpec = CmsCardsProps([
+            "items": .array([
+                .object([
+                    "rows": .object([
+                        "query": .string("home_records"),
+                        "fromColumn": .string("records_months"),
+                        "key": .string("month_key"),
+                        "group": .object([
+                            "display": .string("carousel"),
+                            "carousel": .object(["indicator": .string("dots"), "initialColumn": .string("is_current")]),
+                        ]),
+                        "card": .object(["title": .string("Records")]),
+                    ]),
+                ]),
+            ]),
+        ])
+        let summaryRows: [[String: CmsJSON]] = [[
+            "records_months": .array([
+                .object(["month_key": .string("prev"), "is_current": .bool(false)]),
+                .object(["month_key": .string("current"), "is_current": .bool(true)]),
+                .object(["month_key": .string("next"), "is_current": .bool(false)]),
+            ]),
+        ]]
+        let places = CmsCards.places(items: rowsSpec.items, rows: { $0 == "home_records" ? summaryRows : nil },
+                                     visible: { _ in true }, header: { _, _, _ in nil })
+        XCTAssertEqual(places.count, 1)
+        if case .group(_, _, let display, let cards, let carouselOverride) = places[0] {
+            XCTAssertEqual(display, "carousel")
+            XCTAssertEqual(cards.map(\.rowKey), ["prev", "current", "next"])
+            let resolved = carouselOverride.map { CmsCardsProps.Carousel($0, fallback: parent) } ?? parent
+            XCTAssertEqual(resolved.indicator, "dots")
+            XCTAssertEqual(CmsCardsProps.Carousel.initialCardID(in: cards, column: resolved.initialColumn), "row:0:current")
+        } else {
+            XCTFail("expected carousel group from fromColumn")
+        }
+
+        // Continuous drag height interpolation between slides.
+        let ids = ["a", "b", "c"]
+        let heights: [String: CGFloat] = ["a": 200, "b": 160, "c": 120]
+        XCTAssertEqual(CmsPagedCarousel<EmptyView>.interpolatedHeight(progress: 0.0, ids: ids, heights: heights, fallback: nil), 200)
+        XCTAssertEqual(CmsPagedCarousel<EmptyView>.interpolatedHeight(progress: 0.5, ids: ids, heights: heights, fallback: nil), 180)
+        XCTAssertEqual(CmsPagedCarousel<EmptyView>.interpolatedHeight(progress: 1.0, ids: ids, heights: heights, fallback: nil), 160)
+        XCTAssertEqual(CmsPagedCarousel<EmptyView>.interpolatedHeight(progress: 1.25, ids: ids, heights: heights, fallback: nil), 150)
+        XCTAssertEqual(CmsPagedCarousel<EmptyView>.interpolatedHeight(progress: 2.0, ids: ids, heights: heights, fallback: nil), 120)
+        XCTAssertEqual(CmsPagedCarousel<EmptyView>.interpolatedHeight(progress: -0.5, ids: ids, heights: heights, fallback: nil), 200)
+        XCTAssertEqual(CmsPagedCarousel<EmptyView>.interpolatedHeight(progress: 3.0, ids: ids, heights: heights, fallback: nil), 120)
+    }
 }

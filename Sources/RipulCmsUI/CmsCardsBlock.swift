@@ -69,7 +69,8 @@ struct CmsCardsBlockView: View {
                 if cards.isEmpty && pending {
                     CmsCardsLoadingCard(style: style)
                 } else if !cards.isEmpty {
-                    CmsPagedCarousel(ids: cards.map(\.id), options: props.carousel, style: style) { id in
+                    CmsPagedCarousel(ids: cards.map(\.id), options: props.carousel, style: style,
+                                     initialId: CmsCardsProps.Carousel.initialCardID(in: cards, column: props.carousel.initialColumn)) { id in
                         if let card = cards.first(where: { $0.id == id }) { cardView(card, style: style) }
                     }
                 }
@@ -276,7 +277,7 @@ struct CmsCardsBlockView: View {
             } else {
                 CmsCardsLoadingCard(style: style)
             }
-        case .group(_, let header, let display, let cards):
+        case .group(_, let header, let display, let cards, let groupCarousel):
             VStack(alignment: .leading, spacing: 8) {
                 if let header {
                     Text(header)
@@ -296,7 +297,9 @@ struct CmsCardsBlockView: View {
                     if cards.count == 1 {
                         cardView(cards[0], style: style)
                     } else {
-                        CmsPagedCarousel(ids: cards.map(\.id), options: props.carousel, style: style) { id in
+                        let resolvedCarousel = groupCarousel.map { CmsCardsProps.Carousel($0, fallback: props.carousel) } ?? props.carousel
+                        let initialId = CmsCardsProps.Carousel.initialCardID(in: cards, column: resolvedCarousel.initialColumn)
+                        CmsPagedCarousel(ids: cards.map(\.id), options: resolvedCarousel, style: style, initialId: initialId) { id in
                             if let card = cards.first(where: { $0.id == id }) { cardView(card, style: style) }
                         }
                     }
@@ -1215,59 +1218,151 @@ struct CmsPagedCarousel<Page: View>: View {
     let ids: [String]
     let options: CmsCardsProps.Carousel
     let style: CmsResolvedCardStyle
+    let initialId: String?
     @ViewBuilder let page: (String) -> Page
 
     @State private var current: String?
     @State private var heights: [String: CGFloat] = [:]
+    @State private var liveProgress: CGFloat? = nil
+    @State private var displayedHeight: CGFloat? = nil
     @Environment(\.cmsBleed) private var bleed
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
-    private var index: Int { current.flatMap { ids.firstIndex(of: $0) } ?? 0 }
+    init(ids: [String], options: CmsCardsProps.Carousel, style: CmsResolvedCardStyle,
+         initialId: String? = nil, @ViewBuilder page: @escaping (String) -> Page) {
+        self.ids = ids
+        self.options = options
+        self.style = style
+        self.initialId = initialId
+        self.page = page
+        let start = initialId.flatMap { ids.contains($0) ? $0 : nil } ?? ids.first
+        _current = State(initialValue: start)
+    }
+
+    private var index: Int {
+        if let current, let i = ids.firstIndex(of: current) { return i }
+        if let initialId, let i = ids.firstIndex(of: initialId) { return i }
+        return 0
+    }
+
+    private var displayIndex: Int {
+        if let p = liveProgress, !ids.isEmpty {
+            return min(max(Int(p.rounded()), 0), ids.count - 1)
+        }
+        return index
+    }
+
+    private var shouldAnimateHeight: Bool {
+        options.animateHeight && !reduceMotion && options.height != "tallest"
+    }
+
+    /// Interpolates smoothly between adjacent slide heights for a fractional scroll position.
+    static func interpolatedHeight(progress: CGFloat, ids: [String], heights: [String: CGFloat], fallback: CGFloat?) -> CGFloat? {
+        guard !ids.isEmpty else { return fallback }
+        let clamped = min(max(progress, 0), CGFloat(ids.count - 1))
+        let lo = Int(floor(clamped))
+        let hi = Int(ceil(clamped))
+        guard ids.indices.contains(lo), ids.indices.contains(hi),
+              let hLo = heights[ids[lo]], let hHi = heights[ids[hi]] else { return fallback }
+        if lo == hi { return hLo }
+        let t = clamped - CGFloat(lo)
+        return hLo + (hHi - hLo) * t
+    }
+
+    @ViewBuilder
+    private func slides(shared: Bool) -> some View {
+        let gap = shared ? 0 : style.number("carousel", "gap")
+        let content = ForEach(ids, id: \.self) { id in
+            page(id)
+                .environment(\.cmsCardBareSurface, shared)
+                // A card narrower than the block (a glimpse of the next one
+                // showing) keeps its radius inside a bleeding block.
+                .environment(\.cmsBleed, options.peek > 0 ? nil : bleed)
+                .containerRelativeFrame(.horizontal) { width, _ in max(width - options.peek, 0) }
+                .fixedSize(horizontal: false, vertical: true)
+                .background(GeometryReader { proxy in
+                    Color.clear.preference(key: CmsCarouselHeights.self, value: [id: proxy.size.height])
+                })
+                .id(id)
+        }
+        // Small carousels pre-measure all slides on frame 1 so the very first swipe animates smoothly.
+        if ids.count <= 12 {
+            HStack(alignment: .top, spacing: gap) { content }.scrollTargetLayout()
+        } else {
+            LazyHStack(alignment: .top, spacing: gap) { content }.scrollTargetLayout()
+        }
+    }
 
     var body: some View {
-        let height = options.height == "tallest" ? heights.values.max() : heights[current ?? ids.first ?? ""]
+        let activeId = current ?? initialId ?? ids.first ?? ""
+        let settledHeight = options.height == "tallest" ? heights.values.max() : heights[activeId]
         let shared = options.sharedSurface && options.peek == 0
+        let gap = shared ? 0 : style.number("carousel", "gap")
+        let liveHeight: CGFloat? = {
+            if shouldAnimateHeight, let p = liveProgress {
+                return Self.interpolatedHeight(progress: p, ids: ids, heights: heights, fallback: displayedHeight ?? settledHeight)
+            }
+            return displayedHeight ?? settledHeight
+        }()
         let radius = style.number("surface", "cornerRadius")
         let shape = RoundedRectangle(cornerRadius: radius, style: .continuous)
         let scroll = ScrollView(.horizontal, showsIndicators: false) {
-            LazyHStack(alignment: .top, spacing: shared ? 0 : style.number("carousel", "gap")) {
-                ForEach(ids, id: \.self) { id in
-                    page(id)
-                        .environment(\.cmsCardBareSurface, shared)
-                        // A card narrower than the block (a glimpse of the next one
-                        // showing) keeps its radius inside a bleeding block.
-                        .environment(\.cmsBleed, options.peek > 0 ? nil : bleed)
-                        .containerRelativeFrame(.horizontal) { width, _ in max(width - options.peek, 0) }
-                        .fixedSize(horizontal: false, vertical: true)
-                        .background(GeometryReader { proxy in
-                            Color.clear.preference(key: CmsCarouselHeights.self, value: [id: proxy.size.height])
-                        })
-                        .id(id)
-                }
-            }
-            .scrollTargetLayout()
+            slides(shared: shared)
         }
         .scrollTargetBehavior(.viewAligned)
         .scrollPosition(id: $current)
-        .frame(height: height)
-        .animation(.snappy, value: height)
+        .modifier(CmsCarouselScrollProgressTracker(
+            enabled: shouldAnimateHeight && ids.count > 1,
+            peek: options.peek,
+            gap: gap,
+            progress: $liveProgress
+        ))
+        .frame(height: liveHeight, alignment: .top)
         .onPreferenceChange(CmsCarouselHeights.self) { heights.merge($0) { _, new in new } }
+        .onChange(of: settledHeight) { _, newHeight in
+            guard liveProgress == nil else { return }
+            guard let newHeight else { return }
+            if displayedHeight == nil || !shouldAnimateHeight {
+                displayedHeight = newHeight
+            } else if abs((displayedHeight ?? 0) - newHeight) > 0.5 {
+                withAnimation(.easeInOut(duration: 0.28)) {
+                    displayedHeight = newHeight
+                }
+            }
+        }
+        .onChange(of: liveProgress) { oldVal, newVal in
+            if oldVal != nil && newVal == nil, let settledHeight {
+                if !shouldAnimateHeight {
+                    displayedHeight = settledHeight
+                } else if abs((displayedHeight ?? 0) - settledHeight) > 0.5 {
+                    withAnimation(.easeInOut(duration: 0.2)) {
+                        displayedHeight = settledHeight
+                    }
+                } else {
+                    displayedHeight = settledHeight
+                }
+            } else if let newVal, shouldAnimateHeight,
+                      let interp = Self.interpolatedHeight(progress: newVal, ids: ids, heights: heights, fallback: displayedHeight) {
+                displayedHeight = interp
+            }
+        }
 
         Group {
             if shared {
                 VStack(spacing: 0) {
-                    scroll
+                    scroll.clipped()
                     if ids.count > 1 && options.indicator != "none" {
                         ZStack {
                             if options.indicator != "count" {
-                                CmsPageDots(count: ids.count, current: index, style: style) { i in
-                                    withAnimation { current = ids[i] }
+                                CmsPageDots(count: ids.count, current: displayIndex, style: style) { i in
+                                    withAnimation(shouldAnimateHeight ? .easeInOut(duration: 0.28) : nil) { current = ids[i] }
                                 }
                                 .fixedSize()
                             }
                             if options.indicator != "dots" {
                                 HStack {
                                     Spacer(minLength: 0)
-                                    Text("\(index + 1) of \(ids.count)")
+                                    Text("\(displayIndex + 1) of \(ids.count)")
                                         .font(style.theme.font(size: style.number("carousel", "countSize"), weight: .medium))
                                         .foregroundStyle(style.color("carousel", "countColor"))
                                         .monospacedDigit()
@@ -1278,7 +1373,7 @@ struct CmsPagedCarousel<Page: View>: View {
                         .frame(maxWidth: .infinity)
                         .padding(.bottom, 10)
                         .accessibilityElement(children: .combine)
-                        .accessibilityLabel("Card \(index + 1) of \(ids.count)")
+                        .accessibilityLabel("Card \(displayIndex + 1) of \(ids.count)")
                     }
                 }
                 .background(shape.fill(style.color("surface", "fill")))
@@ -1295,34 +1390,74 @@ struct CmsPagedCarousel<Page: View>: View {
                     if ids.count > 1 && options.indicator != "none" {
                         HStack(spacing: 8) {
                             if options.indicator != "count" {
-                                CmsPageDots(count: ids.count, current: index, style: style) { i in
-                                    withAnimation { current = ids[i] }
+                                CmsPageDots(count: ids.count, current: displayIndex, style: style) { i in
+                                    withAnimation(shouldAnimateHeight ? .easeInOut(duration: 0.28) : nil) { current = ids[i] }
                                 }
                                 .fixedSize()
                             }
                             if options.indicator != "dots" {
-                                Text("\(index + 1) of \(ids.count)")
+                                Text("\(displayIndex + 1) of \(ids.count)")
                                     .font(style.theme.font(size: style.number("carousel", "countSize"), weight: .regular))
                                     .foregroundStyle(style.color("carousel", "countColor"))
                                     .monospacedDigit()
                             }
                         }
                         .accessibilityElement(children: .combine)
-                        .accessibilityLabel("Card \(index + 1) of \(ids.count)")
+                        .accessibilityLabel("Card \(displayIndex + 1) of \(ids.count)")
                     }
                 }
             }
         }
-        .onAppear { if current == nil { current = ids.first } }
+        .onAppear {
+            if current == nil || !(ids.contains(current!)) {
+                current = initialId.flatMap { ids.contains($0) ? $0 : nil } ?? ids.first
+            }
+            if displayedHeight == nil, let settledHeight {
+                displayedHeight = settledHeight
+            }
+        }
+        .onChange(of: ids) { _, newIds in
+            if let current, newIds.contains(current) { return }
+            current = initialId.flatMap { newIds.contains($0) ? $0 : nil } ?? newIds.first
+        }
         .task(id: "\(options.autoplayMs ?? 0)-\(ids.count)") {
             guard let ms = options.autoplayMs, ms > 0, ids.count > 1 else { return }
             while !Task.isCancelled {
                 try? await Task.sleep(nanoseconds: UInt64(ms) * 1_000_000)
                 guard !Task.isCancelled else { return }
                 let next = index + 1
-                if next < ids.count { withAnimation { current = ids[next] } }
-                else if options.loop { withAnimation { current = ids[0] } }
+                if next < ids.count { withAnimation(shouldAnimateHeight ? .easeInOut(duration: 0.28) : nil) { current = ids[next] } }
+                else if options.loop { withAnimation(shouldAnimateHeight ? .easeInOut(duration: 0.28) : nil) { current = ids[0] } }
             }
+        }
+    }
+}
+
+/// Reports live fractional horizontal page progress while a carousel is actively scrolling (iOS 18+ / macOS 15+).
+private struct CmsCarouselScrollProgressTracker: ViewModifier {
+    let enabled: Bool
+    let peek: CGFloat
+    let gap: CGFloat
+    @Binding var progress: CGFloat?
+    @State private var isScrolling = false
+
+    func body(content: Content) -> some View {
+        if #available(iOS 18.0, macOS 15.0, *), enabled {
+            content
+                .onScrollPhaseChange { _, newPhase in
+                    let active = newPhase != .idle
+                    isScrolling = active
+                    if !active { progress = nil }
+                }
+                .onScrollGeometryChange(for: CGFloat.self) { geo in
+                    let step = max(geo.containerSize.width - peek, 1) + gap
+                    return (geo.contentOffset.x + geo.contentInsets.leading) / step
+                } action: { _, newProgress in
+                    guard isScrolling else { return }
+                    progress = newProgress
+                }
+        } else {
+            content
         }
     }
 }
