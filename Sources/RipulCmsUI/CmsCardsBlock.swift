@@ -1225,6 +1225,7 @@ struct CmsPagedCarousel<Page: View>: View {
     @State private var heights: [String: CGFloat] = [:]
     @State private var liveProgress: CGFloat? = nil
     @State private var displayedHeight: CGFloat? = nil
+    @State private var didApplyInitialScroll = false
     @Environment(\.cmsBleed) private var bleed
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
@@ -1306,19 +1307,44 @@ struct CmsPagedCarousel<Page: View>: View {
         }()
         let radius = style.number("surface", "cornerRadius")
         let shape = RoundedRectangle(cornerRadius: radius, style: .continuous)
-        let scroll = ScrollView(.horizontal, showsIndicators: false) {
-            slides(shared: shared)
+        let scroll = ScrollViewReader { proxy in
+            ScrollView(.horizontal, showsIndicators: false) {
+                slides(shared: shared)
+            }
+            .scrollTargetBehavior(.viewAligned)
+            .scrollPosition(id: $current)
+            .modifier(CmsCarouselScrollProgressTracker(
+                enabled: shouldAnimateHeight && ids.count > 1,
+                peek: options.peek,
+                gap: gap,
+                progress: $liveProgress
+            ))
+            .frame(height: liveHeight, alignment: .top)
+            .onPreferenceChange(CmsCarouselHeights.self) { newHeights in
+                heights.merge(newHeights) { _, new in new }
+                if !didApplyInitialScroll, let target = initialId, ids.contains(target), heights[target] != nil {
+                    var tx = Transaction()
+                    tx.disablesAnimations = true
+                    withTransaction(tx) {
+                        proxy.scrollTo(target, anchor: .leading)
+                        current = target
+                    }
+                    didApplyInitialScroll = true
+                }
+            }
+            .task(id: "\(initialId ?? "")-\(ids.joined(separator: ","))") {
+                guard !didApplyInitialScroll, let target = initialId, ids.contains(target) else { return }
+                await Task.yield()
+                guard !didApplyInitialScroll else { return }
+                var tx = Transaction()
+                tx.disablesAnimations = true
+                withTransaction(tx) {
+                    proxy.scrollTo(target, anchor: .leading)
+                    current = target
+                }
+                didApplyInitialScroll = true
+            }
         }
-        .scrollTargetBehavior(.viewAligned)
-        .scrollPosition(id: $current)
-        .modifier(CmsCarouselScrollProgressTracker(
-            enabled: shouldAnimateHeight && ids.count > 1,
-            peek: options.peek,
-            gap: gap,
-            progress: $liveProgress
-        ))
-        .frame(height: liveHeight, alignment: .top)
-        .onPreferenceChange(CmsCarouselHeights.self) { heights.merge($0) { _, new in new } }
         .onChange(of: settledHeight) { _, newHeight in
             guard liveProgress == nil else { return }
             guard let newHeight else { return }
@@ -1418,6 +1444,7 @@ struct CmsPagedCarousel<Page: View>: View {
         }
         .onChange(of: ids) { _, newIds in
             if let current, newIds.contains(current) { return }
+            didApplyInitialScroll = false
             current = initialId.flatMap { newIds.contains($0) ? $0 : nil } ?? newIds.first
         }
         .task(id: "\(options.autoplayMs ?? 0)-\(ids.count)") {
@@ -1445,7 +1472,9 @@ private struct CmsCarouselScrollProgressTracker: ViewModifier {
         if #available(iOS 18.0, macOS 15.0, *), enabled {
             content
                 .onScrollPhaseChange { _, newPhase in
-                    let active = newPhase != .idle
+                    // Track live scroll offset during user drag and momentum deceleration; programmatic
+                    // dot taps (.animating) use withAnimation on displayedHeight instead of snapping.
+                    let active = newPhase == .interacting || newPhase == .decelerating
                     isScrolling = active
                     if !active { progress = nil }
                 }
