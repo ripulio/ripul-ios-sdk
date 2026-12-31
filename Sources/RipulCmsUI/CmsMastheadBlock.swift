@@ -919,7 +919,7 @@ struct CmsMastheadChrome: ViewModifier {
     /// line (`cutRadius`, the cards `cutInset` from the sides).
     var under = false
     var rounded = true
-    var cutInset: CGFloat = CmsMastheadChrome.formInset
+    var cutInset: CGFloat? = nil
     var cutRadius: CGFloat = CmsMastheadChrome.formRadius
     var pageFill: Color? = nil
     var trailingInset: CGFloat = 0
@@ -927,13 +927,23 @@ struct CmsMastheadChrome: ViewModifier {
     @State private var safeTop: CGFloat = 0
     @State private var safeSides = EdgeInsets()
     @State private var viewport: CGFloat = 0
+    @State private var formInset = CmsMastheadChrome.usualFormInset
     #if os(iOS)
     @Environment(\.cmsLeadingBack) private var leadingBack
     @Environment(\.cmsTrailingClose) private var trailingClose
     #endif
 
-    /// A system inset grouped list's sides and corners (a Form's cards).
-    static let formInset: CGFloat = 20
+    /// A system inset grouped list's sides and corners (a Form's cards). Its sides are the system's own margin, which is narrower on a
+    /// narrow phone: with one number for all of them, a card there had a step in its sides where the header ends (31 December 2026).
+    static let usualFormInset: CGFloat = 20
+    @MainActor private static var systemInset: CGFloat {
+        #if os(iOS)
+        let windows = UIApplication.shared.connectedScenes.compactMap { ($0 as? UIWindowScene)?.keyWindow }
+        return windows.first?.rootViewController?.systemMinimumLayoutMargins.leading ?? usualFormInset
+        #else
+        usualFormInset
+        #endif
+    }
     static var formRadius: CGFloat {
         if #available(iOS 26, macOS 26, *) { return 26 }
         return 10
@@ -950,13 +960,15 @@ struct CmsMastheadChrome: ViewModifier {
             .onGeometryChange(for: EdgeInsets.self, of: { EdgeInsets(top: 0, leading: $0.safeAreaInsets.leading, bottom: 0, trailing: $0.safeAreaInsets.trailing) }) { safeSides = $0 }
             // The whole screen's, keyboard or not.
             .onGeometryChange(for: CGFloat.self, of: { $0.size.height + $0.safeAreaInsets.top + $0.safeAreaInsets.bottom }) { viewport = $0 }
+            // The margin goes with the width: a phone that opens or turns has another.
+            .onGeometryChange(for: CGFloat.self, of: { $0.size.width + $0.safeAreaInsets.leading + $0.safeAreaInsets.trailing }) { _ in formInset = Self.systemInset }
             // A fixed line on the screen: the list scrolls beneath it, so nothing is
             // worked out per frame. Its coordinates are the screen's (the mask ignores
             // the safe area), where the band's foot is the bars plus its height.
             .mask {
                 if under {
                     CmsBelowLine(cut: safeTop + bandHeight - style.overlap,
-                                 radius: rounded ? cutRadius : 0, inset: cutInset, sides: safeSides)
+                                 radius: rounded ? cutRadius : 0, inset: cutInset ?? formInset, sides: safeSides)
                         .ignoresSafeArea()
                 } else if shared {
                     CmsBelowLine(cut: safeTop, radius: 0, inset: 0).ignoresSafeArea()
@@ -1041,7 +1053,7 @@ private struct CmsHostMasthead: ViewModifier {
                                         theme: CmsPortalTheme(config: config, effectiveDark: colorScheme == .dark),
                                         title: title, subtitle: subtitle,
                                         under: how.under, rounded: how.rounded,
-                                        cutInset: cards ? 16 : CmsMastheadChrome.formInset,
+                                        cutInset: cards ? 16 : nil,
                                         cutRadius: cards ? (listStyle?.cornerRadius ?? 10) : CmsMastheadChrome.formRadius,
                                         pageFill: cards ? listStyle?.pageBackground : nil))
             #if os(iOS)

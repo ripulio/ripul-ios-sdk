@@ -5901,7 +5901,7 @@ struct CmsFormPageChrome: ViewModifier {
             let how = CmsMasthead.scrolling(style, scroll: scroll, cut: cut)
             content.modifier(CmsMastheadChrome(style: style, theme: runtime.theme, title: title, subtitle: subtitle,
                                                under: how.under, rounded: how.rounded,
-                                               cutInset: cardFill == nil ? CmsMastheadChrome.formInset : 16,
+                                               cutInset: cardFill == nil ? nil : 16,
                                                cutRadius: cardFill == nil ? CmsMastheadChrome.formRadius : 12,
                                                pageFill: cardFill, trailingInset: trailingInset))
         } else if enabled {
