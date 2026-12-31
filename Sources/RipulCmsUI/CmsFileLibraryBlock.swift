@@ -222,7 +222,7 @@ struct CmsFileLibraryBlockView: View {
         }
         .padding(20)
         .frame(maxWidth: .infinity, alignment: .leading)
-        .background(RoundedRectangle(cornerRadius: runtime.theme.cardRadius, style: .continuous).fill(runtime.theme.paper))
+        .cmsPaperCard(runtime.theme)
         .overlay(RoundedRectangle(cornerRadius: runtime.theme.cardRadius, style: .continuous).strokeBorder(runtime.theme.divider))
         .task(id: "\(store)|\(focusAccount ?? "")|\(resolvedAccount ?? "")") { await load() }
         .fileImporter(isPresented: $importing, allowedContentTypes: [.item], allowsMultipleSelection: uploadWeek == nil) { result in

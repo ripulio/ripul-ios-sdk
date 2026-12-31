@@ -316,4 +316,10 @@ final class CmsLeversTests: XCTestCase {
         XCTAssertEqual(masthead.cornerRadii.bottomTrailing, 0, "under the status bar too: no special case for a header")
         XCTAssertEqual(CmsBleed.underStatusBar(59).underTop, 59)
     }
+
+    /// A header that ends above where its page's list starts: the list is lifted by what is short, and by nothing where there is enough.
+    func testAShortHeaderSaysByHowMuch() {
+        XCTAssertEqual(CmsPinnedPlaceHeight.short(118, of: 99 + 40), -21)
+        XCTAssertEqual(CmsPinnedPlaceHeight.short(300, of: 99 + 40), 0)
+    }
 }

@@ -207,7 +207,7 @@ struct CmsActivityThreadsBlockView: View {
                 }
             }
             .padding(.bottom, 8)
-            .background(RoundedRectangle(cornerRadius: runtime.theme.cardRadius, style: .continuous).fill(runtime.theme.paper))
+            .cmsPaperCard(runtime.theme)
             .overlay(RoundedRectangle(cornerRadius: runtime.theme.cardRadius, style: .continuous).strokeBorder(runtime.theme.divider))
         }
         .onAppear {

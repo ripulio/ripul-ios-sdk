@@ -46,6 +46,9 @@ struct CmsControlStyle: Equatable {
     var capsule: Surface?
     /// The chip with a section's name, pressed to fold the section away (`cards.panels`).
     var panel: Surface?
+    /// The round button over a page (`button.floating`): how large it is, and how far from the page's edges.
+    var floatingSize: CGFloat = 56
+    var floatingInset: CGFloat = 16
 
     init() {}
 
@@ -65,6 +68,8 @@ struct CmsControlStyle: Equatable {
         capsule = surface("field.capsule.surface")
         panel = surface("cards.panels.surface")
         lineWidth = number("form.separatorWidth").map { CGFloat($0) }
+        if let size = number("button.floating.size"), (40...80).contains(size) { floatingSize = CGFloat(size) }
+        if let inset = number("button.floating.inset"), inset <= 48 { floatingInset = CGFloat(inset) }
         if at("save")?.objectValue?.isEmpty == false {
             save = Save(height: number("save.height").map { CGFloat($0) }, wideHeight: number("save.wideHeight").map { CGFloat($0) },
                         minWidth: number("save.minWidth").map { CGFloat($0) },

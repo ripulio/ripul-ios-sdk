@@ -145,6 +145,7 @@ package struct CmsListStart {
 
 package struct CmsListStartKey: EnvironmentKey { package static var defaultValue: CmsListStart? { nil } }
 package struct CmsRaisedCardsKey: EnvironmentKey { package static let defaultValue = false }
+private struct CmsRaisedStepsKey: EnvironmentKey { static let defaultValue = false }
 private struct CmsListShutKey: EnvironmentKey { static let defaultValue = false }
 private struct CmsThemedTitleKey: EnvironmentKey { static let defaultValue = false }
 
@@ -157,6 +158,11 @@ extension EnvironmentValues {
     package var cmsRaisedCards: Bool {
         get { self[CmsRaisedCardsKey.self] }
         set { self[CmsRaisedCardsKey.self] = newValue }
+    }
+    /// Those cards are a step's (`CmsPortalTheme.onRaisedSteps`).
+    var cmsRaisedSteps: Bool {
+        get { self[CmsRaisedStepsKey.self] }
+        set { self[CmsRaisedStepsKey.self] = newValue }
     }
     /// The list is shown and not changed: a form whose `readOnly.open` leaves it out.
     var cmsListShut: Bool {

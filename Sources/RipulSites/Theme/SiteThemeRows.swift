@@ -228,7 +228,8 @@ struct SiteThemeRows {
     }
 
     /// The parts of a form that are words.
-    private static let words = Set([CmsThemePart.formHeading, .formSection, .formLabel, .formChoice, .formValue, .formSum, .formAction, .formHint, .formSmallPrint, .formError].map(SiteThemeMap.id(of:)))
+    private static let words = Set([CmsThemePart.listHeading, .formHeading, .formSection, .formLabel, .formChoice, .formValue, .formSum, .formAction, .formHint, .formSmallPrint, .formError,
+                                    .formRaisedHeading, .formRaisedLabel, .formRaisedValue, .formRaisedChoice].map(SiteThemeMap.id(of:)))
     static let weights = [("regular", "Regular"), ("medium", "Medium"), ("semibold", "Semibold"), ("bold", "Bold")]
 
     /// How large and how heavy its words are, for something that has any, and where it has that from.

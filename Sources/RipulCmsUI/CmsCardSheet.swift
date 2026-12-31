@@ -32,6 +32,9 @@ extension EnvironmentValues {
         set { self[CardSheetsKey.self] = newValue }
     }
 
+    /// The site's own colour for the symbol on a badge (`badge.icon`); nil for black or white, whichever is read on it.
+    @Entry var cmsBadgeInk: Color?
+
     var cmsBadgeImages: [String: Image] {
         get { self[BadgeImagesKey.self] }
         set { self[BadgeImagesKey.self] = newValue }

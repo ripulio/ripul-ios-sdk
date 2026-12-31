@@ -715,6 +715,16 @@ struct CmsCardFace: View {
                     radius: isRaised ? style.number("surface", "shadow", "radius") : 0, y: isRaised ? style.number("surface", "shadow", "offsetY") : 0)
     }
 
+    /// The site's gradient in place of the fill (`surface.gradient`); a tone's own fill stands over it.
+    private var hasGradient: Bool { style.flag("surface", "gradient") && tone == nil }
+
+    /// Under what a card says. A last row of words alone is as tall as a finger, which is room enough under it.
+    private var foot: CGFloat {
+        let padding = style.number("surface", "padding")
+        if bareSurface { return max(6, padding - 8) }
+        return parts.buttonLayout == .rows && buttons.last?.look == "plain" && !queryWaiting ? max(4, padding - 12) : padding
+    }
+
     var body: some View {
         let tone = self.tone
         let radius = style.number("surface", "cornerRadius")
@@ -791,7 +801,8 @@ struct CmsCardFace: View {
             if !buttons.isEmpty, !queryWaiting {
                 if parts.buttonLayout == .rows {
                     VStack(spacing: 0) {
-                        Divider().padding(.horizontal, 32)
+                        // Over words alone. A button with a fill has an edge of its own, and the line showed along its top.
+                        if buttons[0].look == "plain" { Divider().padding(.horizontal, 32) }
                         ForEach(buttons.indices, id: \.self) { i in
                             buttonsRow([buttons[i]], tone: tone, fullWidth: true)
                         }
@@ -804,9 +815,9 @@ struct CmsCardFace: View {
                 }
             }
             }
-            .padding(.top, style.number("surface", "padding"))
+            .padding(.top, style.number("surface", "padding") + style.number("surface", "headroom"))
             .padding(.horizontal, style.number("surface", "padding"))
-            .padding(.bottom, bareSurface ? max(6, style.number("surface", "padding") - 8) : style.number("surface", "padding"))
+            .padding(.bottom, foot)
             // Bleeding under the status bar: the surface runs up, the content
             // stays below it (a picture across the top runs up with the surface).
             .padding(.top, top == nil ? bleed?.underTop ?? 0 : 0)
@@ -815,8 +826,17 @@ struct CmsCardFace: View {
         }
         .frame(maxWidth: .infinity, alignment: .leading)
         // The shadow is the surface's. On all of the card, each word and picture on it cast one too, a grey haze around it.
-        .background { if !bareSurface { surface(shape.fill(tone?.fill ?? style.color("surface", "fill")), isRaised: bleed == nil) } }
-        .background { if !bareSurface, bleed != nil { surface(Rectangle().fill(tone?.fill ?? style.color("surface", "fill")).cmsToScreenSides(), isRaised: true) } }
+        .background {
+            if bareSurface {
+                EmptyView()
+            } else if hasGradient {
+                // scroll-ok: one behind the whole card, whose size a gradient from corner to corner is worked out from
+                GeometryReader { surface(shape.fill(style.theme.gradient(across: $0.size)), isRaised: true) }.cmsToScreenSides(bleed != nil)
+            } else {
+                surface(shape.fill(tone?.fill ?? style.color("surface", "fill")), isRaised: bleed == nil)
+            }
+        }
+        .background { if !bareSurface, bleed != nil, !hasGradient { surface(Rectangle().fill(tone?.fill ?? style.color("surface", "fill")).cmsToScreenSides(), isRaised: true) } }
         .overlay {
             if !bareSurface, style.number("surface", "border", "width") > 0 {
                 shape.stroke(style.color("surface", "border", "color"), lineWidth: style.number("surface", "border", "width"))

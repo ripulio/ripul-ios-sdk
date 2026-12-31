@@ -29,6 +29,8 @@ struct CmsActionButtonBlockView: View {
     /// and add row, a section's header button, a calendar's header button).
     /// The action is the same code either way.
     var chrome: CmsActionChrome = .block
+    /// How large an `icon` one's symbol is.
+    var iconSize: CGFloat = 16
     @EnvironmentObject var runtime: CmsRuntime
     @Environment(\.openURL) private var openURL
     @Environment(\.cmsFilterScope) private var filterScope
@@ -434,10 +436,11 @@ struct CmsActionButtonBlockView: View {
         return CmsButtonMenu.symbolName(rawIcon) ?? rawIcon.flatMap { $0.isEmpty ? nil : $0 }
     }
 
-    /// Round, 56 points, the accent fill, the icon (a nav icon key, else +)
+    /// Round, 56 points or as the site's control style has it, the accent fill, the icon (a nav icon key, else +)
     /// in paper; its label is its accessible name.
     private var floatingButton: some View {
-        Button(action: trigger) {
+        let size = runtime.theme.controls.floatingSize
+        return Button(action: trigger) {
             ZStack {
                 if running {
                     ProgressView().tint(runtime.theme.color(role: .paper))
@@ -447,7 +450,7 @@ struct CmsActionButtonBlockView: View {
                         .foregroundStyle(runtime.theme.color(role: .paper))
                 }
             }
-            .frame(width: 56, height: 56)
+            .frame(width: size, height: size)
             .background { CmsCapsuleSurface(color: runtime.theme.accent) }
             .shadow(color: runtime.theme.rgba(role: .text).withAlpha(0.2).color, radius: 8, y: 3)
             .contentShape(Circle())
@@ -485,7 +488,7 @@ struct CmsActionButtonBlockView: View {
                 Button(action: trigger) {
                     // Its colour is the place's (a calendar's surface text, a row's tint).
                     Image(systemName: symbol ?? "ellipsis")
-                        .font(.system(size: 16, weight: .medium))
+                        .font(.system(size: iconSize, weight: .medium))
                         .frame(width: 32, height: 32)
                         .contentShape(Rectangle())
                 }

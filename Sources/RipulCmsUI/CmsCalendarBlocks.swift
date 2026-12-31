@@ -183,6 +183,8 @@ struct CmsSimpleCalendarBlockView: View {
             if displayMode != "slim" { legend }
         }
         .padding(12)
+        // A report's header is a row of buttons 40 tall, with room of its own over its icons.
+        .padding(.top, reportPeriod == nil || bleed == nil ? 0 : -6)
         // Bleeding under the status bar: the content stays below it.
         .padding(.top, bleed?.underTop ?? 0)
         // `overlap`: empty surface at the bottom for what follows to cover.
@@ -255,7 +257,7 @@ struct CmsSimpleCalendarBlockView: View {
         let ink = surfaceText ?? runtime.theme.textPrimary
         let accent = runtime.theme.color(role: .accent)
         HStack(spacing: 8) {
-            headerActionButtons("leading")
+            headerActionButtons("leading", iconSize: 24)
             if headerQuery != nil {
                 selectionTitle
             } else if let query = config.string("titleQuery"), let words = config.words("title"),
@@ -267,8 +269,8 @@ struct CmsSimpleCalendarBlockView: View {
             if let key = CmsCalendarReportKey(config["key"], fill: dayFillConfig) {
                 Button { showingKey = true } label: {
                     Image(systemName: "info.circle")
-                        .font(.system(size: 22))
-                        .frame(width: 32, height: 40)
+                        .font(.system(size: 24))
+                        .frame(width: 34, height: 40)
                         .contentShape(Rectangle())
                 }
                 .accessibilityLabel(key.title)
@@ -284,9 +286,9 @@ struct CmsSimpleCalendarBlockView: View {
                 Group {
                     if config.string("todayIcon") == "date" {
                         Text(today, format: .dateTime.day())
-                            .font(runtime.theme.font(exactly: 11, weight: .semibold))
-                            .frame(width: 21, height: 21)
-                            .overlay { RoundedRectangle(cornerRadius: 3).strokeBorder(lineWidth: 1.7) }
+                            .font(runtime.theme.font(exactly: 12, weight: .bold))
+                            .frame(width: 23, height: 23)
+                            .overlay { RoundedRectangle(cornerRadius: 3).strokeBorder(lineWidth: 2) }
                     } else {
                         Image(systemName: "calendar").font(.title3)
                     }
@@ -312,12 +314,13 @@ struct CmsSimpleCalendarBlockView: View {
                         }
                     }
             } else {
-                pagerButton(systemName: "chevron.left", step: -1)
+                pagerButton(systemName: "chevron.left", step: -1, size: 18)
                 Text(period.title).frame(maxWidth: .infinity)
-                pagerButton(systemName: "chevron.right", step: 1)
+                pagerButton(systemName: "chevron.right", step: 1, size: 18)
             }
         }
-        .frame(minHeight: 36)
+        .padding(.horizontal, period.mode == .between ? 0 : 12)
+        .frame(minHeight: 40)
         .font(runtime.theme.font(.body, weight: .medium))
         .foregroundStyle(ink)
         .lineLimit(1)
@@ -484,9 +487,9 @@ struct CmsSimpleCalendarBlockView: View {
     }
 
     @ViewBuilder
-    private func headerActionButtons(_ placement: String) -> some View {
+    private func headerActionButtons(_ placement: String, iconSize: CGFloat = 16) -> some View {
         ForEach(headerActions(placement), id: \.0) { index, action in
-            CmsActionButtonBlockView(block: .action(id: "\(block.id).headerAction.\(index)", props: action), chrome: .icon)
+            CmsActionButtonBlockView(block: .action(id: "\(block.id).headerAction.\(index)", props: action), chrome: .icon, iconSize: iconSize)
                 .foregroundStyle(surfaceText ?? accentColor)
                 .tint(surfaceText ?? accentColor)
         }
@@ -540,7 +543,7 @@ struct CmsSimpleCalendarBlockView: View {
         }
     }
 
-    private func pagerButton(systemName: String, step: Int) -> some View {
+    private func pagerButton(systemName: String, step: Int, size: CGFloat = 14) -> some View {
         Button {
             if let reportPeriod, reportPeriod.mode != .thisMonth {
                 setPeriod(reportPeriod.moved(step))
@@ -549,7 +552,7 @@ struct CmsSimpleCalendarBlockView: View {
             }
         } label: {
             Image(systemName: systemName)
-                .font(.system(size: 14, weight: .semibold))
+                .font(.system(size: size, weight: .semibold))
                 .frame(width: 30, height: 30)
                 .contentShape(Rectangle())
         }
@@ -1944,6 +1947,7 @@ struct CmsDayLook {
 /// its image loads, so a fallback never flashes before a logo arrives.
 struct CmsMarkerView: View {
     @Environment(\.cmsBadgeImages) private var badgeImages
+    @Environment(\.cmsBadgeInk) private var badgeInk
     /// A local symbol needs neither a remote image source nor an image cache.
     static func badge(_ name: String, color: Color, size: CGFloat) -> Self {
         Self(candidates: [], color: color, size: size, request: 0, cache: nil, fallback: .icon(name))
@@ -2054,7 +2058,7 @@ struct CmsMarkerView: View {
                                 Image(systemName: CmsNavIcon.symbol(for: name) ?? name)
                                     .resizable().scaledToFit().fontWeight(.semibold)
                                     .frame(width: (size * 0.6).rounded(), height: (size * 0.6).rounded())
-                                    .foregroundColor(CmsDayLook.autoText(on: color))
+                                    .foregroundColor(badgeInk ?? CmsDayLook.autoText(on: color))
                             }
                         }
                         .overlay { ring }

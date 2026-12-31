@@ -519,7 +519,7 @@ enum CmsCalendarDecorations {
         let limit = Int(min(5, max(1, config["maxIcons"]?.doubleValue ?? 3)))
         let style = Markers(keyColumn: key, colorColumn: text(config["colorColumn"]), max: limit,
                             size: 22, image: imageChain(config["image"]), look: .images, gap: -5,
-                            border: .init(width: 1, color: "paper"),
+                            border: .init(width: 1.5, color: "color.paper"),
                             imageBackground: text(config["imageBackground"]) ?? "paper",
                             imageFallback: .initial, labelColumn: label, iconColumn: text(config["iconColumn"]))
         let badges = active.prefix(limit).enumerated().map { index, row in

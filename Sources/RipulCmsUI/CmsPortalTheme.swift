@@ -471,6 +471,8 @@ public struct CmsPortalTheme {
     /// How words in the site's own meanings and in its parts are lettered, where its theme says: by `color.jobName`, and by part.
     package let ownLettering: [String: CmsLettering]
     let partLettering: [CmsThemePart: CmsLettering]
+    /// See `onRaisedCards` and `onRaisedSteps`.
+    private(set) var isRaised = false, isInSteps = false
     /// Brand gradient: the theme's stops (its dark ones when dark), or
     /// accent → primary, at `gradientAngle` CSS degrees.
     package let gradient: LinearGradient
@@ -497,6 +499,8 @@ public struct CmsPortalTheme {
     let buttonUppercase: Bool
     /// What the site's own control style says of the parts an iPhone reads it for. Empty for a site that has none.
     let controls: CmsControlStyle
+    /// See `cardShadow`.
+    let cardShadowSpec: [String: CmsJSON]?
 
     /// True when the site's palette (its dark one when dark) names a page
     /// background. Only then does a native page paint `background`; a site
@@ -705,6 +709,8 @@ public struct CmsPortalTheme {
         buttonFontWeight = config?.buttons?.fontWeight.map(CmsTypography.weight(css:))
         buttonUppercase = config?.buttons?.textTransform == "uppercase"
         controls = source == .host ? CmsControlStyle() : CmsControlStyle(config)
+        cardShadowSpec = source == .host ? nil
+            : CmsCardStyles.get(CmsCardStyles.resolve(config: config, name: CmsCardStyles.name(config: config, block: nil)).json, ["surface", "shadow"])?.objectValue
 
         // In host mode, let the embedding Ripul screen's own background shine through edge-to-edge.
         setsPageBackground = source == .host ? false : (palette[.background] != nil)
@@ -1053,9 +1059,30 @@ public struct CmsPortalTheme {
     /// to be seen by, and then stand on the site's quiet colour.
     var groupedGround: Color { pageIsPaper ? surfaceMuted : background }
 
+    /// The theme on a form's cards of their own (`sectionStyle: "raised"`), where `form.raised.label` comes before `form.label`, and so
+    /// for its answers, its choices and its lines.
+    package var onRaisedCards: CmsPortalTheme {
+        var there = self
+        there.isRaised = true
+        return there
+    }
+
+    /// The same for a form in steps, which has the site's line for such cards (`form.raised.line`) and its names and answers as on any other form.
+    package var onRaisedSteps: CmsPortalTheme {
+        var there = onRaisedCards
+        there.isInSteps = true
+        return there
+    }
+
+    /// The part that stands before this one where the theme is for a form's cards of their own.
+    func raisedPart(_ part: CmsThemePart) -> CmsThemePart? { isRaised && (!isInSteps || part == .formLine) ? part.onRaisedCards : nil }
+
     /// The colour the site gives one of the parts the CMS draws by itself (`theme.components`);
     /// nil keeps the CMS's own.
-    public func part(_ part: CmsThemePart) -> Color? { partRGBA[part]?.color }
+    public func part(_ part: CmsThemePart) -> Color? {
+        if let own = raisedPart(part).flatMap({ partRGBA[$0] }) { return own.color }
+        return partRGBA[part]?.color
+    }
 
     /// What a fill of this colour runs to, from the leading side to the trailing one; nil for a plain one, and for anything drawn
     /// in it that isn't a fill.
@@ -1186,6 +1213,7 @@ struct CmsSiteColorScheme: ViewModifier {
         // a large title at rest (checked on iOS 26.4): a host embedding a page
         // puts `cmsColorMode` around its own stack.
         content.modifier(CmsHeldColorScheme(scheme: held, ownsWindow: ownsWindow && phone == nil))
+            .environment(\.cmsBadgeInk, runtime.theme.part(.badgeIcon))
             .onChange(of: held, initial: true) { _, held in phone?.wear(held) }
     }
 }

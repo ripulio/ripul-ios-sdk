@@ -194,6 +194,21 @@ final class CmsThemeTokensTests: XCTestCase {
         XCTAssertNil(theme.resolve("tomato"), "a CSS colour's name is still nothing here")
     }
 
+    func testAFormsOwnCardsHavePartsOfTheirOwn() throws {
+        let theme = CmsPortalTheme(config: try config(##"""
+        {"palette":{"accent":"#12CEA8","text":"#373635"},"typography":{"fontFamily":"Avenir Next"},
+         "components":{"form.label":{"light":"accent","size":15},"form.value":"accent","form.raised.label":{"light":"text","size":13}}}
+        """##)), there = theme.onRaisedCards
+        XCTAssertEqual(theme.part(.formLabel), CmsRGBA(css: "#12CEA8")?.color)
+        XCTAssertEqual(there.part(.formLabel), CmsRGBA(css: "#373635")?.color)
+        XCTAssertEqual(there.partFont(.formLabel), theme.partFont(.formRaisedLabel))
+        XCTAssertNotEqual(there.partFont(.formLabel), theme.partFont(.formLabel))
+        XCTAssertEqual(there.part(.formValue), theme.part(.formValue), "one left out is as on any other form")
+        for part in CmsThemePart.allCases where part.onRaisedCards != nil {
+            XCTAssertEqual(part.onRaisedCards?.rawValue, part.rawValue.replacingOccurrences(of: "form.", with: "form.raised."), "its name says which")
+        }
+    }
+
     func testAHostsColoursReachWhatGoesThroughARole() throws {
         let site = try config(##"""
         {"primitives":{"orange":"#E67B19","plum":"#4C2258"},"palette":{"warning":"orange","primary":"plum"},
@@ -282,5 +297,13 @@ final class CmsThemeTokensTests: XCTestCase {
         XCTAssertTrue(try follows("error"))
         XCTAssertFalse(try follows("color.other"), "the same colour by another way is not an error")
         XCTAssertFalse(try follows("accent"))
+    }
+
+    /// A form in steps has the cards' line and its words as any other form has them; a page of settings has all five.
+    func testAFormInStepsTakesOnlyTheLineFromTheCards() throws {
+        let json = ##"{"primitives":{"a":"#111111","b":"#222222"},"components":{"form.label":"a","form.line":"a","form.raised.label":"b","form.raised.line":"b"}}"##
+        let theme = CmsPortalTheme(config: try JSONDecoder().decode(CmsPortalThemeConfig.self, from: Data(json.utf8)))
+        XCTAssertEqual([theme.onRaisedCards.part(.formLabel), theme.onRaisedCards.part(.formLine)], [theme.part(.formRaisedLabel), theme.part(.formRaisedLine)])
+        XCTAssertEqual([theme.onRaisedSteps.part(.formLabel), theme.onRaisedSteps.part(.formLine)], [theme.part(.formLabel), theme.part(.formRaisedLine)])
     }
 }

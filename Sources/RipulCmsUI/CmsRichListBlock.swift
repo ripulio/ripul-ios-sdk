@@ -2610,9 +2610,9 @@ private struct CmsRichListFoldRow: View {
             if section || trailing || detail != nil {
                 HStack(spacing: 8) {
                     if !trailing { glyph(icon) }
-                    (Text(labelText).font(words(section ? .semibold : .medium, section: section))
-                        .foregroundColor(section ? theme.textPrimary : theme.textSecondary)
-                     + Text(detail.map { "  " + $0 } ?? "").foregroundColor(theme.textSecondary))
+                    (Text(labelText).font(section ? theme.lettered(.listHeading, words(.semibold, section: true)) : words(.medium, section: false))
+                        .foregroundColor(section ? theme.part(.listHeading) ?? theme.textPrimary : theme.textSecondary)
+                     + Text(detail.map { "  " + $0 } ?? "").font(detailFont(section: section)).foregroundColor(theme.textSecondary))
                         .multilineTextAlignment(.leading)
                         .fixedSize(horizontal: false, vertical: true)
                     if trailing {
@@ -2644,6 +2644,12 @@ private struct CmsRichListFoldRow: View {
                 .frame(maxWidth: .infinity, minHeight: section ? 44 : nil, alignment: .leading)
                 .contentShape(Rectangle())
         }
+    }
+
+    /// What stands after a heading, such as a week's dates: a little smaller than one the site letters itself.
+    private func detailFont(section: Bool) -> Font {
+        guard section, let size = theme.partLettering[.listHeading]?.size else { return words(.regular, section: section) }
+        return theme.font(CmsLettering(size: max(11, size - 3), weight: "regular"))
     }
 
     /// A section's heading is the size of a row's title; a fold's is a caption.

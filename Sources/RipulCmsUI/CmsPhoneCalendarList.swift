@@ -172,6 +172,14 @@ struct CmsPhoneCalendarList: View {
 }
 
 /// The search over a form's own list: its choices, or the calendar's events.
+/// Glass where the site has its fields' capsules on glass, else its quiet colour.
+private struct CmsSearchSurface: ViewModifier {
+    let theme: CmsPortalTheme
+    func body(content: Content) -> some View {
+        if theme.controls.capsule == .glass { content.cmsCapsule(theme) } else { content.background(theme.surfaceMuted, in: Capsule()) }
+    }
+}
+
 struct CmsFormSearchField: View {
     let theme: CmsPortalTheme
     @Binding var text: String
@@ -186,7 +194,8 @@ struct CmsFormSearchField: View {
                 Button { text = "" } label: { Image(systemName: "xmark.circle.fill") }.accessibilityLabel("Clear search")
             }
         }
-        .padding(12).background(theme.surfaceMuted, in: Capsule())
+        .padding(12)
+        .modifier(CmsSearchSurface(theme: theme))
         .background(CmsTopWhileTyping(typing: focus.wrappedValue, text: text))
     }
 }

@@ -153,6 +153,8 @@ package enum CmsCardStyles {
     "cornerRadius": 16,
     "fill": "paper",
     "gap": 12,
+    "gradient": false,
+    "headroom": 0,
     "padding": 16,
     "shadow": {
       "color": "text",
@@ -169,6 +171,8 @@ package enum CmsCardStyles {
     "cornerRadius": 12,
     "fill": "paper",
     "gap": 12,
+    "gradient": false,
+    "headroom": 0,
     "padding": 16,
     "shadow": {
       "color": "text",
@@ -185,6 +189,8 @@ package enum CmsCardStyles {
     "cornerRadius": 12,
     "fill": "paper",
     "gap": 12,
+    "gradient": false,
+    "headroom": 0,
     "padding": 16,
     "shadow": {
       "color": "text",

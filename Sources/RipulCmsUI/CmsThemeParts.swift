@@ -60,7 +60,10 @@ extension CmsPortalTheme {
     func lettered(_ part: CmsThemePart, _ usual: Font) -> Font { partFont(part) ?? usual }
 
     /// Nil where the theme says nothing of how the part is lettered.
-    func partFont(_ part: CmsThemePart) -> Font? { partLettering[part].map { font($0) } }
+    func partFont(_ part: CmsThemePart) -> Font? {
+        if let own = raisedPart(part).flatMap({ partLettering[$0] }) { return font(own) }
+        return partLettering[part].map { font($0) }
+    }
 
     /// How a text of a layout is lettered by the name of its colour. Nil where that says nothing, or the text asks for its own.
     func lettering(of node: CmsPrimitive) -> CmsLettering? {

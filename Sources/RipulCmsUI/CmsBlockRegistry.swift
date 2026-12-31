@@ -282,7 +282,8 @@ struct CmsBlockView: View {
         } else {
             let content = CmsBlockRegistry.render(block, axis: axis)
                 .modifier(CmsBlockFrameModifier(frame: block.presentationFrame, axis: axis, resolve: { runtime.color($0) },
-                                                fill: { runtime.fill($0) }, radius: { runtime.radius($0) }))
+                                                fill: { runtime.fill($0) }, radius: { runtime.radius($0) },
+                                                shadow: { runtime.theme.cardShadow(under: $0) }))
                 // `bleed`: the page's side margins given back (and, first on a
                 // title-hidden page, the room under the status bar).
                 .modifier(CmsBleedModifier(block: block))

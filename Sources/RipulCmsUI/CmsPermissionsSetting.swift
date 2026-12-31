@@ -66,7 +66,7 @@ struct CmsPermissionsSetting: View {
         .padding(.vertical, 12)
         .padding(.horizontal, 16)
         .frame(maxWidth: .infinity, alignment: .leading)
-        .background(Color.ripul(system: .secondarySystemGroupedBackground), in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+        .cmsSettingCard(theme)
         .task { await look() }
         .onReceive(CmsNotifications.changed) { Task { await look() } }
         // Asked, or back from Settings: neither tells the app.

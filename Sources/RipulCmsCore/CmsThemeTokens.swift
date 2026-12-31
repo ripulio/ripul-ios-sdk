@@ -95,6 +95,10 @@ public enum CmsThemePart: String, CaseIterable, Sendable {
     case tabBarSelected = "tabBar.selected"
     /// Links in text.
     case link
+    /// The symbol on a badge, a round in a row's own colour. One the site leaves out is black or white, whichever is read on it.
+    case badgeIcon = "badge.icon"
+    /// The heading over some of a list's rows, such as a week's. One the site leaves out is in its text colour, as large as a row's title.
+    case listHeading = "list.heading"
     /// A ticked box, a chosen option, a switch that is on.
     case formSelected = "form.selected"
     /// What has been entered or chosen in a field.
@@ -125,6 +129,31 @@ public enum CmsThemePart: String, CaseIterable, Sendable {
     case formCancel = "form.cancel"
     /// A form's Delete.
     case formDelete = "form.delete"
+    /// The same five where a form is cards of their own (`sectionStyle: "raised"`): there a heading is on the page and a field's name
+    /// over its answer. One that a site leaves out is as it is on any other form.
+    case formRaisedHeading = "form.raised.heading"
+    case formRaisedLabel = "form.raised.label"
+    case formRaisedValue = "form.raised.value"
+    case formRaisedChoice = "form.raised.choice"
+    case formRaisedLine = "form.raised.line"
+
+    /// One of those five.
+    package var isOnRaisedCards: Bool { rawValue.hasPrefix("form.raised.") }
+
+    /// Until a site says it, something else is drawn there: another part, or black or white by what is behind it.
+    package var waitsToBeSaid: Bool { isOnRaisedCards || self == .badgeIcon || self == .listHeading }
+
+    /// The part that stands before this one on such a card.
+    package var onRaisedCards: CmsThemePart? {
+        switch self {
+        case .formHeading: .formRaisedHeading
+        case .formLabel: .formRaisedLabel
+        case .formValue: .formRaisedValue
+        case .formChoice: .formRaisedChoice
+        case .formLine: .formRaisedLine
+        default: nil
+        }
+    }
 }
 
 // MARK: - Lettering

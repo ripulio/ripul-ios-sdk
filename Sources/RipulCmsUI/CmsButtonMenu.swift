@@ -487,7 +487,7 @@ struct CmsButtonMenuOverlay: View {
             .font(.system(size: 22, weight: .semibold))
             .foregroundStyle(runtime.theme.color(role: .paper))
             .contentTransition(.symbolEffect(.replace))
-            .frame(width: 56, height: 56)
+            .frame(width: floating ? runtime.theme.controls.floatingSize : 56, height: floating ? runtime.theme.controls.floatingSize : 56)
             .background(Circle().fill(runtime.theme.accent))
     }
 

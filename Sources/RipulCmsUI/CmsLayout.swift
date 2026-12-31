@@ -135,6 +135,8 @@ struct CmsBlockFrameModifier: ViewModifier {
     var fill: ((String?) -> AnyShapeStyle?)? = nil
     /// Radius resolver (`radius.*` tokens + CSS lengths). Defaults to CSS-only.
     var radius: (String?) -> CGFloat? = { CmsCss.points($0) }
+    /// The shadow for a frame of this colour (`CmsPortalTheme.cardShadow`).
+    var shadow: (String?) -> CmsCardShadow? = { _ in nil }
     /// A bleeding block: its corners at the screen's edges square, and its
     /// surface runs under the status bar with the content kept below it.
     @Environment(\.cmsBleed) private var bleed
@@ -198,7 +200,7 @@ struct CmsBlockFrameModifier: ViewModifier {
                             .clipShape(shape)
                             .cmsToScreenSides(bleed != nil)
                     } else if radius > 0 || bleed != nil {
-                        shape.fill(background).cmsToScreenSides(bleed != nil)
+                        shape.fill(background).cmsCardShadow(bleed == nil ? shadow(frame?.background) : nil).cmsToScreenSides(bleed != nil)
                     } else {
                         Rectangle().fill(background)
                     }

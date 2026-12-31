@@ -254,6 +254,17 @@ struct CmsMastheadBand: View {
     private var isAtTop: Bool { topInset >= topChrome.safeTop - 1 }
     #endif
 
+    /// A title at the leading side with nothing of the system's over it, as on a tab's own page, has that row too: there is no arrow in
+    /// it, and the title starts where one would. Under a bar it is under the bar.
+    private var ownTitleRow: (top: CGFloat, leading: CGFloat, trailing: CGFloat) {
+        #if os(iOS)
+        guard !style.centred, !typeSize.isAccessibilitySize, topInset <= topChrome.safeTop + 1 else { return (topInset, 0, 0) }
+        return ownRow
+        #else
+        return (topInset, 0, 0)
+        #endif
+    }
+
     /// Where the title stands when the style says how far from the top of the screen: never under the status bar's own words, nor at
     /// the largest text sizes, which need the room.
     private var fixedTop: CGFloat? {
@@ -341,7 +352,9 @@ struct CmsMastheadBand: View {
             }
                 .frame(maxWidth: .infinity, minHeight: style.height, alignment: style.centred ? .center : .leading)
                 .padding(.horizontal, shared > 0 || fixedTop != nil ? max(64, style.padding) : style.padding)
-                .padding(.top, fixedTop ?? topInset - shared + (style.centred ? 0 : style.padding))
+                .padding(.leading, ownTitleRow.leading)
+                .padding(.trailing, ownTitleRow.trailing)
+                .padding(.top, fixedTop ?? ownTitleRow.top - shared + (style.centred ? 0 : style.padding))
                 .padding(.bottom, style.padding + extraBottom)
                 .background(CmsMastheadFill(style: style, theme: theme).cmsToScreenSides(bleeds))
                 .cmsInspectorID("Cms.masthead")
@@ -701,7 +714,7 @@ private struct CmsLocationTrackingSettingView: View {
         .padding(.vertical, 12)
         .padding(.horizontal, 16)
         .frame(maxWidth: .infinity, alignment: .leading)
-        .background(Color.ripul(system: .secondarySystemGroupedBackground), in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+        .cmsSettingCard(theme)
         .cmsInspectorID("Cms.deviceSetting.locationTracking")
     }
 }
@@ -740,7 +753,7 @@ struct CmsFormPresentationPicker: View {
         .padding(.vertical, 12)
         .padding(.horizontal, 16)
         .frame(maxWidth: .infinity, alignment: .leading)
-        .background(Color.ripul(system: .secondarySystemGroupedBackground), in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+        .cmsSettingCard(theme)
         .cmsInspectorID("Cms.deviceSetting")
     }
 

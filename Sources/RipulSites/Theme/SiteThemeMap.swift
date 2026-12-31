@@ -236,10 +236,11 @@ extension CmsThemePart {
     var usual: CmsPaletteRole {
         switch self {
         case .tabBarSelected, .link, .formSelected, .formAction, .formSave, .formCancel: return .primary
-        case .formValue, .formChoice, .formSum: return .text
+        case .listHeading, .formValue, .formChoice, .formSum, .formRaisedLabel, .formRaisedValue, .formRaisedChoice: return .text
         case .formDelete, .formError: return .error
-        case .formLabel, .formHeading, .formSection, .formHint, .formSmallPrint: return .mutedText
-        case .formLine: return .divider
+        case .badgeIcon: return .paper
+        case .formLabel, .formHeading, .formSection, .formHint, .formSmallPrint, .formRaisedHeading: return .mutedText
+        case .formLine, .formRaisedLine: return .divider
         }
     }
 }
@@ -270,6 +271,8 @@ enum SiteThemeWords {
         switch part {
         case .tabBarSelected: return ("Selected tab", "The tab you are on")
         case .link: return ("Links in text", "Words that open something")
+        case .listHeading: return ("Headings in lists", "Over some of a list's rows, such as a week")
+        case .badgeIcon: return ("Symbols on badges", "On a round of a row's own colour. Black or white by itself, whichever is read there")
         case .formSelected: return ("Ticks and switches", "What is ticked, chosen or switched on")
         case .formValue: return ("Filled-in answers", "What people type or choose on a form")
         case .formHeading: return ("Form headings", "Over several fields")
@@ -285,6 +288,11 @@ enum SiteThemeWords {
         case .formSave: return ("Save button", "The fill of a form's Save")
         case .formCancel: return ("Cancel", "A form's Cancel")
         case .formDelete: return ("Delete", "A form's Delete")
+        case .formRaisedHeading: return ("Headings over cards", "On a form made of cards, where it isn't as on other forms")
+        case .formRaisedLabel: return ("Field names on cards", "On a form made of cards, where they aren't as on other forms")
+        case .formRaisedValue: return ("Answers on cards", "On a form made of cards, where they aren't as on other forms")
+        case .formRaisedChoice: return ("Choices on cards", "On a form made of cards, where they aren't as on other forms")
+        case .formRaisedLine: return ("Lines on cards", "On a form made of cards, where they aren't as on other forms")
         }
     }
 

@@ -128,12 +128,18 @@ struct CmsBleedModifier: ViewModifier {
     let block: CmsBlock
     @Environment(\.cmsPageMargin) private var margin
     @Environment(\.cmsTopBleed) private var topBleed
+    @Environment(\.cmsStackGap) private var gap
+    @Environment(\.cmsPinnedHeight) private var place
 
     func body(content: Content) -> some View {
         if block.frame?.bleed == true {
             if let top = topBleed, top.blockId == block.id {
                 content
                     .environment(\.cmsBleed, .underStatusBar(top.inset))
+                    .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { height in
+                        let short = CmsPinnedPlaceHeight.short(height, of: margin + top.inset + (block.frame?.overlap.map { CGFloat($0) + gap } ?? 0))
+                        if let place, place.short != short { place.short = short }
+                    }
                     .padding(.horizontal, -margin)
                     .padding(.top, -(margin + top.inset))
             } else {
@@ -225,8 +231,8 @@ private struct CmsPinnedPlace: View {
     }
 }
 
-/// The list of a page whose fixed header ends in the room kept clear at the top (`CmsFixedPageBand`). Its place there is less than
-/// nothing, which no view can be, so the whole list starts that much higher.
+/// The list of a page whose header ends in the room kept clear at the top (`CmsFixedPageBand`, `CmsPinnedLayers`). Its place there is
+/// less than nothing, which no view can be, so the whole list starts that much higher.
 struct CmsPinnedLift: ViewModifier {
     @Environment(\.cmsPinnedHeight) private var height
 
@@ -234,7 +240,7 @@ struct CmsPinnedLift: ViewModifier {
 
     private struct Lift: ViewModifier {
         @ObservedObject var height: CmsPinnedPlaceHeight
-        func body(content: Content) -> some View { content.padding(.top, min(0, height.value ?? 0)) }
+        func body(content: Content) -> some View { content.padding(.top, min(0, height.value ?? 0) + height.short) }
     }
 }
 
@@ -275,6 +281,12 @@ struct CmsPinnedResize {
 /// list, each one's traits updated every frame.
 final class CmsPinnedPlaceHeight: ObservableObject {
     @Published var value: CGFloat?
+    /// Nothing or less: how far a header ends above where the list would start, as one beside an open iPhone Duo's clock does. Its
+    /// place is then nothing, and the list is lifted by this (`CmsPinnedLift`).
+    @Published var short: CGFloat = 0
+
+    /// A header of this height that gives back this much room: at the top of the screen, and for what cuts into it.
+    static func short(_ height: CGFloat, of room: CGFloat) -> CGFloat { min(0, height - room) }
 }
 
 private struct CmsPinnedHeightEnvKey: EnvironmentKey { static let defaultValue: CmsPinnedPlaceHeight? = nil }

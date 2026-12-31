@@ -134,7 +134,7 @@ struct CmsRecordFormBlockView: View {
                 formBody
                     .padding(16)
                     .frame(maxWidth: .infinity, alignment: .leading)
-                    .background(runtime.theme.paper, in: RoundedRectangle(cornerRadius: 16, style: .continuous))
+                    .cmsPaperCard(runtime.theme, radius: 16)
             } else {
                 formBody
             }
@@ -175,7 +175,7 @@ struct CmsRecordFormBlockView: View {
             }
             .padding(16)
             .frame(maxWidth: .infinity, alignment: .leading)
-            .background(runtime.theme.paper, in: RoundedRectangle(cornerRadius: 16, style: .continuous))
+            .cmsPaperCard(runtime.theme, radius: 16)
         } else {
             VStack(alignment: .leading, spacing: 10) {
                 if let title {

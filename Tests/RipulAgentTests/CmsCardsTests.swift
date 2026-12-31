@@ -45,7 +45,7 @@ final class CmsCardsTests: XCTestCase {
         let t = theme("""
         { "cardStyles": {
             "home": { "base": "outlined",
-                      "surface": { "cornerRadius": 10, "shadow": { "radius": 6 }, "fill": "#FFFFFF" },
+                      "surface": { "cornerRadius": 10, "shadow": { "radius": 6 }, "fill": "#FFFFFF", "gradient": true },
                       "media": { "shape": "hexagon", "size": "big" },
                       "chip": { "variant": "glass", "size": 13 },
                       "title": { "color": "primary" },
@@ -62,6 +62,8 @@ final class CmsCardsTests: XCTestCase {
         XCTAssertEqual(at("surface", "shadow", "opacity"), CmsCardStyles.get(outlined, ["surface", "shadow", "opacity"]))
         XCTAssertEqual(at("surface", "border", "width"), .number(1), "the base's surface kept where unset")
         XCTAssertEqual(at("surface", "fill"), .string("paper"), "a colour that isn't a role keeps the base's")
+        XCTAssertEqual(at("surface", "gradient"), .bool(true))
+        XCTAssertEqual(CmsCardStyles.get(outlined, ["surface", "gradient"]), .bool(false))
         XCTAssertEqual(at("media", "shape"), .string("roundedSquare"), "an unknown shape keeps the base's")
         XCTAssertEqual(at("media", "size"), .number(40), "a value of the wrong kind keeps the base's")
         XCTAssertEqual(at("chip", "variant"), .string("outlined"), "an unknown chip variant keeps the base's")
@@ -74,6 +76,24 @@ final class CmsCardsTests: XCTestCase {
                        "a new tone starts from paper, text, mutedText and primary")
         XCTAssertEqual(CmsCardStyles.resolve(config: t, name: "elevated").json, CmsCardStyles.builtIns["elevated"],
                        "a site can't redefine a built-in")
+    }
+
+    /// On a page of the cards' own colour a card a block draws itself has the shadow of the site's cards, and nowhere else.
+    func testABlocksOwnCardHasTheCardsShadowOnAPageOfTheirColour() {
+        func shadow(page: String = "#FFFFFF", style: String = "row", source: CmsThemeSource = .site) -> CmsPortalTheme {
+            CmsPortalTheme(config: theme("""
+            { "palette": { "paper": "#FFFFFF", "background": "\(page)" }, "defaultCardStyle": "\(style)",
+              "cardStyles": { "row": { "surface": { "shadow": { "opacity": 0.2, "radius": 10, "offsetY": 2 } } } } }
+            """), source: source)
+        }
+        let white = shadow()
+        XCTAssertEqual([white.cardShadow?.radius, white.cardShadow?.y], [10, 2])
+        XCTAssertEqual(white.cardShadow(under: "color.paper"), white.cardShadow)
+        XCTAssertNil(white.cardShadow(under: "color.primary"))
+        XCTAssertNil(white.cardShadow(under: nil))
+        XCTAssertNil(shadow(page: "#EFEFEF").cardShadow, "told from the page by its colour")
+        XCTAssertNil(shadow(style: "plain").cardShadow, "the site's cards have none")
+        XCTAssertNil(shadow(source: .host).cardShadow)
     }
 
     func testCardStyleColoursAndTones() {

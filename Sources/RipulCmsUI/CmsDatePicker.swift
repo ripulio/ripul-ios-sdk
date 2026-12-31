@@ -136,6 +136,8 @@ public struct CmsDatePickerRow: View {
     private var wheels = false
     private var upper: Date?
     private var placeholder: String?
+    /// `look: "underline"`: its name over the day and a line under it, as the form's other answers over a line.
+    private var underlined: CmsPortalTheme?
     @State private var presented: CmsDatePickerStyle?
     @State private var edit: CmsDayEdit?
 
@@ -168,6 +170,12 @@ public struct CmsDatePickerRow: View {
     @Environment(\.cmsFormInk) private var ink
     @Environment(\.font) private var font
 
+    func underlined(_ theme: CmsPortalTheme?) -> Self {
+        var row = self
+        row.underlined = theme
+        return row
+    }
+
     private func showing(_ target: CmsDatePickerStyle) -> Binding<Bool> {
         Binding(get: { presented == target }, set: { if !$0 && presented == target { close() } })
     }
@@ -189,6 +197,10 @@ public struct CmsDatePickerRow: View {
 
     public var body: some View {
         Button { withAnimation(.snappy) { toggle() } } label: {
+            if let underlined, dateOnly {
+                CmsUnderlinedValue(theme: underlined, label: label, value: placeholder ?? selection.formatted(.dateTime.day().month(.abbreviated).year()),
+                                   tint: placeholder == nil ? underlined.formValue(underlined.accent) : underlined.formHint(underlined.textSecondary))
+            } else {
             LabeledContent {
                 HStack(spacing: 4) {
                     if let placeholder {
@@ -212,6 +224,7 @@ public struct CmsDatePickerRow: View {
             } label: { CmsFieldName(label) }
             .frame(minHeight: confirms ? 44 : nil)
             .contentShape(Rectangle())
+            }
         }
         .buttonStyle(.plain)
         .cmsAnchoredPopover(isPresented: showing(.floating), tint: tint,

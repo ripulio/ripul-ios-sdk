@@ -187,8 +187,15 @@ struct SiteThemeReach: Equatable, Sendable {
         case .formSave: return Words(title: "Just Save", about: "On every form")
         case .formCancel: return Words(title: "Just Cancel", about: "On every form")
         case .formDelete: return Words(title: "Just Delete", about: "On every form")
+        case .formRaisedHeading: return Words(title: "Just headings over cards", about: "On forms made of cards")
+        case .formRaisedLabel: return Words(title: "Just field names on cards", about: "On forms made of cards")
+        case .formRaisedValue: return Words(title: "Just answers on cards", about: "On forms made of cards")
+        case .formRaisedChoice: return Words(title: "Just choices on cards", about: "On forms made of cards")
+        case .formRaisedLine: return Words(title: "Just lines on cards", about: "On forms made of cards")
         case .tabBarSelected: return Words(title: "Just the selected tab", about: "Wherever the tabs are")
         case .link: return Words(title: "Just links in text", about: "Wherever words open something")
+        case .badgeIcon: return Words(title: "Just symbols on badges", about: "On every round of a row's own colour")
+        case .listHeading: return Words(title: "Just headings in lists", about: "Over some of a list's rows, such as a week")
         }
     }
 

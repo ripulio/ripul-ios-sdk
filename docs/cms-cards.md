@@ -134,6 +134,8 @@ The native card can show a trailing text action using `accessory.look`. Set it t
   - tones merge by name, and a new tone starts from paper, text, mutedText and primary.
 - **In code,** a style is kept as JSON and read through `CmsResolvedCardStyle`. Colours come from the palette, the dark one when dark.
 
+**On a page of the cards' own colour** a card is seen by its shadow alone. A block that draws a white card of its own there has the shadow of the site's cards too (`CmsPortalTheme.cardShadow`, from the default card style; SDK 0.10.29): settings (`deviceSetting`), a section or any block whose frame is `color.paper` with corners, a record's block, the report and file libraries and activity threads. Where the page has another colour, or the site's cards have no shadow, they are as they were. A new block with a card of its own uses `cmsPaperCard`, and a setting `cmsSettingCard`.
+
 ## The section carousel
 
 A container whose layout is `carousel` (a section's `childrenLayout: carousel`) is now paged, not stacked. It uses the same `CmsPagedCarousel` with page dots, one block per page, and its height follows the page on show.

@@ -213,7 +213,7 @@ struct CmsCalendarCopySetting: View {
         .padding(.vertical, 12)
         .padding(.horizontal, 16)
         .frame(maxWidth: .infinity, alignment: .leading)
-        .background(Color.ripul(system: .secondarySystemGroupedBackground), in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+        .cmsSettingCard(theme)
         // Allowed or not may have changed in Settings meanwhile, and a calendar come or gone.
         .task(id: scenePhase == .active) { await read() }
         .cmsInspectorID("Cms.deviceSetting.calendarCopies")

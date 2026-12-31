@@ -135,6 +135,8 @@ public struct CmsFormDef: Codable, Equatable {
     public var stayOpenOnSave = false
     /// Hide the single-screen form's Save action until it has pending changes.
     public var submitWhenChanged = false
+    /// `submitWhenChanged: "off"`: Cancel and Save are there all along, and off until something has changed.
+    public var submitRests = false
     /// Inline card editors can offer Cancel to restore the saved draft in place.
     public var revertOnCancel = false
     /// Open an existing record using the site's operation library.
@@ -237,6 +239,7 @@ public struct CmsFormDef: Codable, Equatable {
         stepButtonPlacement = o.string("stepButtonPlacement")
         stayOpenOnSave = o.bool("stayOpenOnSave") == true
         submitWhenChanged = o.bool("submitWhenChanged") == true
+        submitRests = o.string("submitWhenChanged") == "off"
         revertOnCancel = o.bool("revertOnCancel") == true
         editSessionSlug = o.string("editSessionSlug")
         presets = Self.decoded(o["presets"])
@@ -367,7 +370,7 @@ public struct CmsFormDef: Codable, Equatable {
         if let badgeStyle { out["badgeStyle"] = .string(badgeStyle) }
         if let stepButtonPlacement { out["stepButtonPlacement"] = .string(stepButtonPlacement) }
         if stayOpenOnSave { out["stayOpenOnSave"] = .bool(true) }
-        if submitWhenChanged { out["submitWhenChanged"] = .bool(true) }
+        if submitWhenChanged { out["submitWhenChanged"] = .bool(true) } else if submitRests { out["submitWhenChanged"] = .string("off") }
         if revertOnCancel { out["revertOnCancel"] = .bool(true) }
         if let editSessionSlug { out["editSessionSlug"] = .string(editSessionSlug) }
         if let presets, let kept = Self.encoded(presets) { out["presets"] = kept }

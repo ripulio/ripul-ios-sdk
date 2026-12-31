@@ -907,6 +907,7 @@ struct CmsPageBody: View {
                     } list: {
                         CmsBlockContainerView(container: blocks)
                             .padding(margin)
+                            .modifier(CmsPinnedLift())
                             .environment(\.cmsPinnedFlowId, pinned.id)
                     }
                     #if os(iOS)
@@ -979,9 +980,9 @@ struct CmsPageBody: View {
                         .onGeometryChange(for: CGRect.self) { proxy in
                             avoidRows ? proxy.frame(in: .named(CmsFloatingActionArea.space)) : .zero
                         } action: { floatingFrame = $0 }
-                        .padding(.horizontal, 16)
+                        .padding(.horizontal, runtime.theme.controls.floatingInset)
                         .padding(.top, 16)
-                        .padding(.bottom, 16 + barLift)
+                        .padding(.bottom, runtime.theme.controls.floatingInset + barLift)
                 }
             }
         }
@@ -1110,9 +1111,9 @@ struct CmsObservedVerticalPageBody<Fallback: View>: View {
                         CmsActionButtonBlockView(block: floating)
                             .environment(\.cmsFloatingHost, true)
                             .modifier(CmsBlockPlaceModifier(blockId: floating.id))
-                            .padding(.horizontal, 16)
+                            .padding(.horizontal, runtime.theme.controls.floatingInset)
                             .padding(.top, 16)
-                            .padding(.bottom, 16 + barLift)
+                            .padding(.bottom, runtime.theme.controls.floatingInset + barLift)
                     }
                 }
                 #else

@@ -754,7 +754,13 @@ final class CmsRecordFormTests: XCTestCase {
         XCTAssertFalse(json(CmsFormDef.self, "{}").submitWhenChanged)
         let form = json(CmsFormDef.self, #"{"submitWhenChanged":true}"#)
         XCTAssertTrue(form.submitWhenChanged)
+        XCTAssertFalse(form.submitRests)
         XCTAssertEqual(try JSONDecoder().decode(CmsFormDef.self, from: JSONEncoder().encode(form)), form)
+        // "off": there all along, and off until something has changed.
+        let resting = json(CmsFormDef.self, #"{"submitWhenChanged":"off"}"#)
+        XCTAssertTrue(resting.submitRests)
+        XCTAssertFalse(resting.submitWhenChanged)
+        XCTAssertEqual(try JSONDecoder().decode(CmsFormDef.self, from: JSONEncoder().encode(resting)), resting)
     }
 
     func testFullScreenChoicePresentationIsOptIn() throws {

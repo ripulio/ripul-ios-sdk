@@ -39,6 +39,9 @@ final class CmsControlStyleTests: XCTestCase {
         out["field.capsule.surface"] = style.capsule.map { .string($0.rawValue) }
         out["cards.panels.surface"] = style.panel.map { .string($0.rawValue) }
         out["form.separatorWidth"] = style.lineWidth.map { .number(Double($0)) }
+        let usual = CmsControlStyle()
+        out["button.floating.size"] = style.floatingSize == usual.floatingSize ? nil : .number(Double(style.floatingSize))
+        out["button.floating.inset"] = style.floatingInset == usual.floatingInset ? nil : .number(Double(style.floatingInset))
         for (key, value) in [("height", style.save?.height), ("wideHeight", style.save?.wideHeight), ("minWidth", style.save?.minWidth), ("size", style.save?.size)] {
             out["save.\(key)"] = value.map { .number(Double($0)) }
         }
@@ -46,7 +49,7 @@ final class CmsControlStyleTests: XCTestCase {
     }
 
     func testReadsWhatTheWebDoes() throws {
-        let table = try table(), known = Set(["field.capsule.surface", "cards.panels.surface", "form.separatorWidth", "save.height", "save.wideHeight", "save.minWidth", "save.size"])
+        let table = try table(), known = Set(["button.floating.size", "button.floating.inset", "field.capsule.surface", "cards.panels.surface", "form.separatorWidth", "save.height", "save.wideHeight", "save.minWidth", "save.size"])
         XCTAssertGreaterThan(table.cases.count, 8)
         var read = 0
         for item in table.cases where item.block == nil {
@@ -67,6 +70,8 @@ final class CmsControlStyleTests: XCTestCase {
         }
         XCTAssertEqual(CmsControlStyle(try config(#"{"defaultControlStyle":"ios","controlStyles":{"ios":{"form":{"dateTile":{"surface":"glass"}}}}}"#)), .init(), "a built-in isn't redefined")
         XCTAssertEqual(CmsControlStyle(nil), .init())
+        let round = ios["button"]?.objectValue?["floating"]?.objectValue
+        XCTAssertEqual([round?["size"]?.doubleValue, round?["inset"]?.doubleValue], [Double(CmsControlStyle().floatingSize), Double(CmsControlStyle().floatingInset)])
     }
 
     func testAThemeHasItAndAnotherPlatformMaySayItsOwn() throws {

@@ -342,7 +342,7 @@ struct CmsPlaceReminderSetting: View {
         .padding(.vertical, 12)
         .padding(.horizontal, 16)
         .frame(maxWidth: .infinity, alignment: .leading)
-        .background(Color.ripul(system: .secondarySystemGroupedBackground), in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+        .cmsSettingCard(theme)
         .task { await look() }
         .onReceive(CmsPlaceReminders.changed) { Task { await look() } }
         // Back from Settings: turning notifications on there tells the app nothing.

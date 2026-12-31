@@ -27,8 +27,9 @@ struct SiteColourKey: Sendable {
         // What lies behind most words comes first: those five colours make clean edges with all the others.
         let behind = [CmsPaletteRole.paper, .background].map(\.rawValue) + own.filter(named.behind.contains).prefix(2) + [CmsPaletteRole.surfaceMuted, .tint, .primary].map(\.rawValue)
         let roles13 = CmsPaletteRole.allCases.map(\.rawValue)
-        // A form's parts before the tab bar's, which is found by where it is.
-        let parts = CmsThemePart.allCases.filter { $0 != .tabBarSelected } + [.tabBarSelected]
+        // A form's parts before the tab bar's, which is found by where it is. What a form's own cards have, and the symbol on a badge, are
+        // left out until the site says them: until then something else is drawn there, and that is what a pixel of it should say.
+        let parts = CmsThemePart.allCases.filter { $0 != .tabBarSelected && (!$0.waitsToBeSaid || map.item(SiteThemeMap.id(of: $0))?.isSet == true) } + [.tabBarSelected]
         var seen = Set(ends)
         // Words on a header are partly see-through, over the fade: they have the first colours that are left.
         var ids = (behind + own.filter(named.onHeaders.contains) + roles13 + own.filter(named.all.contains) + parts.map(SiteThemeMap.id(of:)) + own)
@@ -50,7 +51,7 @@ struct SiteColourKey: Sendable {
         // stand somewhere else, and so does all that is under them.
         func flat(_ id: String) -> CmsJSON { map.lettering(of: id)?.whole.said(by: of[id]) ?? of[id]! }
         made["semantic"] = .object(Dictionary(uniqueKeysWithValues: map.allItems.filter { $0.kind == .own }.map { ($0.id, flat($0.id)) }))
-        made["components"] = .object(Dictionary(uniqueKeysWithValues: CmsThemePart.allCases.map { ($0.rawValue, flat(SiteThemeMap.id(of: $0))) }))
+        made["components"] = .object(Dictionary(uniqueKeysWithValues: parts.map { ($0.rawValue, flat(SiteThemeMap.id(of: $0))) }))
         fade = ends.compactMap { ids.firstIndex(of: $0) }
         hasOwnFade = !stops.isEmpty
         if !stops.isEmpty {

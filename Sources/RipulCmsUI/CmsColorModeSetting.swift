@@ -78,7 +78,7 @@ struct CmsColorModeBlock: View {
             .padding(.vertical, 12)
             .padding(.horizontal, 16)
             .frame(maxWidth: .infinity, alignment: .leading)
-            .background(Color.ripul(system: .secondarySystemGroupedBackground), in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+            .cmsSettingCard(runtime.theme)
             .cmsInspectorID("Cms.deviceSetting.colorMode")
         } else if runtime.canDesign {
             Text("People can’t choose light or dark here: turn on modeViewerChoice in the theme.")
