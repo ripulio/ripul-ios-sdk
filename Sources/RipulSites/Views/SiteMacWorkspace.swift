@@ -30,7 +30,7 @@ struct SiteMacWorkspace: View {
         case "open.zoom": look.request.ask(said.string("by") == "fit" ? .fit : .zoom(by: said.string("by") == "in" ? 1.2 : 1 / 1.2))
         case "open.side": if said.string("which") == "pages" { showsPages.toggle() } else { showsSettings.toggle() }
         case "open.phones": phones(id)
-        case "open.more": if id == "versions" { workspace.sheet = .versions } else if id == "boxes" { workspace.sheet = .boxes } else if id == "refresh" { Task { await editor.refresh() } } else { workspace.showing.act(id) }
+        case "open.more": if id == "versions" { workspace.sheet = .versions } else if id == "compare" { workspace.sheet = .compare } else if id == "refresh" { Task { await editor.refresh() } } else { workspace.showing.act(id) }
         default: SiteOpenRows.act(name, said, on: workspace)
         }
     }

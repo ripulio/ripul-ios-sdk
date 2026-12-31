@@ -101,6 +101,9 @@ public final class CmsBlockPlaces {
     package nonisolated static func form(ofBlock id: String) -> String? { id.hasPrefix(formPrefix) ? String(id.dropFirst(formPrefix.count)) : nil }
     package nonisolated static func key(ofForm slug: String, item: Int? = nil, list: String? = nil) -> Key { Key(pageId: "", blockId: blockId(ofForm: slug), item: item, list: list) }
 
+    /// A piece of a design that is drawn alone.
+    package nonisolated static func key(ofPiece mark: String, of home: String) -> Key { Key(pageId: "#pieces", blockId: home, list: mark) }
+
     /// A form as it is on the phone now.
     package struct Form: Equatable, Sendable {
         /// The saved action that keeps it.
@@ -412,6 +415,7 @@ private final class CmsBlockMarker: UIView {
 }
 #endif
 
+private struct CmsPieceHomeKey: EnvironmentKey { static let defaultValue: String? = nil }
 private struct CmsFormPlaceKey: EnvironmentKey { static let defaultValue: CmsFormPlace? = nil }
 private struct CmsBlockPlacesKey: EnvironmentKey { static let defaultValue: CmsBlockPlaces? = nil }
 private struct CmsPageIDKey: EnvironmentKey { static let defaultValue: String? = nil }
@@ -421,6 +425,12 @@ extension EnvironmentValues {
     var cmsBlockPlaces: CmsBlockPlaces? {
         get { self[CmsBlockPlacesKey.self] }
         set { self[CmsBlockPlacesKey.self] = newValue }
+    }
+
+    /// The design being drawn alone, set with `cmsBlockPlaces` (`CmsSpecimens`). Nil everywhere else, in the editor too.
+    var cmsPieceHome: String? {
+        get { self[CmsPieceHomeKey.self] }
+        set { self[CmsPieceHomeKey.self] = newValue }
     }
 
     /// The form being drawn, set with `cmsBlockPlaces`.
@@ -454,6 +464,23 @@ struct CmsBlockPlaceModifier: ViewModifier {
         } else {
             content
         }
+    }
+}
+
+/// Says where a piece of a design is while that is drawn alone, for whoever reads it off the drawing. Nothing at all otherwise.
+struct CmsPieceMark: ViewModifier {
+    let mark: String
+    @Environment(\.cmsPieceHome) private var home
+    @Environment(\.cmsBlockPlaces) private var places
+
+    init(_ mark: String) { self.mark = mark }
+
+    func body(content: Content) -> some View {
+        #if canImport(UIKit)
+        if let home, let places { content.background { CmsBlockMarkerView(key: CmsBlockPlaces.key(ofPiece: mark, of: home), places: places) } } else { content }
+        #else
+        content
+        #endif
     }
 }
 

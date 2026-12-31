@@ -14,19 +14,20 @@ enum SiteInk {
     /// Everything written on `screen`, in its points.
     static func words(on screen: UIView) -> [SiteSight.Seen] { read(screen, lettered: false).map(\.seen) }
 
-    /// Words, and what they are written in.
-    struct Lettered { let seen: SiteSight.Seen, font: UIFont?, ink: UIColor? }
+    /// Words, and what they are written in. `tight` is round the words alone: SwiftUI draws a line round them, or a symbol beside
+    /// them, in the same layer when it can.
+    struct Lettered { let seen: SiteSight.Seen, font: UIFont?, ink: UIColor?, tight: CGRect }
     static func lettered(on screen: UIView) -> [Lettered] { read(screen, lettered: true) }
 
     private static func read(_ screen: UIView, lettered: Bool) -> [Lettered] {
         var seen: [Lettered] = [], drawings: [(layer: CALayer, shows: CGRect)] = []
         /// `shows` is what of the screen its holders leave to be seen.
-        func add(_ text: String?, _ layer: CALayer, _ shows: CGRect, _ font: UIFont? = nil, _ ink: UIColor? = nil) {
+        func add(_ text: String?, _ layer: CALayer, _ shows: CGRect, _ font: UIFont? = nil, _ ink: UIColor? = nil, in part: CGRect? = nil) {
             // A symbol comes out as a letter of its own kind, and a line still waiting for its words as marks.
             let words = String(String.UnicodeScalarView((text ?? "").unicodeScalars.filter { $0.properties.generalCategory != .privateUse })).trimmingCharacters(in: .whitespacesAndNewlines)
             guard words.contains(where: { !$0.isPunctuation && !$0.isWhitespace }) else { return }
-            let frame = layer.convert(layer.bounds, to: screen.layer), part = frame.intersection(shows)
-            seen.append(.init(seen: .init(text: words, frame: frame, isInSight: part.height > frame.height * 0.4 && part.width > min(frame.width * 0.4, 20)), font: font, ink: ink))
+            let frame = layer.convert(layer.bounds, to: screen.layer), sight = frame.intersection(shows)
+            seen.append(.init(seen: .init(text: words, frame: frame, isInSight: sight.height > frame.height * 0.4 && sight.width > min(frame.width * 0.4, 20)), font: font, ink: ink, tight: part.map { layer.convert($0, to: screen.layer) } ?? frame))
         }
         func visit(_ layer: CALayer, _ shows: CGRect) {
             guard !layer.isHidden, layer.opacity > 0.01 else { return }
@@ -55,9 +56,21 @@ enum SiteInk {
         })
         for (index, drawing) in drawings.enumerated() {
             let page = pages?.page(at: index), said = lettered ? page?.attributedString.flatMap { $0.length > 0 ? $0.attributes(at: 0, effectiveRange: nil) : nil } : nil
-            add(page?.string, drawing.layer, drawing.shows, said?[.font] as? UIFont, said?[.foregroundColor] as? UIColor)
+            let part = lettered ? page.flatMap { page in Self.words(on: page).map { $0.offsetBy(dx: drawing.layer.bounds.minX, dy: drawing.layer.bounds.minY) } } : nil
+            add(page?.string, drawing.layer, drawing.shows, said?[.font] as? UIFont, said?[.foregroundColor] as? UIColor, in: part)
         }
         return seen
+    }
+
+    /// Where the words are on a page, from its top. A symbol is a letter too, and isn't one of them.
+    private static func words(on page: PDFPage) -> CGRect? {
+        guard let text = page.string as NSString? else { return nil }
+        let bounds = page.bounds(for: .mediaBox)
+        let all = (0..<min(text.length, 200)).reduce(CGRect.null) { out, at in
+            guard let one = text.substring(with: NSRange(location: at, length: 1)).unicodeScalars.first, one.properties.generalCategory != .privateUse, !one.properties.isWhitespace else { return out }
+            return out.union(page.characterBounds(at: at))
+        }
+        return all.isNull || all.width < 1 ? nil : CGRect(x: all.minX - bounds.minX, y: bounds.maxY - all.maxY, width: all.width, height: all.height)
     }
 
     /// It has a drawing of its own, and is not only a place for others or a picture.

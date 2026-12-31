@@ -8,6 +8,8 @@ import SwiftUI
 /// on the band. docs/cms-masthead.md.
 struct CmsMastheadBlockView: View {
     let block: CmsBlock
+    /// A page's header, where the block under it may go on with its gradient.
+    var goesOn: CmsJoinedHeights?
     @EnvironmentObject var runtime: CmsRuntime
     @Environment(\.openURL) private var openURL
     /// The frame's `overlap`: the band grows by it, under what cuts in.
@@ -65,7 +67,8 @@ struct CmsMastheadBlockView: View {
                         trailingSlot: slot("trailing", row: row),
                         trailingBadge: offlineBadge,
                         bodySlot: slot("body", row: row),
-                        bleeds: bleed != nil)
+                        bleeds: bleed != nil,
+                        goesOn: goesOn)
             .toolbar {
                 if !actions.isEmpty {
                     ToolbarItemGroup(placement: .primaryAction) {
@@ -191,6 +194,8 @@ struct CmsMastheadBand: View {
     var bodySlot: AnyView? = nil
     /// From side to side of the screen, and not a box with the page's margins around it.
     var bleeds = true
+    /// Its gradient may go on in the block under it.
+    var goesOn: CmsJoinedHeights?
 
     /// The title in the system's own bar has that bar over the band, and the bar takes every press on it: a button drawn on the band
     /// there did nothing (25 December 2026). So what goes at the trailing edge is a button of the bar, and stays on the band where the
@@ -338,7 +343,7 @@ struct CmsMastheadBand: View {
                 }
                 .padding(.top, own.map { $0.top + style.padding } ?? max(0, topInset - bar))
                 .padding(.bottom, style.padding + extraBottom + (own == nil ? (bar - 44) + 8 : 0))
-                .background(CmsMastheadFill(style: style, theme: theme).cmsToScreenSides(bleeds))
+                .background(CmsMastheadFill(style: style, theme: theme, goesOn: goesOn).cmsToScreenSides(bleeds))
                 .cmsInspectorID("Cms.masthead")
         } else if useBar {
             // Keep the native bar and its Back, Save and menu items. The band
@@ -353,7 +358,7 @@ struct CmsMastheadBand: View {
                 .padding(.top, topInset)
                 .padding(.bottom, min(12, style.padding) + extraBottom)
                 .frame(maxWidth: .infinity)
-                .background(CmsMastheadFill(style: style, theme: theme).cmsToScreenSides(bleeds))
+                .background(CmsMastheadFill(style: style, theme: theme, goesOn: goesOn).cmsToScreenSides(bleeds))
                 .cmsInspectorID("Cms.masthead")
                 .toolbar {
                     ToolbarItem(placement: .principal) { barHeading }
@@ -371,7 +376,7 @@ struct CmsMastheadBand: View {
                 .padding(.trailing, ownTitleRow.trailing)
                 .padding(.top, fixedTop ?? ownTitleRow.top - shared + (style.centred ? 0 : style.padding))
                 .padding(.bottom, style.padding + extraBottom)
-                .background(CmsMastheadFill(style: style, theme: theme).cmsToScreenSides(bleeds))
+                .background(CmsMastheadFill(style: style, theme: theme, goesOn: goesOn).cmsToScreenSides(bleeds))
                 .cmsInspectorID("Cms.masthead")
         }
     }
@@ -492,7 +497,7 @@ struct CmsDeviceSettingBlockView: View {
             #endif
         case "calendarCopies":
             #if os(iOS)
-            CmsCalendarCopyBlock(props: block.props, runtime: runtime)
+            CmsCalendarCopyBlock(props: block.props, runtime: runtime, theme: runtime.theme)
             #endif
         case "permissions":
             #if os(iOS)
@@ -844,14 +849,32 @@ private struct CmsLendingRow: Layout {
 struct CmsMastheadFill: View {
     let style: CmsMasthead.Style
     let theme: CmsPortalTheme
+    /// The gradient may go on in the block under it (`CmsJoinedBand`).
+    var goesOn: CmsJoinedHeights?
 
     var body: some View {
         if let role = style.fill {
             if let run = theme.run(role.rawValue) { Rectangle().fill(CmsPortalTheme.fill(theme.color(role: role), to: run)) } else { theme.color(role: role) }
+        } else if let goesOn {
+            Part(theme: theme, heights: goesOn)
         } else if theme.gradientCorners {
             // scroll-ok: one behind a page, whose size a gradient from corner to corner is worked out from; it doesn't scroll
             GeometryReader { Rectangle().fill(theme.gradient(across: $0.size)) }
         } else { theme.gradient }
+    }
+
+    /// As far down as the header goes, of a gradient that ends with the block under it.
+    private struct Part: View {
+        let theme: CmsPortalTheme
+        @ObservedObject var heights: CmsJoinedHeights
+
+        var body: some View {
+            // scroll-ok: one behind a page's header, as above
+            GeometryReader { place in
+                let (width, height) = (place.size.width, place.size.height)
+                Rectangle().fill(theme.gradient(across: CGSize(width: width, height: heights.below > 0 ? heights.above + heights.below : height), from: 0, height: height))
+            }
+        }
     }
 }
 

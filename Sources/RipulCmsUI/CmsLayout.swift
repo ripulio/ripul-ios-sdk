@@ -313,10 +313,16 @@ struct CmsContentColumnLayout<Stack: Layout>: Layout {
 struct CmsFlowLayout: Layout {
     var spacing: CGFloat = 8
     var lineSpacing: CGFloat = 6
+    /// How close they may stand, where that keeps all of them on one line.
+    var closest: CGFloat? = nil
+    /// Each line in the middle, in place of at the leading side.
+    var centred = false
 
     struct Cache {
         var width: CGFloat = -1
         var rows: [Row] = []
+        /// How far apart those on a line stand.
+        var gap: CGFloat = 0
     }
 
     func makeCache(subviews: Subviews) -> Cache {
@@ -334,7 +340,7 @@ struct CmsFlowLayout: Layout {
         if cache.width == targetWidth, !cache.rows.isEmpty || subviews.isEmpty {
             rows = cache.rows
         } else {
-            rows = arrange(width: targetWidth, subviews: subviews)
+            (rows, cache.gap) = arrange(width: targetWidth, subviews: subviews)
             cache.width = targetWidth
             cache.rows = rows
         }
@@ -348,16 +354,16 @@ struct CmsFlowLayout: Layout {
         if abs(cache.width - bounds.width) <= 0.5, !cache.rows.isEmpty || subviews.isEmpty {
             rows = cache.rows
         } else {
-            rows = arrange(width: bounds.width, subviews: subviews)
+            (rows, cache.gap) = arrange(width: bounds.width, subviews: subviews)
             cache.width = bounds.width
             cache.rows = rows
         }
         var y = bounds.minY
         for row in rows {
-            var x = bounds.minX
+            var x = bounds.minX + (centred ? max(0, (bounds.width - row.width) / 2) : 0)
             for (index, size) in row.items {
                 subviews[index].place(at: CGPoint(x: x, y: y + (row.height - size.height) / 2), proposal: ProposedViewSize(size))
-                x += size.width + spacing
+                x += size.width + cache.gap
             }
             y += row.height + lineSpacing
         }
@@ -365,10 +371,20 @@ struct CmsFlowLayout: Layout {
 
     struct Row { var items: [(Int, CGSize)] = []; var width: CGFloat = 0; var height: CGFloat = 0 }
 
-    private func arrange(width: CGFloat, subviews: Subviews) -> [Row] {
+    private func arrange(width: CGFloat, subviews: Subviews) -> ([Row], CGFloat) {
+        Self.arranged(subviews.map { $0.sizeThatFits(ProposedViewSize(width: width, height: nil)) }, within: width, spacing: spacing, closest: closest)
+    }
+
+    static func arranged(_ sizes: [CGSize], within width: CGFloat, spacing: CGFloat, closest: CGFloat?) -> (rows: [Row], gap: CGFloat) {
+        let usual = rows(sizes, within: width, spacing: spacing)
+        guard usual.count > 1, let closest, closest < spacing else { return (usual, spacing) }
+        let closer = rows(sizes, within: width, spacing: closest)
+        return closer.count == 1 ? (closer, closest) : (usual, spacing)
+    }
+
+    private static func rows(_ sizes: [CGSize], within width: CGFloat, spacing: CGFloat) -> [Row] {
         var rows: [Row] = [], row = Row()
-        for index in subviews.indices {
-            let size = subviews[index].sizeThatFits(ProposedViewSize(width: width, height: nil))
+        for (index, size) in sizes.enumerated() {
             let needed = row.items.isEmpty ? size.width : row.width + spacing + size.width
             if !row.items.isEmpty && needed > width {
                 rows.append(row)

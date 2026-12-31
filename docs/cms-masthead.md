@@ -15,6 +15,7 @@ This is the iPhone half of `docs/plans/cms-masthead-and-form-presentation.md`. T
 - **The designer** edits the raw page JSON in `CmsDesignController`, so the band never reaches a save.
 - **Buttons** are `ToolbarItemGroup(placement: .primaryAction)`: the system's own bar buttons, not drawn on the band.
 - **The band** fills with a palette role or the theme's brand gradient (`runtime.theme.gradient`). Its title is `.system(size:weight:)` at the style's size, two lines at most, shrinking to fit.
+- **One gradient with the block under it** (SDK 0.10.34): a header in the gradient, and a calendar right under it that bleeds and has `surface.gradient`, are one sweep from the top of the screen to the calendar's foot. `CmsPageBody.goesOn` names the block, and `CmsFixedPageBand` keeps the two heights (`CmsJoinedHeights`), which only the two fills observe: `CmsMastheadFill` draws the header's part and `CmsGradientGround` the rest. Once the page is scrolled the calendar's part goes up with it, so the two no longer meet exactly; at rest they do. A block that isn't shown, or has no gradient, never says how tall it is, and the header keeps its own.
 
 ## Title beside Back on iOS
 

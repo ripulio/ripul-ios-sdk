@@ -68,7 +68,7 @@ func say(_ text: String) { print(text); fflush(stdout) }
             case "pages": PagesCheckView()
             case "design": DesignCheckView()
             case "form": FormCheckView()
-            case "boxes": BoxesCheckView()
+            case "compare": CompareCheckView()
             #if !targetEnvironment(macCatalyst)
             case "guest": GuestCheckView()
             #endif

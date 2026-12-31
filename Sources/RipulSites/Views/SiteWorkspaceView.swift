@@ -106,7 +106,7 @@ struct SiteWorkspaceView: View {
         switch panel {
         case .publish: SitePublishView(workspace: workspace) { workspace.undoes = $0 }
         case .versions: SiteVersionsView(workspace: workspace) { open(nil, $0) }
-        case .boxes: SiteBoxesView(workspace: workspace) { workspace.sheet = nil }
+        case .compare: SiteCompareView(workspace: workspace) { workspace.sheet = nil }
         case .signIn(let door):
             if let signIn = workspace.showing.signIn(at: door) {
                 SiteSignInSheet(door: door, signIn: signIn) { Task { await comeIn(at: door) } }
@@ -132,13 +132,13 @@ struct SiteAddView: View {
 }
 
 enum SitePanel: Identifiable, Hashable {
-    case publish, versions, boxes, signIn(SiteDoor)
+    case publish, versions, compare, signIn(SiteDoor)
 
     var id: String {
         switch self {
         case .publish: "publish"
         case .versions: "versions"
-        case .boxes: "boxes"
+        case .compare: "compare"
         case .signIn(let door): "signIn " + door.id
         }
     }
@@ -150,7 +150,7 @@ enum SitePanel: Identifiable, Hashable {
     var isForm: Bool {
         switch self {
         case .signIn: true
-        case .publish, .versions, .boxes: false
+        case .publish, .versions, .compare: false
         }
     }
 }

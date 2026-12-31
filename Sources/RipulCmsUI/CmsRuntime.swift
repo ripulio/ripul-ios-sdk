@@ -917,6 +917,8 @@ public final class CmsRuntime: ObservableObject {
     @Published var held: CmsBlockPlaces.Held?
     /// Every form is a page of the app's while the site is changed in it (`CmsBlockPlaces.formsArePages`).
     @Published var formsArePages = false
+    /// A form's buttons look as they do once it is filled in, whatever is on it: for a drawing of it (`CmsSpecimens`).
+    var showsFormsReady = false
     /// It is this block, or something in it.
     func isHeld(_ block: CmsBlock) -> Bool { held.map { $0.blockId == block.id || $0.within.contains(block.id) } ?? false }
 

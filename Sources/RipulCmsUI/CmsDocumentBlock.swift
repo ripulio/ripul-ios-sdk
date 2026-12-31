@@ -43,7 +43,7 @@ struct CmsDocumentBlockView: View {
                     if let cards { Text(title).modifier(CmsCardWords(style: cards, look: "title")) }
                     else { Text(title).font(runtime.theme.font(.headline, weight: .semibold)).foregroundStyle(runtime.theme.ink) }
                 }
-                CmsSideBySide(spacing: cards?.number("buttons", "gap") ?? 8) {
+                CmsSideBySide(spacing: cards?.number("buttons", "gap") ?? 8, wraps: true) {
                     // As the site's cards have their buttons: the one most come for filled, the others in outline.
                     ForEach(cards == nil ? CmsDocumentAction.allCases : [.share, .preview, .save], id: \.self) { action in
                         CmsDocumentButton(action: action, look: cards.map { .init(look: action == .share ? "filled" : "outlined", style: $0, accent: nil) }) {

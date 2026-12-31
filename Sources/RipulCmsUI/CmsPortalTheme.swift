@@ -1131,9 +1131,20 @@ public struct CmsPortalTheme {
     }
 
     /// The brand gradient over something of this size.
-    func gradient(across size: CGSize) -> LinearGradient {
-        let points = gradientCorners ? Self.cornerPoints(angle: gradientAngle, size: size) : Self.gradientPoints(angle: gradientAngle)
-        return LinearGradient(colors: gradientStops.map(\.color), startPoint: points.start, endPoint: points.end)
+    func gradient(across size: CGSize) -> LinearGradient { gradient(across: size, from: 0, height: size.height) }
+
+    /// What shows of that gradient `height` tall from `top` down, for something that has only that part of the whole
+    /// (`CmsJoinedBand`: a page's header, and the block that goes on from it).
+    func gradient(across size: CGSize, from top: CGFloat, height: CGFloat) -> LinearGradient {
+        let ends = gradientEnds(across: size, from: top, height: height)
+        return LinearGradient(colors: gradientStops.map(\.color), startPoint: ends.start, endPoint: ends.end)
+    }
+
+    func gradientEnds(across size: CGSize, from top: CGFloat, height: CGFloat) -> (start: UnitPoint, end: UnitPoint) {
+        let whole = gradientCorners ? Self.cornerPoints(angle: gradientAngle, size: size) : Self.gradientPoints(angle: gradientAngle)
+        guard height > 0, top != 0 || height != size.height else { return whole }
+        func part(_ point: UnitPoint) -> UnitPoint { UnitPoint(x: point.x, y: (point.y * size.height - top) / height) }
+        return (part(whole.start), part(whole.end))
     }
 
     /// The ends of a sweep that starts at one corner, ends at the one across from it, and is halfway at the other two. SwiftUI

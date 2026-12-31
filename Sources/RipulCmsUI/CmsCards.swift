@@ -251,6 +251,8 @@ struct CmsCardButton: Equatable {
     var color: String?
     /// Optional token or CSS colour override for the button's label text.
     var textColor: String?
+    /// It stands only where this holds, as a card or one of its looks does (SDK 0.10.34).
+    var when: CmsCardCondition?
 
     init?(_ json: CmsJSON) {
         guard let o = json.objectValue, let action = CmsCardAction(json), let label = o.string("label") else { return nil }
@@ -261,6 +263,7 @@ struct CmsCardButton: Equatable {
         look = o.string("look").flatMap { ["filled", "outlined", "tinted", "plain", "icon"].contains($0) ? $0 : nil } ?? "filled"
         color = o.string("color")
         textColor = o.string("textColor")
+        when = CmsCardCondition(o["when"])
     }
 }
 
@@ -428,7 +431,7 @@ struct CmsCardParts: Equatable {
         }
         lines = o["lines"]?.arrayValue.map { Array($0.compactMap(CmsListRowLayout.line).prefix(Self.maxLines)) }
         chip = o.string("chip").flatMap { $0.isEmpty ? nil : $0 }
-        buttons = o["buttons"]?.arrayValue.map { Self.buttonsShown($0.compactMap(CmsCardButton.init)) }
+        buttons = o["buttons"]?.arrayValue.map { $0.compactMap(CmsCardButton.init) }
         buttonLayout = o.string("buttonLayout").flatMap(ButtonLayout.init(rawValue:))
         tap = CmsCardAction(o["tap"])
         close = CmsCardClose(o["close"])
@@ -499,16 +502,22 @@ struct CmsCard: Equatable {
     /// `when` holds, else the card's own. A variant without `when` shows
     /// only on request.
     func resolvedParts(row: [String: CmsJSON]?, requested: String?, rows: (String) -> [[String: CmsJSON]]?) -> (parts: CmsCardParts, variant: String?) {
+        /// Of the buttons whose own `when` holds, or that have none, as many as a card has room for.
+        func with(_ parts: CmsCardParts, _ variant: String?) -> (parts: CmsCardParts, variant: String?) {
+            var parts = parts
+            parts.buttons = parts.buttons.map { CmsCardParts.buttonsShown($0.filter { $0.when?.holds(row: row, rows: rows) ?? true }) }
+            return (parts, variant)
+        }
         if let requested, let v = variants.first(where: { $0.name == requested }) {
-            return (parts.applying(v.parts), v.name)
+            return with(parts.applying(v.parts), v.name)
         }
         // Its usual look is wanted (`usualLook`), whatever else would hold.
-        if requested == Self.usualLook { return (parts, nil) }
+        if requested == Self.usualLook { return with(parts, nil) }
         for v in variants {
             guard let when = v.when else { continue }
-            if when.holds(row: row, rows: rows) { return (parts.applying(v.parts), v.name) }
+            if when.holds(row: row, rows: rows) { return with(parts.applying(v.parts), v.name) }
         }
-        return (parts, nil)
+        return with(parts, nil)
     }
 
     /// Asks for a card as it is without any of its looks. No look has this for a name.
@@ -527,9 +536,10 @@ struct CmsCard: Equatable {
         return true
     }
 
-    /// Every column the card might read for its `when` and its variants'.
+    /// Every column the card might read for its `when`, its variants' and their buttons'.
     var conditionColumns: [String] {
-        ([when] + variants.map(\.when)).compactMap { $0?.column }
+        let buttons = ([parts] + variants.map(\.parts)).flatMap { $0.buttons ?? [] }
+        return ([when] + variants.map(\.when) + buttons.map(\.when)).compactMap { $0?.column }
     }
 }
 

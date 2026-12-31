@@ -106,6 +106,24 @@ final class CmsMastheadTests: XCTestCase {
         XCTAssertEqual(items.map(\.id), ["page_masthead", "a"])
     }
 
+    /// A calendar as wide as the screen right under a header in the site's gradient goes on with it.
+    @MainActor func testWhatGoesOnWithAHeadersGradient() throws {
+        func next(_ masthead: String, _ blocks: String, theme: String = #"{"mastheads":{"flat":{"fill":"color.primary"},"brand":{"fill":"gradient"}}}"#) throws -> String? {
+            let page = try JSONDecoder().decode(CmsPage.self, from: Data(#"{"id":"p","slug":"month","title":"Month","bodyType":"blocks","masthead":\#(masthead),"blocks":{"layout":"list","items":[\#(blocks)]}}"#.utf8))
+            let config = try JSONDecoder().decode(CmsPortalThemeConfig.self, from: Data(theme.utf8))
+            let shown = CmsMasthead.applied(page, theme: config, pushed: true)
+            let header = try XCTUnwrap(CmsLevers.firstBlock(shown.blocks))
+            XCTAssertEqual(header.id, CmsMasthead.pageBlockId)
+            return CmsPageBody.goesOn(from: header, in: shown.blocks, frame: shown.blocks?.containerFrame, theme: config)
+        }
+        let wide = #"{"id":"c","slug":"c","type":"simpleCalendar","props":{},"frame":{"bleed":true}}"#, card = #"{"id":"t","slug":"t","type":"cards","props":{}}"#
+        XCTAssertEqual(try next(#"{"style":"brand"}"#, wide + "," + card), "c")
+        XCTAssertNil(try next(#"{"style":"flat"}"#, wide), "a header in one colour")
+        XCTAssertNil(try next(#"{"style":"brand"}"#, card + "," + wide), "not right under it")
+        XCTAssertNil(try next(#"{"style":"brand"}"#, ""), "nothing under it")
+        XCTAssertNil(CmsPageBody.goesOn(from: nil, in: nil, frame: nil, theme: nil))
+    }
+
     func testFormDecodesPresentation() throws {
         let form = try JSONDecoder().decode(CmsFormDef.self, from: Data(#"{"presentation":"page","masthead":false,"subtitle":"{n} days"}"#.utf8))
         XCTAssertEqual(form.presentation, "page")

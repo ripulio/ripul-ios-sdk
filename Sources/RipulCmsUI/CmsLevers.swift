@@ -39,6 +39,7 @@ private struct CmsBleedKey: EnvironmentKey { static let defaultValue: CmsBleed? 
 private struct CmsScreenSidesKey: EnvironmentKey { static let defaultValue = EdgeInsets() }
 private struct CmsTopBleedKey: EnvironmentKey { static let defaultValue: CmsTopBleed? = nil }
 private struct CmsFloatingHostKey: EnvironmentKey { static let defaultValue = false }
+private struct CmsOverTabBarKey: EnvironmentKey { static let defaultValue = false }
 private struct CmsOverlapKey: EnvironmentKey { static let defaultValue: CGFloat = 0 }
 private struct CmsStackGapKey: EnvironmentKey { static let defaultValue: CGFloat = 0 }
 private struct CmsPinnedFlowKey: EnvironmentKey { static let defaultValue: String? = nil }
@@ -73,6 +74,12 @@ extension EnvironmentValues {
     var cmsTopBleed: CmsTopBleed? {
         get { self[CmsTopBleedKey.self] }
         set { self[CmsTopBleedKey.self] = newValue }
+    }
+
+    /// True on a page with the app's tab bar under it, where the round button stands `button.floating.lift` higher.
+    var cmsOverTabBar: Bool {
+        get { self[CmsOverTabBarKey.self] }
+        set { self[CmsOverTabBarKey.self] = newValue }
     }
 
     /// True where the page draws its floating action button (its overlay).
@@ -295,6 +302,68 @@ extension EnvironmentValues {
     var cmsPinnedHeight: CmsPinnedPlaceHeight? {
         get { self[CmsPinnedHeightEnvKey.self] }
         set { self[CmsPinnedHeightEnvKey.self] = newValue }
+    }
+}
+
+/// A page's header filled with the site's gradient, and the block right under it when that bleeds and has the gradient too: one
+/// sweep over the two, as each with its own ends in a line where they meet. The header draws its part (`CmsMastheadFill`), the
+/// block the rest (`CmsGradientGround`).
+struct CmsJoinedBand: Equatable {
+    /// The block right under the header, if it goes on from it: one with no gradient never says how tall it is, and the header's
+    /// is then its own.
+    let blockId: String
+    let heights: CmsJoinedHeights
+
+    static func == (a: CmsJoinedBand, b: CmsJoinedBand) -> Bool { a.blockId == b.blockId && a.heights === b.heights }
+}
+
+/// How far down the header the block starts, and how tall it is. An object the two fills observe, as a calendar's height follows a
+/// swipe between its months.
+final class CmsJoinedHeights: ObservableObject {
+    @Published var above: CGFloat = 0
+    @Published var below: CGFloat = 0
+}
+
+private struct CmsJoinedBandKey: EnvironmentKey { static let defaultValue: CmsJoinedBand? = nil }
+
+extension EnvironmentValues {
+    /// Set on what scrolls under a page's header (`CmsFixedPageBand`).
+    var cmsJoinedBand: CmsJoinedBand? {
+        get { self[CmsJoinedBandKey.self] }
+        set { self[CmsJoinedBandKey.self] = newValue }
+    }
+}
+
+/// The site's gradient behind a block: its own, or the rest of the page's header's where the block goes on from that.
+struct CmsGradientGround<Ground: Shape>: View {
+    let theme: CmsPortalTheme
+    let blockId: String
+    let shape: Ground
+    @Environment(\.cmsJoinedBand) private var joined
+
+    var body: some View {
+        if let joined, joined.blockId == blockId {
+            Rest(theme: theme, shape: shape, heights: joined.heights)
+        } else {
+            // scroll-ok: one behind the whole block, whose size a gradient from corner to corner is worked out from
+            GeometryReader { shape.fill(theme.gradient(across: $0.size)) }
+        }
+    }
+
+    private struct Rest: View {
+        let theme: CmsPortalTheme
+        let shape: Ground
+        @ObservedObject var heights: CmsJoinedHeights
+
+        var body: some View {
+            // scroll-ok: one behind the whole block, as above
+            GeometryReader { place in
+                let (width, height) = (place.size.width, place.size.height)
+                shape.fill(theme.gradient(across: CGSize(width: width, height: heights.above + height), from: heights.above, height: height))
+            }
+            .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { if heights.below != $0 { heights.below = $0 } }
+            .onDisappear { heights.below = 0 }
+        }
     }
 }
 

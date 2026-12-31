@@ -105,6 +105,28 @@ final class CmsThemeTokensTests: XCTestCase {
         XCTAssertFalse(CmsPortalTheme(config: nil).gradientCorners)
     }
 
+    /// A page's header and the block under it have one gradient between them: at every height each part is where the whole is.
+    func testPartsOfAGradientMeet() throws {
+        for corners in [true, false] {
+            let theme = CmsPortalTheme(config: try JSONDecoder().decode(CmsPortalThemeConfig.self, from: Data(##"{"gradient":{"stops":["#000000","#FFFFFF"],"angle":45,"corners":\##(corners)}}"##.utf8)))
+            let whole = CGSize(width: 390, height: 520)
+            /// How far along the sweep a place on the whole is, by the ends of the part from `top` down.
+            func along(_ x: CGFloat, _ y: CGFloat, from top: CGFloat, height: CGFloat) -> CGFloat {
+                let ends = theme.gradientEnds(across: whole, from: top, height: height)
+                let a = CGPoint(x: ends.start.x * whole.width, y: top + ends.start.y * height), b = CGPoint(x: ends.end.x * whole.width, y: top + ends.end.y * height)
+                let d = CGPoint(x: b.x - a.x, y: b.y - a.y)
+                return ((x - a.x) * d.x + (y - a.y) * d.y) / (d.x * d.x + d.y * d.y)
+            }
+            for (x, y) in [(0, 0), (390, 0), (17, 96), (200, 120), (390, 340), (0, 520), (390, 520)] as [(CGFloat, CGFloat)] {
+                let all = along(x, y, from: 0, height: 520)
+                XCTAssertEqual(along(x, y, from: 0, height: 120), all, accuracy: 1e-9, "the header's part at \(x), \(y)")
+                XCTAssertEqual(along(x, y, from: 96, height: 424), all, accuracy: 1e-9, "the block's part at \(x), \(y)")
+            }
+            // Nothing to draw yet: the whole's own.
+            XCTAssertEqual(theme.gradientEnds(across: whole, from: 96, height: 0).start, theme.gradientEnds(across: whole, from: 0, height: 520).start)
+        }
+    }
+
     func testAGradientsStopsFollowLinks() throws {
         for case let entry as [String: Any] in try XCTUnwrap(try table()["themes"] as? [Any]) {
             let theme = CmsPortalTheme(config: try config(try XCTUnwrap(entry["theme"])), effectiveDark: entry["mode"] as? String == "dark")

@@ -91,6 +91,13 @@ struct SitesFixture: View {
                     document.set(["mutations"], to: .array((document.json["mutations"]?.arrayValue ?? []) + [form]))
                     document.insert(block, in: SitePlace(pageId: home), at: 0)
                 }
+                // `--pressed`: on the home page, cards with buttons made in two ways, one of them on a card that is there on no day.
+                if CommandLine.arguments.contains("--pressed"), let home = document.page(slug: "home")?.string("id"), let block = try? SiteJSON.decode(Data(#"""
+                    {"id":"offers","slug":"offers","type":"cards","name":"Offers","props":{"display":"stack","items":[
+                      {"card":{"id":"take","title":"An offer","buttons":[{"label":"Take it","look":"filled","show":"more"},{"label":"Not now","look":"outlined","show":"more"}],"variants":[{"name":"more","title":"Taken"}]}},
+                      {"card":{"id":"winter","title":"Winter","until":"2020-01-01","layout":{"kind":"stack","children":[{"kind":"text","text":"Long gone"},
+                        {"kind":"row","align":"center","background":"error","radius":"md","minHeight":44,"tap":{"show":"more"},"children":[{"kind":"text","text":"Only in winter","color":"onFill","style":"headline","align":"center","width":"fill"}]}]}}}]}}
+                    """#.utf8)).objectValue { document.insert(block, in: SitePlace(pageId: home), at: min(1, document.count(in: SitePlace(pageId: home)) ?? 0)) }
                 // `--hub`: at the head of the home page, a block of cards as an account page has it, one of them for some days only.
                 if CommandLine.arguments.contains("--hub"), let home = document.page(slug: "home")?.string("id"), let block = try? SiteJSON.decode(Data(#"""
                     {"id":"hub","slug":"hub","type":"cards","name":"Hub","props":{"display":"stack","items":[{"card":{"id":"jobs","title":"Jobs","body":"Manage your jobs"}},

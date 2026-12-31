@@ -202,6 +202,10 @@ package struct CmsPrimitiveView: View {
     var stretch = false
 
     package var body: some View {
+        if let mark = node.mark { whole.modifier(CmsPieceMark(mark)) } else { whole }
+    }
+
+    @ViewBuilder private var whole: some View {
         if node.hold != nil || node.choice != nil {
             CmsPrimitiveHeldBody(node: node, drawn: drawnBody, theme: theme, available: available, perform: perform)
         } else {

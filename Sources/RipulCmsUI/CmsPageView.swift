@@ -530,6 +530,7 @@ struct CmsPageBody: View {
     @StateObject private var scrollTracker = CmsScrollTracker()
     @State private var floatingFrame: CGRect = .zero
     @Environment(\.ripulBottomBarFrame) private var bottomBarFrame
+    @Environment(\.cmsOverTabBar) private var overTabBar
     @Environment(\.cmsViewportWidth) private var viewportWidth
     @Environment(\.cmsViewportHeight) private var viewportHeight
     #if os(iOS)
@@ -815,6 +816,16 @@ struct CmsPageBody: View {
         return false
     }
 
+    /// The block right under a page's header when it runs from side to side of the screen, and the header's fill is the site's
+    /// gradient: what the header's gradient may go on in (`CmsJoinedBand`). As the page is written: one that isn't shown just now
+    /// has no gradient, and the header keeps its own.
+    static func goesOn(from header: CmsBlock?, in blocks: CmsPageBlocks?, frame: CmsContainerFrame?, theme: CmsPortalThemeConfig?) -> String? {
+        guard let header, CmsMasthead.style(theme, named: header.props.string("style")).fill == nil,
+              let items = blocks.flatMap({ topLevelVerticalItems($0, frame: frame) }),
+              let next = items.first(where: { $0.id != header.id }), next.frame?.bleed == true else { return nil }
+        return next.id
+    }
+
     private static func topLevelVerticalItems(_ blocks: CmsPageBlocks, frame: CmsContainerFrame?) -> [CmsBlock]? {
         guard frame?.stackAxis != .horizontal else { return nil }
         switch blocks {
@@ -945,7 +956,7 @@ struct CmsPageBody: View {
             ordinaryScroll
             #endif
         }
-        .modifier(CmsFixedPageBand(block: fixed, top: topInset, margin: margin,
+        .modifier(CmsFixedPageBand(block: fixed, next: Self.goesOn(from: fixed, in: blocks, frame: page.blocks?.containerFrame, theme: runtime.themeConfig), top: topInset, margin: margin,
                                    gap: page.blocks?.containerFrame?.gapPoints ?? 16,
                                    radius: runtime.theme.cardRadius))
         // What a bleeding block gives back: the page's own side padding when it sets one.
@@ -983,7 +994,7 @@ struct CmsPageBody: View {
                         } action: { floatingFrame = $0 }
                         .padding(.horizontal, runtime.theme.controls.floatingInset)
                         .padding(.top, 16)
-                        .padding(.bottom, runtime.theme.controls.floatingInset + runtime.theme.controls.floatingLift + barLift)
+                        .padding(.bottom, runtime.theme.controls.floatingInset + (overTabBar || bottomBarFrame != nil ? runtime.theme.controls.floatingLift : 0) + barLift)
                 }
             }
         }
@@ -1028,6 +1039,7 @@ struct CmsObservedVerticalPageBody<Fallback: View>: View {
     @ViewBuilder let fallback: () -> Fallback
 
     @Environment(\.ripulBottomBarFrame) private var bottomBarFrame
+    @Environment(\.cmsOverTabBar) private var overTabBar
 
     var body: some View {
         if runtime.isDesignMode {
@@ -1114,7 +1126,7 @@ struct CmsObservedVerticalPageBody<Fallback: View>: View {
                             .modifier(CmsBlockPlaceModifier(blockId: floating.id))
                             .padding(.horizontal, runtime.theme.controls.floatingInset)
                             .padding(.top, 16)
-                            .padding(.bottom, runtime.theme.controls.floatingInset + runtime.theme.controls.floatingLift + barLift)
+                            .padding(.bottom, runtime.theme.controls.floatingInset + (overTabBar || bottomBarFrame != nil ? runtime.theme.controls.floatingLift : 0) + barLift)
                     }
                 }
                 #else
@@ -1129,11 +1141,14 @@ struct CmsObservedVerticalPageBody<Fallback: View>: View {
 /// participates in the scroll layout, so scrolling never writes header state.
 private struct CmsFixedPageBand: ViewModifier {
     let block: CmsBlock?
+    /// The block right under it, when it is as wide as the screen: what may go on with the header's gradient.
+    let next: String?
     let top: CGFloat
     let margin: CGFloat
     let gap: CGFloat
     let radius: CGFloat
     @State private var place = CmsPinnedPlaceHeight()
+    @State private var joined = CmsJoinedHeights()
     @State private var bandHeight: CGFloat = 0
     @State private var viewport: CGFloat = 0
     @State private var sides = EdgeInsets()
@@ -1150,17 +1165,19 @@ private struct CmsFixedPageBand: ViewModifier {
                 .onGeometryChange(for: CGFloat.self, of: { $0.size.height + $0.safeAreaInsets.top + $0.safeAreaInsets.bottom }) { viewport = $0 }
                 .onGeometryChange(for: EdgeInsets.self, of: { EdgeInsets(top: 0, leading: $0.safeAreaInsets.leading, bottom: 0, trailing: $0.safeAreaInsets.trailing) }) { sides = $0 }
                 .environment(\.cmsPinnedHeight, place)
+                .environment(\.cmsJoinedBand, next.map { CmsJoinedBand(blockId: $0, heights: joined) })
                 .mask { boundary.ignoresSafeArea() }
                 .contentShape(CmsBelowLine(cut: max(0, cut - top)))
                 .background(alignment: .top) {
                     Group {
-                        CmsMastheadBlockView(block: block)
+                        CmsMastheadBlockView(block: block, goesOn: next == nil ? nil : joined)
                             .modifier(CmsBlockPlaceModifier(blockId: block.id))
                             .environment(\.cmsBleed, .underStatusBar(top))
                             .environment(\.cmsOverlap, overlap)
                             .fixedSize(horizontal: false, vertical: true)
                             .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { measured in
                                 bandHeight = measured
+                                joined.above = measured - overlap
                                 // Less than nothing where the header ends in the room kept clear at the top, as beside the clock on
                                 // an iPhone Duo held open: what follows starts that much higher.
                                 place.value = measured - top - margin - overlap - gap

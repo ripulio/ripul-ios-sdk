@@ -1503,41 +1503,66 @@ final class SitesUITests: XCTestCase {
         }
     }
 
-    /// Every text box of the site is on one sheet, by how they look, and one is gone to on its own form. Peter, 31 December 2026: "find me
-    /// all text input boxes … so I don't have to drill into every page to get to it".
-    func testEveryTextBoxIsOnOneSheet() {
-        app.launchArguments += ["--ask"]
+    /// *Compare*, opened on the test site, once everything of its kind has been drawn.
+    private func compare(_ kind: String) -> XCUIElement {
+        app.launchArguments += ["--ask", "--pressed"]
         app.launch()
         XCTAssertTrue(card("Scratch").waitForExistence(timeout: 30), "the list of sites")
         card("Scratch").tap()
         justEdit()
         element("GlassTopBar.trailingMenu").tap()
-        XCTAssertTrue(app.buttons["Text Boxes"].firstMatch.waitForExistence(timeout: 5))
-        shot("boxes-0-menu")
-        app.buttons["Text Boxes"].firstMatch.tap()
-        let says = element("Sites.boxes.says"), reading = app.staticTexts.matching(NSPredicate(format: "label BEGINSWITH 'Drawing the forms' OR label == 'Reading the site'")).firstMatch
+        XCTAssertTrue(app.buttons["Compare"].firstMatch.waitForExistence(timeout: 5))
+        app.buttons["Compare"].firstMatch.tap()
+        XCTAssertTrue(app.buttons[kind].firstMatch.waitForExistence(timeout: 10))
+        app.buttons[kind].firstMatch.tap()
+        let says = element("Sites.compare.says"), reading = app.staticTexts.matching(NSPredicate(format: "label BEGINSWITH 'Drawing the' OR label == 'Reading the site'")).firstMatch
         XCTAssertTrue(says.waitForExistence(timeout: 30), "some have been read")
         XCTAssertTrue(reading.waitForNonExistence(timeout: 60), "and then all of them")
         sleep(1)
-        shot("boxes-1-sheet")
+        shot("compare-\(kind)")
+        return says
+    }
+    private func compared(_ what: String, _ words: String) -> XCUIElement { app.descendants(matching: .any).matching(NSPredicate(format: "identifier BEGINSWITH %@", "Sites.compare.\(what).\(words)")).firstMatch }
+
+    /// Every button of a site is on one sheet, by how it looks. A tap goes to one where it is, on a card that is there on no day too.
+    func testEveryButtonIsOnOneSheet() {
+        let says = compare("Buttons"), red = compared("look", "Red, white words")
+        XCTAssertTrue(says.label.contains("buttons on"), says.label)
+        for _ in 0..<3 where !red.isHittable { app.swipeUp(velocity: 700) }
+        XCTAssertTrue(red.isHittable, "the one of a winter that has gone, by its look")
+        XCTAssertTrue(app.descendants(matching: .any).matching(NSPredicate(format: "identifier BEGINSWITH 'Sites.compare.look.' AND identifier CONTAINS 'outline'")).firstMatch.exists, "and one with a line round it")
+        shot("compare-Buttons-odd")
+        red.tap()
+        let winter = compared("thing", "offers/props/items/1/card/layout/children/1")
+        XCTAssertTrue(winter.waitForExistence(timeout: 10))
+        shot("compare-Buttons-look")
+        winter.tap()
+        XCTAssertTrue(says.waitForNonExistence(timeout: 5), "the sheet is away")
+        XCTAssertTrue(element("Sites.inspector").waitForExistence(timeout: 15), "and it is picked on its page")
+        XCTAssertTrue(app.descendants(matching: .any).matching(NSPredicate(format: "identifier BEGINSWITH 'Sites.phrase' AND (label CONTAINS 'Only in winter' OR value CONTAINS 'Only in winter')")).firstMatch.waitForExistence(timeout: 10), "with its words")
+        sleep(1)
+        shot("compare-Buttons-page")
+    }
+
+    /// The same of its text boxes, filled in or empty, and each on its own form.
+    func testEveryTextBoxIsOnOneSheet() {
+        let says = compare("Text Boxes")
+        XCTAssertTrue(says.label.contains("boxes on"), says.label)
         // On a light card, just over the name of its form.
         let under = app.staticTexts["Ask us"].firstMatch.frame
         XCTAssertGreaterThan(light(at: CGPoint(x: under.minX + 3, y: under.minY - 9)), 0.8, "with a picture of one, and not a black one")
-        let look = app.descendants(matching: .any).matching(NSPredicate(format: "identifier BEGINSWITH 'Sites.boxes.look.'")).firstMatch
-        XCTAssertTrue(look.exists, "\(says.label)")
         app.buttons["Empty"].firstMatch.tap()
         sleep(3)
-        shot("boxes-2-empty")
-        look.tap()
-        let box = app.descendants(matching: .any).matching(NSPredicate(format: "identifier BEGINSWITH 'Sites.boxes.box.ask_us'")).firstMatch
+        shot("compare-Text Boxes-empty")
+        compared("look", "").tap()
+        let box = compared("thing", "ask_us")
         XCTAssertTrue(box.waitForExistence(timeout: 10), "each with its form")
-        shot("boxes-3-look")
         box.tap()
         XCTAssertTrue(says.waitForNonExistence(timeout: 5), "the sheet is away")
         XCTAssertTrue(element("Sites.inspector").waitForExistence(timeout: 15), "and the box is picked on its form")
         XCTAssertTrue(app.buttons.matching(NSPredicate(format: "identifier == 'Sites.holder' AND label CONTAINS 'Anything at all'")).firstMatch.waitForExistence(timeout: 5))
         sleep(1)
-        shot("boxes-4-form")
+        shot("compare-Text Boxes-form")
     }
 
     /// A form that is one of the page's blocks has its boxes under it there, and one is picked by its line as by a tap on it.

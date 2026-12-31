@@ -67,7 +67,7 @@ struct CmsColorModeBlock: View {
         if runtime.themeSource != .host, runtime.themeConfig?.letsPeopleChooseMode == true {
             VStack(alignment: .leading, spacing: 10) {
                 Text(label).font(runtime.theme.words(.body, weight: .semibold)).foregroundStyle(runtime.theme.ink).accessibilityHidden(true)
-                CmsColorModePicker(label: label, mode: Binding(
+                CmsColorModePicker(theme: runtime.theme, label: label, mode: Binding(
                     get: { runtime.drawnTheme?.mode.flatMap(CmsColorMode.init(rawValue:)) ?? .system },
                     set: { if let phone { phone.choose($0) } else { stored = $0.rawValue } }
                 ))
@@ -89,16 +89,14 @@ struct CmsColorModeBlock: View {
 }
 
 private struct CmsColorModePicker: View {
+    let theme: CmsPortalTheme
     let label: String
     @Binding var mode: CmsColorMode
 
     var body: some View {
-        Picker(label, selection: $mode) {
-            ForEach(CmsColorMode.allCases, id: \.self) { Text($0.label).tag($0) }
-        }
-        .labelsHidden()
-        .pickerStyle(.segmented)
-        .cmsInspectorID("Cms.deviceSetting.colorMode.picker")
+        CmsSystemSegments(theme: theme, label: label, options: CmsColorMode.allCases.map { CmsFormChoice(value: $0.rawValue, label: $0.label, row: [:]) },
+                          selection: Binding(get: { mode.rawValue }, set: { mode = CmsColorMode(rawValue: $0) ?? mode }))
+            .cmsInspectorID("Cms.deviceSetting.colorMode.picker")
     }
 }
 

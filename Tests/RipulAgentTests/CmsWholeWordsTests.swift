@@ -30,6 +30,21 @@ final class CmsWholeWordsTests: XCTestCase {
         XCTAssertEqual(CmsWholeWords.scale(growth: 0.8), 0.6)
     }
 
+    /// Buttons side by side: at their usual distance, closer where that keeps them on one line, and else onto another at the usual one.
+    func testARowOfButtonsClosesUpBeforeItWraps() {
+        func lines(_ widths: [CGFloat], within width: CGFloat, closest: CGFloat? = 8) -> ([[Int]], CGFloat) {
+            let got = CmsFlowLayout.arranged(widths.map { CGSize(width: $0, height: 36) }, within: width, spacing: 10, closest: closest)
+            return (got.rows.map { $0.items.map(\.0) }, got.gap)
+        }
+        XCTAssertTrue(lines([100, 100, 90], within: 311) == ([[0, 1, 2]], 10))
+        XCTAssertTrue(lines([100, 100, 90], within: 307) == ([[0, 1, 2]], 8))
+        XCTAssertTrue(lines([100, 100, 90], within: 305) == ([[0, 1], [2]], 10))
+        XCTAssertTrue(lines([100, 100, 90], within: 307, closest: nil) == ([[0, 1], [2]], 10))
+        XCTAssertTrue(lines([190, 140], within: 311) == ([[0], [1]], 10))
+        XCTAssertTrue(lines([400], within: 311) == ([[0]], 10), "one too wide for the line has it to itself")
+        XCTAssertTrue(lines([], within: 311) == ([], 10))
+    }
+
     func testWhatWrapsTodayStillDoes() {
         XCTAssertNil(CmsWholeWords.lines(""))
         XCTAssertNil(CmsWholeWords.lines("Your hours and pay as a spreadsheet, PDF or Excel"))

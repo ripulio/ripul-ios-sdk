@@ -150,6 +150,8 @@ struct CmsCalendarCopySync: ViewModifier {
 struct CmsCalendarCopyBlock: View {
     let props: [String: CmsJSON]
     let runtime: CmsRuntime
+    /// Handed to it, and not read from the runtime, which it doesn't observe: its words stayed dark on a page that had gone dark.
+    let theme: CmsPortalTheme
     /// The site's settings may be read after its first page.
     @State private var kind: CmsCalendarCopies?
 
@@ -157,7 +159,7 @@ struct CmsCalendarCopyBlock: View {
         Group {
             if let kind, let calendar = runtime.client.calendar {
                 CmsCalendarCopySetting(kind: kind, calendar: calendar, site: runtime.cmsId, label: props.string("label") ?? "Add new ones to my calendar",
-                                       description: props.string("description"), placeLabel: props.string("placeLabel") ?? "Add them to", theme: runtime.theme)
+                                       description: props.string("description"), placeLabel: props.string("placeLabel") ?? "Add them to", theme: theme)
             }
         }
         .onReceive(runtime.calendarCopies) { _ in kind = runtime.calendarKind(props.string("copies")) }

@@ -46,7 +46,8 @@ struct CmsControlStyle: Equatable {
     var capsule: Surface?
     /// The chip with a section's name, pressed to fold the section away (`cards.panels`).
     var panel: Surface?
-    /// The round button over a page (`button.floating`): how large it is, how far from the page's edges, and how much higher than that it stands.
+    /// The round button over a page (`button.floating`): how large it is, how far from the page's edges, and how much higher than that it stands over
+    /// an app's tab bar.
     var floatingSize: CGFloat = 56
     var floatingInset: CGFloat = 16
     var floatingLift: CGFloat = 0

@@ -61,15 +61,10 @@ struct CmsBackButtonSetting: View {
             let label = props.string("label") ?? "Back button"
             VStack(alignment: .leading, spacing: 10) {
                 Text(label).font(theme.words(.body, weight: .semibold)).foregroundStyle(theme.ink)
-                Picker(label, selection: Binding(
-                    get: { CmsMasthead.BackStyle.of(site, viewer: stored) },
-                    set: { stored = $0.rawValue }
-                )) {
-                    Text(props.string("nativeLabel") ?? "iOS native").tag(CmsMasthead.BackStyle.native)
-                    Text(props.string("arrowLabel") ?? "Arrow").tag(CmsMasthead.BackStyle.arrow)
-                }
-                .labelsHidden()
-                .pickerStyle(.segmented)
+                CmsSystemSegments(theme: theme, label: label, options: [
+                    CmsFormChoice(value: CmsMasthead.BackStyle.native.rawValue, label: props.string("nativeLabel") ?? "iOS native", row: [:]),
+                    CmsFormChoice(value: CmsMasthead.BackStyle.arrow.rawValue, label: props.string("arrowLabel") ?? "Arrow", row: [:]),
+                ], selection: Binding(get: { CmsMasthead.BackStyle.of(site, viewer: stored).rawValue }, set: { stored = $0 }))
                 .cmsInspectorID("Cms.deviceSetting.backButtonStyle")
             }
             .padding(.vertical, 12)

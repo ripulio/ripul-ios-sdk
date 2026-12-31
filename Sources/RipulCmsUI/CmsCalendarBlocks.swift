@@ -192,8 +192,7 @@ struct CmsSimpleCalendarBlockView: View {
         .background {
             let shape = bleed.map { AnyShape($0.shape(radius: 14)) } ?? AnyShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
             if hasGradient {
-                // scroll-ok: one behind the whole calendar, whose size a gradient from corner to corner is worked out from
-                GeometryReader { shape.fill(runtime.theme.gradient(across: $0.size)) }.cmsToScreenSides(bleed != nil)
+                CmsGradientGround(theme: runtime.theme, blockId: block.id, shape: shape).cmsToScreenSides(bleed != nil)
             } else {
                 // The web passes backgroundColor RAW into sx — theme tokens are
                 // NOT resolved for this prop and render as no background at all,
@@ -279,11 +278,14 @@ struct CmsSimpleCalendarBlockView: View {
         if sharedParameter != period.parameter { runtime.setParameter(parameterId, value: period.parameter) }
     }
 
-    @ViewBuilder
-    private func reportBody(_ period: CmsReportPeriod, config: [String: CmsJSON]) -> some View {
-        let ink = surfaceText ?? runtime.theme.textPrimary
-        let accent = runtime.theme.color(role: .accent)
-        let titleWords = block.props.object("titleTypography")
+    /// A report with nothing for the row over its period: no menu, no name of what it is about, no key and no way back to today.
+    static func isBare(_ report: [String: CmsJSON], _ props: [String: CmsJSON]) -> Bool {
+        guard report.string("todayIcon") == "none", report["key"] == nil, report.string("titleQuery") == nil, props["headerSelection"] == nil else { return false }
+        guard case .array(let actions)? = props["headerActions"] else { return true }
+        return actions.isEmpty
+    }
+
+    private func reportButtons(_ period: CmsReportPeriod, config: [String: CmsJSON], ink: Color) -> some View {
         HStack(spacing: 8) {
             headerActionButtons("leading", iconSize: 24)
             if headerQuery != nil {
@@ -312,35 +314,45 @@ struct CmsSimpleCalendarBlockView: View {
                     CmsCalendarReportKeyView(key: key)
                 }
             }
-            Button {
-                if foldSignal != nil { revealSignal &+= 1 }
-                if period.isCycle, let now = cycleList.flatMap(CmsReportCycles.underWay) { show(now) } else { setPeriod(period.today(in: config)) }
-            } label: {
-                Group {
-                    if config.string("todayIcon") == "date" {
-                        Text(today, format: .dateTime.day())
-                            .font(runtime.theme.font(exactly: 12, weight: .bold))
-                            .frame(width: 23, height: 23)
-                            .overlay { RoundedRectangle(cornerRadius: 3).strokeBorder(lineWidth: 2) }
-                    } else if let page = config.string("todayIcon"), page.hasPrefix("https://") {
-                        // A page of the site's own drawing, with the day on it.
-                        CmsColumnPicture(candidates: [.url(page)], size: 24, cornerRadius: 0, isGlyph: true, fit: true)
-                            .overlay {
-                                Text(today, format: .dateTime.day()).font(runtime.theme.font(exactly: 10, weight: .bold)).offset(y: -1.5)
-                            }
-                    } else {
-                        Image(systemName: "calendar").font(.title3)
+            if config.string("todayIcon") != "none" {
+                Button {
+                    if foldSignal != nil { revealSignal &+= 1 }
+                    if period.isCycle, let now = cycleList.flatMap(CmsReportCycles.underWay) { show(now) } else { setPeriod(period.today(in: config)) }
+                } label: {
+                    Group {
+                        if config.string("todayIcon") == "date" {
+                            Text(today, format: .dateTime.day())
+                                .font(runtime.theme.font(exactly: 12, weight: .bold))
+                                .frame(width: 23, height: 23)
+                                .overlay { RoundedRectangle(cornerRadius: 3).strokeBorder(lineWidth: 2) }
+                        } else if let page = config.string("todayIcon"), page.hasPrefix("https://") {
+                            // A page of the site's own drawing, with the day on it.
+                            CmsColumnPicture(candidates: [.url(page)], size: 24, cornerRadius: 0, isGlyph: true, fit: true)
+                                .overlay {
+                                    Text(today, format: .dateTime.day()).font(runtime.theme.font(exactly: 10, weight: .bold)).offset(y: -1.5)
+                                }
+                        } else {
+                            Image(systemName: "calendar").font(.title3)
+                        }
                     }
+                    .frame(width: 32, height: 40)
+                    .contentShape(Rectangle().inset(by: -4))
                 }
-                .frame(width: 32, height: 40)
-                .contentShape(Rectangle().inset(by: -4))
+                .accessibilityLabel("Today")
+                .cmsInspectorID("Cms.simpleCalendar.today")
             }
-            .accessibilityLabel("Today")
-            .cmsInspectorID("Cms.simpleCalendar.today")
         }
         .padding(CmsCss.insets(config.string("headerPadding")) ?? EdgeInsets())
         .foregroundStyle(ink)
         .buttonStyle(.plain)
+    }
+
+    @ViewBuilder
+    private func reportBody(_ period: CmsReportPeriod, config: [String: CmsJSON]) -> some View {
+        let ink = surfaceText ?? runtime.theme.textPrimary
+        let accent = runtime.theme.color(role: .accent)
+        let titleWords = block.props.object("titleTypography")
+        if !Self.isBare(config, block.props) { reportButtons(period, config: config, ink: ink) }
         HStack {
             if period.mode == .between, !period.isCycle {
                 Button(period.title) { choosingRange = true }

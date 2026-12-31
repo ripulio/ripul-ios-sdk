@@ -212,7 +212,24 @@ final class CmsCardsTests: XCTestCase {
         """))!
         XCTAssertEqual(card.parts.figures?.count, 4)
         XCTAssertEqual(card.parts.lines?.count, 3)
-        XCTAssertEqual(card.parts.buttons?.count, 3)
+        XCTAssertEqual(card.resolvedParts(row: nil, requested: nil, rows: { _ in nil }).parts.buttons?.count, 3)
+    }
+
+    /// A button's own `when` is read against the card's row, in whichever look the card has, and before the three it has room for are counted.
+    func testAButtonStandsWhereItsConditionHolds() {
+        let card = CmsCard(json("""
+        { "id": "c", "buttons": [ {"label":"Always","close":true}, {"label":"Paid","close":true,"when":{"column":"paid","equals":true}},
+            {"label":"Unpaid","close":true,"when":{"column":"paid","equals":false}}, {"label":"Shared","close":true,"when":{"rows":"members"}} ],
+          "variants": [ { "name": "late", "when": {"column":"late","equals":true}, "buttons": [ {"label":"Pay now","close":true,"when":{"column":"paid","equals":false}} ] } ] }
+        """))!
+        func labels(_ row: [String: CmsJSON], members: Int = 0) -> [String] {
+            (card.resolvedParts(row: row, requested: nil, rows: { _ in Array(repeating: [:], count: members) }).parts.buttons ?? []).map(\.label)
+        }
+        XCTAssertEqual(labels(["paid": .bool(true)], members: 2), ["Always", "Paid", "Shared"])
+        XCTAssertEqual(labels(["paid": .bool(false)]), ["Always", "Unpaid"])
+        XCTAssertEqual(labels(["paid": .bool(false), "late": .bool(true)]), ["Pay now"])
+        XCTAssertEqual(labels(["paid": .bool(true), "late": .bool(true)]), [])
+        XCTAssertEqual(Set(card.conditionColumns), ["paid", "late"], "what a waiting source keeps the card for")
     }
 
     // MARK: Cards: states

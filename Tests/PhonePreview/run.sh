@@ -15,7 +15,7 @@
 #   run.sh design             a design that several cards share, changed through its settings on the made-up site (App/DesignCheck.swift)
 #   run.sh audit <site> <rows> <out>   what the settings say of everything on every page of a site kept in a file, in words (App/AuditCheck.swift)
 #   run.sh forms <site> <rows>   every form of a site kept in a file: each part of it picked, each name on it tapped (App/FormCheck.swift)
-#   run.sh boxes <site> [out]   every text box of a site kept in a file, by how they look; with a folder, pictures of them and boxes.json (App/BoxesCheck.swift)
+#   run.sh compare <buttons|boxes> <site> [out]   every button of a site kept in a file, or every text box, by how they look; with a folder, pictures of them and a list (App/CompareCheck.swift)
 #   run.sh pages <before> <after> <rows> <out>   every page of two copies of a site, light and dark, and what differs (App/PagesCheck.swift, pages.py)
 #   run.sh list               pictures of the Mac's list of sites and its folders, light and dark (App/ListCheck.swift)
 #   run.sh record <udid>      record an iPhone 17 simulator's popovers again, after an iOS that moves them
@@ -98,8 +98,8 @@ case "${1:-check}" in
   forms) [ -n "${RIPUL_PHONE_PREVIEW_BUILT:-}" ] || build "platform=macOS,variant=Mac Catalyst"
     for part in 0 1 2 3 4; do run "forms$part" 240 -mode form -walk 1 -site "$2" -rows "$3" -part "$part/5" & done; wait
     grep -hE "^(WALK|UNFRAMED|WRONG|UNOPENED .)" "$BUILD"/logs/forms?.log | sort; ! grep -qhE "^WRONG" "$BUILD"/logs/forms?.log ;;
-  boxes) [ -n "${RIPUL_PHONE_PREVIEW_BUILT:-}" ] || build "platform=macOS,variant=Mac Catalyst"
-    run boxes 120 -mode boxes -site "$2" -out "${3:-}"; grep -E "^(LOOK|NAME|BOX)" "$BUILD/logs/boxes.log"; grep -q "^BOXES" "$BUILD/logs/boxes.log" ;;
+  compare) [ -n "${RIPUL_PHONE_PREVIEW_BUILT:-}" ] || build "platform=macOS,variant=Mac Catalyst"
+    run "compare-$2" 180 -mode compare -kind "$2" -site "$3" -out "${4:-}"; grep -E "^(LOOK|NAME|COMPARE)" "$BUILD/logs/compare-$2.log"; grep -q "^COMPARE" "$BUILD/logs/compare-$2.log" ;;
   pages) [ -n "${RIPUL_PHONE_PREVIEW_BUILT:-}" ] || build "platform=macOS,variant=Mac Catalyst"
     for look in "" 1; do for copy in before after; do
       [ $copy = before ] && site=$2 || site=$3; to="$5/$copy${look:+-dark}"; mkdir -p "$to"; rm -f "$to"/*.png

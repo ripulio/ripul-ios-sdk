@@ -1874,9 +1874,11 @@ private struct CmsAppTabsView: View {
                     pageView(slug, isRoot: true, scrollSignal: scrollSignals[tabID] ?? 0)
                 }
             }
+            .environment(\.cmsOverTabBar, tabBar != nil)
             .navigationDestination(for: CmsAppRoute.self) { route in
                 destination(route, isVisible: isVisible)
                     .toolbar(hidesBar(tabID) ? .hidden : .automatic, for: .tabBar)
+                    .environment(\.cmsOverTabBar, tabBar != nil && !hidesBar(tabID))
             }
         }
     }

@@ -130,6 +130,8 @@ public struct CmsPrimitive: Equatable, Identifiable {
     public var accessibilityValue: String?
     public var hidden = false
     public var testId: String?
+    /// What it goes by for whoever draws it alone, to be found again on the drawing (`CmsSpecimens`). Nil on every site.
+    package var mark: String?
     /// The row this node reads (a tap's inputs fill from it).
     public var row: [String: CmsJSON]?
     public var children: [CmsPrimitive]?
@@ -313,6 +315,9 @@ extension CmsPrimitive {
 }
 
 public enum CmsPrimitives {
+    /// What a node drawn alone goes by (`CmsPrimitive.mark`). No site writes it.
+    package static let markKey = "#mark"
+
     // MARK: Tokens
 
     public static let space: [String: Double] = ["none": 0, "xxs": 2, "xs": 4, "sm": 8, "md": 12, "lg": 16, "xl": 24, "xxl": 32]
@@ -996,6 +1001,7 @@ public enum CmsPrimitives {
             node.label = n.string("label").flatMap { CmsPrimitives.fill($0, valueOf: val) }
             node.accessibilityValue = n.string("accessibilityValue").flatMap { CmsPrimitives.fill($0, valueOf: val) }
             node.hidden = n.bool("hidden") == true
+            node.mark = n.string(CmsPrimitives.markKey)
             if let rawTid = n.string("testId") {
                 node.testId = rawTid.contains("{") ? CmsPrimitives.fill(rawTid, valueOf: val) : rawTid
             }

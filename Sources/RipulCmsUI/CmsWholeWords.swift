@@ -45,18 +45,22 @@ extension View {
 }
 
 /// What a card draws side by side, or one under another for somebody reading at the largest sizes, where two don't fit.
+/// Buttons (`wraps`) keep their words whole at every size: where a line hasn't room for all of them they stand a little closer, and
+/// those that still don't fit go onto another. Three on the narrowest iPhone had "Previe" over "w" (31 December 2026).
 struct CmsSideBySide<Content: View>: View {
     let spacing: CGFloat
     var alignment: VerticalAlignment = .center
     var centred = false
     /// Some things stay side by side at any size: icons.
     var stacks = true
+    var wraps = false
     @ViewBuilder let content: Content
     @Environment(\.dynamicTypeSize) private var typeSize
 
     var body: some View {
         let layout = stacks && typeSize.isAccessibilitySize
             ? AnyLayout(VStackLayout(alignment: centred ? .center : .leading, spacing: max(10, spacing)))
+            : wraps ? AnyLayout(CmsFlowLayout(spacing: spacing, lineSpacing: spacing, closest: min(8, spacing), centred: centred))
             : AnyLayout(HStackLayout(alignment: alignment, spacing: spacing))
         layout { content }
     }

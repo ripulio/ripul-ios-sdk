@@ -67,7 +67,7 @@ enum SiteOpenRows {
             "ways": .array(workspace.tools.map { way($0.id, $0.word) } + [way(play, "Use")]),
             "undoLabel": .string(editor.undoName.map { "Undo \($0)" } ?? "Undo"), "redoLabel": .string(editor.redoName.map { "Redo \($0)" } ?? "Redo"),
             "phones": .array(phones.map(CmsJSON.object)),
-            "more": .array(([line("versions", "Versions and Drafts", "clock.arrow.circlepath"), line("boxes", "Text Boxes", "character.textbox"), line("refresh", "Check for Changes", "arrow.clockwise")] + people(showing)).map(CmsJSON.object)),
+            "more": .array(([line("versions", "Versions and Drafts", "clock.arrow.circlepath"), line("compare", "Compare", "square.on.square"), line("refresh", "Check for Changes", "arrow.clockwise")] + people(showing)).map(CmsJSON.object)),
         ]) { $1 }
     }
 
@@ -94,7 +94,7 @@ enum SiteOpenRows {
         let editor = workspace.editor, canPublish = editor.draft != nil || editor.canUndo
         let more = workspace.tools.map { line("tool:" + $0.id, $0.word, $0.symbol, isIn: workspace.tool?.id == $0.id) } + [
             line("redo", "Redo", "arrow.uturn.forward", isOff: !editor.canRedo, startsGroup: true), line("pages", "Pages", "doc.on.doc"), line("newPage", "New Page", "doc.badge.plus"),
-            line("versions", "Versions", "clock.arrow.circlepath"), line("boxes", "Text Boxes", "character.textbox"), line("refresh", "Check for Changes", "arrow.clockwise"),
+            line("versions", "Versions", "clock.arrow.circlepath"), line("compare", "Compare", "square.on.square"), line("refresh", "Check for Changes", "arrow.clockwise"),
         ]
         return shared(workspace).merging(["isEditing": yes(workspace.tool != nil), "publishInk": .string(canPublish ? "accent" : "mutedText"), "more": .array(more.map(CmsJSON.object))]) { $1 }
     }

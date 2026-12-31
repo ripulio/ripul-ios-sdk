@@ -247,6 +247,22 @@ final class CmsCalendarReportTests: XCTestCase {
         XCTAssertEqual(year.buckets(rows: rows, dateColumn: "day", valueColumn: "hours").last?.values, [14])
     }
 
+    /// `todayIcon: "none"` leaves out the way back to today, and with nothing else over the period's name its row goes too.
+    @MainActor func testAReportWithNothingOverItsPeriod() throws {
+        func bare(_ report: String, _ props: String = "{}") throws -> Bool {
+            let read = { (text: String) in try XCTUnwrap(JSONDecoder().decode(CmsJSON.self, from: Data(text.utf8)).objectValue) }
+            return CmsSimpleCalendarBlockView.isBare(try read(report), try read(props))
+        }
+        XCTAssertTrue(try bare(#"{"todayIcon":"none"}"#))
+        XCTAssertTrue(try bare(#"{"todayIcon":"none"}"#, #"{"headerActions":[]}"#))
+        XCTAssertFalse(try bare("{}"))
+        XCTAssertFalse(try bare(#"{"todayIcon":"date"}"#))
+        XCTAssertFalse(try bare(#"{"todayIcon":"none","key":{"title":"Key","groups":[]}}"#))
+        XCTAssertFalse(try bare(#"{"todayIcon":"none","titleQuery":"jobs","titleColumn":"name"}"#))
+        XCTAssertFalse(try bare(#"{"todayIcon":"none"}"#, #"{"headerSelection":{"querySlug":"jobs","labelColumn":"name"}}"#))
+        XCTAssertFalse(try bare(#"{"todayIcon":"none"}"#, #"{"headerActions":[{"icon":"menu","label":"Menu","actionType":"openSidebar"}]}"#))
+    }
+
     func testInvalidSeriesConfigFallsBackToOrdinaryTotals() {
         let item: CmsJSON = .object(["value": .string("a")])
         XCTAssertNil(CmsReportPeriod.Series(["items": .array([item])], params: [:]))

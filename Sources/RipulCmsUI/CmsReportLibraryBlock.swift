@@ -131,7 +131,7 @@ struct CmsReportLibraryBlockView: View {
                     }
                 }
             }
-            CmsSideBySide(spacing: style.number("buttons", "gap")) {
+            CmsSideBySide(spacing: style.number("buttons", "gap"), wraps: true) {
                 Button { open = k } label: { Label("Open full report", systemImage: "doc.richtext") }
                     .buttonStyle(CmsCardButtonStyle(look: "filled", style: style, accent: nil))
                 if k.report.table != nil {

@@ -157,6 +157,8 @@ struct CmsRaisedLabel: View {
 /// room for. Those that say which heading they belong under (`group`) stand under it, and a great many of them have a search over them.
 struct CmsChoiceGrid: View {
     let runtime: CmsRuntime
+    /// The form's: a raised card letters its fields' names in its own way.
+    let theme: CmsPortalTheme
     let input: CmsActionInputDef
     let options: [CmsFormChoice]
     var picture: CmsColumnPresentation? = nil
@@ -208,7 +210,7 @@ struct CmsChoiceGrid: View {
                 VStack(alignment: .leading, spacing: 10) {
                     heading(input.displayLabel)
                     #if os(iOS)
-                    CmsFormSearchField(theme: runtime.theme, text: $sought, focus: $searching, id: "Cms.recordForm.grid.search")
+                    CmsFormSearchField(theme: theme, text: $sought, focus: $searching, id: "Cms.recordForm.grid.search")
                     #endif
                 }
             }
@@ -221,18 +223,18 @@ struct CmsChoiceGrid: View {
                 }
             }
             if parts.isEmpty {
-                Text("Nothing is called “\(sought)”.").font(runtime.theme.words(.subheadline)).foregroundStyle(runtime.theme.textSecondary)
+                Text("Nothing is called “\(sought)”.").font(theme.words(.subheadline)).foregroundStyle(theme.textSecondary)
             }
         }
     }
 
     private func heading(_ words: String) -> some View {
-        Text(words).font(runtime.theme.font(size: 15, weight: .semibold, relativeTo: .subheadline)).foregroundStyle(runtime.theme.textSecondary)
+        Text(words).font(theme.font(size: 15, weight: .semibold, relativeTo: .subheadline)).foregroundStyle(theme.textSecondary)
             .accessibilityAddTraits(.isHeader)
     }
 
     private func tile(_ option: CmsFormChoice) -> some View {
-        let theme = runtime.theme, chosen = option.value == selection, own = runtime.color(chosenColour)
+        let chosen = option.value == selection, own = runtime.color(chosenColour)
         return Button { selection = option.value } label: {
             if input.choiceStyle == "iconGrid" {
                 let icon = option.icon ?? option.value
@@ -264,7 +266,6 @@ struct CmsChoiceGrid: View {
     }
 
     private var lines: some View {
-        let theme = runtime.theme
         let columns = Array(repeating: GridItem(.flexible(), spacing: 4), count: across)
         let shown = pictures && !unfolded ? Self.folded(options, across: across, chosen: selection) : options
         return VStack(alignment: .leading, spacing: 12) {
@@ -295,7 +296,6 @@ struct CmsChoiceGrid: View {
 
     @ViewBuilder
     private func face(_ option: CmsFormChoice, chosen: Bool) -> some View {
-        let theme = runtime.theme
         if let candidates = pictures ? picture?.pictureCandidates(option.row) : nil, !candidates.isEmpty {
             let tile = RoundedRectangle(cornerRadius: 10)
             CmsColumnPicture(candidates: candidates, size: 30, cornerRadius: 4)

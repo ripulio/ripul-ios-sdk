@@ -462,6 +462,7 @@ struct CmsActionButtonBlockView: View {
         .opacity(menuOpen ? 0 : 1)
         .accessibilityLabel(props.string("label") ?? "Add")
         .accessibilityHint(menu == nil ? "" : "Opens a menu")
+        .modifier(CmsPieceMark("button"))
         .cmsInspectorID("Cms.actionButton.floating")
         .overlay(alignment: .bottomTrailing) {
             if let note {
@@ -602,7 +603,7 @@ struct CmsActionButtonBlockView: View {
 
     @ViewBuilder
     private var content: some View {
-        presented(inlineContent)
+        presented(inlineContent.modifier(CmsPieceMark("button")))
     }
 
     private var inlineContent: some View {

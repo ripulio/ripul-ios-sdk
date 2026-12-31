@@ -84,15 +84,43 @@ extension SiteWorkspace {
 }
 
 extension SiteWorkspace {
-    /// A form brought up on the phone in hand as a card would open it, with nothing in it yet, and one of its boxes picked.
-    func bringUp(_ form: String, picking path: [SiteKey]) {
-        guard let phone = active, let runtime = phone.places.runtime else { return }
+    /// Go to one of the things that were put side by side: its page or its form is brought up on the phone in hand, and it is picked.
+    func bringUp(_ thing: SiteThing) {
         if !(tool is SiteBlocksTool) { use(tools.first { $0 is SiteBlocksTool }?.id) }
+        if let form = thing.home.form { bringUp(form, picking: thing) } else { bringUp(onPageOf: thing) }
+    }
+
+    /// A form, as a card would open it, with nothing in it yet.
+    private func bringUp(_ form: String, picking thing: SiteThing) {
+        guard let phone = active, let runtime = phone.places.runtime else { return }
         if phone.form?.slug != form { runtime.bringUp(form: form) }
         Task {
             for _ in 0..<60 where phone.form?.slug != form { try? await Task.sleep(for: .milliseconds(50)) }
             guard phone.form?.slug == form, tool is SiteBlocksTool else { return }
-            (editor.selection, editor.selectedPart) = (SiteBlockRef(form: form, over: phone.pageId), SitePart(path: path))
+            // A button at its foot is a part of no box: the form itself has what is said of it.
+            let isPart = editor.document.block(thing.home).map { CmsJSON.object($0)[thing.path] != nil } ?? false
+            (editor.selection, editor.selectedPart) = (SiteBlockRef(form: form, over: phone.pageId), isPart ? SitePart(path: thing.path) : nil)
+        }
+    }
+
+    /// A thing on a page. It is drawn while it is picked, whatever it waits for (`CmsBlockPlaces.hold`).
+    private func bringUp(onPageOf thing: SiteThing) {
+        guard let page = pages.first(where: { $0.id == thing.home.pageId }), let block = editor.document.block(thing.home) else { return }
+        show(page)
+        guard let phone = active else { return }
+        Task {
+            for _ in 0..<60 where phone.pageId != page.id || phone.form != nil { try? await Task.sleep(for: .milliseconds(50)) }
+            guard phone.pageId == page.id, tool is SiteBlocksTool else { return }
+            var part = SitePart(holding: thing.path, in: block)
+            if thing.path.count > 3, thing.path[1] == "items" {
+                part = SitePart(path: Array(thing.path[..<3]), kind: SiteItem.kind(in: thing.path))
+                if let at = thing.path.firstIndex(of: "variants"), thing.path.count > at + 1 { part?.look = CmsJSON.object(block)[Array(thing.path[...(at + 1)]) + ["name"]]?.stringValue }
+            }
+            (editor.selection, editor.selectedPart) = (thing.home, part)
+            guard let words = thing.words else { return }
+            // Once it is there its words are looked for on the page, and these are the ones that were meant.
+            try? await Task.sleep(for: .milliseconds(350))
+            if editor.selection == thing.home { look(at: words) }
         }
     }
 }

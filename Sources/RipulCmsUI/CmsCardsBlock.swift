@@ -805,7 +805,7 @@ struct CmsCardFace: View {
                         // Two thirds as wide as the card, so from under the middle of the first of three figures to the last's.
                         if buttons[0].look == "plain" { CmsShortRule().fill(style.theme.divider.opacity(0.4)).frame(height: 1).accessibilityHidden(true) }
                         ForEach(buttons.indices, id: \.self) { i in
-                            buttonsRow([buttons[i]], tone: tone, fullWidth: true)
+                            buttonsRow([buttons[i]], tone: tone, fullWidth: true, from: i)
                         }
                     }
                     .disabled(queryWaiting || failed != nil)
@@ -1062,6 +1062,7 @@ struct CmsCardFace: View {
         if let look = accessory.textLook {
             Button(accessory.label) { perform(accessory.action) }
                 .buttonStyle(CmsCardButtonStyle(look: look, style: style, accent: tone?.accent))
+                .modifier(CmsPieceMark("accessory"))
         } else {
             roundAccessory(accessory, tone: tone)
         }
@@ -1117,7 +1118,7 @@ struct CmsCardFace: View {
     // MARK: Buttons
 
     private func buttonsRow(_ buttons: [CmsCardButton], tone: CmsResolvedCardStyle.Tone?,
-                            fullWidth: Bool = false, equalWidth: Bool = false) -> some View {
+                            fullWidth: Bool = false, equalWidth: Bool = false, from: Int = 0) -> some View {
         let accent = tone?.accent ?? (fullWidth ? style.theme.color(role: .accent) : nil)
         let colour = accent ?? style.color("buttons", "color")
         let iconSize = style.number("buttons", "iconSize")
@@ -1163,13 +1164,13 @@ struct CmsCardFace: View {
             if equalWidth {
                 HStack(spacing: style.number("buttons", "gap")) {
                     ForEach(buttons.indices, id: \.self) { i in
-                        buildButton(buttons[i])
+                        buildButton(buttons[i]).modifier(CmsPieceMark("button.\(from + i)"))
                     }
                 }
             } else {
-                CmsSideBySide(spacing: style.number("buttons", "gap"), centred: centred, stacks: !buttons.contains { $0.look == "icon" }) {
+                CmsSideBySide(spacing: style.number("buttons", "gap"), centred: centred, stacks: !buttons.contains { $0.look == "icon" }, wraps: true) {
                     ForEach(buttons.indices, id: \.self) { i in
-                        buildButton(buttons[i])
+                        buildButton(buttons[i]).modifier(CmsPieceMark("button.\(from + i)"))
                     }
                 }
             }

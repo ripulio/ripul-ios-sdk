@@ -2002,6 +2002,7 @@ struct CmsRecordFormSheet: View {
                         .background(runtime.theme.paper, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
                 }
                 .buttonStyle(.plain)
+                .modifier(CmsPieceMark("action"))
                 .cmsInspectorID("Cms.recordForm.action")
             }
         }
@@ -2101,6 +2102,7 @@ struct CmsRecordFormSheet: View {
         }
         .buttonStyle(.plain)
         .disabled(running)
+        .modifier(CmsPieceMark("delete"))
         .cmsInspectorID("Cms.recordForm.delete")
     }
 
@@ -2279,7 +2281,7 @@ struct CmsRecordFormSheet: View {
             return input.listSubmitLabel?.replacingOccurrences(of: "{count}", with: String(items.count))
         }
         let label = updates?.review == nil ? countLabel ?? saveLabel : saveLabel
-        let enabled = !running && ready && loaded && (!reloadAfterSave || dirty) && !rests
+        let enabled = runtime.showsFormsReady || !running && ready && loaded && (!reloadAfterSave || dirty) && !rests
         // At the foot of a page, and not after its cards, it is as wide as they are.
         let compact = panelSections || (raisedCards && !(pinnedSave && presentation == .page)) || sheetFooter || inCardSave
         let explains = explainsSave && !rests
@@ -2296,6 +2298,7 @@ struct CmsRecordFormSheet: View {
         }
         // The system would make it paler still while it is off.
         .buttonStyle(CmsUndimmedButtonStyle()).disabled(!enabled && !explains)
+        .modifier(CmsPieceMark("save"))
         .cmsInspectorID("Cms.recordForm.save")
     }
 
@@ -2386,6 +2389,7 @@ struct CmsRecordFormSheet: View {
                 .foregroundStyle(runtime.theme.part(.formCancel) ?? runtime.theme.warning)
                 .frame(minHeight: 44)
                 .disabled(running)
+                .modifier(CmsPieceMark("cancel"))
                 .cmsInspectorID("Cms.recordForm.revert")
             } else if inCardSave || sheetFooter || raisedCards {
                 Button {
@@ -2395,8 +2399,9 @@ struct CmsRecordFormSheet: View {
                 }
                 .font(runtime.theme.font(size: 17, weight: raisedCards ? .semibold : .medium))
                 .foregroundStyle(runtime.theme.part(.formCancel) ?? runtime.theme.warning)
-                .opacity(rests ? 0.4 : 1)
+                .opacity(rests && !runtime.showsFormsReady ? 0.4 : 1)
                 .disabled(rests)
+                .modifier(CmsPieceMark("cancel"))
                 .cmsInspectorID("Cms.recordForm.cancel")
             }
             if panelSections || sheetFooter || raisedCards || (inCardSave && offersDeletion) {
@@ -2418,8 +2423,9 @@ struct CmsRecordFormSheet: View {
             }
             .frame(minWidth: 88, minHeight: 32)
         }
-        .cmsFormButton(runtime.theme, isOff: !enabled)
-        .disabled(rests || !explainsSave && (running || !enabled || !loaded || (reloadAfterSave && !dirty)))
+        .cmsFormButton(runtime.theme, isOff: !enabled && !runtime.showsFormsReady)
+        .disabled(!runtime.showsFormsReady && (rests || !explainsSave && (running || !enabled || !loaded || (reloadAfterSave && !dirty))))
+        .modifier(CmsPieceMark("save"))
         .cmsInspectorID("Cms.recordForm.save")
     }
 
@@ -2720,7 +2726,9 @@ struct CmsRecordFormSheet: View {
     private func raisedSection(_ section: CmsFormDef.Section, entries: [CmsFormDef.Item], at place: Int) -> some View {
         let words = resolvedSectionDescription(section)
         // On its card and not over it: one with words under it, a step's, and the first under a page's header, which that card cuts into.
-        let isOnCard = headingsInside || hasSteps || words != nil || (mastheadCardFill != nil && place == firstSection)
+        // Where that first one has a heading, the form's others have theirs where it does: one form had headings of two kinds.
+        let first = mastheadCardFill == nil ? nil : firstSection
+        let isOnCard = headingsInside || hasSteps || words != nil || place == first || first.flatMap { form?.sections[$0].heading } != nil
         // A message on its own is a line between the cards, and some lists draw each item as a card.
         let bare = entries.allSatisfy { if case .message = $0 { return true } else { return drawsCards($0) } }
         let sheet = inSheet
@@ -3279,7 +3287,8 @@ struct CmsRecordFormSheet: View {
             .frame(minWidth: inlineStepButton ? 88 : nil, maxWidth: inlineStepButton ? nil : .infinity, minHeight: 32)
         }
         .cmsFormButton(theme, isWide: !inlineStepButton)
-        .disabled(running || !loaded || blocked)
+        .disabled(!runtime.showsFormsReady && (running || !loaded || blocked))
+        .modifier(CmsPieceMark(last ? "save" : "next"))
         .padding(.horizontal, inlineStepButton ? 0 : 20)
         .padding(.vertical, inlineStepButton ? 0 : 12)
         .cmsInspectorID(last ? "Cms.recordForm.submit" : "Cms.recordForm.next")
@@ -4430,6 +4439,7 @@ struct CmsRecordFormSheet: View {
                         .frame(minHeight: onCards ? 44 : nil)
                         .contentShape(Rectangle())
                 }
+                .modifier(CmsPieceMark("add.\(input.name)"))
             }
         case .dates:
             dateSetField(input)
@@ -5245,7 +5255,7 @@ struct CmsRecordChoicePicker: View {
                               placeholder: input.placeholder, autoOpen: autoOpen && !fixed && !disabled, ownList: input.autoOpen == true,
                               adding: query?.create?.ask.map { .init(ask: $0, listParams: params, added: $added) })
         case "iconGrid", "colorGrid":
-            CmsChoiceGrid(runtime: runtime, input: input, options: options, picture: picture, selection: $selection, disabled: disabled,
+            CmsChoiceGrid(runtime: runtime, theme: theme, input: input, options: options, picture: picture, selection: $selection, disabled: disabled,
                           chosenColour: input.tile?.color.flatMap { formValues[$0]?.displayString })
         case "chips":
             CmsChipsChoicePicker(
