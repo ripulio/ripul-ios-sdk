@@ -70,6 +70,17 @@ struct CmsReviewTrigger {
         fixed = Set((raw["fixed"]?.arrayValue ?? []).compactMap(\.stringValue))
     }
 
+    /// The form's inputs as this page shows them. What is `fixed` has nothing to press, so a choice that stands in a capsule elsewhere
+    /// is a heading here: its picture, its label small, and what was chosen.
+    func drawn(_ inputs: [CmsActionInputDef]) -> [CmsActionInputDef] {
+        inputs.map { input in
+            guard fixed.contains(input.name), input.choiceStyle == "dropdown", input.look == "compactCapsule" else { return input }
+            var heading = input
+            heading.look = "header"
+            return heading
+        }
+    }
+
     func accepts(_ mutation: CmsMutationDef) -> Bool {
         guard let layout = mutation.action?.form else { return false }
         guard mutation.slug == form, layout.style == "singleCard", layout.steps.isEmpty else { return false }

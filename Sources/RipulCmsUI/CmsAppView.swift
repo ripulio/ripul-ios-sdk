@@ -976,7 +976,7 @@ private struct CmsAppTabsView: View {
         .modifier(CmsMutationAfterOverlay(runtime: runtime))
         // What an action is paid for with, before it runs (`action.payment`).
         .modifier(CmsPaymentStep(runtime: runtime))
-        .modifier(CmsRecordFormPresenter(runtime: runtime, request: $runtime.switchedForm))
+        .modifier(CmsRecordFormPresenter(runtime: runtime, request: $runtime.switchedForm, isApps: true))
         .modifier(CmsRunningActivitySync(runtime: runtime))
         .modifier(CmsWidgetSync(runtime: runtime))
         .modifier(CmsPlaceReminderSync(runtime: runtime))

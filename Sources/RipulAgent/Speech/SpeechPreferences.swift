@@ -166,8 +166,8 @@ public enum SpeechPreferences {
     public static let sayStopToInterruptKey = "voiceSayStopToInterrupt"
     public static var sayStopToInterrupt: Bool { store.bool(forKey: sayStopToInterruptKey) }
 
-    /// "apple" (default) or "elevenlabs". Profile ids use the web spelling
-    /// ("apple-native"), normalized here.
+    /// "apple" (default), "fluidaudio", "voxtral", or "elevenlabs".
+    /// Profile ids use the web spelling ("apple-native"), normalized here.
     public static var dictationProviderId: String {
         let fromProfile = activeProfile?.sttProviderId.map { $0 == "apple-native" ? "apple" : $0 }
         return resolve(profile: fromProfile, stored: store.string(forKey: dictationProviderKey), fallback: "apple")

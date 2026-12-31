@@ -387,7 +387,7 @@ public final class VoiceModeController: ObservableObject {
             // Check before activating the shared recording session as well as
             // inside each provider (which also protects dictation and fallback).
             try SpeechPrivacyRequirements.validate(
-                requiresSpeechRecognition: SpeechPreferences.dictationProviderId != "elevenlabs"
+                requiresSpeechRecognition: SpeechPreferences.dictationProviderId == "apple"
             )
         } catch {
             handleMicrophoneSetupFailure(error)

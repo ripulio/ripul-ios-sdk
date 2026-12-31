@@ -10,7 +10,17 @@ private struct CmsLeadingBackKey: EnvironmentKey {
     static let defaultValue: AnyView? = nil
 }
 
+private struct CmsTrailingCloseKey: EnvironmentKey {
+    static let defaultValue: AnyView? = nil
+}
+
 extension EnvironmentValues {
+    /// A page's own Close at the end of its title's row, where there is no way back but out: one of several to go through.
+    var cmsTrailingClose: AnyView? {
+        get { self[CmsTrailingCloseKey.self] }
+        set { self[CmsTrailingCloseKey.self] = newValue }
+    }
+
     var cmsLeadingBack: AnyView? {
         get { self[CmsLeadingBackKey.self] }
         set { self[CmsLeadingBackKey.self] = newValue }
@@ -196,6 +206,56 @@ struct CmsNavigationBack: ViewModifier {
         .accessibilityLabel("Back")
         .disabled(busy)
         .cmsInspectorID("Cms.masthead.backArrow")
+    }
+}
+
+/// Close on one of several to go through. Where a site has its title beside its own back arrow, this stands in the title's row as that
+/// arrow does, with the system's bar out of the way, so the page is as high as any other. Elsewhere it is a button of that bar.
+struct CmsTitleRowClose: ViewModifier {
+    let shown: Bool
+    let joinsTitle: Bool
+    let words: Color?
+    let busy: Bool
+    let close: () -> Void
+    @Environment(\.dynamicTypeSize) private var typeSize
+    @Environment(\.cmsBackArrow) private var image
+    @StoredDefault private var stored: String
+    private let site: CmsPortalThemeConfig?
+
+    init(runtime: CmsRuntime, shown: Bool, joinsTitle: Bool, words: Color?, busy: Bool, close: @escaping () -> Void) {
+        (self.shown, self.joinsTitle, self.words, self.busy, self.close) = (shown, joinsTitle, words, busy, close)
+        site = runtime.themeConfig
+        _stored = StoredDefault(wrappedValue: "", CmsMasthead.BackStyle.key(runtime.cmsId))
+    }
+
+    func body(content: Content) -> some View {
+        let joined = shown && joinsTitle && image != nil && CmsMasthead.BackStyle.of(site, viewer: stored) == .arrow && !typeSize.isAccessibilitySize
+        content
+            .environment(\.cmsTrailingClose, joined ? AnyView(cross) : nil)
+            .cmsHideBarForInlineBack(joined)
+            .toolbar {
+                if shown, !joined {
+                    ToolbarItem(placement: .confirmationAction) {
+                        Button(action: close) { Label("Close", systemImage: "xmark") }
+                            .disabled(busy)
+                            .cmsOnBand(words)
+                            .cmsInspectorID("Cms.recordForm.review.close")
+                    }
+                }
+            }
+    }
+
+    private var cross: some View {
+        Button(action: close) {
+            Image(systemName: "xmark").font(.system(size: 17, weight: .semibold)) // theme-exempt: an SF Symbol's size, not text
+                .frame(width: 44, height: 44)
+                .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .foregroundStyle(words.map(AnyShapeStyle.init) ?? AnyShapeStyle(.primary))
+        .accessibilityLabel("Close")
+        .disabled(busy)
+        .cmsInspectorID("Cms.recordForm.review.close")
     }
 }
 

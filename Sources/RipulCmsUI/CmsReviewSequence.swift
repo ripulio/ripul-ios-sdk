@@ -1,9 +1,11 @@
 import SwiftUI
 
 /// A review's records, one after another (`review.queueColumn`). They keep the order they had when it opened while each
-/// decision refreshes the query they came from, and each has a form and a revision of its own. A refusal stays put.
+/// decision refreshes the query they came from, and each has a form and a revision of its own: the form its own values choose, where
+/// there are `variants`. A refusal stays put.
 ///
-/// After a few saves in a row it can offer to save the rest at once (`review.batchFollowUp`).
+/// After a few saves in a row it can offer to save the rest at once (`review.batchFollowUp`), with the form the queue itself has. One
+/// that was changed first isn't counted: somebody who puts each right doesn't want them all saved as they are.
 struct CmsReviewSequence<Content: View>: View {
     @ObservedObject var runtime: CmsRuntime
     let spec: CmsRowFormSpec
@@ -12,6 +14,11 @@ struct CmsReviewSequence<Content: View>: View {
     let content: (CmsRecordFormRequest, CmsFormReviewItem) -> Content
     @Environment(\.dismiss) private var dismiss
     @State private var index = 0
+    /// The form on screen, one for as long as it is there: a form that reads its record first starts again for another request
+    /// (`CmsRecordLookup`), and this view is drawn again whenever anything on the site is.
+    @State private var current: CmsRecordFormRequest?
+    /// The next one, its record read while this one is on screen, so that it is there at once.
+    @State private var ahead: (place: Int, request: CmsRecordFormRequest)?
     @State private var inARow = 0
     /// Those saved together, which are not shown again.
     @State private var saved: Set<Int> = []
@@ -25,18 +32,42 @@ struct CmsReviewSequence<Content: View>: View {
         let item = CmsFormReviewItem(spec: review, context: review.contextColumn.flatMap { row.string($0) },
                                      progress: review.queueColumn == nil ? nil : "\(index + 1) of \(rows.count)", complete: next)
         NavigationStack {
-            content(CmsRecordFormRequest(spec: spec, row: row), item)
+            if let current { content(current, item) }
         }
         .id(index)
+        .onAppear { if current == nil { current = CmsRecordFormRequest(spec: spec, row: row) } }
+        .task(id: index) { await readAhead() }
         .cmsInteractiveDismissDisabled()
         .disabled(working != nil)
         .overlay { if let working { progress(working) } }
+        // The page that says a notice is under this one.
+        .overlay(alignment: .bottom) { CmsNoticeView(runtime: runtime) }
         .ripulAlert(words(review.followUp?.title) ?? "", isPresented: $asking) {
             Button(review.followUp?.cancelLabel ?? "Not now", role: .cancel) {}
             Button(words(review.followUp?.confirmLabel, one: review.followUp?.confirmLabelOne) ?? "") { saveRest() }
         } message: {
             Text(words(review.followUp?.message, one: review.followUp?.messageOne) ?? "")
         }
+    }
+
+    /// The next that is still waiting.
+    private var following: Int? { rows.indices.first { $0 > index && !saved.contains($0) } }
+
+    private func show(_ place: Int) {
+        current = ahead?.place == place ? ahead?.request : CmsRecordFormRequest(spec: spec, row: rows[place])
+        ahead = nil
+        index = place
+    }
+
+    private func readAhead() async {
+        guard let next = following else { return }
+        var request = CmsRecordFormRequest(spec: spec, row: rows[next])
+        guard let mutation = runtime.mutationDefs[request.spec.mutationSlug],
+              request.spec.source != nil || mutation.action?.form?.editSessionSlug != nil else { return }
+        // One that can't be read now is read again as it comes up, and says so there.
+        request.opened = try? await request.destination(mutation, client: runtime.client, runner: runtime.operationRunner, allowPrivate: false)
+        guard !Task.isCancelled, request.opened != nil else { return }
+        ahead = (next, request)
     }
 
     private func progress(_ working: (done: Int, of: Int)) -> some View {
@@ -56,10 +87,10 @@ struct CmsReviewSequence<Content: View>: View {
         review.followUp?.fill(text, one: one, count: max(1, rest.count), row: rows[index])
     }
 
-    private func next(_ wasSaved: Bool) {
-        inARow = wasSaved ? inARow + 1 : 0
-        guard let following = rows.indices.first(where: { $0 > index && !saved.contains($0) }) else { return dismiss() }
-        index = following
+    private func next(_ wasSaved: Bool, _ asItWas: Bool) {
+        inARow = CmsRowFormSpec.Review.FollowUp.count(inARow, saved: wasSaved, asItWas: asItWas)
+        guard let following else { return dismiss() }
+        show(following)
         guard let followUp = review.followUp, wasSaved, !asked, inARow >= followUp.threshold,
               runtime.conditionHolds(followUp.visibleWhen) else { return }
         asked = true
@@ -109,8 +140,8 @@ struct CmsReviewSequence<Content: View>: View {
         }
         // One that was refused stays on screen; otherwise the next that is still waiting, of any other kind.
         if count == 0 ? goesOn : saved.contains(index) {
-            guard count > 0, let following = rows.indices.first(where: { $0 > index && !saved.contains($0) }) else { return dismiss() }
-            index = following
+            guard count > 0, let following else { return dismiss() }
+            show(following)
         }
         inARow = 0
     }

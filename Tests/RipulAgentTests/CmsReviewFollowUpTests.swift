@@ -44,6 +44,46 @@ final class CmsReviewFollowUpTests: XCTestCase {
         XCTAssertNil(asked.fill(nil, count: 2, row: rows[0]))
     }
 
+    func testOneThatWasPutRightFirstIsNotCounted() {
+        XCTAssertEqual(FollowUp.count(0, saved: true, asItWas: true), 1)
+        XCTAssertEqual(FollowUp.count(1, saved: true, asItWas: false), 1)
+        XCTAssertEqual(FollowUp.count(1, saved: true, asItWas: true), 2)
+        XCTAssertEqual(FollowUp.count(2, saved: false, asItWas: true), 0, "kept as it is planned, say")
+    }
+
+    /// Each record of a queue takes the form its own values choose. The queue's own form is the one that saves the rest at once.
+    func testEachOfAQueueTakesTheFormThatIsItsOwn() throws {
+        func spec(_ queue: String?) throws -> CmsRowFormSpec {
+            let actions = [["label": "Leave it", "mutationSlug": "leave"]]
+            let review: [String: Any] = ["heading": "Waiting", "confirmation": "Sure?", "confirmLabel": "Leave it"].merging(queue.map { ["queueColumn": $0] } ?? [:]) { $1 }
+            let form: [String: Any] = ["mutationSlug": "approve", "actions": actions, "review": review,
+                                       "variants": [["when": ["column": "whole", "equals": "yes"], "mutationSlug": "approve_whole", "source": "entry", "actions": actions]]]
+            return try XCTUnwrap(CmsRowFormSpec(try JSONDecoder().decode(CmsJSON.self, from: JSONSerialization.data(withJSONObject: form))))
+        }
+        let opened = CmsRecordFormRequest(spec: try spec("waiting"), row: ["waiting": .array([])]).spec
+        XCTAssertEqual(opened.mutationSlug, "approve")
+        let whole = CmsRecordFormRequest(spec: opened, row: ["whole": .string("yes")]).spec
+        XCTAssertEqual([whole.mutationSlug, whole.source, whole.actions.first?.mutationSlug], ["approve_whole", "entry", "leave"])
+        XCTAssertTrue(whole.variants.isEmpty)
+        XCTAssertEqual(CmsRecordFormRequest(spec: opened, row: [:]).spec.mutationSlug, "approve")
+        // Any other form is chosen once, for the row that was tapped.
+        XCTAssertTrue(CmsRecordFormRequest(spec: try spec(nil), row: [:]).spec.variants.isEmpty)
+    }
+
+    /// A choice a review holds fixed is a heading, not a capsule with nothing to press. One of another look keeps it.
+    func testAFixedChoiceStandsAsAHeading() throws {
+        let trigger = try XCTUnwrap(CmsReviewTrigger(["sourceQuerySlug": .string("running"), "pendingReview": .object([
+            "mutationSlug": .string("edit"), "editSessionSlug": .string("finish"), "keyFields": .array([.string("id")]),
+            "when": .object(["column": .string("state"), "equals": .string("Ended")]), "fixed": .array([.string("job"), .string("place")])])]))
+        func choice(_ name: String, _ look: String) throws -> CmsActionInputDef {
+            let raw: [String: Any] = ["name": name, "type": "string", "choiceStyle": "dropdown", "look": look]
+            return try JSONDecoder().decode(CmsActionInputDef.self, from: JSONSerialization.data(withJSONObject: raw))
+        }
+        let drawn = trigger.drawn([try choice("job", "compactCapsule"), try choice("client", "compactCapsule"), try choice("place", "underline")])
+        XCTAssertEqual(drawn.map(\.look), ["header", "compactCapsule", "underline"])
+        XCTAssertEqual(drawn.map(\.name), ["job", "client", "place"])
+    }
+
     func testWhatIsLeftOut() throws {
         XCTAssertEqual(try followUp(["threshold": NSNull()])?.threshold, 2)
         XCTAssertEqual(try followUp(["threshold": 0])?.threshold, 1)

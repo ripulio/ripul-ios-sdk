@@ -55,7 +55,9 @@ struct DeviceSpeechKeySection: View {
                 do {
                     try DeviceSpeechCredentials.remove()
                     configured = false; draft = ""; voices = []; error = nil
-                    if BundledAgentRuntime.isEnabled { SpeechPreferences.store.set("apple", forKey: SpeechPreferences.dictationProviderKey) }
+                    if BundledAgentRuntime.isEnabled && SpeechPreferences.dictationProviderId == "elevenlabs" {
+                        SpeechPreferences.store.set("apple", forKey: SpeechPreferences.dictationProviderKey)
+                    }
                 } catch { self.error = error.localizedDescription }
             }
             Button("Cancel", role: .cancel) {}

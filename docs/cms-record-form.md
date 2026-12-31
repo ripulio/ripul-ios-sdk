@@ -60,7 +60,7 @@ The shapes and the expression language are the web's, settled in the plan ("Sett
   - On a single page with `style: "singleCard"` and `stepButtonPlacement: "inline"`, `revertOnCancel: true` disables Save until the draft changes. Cancel appears beside Save and restores the last saved values in place. Back still follows the form’s discard settings.
   - `submitWhenChanged: "off"` (SDK 0.10.29) keeps Cancel and Save on a single-screen form there from the start, dimmed and off until something changes. `true` leaves them out until then.
   - A section's `summary: { lines, total }` holds label, detail and amount lines, then the total. A line with `input` can be tapped to edit that input in a small sheet.
-  - On iOS, a summary input with `look: "amountPrompt"` opens a decimal alert. Its label, description, placeholder and optional currency prefix supply the prompt. Save writes a nonnegative amount with two fractional digits to the draft. Cancel preserves the previous value. When the input's `showWhen` condition fails, the summary stays readable without an edit action. A choice can use `optionsQuery.fills` to reset the amount on selection. Use a separate input for the original value when the receiving action needs to validate it.
+  - On iOS, a summary input with `look: "amountPrompt"` opens a decimal alert. Its label, description, placeholder and optional currency sign (`prefix`, or `prefixFrom` from SDK 0.10.31) supply the prompt, and what follows the last such sign in the line's `detail` is in the accent: it is what a tap changes. Save writes a nonnegative amount with two fractional digits to the draft. Cancel preserves the previous value. When the input's `showWhen` condition fails, the summary stays readable without an edit action. A choice can use `optionsQuery.fills` to reset the amount on selection. Use a separate input for the original value when the receiving action needs to validate it.
   - Inputs no section names follow in a last section. Inputs that `values` bound but no section names (the key) are sent but never shown. Without a layout, only `id` is kept back.
 - **Tiles in a row:**
   - A timestamp shows its time big over a short date, and a tap opens its picker (see below). An empty one reads "Add".
@@ -216,6 +216,10 @@ A list of hours has the same picker without its day, beside "Add another", or be
 **A list of hours saved a day at a time** (`timeRanges.batch`, `CmsRangeBatch`) says what became of each. One that got no answer is looked for on the next tap (`reconcile`), never sent again on that tap. If it isn't there, the form says "1 wasn’t saved. Save again to add it." (SDK 0.10.6; before, it said the service had declined it).
 
 **A review of one record** (`review` with no `queueColumn`) may have `load`, so it opens on the server's own copy of the record (SDK 0.10.6).
+
+**A form whose record comes from the site's library** (`source`, an edit session) says its mutation's `successMessage` once it is saved, as any other form does (SDK 0.10.31), and it can be one of a queue's: each record is read as it comes up (`review.queueColumn` with `variants`).
+
+**The app shows what a block on one of its pages opens** (from SDK 0.10.31): a form in a sheet, and a review. A block low on a page is unloaded once it is out of sight, and as the keyboard comes up over a form, the page under it is that much shorter, so a sheet of the block's own closed as somebody began to type. Something opened from inside a sheet, a cover or a pop-over still shows its own: the app can't while one is up (`cmsOverPage`, set by `cmsSheet`, `cmsCover` and `cmsPopover`).
 
 **A form's questions are asked at its root** (`activeAlert`), one alert for all of them. An alert takes the nearest tint where it is attached, and inside the form that is the fields' own (`cmsFormFields`, `form.selected`): a question attached beside its button has answers in that colour.
 

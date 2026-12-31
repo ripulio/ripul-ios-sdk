@@ -184,6 +184,7 @@ struct CmsMastheadBand: View {
     var trailingInset: CGFloat = 0
     #if os(iOS)
     @Environment(\.cmsLeadingBack) private var leadingBack
+    @Environment(\.cmsTrailingClose) private var trailingClose
     #endif
     var trailingSlot: AnyView? = nil
     var trailingBadge: AnyView? = nil
@@ -226,6 +227,14 @@ struct CmsMastheadBand: View {
     private var joined: Bool {
         #if os(iOS)
         leadingBack != nil
+        #else
+        false
+        #endif
+    }
+
+    private var closes: Bool {
+        #if os(iOS)
+        trailingClose != nil
         #else
         false
         #endif
@@ -285,6 +294,12 @@ struct CmsMastheadBand: View {
                 leadingBack.foregroundStyle(theme.color(role: style.text))
                 titleRow
             }
+        } else if let trailingClose {
+            HStack(spacing: 12) {
+                titleRow
+                Spacer(minLength: 0)
+                trailingClose
+            }
         } else { titleRow }
         #else
         titleRow
@@ -303,7 +318,7 @@ struct CmsMastheadBand: View {
         if useBar && style.barTitleLeading {
             // Keep the full width of the band. Centre both lines as one unit in
             // the same 44pt control row as Back. Newer bars leave space below it.
-            let bar = CmsMasthead.backRowInset, own = joined ? ownRow : nil
+            let bar = CmsMasthead.backRowInset, own = joined || closes ? ownRow : nil, aside = max(0, style.padding - Self.arrowInset)
             VStack(spacing: 8) {
                 CmsLendingRow(height: 44, lent: own == nil ? 0 : max(0, style.padding - 10)) {
                     leadingRow
@@ -311,8 +326,8 @@ struct CmsMastheadBand: View {
                         .frame(maxWidth: .infinity, alignment: .leading)
                         .frame(minHeight: 44, alignment: .center)
                 }
-                    .padding(.leading, own.map { max(0, style.padding - Self.arrowInset) + $0.leading } ?? 68)
-                    .padding(.trailing, max(trailingInset, style.padding) + (trailingInBar ? 48 : 0) + (own?.trailing ?? 0))
+                    .padding(.leading, own.map { (joined ? aside : CGFloat(style.padding)) + $0.leading } ?? 68)
+                    .padding(.trailing, (closes ? aside : max(trailingInset, style.padding)) + (trailingInBar ? 48 : 0) + (own?.trailing ?? 0))
                 bodySlot?.padding(.horizontal, style.padding)
             }
                 .toolbar {
@@ -887,6 +902,7 @@ struct CmsMastheadChrome: ViewModifier {
     @State private var viewport: CGFloat = 0
     #if os(iOS)
     @Environment(\.cmsLeadingBack) private var leadingBack
+    @Environment(\.cmsTrailingClose) private var trailingClose
     #endif
 
     /// A system inset grouped list's sides and corners (a Form's cards).
@@ -922,7 +938,7 @@ struct CmsMastheadChrome: ViewModifier {
                 }
             }
             #if os(iOS)
-            .contentShape(CmsBelowLine(cut: leadingBack == nil ? nil : max(0, bandHeight - style.overlap)))
+            .contentShape(CmsBelowLine(cut: leadingBack == nil && trailingClose == nil ? nil : max(0, bandHeight - style.overlap)))
             #endif
             .scrollContentBackground(.hidden)
             .environment(\.cmsScrollsOver, under ? 0 : max(0, bandHeight - style.overlap - listTopMargin))

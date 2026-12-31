@@ -222,7 +222,7 @@ struct CmsSimpleCalendarBlockView: View {
             afterDetails = nil
             DispatchQueue.main.asyncAfter(deadline: .now() + 0.4) { run() }
         }
-        .modifier(CmsRecordFormPresenter(runtime: runtime, request: $detailsForm, fromApp: onAppPage))
+        .modifier(CmsRecordFormPresenter(runtime: runtime, request: $detailsForm))
     }
 
     private var parameterId: String? {
@@ -1488,15 +1488,6 @@ struct CmsSimpleCalendarBlockView: View {
         /// Its day key (yyyy-MM-dd): the add form's `{day}`.
         let id: String
         let day: Date
-    }
-
-    /// The app draws this calendar's day for it (`cmsCalendarPanel`), so it can show its forms as well.
-    private var onAppPage: Bool {
-        #if os(iOS)
-        panelHost != nil
-        #else
-        false
-        #endif
     }
 
     private var usesDayPanel: Bool {

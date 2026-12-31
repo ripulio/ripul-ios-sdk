@@ -30,6 +30,8 @@ public struct VoiceSettingsScreen: View {
     /// silently ignoring them would read as a broken settings screen.
     private var isManaged: Bool { !BundledAgentRuntime.isEnabled && SpeechPreferences.isManagedByProfile }
     @State private var hasDeviceKey = DeviceSpeechCredentials.isConfigured
+    @ObservedObject private var fluidAudioStore = LocalStreamingSpeechProvider.fluidAudio.store
+    @ObservedObject private var voxtralStore = LocalStreamingSpeechProvider.voxtral.store
 
     /// What "no choice" means: the site key's model when its profile names
     /// one, otherwise the built-in default.
@@ -104,16 +106,28 @@ public struct VoiceSettingsScreen: View {
             Section {
                 RipulPicker(selection: $chatDictationProvider) {
                     Text("Apple (on-device)").tag("apple")
+                    if fluidAudioStore.isAvailable || chatDictationProvider == LocalStreamingSpeechProvider.fluidAudioID {
+                        Text("FluidAudio (Nemotron 0.6B)").tag(LocalStreamingSpeechProvider.fluidAudioID)
+                    }
+                    if voxtralStore.isAvailable || chatDictationProvider == LocalStreamingSpeechProvider.voxtralID {
+                        Text("Voxtral Realtime 4B (MLX)").tag(LocalStreamingSpeechProvider.voxtralID)
+                    }
                     Text("ElevenLabs").tag("elevenlabs")
                         .disabled(BundledAgentRuntime.isEnabled && !hasDeviceKey)
                 } label: {
                     Label("Dictation provider", systemImage: "mic.badge.plus")
                 }
                 .uiKitIdentifier("VoiceSettingsScreen.dictationProvider")
+
+                if chatDictationProvider == LocalStreamingSpeechProvider.fluidAudioID && fluidAudioStore.isAvailable {
+                    LocalSTTModelStatusRow(store: fluidAudioStore)
+                } else if chatDictationProvider == LocalStreamingSpeechProvider.voxtralID && voxtralStore.isAvailable {
+                    LocalSTTModelStatusRow(store: voxtralStore)
+                }
             } header: { RipulSectionHeader {
                 Text("Recognition")
             } } footer: { RipulSectionFooter {
-                Text("Apple runs on-device and works offline; ElevenLabs uses cloud transcription. Your choice is saved in this app and is not synced to other apps or devices.")
+                Text("Apple, FluidAudio, and Voxtral run locally on this device; ElevenLabs uses cloud transcription. Local models download on demand. Your choice is saved in this app and is not synced to other apps or devices.")
             } }.ripulThemedListRows()
             .disabled(isManaged)
 
@@ -125,7 +139,7 @@ public struct VoiceSettingsScreen: View {
             } header: { RipulSectionHeader {
                 Text("Key terms")
             } } footer: { RipulSectionFooter {
-                Text("Comma-separated names and jargon the recognizer should prefer — product names, technical terms. Applies to ElevenLabs recognition.")
+                Text("Comma-separated names and jargon the recognizer should prefer — product names, technical terms. Applies to ElevenLabs and FluidAudio recognition.")
             } }.ripulThemedListRows()
             .disabled(isManaged)
 
@@ -322,6 +336,65 @@ private struct PhononModelStatusRow: View {
             }
         }
         .uiKitIdentifier("VoiceSettingsScreen.phononStatus")
+        .onAppear { store.refreshStatus() }
+    }
+}
+
+@available(iOS 26.0, macOS 26.0, *)
+private struct LocalSTTModelStatusRow: View {
+    @ObservedObject var store: LocalSTTModelStore
+
+    var body: some View {
+        HStack(spacing: 10) {
+            switch store.status {
+            case .notInstalled:
+                VStack(alignment: .leading, spacing: 2) {
+                    Label(store.modelDisplayName, systemImage: "arrow.down.circle")
+                    Text(store.sizeHint)
+                        .font(.ripul(.caption))
+                        .foregroundStyle(.ripul(.textSecondary))
+                }
+                Spacer()
+                Button("Download") {
+                    Task { try? await store.ensureInstalled() }
+                }
+                .uiKitIdentifier("VoiceSettingsScreen.localSTTDownload.\(store.id)")
+            case .downloading(let progress):
+                Label("Downloading \(store.modelDisplayName)…", systemImage: "arrow.down.circle")
+                Spacer()
+                if progress > 0 {
+                    Text("\(Int((progress * 100).rounded()))%")
+                        .font(.ripul(.caption))
+                        .foregroundStyle(.ripul(.textSecondary))
+                        .monospacedDigit()
+                } else {
+                    ProgressView()
+                }
+            case .loading:
+                Label("Loading \(store.modelDisplayName)…", systemImage: "cpu")
+                Spacer()
+                ProgressView()
+            case .ready:
+                Label(store.modelDisplayName, systemImage: "checkmark.circle.fill")
+                Spacer()
+                Text("Installed on device")
+                    .font(.ripul(.caption))
+                    .foregroundStyle(.ripul(.textSecondary))
+            case .failed(let message):
+                VStack(alignment: .leading, spacing: 2) {
+                    Label("\(store.modelDisplayName) setup failed", systemImage: "exclamationmark.triangle")
+                        .foregroundStyle(.ripul(.danger))
+                    Text(message)
+                        .font(.ripul(.caption))
+                        .foregroundStyle(.ripul(.textSecondary))
+                }
+                Spacer()
+                Button("Retry") {
+                    Task { try? await store.ensureInstalled() }
+                }
+            }
+        }
+        .uiKitIdentifier("VoiceSettingsScreen.localSTTStatus.\(store.id)")
         .onAppear { store.refreshStatus() }
     }
 }

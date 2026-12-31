@@ -176,7 +176,7 @@ final class AnswerCardDictationController: ObservableObject {
         NativeChatReadAloudController.shared.stop()
 
         do {
-            try privacyValidator(SpeechPreferences.dictationProviderId != "elevenlabs")
+            try privacyValidator(SpeechPreferences.dictationProviderId == "apple")
         } catch {
             microphoneWarning = error.localizedDescription
             return

@@ -32,12 +32,11 @@ public struct SpeechSandboxScreen: View {
     public var body: some View {
         Form {
             Section(themed: "Provider") {
-                Picker("Provider", selection: $selectedProviderId) {
+                RipulPicker("Provider", selection: $selectedProviderId) {
                     ForEach(providers, id: \.id) { p in
                         Text(p.label).tag(p.id)
                     }
                 }
-                .pickerStyle(.segmented)
                 .uiKitIdentifier("SpeechSandboxScreen.providerPicker")
             }.ripulThemedListRows()
 
@@ -111,11 +110,18 @@ public struct SpeechSandboxScreen: View {
         .formStyle(.grouped)
         #endif
         .task {
-            providers = [
+            var list: [any NativeSpeechProviding] = [
                 PhononNativeSpeechProvider.shared,
                 NativeSpeechProviderFactory.elevenLabs(tokenProvider: tokenProvider),
                 AppleSpeechProvider(),
             ]
+            if LocalStreamingSpeechProvider.fluidAudio.isAvailable {
+                list.append(LocalStreamingSpeechProvider.fluidAudio)
+            }
+            if LocalStreamingSpeechProvider.voxtral.isAvailable {
+                list.append(LocalStreamingSpeechProvider.voxtral)
+            }
+            providers = list
             await loadVoices()
         }
         .onChange(of: selectedProviderId) {

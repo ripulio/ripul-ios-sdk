@@ -14,11 +14,25 @@ public enum NativeSpeechProviderFactory {
     }
     public static func dictation(tokenProvider: @escaping () -> String?,
                                  tokenRefresher: (() async -> String?)? = nil) -> any NativeSpeechProviding {
-        if SpeechPreferences.dictationProviderId == "elevenlabs",
-           !BundledAgentRuntime.isEnabled || DeviceSpeechCredentials.isConfigured {
-            return elevenLabs(tokenProvider: tokenProvider, tokenRefresher: tokenRefresher)
+        switch SpeechPreferences.dictationProviderId {
+        case LocalStreamingSpeechProvider.voxtralID:
+            if LocalStreamingSpeechProvider.voxtral.isAvailable {
+                return LocalStreamingSpeechProvider.voxtral
+            }
+            return AppleSpeechProvider()
+        case LocalStreamingSpeechProvider.fluidAudioID:
+            if LocalStreamingSpeechProvider.fluidAudio.isAvailable {
+                return LocalStreamingSpeechProvider.fluidAudio
+            }
+            return AppleSpeechProvider()
+        case "elevenlabs":
+            if !BundledAgentRuntime.isEnabled || DeviceSpeechCredentials.isConfigured {
+                return elevenLabs(tokenProvider: tokenProvider, tokenRefresher: tokenRefresher)
+            }
+            return AppleSpeechProvider()
+        default:
+            return AppleSpeechProvider()
         }
-        return AppleSpeechProvider()
     }
     public static func speaking(tokenProvider: @escaping () -> String?,
                                 tokenRefresher: (() async -> String?)? = nil) -> any NativeSpeechProviding {

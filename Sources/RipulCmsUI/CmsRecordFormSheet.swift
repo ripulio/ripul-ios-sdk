@@ -320,8 +320,8 @@ struct CmsFormReviewItem {
     let spec: CmsRowFormSpec.Review
     let context: String?
     let progress: String?
-    /// Goes on to the next: whether this one was saved, or another of its actions was run.
-    let complete: (_ saved: Bool) -> Void
+    /// Goes on to the next: whether this one was saved, or another of its actions was run, and whether nothing on it was changed.
+    let complete: (_ saved: Bool, _ asItWas: Bool) -> Void
 }
 
 public extension CmsActionForm {
@@ -611,7 +611,7 @@ struct CmsRecordFormSheet: View {
         self.readOnly = readOnly
         self.locked = readOnly == nil ? locked : nil
         self.updates = readOnly == nil && (updates?.save != nil || mutation.action?.form?.revertOnCancel == true) ? updates : nil
-        self.inputs = inputs
+        self.inputs = reviewPage?.drawn(inputs) ?? inputs
         self.titleOverride = titleOverride
         self.deleteMutation = deleteMutation
         self.deleteLabel = updates?.review?.definition.delete?.label ?? deleteLabel ?? mutation.action?.form?.delete?.label ?? "Delete"
@@ -836,10 +836,10 @@ struct CmsRecordFormSheet: View {
         .disabled(running)
     }
 
-    private func finishRecord() {
+    private func finishRecord(asItWas: Bool = false) {
         hold.end()
         if inline { baseline = draft; return }
-        if let reviewItem { reviewItem.complete(true) }
+        if let reviewItem { reviewItem.complete(true, asItWas) }
         else { close(dismissingParent: form?.dismissParentOnSave) }
     }
     private var reloadAfterSave: Bool { form?.stayOpenOnSave == true && load != nil && !hasSteps }
@@ -1658,6 +1658,9 @@ struct CmsRecordFormSheet: View {
                                     busy: position == 0 && running,
                                     confirm: position == 0 && (interceptBack || reviewItem != nil || updates?.review != nil) ? exitReview : nil,
                                     back: position > 0 ? { stepBack(from: position) } : nil))
+        .modifier(CmsTitleRowClose(runtime: runtime, shown: presentation == .page && reviewItem?.progress != nil,
+                                   joinsTitle: mastheadStyle.leadingTitle && form?.mastheadOff != true && (!showSubmit || inlineSave),
+                                   words: mastheadStyle.lightStatusBar ? bandText : nil, busy: running, close: exitReview))
         .navigationDestination(item: $previewAttachment) { item in
             CmsAttachmentPreview(item: item)
                 .navigationTitle(item.name)
@@ -1691,14 +1694,15 @@ struct CmsRecordFormSheet: View {
             if raisedCards && inSheet {
                 CmsSheetTitle(title: title, theme: runtime.theme)
             }
+            #if !os(iOS)
             if let reviewItem, reviewItem.progress != nil {
                 ToolbarItem(placement: .confirmationAction) {
                     Button(action: exitReview) { Label("Close", systemImage: "xmark") }
                         .disabled(running)
-                        .cmsOnBand(mastheadStyle.lightStatusBar ? bandText : nil)
                         .cmsInspectorID("Cms.recordForm.review.close")
                 }
             }
+            #endif
             if position == 0 && presentation == .sheet && !sheetFooter && (!inCardSave || reviewing) {
                 ToolbarItem(placement: .cancellationAction) {
                     Button("Cancel") { if leavingAsks { requestDiscard() } else { close() } }
@@ -2299,16 +2303,16 @@ struct CmsRecordFormSheet: View {
         HStack(alignment: .top, spacing: 8) {
             VStack(alignment: .leading, spacing: 5) {
                 if let label = item.spec.contextLabel {
-                    Text(label).font(runtime.theme.lettered(.formSmallPrint, runtime.theme.font(size: 13, weight: .regular))).foregroundStyle(runtime.theme.formSmallPrint(runtime.theme.textSecondary))
+                    Text(label).font(runtime.theme.lettered(.formSmallPrint, runtime.theme.font(size: 15, weight: .regular))).foregroundStyle(runtime.theme.formSmallPrint(runtime.theme.textSecondary))
                 }
                 if let context = item.context {
-                    Text(context).font(runtime.theme.font(size: 15, weight: .semibold))
+                    Text(context).font(runtime.theme.font(size: 17, weight: .semibold))
                 }
             }
             Spacer(minLength: 0)
             VStack(alignment: .trailing, spacing: 5) {
-                Text(item.spec.heading).font(runtime.theme.font(size: 15, weight: .semibold))
-                if let progress = item.progress { Text(progress).font(runtime.theme.font(size: 13, weight: .regular)) }
+                Text(item.spec.heading).font(runtime.theme.font(size: 17, weight: .semibold))
+                if let progress = item.progress { Text(progress).font(runtime.theme.font(size: 15, weight: .regular)) }
             }
             .multilineTextAlignment(.trailing)
             .foregroundStyle(runtime.theme.warning)
@@ -2363,12 +2367,16 @@ struct CmsRecordFormSheet: View {
             } else if let reviewItem, let action = actions.first {
                 Button { activeAlert = .confirmAlternative(reviewItem.spec.confirmation) } label: {
                     Text(action.label)
-                        .font(runtime.theme.font(size: 13, weight: .semibold))
+                        .font(runtime.theme.font(size: 15, weight: .semibold))
                         .foregroundStyle(runtime.theme.warning)
                         .multilineTextAlignment(.center)
                         .fixedSize(horizontal: false, vertical: true)
-                        .frame(maxWidth: .infinity, minHeight: 44)
+                        .frame(minHeight: 44)
+                        .contentShape(Rectangle())
                 }
+                // Beside a button that has the page's own weight: a few words of its own, over two lines when they are many.
+                .frame(maxWidth: 128, alignment: .leading)
+                .frame(maxWidth: .infinity, alignment: .leading)
                 .buttonStyle(.plain)
                 .disabled(running || !loaded)
                 .cmsInspectorID("Cms.recordForm.review.alternative")
@@ -3552,6 +3560,7 @@ struct CmsRecordFormSheet: View {
         activeAlert = nil
         failure = nil
         running = true
+        let asItWas = !dirty
         Task {
             if let field = rangeField {
                 await submitRanges(field)
@@ -3564,7 +3573,8 @@ struct CmsRecordFormSheet: View {
                     let receipt = try await save(params)
                     accept(receipt, restoring: false)
                     restoreRequired = false
-                    finishRecord()
+                    if updates?.review == nil, let said = mutation.successMessage, !said.isEmpty { runtime.showNotice(said) }
+                    finishRecord(asItWas: asItWas)
                     if updates?.review != nil { follow(reviewPage?.save, result: receipt.reply) }
                 } catch {
                     if let receipt = await updates?.review?.lastUpdate() {
@@ -3604,7 +3614,7 @@ struct CmsRecordFormSheet: View {
                 loaded = false
                 await runLoad()
             } else {
-                finishRecord()
+                finishRecord(asItWas: asItWas)
             }
         }
     }
@@ -3616,7 +3626,7 @@ struct CmsRecordFormSheet: View {
             let refusal = await run(recordValues)
             running = false
             if let refusal { failure = refusal }
-            else if let reviewItem { reviewItem.complete(false) }
+            else if let reviewItem { reviewItem.complete(false, true) }
             else { close() }
         }
     }
@@ -4092,7 +4102,7 @@ struct CmsRecordFormSheet: View {
         let content = Group {
             if panelSections {
                 // The rows of the list beside it (CmsAmountList).
-                CmsAmountLine(name: line.label, detail: line.detail, accent: isPrompt ? changed(line.detail, prefix: editable?.prefix) : nil,
+                CmsAmountLine(name: line.label, detail: line.detail, accent: isPrompt ? changed(line.detail, prefix: editable.flatMap(sign)) : nil,
                               amount: line.amount, editable: editable != nil, isTotal: bold, theme: theme)
                     .frame(minHeight: 48)
             } else {
@@ -4101,7 +4111,7 @@ struct CmsRecordFormSheet: View {
                         Text(line.label).font(theme.lettered(bold ? .formHeading : .formSum, theme.font(.body, weight: bold ? .bold : .regular)))
                             .foregroundStyle(theme.part(bold ? .formHeading : .formSum) ?? Color.ripul(.text))
                         if let detail = line.detail {
-                            Text(CmsAmountLine.accented(detail, end: isPrompt ? changed(detail, prefix: editable?.prefix) : nil, theme.accent))
+                            Text(CmsAmountLine.accented(detail, end: isPrompt ? changed(detail, prefix: editable.flatMap(sign)) : nil, theme.accent))
                                 .font(theme.lettered(.formHint, theme.words(.footnote))).foregroundStyle(theme.formHint(Color.ripul(.textSecondary)))
                         }
                     }
@@ -4117,7 +4127,7 @@ struct CmsRecordFormSheet: View {
         }
         return Group {
             if let editable, isPrompt {
-                CmsSummaryAmountButton(input: editable, value: textBinding(editable.name), label: content)
+                CmsSummaryAmountButton(input: editable, sign: sign(editable), value: textBinding(editable.name), label: content)
             } else if let editable {
                 Button { editingInput = editable.name } label: { content.contentShape(Rectangle()) }.buttonStyle(.plain)
             } else {
@@ -4125,6 +4135,11 @@ struct CmsRecordFormSheet: View {
             }
         }
         .cmsInspectorID(bold ? "Cms.recordForm.total" : "Cms.recordForm.summaryLine")
+    }
+
+    /// What stands before an amount: the field's own, or the sign of the account's currency (`prefixFrom`).
+    private func sign(_ input: CmsActionInputDef) -> String? {
+        input.prefixFrom.map { values.text($0, format: nil) }.flatMap { $0.isEmpty ? nil : $0 } ?? input.prefix
     }
 
     /// The part of a line's detail that a tap on it changes: the last amount in it.
@@ -4515,7 +4530,7 @@ struct CmsRecordFormSheet: View {
                     suggestions: control == .text || input.suggestionStyle == "menu" ? textSuggestions(for: input) : [],
                     suggestionStyle: input.suggestionStyle,
                     suggestionsTitle: input.suggestionsTitle,
-                    prefix: input.prefixFrom.map { values.text($0, format: nil) }.flatMap { $0.isEmpty ? nil : $0 } ?? input.prefix,
+                    prefix: sign(input),
                     suffix: input.suffix,
                     underlined: input.look == "underline",
                     raised: raisedCards,
@@ -5747,17 +5762,18 @@ private struct CmsTypedPicture: View {
 /// leave the receipt, dependent lists and the form's dirty state untouched.
 private struct CmsSummaryAmountButton<Label: View>: View {
     let input: CmsActionInputDef
+    let sign: String?
     @Binding var value: String
     let label: Label
     @State private var presented = false
     @State private var draft = ""
 
-    private var amount: String? { CmsAmountList.promptValue(draft, prefix: input.prefix) }
+    private var amount: String? { CmsAmountList.promptValue(draft, prefix: sign) }
 
     var body: some View {
         Button {
-            let initial = CmsAmountList.promptValue(value, prefix: input.prefix) ?? value
-            draft = initial.isEmpty ? "" : (input.prefix ?? "") + initial
+            let initial = CmsAmountList.promptValue(value, prefix: sign) ?? value
+            draft = initial.isEmpty ? "" : (sign ?? "") + initial
             presented = true
         } label: {
             label.frame(minHeight: 44).contentShape(Rectangle())
@@ -5888,9 +5904,10 @@ struct CmsFormPageChrome: ViewModifier {
 struct CmsRecordFormPresenter: ViewModifier {
     @ObservedObject var runtime: CmsRuntime
     @Binding var request: CmsRecordFormRequest?
-    /// The app shows the sheet, not this block. A calendar is drawn afresh as the keyboard comes, and a sheet of its own closed
-    /// with nothing typed. Only for a block on one of the app's pages: from inside another sheet the app can show none.
-    var fromApp = false
+    /// The app's own, which shows what the blocks on its pages open. A block goes as soon as it is out of sight, and as the keyboard
+    /// comes up over a form the page under it is that much shorter: a sheet or a review of the block's own closed with nothing typed.
+    var isApps = false
+    @Environment(\.cmsOverPage) private var overPage
     @State private var sheetRequest: CmsRecordFormRequest?
     @State private var reviewRequest: CmsRecordFormRequest?
 
@@ -5981,7 +5998,7 @@ struct CmsRecordFormPresenter: ViewModifier {
                 runtime.showNotice("This review is unavailable.")
                 return
             }
-            reviewRequest = request
+            if appShowsIt { runtime.switchedForm = request } else { reviewRequest = request }
             return
         }
         if CmsMasthead.presentation(of: form, runtime: runtime) == .page || runtime.formsArePages, let push = runtime.pushFormPage {
@@ -5993,12 +6010,11 @@ struct CmsRecordFormPresenter: ViewModifier {
             }
             if pushed { return }
         }
-        if fromApp, runtime.pushFormPage != nil {
-            runtime.switchedForm = request
-            return
-        }
-        sheetRequest = request
+        if appShowsIt { runtime.switchedForm = request } else { sheetRequest = request }
     }
+
+    /// The app can, and this isn't it, nor inside something it would have to come up over.
+    private var appShowsIt: Bool { !isApps && !overPage && runtime.pushFormPage != nil }
 
     /// The other presentation, remembered on this device, with what was typed.
     private func flip(_ request: CmsRecordFormRequest, from current: CmsMasthead.Presentation, snapshot: CmsRecordFormRequest.Snapshot) {

@@ -567,6 +567,12 @@ public struct CmsRowFormSpec: Equatable {
                 visibleWhen = o.object("visibleWhen")
             }
 
+            /// How many have been saved one after another as they were. One that was put right first isn't counted, and one that
+            /// had another action starts the count again.
+            static func count(_ before: Int, saved: Bool, asItWas: Bool) -> Int {
+                saved ? before + (asItWas ? 1 : 0) : 0
+            }
+
             /// The places in `rows` still waiting that go with the one at `index`, itself first.
             func rest(_ rows: [[String: CmsJSON]], from index: Int, without saved: Set<Int>) -> [Int] {
                 guard let restBy, rows.indices.contains(index) else { return [] }
@@ -758,7 +764,8 @@ public struct CmsRowFormSpec: Equatable {
            let match = variants.first(where: { $0.when.holds(row) }) {
             selected = match.form
         }
-        selected.variants = []
+        // The records of a queue each take the form that is theirs, as they come up (CmsReviewSequence).
+        if selected.review?.queueColumn == nil { selected.variants = [] }
         if !selected.isReadOnly, let view = selected.readOnly, let open = view.open, view.when.holds(row) {
             // The form as it is for editing. What is still open is saved as any change is, and nothing else can be sent.
             selected.locked = Locked(open: Set(open), note: view.note)

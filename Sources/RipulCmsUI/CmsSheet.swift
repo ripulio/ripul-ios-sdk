@@ -1,23 +1,39 @@
 import SwiftUI
 
+private struct CmsOverPageKey: EnvironmentKey {
+    static let defaultValue = false
+}
+
+extension EnvironmentValues {
+    /// In a sheet, a cover or a pop-over. The app can show nothing of its own while one is up, so what is in it shows its own.
+    var cmsOverPage: Bool {
+        get { self[CmsOverPageKey.self] }
+        set { self[CmsOverPageKey.self] = newValue }
+    }
+}
+
+private extension View {
+    func cmsOverPage() -> some View { environment(\.cmsOverPage, true) }
+}
+
 extension View {
     /// A sheet a site opens: `ripulSheet`, and on a phone in Sites the same one drawn on that phone. Such a phone is a view in
     /// an app, and iOS would bring its sheet up over the whole of the real screen.
     package func cmsSheet<Inside: View>(isPresented: Binding<Bool>, size: RipulSheetSize = .page, onDismiss: (() -> Void)? = nil,
                                 @ViewBuilder content: @escaping () -> Inside) -> some View {
         #if os(iOS) && !targetEnvironment(macCatalyst)
-        modifier(CmsSheet(isPresented: isPresented, size: size, onDismiss: onDismiss, inside: content))
+        modifier(CmsSheet(isPresented: isPresented, size: size, onDismiss: onDismiss) { content().cmsOverPage() })
         #else
-        ripulSheet(isPresented: isPresented, size: size, onDismiss: onDismiss, content: content)
+        ripulSheet(isPresented: isPresented, size: size, onDismiss: onDismiss) { content().cmsOverPage() }
         #endif
     }
 
     package func cmsSheet<Item: Identifiable, Inside: View>(item: Binding<Item?>, size: RipulSheetSize = .page, onDismiss: (() -> Void)? = nil,
                                                     @ViewBuilder content: @escaping (Item) -> Inside) -> some View {
         #if os(iOS) && !targetEnvironment(macCatalyst)
-        modifier(CmsSheetOfItem(item: item, size: size, onDismiss: onDismiss, inside: content))
+        modifier(CmsSheetOfItem(item: item, size: size, onDismiss: onDismiss) { content($0).cmsOverPage() })
         #else
-        ripulSheet(item: item, size: size, onDismiss: onDismiss, content: content)
+        ripulSheet(item: item, size: size, onDismiss: onDismiss) { content($0).cmsOverPage() }
         #endif
     }
 
@@ -25,17 +41,17 @@ extension View {
     /// A page a site opens over the whole screen: iOS's cover, and on a phone in Sites the whole of that phone.
     func cmsCover<Inside: View>(isPresented: Binding<Bool>, @ViewBuilder content: @escaping () -> Inside) -> some View {
         #if targetEnvironment(macCatalyst)
-        fullScreenCover(isPresented: isPresented, content: content)
+        fullScreenCover(isPresented: isPresented) { content().cmsOverPage() }
         #else
-        modifier(CmsCover(isPresented: isPresented, inside: content))
+        modifier(CmsCover(isPresented: isPresented) { content().cmsOverPage() })
         #endif
     }
 
     func cmsCover<Item: Identifiable, Inside: View>(item: Binding<Item?>, @ViewBuilder content: @escaping (Item) -> Inside) -> some View {
         #if targetEnvironment(macCatalyst)
-        fullScreenCover(item: item, content: content)
+        fullScreenCover(item: item) { content($0).cmsOverPage() }
         #else
-        modifier(CmsCoverOfItem(item: item, inside: content))
+        modifier(CmsCoverOfItem(item: item) { content($0).cmsOverPage() })
         #endif
     }
     #endif
@@ -43,26 +59,26 @@ extension View {
     /// A pop-over a site opens, and one on a phone too: iOS's, and on a phone in Sites one drawn there, beside what opened it.
     func cmsPopover<Inside: View>(isPresented: Binding<Bool>, arrowEdge: Edge? = nil, @ViewBuilder content: @escaping () -> Inside) -> some View {
         #if os(iOS) && !targetEnvironment(macCatalyst)
-        modifier(CmsPopover(isPresented: isPresented, arrowEdge: arrowEdge, inside: content))
+        modifier(CmsPopover(isPresented: isPresented, arrowEdge: arrowEdge) { content().cmsOverPage() })
         #else
-        popover(isPresented: isPresented, arrowEdge: arrowEdge) { content().presentationCompactAdaptation(.popover) }
+        popover(isPresented: isPresented, arrowEdge: arrowEdge) { content().cmsOverPage().presentationCompactAdaptation(.popover) }
         #endif
     }
 
     func cmsPopover<Item: Identifiable, Inside: View>(item: Binding<Item?>, arrowEdge: Edge? = nil, @ViewBuilder content: @escaping (Item) -> Inside) -> some View {
         #if os(iOS) && !targetEnvironment(macCatalyst)
-        modifier(CmsPopoverOfItem(item: item, arrowEdge: arrowEdge, inside: content))
+        modifier(CmsPopoverOfItem(item: item, arrowEdge: arrowEdge) { content($0).cmsOverPage() })
         #else
-        popover(item: item, arrowEdge: arrowEdge) { content($0).presentationCompactAdaptation(.popover) }
+        popover(item: item, arrowEdge: arrowEdge) { content($0).cmsOverPage().presentationCompactAdaptation(.popover) }
         #endif
     }
 
     /// One beside a part of what opens it: `rect`, in that view's own points.
     func cmsPopover<Item: Identifiable, Inside: View>(item: Binding<Item?>, from rect: CGRect, @ViewBuilder content: @escaping (Item) -> Inside) -> some View {
         #if os(iOS) && !targetEnvironment(macCatalyst)
-        modifier(CmsPopoverFromPart(item: item, rect: rect, inside: content))
+        modifier(CmsPopoverFromPart(item: item, rect: rect) { content($0).cmsOverPage() })
         #else
-        popover(item: item, attachmentAnchor: .rect(.rect(rect)), content: content)
+        popover(item: item, attachmentAnchor: .rect(.rect(rect))) { content($0).cmsOverPage() }
         #endif
     }
 
