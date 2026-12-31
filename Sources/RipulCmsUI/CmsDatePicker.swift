@@ -198,7 +198,7 @@ public struct CmsDatePickerRow: View {
     public var body: some View {
         Button { withAnimation(.snappy) { toggle() } } label: {
             if let underlined, dateOnly {
-                CmsUnderlinedValue(theme: underlined, label: label, value: placeholder ?? selection.formatted(.dateTime.day().month(.abbreviated).year()),
+                CmsUnderlinedValue(theme: underlined, label: label, value: placeholder ?? selection.formatted(CmsCalendar.style.day().month(.abbreviated).year()),
                                    tint: placeholder == nil ? underlined.formValue(underlined.accent) : underlined.formHint(underlined.textSecondary))
             } else {
             LabeledContent {

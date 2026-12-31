@@ -26,6 +26,7 @@ func say(_ text: String) { print(text); fflush(stdout) }
 ///     -mode box               a text with values among its words, typed in as a keyboard types (BoxCheck.swift)
 ///     -mode design            a design that several cards share, changed through its settings (DesignCheck.swift)
 ///     -mode form -form …      a form open over its page, and what a tap on it brings up (FormCheck.swift)
+///     -mode boxes -site …     every text box of a site, by how they look, and pictures of them (BoxesCheck.swift)
 ///     -mode theme -key … -do … its theme editor, driven by the steps in ThemeHarness.swift (Mac only)
 @main struct PhonePreviewApp: App {
     init() {
@@ -67,6 +68,7 @@ func say(_ text: String) { print(text); fflush(stdout) }
             case "pages": PagesCheckView()
             case "design": DesignCheckView()
             case "form": FormCheckView()
+            case "boxes": BoxesCheckView()
             #if !targetEnvironment(macCatalyst)
             case "guest": GuestCheckView()
             #endif

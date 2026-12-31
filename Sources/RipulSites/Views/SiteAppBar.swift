@@ -103,6 +103,7 @@ struct SiteAppBar: View {
             case "pages": lists = .pages
             case "newPage": workspace.isNamingPage = true
             case "versions": sheet = .versions
+            case "boxes": sheet = .boxes
             case "refresh": Task { await editor.refresh() }
             default: break
             }

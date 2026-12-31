@@ -831,6 +831,25 @@ public struct CmsPortalTheme {
         return bestName
     }
 
+    /// The family's own upright font called Book, where it has one: it weighs the same as its regular by the system's reckoning, and
+    /// is drawn lighter. Nil otherwise.
+    static func bookFaceName(family: String) -> String? {
+        let key = "\(family)#book"
+        faceCacheLock.lock()
+        defer { faceCacheLock.unlock() }
+        if let cached = faceCache[key] { return cached.isEmpty ? nil : cached }
+        #if os(iOS)
+        let names = UIFont.fontNames(forFamilyName: family)
+        #elseif os(macOS)
+        let names = (NSFontManager.shared.availableMembers(ofFontFamily: family) ?? []).compactMap { $0.first as? String }
+        #else
+        let names: [String] = []
+        #endif
+        let found = names.first { $0.lowercased().hasSuffix("-book") } ?? ""
+        faceCache[key] = found
+        return found.isEmpty ? nil : found
+    }
+
     private static func weightKey(_ weight: Font.Weight) -> String {
         switch weight {
         case .ultraLight: return "ultraLight"

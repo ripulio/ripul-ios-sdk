@@ -109,6 +109,8 @@ public final class SiteWorkspace: ObservableObject {
     @Published var isNamingPage = false
     /// A new name in the theme is being asked for (`SiteNewName`).
     @Published var naming: SiteNaming?
+    /// Its text boxes, as they have been read for the sheet that has them all (`SiteBoxesView`).
+    let boxes = SiteBoxFinder()
     /// Several phones at once, each smaller, on an iPhone.
     @Published var isWide = false { didSet { if isWide != oldValue { together() } } }
     /// What is done on one of them is done on the others (`SitePhoneSync`).

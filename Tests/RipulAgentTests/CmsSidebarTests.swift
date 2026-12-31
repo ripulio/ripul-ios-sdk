@@ -96,6 +96,11 @@ final class CmsSidebarTests: XCTestCase {
         XCTAssertEqual(highlight.toggled(["a"], option: options[0]), ["a"], "a highlight stays chosen")
         XCTAssertEqual(CmsChoiceList(props(#"{ "defaultSelection": ["b"] }"#)).initialSelection(options), ["b"])
         XCTAssertEqual(CmsChoiceList(props(#"{ "look": "fancy" }"#)).look, nil)
+        // One line has room for one: choosing it again keeps it, and a list of several has its boxes.
+        let field = CmsChoiceList(props(#"{ "look": "field" }"#)), only = CmsChoiceOption(value: "a", label: "A", placeholder: false, row: [:])
+        XCTAssertEqual(field.look, "field")
+        XCTAssertEqual(field.toggled(["a"], option: only), ["a"])
+        XCTAssertEqual(CmsChoiceList(props(#"{ "look": "field", "selectionMode": "multi" }"#)).look, "check")
     }
 
     /// Twin of listSelectorModel.test.ts, "the period a list starts with".

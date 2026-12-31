@@ -191,10 +191,15 @@ final class SitesUITests: XCTestCase {
 
     /// Of the phone's page, over its title where there is nothing on it; or of the app, at the screen's edge beside it.
     private func brightness(ofTheApp: Bool = false) -> CGFloat {
-        let picture = XCUIScreen.main.screenshot().image, button = app.buttons["Sites.phone.page"].firstMatch.frame
-        guard let whole = picture.cgImage else { return -1 }
+        let button = app.buttons["Sites.phone.page"].firstMatch.frame
+        return light(at: CGPoint(x: ofTheApp ? 6 : button.midX, y: button.maxY + 40))
+    }
+
+    /// How light the screen is at a point, from 0 to 1.
+    private func light(at point: CGPoint) -> CGFloat {
+        guard let whole = XCUIScreen.main.screenshot().image.cgImage else { return -1 }
         let scale = CGFloat(whole.width) / app.windows.firstMatch.frame.width
-        let spot = CGRect(x: (ofTheApp ? 6 : button.midX) * scale, y: (button.maxY + 40) * scale, width: 1, height: 1)
+        let spot = CGRect(x: point.x * scale, y: point.y * scale, width: 1, height: 1)
         var pixel: [UInt8] = [0, 0, 0, 0]
         guard let one = whole.cropping(to: spot), let ground = CGContext(data: &pixel, width: 1, height: 1, bitsPerComponent: 8, bytesPerRow: 4, space: CGColorSpaceCreateDeviceRGB(), bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue) else { return -1 }
         ground.draw(one, in: CGRect(x: 0, y: 0, width: 1, height: 1))
@@ -1496,6 +1501,43 @@ final class SitesUITests: XCTestCase {
             element("SiteAppBar.closeSettings").tap()
             XCTAssertTrue(element(panel).waitForNonExistence(timeout: 5))
         }
+    }
+
+    /// Every text box of the site is on one sheet, by how they look, and one is gone to on its own form. Peter, 31 December 2026: "find me
+    /// all text input boxes … so I don't have to drill into every page to get to it".
+    func testEveryTextBoxIsOnOneSheet() {
+        app.launchArguments += ["--ask"]
+        app.launch()
+        XCTAssertTrue(card("Scratch").waitForExistence(timeout: 30), "the list of sites")
+        card("Scratch").tap()
+        justEdit()
+        element("GlassTopBar.trailingMenu").tap()
+        XCTAssertTrue(app.buttons["Text Boxes"].firstMatch.waitForExistence(timeout: 5))
+        shot("boxes-0-menu")
+        app.buttons["Text Boxes"].firstMatch.tap()
+        let says = element("Sites.boxes.says"), reading = app.staticTexts.matching(NSPredicate(format: "label BEGINSWITH 'Drawing the forms' OR label == 'Reading the site'")).firstMatch
+        XCTAssertTrue(says.waitForExistence(timeout: 30), "some have been read")
+        XCTAssertTrue(reading.waitForNonExistence(timeout: 60), "and then all of them")
+        sleep(1)
+        shot("boxes-1-sheet")
+        // On a light card, just over the name of its form.
+        let under = app.staticTexts["Ask us"].firstMatch.frame
+        XCTAssertGreaterThan(light(at: CGPoint(x: under.minX + 3, y: under.minY - 9)), 0.8, "with a picture of one, and not a black one")
+        let look = app.descendants(matching: .any).matching(NSPredicate(format: "identifier BEGINSWITH 'Sites.boxes.look.'")).firstMatch
+        XCTAssertTrue(look.exists, "\(says.label)")
+        app.buttons["Empty"].firstMatch.tap()
+        sleep(3)
+        shot("boxes-2-empty")
+        look.tap()
+        let box = app.descendants(matching: .any).matching(NSPredicate(format: "identifier BEGINSWITH 'Sites.boxes.box.ask_us'")).firstMatch
+        XCTAssertTrue(box.waitForExistence(timeout: 10), "each with its form")
+        shot("boxes-3-look")
+        box.tap()
+        XCTAssertTrue(says.waitForNonExistence(timeout: 5), "the sheet is away")
+        XCTAssertTrue(element("Sites.inspector").waitForExistence(timeout: 15), "and the box is picked on its form")
+        XCTAssertTrue(app.buttons.matching(NSPredicate(format: "identifier == 'Sites.holder' AND label CONTAINS 'Anything at all'")).firstMatch.waitForExistence(timeout: 5))
+        sleep(1)
+        shot("boxes-4-form")
     }
 
     /// A form that is one of the page's blocks has its boxes under it there, and one is picked by its line as by a tap on it.

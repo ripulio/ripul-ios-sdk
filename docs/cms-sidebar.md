@@ -27,10 +27,11 @@ A list with `remember: true` starts with what this person left in it (`CmsRememb
   - From a query: `valueColumn`, `labelColumn`, `colorColumn` and `imageColumn`. `image: { chain }` is a list row picture's chain; without it, the column holds an address. A value seen before is left out.
 - **Looks:**
   - `look: 'highlight'`: the chosen row on the glass lozenge in `primary`, with a semibold label.
+  - `look: 'field'`: one line with what is chosen, drawn by a form's own drop-down (`CmsDropdownChoice`), so it is glass where the site's fields are.
   - `look: 'check'`: tick boxes in each option's colour (a palette role or a CSS colour, else `primary`), filled with a tick when chosen.
   - Unset, as before: tick boxes when choosing several, else a trailing tick.
 - **Choosing:**
-  - Pick one: a second tap clears it, as on the web, unless `minSelected` is at least 1 or the look is `highlight`.
+  - Pick one: a second tap clears it, as on the web, unless `minSelected` is at least 1 or the look is `highlight` or `field`.
   - Pick several: the last options can't be unticked below `minSelected`.
   - `defaultSelection` (`'all'`, `'first'` or values) is applied once, when the options arrive, and never picks a placeholder or a period.
 - **Immediate:** a tap changes the tick or the lozenge at once, with no animation, as the finger lifts.

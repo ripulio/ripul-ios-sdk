@@ -74,5 +74,7 @@ package enum RipulSitesHooks {
     package static let workbench = RipulHook<@MainActor (RipulSiteAccount) -> AnyView>()
     package static let browser = RipulHook<@MainActor (RipulSiteAccount) -> AnyView>()
     package static let floatingPhone = RipulHook<@MainActor (_ allowed: Bool, _ open: @escaping () -> Void) -> AnyView>()
+    /// Every text box of a site, for an agent that asks (`RipulSiteTextBoxesTool`).
+    package static let textBoxes = RipulHook<@MainActor (_ account: RipulSiteAccount, _ asked: [String: Any]) async throws -> [String: Any]>()
     package static let floatingPhoneGround = RipulHook<@MainActor () -> AnyView>()
 }

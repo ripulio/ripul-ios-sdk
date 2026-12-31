@@ -88,6 +88,8 @@ final class CmsSiteTextTests: XCTestCase {
         XCTAssertEqual(phone?.top, 56); XCTAssertEqual(phone?.leading, 24); XCTAssertEqual(phone?.trailing, 24); XCTAssertEqual(phone?.bottom, 80)
         XCTAssertEqual(CmsCss.insets("56px max(24px, calc(50% - 580px)) 80px", width: 1400)?.leading, 120)
         XCTAssertEqual(CmsCss.insets("8px 16px")?.leading, 16)
+        // `vh` is of the screen's height. It was read as twice the width.
+        XCTAssertEqual(CmsCss.insets("calc(50vh - 100px) 0 0", width: 390, height: 844)?.top, 322)
         XCTAssertEqual(CmsCss.topLevelParts("a max(1px, 2px) b"), ["a", "max(1px, 2px)", "b"])
     }
 

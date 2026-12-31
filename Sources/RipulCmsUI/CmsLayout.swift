@@ -30,10 +30,10 @@ package enum CmsCss {
 
     /// Parse CSS padding shorthand (1–4 values) into EdgeInsets. Each value may
     /// be a length, a spacing token, or a CSS expression (`max(24px, calc(50% - 580px))`)
-    /// read at `width` (percentages are of it).
-    static func insets(_ value: String?, width: CGFloat = 390) -> EdgeInsets? {
+    /// read at `width` (percentages are of it) and `height` (`vh`).
+    static func insets(_ value: String?, width: CGFloat = 390, height: CGFloat? = nil) -> EdgeInsets? {
         guard let value, !value.isEmpty else { return nil }
-        let parts = topLevelParts(value).map { points($0) ?? CmsCssLength.points($0, viewport: width, percentOf: width) ?? 0 }
+        let parts = topLevelParts(value).map { points($0) ?? CmsCssLength.points($0, viewport: width, viewportHeight: height, percentOf: width) ?? 0 }
         switch parts.count {
         case 1: return EdgeInsets(top: parts[0], leading: parts[0], bottom: parts[0], trailing: parts[0])
         case 2: return EdgeInsets(top: parts[0], leading: parts[1], bottom: parts[0], trailing: parts[1])
@@ -178,7 +178,7 @@ struct CmsBlockFrameModifier: ViewModifier {
         return content
             .environment(\.cmsBleed, inner)
             .environment(\.cmsOverlap, framePaints ? 0 : overlap)
-            .padding(CmsCss.insets(frame?.padding, width: viewportWidth) ?? EdgeInsets())
+            .padding(CmsCss.insets(frame?.padding, width: viewportWidth, height: viewportHeight) ?? EdgeInsets())
             .padding(.top, framePaints ? bleed?.underTop ?? 0 : 0)
             .padding(.bottom, framePaints ? overlap : 0)
             .frame(
@@ -214,7 +214,7 @@ struct CmsBlockFrameModifier: ViewModifier {
             // `align`: a block narrower than its column sits at its centre or end (the web's align-self).
             .frame(maxWidth: Self.alignment(frame?.align) == nil ? nil : .infinity,
                    alignment: Self.alignment(frame?.align) ?? .leading)
-            .padding(CmsCss.insets(frame?.margin, width: viewportWidth) ?? EdgeInsets())
+            .padding(CmsCss.insets(frame?.margin, width: viewportWidth, height: viewportHeight) ?? EdgeInsets())
     }
 
     static func alignment(_ align: String?) -> Alignment? {
@@ -397,6 +397,7 @@ struct CmsContainerFrameModifier: ViewModifier {
     /// Optional padding override (used by embedded host views whose parent container already pads them).
     var paddingOverride: EdgeInsets? = nil
     @Environment(\.cmsViewportWidth) private var viewportWidth
+    @Environment(\.cmsViewportHeight) private var viewportHeight
 
     func body(content: Content) -> some View {
         let radius = self.radius(frame?.borderRadius) ?? 0
@@ -406,7 +407,7 @@ struct CmsContainerFrameModifier: ViewModifier {
             ?? AnyShapeStyle(Color.clear)
 
         return content
-            .padding(paddingOverride ?? CmsCss.insets(frame?.padding, width: viewportWidth) ?? EdgeInsets())
+            .padding(paddingOverride ?? CmsCss.insets(frame?.padding, width: viewportWidth, height: viewportHeight) ?? EdgeInsets())
             .frame(maxWidth: CmsCss.points(frame?.maxWidth))
             .frame(minHeight: CmsCss.points(frame?.minHeight))
             .background(background)

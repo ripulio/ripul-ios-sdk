@@ -222,6 +222,9 @@ struct CmsFontFace: Equatable, Sendable {
     /// The name of the one of its fonts that is nearest a weight.
     func name(_ weight: Font.Weight) -> String { CmsPortalTheme.faceName(family: family, weight: weight) }
 
+    /// The family's own book weight, between its light and its regular, where it has one (Avenir's).
+    var book: String? { CmsPortalTheme.bookFaceName(family: family) }
+
     /// At exactly this size, for one that already follows the person's text size.
     func font(exactly size: CGFloat, weight: Font.Weight) -> Font { .custom(name(weight), fixedSize: size * scale) }
 

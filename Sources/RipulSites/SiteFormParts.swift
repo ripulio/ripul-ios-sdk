@@ -83,6 +83,20 @@ extension SiteWorkspace {
     }
 }
 
+extension SiteWorkspace {
+    /// A form brought up on the phone in hand as a card would open it, with nothing in it yet, and one of its boxes picked.
+    func bringUp(_ form: String, picking path: [SiteKey]) {
+        guard let phone = active, let runtime = phone.places.runtime else { return }
+        if !(tool is SiteBlocksTool) { use(tools.first { $0 is SiteBlocksTool }?.id) }
+        if phone.form?.slug != form { runtime.bringUp(form: form) }
+        Task {
+            for _ in 0..<60 where phone.form?.slug != form { try? await Task.sleep(for: .milliseconds(50)) }
+            guard phone.form?.slug == form, tool is SiteBlocksTool else { return }
+            (editor.selection, editor.selectedPart) = (SiteBlockRef(form: form, over: phone.pageId), SitePart(path: path))
+        }
+    }
+}
+
 extension SitePhone {
     /// Where a form, or a part of it, is on the screen. A section or a step is all that is in it, and what is in a box is in the box.
     func frame(of ref: SiteBlockRef, _ part: SitePart?, in block: [String: CmsJSON]) -> CGRect? {

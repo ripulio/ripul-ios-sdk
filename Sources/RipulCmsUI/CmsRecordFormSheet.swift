@@ -2276,7 +2276,8 @@ struct CmsRecordFormSheet: View {
         }
         let label = updates?.review == nil ? countLabel ?? saveLabel : saveLabel
         let enabled = !running && ready && loaded && (!reloadAfterSave || dirty) && !rests
-        let compact = panelSections || raisedCards || sheetFooter || inCardSave
+        // At the foot of a page, and not after its cards, it is as wide as they are.
+        let compact = panelSections || (raisedCards && !(pinnedSave && presentation == .page)) || sheetFooter || inCardSave
         let explains = explainsSave && !rests
         return Button(action: save) {
             Group {
@@ -5226,7 +5227,7 @@ struct CmsRecordChoicePicker: View {
                               capsule: input.look == "capsule" || input.look == "compactCapsule",
                               underlined: input.look == "underline", raised: raised, fallbackIcon: input.icon, sharesRow: sharesRow,
                               readOnly: fixed, header: input.look == "header", badge: badge,
-                              placeholder: input.placeholder, autoOpen: autoOpen && !fixed && !disabled,
+                              placeholder: input.placeholder, autoOpen: autoOpen && !fixed && !disabled, ownList: input.autoOpen == true,
                               adding: query?.create?.ask.map { .init(ask: $0, listParams: params, added: $added) })
         case "iconGrid", "colorGrid":
             CmsChoiceGrid(runtime: runtime, input: input, options: options, picture: picture, selection: $selection, disabled: disabled)
@@ -6285,9 +6286,10 @@ struct CmsDropdownChoice: View {
     var badge: Badge?
     /// What shows with nothing chosen.
     var placeholder: String?
-    /// With nothing chosen and more than one to choose from, the list opens by itself, once. Only the list the app
-    /// draws can: the system's menu opens on a touch alone.
+    /// With nothing chosen and more than one to choose from, the list opens by itself, once.
     var autoOpen = false
+    /// The list is drawn by the app, as one that may open by itself has to be: the system's menu opens on a touch alone.
+    var ownList = false
     /// A choice that isn't there yet can be added, by its name.
     var adding: Adding?
     @State private var offered = false
@@ -6358,7 +6360,7 @@ struct CmsDropdownChoice: View {
     private var usesGroupedPopover: Bool {
         let hasHeaders = groupedEntries.contains { if case .header = $0 { return true }; return false }
         let hasTrailing = options.contains { $0.trailing != nil }
-        return hasHeaders || hasTrailing
+        return ownList || hasHeaders || hasTrailing
     }
 
     private func groupFallback() -> (choice: CmsFormChoice, title: String)? {

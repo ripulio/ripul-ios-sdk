@@ -2,6 +2,7 @@ import XCTest
 import RipulTestSupport
 @testable import RipulAgentCore
 import RipulCmsCore
+@testable import RipulCmsUI
 
 /// The elapsed timer against the table both renderers share:
 /// `chrome-extension/packages/shared-types/src/cmsElapsedTimer.cases.json`.
@@ -31,6 +32,21 @@ final class CmsElapsedTimerTests: XCTestCase {
             if let v = expect["main"] as? String { XCTAssertEqual(got.main, v, name) }
             if let v = expect["sub"] as? String { XCTAssertEqual(got.sub, v, name) }
         }
+    }
+
+    /// Its figures are in the font its colour's name asks for, and `book` is that font's own Book where it has one.
+    @MainActor
+    func testItsFiguresTakeTheFontOfTheirColoursName() throws {
+        let theme = CmsPortalTheme(config: try JSONDecoder().decode(CmsPortalThemeConfig.self, from: Data("""
+        { "typography": { "fontFamily": "Avenir Next, sans-serif" }, "fonts": { "clock": "Avenir" },
+          "semantic": { "clockFigures": { "light": "#FFFFFF", "dark": "#FFFFFF", "font": "clock" } } }
+        """.utf8)))
+        let clock = try XCTUnwrap(theme.face(of: theme.ownLettering["color.clockFigures"]))
+        XCTAssertEqual(clock.family, "Avenir")
+        XCTAssertEqual(clock.book, "Avenir-Book")
+        XCTAssertNil(theme.face(of: theme.ownLettering["color.primary"]), "a colour that names no font leaves them in the site's own")
+        XCTAssertNil(theme.bodyFace?.book, "Avenir Next has no Book: its light stands in")
+        XCTAssertEqual(CmsElapsedTimerBlockView.drop(under: 96), 12, "the seconds are close under large figures")
     }
 
     /// A countdown needs only the time it ends at.

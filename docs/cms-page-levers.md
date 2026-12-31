@@ -83,6 +83,15 @@ An iPhone Duo keeps 84 points clear at one side, for the clock, the camera and t
 - **A column narrower than the screen** (a page with a greatest width, on an iPad) reaches no side of it, and is left as it was.
 - **The rounded cut** that cards scroll under is measured from the same sides (`CmsBelowLine.sides`), so both its corners are the cards'.
 
+## A place that follows the screen
+
+A frame's `minHeight`, `padding` and `margin` take what CSS takes: `vh` and `vw`, `calc()`, `min()`, `max()` and `clamp()`
+(`CmsCssLength`). So a header can end at the middle of any screen: `"minHeight": "calc(50vh - 78px)"`. `vh` in a padding or a
+margin was read as twice the width before SDK 0.10.30.
+
+A margin below zero can't take back more than the block's own height: what is over comes out of nothing. Give the block that
+much room of its own.
+
 ## Matching the web's settled details
 
 - **`{today|fmt}`** is formatted directly as a date, so a pattern with no y, M, d or H (`{today|EEEE}`) still works. Text in double quotes is literal.

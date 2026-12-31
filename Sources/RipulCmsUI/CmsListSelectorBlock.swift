@@ -32,7 +32,7 @@ struct CmsChoiceOption: Equatable, Identifiable {
 /// The list's settings, decoded leniently.
 struct CmsChoiceList: Equatable {
     var multi: Bool
-    /// `highlight` (pick one on a lozenge), `check` (tick boxes), or nil.
+    /// `highlight` (pick one on a lozenge), `check` (tick boxes), `field` (one line with what is chosen, which opens the rest), or nil.
     var look: String?
     var showCheckboxes: Bool
     var minSelected: Int
@@ -49,7 +49,8 @@ struct CmsChoiceList: Equatable {
         remember = props.bool("remember") == true
         selectNewOptions = multi && props.bool("selectNewOptions") == true
         let look = props.string("look")
-        self.look = ["highlight", "check"].contains(look ?? "") ? look : nil
+        // One line can say one choice. A list of several has its boxes.
+        self.look = multi && look == "field" ? "check" : ["highlight", "check", "field"].contains(look ?? "") ? look : nil
         showCheckboxes = props.bool("showCheckboxes") ?? true
         minSelected = max(0, Int(props.double("minSelected") ?? 0))
         switch props["defaultSelection"] {
@@ -142,7 +143,7 @@ struct CmsChoiceList: Equatable {
         let id = option.id
         let chosen = selection.contains(id)
         if !multi {
-            if chosen { return (minSelected >= 1 || look == "highlight") ? selection : [] }
+            if chosen { return (minSelected >= 1 || look == "highlight" || look == "field") ? selection : [] }
             return [id]
         }
         if chosen {
@@ -317,8 +318,12 @@ struct CmsListSelectorBlockView: View {
             if loading && options.isEmpty {
                 ProgressView().frame(maxWidth: .infinity).padding(.vertical, 8)
             }
-            ForEach(options) { option in
-                row(option)
+            if list.look == "field" {
+                if !options.isEmpty { field(options) }
+            } else {
+                ForEach(options) { option in
+                    row(option)
+                }
             }
             if let add = props.object("addRow") {
                 CmsActionButtonBlockView(block: .action(id: block.id + ".addRow", props: add), chrome: .row)
@@ -458,6 +463,25 @@ struct CmsListSelectorBlockView: View {
                 }
             }
         }
+    }
+
+    // MARK: On one line
+
+    /// What is chosen, with its picture, as a form's own drop-down has it (`CmsDropdownChoice`): the rest open from it.
+    private func field(_ options: [CmsChoiceOption]) -> some View {
+        // The pictures' chain, written alone or in an object, or only their column.
+        let chain = (props["image"]?.objectValue?["chain"] ?? props["image"])?.arrayValue ?? [], column = props.string("imageColumn") ?? ""
+        let picture = chain.isEmpty && column.isEmpty ? nil : CmsColumnPresentation(key: column, json: ["image": .object(["chain": .array(chain)])])
+        return CmsDropdownChoice(runtime: runtime, label: props.string("label") ?? "",
+                                 options: options.filter { !$0.placeholder }.map {
+                                     CmsFormChoice(value: $0.id, label: $0.label, row: $0.row, icon: $0.symbol, color: $0.color)
+                                 },
+                                 picture: picture, allowsNone: list.minSelected == 0 && !list.defaultFirst,
+                                 selection: Binding(get: { options.first(where: isChosen)?.id ?? "" }, set: { id in
+                                     if let option = options.first(where: { $0.id == id }) { choose(option) } else { setChoice([]); publish(options) }
+                                 }),
+                                 capsule: true)
+            .cmsInspectorID("Cms.listSelector.field")
     }
 
     // MARK: A row

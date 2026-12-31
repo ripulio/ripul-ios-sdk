@@ -531,6 +531,7 @@ struct CmsPageBody: View {
     @State private var floatingFrame: CGRect = .zero
     @Environment(\.ripulBottomBarFrame) private var bottomBarFrame
     @Environment(\.cmsViewportWidth) private var viewportWidth
+    @Environment(\.cmsViewportHeight) private var viewportHeight
     #if os(iOS)
     @Environment(\.cmsBackArrow) private var backArrow
     #endif
@@ -589,7 +590,7 @@ struct CmsPageBody: View {
         // page's margin in place of the default 16, and its background fills the
         // whole page, edge to edge and under the bars, as it fills the browser.
         let rootFrame = page.blocks?.containerFrame
-        let rootInsets = CmsCss.insets(rootFrame?.padding, width: viewportWidth)
+        let rootInsets = CmsCss.insets(rootFrame?.padding, width: viewportWidth, height: viewportHeight)
         let rootMaxWidth = CmsCss.points(rootFrame?.maxWidth)
         let margin: CGFloat = rootInsets == nil ? 16 : 0
         let darkTopFill = !embeddedInScrollView && CmsCssBackground.isDarkTop(

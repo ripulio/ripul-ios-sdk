@@ -175,6 +175,7 @@ private struct SiteMenu: View {
         if editor.draft != nil || editor.canUndo { Button("Publish…", systemImage: "arrow.up") { workspace.sheet = .publish } }
         Button("Redo", systemImage: "arrow.uturn.forward") { editor.redo() }.disabled(!editor.canRedo)
         Button("Versions", systemImage: "clock.arrow.circlepath") { workspace.sheet = .versions }
+        Button("Text Boxes", systemImage: "character.textbox") { workspace.sheet = .boxes }
         Button("Check for Changes", systemImage: "arrow.clockwise") { Task { await editor.refresh() } }
         SitePersonItems(showing: workspace.showing)
     }

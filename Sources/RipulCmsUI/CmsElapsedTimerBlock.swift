@@ -24,14 +24,25 @@ struct CmsElapsedTimerBlockView: View {
         return runtime.theme.resolve(value)
     }
 
-    private func fontWeight(_ value: CmsElapsedTimer.Weight) -> Font.Weight {
-        switch value {
-        case .book: return .light
-        case .regular: return .regular
-        case .semibold: return .semibold
-        case .bold: return .bold
+    /// What the figures are drawn in: the font their colour's name asks for (`color.<name>` with a `font`), else the site's own.
+    private func figures(_ timer: CmsElapsedTimer) -> Font {
+        let theme = runtime.theme, size = timer.fontSize * scale
+        let weight: Font.Weight = switch timer.weight {
+        case .book: .light
+        case .regular: .regular
+        case .semibold: .semibold
+        case .bold: .bold
         }
+        guard let face = theme.face(of: timer.foreground.flatMap { theme.ownLettering[$0] }) ?? theme.bodyFace else {
+            return .system(size: size, weight: weight)
+        }
+        if timer.weight == .book, let book = face.book { return .custom(book, fixedSize: size * face.scale) }
+        return face.font(exactly: size, weight: weight)
     }
+
+    /// Figures have nothing under their line, so the room a font keeps there for letters that do is part of the gap to what
+    /// follows. The larger the figures, the more of it there is.
+    static func drop(under size: CGFloat) -> CGFloat { size / 8 }
 
     @State private var lastForeground = Date.distantPast
 
@@ -98,11 +109,12 @@ struct CmsElapsedTimerBlockView: View {
                         .foregroundStyle(color ?? (s.mode == .paused ? AnyShapeStyle(runtime.theme.color(role: .accent)) : AnyShapeStyle(.ripul(.textSecondary))))
                 }
                 Text(s.main)
-                    .font(runtime.theme.font(exactly: timer.fontSize * scale, weight: fontWeight(timer.weight)).monospacedDigit())
+                    .font(figures(timer).monospacedDigit())
                     .foregroundStyle(color ?? AnyShapeStyle(.ripul(.text)))
                     .lineLimit(1)
                     .minimumScaleFactor(0.2)
                     .contentTransition(.numericText())
+                    .padding(.bottom, s.sub.isEmpty ? 0 : -Self.drop(under: timer.fontSize * scale))
                 if !s.sub.isEmpty {
                     Text(s.sub)
                         .font(runtime.theme.words(.subheadline).monospacedDigit())

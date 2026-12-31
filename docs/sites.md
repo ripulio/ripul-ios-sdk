@@ -38,6 +38,7 @@ Peter, 25 December 2026: "let's get what we have built moved to first class cms,
 | `site_open_mac` | The same on a Mac: the bar with all there is to do, over the desk |
 | `site_notices` | What is said over an open site until it is put away |
 | `site_app_bar` | The bar over an app whose site is edited in it |
+| `site_boxes`, `site_boxes_alike` | Every text box of the site by how it looks, and those of one look or one name |
 | `site_theme…` | The theme's list, what is picked in it, and its two sheets ([sites-theme.md](sites-theme.md#the-panel)) |
 
 - **The app gives a page its rows and does what its buttons ask** (`SitesPage`). `SitesListRows` works the list's out, and is where to look for what `{letter}` or `{places}` is; the others' are worked out in the view that shows them. A question that iOS asks well (a name, whether to delete) is iOS's, and no page.
@@ -172,6 +173,19 @@ Peter, 30 December 2026, of WAC Next's Profile, a page of a dozen cards whose ou
 - It is made again when the page has settled, for the names of cards whose rows have just come (`SiteWorkspace.pageDidChange`).
 
 `-mode pages -outline 1` (`Tests/PhonePreview`) writes down the outline of every page of a site kept in a file, taps every word that is in sight there, and says what was picked that has no line. On WAC Next's 59 pages, nothing.
+
+### Every text box on one sheet
+
+Peter, 31 December 2026: "find me all text input boxes, and I want to be able to check that they're all styled the same … outside of the constructs of the site, so I don't have to drill into every page". *Text Boxes*, in the open site's menu, has every one of them by how it looks (`SiteBoxesView`, the pages `site_boxes` and `site_boxes_alike`): the commonest look first, the odd ones out by themselves with what each is like, and the names that look different from form to form. A tap on one goes to it on its form.
+
+- **A text box is what can be typed in once a form is drawn**, and not what a setting says. A site never says "text box". Counted by its settings WAC Next had 245, 165 or 282 of them; drawn, 121 on 54 forms.
+- **Each form is drawn once, whole and out of sight** (`SiteBoxReader`), by the app's own form views (`CmsFormSpecimens`) in a view behind everything in the app's window. `SiteForm.whole` puts all its steps on one page, opens what is folded and drops what waits for an answer. The runtime it is drawn on has no rows and no sign-in, and its connection refuses everything, so fifty forms ask no server for anything.
+- **What it looks like is read off the drawing** (`SiteBoxLook`): the font and ink of its name and of what is typed, where its name stands, and what it stands on (`SiteBoxGround`). A line counts only inside the box: the one between two rows of a list is the list's.
+- **What has no place on a form that has a layout is left out.** The page gives it as it opens, as a rule the record's own number.
+- The forms are drawn one at a time with a breath between, and drawn again only once they or the theme have changed (`SiteBoxFinder`).
+- *Not in it:* boxes on an editor of a list's own (`listEditor`), on a page of choices, and in a card's or a page's layout.
+
+`site_text_boxes` gives an agent the same from the Ripul app (`RipulSiteTextBoxesTool`, `SiteBoxAnswer`): the looks and the names that differ, then the boxes of a look, a name or a form, and a picture of them. On a Mac with the code, `Tests/PhonePreview/run.sh boxes <site> [out]` does it for a site kept in a file.
 
 ### A design and its cards
 

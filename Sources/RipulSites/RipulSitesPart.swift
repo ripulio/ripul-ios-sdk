@@ -15,6 +15,9 @@ final class RipulSitesPart: NSObject, RipulPart {
                 openSidebar: page.openSidebar, screenTip: page.screenTip
             ))
         }
+        RipulSitesHooks.textBoxes.fill { account, asked in
+            try await SiteBoxAnswer(asked).answer(from: SitesClient(config: account.clientConfig, freshToken: account.freshToken, session: account.session))
+        }
         RipulSitesHooks.floatingPhone.fill { AnyView(SitePhoneFloatLayer(allowed: $0, open: $1)) }
         #if !targetEnvironment(macCatalyst)
         RipulSitesHooks.floatingPhoneGround.fill { AnyView(SitePhoneGround().accessibilityHidden(true)) }
