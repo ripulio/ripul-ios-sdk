@@ -130,6 +130,10 @@ Peter, 30 October 2026: "WAC does not show the days of the month before. In its 
 
 Both apply to the month view; the week view ignores them. wac-app's `shifts_calendar` is `outsideDays: 'hide'` (WAC's months).
 
+**The names of the days, and a report's heading** (31 December 2026). `dayLabelTypography` takes `size`, `weight`, `color`, `letterSpacing` and `lineHeight`: a line taller than its words stands them in its middle, so with less `monthGridPadding` over it they move up from the days under them. In a calendar with a `periodReport`, `titleTypography` gives the period's own size and weight (17 medium unless it says).
+
+**A site's own icons in that heading**, each a picture's address drawn as a glyph in the heading's colour, 24 points: `periodReport.todayIcon` (with the day's number on it; `date` is the number in a square), `periodReport.key.icon`, and `media: { image, template: true }` on one of `headerActions`, whose `icon` is drawn until the picture is there. One of the key's `symbols` can be an address too, drawn in its own colours. The website draws its own for these still.
+
 **Which weeks a month draws** is the shared rule (`monthGridShape` in `cmsCalendarDayStyles.ts`, here `CmsCalendarPaging.weekStarts`). Both renderers test against the cases file's `monthGrid` table: each case's rows, and the grid's first and last days. With `hide` and weekends not shown, a first or last week whose days of the month all fall at the weekend is left out.
 
 **The height follows the swipe.** With `fit`, a swipe between months of different rows changes the calendar's height with the finger. The change is in proportion to how far the neighbour has come (`CmsCalendarPaging.growth`): halfway from October (five weeks) to November (six), the calendar is half a row taller. November's sixth week opens as it grows, and the line under the grid, the card and the page's sheet move with it. The arrows' scroll moves it the same way.

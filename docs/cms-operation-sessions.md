@@ -19,6 +19,15 @@ Cancel checks the current server record, protects conflicting edits and restores
 the opening values only if necessary. A dismissed form or terminated process
 cannot automatically reverse a completed write.
 
+The website reads the record as its form opens too, and saves it in one request (31 December 2026:
+[cmsRecordForm.md](../../chrome-extension/docs/architecture/cmsRecordForm.md#a-record-read-as-its-form-opens-on-the-website)).
+
+Android does all of this too (31 December 2026: `CmsRecordEditSession.kt`, and
+`CmsFormLive.kt` for the form), held to the same cases on the shared example
+(`cmsRecordEditSession.example.json`). While a change is on its way the iPhone's
+form is off. On Android what isn't watched can still be typed in, such as a note,
+and a press on a watched field waits for the answer.
+
 Identical reads made at the same time share one request. A read that skips the
 cache (`cachePolicy: "bypass"`) always makes its own, in place of one still on
 its way, and whoever asked first gets that newer answer. As an app starts,

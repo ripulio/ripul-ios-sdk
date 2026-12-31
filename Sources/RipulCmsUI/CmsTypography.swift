@@ -2,15 +2,29 @@ import SwiftUI
 
 /// Twin of the authored half of `resolveTypography` (typographyTokens.ts):
 /// reads a TypographyValue props object. CSS px and iOS points map 1:1
-/// (both density-independent at the same nominal scale; rem = 16). Family,
-/// lineHeight and letterSpacing are accepted degradations for now — colour
-/// is resolved by callers through the theme.
+/// (both density-independent at the same nominal scale; rem = 16). Family is
+/// an accepted degradation for now, and `lineHeight` and `letterSpacing` where
+/// a caller doesn't read them; colour is resolved by callers through the theme.
 enum CmsTypography {
     /// Authored `size` (CSS string or number) in points.
     static func size(_ typography: [String: CmsJSON]?) -> CGFloat? {
         guard let raw = typography?["size"] else { return nil }
         if let n = raw.doubleValue { return CGFloat(n) }
         return CmsCss.points(raw.stringValue)
+    }
+
+    /// Authored `lineHeight` in points: a length as it is, a bare number times the size, as in CSS.
+    static func lineHeight(_ typography: [String: CmsJSON]?, size: CGFloat) -> CGFloat? {
+        guard let raw = typography?["lineHeight"] else { return nil }
+        if let times = raw.doubleValue ?? raw.stringValue.flatMap(Double.init) { return CGFloat(times) * size }
+        return CmsCss.points(raw.stringValue)
+    }
+
+    /// Authored `letterSpacing` in points; `normal` is none.
+    static func tracking(_ typography: [String: CmsJSON]?) -> CGFloat? {
+        guard let raw = typography?["letterSpacing"] else { return nil }
+        if let points = raw.doubleValue { return CGFloat(points) }
+        return raw.stringValue == "normal" ? 0 : CmsCss.points(raw.stringValue)
     }
 
     /// Authored numeric CSS weight (100–900) → the nearest Font.Weight.

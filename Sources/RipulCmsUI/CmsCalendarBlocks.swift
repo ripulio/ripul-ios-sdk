@@ -213,6 +213,12 @@ struct CmsSimpleCalendarBlockView: View {
         // Another block writing the shared date parameter (a sidebar's
         // period list): the calendar's state and its predicate line follow.
         .onChange(of: sharedParameter) { _, value in adopt(value) }
+        // Another job's pay cycles, or none: the one shown is no longer there to be in.
+        .onChange(of: cycleList) { _, list in
+            guard reportPeriod?.isCycle == true, let list, let shown = reportPeriod.map({ CmsDatePredicate.iso($0.first) }),
+                  !list.contains(where: { $0.first == shown }) else { return }
+            if let next = CmsReportCycles.underWay(list) { show(next) } else { setPeriod(.init(.thisMonth, at: Date(), calendar: calendar)) }
+        }
         .onChange(of: fixedDay) { _, _ in
             if scoped { setFixedDay() }
         }
@@ -238,8 +244,29 @@ struct CmsSimpleCalendarBlockView: View {
         return block.props.object("periodReport")
     }
 
+    private var cycles: CmsReportCycles? { CmsReportCycles(report?["cycles"]) }
+
+    /// The site's own periods; nil until they are known, and none where there are none to have (no job, or several, is chosen).
+    private var cycleList: [CmsReportCycles.One]? {
+        guard reportPeriod?.isCycle == true, let cycles else { return nil }
+        switch runtime.state(for: cycles.query) {
+        case .ok(let result): return cycles.list(result.rows)
+        case .waiting: return []
+        default: return nil
+        }
+    }
+
+    private func show(_ cycle: CmsReportCycles.One) { setPeriod(.init(parameter: cycle.parameter, calendar: calendar)) }
+
+    /// The one before or after the one that is shown.
+    private func cycle(_ step: Int) -> CmsReportCycles.One? {
+        guard let reportPeriod, reportPeriod.isCycle, let cycleList else { return nil }
+        return CmsReportCycles.beside(CmsDatePredicate.iso(reportPeriod.first), step, in: cycleList)
+    }
+
     private func setPeriod(_ period: CmsReportPeriod) {
         guard let parameterId else { return }
+        if period.isCycle, let cycles { runtime.ensureLoaded(cycles.query) }
         if period != reportPeriod {
             reportPeriod = period
             anchor = period.first
@@ -256,10 +283,11 @@ struct CmsSimpleCalendarBlockView: View {
     private func reportBody(_ period: CmsReportPeriod, config: [String: CmsJSON]) -> some View {
         let ink = surfaceText ?? runtime.theme.textPrimary
         let accent = runtime.theme.color(role: .accent)
+        let titleWords = block.props.object("titleTypography")
         HStack(spacing: 8) {
             headerActionButtons("leading", iconSize: 24)
             if headerQuery != nil {
-                selectionTitle
+                selectionTitle.padding(.leading, 3)
             } else if let query = config.string("titleQuery"), let words = config.words("title"),
                case .ok(let result) = runtime.state(for: query), let row = result.rows.first, let label = CmsRowWords.said(words, row) {
                 reportTitle(label, row: row, config: config)
@@ -268,10 +296,15 @@ struct CmsSimpleCalendarBlockView: View {
             headerActionButtons("trailing")
             if let key = CmsCalendarReportKey(config["key"], fill: dayFillConfig) {
                 Button { showingKey = true } label: {
-                    Image(systemName: "info.circle")
-                        .font(.system(size: 24))
-                        .frame(width: 34, height: 40)
-                        .contentShape(Rectangle())
+                    Group {
+                        if let picture = key.picture {
+                            CmsColumnPicture(candidates: [.url(picture)], size: 24, cornerRadius: 0, isGlyph: true, fit: true)
+                        } else {
+                            Image(systemName: "info.circle").font(.system(size: 24))
+                        }
+                    }
+                    .frame(width: 32, height: 40)
+                    .contentShape(Rectangle().inset(by: -4))
                 }
                 .accessibilityLabel(key.title)
                 .cmsInspectorID("Cms.simpleCalendar.key")
@@ -281,7 +314,7 @@ struct CmsSimpleCalendarBlockView: View {
             }
             Button {
                 if foldSignal != nil { revealSignal &+= 1 }
-                setPeriod(period.today(in: config))
+                if period.isCycle, let now = cycleList.flatMap(CmsReportCycles.underWay) { show(now) } else { setPeriod(period.today(in: config)) }
             } label: {
                 Group {
                     if config.string("todayIcon") == "date" {
@@ -289,12 +322,18 @@ struct CmsSimpleCalendarBlockView: View {
                             .font(runtime.theme.font(exactly: 12, weight: .bold))
                             .frame(width: 23, height: 23)
                             .overlay { RoundedRectangle(cornerRadius: 3).strokeBorder(lineWidth: 2) }
+                    } else if let page = config.string("todayIcon"), page.hasPrefix("https://") {
+                        // A page of the site's own drawing, with the day on it.
+                        CmsColumnPicture(candidates: [.url(page)], size: 24, cornerRadius: 0, isGlyph: true, fit: true)
+                            .overlay {
+                                Text(today, format: .dateTime.day()).font(runtime.theme.font(exactly: 10, weight: .bold)).offset(y: -1.5)
+                            }
                     } else {
                         Image(systemName: "calendar").font(.title3)
                     }
                 }
-                .frame(width: 40, height: 40)
-                .contentShape(Rectangle())
+                .frame(width: 32, height: 40)
+                .contentShape(Rectangle().inset(by: -4))
             }
             .accessibilityLabel("Today")
             .cmsInspectorID("Cms.simpleCalendar.today")
@@ -303,7 +342,7 @@ struct CmsSimpleCalendarBlockView: View {
         .foregroundStyle(ink)
         .buttonStyle(.plain)
         HStack {
-            if period.mode == .between {
+            if period.mode == .between, !period.isCycle {
                 Button(period.title) { choosingRange = true }
                     .buttonStyle(.plain)
                     .foregroundStyle(accent)
@@ -319,9 +358,9 @@ struct CmsSimpleCalendarBlockView: View {
                 pagerButton(systemName: "chevron.right", step: 1, size: 18)
             }
         }
-        .padding(.horizontal, period.mode == .between ? 0 : 12)
+        .padding(.horizontal, period.mode == .between && !period.isCycle ? 0 : 14.5)
         .frame(minHeight: 40)
-        .font(runtime.theme.font(.body, weight: .medium))
+        .font(runtime.theme.font(.body, weight: CmsTypography.weight(titleWords) ?? .medium, size: CmsTypography.size(titleWords)))
         .foregroundStyle(ink)
         .lineLimit(1)
         .minimumScaleFactor(0.72)
@@ -544,8 +583,12 @@ struct CmsSimpleCalendarBlockView: View {
     }
 
     private func pagerButton(systemName: String, step: Int, size: CGFloat = 14) -> some View {
-        Button {
-            if let reportPeriod, reportPeriod.mode != .thisMonth {
+        // Months go on for ever, and a job's pay cycles start and end.
+        let isEnd = reportPeriod?.isCycle == true && cycle(step) == nil
+        return Button {
+            if let next = cycle(step) {
+                show(next)
+            } else if let reportPeriod, reportPeriod.mode != .thisMonth {
                 setPeriod(reportPeriod.moved(step))
             } else {
                 page(step)
@@ -558,6 +601,8 @@ struct CmsSimpleCalendarBlockView: View {
         }
         .buttonStyle(.plain)
         .foregroundColor(surfaceText ?? accentColor)
+        .opacity(isEnd ? 0.35 : 1)
+        .disabled(isEnd)
         .accessibilityLabel(step < 0 ? "Previous" : "Next")
     }
 
@@ -657,6 +702,7 @@ struct CmsSimpleCalendarBlockView: View {
 
     private var monthGrid: some View {
         let weeks = monthWeeks(for: anchor, cal: calendar)
+        let names = block.props.object("dayLabelTypography")
         return VStack(spacing: 6) {
             // Weekday header row stays put (the native control's labels
             // don't slide); only the weeks page.
@@ -665,9 +711,9 @@ struct CmsSimpleCalendarBlockView: View {
                     ForEach(firstWeek, id: \.self) { day in
                         Text(reportPeriod == nil ? Self.weekdayLabel(day) : day.formatted(CmsCalendar.style.weekday(.abbreviated)))
                             .font(typographyFont("dayLabelTypography", base: 12, weight: .medium))
-                            .kerning(0.5)
+                            .kerning(CmsTypography.tracking(names) ?? 0.5)
                             .foregroundColor(typographyColor("dayLabelTypography") ?? surfaceMuted ?? .secondary)
-                            .frame(maxWidth: .infinity)
+                            .frame(maxWidth: .infinity, minHeight: CmsTypography.lineHeight(names, size: CmsTypography.size(names) ?? 12))
                     }
                 }
             }

@@ -183,7 +183,7 @@ struct CmsCalendarCopySetting: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
             Toggle(label, isOn: Binding(get: { on && allowed == true }, set: { turn($0) }))
-                .font(theme.words(.body, weight: .semibold))
+                .font(theme.words(.body, weight: .semibold)).foregroundStyle(theme.ink)
                 .tint(theme.accent)
                 .cmsInspectorID("Cms.deviceSetting.calendarCopies.toggle")
             if let description, !description.isEmpty { note(description) }
@@ -223,7 +223,7 @@ struct CmsCalendarCopySetting: View {
         Text(text).font(theme.words(.footnote)).foregroundStyle(.ripul(.textSecondary)).fixedSize(horizontal: false, vertical: true)
     }
     private var title: some View {
-        Text(placeLabel).font(theme.words(.body)).accessibilityHidden(true)
+        Text(placeLabel).font(theme.words(.body)).foregroundStyle(theme.ink).accessibilityHidden(true)
     }
     private var picker: some View {
         RipulPicker(placeLabel, selection: Binding(get: { places.contains { $0.id == place } ? place : "" }, set: { choose($0) })) {

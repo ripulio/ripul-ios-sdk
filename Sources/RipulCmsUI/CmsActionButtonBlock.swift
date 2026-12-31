@@ -31,6 +31,10 @@ struct CmsActionButtonBlockView: View {
     var chrome: CmsActionChrome = .block
     /// How large an `icon` one's symbol is.
     var iconSize: CGFloat = 16
+    /// A `row`'s room before its words, as the rows over it have; nil, its icon's.
+    var leadingWidth: CGFloat?
+    /// A `row` drawn as the rows it is among are, in place of its own look.
+    var face: AnyView?
     @EnvironmentObject var runtime: CmsRuntime
     @Environment(\.openURL) private var openURL
     @Environment(\.cmsFilterScope) private var filterScope
@@ -214,7 +218,7 @@ struct CmsActionButtonBlockView: View {
 
     #if os(iOS)
     private func menuOverlay(_ menu: CmsButtonMenu, at anchor: CGRect) -> some View {
-        CmsButtonMenuOverlay(menu: menu, anchor: anchor, floating: floating, icon: CmsNavIcon.symbol(for: props.string("icon")) ?? "plus",
+        CmsButtonMenuOverlay(menu: menu, anchor: anchor, floating: floating, mark: CmsFloatingMark(props),
                              primaryLabel: props.string("label") ?? "Add", run: runMenuItem, close: { setMenu(false) })
             .environmentObject(runtime)
     }
@@ -445,14 +449,11 @@ struct CmsActionButtonBlockView: View {
                 if running {
                     ProgressView().tint(runtime.theme.color(role: .paper))
                 } else {
-                    Image(systemName: CmsNavIcon.symbol(for: props.string("icon")) ?? "plus")
-                        .font(.system(size: 22, weight: .semibold))
-                        .foregroundStyle(runtime.theme.color(role: .paper))
+                    CmsFloatingMark(props).foregroundStyle(runtime.theme.color(role: .paper))
                 }
             }
             .frame(width: size, height: size)
-            .background { CmsCapsuleSurface(color: runtime.theme.accent) }
-            .shadow(color: runtime.theme.rgba(role: .text).withAlpha(0.2).color, radius: 8, y: 3)
+            .background { CmsCapsuleSurface(color: runtime.theme.accent).modifier(CmsFloatingShadow(theme: runtime.theme)) }
             .contentShape(Circle())
         }
         .buttonStyle(.plain)
@@ -487,8 +488,14 @@ struct CmsActionButtonBlockView: View {
             case .icon:
                 Button(action: trigger) {
                     // Its colour is the place's (a calendar's surface text, a row's tint).
-                    Image(systemName: symbol ?? "ellipsis")
-                        .font(.system(size: iconSize, weight: .medium))
+                    let glyph = Image(systemName: symbol ?? "ellipsis").font(.system(size: iconSize, weight: .medium))
+                    Group {
+                        if let image, !image.isEmpty {
+                            CmsColumnPicture(candidates: [.url(image)], size: iconSize + 2, cornerRadius: 0, fallback: AnyView(glyph), isGlyph: isGlyph, fit: true)
+                        } else {
+                            glyph
+                        }
+                    }
                         .frame(width: 32, height: 32)
                         .contentShape(Rectangle())
                 }
@@ -553,19 +560,23 @@ struct CmsActionButtonBlockView: View {
                 }
             case .row:
                 Button(action: trigger) {
-                    HStack(spacing: 12) {
-                        CmsActionChromeIcon(symbol: symbol ?? "plus.circle.fill", image: image, size: 18,
-                                            template: isGlyph ? runtime.theme.accent : nil)
-                            .foregroundStyle(runtime.theme.accent)
-                            .frame(width: 26)
-                        Text(label)
-                            .font(runtime.theme.font(size: 16, weight: .medium))
-                            .foregroundStyle(runtime.theme.accent)
-                        Spacer(minLength: 0)
+                    if let face {
+                        face
+                    } else {
+                        let room = props.double("leadingWidth").map { CGFloat($0) } ?? leadingWidth
+                        HStack(spacing: room == nil ? 12 : 0) {
+                            CmsActionChromeIcon(symbol: symbol ?? "plus.circle.fill", image: image, size: 18,
+                                                template: isGlyph ? runtime.theme.accent : nil)
+                                .foregroundStyle(runtime.theme.accent)
+                                .frame(width: room, alignment: .leading)
+                            Text(label)
+                                .font(runtime.theme.font(size: 17, weight: .semibold))
+                                .foregroundStyle(runtime.theme.accent)
+                            Spacer(minLength: 0)
+                        }
+                        .frame(height: 40)
+                        .contentShape(Rectangle())
                     }
-                    .padding(.horizontal, 14)
-                    .frame(height: 40)
-                    .contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)
                 .accessibilityLabel(label)
@@ -801,7 +812,7 @@ struct CmsActionButtonBlockView: View {
         .modifier(CmsOptionalButtonMenuPresenter(
             open: Binding(get: { menuOpen }, set: { setMenu($0) }),
             menu: menuSpec, anchor: anchor, floating: floating,
-            icon: CmsNavIcon.symbol(for: props.string("icon")) ?? "plus",
+            mark: CmsFloatingMark(props),
             primaryLabel: props.string("label") ?? "Add",
             run: runMenuItem))
         .modifier(CmsRecordFormPresenter(runtime: runtime, request: $rowForm))
@@ -852,7 +863,7 @@ private struct CmsOptionalButtonMenuPresenter: ViewModifier {
     let menu: CmsButtonMenu?
     let anchor: CGRect
     let floating: Bool
-    let icon: String
+    let mark: CmsFloatingMark
     let primaryLabel: String
     let run: (CmsButtonMenu.Item?) -> Void
 
@@ -860,7 +871,7 @@ private struct CmsOptionalButtonMenuPresenter: ViewModifier {
         if menu != nil {
             content.modifier(CmsButtonMenuPresenter(
                 open: $open, menu: menu, anchor: anchor, floating: floating,
-                icon: icon, primaryLabel: primaryLabel, run: run
+                mark: mark, primaryLabel: primaryLabel, run: run
             ))
         } else {
             content
@@ -890,7 +901,7 @@ private struct CmsButtonMenuPresenter: ViewModifier {
     let menu: CmsButtonMenu?
     let anchor: CGRect
     let floating: Bool
-    let icon: String
+    let mark: CmsFloatingMark
     let primaryLabel: String
     let run: (CmsButtonMenu.Item?) -> Void
     @EnvironmentObject private var runtime: CmsRuntime
@@ -900,7 +911,7 @@ private struct CmsButtonMenuPresenter: ViewModifier {
         // On a phone in Sites it is drawn on that phone (`setMenu`).
         content.fullScreenCover(isPresented: runtime.phoneLayer == nil ? $open : .constant(false)) {
             if let menu {
-                CmsButtonMenuOverlay(menu: menu, anchor: anchor, floating: floating, icon: icon,
+                CmsButtonMenuOverlay(menu: menu, anchor: anchor, floating: floating, mark: mark,
                                      primaryLabel: primaryLabel, run: run, close: { open = false })
                     .environmentObject(runtime)
                     .cmsSeeThroughCover()
@@ -926,6 +937,43 @@ enum CmsActionChrome: Equatable {
     case pill, plain
     /// A list row with a leading icon (a choice list's add row).
     case row
+}
+
+/// What a floating button shows: its symbol, a + when it names none, or a picture of the site's own (`media.image`, with `template` a glyph
+/// in the button's ink). The button and the copy of it its open menu draws show the same.
+struct CmsFloatingMark: View {
+    let symbol: String
+    let image: String?
+    let isGlyph: Bool
+    var isPlus: Bool { symbol == "plus" }
+
+    init(_ props: [String: CmsJSON]) {
+        let media = props.object("media")
+        symbol = CmsNavIcon.symbol(for: props.string("icon")) ?? "plus"
+        image = media?.string("image").flatMap { $0.isEmpty ? nil : $0 }
+        isGlyph = media?.bool("template") == true
+    }
+
+    var body: some View {
+        let drawn = Image(systemName: symbol).font(.system(size: 22, weight: .semibold))
+        if let image {
+            CmsColumnPicture(candidates: [.url(image)], size: 20, cornerRadius: 0, fallback: AnyView(drawn), isGlyph: isGlyph, fit: true)
+        } else {
+            drawn
+        }
+    }
+}
+
+/// Under a floating button: an edge close beneath it, which stands it off the page, and a wide faint one round it. It is put on the
+/// disc alone: on the whole button the icon would cast one too.
+struct CmsFloatingShadow: ViewModifier {
+    let theme: CmsPortalTheme
+
+    func body(content: Content) -> some View {
+        // In the dark the words are white, and a shadow of theirs would be a glow.
+        let ink = theme.isDark ? CmsRGBA(r: 0, g: 0, b: 0) : theme.rgba(role: .text)
+        content.shadow(color: ink.withAlpha(0.28).color, radius: 2, y: 3).shadow(color: ink.withAlpha(0.1).color, radius: 8, y: 3)
+    }
 }
 
 /// An action's icon: a symbol (a nav icon key or an SF Symbol name) or an image address.

@@ -574,6 +574,8 @@ struct CmsColumnPicture: View {
     var fallback: AnyView? = nil
     /// A glyph: the picture's shape in this colour, fitted whole (an app's own icon).
     var template: Color? = nil
+    /// A glyph in the colour of what it stands in, as a symbol is.
+    var isGlyph = false
     /// Fitted whole rather than filling the square (an icon with its own colours).
     var fit = false
     @EnvironmentObject private var runtime: CmsRuntime
@@ -592,6 +594,9 @@ struct CmsColumnPicture: View {
                 if let template {
                     Image(cmsPlatformImage: image).renderingMode(.template).resizable().scaledToFit()
                         .foregroundStyle(template)
+                        .frame(width: size, height: size)
+                } else if isGlyph {
+                    Image(cmsPlatformImage: image).renderingMode(.template).resizable().scaledToFit()
                         .frame(width: size, height: size)
                 } else if fit {
                     Image(cmsPlatformImage: image).resizable().scaledToFit()

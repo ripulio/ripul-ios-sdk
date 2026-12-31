@@ -323,14 +323,14 @@ struct CmsPlaceReminderSetting: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
             Toggle(label, isOn: Binding(get: { on }, set: { next in on = next; CmsPlaceReminders.shared.turn(next, key) }))
-                .font(theme.words(.body, weight: .semibold))
+                .font(theme.words(.body, weight: .semibold)).foregroundStyle(theme.ink)
                 .tint(theme.accent)
                 .cmsInspectorID("Cms.deviceSetting.placeReminders.toggle")
             if let description, !description.isEmpty {
                 Text(description).font(theme.words(.footnote)).foregroundStyle(.ripul(.textSecondary))
             }
             if on, let inTheWay {
-                Text(inTheWay.words).font(theme.words(.footnote)).foregroundStyle(.ripul(.text))
+                Text(inTheWay.words).font(theme.words(.footnote)).foregroundStyle(theme.ink)
                 if inTheWay.settings {
                     Button("Open Settings") { if let url = URL(string: UIApplication.openSettingsURLString) { openURL(url) } }
                         .font(theme.words(.footnote, weight: .semibold))

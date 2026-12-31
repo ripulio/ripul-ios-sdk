@@ -1,5 +1,57 @@
 import SwiftUI
 
+/// Periods that are the site's own and not the calendar's: a job's pay cycles. They are a query's rows, one each, with a column for the
+/// first day, one for the last, and one that says which is under way: `cycles: { query, start, end, current }` on a report, and on the
+/// row of a choice list that puts them in force. They are while the date parameter says `period: "cycle"` beside its two dates.
+struct CmsReportCycles: Equatable {
+    static let period = "cycle"
+
+    /// Its days as `yyyy-MM-dd`, both in it.
+    struct One: Equatable {
+        let first: String
+        let last: String
+        let isCurrent: Bool
+
+        /// What the shared date parameter holds while this one is shown.
+        var parameter: CmsJSON {
+            .object(["operator": .string("between"), "period": .string(CmsReportCycles.period), "start": .string(first), "end": .string(last)])
+        }
+    }
+
+    let query: String
+    private let start: String
+    private let end: String
+    private let current: String
+
+    init?(_ raw: CmsJSON?) {
+        guard let config = raw?.objectValue, let query = config.string("query"), !query.isEmpty else { return nil }
+        self.query = query
+        start = config.string("start") ?? "start_date"
+        end = config.string("end") ?? "end_date"
+        current = config.string("current") ?? "current"
+    }
+
+    /// The rows that are periods, in the order of time.
+    func list(_ rows: [[String: CmsJSON]]) -> [One] {
+        func day(_ value: CmsJSON?) -> String? { value?.stringValue.map { String($0.prefix(10)) }.flatMap { CmsDatePredicate.date(fromIso: $0) == nil ? nil : $0 } }
+        return rows.compactMap { row -> One? in
+            guard let first = day(row[start]), let last = day(row[end]), first <= last else { return nil }
+            return One(first: first, last: last, isCurrent: row.bool(current) == true)
+        }
+        .sorted { $0.first < $1.first }
+    }
+
+    /// The one under way, else the last.
+    static func underWay(_ list: [One]) -> One? { list.last(where: \.isCurrent) ?? list.last }
+
+    /// The one `step` along from the one that starts on `first`.
+    static func beside(_ first: String, _ step: Int, in list: [One]) -> One? {
+        guard let at = list.firstIndex(where: { $0.first == first }), list.indices.contains(at + step) else { return nil }
+        return list[at + step]
+    }
+}
+
+
 /// A calendar that drives a report publishes a concrete inclusive selection.
 /// The existing datePredicate projection converts the end into an exclusive
 /// query bound. The preset survives paging, including non-Monday weeks.
@@ -10,6 +62,8 @@ struct CmsReportPeriod: Equatable {
     let first: Date
     let last: Date
     let calendar: Calendar
+    /// One of the site's own periods (`CmsReportCycles`): dates, as a chosen range has, that are stepped through as months are.
+    var isCycle = false
 
     init(_ mode: Mode, at date: Date, through end: Date? = nil, calendar: Calendar) {
         self.calendar = calendar
@@ -36,18 +90,22 @@ struct CmsReportPeriod: Equatable {
     init(parameter: CmsJSON?, calendar: Calendar, now: Date = Date(), resetRelative: Bool = false) {
         let raw = parameter?.objectValue
         let op = raw?.string("operator").flatMap(Mode.init(rawValue:)) ?? .thisMonth
+        // One left from before is over, or another job's: a fresh start is on the month.
+        let cycle = op == .between && raw?.string("period") == CmsReportCycles.period
+        if cycle, resetRelative { self.init(.thisMonth, at: now, calendar: calendar); return }
         let mode = op == .between ? raw?.string("period").flatMap(Mode.init(rawValue:)) ?? .between : op
         let start = raw?.string("start").flatMap(CmsDatePredicate.date(fromIso:))
         let end = raw?.string("end").flatMap(CmsDatePredicate.date(fromIso:))
         let useSaved = op == .between && (mode == .between || !resetRelative)
         self.init(mode, at: useSaved ? start ?? now : now, through: end, calendar: calendar)
+        isCycle = cycle
     }
 
     var parameter: CmsJSON {
         var value: [String: CmsJSON] = ["operator": .string("between"),
                                          "start": .string(CmsDatePredicate.iso(first)),
                                          "end": .string(CmsDatePredicate.iso(last))]
-        if mode != .between { value["period"] = .string(mode.rawValue) }
+        if isCycle { value["period"] = .string(CmsReportCycles.period) } else if mode != .between { value["period"] = .string(mode.rawValue) }
         return .object(value)
     }
 
@@ -56,7 +114,7 @@ struct CmsReportPeriod: Equatable {
     /// A fixed interval may use a different day action and markers from a
     /// paged report. Keep these overrides local to an explicit range.
     func customRange(in report: [String: CmsJSON]?) -> [String: CmsJSON]? {
-        mode == .between ? report?.object("customRange") : nil
+        mode == .between && !isCycle ? report?.object("customRange") : nil
     }
 
     func today(in report: [String: CmsJSON], now: Date = Date()) -> Self {
@@ -73,7 +131,7 @@ struct CmsReportPeriod: Equatable {
         case .thisYear: return .months
         case .thisWeek: return .days
         case .today: return .date
-        case .between: return dayCount <= 7 ? .days : dayCount >= 40 ? .months : .grid
+        case .between: return isCycle && dayCount < 40 ? .grid : dayCount <= 7 ? .days : dayCount >= 40 ? .months : .grid
         default: return .grid
         }
     }

@@ -6,6 +6,8 @@ struct CmsNavItem: Identifiable {
     let id = UUID()
     var label: String
     var icon: String?
+    /// A tab's, while it is the one that is open. With it `icon` is drawn as it is named, an outline; with none iOS fills them all.
+    var activeIcon: String? = nil
     /// A line under the label (the link list's subtitle).
     var description: String? = nil
     var targetPageSlug: String?
@@ -63,6 +65,7 @@ struct CmsNavItem: Identifiable {
         return CmsNavItem(
             label: obj.string("label") ?? "",
             icon: obj.string("icon"),
+            activeIcon: obj.string("activeIcon").flatMap { $0.isEmpty ? nil : $0 },
             description: obj.string("description").flatMap { $0.isEmpty ? nil : $0 },
             targetPageSlug: obj.string("targetPageSlug").flatMap { $0.isEmpty ? nil : $0 },
             hostRoute: obj.string("hostRoute").flatMap { let t = $0.trimmingCharacters(in: .whitespacesAndNewlines); return t.isEmpty ? nil : t },

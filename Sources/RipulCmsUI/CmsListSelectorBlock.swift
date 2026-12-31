@@ -175,7 +175,14 @@ struct CmsChoiceList: Equatable {
     static func output(_ selection: [String], options: [CmsChoiceOption]) -> [String: CmsJSON]? {
         let values = selection.compactMap { id in options.first { $0.id == id && $0.predicate == nil }?.value }
         guard !values.isEmpty else { return nil }
-        return ["value": .string(values.joined(separator: ",")), "count": .number(Double(values.count))]
+        return row(values)
+    }
+
+    /// `only` is the one that is chosen, where it is one alone: what goes by a single choice waits while there are several.
+    static func row(_ values: [String]) -> [String: CmsJSON] {
+        var row: [String: CmsJSON] = ["value": .string(values.joined(separator: ",")), "count": .number(Double(values.count))]
+        if values.count == 1 { row["only"] = .string(values[0]) }
+        return row
     }
 
     /// What a period option writes into the list's `parameterId`, the
@@ -208,7 +215,7 @@ extension CmsRuntime {
             return setParameter(parameter, value: CmsChoiceList.parameterValue(value))
         }
         listChoices[slug] = .init(selection: [value], range: nil, knownOptionIDs: listChoices[slug]?.knownOptionIDs)
-        setSelectedRows(slug, rows: [["value": .string(value), "count": .number(1)]])
+        setSelectedRows(slug, rows: [CmsChoiceList.row([value])])
     }
 
     /// Ticks one more choice in a list of several (`action.after.pick`). One nobody has narrowed has it already, and so
@@ -221,7 +228,7 @@ extension CmsRuntime {
             kept.selection = choice.selection
             remember(kept, in: slug)
         }
-        setSelectedRows(slug, rows: [["value": .string(choice.selection.joined(separator: ",")), "count": .number(Double(choice.selection.count))]])
+        setSelectedRows(slug, rows: [CmsChoiceList.row(choice.selection)])
     }
 
     /// Whether finished times are offered rounded, and how near a planned one counts: as the person's account keeps it
@@ -251,11 +258,14 @@ extension CmsRuntime {
 struct CmsListSelectorBlockView: View {
     let block: CmsBlock
     @EnvironmentObject private var runtime: CmsRuntime
+    @Environment(\.cmsInDrawer) private var inDrawer
     @State private var note: String?
     @State private var askingRange = false
     @State private var closeAfterRange = false
     @State private var rangeStart = Date()
     @State private var rangeEnd = Date()
+    /// The add row's own periods were asked for before they had come.
+    @State private var awaitsCycles = false
 
     /// The choice, kept in the runtime (`listChoices`) so every copy of the
     /// list shares it.
@@ -306,13 +316,12 @@ struct CmsListSelectorBlockView: View {
 
     var body: some View {
         let options = self.options
-        VStack(alignment: .leading, spacing: 2) {
+        VStack(alignment: .leading, spacing: 0) {
             if let label = props.string("label"), !label.isEmpty {
                 Text(label)
                     .font(runtime.theme.font(size: 17, weight: .semibold))
                     .foregroundStyle(runtime.theme.textPrimary)
-                    .padding(.horizontal, 14)
-                    .padding(.bottom, 4)
+                    .padding(.bottom, 6)
                     .accessibilityAddTraits(.isHeader)
             }
             if loading && options.isEmpty {
@@ -321,18 +330,16 @@ struct CmsListSelectorBlockView: View {
             if list.look == "field" {
                 if !options.isEmpty { field(options) }
             } else {
+                addRow(isFirst: true)
                 ForEach(options) { option in
                     row(option)
                 }
             }
-            if let add = props.object("addRow") {
-                CmsActionButtonBlockView(block: .action(id: block.id + ".addRow", props: add), chrome: .row)
-            }
+            addRow(isFirst: false)
             if let note {
                 Label(note, systemImage: "clock")
                     .font(runtime.theme.font(size: 13, weight: .regular))
                     .foregroundStyle(runtime.theme.textSecondary)
-                    .padding(.horizontal, 14)
                     .transition(.opacity)
             }
         }
@@ -486,29 +493,113 @@ struct CmsListSelectorBlockView: View {
 
     // MARK: A row
 
-    private func row(_ option: CmsChoiceOption) -> some View {
-        let chosen = isChosen(option)
+    /// The room before the words (`leadingWidth`), for the words of several lists to stand under one another; nil, what is there needs.
+    private var leadingWidth: CGFloat? { props.double("leadingWidth").flatMap { $0 > 0 ? CGFloat($0) : nil } }
+    /// A picture's or a symbol's side (`iconSize`), else each kind's own.
+    private var iconSize: CGFloat? { props.double("iconSize").flatMap { (10...40).contains($0) ? CGFloat($0) : nil } }
+
+    /// A row as it is read: its tick, its picture and its words. The whole of its height is pressed.
+    private func rowFace(_ option: CmsChoiceOption, chosen: Bool) -> some View {
         let highlight = list.look == "highlight"
         let ticks = list.look == "check" || (list.look == nil && list.multi && list.showCheckboxes)
-        let tint = optionColor(option)
-        return HStack(spacing: 10) {
-            Button { choose(option) } label: {
-                HStack(spacing: 12) {
-                    if ticks { tickBox(chosen: chosen, tint: tint) }
-                    media(option)
-                    Text(option.label)
-                        .font(runtime.theme.font(size: 16, weight: highlight && chosen ? .semibold : .medium))
-                        .foregroundStyle(option.placeholder ? runtime.theme.textSecondary : runtime.theme.textPrimary)
-                        .lineLimit(1)
-                    Spacer(minLength: 4)
-                    if list.look == nil && !ticks && chosen {
-                        Image(systemName: "checkmark")
-                            .font(.system(size: 14, weight: .semibold))
-                            .foregroundStyle(runtime.theme.color(role: .primary))
-                    }
-                }
-                .contentShape(Rectangle())
+        return HStack(spacing: leadingWidth == nil ? 12 : 0) {
+            HStack(spacing: 12) {
+                if ticks { tickBox(chosen: chosen, tint: optionColor(option)) }
+                media(option)
             }
+            .frame(width: leadingWidth, alignment: .leading)
+            Text(option.label)
+                .font(runtime.theme.font(size: 16, weight: highlight && chosen ? .semibold : .medium))
+                .foregroundStyle(option.placeholder ? runtime.theme.textSecondary : runtime.theme.textPrimary)
+                .lineLimit(1)
+            Spacer(minLength: 4)
+            if list.look == nil && !ticks && chosen {
+                Image(systemName: "checkmark")
+                    .font(.system(size: 14, weight: .semibold))
+                    .foregroundStyle(runtime.theme.color(role: .primary))
+            }
+        }
+        .frame(height: 40)
+        .contentShape(Rectangle())
+    }
+
+    /// The row that does something rather than being chosen: the last one, in the accent colour, or with `placement: 'first'` before
+    /// the options and drawn as one of them.
+    @ViewBuilder
+    private func addRow(isFirst: Bool) -> some View {
+        if let add = props.object("addRow"), (add.string("placement") == "first") == isFirst {
+            let media = add.object("media")
+            let option = CmsChoiceOption(label: add.string("label") ?? "", symbol: media?.string("symbol") ?? add.string("icon"),
+                                         image: media?.string("image"), template: media?.bool("template") == true, placeholder: false, row: [:])
+            if let named = CmsReportCycles(add["cycles"]), let cycles = cycles(named) {
+                cyclesRow(option, named, cycles)
+            } else {
+                CmsActionButtonBlockView(block: .action(id: block.id + ".addRow", props: add), chrome: .row, leadingWidth: leadingWidth,
+                                         face: isFirst ? AnyView(rowFace(option, chosen: false)) : nil)
+                    // It was pressed while they were on their way, and there are none.
+                    .onAppear {
+                        guard awaitsCycles else { return }
+                        awaitsCycles = false
+                        if let page = add.string("targetPageSlug"), !page.isEmpty { runtime.navigate(toPage: page) }
+                    }
+            }
+        }
+    }
+
+    // MARK: The site's own periods
+
+    private enum Cycles: Equatable { case coming, known([CmsReportCycles.One]) }
+
+    /// Nil where there are none, and the row does its action: a page that says why, or where one can be chosen.
+    private func cycles(_ named: CmsReportCycles) -> Cycles? {
+        switch runtime.state(for: named.query) {
+        case .ok(let result):
+            let list = named.list(result.rows)
+            return list.isEmpty ? nil : .known(list)
+        case .idle, .loading: return .coming
+        default: return nil
+        }
+    }
+
+    /// The row that puts the site's own periods in force (`cycles`), a period like the others: it is marked while one of them is shown.
+    private func cyclesRow(_ option: CmsChoiceOption, _ named: CmsReportCycles, _ cycles: Cycles) -> some View {
+        let chosen = parameterId.flatMap { CmsChoiceList.period(of: runtime.parameters[$0]) } == CmsReportCycles.period
+        return Button { if cycles == .coming { awaitsCycles = true } else { enter(cycles) } } label: {
+            rowFace(option, chosen: chosen).overlay(alignment: .trailing) { if awaitsCycles { ProgressView() } }
+        }
+        .buttonStyle(.plain)
+        .accessibilityAddTraits(chosen ? .isSelected : [])
+        .background { lozenge(chosen) }
+        // Not before the menu is opened: they are asked of the site's server.
+        .onAppear { if inDrawer { runtime.ensureLoaded(named.query) } }
+        .onChange(of: cycles) { _, cycles in
+            guard awaitsCycles, cycles != .coming else { return }
+            awaitsCycles = false
+            enter(cycles)
+        }
+        .cmsInspectorID("Cms.listSelector.cycles")
+    }
+
+    private func enter(_ cycles: Cycles) {
+        guard let parameterId, case .known(let list) = cycles, let now = CmsReportCycles.underWay(list) else { return }
+        runtime.setParameter(parameterId, value: now.parameter)
+        if props.bool("closeOnChoice") == true { runtime.closeDrawer() }
+    }
+
+    /// What marks the chosen row reaches past its words on both sides, which stay under the list's heading.
+    @ViewBuilder
+    private func lozenge(_ isShown: Bool) -> some View {
+        if isShown, list.look == "highlight" {
+            // On a drawer, which is glass, clear glass; on a page the site's colour.
+            Color.clear.modifier(GlassLozengeModifier(tint: inDrawer ? nil : runtime.theme.color(role: .primary)))
+                .padding(.horizontal, -10)
+        }
+    }
+
+    private func row(_ option: CmsChoiceOption) -> some View {
+        let chosen = isChosen(option)
+        return HStack(spacing: 10) {
+            Button { choose(option) } label: { rowFace(option, chosen: chosen) }
             .buttonStyle(.plain)
             .accessibilityAddTraits(chosen ? .isSelected : [])
             if let action = props.object("rowAction") {
@@ -516,35 +607,33 @@ struct CmsListSelectorBlockView: View {
                 CmsActionButtonBlockView(block: .action(id: "\(block.id).rowAction.\(option.id)",
                                                         props: filled(action, row: option.row)
                                                             .merging(["_formRow": .object(option.row)]) { a, _ in a }),
-                                         chrome: .icon)
+                                         // A picture of the site's own fills its square, and a symbol doesn't.
+                                         chrome: .icon, iconSize: action.object("media")?.string("image") == nil ? 16 : 12)
                     .foregroundStyle(runtime.color(props.string("rowActionColor")) ?? runtime.theme.color(role: .primary))
             }
         }
-        .padding(.horizontal, 14)
         .frame(height: 40)
-        .background {
-            if highlight && chosen {
-                Color.clear.modifier(GlassLozengeModifier(tint: runtime.theme.color(role: .primary)))
-            }
-        }
+        .background { lozenge(chosen) }
         .cmsInspectorID("Cms.listSelector.option")
     }
 
     /// A tick box tinted with the option's colour: filled with a white tick
     /// when chosen, an outline when not.
     private func tickBox(chosen: Bool, tint: Color) -> some View {
-        let box = RoundedRectangle(cornerRadius: 5, style: .continuous)
+        // `checkShape`: a box, or a round one, which is drawn a little smaller to look as large.
+        let isRound = props.string("checkShape") == "circle", side: CGFloat = isRound ? 18 : 22
+        let box = RoundedRectangle(cornerRadius: isRound ? side / 2 : 5, style: isRound ? .circular : .continuous)
         return ZStack {
             if chosen {
                 box.fill(tint)
                 Image(systemName: "checkmark")
-                    .font(.system(size: 12, weight: .bold))
+                    .font(.system(size: isRound ? 9 : 12, weight: .bold))
                     .foregroundStyle(runtime.theme.color(role: .paper))
             } else {
-                box.strokeBorder(tint, lineWidth: 1.6)
+                box.strokeBorder(tint, lineWidth: isRound ? 1.4 : 1.6)
             }
         }
-        .frame(width: 22, height: 22)
+        .frame(width: side, height: side)
         .accessibilityHidden(true)
     }
 
@@ -582,17 +671,17 @@ struct CmsListSelectorBlockView: View {
             }
         } else if let image = option.image, !image.isEmpty {
             // Through the page's image cache: the drawer is made each time it opens, and its icons came in after it.
-            CmsColumnPicture(candidates: [.url(image)], size: 24, cornerRadius: 0,
-                             fallback: AnyView(Color.clear.frame(width: 24, height: 24)), // keeps the labels in line
+            CmsColumnPicture(candidates: [.url(image)], size: iconSize ?? 24, cornerRadius: 0,
+                             fallback: AnyView(Color.clear.frame(width: iconSize ?? 24, height: iconSize ?? 24)), // keeps the labels in line
                              template: option.template
                                  ? (option.placeholder ? runtime.theme.textSecondary : runtime.theme.textPrimary) : nil,
                              fit: true)
                 .accessibilityHidden(true)
         } else if let symbol = CmsButtonMenu.symbolName(option.symbol) {
             Image(systemName: symbol)
-                .font(.system(size: 18, weight: .medium))
+                .font(.system(size: iconSize ?? 18, weight: .medium))
                 .foregroundStyle(option.placeholder ? runtime.theme.textSecondary : runtime.theme.textPrimary.opacity(0.85))
-                .frame(width: 26)
+                .frame(width: iconSize ?? 26)
                 .accessibilityHidden(true)
         }
     }

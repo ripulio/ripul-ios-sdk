@@ -60,7 +60,7 @@ struct CmsBackButtonSetting: View {
         if image != nil, site?.backButton == nil || site?.backButton?.objectValue?.bool("viewerChoice") == true {
             let label = props.string("label") ?? "Back button"
             VStack(alignment: .leading, spacing: 10) {
-                Text(label).font(theme.words(.body, weight: .semibold))
+                Text(label).font(theme.words(.body, weight: .semibold)).foregroundStyle(theme.ink)
                 Picker(label, selection: Binding(
                     get: { CmsMasthead.BackStyle.of(site, viewer: stored) },
                     set: { stored = $0.rawValue }

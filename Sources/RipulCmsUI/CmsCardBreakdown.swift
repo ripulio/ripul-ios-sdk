@@ -99,15 +99,15 @@ struct CmsCardBreakdowns: View {
         }
 
         private var content: some View {
-            VStack(spacing: 3) {
-                HStack(spacing: 3) {
+            VStack(spacing: 2) {
+                HStack(spacing: 4) {
                     if let accent { Circle().fill(accent).frame(width: 6, height: 6) }
                     Text(item.label)
                         .font(font(accent == nil ? .semibold : .regular))
                         .foregroundStyle(accent ?? foreground)
                         .cmsWholeWords(item.label)
                     if item.canOpen {
-                        Image(systemName: "chevron.right").font(.system(size: size * 0.55))
+                        Image(systemName: "chevron.right").font(.system(size: size * 0.5, weight: .medium))
                             .foregroundStyle(.secondary).accessibilityHidden(true)
                     }
                 }

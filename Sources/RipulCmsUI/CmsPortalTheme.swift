@@ -506,6 +506,9 @@ public struct CmsPortalTheme {
     /// background. Only then does a native page paint `background`; a site
     /// that sets none keeps iOS's own system background.
     let setsPageBackground: Bool
+    /// Words on a page that no part of the theme speaks for: the site's own `text` where its palette names one. A site that
+    /// names none keeps the app's, which is iOS's.
+    let ink: Color
     /// True when this theme follows the embedding host app's live `RipulTheme`
     /// rather than the CMS site's standalone palette & typography.
     public let isHostTheme: Bool
@@ -714,6 +717,7 @@ public struct CmsPortalTheme {
 
         // In host mode, let the embedding Ripul screen's own background shine through edge-to-edge.
         setsPageBackground = source == .host ? false : (palette[.background] != nil)
+        ink = source == .host || palette[.text] == nil ? Color.ripul(.text) : textRGBA.color
         let typography = config?.typography
         picker = CmsFontPicker(config?.themeFonts ?? CmsThemeFonts(), on: platform)
         if source == .host {

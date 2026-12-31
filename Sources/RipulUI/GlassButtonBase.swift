@@ -51,21 +51,22 @@ public struct GlassSidebarPanelModifier: ViewModifier {
 /// selection reads. `.ultraThinMaterial` + tint fallback below 26.
 @available(iOS 15.0, macOS 13.0, *)
 public struct GlassLozengeModifier: ViewModifier {
-    public var tint: Color
-    public init(tint: Color) { self.tint = tint }
+    /// Nil: clear glass, for a row on a panel that is glass already.
+    public var tint: Color?
+    public init(tint: Color?) { self.tint = tint }
 
     public func body(content: Content) -> some View {
         #if os(iOS)
         if #available(iOS 26.0, *) {
-            content.ripulGlassEffect(.regular.tint(tint.opacity(0.35)), in: .capsule, site: "button")
+            content.ripulGlassEffect(.regular.tint(tint?.opacity(0.35)), in: .capsule, site: "button")
         } else {
-            content.background(tint.opacity(0.16), in: Capsule())
+            content.background(tint.map { AnyShapeStyle($0.opacity(0.16)) } ?? AnyShapeStyle(.thinMaterial), in: Capsule())
         }
         #elseif os(macOS)
         if #available(macOS 26.0, *) {
-            content.ripulGlassEffect(.regular.tint(tint.opacity(0.35)), in: .capsule, site: "button")
+            content.ripulGlassEffect(.regular.tint(tint?.opacity(0.35)), in: .capsule, site: "button")
         } else {
-            content.background(tint.opacity(0.16), in: Capsule())
+            content.background(tint.map { AnyShapeStyle($0.opacity(0.16)) } ?? AnyShapeStyle(.thinMaterial), in: Capsule())
         }
         #endif
     }

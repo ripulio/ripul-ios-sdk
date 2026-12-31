@@ -188,6 +188,8 @@ final class CmsSidebarTests: XCTestCase {
         let several = CmsChoiceList.output(["7", "9"], options: options)
         XCTAssertEqual(several?["value"], .string("7,9"), "comma-joined")
         XCTAssertEqual(several?["count"], .number(2))
+        XCTAssertNil(several?["only"], "several: what goes by one choice waits")
+        XCTAssertEqual(CmsChoiceList.output(["9"], options: options)?["only"], .string("9"))
         XCTAssertNil(CmsChoiceList.output(["predicate:thisMonth"], options: options),
                      "a period isn't a value: it writes the date parameter, the output stays null")
         XCTAssertEqual(CmsChoiceList.output(["predicate:thisMonth", "7"], options: options)?["value"], .string("7"))
@@ -258,6 +260,25 @@ final class CmsSidebarTests: XCTestCase {
         XCTAssertEqual(frame?.sidebarWidth(left: false), 280, "a side's own width wins")
         let again = try! JSONDecoder().decode(CmsPageBlocks.self, from: JSONEncoder().encode(blocks))
         XCTAssertEqual(again, blocks, "kept when the page is stored")
+    }
+
+    func testADrawerCanBeAShareOfTheScreen() throws {
+        func frame(_ drawer: String) throws -> CmsContainerFrame? {
+            let blocks = try JSONDecoder().decode(CmsPageBlocks.self, from: Data("""
+            { "layout": "sidebar", "variant": "left", "sidebarWidth": 321, "drawerWidth": \(drawer),
+              "slots": { "main": { "layout": "list", "items": [] } } }
+            """.utf8))
+            // It survives being saved, as the other widths do.
+            return try JSONDecoder().decode(CmsPageBlocks.self, from: JSONEncoder().encode(blocks)).containerFrame
+        }
+        let share = try frame(#""80%""#)
+        XCTAssertEqual(try XCTUnwrap(share?.drawerWidth(on: 393)), 314.4, accuracy: 0.01, "an ordinary iPhone's")
+        XCTAssertEqual(try XCTUnwrap(share?.drawerWidth(on: 669)), 535.2, accuracy: 0.01, "an iPhone Duo's, open")
+        XCTAssertEqual(share?.sidebarWidth(left: true), 321, "beside the page it is as wide as it was")
+        XCTAssertEqual(try frame("300")?.drawerWidth(on: 393), 300, "points")
+        XCTAssertNil(try frame(#""140%""#)?.drawerWidth(on: 393))
+        XCTAssertNil(try frame(#""wide""#)?.drawerWidth(on: 393))
+        XCTAssertNil(try frame("null")?.drawerWidth(on: 393))
     }
 
     func testOnASidebarPageTheLeversReadTheMainRegion() {

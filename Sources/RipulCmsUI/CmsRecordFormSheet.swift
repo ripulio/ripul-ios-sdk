@@ -2306,7 +2306,7 @@ struct CmsRecordFormSheet: View {
                     Text(label).font(runtime.theme.lettered(.formSmallPrint, runtime.theme.font(size: 15, weight: .regular))).foregroundStyle(runtime.theme.formSmallPrint(runtime.theme.textSecondary))
                 }
                 if let context = item.context {
-                    Text(context).font(runtime.theme.font(size: 17, weight: .semibold))
+                    Text(context).font(runtime.theme.font(size: 17, weight: .semibold)).foregroundStyle(runtime.theme.ink)
                 }
             }
             Spacer(minLength: 0)
@@ -3182,7 +3182,7 @@ struct CmsRecordFormSheet: View {
                         .modifier(CmsOnBandText(color: bandText))
                 }
                 if let question = step.step.question, !question.isEmpty {
-                    Text(values.fill(question)).font(theme.words(.title2, weight: .bold)).foregroundStyle(.ripul(.text))
+                    Text(values.fill(question)).font(theme.words(.title2, weight: .bold)).foregroundStyle(theme.ink)
                         .modifier(CmsOnBandText(color: bandText))
                         .fixedSize(horizontal: false, vertical: true)
                         .accessibilityAddTraits(.isHeader)
@@ -3886,7 +3886,7 @@ struct CmsRecordFormSheet: View {
                 HStack(spacing: 4) {
                     Text(empty ? "Add" : values.text(input.name, format: control == .date ? "d MMM" : "HH:mm"))
                         .font((tile.valueSize.map { theme.font(near: $0, weight: tile.valueWeight ?? .semibold) } ?? theme.font(.title3, weight: tile.valueWeight ?? .semibold)).monospacedDigit())
-                        .foregroundStyle(inlineDate == input.name ? Color.accentColor : theme.formValue(Color.ripul(.text)))
+                        .foregroundStyle(inlineDate == input.name ? Color.accentColor : theme.formValue(theme.ink))
                     if opens {
                         Image(systemName: "chevron.up.chevron.down")
                             .font(.ripul(.caption)).foregroundStyle(quiet)
@@ -4109,7 +4109,7 @@ struct CmsRecordFormSheet: View {
                 HStack(alignment: .firstTextBaseline) {
                     VStack(alignment: .leading, spacing: 2) {
                         Text(line.label).font(theme.lettered(bold ? .formHeading : .formSum, theme.font(.body, weight: bold ? .bold : .regular)))
-                            .foregroundStyle(theme.part(bold ? .formHeading : .formSum) ?? Color.ripul(.text))
+                            .foregroundStyle(theme.part(bold ? .formHeading : .formSum) ?? theme.ink)
                         if let detail = line.detail {
                             Text(CmsAmountLine.accented(detail, end: isPrompt ? changed(detail, prefix: editable.flatMap(sign)) : nil, theme.accent))
                                 .font(theme.lettered(.formHint, theme.words(.footnote))).foregroundStyle(theme.formHint(Color.ripul(.textSecondary)))
@@ -4117,12 +4117,12 @@ struct CmsRecordFormSheet: View {
                     }
                     Spacer()
                     Text(line.amount).font(theme.lettered(bold ? .formHeading : .formSum, theme.font(.body, weight: bold ? .bold : .medium))).monospacedDigit()
-                        .foregroundStyle(theme.part(bold ? .formHeading : .formSum) ?? Color.ripul(.text))
+                        .foregroundStyle(theme.part(bold ? .formHeading : .formSum) ?? theme.ink)
                     if editable != nil {
                         Image(systemName: "chevron.right").font(.ripul(.footnote)).foregroundStyle(.ripul(.textTertiary))
                     }
                 }
-                .foregroundStyle(.ripul(.text))
+                .foregroundStyle(theme.ink)
             }
         }
         return Group {
@@ -6782,7 +6782,7 @@ struct CmsDropdownChoice: View {
                     .font(runtime.theme.words(.body, weight: .semibold))
                     // Nothing is chosen where "No job" stands, so it is as quiet as "Choose".
                     .foregroundStyle(display == nil ? runtime.theme.formHint(runtime.theme.textSecondary) :
-                                        (capsule ? runtime.theme.formValue(runtime.theme.accent) : Color.ripul(.text)))
+                                        (capsule ? runtime.theme.formValue(runtime.theme.accent) : runtime.theme.ink))
                     .lineLimit(readOnly ? nil : 1)
                     .minimumScaleFactor(paired ? 0.82 : 1)
                 if hasSubtitle, let description = display?.subtitle {

@@ -129,6 +129,9 @@ public struct CmsContainerFrame: Codable, Equatable {
     public var sidebarWidth: Double?  // not-in-the-site: of the layout, not of its frame
     public var leftSidebarWidth: Double?  // not-in-the-site: of the layout, not of its frame
     public var rightSidebarWidth: Double?  // not-in-the-site: of the layout, not of its frame
+    /// The layout's `drawerWidth`: how wide a side region is as a phone's drawer, points or a share of the screen (`80%`), where
+    /// that isn't the width it has beside the page.
+    public var drawerWidth: String?  // not-in-the-site: of the layout, not of its frame
 
     private enum CodingKeys: String, CodingKey {
         case width, minWidth, maxWidth, minHeight, maxHeight, padding, gap, background
@@ -141,6 +144,13 @@ public struct CmsContainerFrame: Codable, Equatable {
     /// The drawer's width for a side: its own width, else the layout's.
     public func sidebarWidth(left: Bool) -> Double? {
         (left ? leftSidebarWidth : rightSidebarWidth) ?? sidebarWidth
+    }
+
+    /// `drawerWidth` on a screen this wide; nil where it says none that can be read.
+    func drawerWidth(on screen: CGFloat) -> CGFloat? {
+        guard let text = drawerWidth?.trimmingCharacters(in: .whitespaces), !text.isEmpty else { return nil }
+        guard text.hasSuffix("%") else { return CmsCss.points(text).flatMap { $0 > 0 ? $0 : nil } }
+        return Double(text.dropLast()).flatMap { $0 > 0 && $0 <= 100 ? screen * CGFloat($0) / 100 : nil }
     }
 
     public init(from decoder: Decoder) throws {
@@ -265,7 +275,7 @@ public indirect enum CmsPageBlocks: Codable, Equatable {
 
     private enum CodingKeys: String, CodingKey {
         case layout, items, frame, templateId, slots, columns, rowHeight, variant
-        case sidebarWidth, leftSidebarWidth, rightSidebarWidth
+        case sidebarWidth, leftSidebarWidth, rightSidebarWidth, drawerWidth
     }
 
     public init(from decoder: Decoder) throws {
@@ -302,6 +312,10 @@ public indirect enum CmsPageBlocks: Codable, Equatable {
                 withWidths?.sidebarWidth = widths.0
                 withWidths?.leftSidebarWidth = widths.1
                 withWidths?.rightSidebarWidth = widths.2
+            }
+            if let drawer = (try? c.decodeIfPresent(String.self, forKey: .drawerWidth)) ?? width(.drawerWidth).map({ "\($0)" }) {
+                if withWidths == nil { withWidths = CmsContainerFrame() }
+                withWidths?.drawerWidth = drawer
             }
             self = .sidebar(
                 variant: try c.decode(String.self, forKey: .variant),
@@ -346,6 +360,7 @@ public indirect enum CmsPageBlocks: Codable, Equatable {
             try c.encodeIfPresent(frame?.sidebarWidth, forKey: .sidebarWidth)
             try c.encodeIfPresent(frame?.leftSidebarWidth, forKey: .leftSidebarWidth)
             try c.encodeIfPresent(frame?.rightSidebarWidth, forKey: .rightSidebarWidth)
+            try c.encodeIfPresent(frame?.drawerWidth, forKey: .drawerWidth)
         }
     }
 

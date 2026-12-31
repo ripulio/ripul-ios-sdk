@@ -707,6 +707,8 @@ private struct CmsAppTabsView: View {
         let kind: TabKind
         let title: String
         let systemImage: String
+        /// Drawn while the tab is open, where the site names one: then neither is filled by iOS.
+        var openImage: String? = nil
         let accessibilityIdentifier: String
         let group: String?
     }
@@ -744,6 +746,7 @@ private struct CmsAppTabsView: View {
                     kind: .site(siteTab),
                     title: resolved.title,
                     systemImage: resolved.systemImage,
+                    openImage: CmsNavIcon.symbol(for: resolved.item.activeIcon),
                     accessibilityIdentifier: resolved.accessibilityIdentifier,
                     group: resolved.item.group
                 )
@@ -754,6 +757,7 @@ private struct CmsAppTabsView: View {
                     kind: .hostScreen(screen, resolved),
                     title: resolved.title,
                     systemImage: resolved.systemImage,
+                    openImage: CmsNavIcon.symbol(for: resolved.item.activeIcon),
                     accessibilityIdentifier: resolved.accessibilityIdentifier,
                     group: resolved.item.group
                 )
@@ -1691,6 +1695,11 @@ private struct CmsAppTabsView: View {
         } else if case .feature = tab.kind {
             Label { Text(tab.title) } icon: { featureIcon(tab) }
                 .accessibilityIdentifier(tab.accessibilityIdentifier)
+        } else if let open = tab.openImage {
+            Label { Text(tab.title) } icon: {
+                Image(systemName: nav?.selected == tab.id ? open : tab.systemImage).environment(\.symbolVariants, .none)
+            }
+            .accessibilityIdentifier(tab.accessibilityIdentifier)
         } else {
             Label(tab.title, systemImage: tab.systemImage)
                 .accessibilityIdentifier(tab.accessibilityIdentifier)

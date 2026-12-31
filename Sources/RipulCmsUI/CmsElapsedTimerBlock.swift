@@ -110,7 +110,7 @@ struct CmsElapsedTimerBlockView: View {
                 }
                 Text(s.main)
                     .font(figures(timer).monospacedDigit())
-                    .foregroundStyle(color ?? AnyShapeStyle(.ripul(.text)))
+                    .foregroundStyle(color ?? AnyShapeStyle(runtime.theme.ink))
                     .lineLimit(1)
                     .minimumScaleFactor(0.2)
                     .contentTransition(.numericText())

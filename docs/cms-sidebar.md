@@ -12,11 +12,14 @@ A list with `remember: true` starts with what this person left in it (`CmsRememb
 |---|---|---|
 | `listSelector`, natively | `CmsListSelectorBlock.swift` (`CmsChoiceList`, `CmsChoiceOption`) | A choice list drawn in the sidebar's idiom: clean rows, 40 tall. It is described in the next section. |
 | A section's `headerAction` | `CmsSectionBlockView` | A button in the heading's row, after the heading. `look: 'pill'` is a `primary` capsule with its label in paper; otherwise it is plain words in `primary`. The button carries the action button's fields. |
-| `frame.pin: 'bottom'` in a side region | `CmsDrawerOverlay.splitPinnedBottom` | The drawer draws the region's other blocks in its scroll view, and the pinned ones at its foot under a divider (WAC's profile row). The rows end above them. Outside a side region it does nothing. |
+| `frame.pin: 'bottom'` in a side region | `CmsDrawerOverlay.splitPinnedBottom` | The drawer draws the region's other blocks in its scroll view, and the pinned ones on a bar at its foot, as wide as the drawer, with a line over it (WAC's profile row). The rows scroll away behind the bar, which stands a little into the home indicator's room. Outside a side region it does nothing. |
 | `actionType: 'openSidebar'` (`edge`) | `CmsRuntime.openSidebar(edge:)` | Opens the current page's side region on that edge (`left` by default) as the drawer, as the edge swipe does. It works on the action button, button menu rows and embedded actions. A card uses `open: { sidebar: 'left' \| 'right' }`. With no region on that edge, nothing happens. |
 | The calendar's `headerActions` | `CmsSimpleCalendarBlockView.gridHeader` | Icon buttons in the month row: `leading` ones before the month, `trailing` ones after the arrows. They take the calendar surface's text colour (WAC's ☰). |
-| `sidebarWidth` | the sidebar layout (`blocks.sidebarWidth`, or `leftSidebarWidth`/`rightSidebarWidth` beside it) | The drawer's width for that side, capped to the screen less 48. WAC's is 321. |
+| `sidebarWidth` | the sidebar layout (`blocks.sidebarWidth`, or `leftSidebarWidth`/`rightSidebarWidth` beside it) | The drawer's width for that side, capped to the screen less 48. |
+| `drawerWidth` | the sidebar layout, beside `sidebarWidth` | How wide the region is as a drawer, where that isn't its width beside the page on a wide screen: points, or a share of the screen (`"80%"`, WAC's), which follows an iPhone Duo as it opens and shuts. |
 | `mobileBurgers: 'none'` on a page | `applyPageContext` | No ☰ bar for the side regions (the page opens them from its own button). The edge swipe stays. |
+
+**The panel** is as tall as the screen, behind the clock and the home indicator, with its rows between them (31 December 2026; it stopped short of both). Its shadow is the surface's alone. In it a section's heading is 17 semibold, a menu's size and not a page's.
 
 **Embedded actions.** A choice list's row action and add row, a section's header button and a calendar's header buttons are each drawn by `CmsActionButtonBlockView` with a smaller `chrome` (`.icon`, `.pill`, `.plain`, `.row`). Their action is the button's own code: confirmation, the input sheet, a failure alert, and `placeholder: true` ("<label> is coming soon").
 
@@ -26,17 +29,22 @@ A list with `remember: true` starts with what this person left in it (`CmsRememb
   - `options: [{ value?, label, media?: { symbol | image, template? }, color?, predicate?: { operator }, placeholder? }]`, which win over `manualOptions` (still read when `options` is unset). An option with neither a value nor a predicate takes its label as its value. A predicate operator that isn't a range operator makes no period.
   - From a query: `valueColumn`, `labelColumn`, `colorColumn` and `imageColumn`. `image: { chain }` is a list row picture's chain; without it, the column holds an address. A value seen before is left out.
 - **Looks:**
-  - `look: 'highlight'`: the chosen row on the glass lozenge in `primary`, with a semibold label.
+  - `look: 'highlight'`: the chosen row on the glass lozenge, with a semibold label: in `primary` on a page, and clear glass in a drawer, which is glass already.
   - `look: 'field'`: one line with what is chosen, drawn by a form's own drop-down (`CmsDropdownChoice`), so it is glass where the site's fields are.
-  - `look: 'check'`: tick boxes in each option's colour (a palette role or a CSS colour, else `primary`), filled with a tick when chosen.
+  - `look: 'check'`: tick boxes in each option's colour (a palette role or a CSS colour, else `primary`), filled with a tick when chosen. `checkShape: 'circle'` makes them round.
   - Unset, as before: tick boxes when choosing several, else a trailing tick.
+- **Where the words stand** (31 December 2026): a row starts where the list's heading does, and the lozenge reaches 10 past it on each side. `leadingWidth` is the room before the words, for the tick and the picture; two lists with the same room have their words under one another. `iconSize` is a picture's side (24).
+- **A row that does something:** `addRow`, the last one, in the accent colour. With `placement: 'first'` it is before the options and drawn as one of them (WAC's Pay cycle, over Year and Month). It can have its own `leadingWidth`.
 - **Choosing:**
   - Pick one: a second tap clears it, as on the web, unless `minSelected` is at least 1 or the look is `highlight` or `field`.
   - Pick several: the last options can't be unticked below `minSelected`.
   - `defaultSelection` (`'all'`, `'first'` or values) is applied once, when the options arrive, and never picks a placeholder or a period.
 - **Immediate:** a tap changes the tick or the lozenge at once, with no animation, as the finger lifts.
 - **Periods:** a period option writes the shared `datePredicate` parameter named by the list's `parameterId`, the one the calendar writes: `{ operator, start, end }`, with ISO dates only for `between`, which asks for them in a sheet first. The list's highlight follows that parameter, so a period picked on the calendar shows in the list.
-- **Output:** the web's exactly: `value` is the chosen real values comma-joined, `count` how many, and nothing is published when none is chosen. A period is not a value.
+- **Output:** the web's exactly: `value` is the chosen real values comma-joined, `count` how many, `only` the one that is chosen while it is alone, and nothing is published when none is chosen. A period is not a value.
+- **A site's own periods** (31 December 2026): a job's pay cycles, which no calendar knows. They are a query's rows, one each: `cycles: { query, start, end, current }`, with the columns of the first day, the last, and which is under way.
+  - On the list's `addRow` it makes that row a period: it puts the one under way in the date parameter, as `{ operator: "between", period: "cycle", start, end }`, and is marked while one of them is shown. The query is read when the drawer opens, not before. While it has no rows (no job, or several, is chosen, or the job has no cut-off) the row does its action instead: a page that says why, or where a job can be chosen.
+  - On a calendar's `periodReport` it gives them the month's look, whatever their length up to 39 days, with the arrows going from one to the next and stopping at the ends. Today is the one under way. With another job chosen it goes to that job's; with none to have, to this month. The app starts on the month.
 - **One choice for every copy of the list:** the choice is kept in the runtime by the list's slug (`listChoices`), not in the view. A side region is also mounted offstage on its page (`CmsSidebarLayoutView`), so its lists publish their defaults when the page loads, not only once the drawer opens. The drawer's copy shows and keeps the same choice.
 
 **The calendar follows the shared parameter.** When another block (a sidebar's period list) writes the calendar's `parameterId`, the calendar takes it: its state, its predicate line ("This week · 26 Oct – 1 Nov") and its own output. Its own write comes back equal and changes nothing. The web's calendar already reads the parameter as its state.

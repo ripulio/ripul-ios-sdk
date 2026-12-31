@@ -141,28 +141,69 @@ private struct CmsOpenDrawer: View {
                 } else {
                     ScrollView {
                         CmsBlockContainerView(container: body)
-                            .padding(16)
+                            .padding(.horizontal, 18)
+                            .padding(.top, 8)
+                            .padding(.bottom, 16)
                     }
+                    // Its rows go no higher than this, so never behind the clock.
+                    .clipped()
                 }
             }
-            // `pin: 'bottom'`: kept at the drawer's foot. The region's rows end
-            // above it: scrolled under it, they showed around what is there.
-            if let footer {
-                VStack(spacing: 0) {
-                    Divider()
-                    CmsBlockContainerView(container: footer)
-                        .padding(.horizontal, 16)
-                        .padding(.vertical, 10)
-                }
+            .safeAreaInset(edge: .bottom, spacing: 0) {
+                if let footer { CmsDrawerFoot(container: footer, isLeading: request.edge == .leading) }
             }
         }
+        .environment(\.cmsInDrawer, true)
         .frame(width: width)
         .frame(maxHeight: .infinity)
-        // Native slide-in sidebar: Liquid Glass surface (iOS 26+) with an
-        // interior-rounded edge, instead of an opaque paper fill.
-        .modifier(GlassSidebarPanelModifier(roundTrailing: request.edge == .leading))
-        .shadow(color: .black.opacity(0.2), radius: 12, x: request.edge == .leading ? 4 : -4, y: 0)
+        // Native slide-in sidebar: Liquid Glass surface (iOS 26+) with an interior-rounded edge, instead of an opaque paper fill. It
+        // is the height of the screen, behind the clock and the home indicator, with what is in it between them. The shadow is the
+        // surface's alone: on all of the panel each word would cast one.
+        .background {
+            Color.clear
+                .modifier(GlassSidebarPanelModifier(roundTrailing: request.edge == .leading))
+                .shadow(color: .black.opacity(0.2), radius: 12, x: request.edge == .leading ? 4 : -4, y: 0)
+                .ignoresSafeArea()
+        }
     }
 
     private func close() { runtime.closeDrawer() }
+}
+
+/// What a drawer keeps at its foot (`pin: 'bottom'`): a bar as wide as the drawer, with its rows scrolling away behind it.
+private struct CmsDrawerFoot: View {
+    let container: CmsPageBlocks
+    let isLeading: Bool
+    /// How far it stands into the room kept for the home indicator, which a row can share but not a button's words.
+    @State private var drop: CGFloat = 0
+
+    var body: some View {
+        VStack(spacing: 0) {
+            Divider()
+            CmsBlockContainerView(container: container)
+                .padding(.horizontal, 16)
+                .padding(.top, 8)
+                .padding(.bottom, 10)
+        }
+        .padding(.bottom, -drop)
+        .background {
+            // scroll-ok: one bar at the drawer's foot, which asks how much room is under it
+            GeometryReader { room in
+                Rectangle().fill(.regularMaterial)
+                    .clipShape(UnevenRoundedRectangle(bottomLeadingRadius: isLeading ? 0 : 32, bottomTrailingRadius: isLeading ? 32 : 0, style: .continuous))
+                    .ignoresSafeArea(edges: .bottom)
+                    .onAppear { drop = min(26, room.safeAreaInsets.bottom) }
+            }
+        }
+    }
+}
+
+private struct CmsInDrawerKey: EnvironmentKey { static let defaultValue = false }
+
+extension EnvironmentValues {
+    /// In a side drawer, where a section's heading is a menu's and not a page's.
+    var cmsInDrawer: Bool {
+        get { self[CmsInDrawerKey.self] }
+        set { self[CmsInDrawerKey.self] = newValue }
+    }
 }

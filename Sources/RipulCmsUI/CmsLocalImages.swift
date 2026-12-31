@@ -250,7 +250,7 @@ struct CmsDevicePreferenceSettingView: View {
                     CmsLocalImageStore.shared.setPreference(next, forKey: key)
                 }
             ))
-            .font(theme.words(.body, weight: .semibold))
+            .font(theme.words(.body, weight: .semibold)).foregroundStyle(theme.ink)
             .tint(theme.accent)
             .cmsInspectorID("Cms.deviceSetting.preference.toggle")
 
@@ -300,7 +300,7 @@ struct CmsLocalImageSettingView: View {
                     }
                 }
                 VStack(alignment: .leading, spacing: 2) {
-                    Text(label).font(theme.words(.body, weight: .semibold))
+                    Text(label).font(theme.words(.body, weight: .semibold)).foregroundStyle(theme.ink)
                     if let description, !description.isEmpty {
                         Text(description).font(theme.words(.footnote)).foregroundStyle(.ripul(.textSecondary))
                     }

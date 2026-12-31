@@ -255,6 +255,7 @@ struct CmsDividerBlockView: View {
 struct CmsSectionBlockView: View {
     let block: CmsBlock
     @EnvironmentObject var runtime: CmsRuntime
+    @Environment(\.cmsInDrawer) private var inDrawer
     @Environment(\.cmsBlockHidden) private var blockHidden
     @Environment(\.cmsPanelFollowsTopCorners) private var panelFollowsTopCorners
     @Environment(\.dynamicTypeSize) private var typeSize
@@ -337,8 +338,8 @@ struct CmsSectionBlockView: View {
                             } label: {
                                 HStack(alignment: .firstTextBaseline, spacing: 6) {
                                     Text(heading)
-                                        .font(runtime.theme.words(isGroupedHeading ? .subheadline : .title3, weight: .semibold))
-                                        .foregroundStyle(isGroupedHeading ? .ripul(.textSecondary) : .ripul(.text))
+                                        .font(runtime.theme.words(isGroupedHeading ? .subheadline : inDrawer ? .headline : .title3, weight: .semibold))
+                                        .foregroundStyle(isGroupedHeading ? AnyShapeStyle(.ripul(.textSecondary)) : AnyShapeStyle(runtime.theme.ink))
                                     Image(systemName: "chevron.down")
                                         .font(.ripulIcon(.footnote, weight: .semibold))
                                         .foregroundStyle(.ripul(.textTertiary))
@@ -355,8 +356,8 @@ struct CmsSectionBlockView: View {
                             .uiKitIdentifier(customTestId.map { "\($0).fold" } ?? "CmsSection.\(sectionKey).fold")
                         } else {
                             Text(heading)
-                                .font(runtime.theme.words(isGroupedHeading ? .subheadline : .title3, weight: .semibold))
-                                .foregroundStyle(isGroupedHeading ? .ripul(.textSecondary) : .ripul(.text))
+                                .font(runtime.theme.words(isGroupedHeading ? .subheadline : inDrawer ? .headline : .title3, weight: .semibold))
+                                .foregroundStyle(isGroupedHeading ? AnyShapeStyle(.ripul(.textSecondary)) : AnyShapeStyle(runtime.theme.ink))
                                 .accessibilityAddTraits(.isHeader)
                         }
                     }
@@ -453,7 +454,7 @@ struct CmsSectionBlockView: View {
                     .contentShape(Rectangle())
             }
             .disabled(current <= minVal)
-            .foregroundStyle(current <= minVal ? Color.ripul(.textTertiary) : Color.ripul(.text))
+            .foregroundStyle(current <= minVal ? Color.ripul(.textTertiary) : runtime.theme.ink)
             Rectangle()
                 .fill(Color.ripul(.separator))
                 .frame(width: 1, height: 16)
@@ -467,7 +468,7 @@ struct CmsSectionBlockView: View {
                     .contentShape(Rectangle())
             }
             .disabled(current >= maxVal)
-            .foregroundStyle(current >= maxVal ? Color.ripul(.textTertiary) : Color.ripul(.text))
+            .foregroundStyle(current >= maxVal ? Color.ripul(.textTertiary) : runtime.theme.ink)
         }
         .buttonStyle(.plain)
         .background(CmsRoundedSurface(color: runtime.theme.paper, cornerRadius: 16))

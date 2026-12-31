@@ -151,6 +151,40 @@ final class CmsCalendarReportTests: XCTestCase {
         check(single.moved(1), from: "2024-03-01", to: "2024-03-02")
     }
 
+    func testASitesOwnPeriodsAreShownAsMonthsAreAndSteppedThroughInOrder() throws {
+        XCTAssertNil(CmsReportCycles(nil))
+        XCTAssertNil(CmsReportCycles(.object(["start": .string("from")])), "no query to read")
+        let cycles = try XCTUnwrap(CmsReportCycles(.object(["query": .string("records_cycles"), "start": .string("from"), "end": .string("last"), "current": .string("now")])))
+        func row(_ from: String, _ last: String, now: Bool? = nil) -> [String: CmsJSON] {
+            var row: [String: CmsJSON] = ["from": .string(from), "last": .string(last)]
+            if let now { row["now"] = .bool(now) }
+            return row
+        }
+        let list = cycles.list([row("2027-01-21", "2027-02-20"), row("2026-12-21", "2027-01-20", now: true), row("2026-11-21", "2026-12-20", now: false),
+                                row("soon", "2027-03-20"), row("2027-03-21", "2027-03-01")])
+        XCTAssertEqual(list.map(\.first), ["2026-11-21", "2026-12-21", "2027-01-21"], "in the order of time, less what is no period")
+        XCTAssertEqual(CmsReportCycles.underWay(list)?.first, "2026-12-21")
+        XCTAssertEqual(CmsReportCycles.underWay(Array(list.prefix(1)))?.first, "2026-11-21", "none is under way: the last")
+        XCTAssertNil(CmsReportCycles.underWay([]))
+        XCTAssertEqual(CmsReportCycles.beside("2026-12-21", 1, in: list)?.first, "2027-01-21")
+        XCTAssertEqual(CmsReportCycles.beside("2026-12-21", -1, in: list)?.first, "2026-11-21")
+        XCTAssertNil(CmsReportCycles.beside("2027-01-21", 1, in: list), "they end")
+        XCTAssertNil(CmsReportCycles.beside("2025-01-01", 1, in: list), "another job's")
+
+        // What the menu writes is what the calendar reads, and what it writes back changes nothing.
+        let now = try XCTUnwrap(CmsReportCycles.underWay(list)), period = CmsReportPeriod(parameter: now.parameter, calendar: calendar)
+        XCTAssertTrue(period.isCycle)
+        XCTAssertEqual(period.parameter, now.parameter)
+        XCTAssertEqual(CmsChoiceList.period(of: now.parameter), CmsReportCycles.period, "so that no range is marked in the menu")
+        XCTAssertEqual(period.title, "21 December 2026 - 20 January 2027")
+        XCTAssertEqual(period.weeks.flatMap { $0 }.filter { (period.first...period.last).contains($0) }.count, 31)
+        XCTAssertNil(period.customRange(in: ["customRange": .object([:])]), "it has the month's look and not a range's")
+        XCTAssertNotNil(CmsReportPeriod(.between, at: period.first, through: period.last, calendar: calendar).customRange(in: ["customRange": .object([:])]))
+        let week = CmsReportPeriod(parameter: CmsReportCycles.One(first: "2026-12-20", last: "2026-12-26", isCurrent: true).parameter, calendar: calendar)
+        XCTAssertEqual(week.display, .grid, "a week's pay is on the calendar as a month's is")
+        XCTAssertEqual(CmsReportPeriod(parameter: now.parameter, calendar: calendar, now: period.first, resetRelative: true).mode, .thisMonth, "a fresh start is on the month")
+    }
+
     func testCustomRangesAreInclusiveAndNeverPage() throws {
         let start = try day("2026-11-29")
         let cases: [(Int, CmsReportPeriod.Display)] = [(1, .days), (7, .days), (8, .grid), (39, .grid), (40, .months)]

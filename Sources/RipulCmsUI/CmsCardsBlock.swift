@@ -802,7 +802,8 @@ struct CmsCardFace: View {
                 if parts.buttonLayout == .rows {
                     VStack(spacing: 0) {
                         // Over words alone. A button with a fill has an edge of its own, and the line showed along its top.
-                        if buttons[0].look == "plain" { Divider().padding(.horizontal, 32) }
+                        // Two thirds as wide as the card, so from under the middle of the first of three figures to the last's.
+                        if buttons[0].look == "plain" { CmsShortRule().fill(style.theme.divider.opacity(0.4)).frame(height: 1).accessibilityHidden(true) }
                         ForEach(buttons.indices, id: \.self) { i in
                             buttonsRow([buttons[i]], tone: tone, fullWidth: true)
                         }
@@ -1151,7 +1152,7 @@ struct CmsCardFace: View {
                             .minimumScaleFactor(equalWidth ? 0.8 : 1)
                     }
                     .frame(maxWidth: (fullWidth || equalWidth) ? .infinity : nil,
-                           minHeight: fullWidth ? max(0, 44 - 2 * style.number("buttons", "paddingVertical")) : nil)
+                           minHeight: fullWidth ? max(0, (b.look == "plain" ? 36 : 44) - 2 * style.number("buttons", "paddingVertical")) : nil)
                 }
                 .buttonStyle(CmsCardButtonStyle(look: b.look, style: style, accent: btnAccent,
                                                 textColor: customText, strokeWidth: customColour != nil ? 1.5 : 1))
@@ -1190,6 +1191,11 @@ struct CmsCardFace: View {
     }
 }
 
+/// The middle two thirds of a line.
+private struct CmsShortRule: Shape {
+    func path(in rect: CGRect) -> Path { Path(rect.insetBy(dx: rect.width / 6, dy: 0)) }
+}
+
 /// A card's button in the style's look: filled, outlined, tinted or plain.
 struct CmsCardButtonStyle: ButtonStyle {
     let look: String
@@ -1216,7 +1222,8 @@ struct CmsCardButtonStyle: ButtonStyle {
                 default: Color.clear
                 }
             }
-            .contentShape(shape)
+            // Words alone stand close to what is over them, and are still as easy to press as the rest.
+            .contentShape(look == "plain" ? AnyShape(Rectangle().inset(by: -4)) : AnyShape(shape))
             .opacity(configuration.isPressed ? 0.6 : 1)
     }
 }

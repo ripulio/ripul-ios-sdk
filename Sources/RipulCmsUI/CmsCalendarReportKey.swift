@@ -18,6 +18,8 @@ struct CmsCalendarReportKey {
     }
     let title: String
     let groups: [Group]
+    /// The button's picture (`icon`, an address), drawn in the header's colour.
+    let picture: String?
 
     init?(_ raw: CmsJSON?, fill: CmsCalendarDecorations.DayFill?) {
         typealias Row = [String: CmsJSON]
@@ -29,6 +31,7 @@ struct CmsCalendarReportKey {
         guard let config = raw?.objectValue, let name = text(config, "title"),
               case .array(let sections)? = config["groups"] else { return nil }
         title = name
+        picture = text(config, "icon").flatMap { $0.hasPrefix("https://") ? $0 : nil }
         var groupIDs = Set<String>()
         groups = sections.compactMap { section -> Group? in
             guard let group = section.objectValue, let id = text(group, "id"), let heading = text(group, "title"),
@@ -95,10 +98,15 @@ struct CmsCalendarReportKeyView: View {
         HStack(alignment: .firstTextBaseline, spacing: 12) {
             HStack(spacing: 2) {
                 ForEach(item.symbols.indices, id: \.self) { index in
-                    Image(systemName: item.symbols[index])
-                        .font(.system(size: item.symbols.count == 1 ? 16 : 6, weight: .semibold))
-                        // The dot is the calendar's own colour, so it is lined where it would be lost, and never changed.
-                        .overlay { if item.symbols[index] == "circle.fill", runtime.theme.isLostOnACard(item.color) { Circle().stroke(runtime.theme.textSecondary, lineWidth: 1) } }
+                    if item.symbols[index].hasPrefix("https://") {
+                        // A picture of the site's own, in its own colours.
+                        CmsColumnPicture(candidates: [.url(item.symbols[index])], size: 24, cornerRadius: 0, fit: true)
+                    } else {
+                        Image(systemName: item.symbols[index])
+                            .font(.system(size: item.symbols.count == 1 ? 16 : 6, weight: .semibold))
+                            // The dot is the calendar's own colour, so it is lined where it would be lost, and never changed.
+                            .overlay { if item.symbols[index] == "circle.fill", runtime.theme.isLostOnACard(item.color) { Circle().stroke(runtime.theme.textSecondary, lineWidth: 1) } }
+                    }
                 }
             }
             .foregroundStyle(runtime.color(item.color) ?? runtime.theme.textPrimary)

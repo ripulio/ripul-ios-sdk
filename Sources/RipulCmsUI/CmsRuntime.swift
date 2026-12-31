@@ -1263,7 +1263,7 @@ public final class CmsRuntime: ObservableObject {
     public var edgeSwipeLeftOwner: UUID?
     public var edgeSwipeRightOwner: UUID?
     /// The registered regions' drawer widths (the sidebar layout's
-    /// `sidebarWidth`s); nil = the drawer's default.
+    /// `drawerWidth` on this screen, else its `sidebarWidth`s); nil = the drawer's default.
     public var edgeSwipeLeftWidth: CGFloat?
     public var edgeSwipeRightWidth: CGFloat?
     /// Left-edge recognizer status for the runtime inspector.
@@ -3583,8 +3583,9 @@ public final class CmsRuntime: ObservableObject {
             guard let raw, raw != .null else { return "" }
             return raw.displayString
         }()
-        if let eq = cond.string("equals"), text != eq { return false }
-        if let neq = cond.string("notEquals"), text == neq { return false }
+        // `true` and 3 as well as words: one that wasn't read held whatever the row said.
+        if let eq = cond["equals"], eq != .null, text != eq.displayString { return false }
+        if let neq = cond["notEquals"], neq != .null, text == neq.displayString { return false }
         if let list = cond["in"]?.arrayValue {
             let values = list.compactMap { $0 == .null ? nil : $0.displayString }
             if !values.contains(text) { return false }

@@ -18,8 +18,14 @@ struct CmsSidebarLayoutView: View {
     let slots: [String: CmsPageBlocks]
     let frame: CmsContainerFrame?
     @EnvironmentObject var runtime: CmsRuntime
+    @Environment(\.cmsViewportWidth) private var viewportWidth
     /// This layout's registration of its slots (see `edgeSwipeLeftOwner`).
     @State private var owner = UUID()
+
+    /// As the drawer: `drawerWidth` on this screen, else the width the region has beside the page.
+    private func width(left: Bool) -> CGFloat? {
+        frame?.drawerWidth(on: viewportWidth) ?? frame?.sidebarWidth(left: left).map { CGFloat($0) }
+    }
 
     private var hasLeft: Bool {
         (variant == "left" || variant == "both") && slots["left"] != nil
@@ -72,13 +78,18 @@ struct CmsSidebarLayoutView: View {
             if hasLeft {
                 runtime.edgeSwipeLeftSlot = slots["left"]
                 runtime.edgeSwipeLeftOwner = owner
-                runtime.edgeSwipeLeftWidth = frame?.sidebarWidth(left: true).map { CGFloat($0) }
+                runtime.edgeSwipeLeftWidth = width(left: true)
             }
             if hasRight {
                 runtime.edgeSwipeRightSlot = slots["right"]
                 runtime.edgeSwipeRightOwner = owner
-                runtime.edgeSwipeRightWidth = frame?.sidebarWidth(left: false).map { CGFloat($0) }
+                runtime.edgeSwipeRightWidth = width(left: false)
             }
+        }
+        // Another screen: an iPhone Duo opened or shut, a window made wider.
+        .onChange(of: viewportWidth) { _, _ in
+            if runtime.edgeSwipeLeftOwner == owner { runtime.edgeSwipeLeftWidth = width(left: true) }
+            if runtime.edgeSwipeRightOwner == owner { runtime.edgeSwipeRightWidth = width(left: false) }
         }
         .onDisappear {
             if hasLeft, runtime.edgeSwipeLeftOwner == owner {

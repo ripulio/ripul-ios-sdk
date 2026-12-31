@@ -718,7 +718,7 @@ private struct CmsLocationTrackingSettingView: View {
                     CmsMutationAfter.setLocationTracking(key, on: next)
                 }
             ))
-            .font(theme.words(.body, weight: .semibold))
+            .font(theme.words(.body, weight: .semibold)).foregroundStyle(theme.ink)
             .tint(theme.accent)
             .cmsInspectorID("Cms.deviceSetting.locationTracking.toggle")
 
@@ -773,7 +773,7 @@ struct CmsFormPresentationPicker: View {
     }
 
     private var title: some View {
-        Text(label).font(theme.words(.body, weight: .semibold)).accessibilityHidden(true)
+        Text(label).font(theme.words(.body, weight: .semibold)).foregroundStyle(theme.ink).accessibilityHidden(true)
     }
 
     private var picker: some View {

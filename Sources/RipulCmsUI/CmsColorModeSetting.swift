@@ -66,7 +66,7 @@ struct CmsColorModeBlock: View {
     var body: some View {
         if runtime.themeSource != .host, runtime.themeConfig?.letsPeopleChooseMode == true {
             VStack(alignment: .leading, spacing: 10) {
-                Text(label).font(runtime.theme.words(.body, weight: .semibold)).accessibilityHidden(true)
+                Text(label).font(runtime.theme.words(.body, weight: .semibold)).foregroundStyle(runtime.theme.ink).accessibilityHidden(true)
                 CmsColorModePicker(label: label, mode: Binding(
                     get: { runtime.drawnTheme?.mode.flatMap(CmsColorMode.init(rawValue:)) ?? .system },
                     set: { if let phone { phone.choose($0) } else { stored = $0.rawValue } }

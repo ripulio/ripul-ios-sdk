@@ -169,6 +169,23 @@ final class CmsFilterPrimitivesTests: XCTestCase {
         XCTAssertFalse(loader.isUsingOfflineSnapshot)
     }
 
+    func testAConditionReadsTrueAndNumbersAsItReadsWords() {
+        let runtime = CmsRuntime(cmsId: "cms_test", client: CmsClient(config: CmsClientConfig(getToken: { nil })))
+        func holds(_ rule: String, _ value: CmsJSON) -> Bool {
+            runtime.conditionHolds(["querySlug": .string("host:settings_state"), "column": .string("total"), rule: value])
+        }
+        runtime.applyHostData(["host:settings_state": [["id": .string("state")]]])
+        XCTAssertFalse(holds("equals", .bool(true)), "the row says nothing of it")
+        XCTAssertTrue(holds("notEquals", .bool(true)))
+        runtime.applyHostData(["host:settings_state": [["id": .string("state"), "total": .bool(true)]]])
+        XCTAssertTrue(holds("equals", .bool(true)))
+        XCTAssertTrue(holds("equals", .string("true")))
+        XCTAssertFalse(holds("notEquals", .bool(true)))
+        runtime.applyHostData(["host:settings_state": [["id": .string("state"), "total": .number(3)]]])
+        XCTAssertTrue(holds("equals", .number(3)))
+        XCTAssertFalse(holds("equals", .number(4)))
+    }
+
     func testSettingsUpdateBannerNotEqualsFalseCondition() {
         let runtime = CmsRuntime(cmsId: "cms_test", client: CmsClient(config: CmsClientConfig(getToken: { nil })))
         let cond: [String: CmsJSON] = [

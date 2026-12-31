@@ -204,6 +204,7 @@ enum CmsCalendarDayDetails {
 /// the add button. Its size is its content's, as a popover's is.
 struct CmsCalendarDayDetailsView: View {
     @Environment(\.cmsBadgeImages) private var badgeImages
+    @Environment(\.cmsBadgeInk) private var badgeInk
     let title: String
     let rows: [[String: CmsJSON]]
     let config: CmsCalendarDayDetails.Config
@@ -305,7 +306,7 @@ struct CmsCalendarDayDetailsView: View {
                         Text(CmsCalendarDecorations.markerInitial(label)).font(runtime.theme.font(.title3, weight: .bold))
                     }
                 }
-                .foregroundStyle(CmsDayLook.autoText(on: color))
+                .foregroundStyle(badgeInk ?? CmsDayLook.autoText(on: color))
                 .overlay {
                     CmsBadgePicture(row: row, chain: tiles.image, background: tiles.imageBackground, size: 54, radius: 10)
                 }

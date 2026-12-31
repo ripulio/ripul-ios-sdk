@@ -182,7 +182,7 @@ struct CmsButtonMenuOverlay: View {
     let anchor: CGRect
     let floating: Bool
     /// The button's own icon, for the source a floating menu grows out of.
-    let icon: String
+    let mark: CmsFloatingMark
     let primaryLabel: String
     let run: (CmsButtonMenu.Item?) -> Void
     let close: () -> Void
@@ -336,7 +336,7 @@ struct CmsButtonMenuOverlay: View {
                 .lineLimit(1)
                 .foregroundStyle(paper.color)
                 Spacer(minLength: 8)
-                Image(systemName: icon)
+                Image(systemName: mark.symbol)
                     .font(.system(size: 15, weight: .bold))
                     .foregroundStyle(paper.color)
                     .frame(width: 32, height: 32)
@@ -356,15 +356,15 @@ struct CmsButtonMenuOverlay: View {
     /// own colours, its + turned to a close mark (another icon swaps to ×).
     /// A tap on it closes the menu.
     private var closeButton: some View {
-        let plus = icon == "plus"
+        let plus = mark.isPlus
         return Button { dismiss(then: nil) } label: {
-            Image(systemName: plus ? "plus" : (expanded ? "xmark" : icon))
-                .font(.system(size: 22, weight: .semibold))
+            Group {
+                if plus || !expanded { mark } else { Image(systemName: "xmark").font(.system(size: 22, weight: .semibold)) }
+            }
                 .foregroundStyle(runtime.theme.color(role: .paper))
                 .rotationEffect(.degrees(plus && expanded ? 45 : 0))
                 .frame(width: anchor.width, height: anchor.height)
-                .background(Circle().fill(runtime.theme.accent))
-                .shadow(color: runtime.theme.rgba(role: .text).withAlpha(0.2).color, radius: 8, y: 3)
+                .background(Circle().fill(runtime.theme.accent).modifier(CmsFloatingShadow(theme: runtime.theme)))
                 .contentShape(Circle())
         }
         .buttonStyle(.plain)
@@ -483,10 +483,15 @@ struct CmsButtonMenuOverlay: View {
     }
 
     private var sourceCircle: some View {
-        Image(systemName: menu.primary == nil && expanded ? "xmark" : icon)
-            .font(.system(size: 22, weight: .semibold))
+        let closes = menu.primary == nil && expanded
+        return Group {
+            if mark.image != nil, !closes {
+                mark
+            } else {
+                Image(systemName: closes ? "xmark" : mark.symbol).font(.system(size: 22, weight: .semibold)).contentTransition(.symbolEffect(.replace))
+            }
+        }
             .foregroundStyle(runtime.theme.color(role: .paper))
-            .contentTransition(.symbolEffect(.replace))
             .frame(width: floating ? runtime.theme.controls.floatingSize : 56, height: floating ? runtime.theme.controls.floatingSize : 56)
             .background(Circle().fill(runtime.theme.accent))
     }
@@ -520,7 +525,7 @@ struct CmsButtonMenuOverlay: View {
                     HStack(spacing: 12) {
                         texts(primary.label ?? primaryLabel, primary.subtitle)
                         Spacer(minLength: 12)
-                        Image(systemName: icon)
+                        Image(systemName: mark.symbol)
                             .font(.system(size: 17, weight: .semibold))
                             .foregroundStyle(runtime.theme.color(role: .paper))
                             .frame(width: 40, height: 40)
